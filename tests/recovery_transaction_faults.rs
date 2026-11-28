@@ -86,5 +86,18 @@ async fn recovery_native_local_rekey_prepared_groups() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires two owned Coland and Coauth deployments with PostgreSQL"]
 async fn recovery_native_federated_prepared_inventory() -> Result<()> {
-    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case("federated_inventory").await
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_inventory",
+    )
+    .await
+}
+
+/// Tier: live. Both episodes use real replacement grants and independent Stations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires native Coland, Coauth and independent PostgreSQL"]
+async fn recovery_native_federated_departed_leaf_and_unfinished_predecessor() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_successor_inventory",
+    )
+    .await
 }

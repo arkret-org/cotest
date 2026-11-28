@@ -1121,7 +1121,7 @@ pub(crate) async fn bind_recovery_direct(
         Cites::Bootstrap(&create),
     )?;
     let welcome = signed_welcome(founder, &event, peer, &add.welcome)?;
-    let receipt = mls::submit_mls_commit(founder, &event, &welcome).await?;
+    let receipt = mls::submit_mls_commit(founder, &event, std::slice::from_ref(&welcome)).await?;
     let original = accepted_full_view(&founder.client, &event.event_id).await?;
     ensure!(receipt == original.commit);
     let (_, acknowledgement_token) = mls::wait_for_welcome(peer, &welcome).await?;

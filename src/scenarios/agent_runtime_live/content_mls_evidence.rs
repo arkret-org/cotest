@@ -43,7 +43,7 @@ async fn current(scene: &GrantFixture, scope: &ScopeRef) -> Result<arkret_wire::
         .map_err(Into::into)
 }
 
-async fn install_roster(
+pub(crate) async fn install_roster(
     client: &TestActorClient,
     actor: ActorId,
     group: &mut arkret::ArkretMlsGroup,

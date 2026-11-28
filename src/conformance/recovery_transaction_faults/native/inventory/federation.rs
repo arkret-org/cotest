@@ -1,4 +1,6 @@
 //! Reconcile a real remote Add that reaches the home after its recovery fence.
+mod successor;
+
 use std::time::Duration;
 
 use arkret_models_collaboration::mls_roster_authority::MlsAttestAddRequestBody;
@@ -82,6 +84,23 @@ async fn read_document(
     Ok((ready, bytes))
 }
 
+async fn wait_prepared(
+    client: &TestActorClient,
+    cut: &arkret_wire::CommittedEventRef,
+) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(110), async {
+        loop {
+            if preparation(client, cut).await?.state == ContentRecoveryPreparationState::Prepared {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .context("H did not reconcile the frozen inventory")??;
+    Ok(())
+}
+
 async fn old_sidecar(
     home: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
     member: &Member,
@@ -153,7 +172,9 @@ async fn proof(database: &str, table: &'static str, welcome: String) -> Result<V
     .await
 }
 
-pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -> Result<()> {
+pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
+    with_successor: bool,
+) -> Result<()> {
     let (home, mut governor) = cross_station_agent_join::independent_stations(None)
         .await
         .context("start H and G with independent issuers")?;
@@ -297,6 +318,24 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -
         )
         .await?;
     let delivery = mls::signed_welcome(&g, &event, &h, &add.welcome)?;
+    let (ancestor, candidate) = if with_successor {
+        // Supersede one episode while the original Add is still unresolved.
+        let early = candidate.submit_native().await?;
+        let grant = issue(&http, &origin, &early).await?;
+        fixture.client = accepted_client(&fixture, &early, &grant)?;
+        let cut = &early
+            .completion
+            .completion_attestation
+            .device_authorization_event_ref;
+        pending(&fixture.client, cut, &h_db).await?;
+        let frozen = preparation(&fixture.client, cut).await?;
+        (
+            Some(frozen),
+            recovery::prepare_native(&fixture, &keys.method, keys.seed).await?,
+        )
+    } else {
+        (None, candidate)
+    };
     let completed = candidate.submit_native().await?;
     let grant = issue(&http, &origin, &completed).await?;
     let client = accepted_client(&fixture, &completed, &grant)?;
@@ -326,7 +365,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -
         .await
         .context("unresolved claim with both Stations online")?;
     fixture.server.stop_external_process().await?;
-    let winner = welcome::submit_mls_commit(&g, &event, &delivery)
+    let winner = welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery))
         .await
         .context("winning Add while H is unreachable")?;
     human::ensure_commit_signed_by(&winner, &governor.station)?;
@@ -339,16 +378,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -
         .await
         .context("remote winner still unreachable after H restart")?;
     governor.station.start_external_process().await?;
-    tokio::time::timeout(Duration::from_secs(110), async {
-        loop {
-            if preparation(&client, cut).await?.state == ContentRecoveryPreparationState::Prepared {
-                return Ok::<_, anyhow::Error>(());
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-    })
-    .await
-    .context("reconnected H did not reconcile and prepare the three groups")??;
+    wait_prepared(&client, cut).await?;
     let document = read_document(&client, cut).await?;
     let event_id = event.event_id.to_string();
     let (replica_event, replica_commit): (Value, Value) = query(&h_db, move |db| {
@@ -484,6 +514,40 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -
             std::path::PathBuf::from(dir).join("recovery-native-federated-inventory.json"),
             serde_json::to_vec_pretty(&evidence)?,
         )?;
+    }
+    if let Some(ancestor) = ancestor {
+        fixture.client = client;
+        let next = recovery::prepare_native(&fixture, &keys.method, keys.seed).await?;
+        let removed = successor::remove_old_leaf(
+            &g,
+            &mut fixture.server,
+            &governor.station,
+            &mut group,
+            &project_original,
+            &accepted,
+            old.leaf_index,
+        )
+        .await?;
+        governor.station.stop_external_process().await?;
+        fixture.server.start_external_process().await?;
+        let next = next.submit_native().await?;
+        let grant = issue(&http, &origin, &next).await?;
+        let next_client = accepted_client(&fixture, &next, &grant)?;
+        successor::verify(
+            &mut fixture.server,
+            &mut governor.station,
+            &h_db,
+            &next_client,
+            &next
+                .completion
+                .completion_attestation
+                .device_authorization_event_ref,
+            &document,
+            &ancestor,
+            &accepted,
+            &removed,
+        )
+        .await?;
     }
     Ok(())
 }

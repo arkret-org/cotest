@@ -28,7 +28,7 @@ async fn check_current(database: &str, expected: &arkret_wire::MlsGroupValue) ->
     Ok(())
 }
 
-fn successor(
+pub(super) fn successor(
     current: &arkret_wire::MlsGroupValue,
     accepted: &CommittedEventFullView,
 ) -> Result<arkret_wire::MlsGroupValue> {

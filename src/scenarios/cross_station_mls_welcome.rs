@@ -301,20 +301,20 @@ pub(crate) async fn wait_for_recipient_welcome(
 pub(crate) async fn submit_mls_commit(
     member: &Member,
     commit_event: &arkret_wire::Event,
-    welcome: &MlsWelcomeDelivery,
+    welcomes: &[MlsWelcomeDelivery],
 ) -> Result<arkret_wire::RealmCommit> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
         recovery_source: None,
 
         commit_event: commit_event.clone(),
-        welcomes: vec![welcome.clone()],
+        welcomes: welcomes.to_vec(),
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
     let (status, outcome) = post_json(&member.client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
-        "the Add Commit with its Welcome was not admitted: {status} {outcome}"
+        "the MLS Commit was not admitted: {status} {outcome}"
     );
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(outcome)?;
     match outcome {
@@ -322,7 +322,7 @@ pub(crate) async fn submit_mls_commit(
             status: AuthorityCommitStatus::Committed,
             commit,
         } if commit.event_ref == commit_event.event_id => Ok(commit),
-        other => bail!("the Add Commit was not committed: {other:?}"),
+        other => bail!("the MLS Commit was not committed: {other:?}"),
     }
 }
 
@@ -382,7 +382,7 @@ async fn forwarded_add(
         )
         .await?;
     let welcome = signed_welcome(adder, &commit_event, added, &add.welcome)?;
-    let commit = submit_mls_commit(adder, &commit_event, &welcome).await?;
+    let commit = submit_mls_commit(adder, &commit_event, std::slice::from_ref(&welcome)).await?;
     Ok((commit_event, welcome, outcome, bytes, commit))
 }
 
@@ -953,7 +953,7 @@ async fn cross_station_mls_attest_add_direct_run() -> Result<()> {
         )
         .await?;
     let welcome = signed_welcome(&alice, &commit_event, &carol, &add.welcome)?;
-    let commit = submit_mls_commit(&alice, &commit_event, &welcome).await?;
+    let commit = submit_mls_commit(&alice, &commit_event, std::slice::from_ref(&welcome)).await?;
     ensure_commit_signed_by(&commit, x)?;
     wait_for_welcome(&carol, &welcome).await?;
     attest_add_http_round_trip(

@@ -72,6 +72,7 @@ mod content_grant_evidence;
 mod content_history_evidence;
 mod content_limit_evidence;
 mod content_mls_evidence;
+pub(crate) use content_mls_evidence::install_roster;
 mod content_policy_evidence;
 mod content_session_evidence;
 mod content_sidecar_evidence;
