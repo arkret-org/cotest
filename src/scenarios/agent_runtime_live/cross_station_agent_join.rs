@@ -10,7 +10,7 @@ use crate::scenarios::human_device_producer_live::{
     wait_for_committed,
 };
 
-pub(super) async fn controller_join(
+pub(crate) async fn controller_join(
     home: &ActualAgentDeployment,
     governor: &ActualAgentDeployment,
     realm: &RealmId,
@@ -171,7 +171,7 @@ pub async fn run_cross_station_expired_session() -> Result<()> {
     run_cross_station(CrossStationCase::ExpiredRuntime).await
 }
 
-pub(super) async fn independent_stations(
+pub(crate) async fn independent_stations(
     observer: Option<std::net::SocketAddr>,
 ) -> Result<(ActualAgentDeployment, ActualAgentDeployment)> {
     let mut home = coauth_session_evidence::actual_agent_deployment("sidecar-owning-h")

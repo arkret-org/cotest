@@ -1623,6 +1623,14 @@ fn claim_request_to_in_scope(
             },
         },
     }))?;
+    sign_device_claim(requester, &mut body)?;
+    Ok(body)
+}
+
+pub(crate) fn sign_device_claim(
+    requester: &Member,
+    body: &mut KeyPackagesClaimRequestBody,
+) -> Result<()> {
     let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &body.unsigned_request(),
         &body.service_binding,
@@ -1638,7 +1646,7 @@ fn claim_request_to_in_scope(
             .encode(requester.key.sign(&bytes).to_bytes()),
     )
     .map_err(anyhow::Error::msg)?;
-    Ok(body)
+    Ok(())
 }
 
 /// POST one claim with `Idempotency-Key = claim_request_id` and return the
@@ -1732,7 +1740,6 @@ async fn assert_second_genesis_refused(
     );
     Ok(())
 }
-
 
 pub async fn post_json(
     client: &TestActorClient,

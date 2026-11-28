@@ -1,0 +1,489 @@
+//! Reconcile a real remote Add that reaches the home after its recovery fence.
+use std::time::Duration;
+
+use arkret_models_collaboration::mls_roster_authority::MlsAttestAddRequestBody;
+use arkret_wire::{CommittedEventFullView, RealmId};
+
+use super::*;
+use crate::scenarios::agent_runtime_live::{cross_station_agent_join, ensure_controller_sidecar};
+use crate::scenarios::{
+    cross_station_mls_welcome as welcome, human_device_producer_live as human,
+    mls_lifecycle_live as mls,
+};
+
+async fn preparation(
+    client: &TestActorClient,
+    cut: &arkret_wire::CommittedEventRef,
+) -> Result<ContentRecoveryPreparation> {
+    let response = expect_json(
+        client.get(&format!(
+            "/_arkret/self/mls/content-recoveries/{}",
+            cut.event_id
+        )),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
+    let value: ContentRecoveryPreparation = serde_json::from_value(response)?;
+    value.validate_for_authorization(&cut.event_id)?;
+    ensure!(value.pcr_cut == *cut);
+    Ok(value)
+}
+
+async fn pending(
+    client: &TestActorClient,
+    cut: &arkret_wire::CommittedEventRef,
+    database: &str,
+) -> Result<()> {
+    for _ in 0..2 {
+        let read = preparation(client, cut).await?;
+        ensure!(
+            read.state == ContentRecoveryPreparationState::Pending
+                && read.inventory_blob_ref.is_none(),
+            "partial preparation while disconnected or before Add"
+        );
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+    let auth = cut.event_id.to_string();
+    let count: i64 = query(database, move |db| {
+        Ok(db.query_one(
+            "SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1",
+            &[&auth],
+        )?.get(0))
+    }).await?;
+    ensure!(
+        count == 0,
+        "a pending episode published a partial inventory"
+    );
+    Ok(())
+}
+
+async fn read_document(
+    client: &TestActorClient,
+    cut: &arkret_wire::CommittedEventRef,
+) -> Result<(ContentRecoveryPreparation, Vec<u8>)> {
+    let ready = preparation(client, cut).await?;
+    ensure!(ready.state == ContentRecoveryPreparationState::Prepared);
+    let reference = ready
+        .inventory_blob_ref
+        .as_ref()
+        .context("missing inventory ref")?;
+    let bytes = client
+        .get("/_arkret/self/blob/get")
+        .query(&[("blob_ref", reference.as_str())])
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?
+        .to_vec();
+    ensure!(
+        reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes))
+    );
+    Ok((ready, bytes))
+}
+
+async fn old_sidecar(
+    home: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    member: &Member,
+    project: &RealmId,
+    strand: &arkret_wire::StrandId,
+) -> Result<CommittedEventFullView> {
+    let (_, accepted) =
+        ensure_controller_sidecar(&member.client, &member.account, project, strand).await?;
+    let view = member
+        .client
+        .sdk()
+        .agent_sidecar_get(&accepted.sidecar_id)
+        .await?;
+    ensure!(
+        view.sidecar.source_realm_id == *project
+            && view.sidecar.controller_account_id == member.account
+    );
+    let realm = view.sidecar.realm_id;
+    let scope = ScopeRef::Sidecar {
+        realm_id: realm.clone(),
+        sidecar_id: accepted.sidecar_id.clone(),
+    };
+    let binding = arkret::MlsGovernanceBindingPayload::sidecar(
+        realm.clone(),
+        accepted.sidecar_id,
+        None,
+        0,
+        0,
+        0,
+        view.mls_context.participant_authority_digest,
+    )?;
+    let mut group = member
+        .mls_identity()?
+        .create_group_with_governance_binding(&scope, &binding)?;
+    let creator = welcome::genesis_creator_leaf_authority(&mut group, member)?;
+    let (info, tree) = group.public_group_state_bytes()?;
+    let payload = json!({"cipher_suite":ACTIVE_SUITE,"group_info_ref":mls::upload_public_blob(&member.client,&realm,&info).await?,
+       "ratchet_tree_ref":mls::upload_public_blob(&member.client,&realm,&tree).await?,"creator_leaf_authority":creator,"governance_binding":binding,
+       "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())});
+    let mut event = member
+        .client
+        .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)
+        .await?;
+    event.scope_ref = scope;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
+    let receipt = human::submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &event,
+    )
+    .await?;
+    human::ensure_commit_signed_by(&receipt, &home.station)?;
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    verify_original(&original, member)?;
+    ensure!(original.commit == receipt);
+    Ok(original)
+}
+
+async fn proof(database: &str, table: &'static str, welcome: String) -> Result<Value> {
+    query(database, move |db| {
+        Ok(db
+            .query_one(
+                &format!("SELECT request_json FROM {table} WHERE welcome_id=$1"),
+                &[&welcome],
+            )?
+            .get(0))
+    })
+    .await
+}
+
+pub(in crate::conformance::recovery_transaction_faults::native) async fn run() -> Result<()> {
+    let (home, mut governor) = cross_station_agent_join::independent_stations(None)
+        .await
+        .context("start H and G with independent issuers")?;
+    let h = Member::from_client(home.controller.clone(), home.account.clone())?;
+    let g = Member::from_client(governor.controller.clone(), governor.account.clone())?;
+    let project=governor.controller.create_realm_with(json!({"title":"Remote recovery project","public":false,"join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;
+    let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
+    let strand = serde_json::from_value(project["default_strand_id"].clone())?;
+    cross_station_agent_join::controller_join(&home, &governor, &realm)
+        .await
+        .context("real H member joins G")?;
+    governor
+        .controller
+        .grant_realm_actions_to_client(
+            realm.as_str(),
+            &h.client,
+            &["ak.event.read", "ak.message.create"],
+        )
+        .await?;
+    let side = old_sidecar(&home, &h, &realm, &strand)
+        .await
+        .context("H Sidecar attached to G project")?;
+    let direct = crate::scenarios::direct_conversation_founding_live::found_recovery_direct(
+        &h,
+        &home.station,
+        &g,
+    )
+    .await
+    .context("two-site Direct founding")?;
+    let (mut direct_group, _, _, dm) = activate(&h, &direct.realm_id)
+        .await
+        .context("Direct MLS genesis")?;
+    verify_original(&dm, &h)?;
+    human::ensure_commit_signed_by(&dm.commit, &home.station)?;
+    let dm_pair = crate::scenarios::direct_conversation_founding_live::bind_recovery_direct(
+        &h,
+        &g,
+        &home.station,
+        &governor.station,
+        &direct,
+        &mut direct_group,
+        &dm.event.event_id,
+    )
+    .await
+    .context("Direct pair and binding")?;
+    verify_original(&dm_pair, &h)?;
+    human::ensure_commit_signed_by(&dm_pair.commit, &home.station)?;
+    let (mut group, genesis, _, project_original) =
+        activate(&g, &realm).await.context("G Realm MLS genesis")?;
+    human::ensure_commit_signed_by(&project_original.commit, &governor.station)?;
+    verify_original(&project_original, &g)?;
+    let h_db = home
+        .station
+        .owned_database_url()
+        .context("H database")?
+        .to_owned();
+    let g_db = governor
+        .station
+        .owned_database_url()
+        .context("G database")?
+        .to_owned();
+    let http = home.http.clone();
+    let origin = home.coauth.base_url().to_owned();
+    let mut fixture = CanonicalApiFixture::from_owned(
+        home.station,
+        home.controller,
+        home.http,
+        home.endpoints,
+        home.oidc_client_id,
+    );
+    observe_transitions(&h_db).await?;
+    let keys = recovery::prepare_recovery_authority(&fixture.client).await?;
+    let candidate = recovery::prepare_native(&fixture, &keys.method, keys.seed).await?;
+    let scope = ScopeRef::realm(realm.clone());
+    welcome::publish_one(&h)
+        .await
+        .context("old endpoint publishes actual key package")?;
+    let (claim, _, intent) =
+        welcome::claim_for(&g, &governor.station, &fixture.server, &h, &scope, 37)
+            .await
+            .context("G claims H's actual pre-fence package")?;
+    ensure!(claim.claims.len() == 1);
+    let binding = arkret::MlsGovernanceBindingPayload::new(
+        scope.clone(),
+        Some(genesis.event_id.clone()),
+        0,
+        1,
+        0,
+    )?;
+    let add = group.add_member_with_governance_binding(
+        &mls::claimed_keypackage_record(&claim.claims[0], &h)?,
+        &binding,
+    )?;
+    let material = group.pending_public_group_state_bytes(&add.commit, &binding)?;
+    let tracker = arkret::MlsPublicGroupTracker::from_external(
+        &material.0,
+        &material.1,
+        scope.canonical_mls_group_id()?.as_str(),
+        1,
+    )?;
+    let leaves = tracker.leaves()?;
+    let old = leaves
+        .iter()
+        .find(|leaf| leaf.actor_id == h.actor)
+        .context("missing actual added leaf")?;
+    ensure!(
+        leaves.len() == 2
+            && old.signature_key.as_str()
+                == arkret_canonical::base64url_encode(h.key.verifying_key().as_bytes())
+    );
+    let payload = mls::commit_payload_with_public_material(
+        &g.client,
+        &group,
+        genesis.event_id.clone(),
+        0,
+        &add.commit,
+        binding,
+    )
+    .await?;
+    let info = payload.group_info_ref().to_string();
+    let tree = payload.ratchet_tree_ref().to_string();
+    let locally_available: i64 = query(&h_db, move |db| {
+        Ok(db
+            .query_one(
+                "SELECT count(*) FROM blobs WHERE id IN ($1,$2)",
+                &[&info, &tree],
+            )?
+            .get(0))
+    })
+    .await?;
+    ensure!(
+        locally_available == 0,
+        "the remote Add's publications already exist on H"
+    );
+    let event = g
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MlsCommit.as_str(),
+            serde_json::to_value(payload)?,
+        )
+        .await?;
+    let delivery = mls::signed_welcome(&g, &event, &h, &add.welcome)?;
+    let completed = candidate.submit_native().await?;
+    let grant = issue(&http, &origin, &completed).await?;
+    let client = accepted_client(&fixture, &completed, &grant)?;
+    let cut = &completed
+        .completion
+        .completion_attestation
+        .device_authorization_event_ref;
+    let frozen_auth = cut.event_id.to_string();
+    let frozen_scope = json!(scope);
+    let intent_digest = arkret_canonical::canonical_sha256(&intent)?;
+    let frozen_count: i64 = query(&h_db, move |db| {
+        Ok(db
+            .query_one(
+                "SELECT count(*) FROM content_recovery_census_sources
+             WHERE authorization_event_ref=$1 AND source_kind='incoming_claim'
+               AND effective_scope=$2 AND source->>'request_digest'=$3",
+                &[&frozen_auth, &frozen_scope, &intent_digest],
+            )?
+            .get(0))
+    })
+    .await?;
+    ensure!(
+        frozen_count == 1,
+        "native episode did not freeze the exact unresolved remote claim"
+    );
+    pending(&client, cut, &h_db)
+        .await
+        .context("unresolved claim with both Stations online")?;
+    fixture.server.stop_external_process().await?;
+    let winner = welcome::submit_mls_commit(&g, &event, &delivery)
+        .await
+        .context("winning Add while H is unreachable")?;
+    human::ensure_commit_signed_by(&winner, &governor.station)?;
+    let accepted = accepted_full_view(&g.client, &event.event_id).await?;
+    verify_original(&accepted, &g)?;
+    ensure!(accepted.commit == winner);
+    governor.station.stop_external_process().await?;
+    fixture.server.start_external_process().await?;
+    pending(&client, cut, &h_db)
+        .await
+        .context("remote winner still unreachable after H restart")?;
+    governor.station.start_external_process().await?;
+    tokio::time::timeout(Duration::from_secs(110), async {
+        loop {
+            if preparation(&client, cut).await?.state == ContentRecoveryPreparationState::Prepared {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    })
+    .await
+    .context("reconnected H did not reconcile and prepare the three groups")??;
+    let document = read_document(&client, cut).await?;
+    let event_id = event.event_id.to_string();
+    let (replica_event, replica_commit): (Value, Value) = query(&h_db, move |db| {
+        let row = db.query_one(
+            "SELECT e.envelope,c.commit_json FROM canonical_events e JOIN realm_commits c
+             ON c.event_pk=e.pk WHERE e.state='committed' AND e.envelope->>'event_id'=$1",
+            &[&event_id],
+        )?;
+        Ok((row.get(0), row.get(1)))
+    })
+    .await?;
+    ensure!(
+        replica_event == json!(accepted.event) && replica_commit == json!(accepted.commit),
+        "the home replica differs from the governor's signed originals"
+    );
+    let inv: ContentRecoveryInventory = serde_json::from_slice(&document.1)?;
+    ensure!(
+        inv.entries.len() == 3
+            && inv.actor_id == h.actor
+            && inv.pcr_cut == *cut
+            && inv.replacement == document.0.replacement
+    );
+    ensure!(arkret_canonical::canonical_json_bytes(&inv)? == document.1);
+    let mut groups = Vec::new();
+    for (name, first, last, index) in [
+        ("sidecar", &side, &side, 0),
+        ("direct", &dm, &dm_pair, 0),
+        ("remote_realm", &project_original, &accepted, old.leaf_index),
+    ] {
+        let entry = inv
+            .entries
+            .iter()
+            .find(|e| e.effective_scope == first.event.scope_ref)
+            .context("missing activated scope")?;
+        ensure!(
+            entry.genesis_event_ref == first.event.event_id
+                && entry.base_group_state_ref == last.event.event_id
+                && entry.epoch == u64::from(last.event.kind == EventKind::MlsCommit)
+        );
+        let [leaf] = entry.old_leaves.as_slice() else {
+            anyhow::bail!("{name} must retain exactly the old H Device leaf");
+        };
+        ensure!(
+            leaf.leaf_index == index
+                && leaf.endpoint.actor_id == h.actor
+                && leaf.endpoint.endpoint
+                    == (arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+                        device_id: h.device.clone(),
+                    })
+                && leaf.endpoint.authorization_event_ref == h.authorize_event_id
+                && leaf.endpoint.signature_key_base64url == old.signature_key.as_str(),
+            "{name} leaf differs from its original admission",
+        );
+        let first_source = if name == "remote_realm" {
+            &accepted.commit
+        } else {
+            &first.commit
+        };
+        let scope = json!(entry.effective_scope);
+        let actor = json!(h.actor);
+        let admission: Value=query(&h_db,move|db| Ok(db.query_one("SELECT first_source FROM content_endpoint_admission_history WHERE effective_scope=$1 AND binding->'actor_id'=$2",&[&scope,&actor])?.get(0))).await?;
+        ensure!(
+            admission["commit_id"] == json!(first_source.commit_id)
+                && admission["event_id"] == json!(first_source.event_ref)
+                && admission["stream_position"] == json!(first_source.stream_position)
+                && admission["stream_ref"] == json!(first_source.stream_ref)
+        );
+        groups.push(json!({"group":name,"entry":entry,"original_admission":admission,"base_commit":last.commit.commit_id}));
+    }
+    let stored = proof(
+        &h_db,
+        "mls_add_authority_attestation_outbox",
+        delivery.welcome_id.to_string(),
+    )
+    .await?;
+    ensure!(
+        stored
+            == proof(
+                &g_db,
+                "mls_add_authority_attestations",
+                delivery.welcome_id.to_string()
+            )
+            .await?
+    );
+    let signed: MlsAttestAddRequestBody = serde_json::from_value(stored)?;
+    signed.validate_claim_binding()?;
+    let welcome_id = delivery.welcome_id.to_string();
+    let (queued, bound): (i64, i64) = query(&h_db, move |db| {
+        let row = db.query_one(
+            "SELECT (SELECT count(*) FROM mls_welcome_deliveries WHERE welcome_id=$1),
+                    (SELECT count(*) FROM keypackage_claim_welcome_bindings WHERE welcome_id=$1)",
+            &[&welcome_id],
+        )?;
+        Ok((row.get(0), row.get(1)))
+    })
+    .await?;
+    ensure!(
+        queued == 0 && bound == 0,
+        "late Add created a revoked-device Welcome or delivery binding"
+    );
+    ensure!(
+        json!(signed.claim_outcome) == json!(claim)
+            && signed.attestation.claim_receipt.request_digest.as_str()
+                == arkret_canonical::canonical_sha256(&intent)?
+            && signed.attestation.commit_event_ref == event.event_id
+    );
+    ensure!(read_document(&client, cut).await? == document);
+    fixture.server.restart_external_process().await?;
+    governor.station.restart_external_process().await?;
+    ensure!(read_document(&client, cut).await? == document);
+    let auth = cut.event_id.to_string();
+    let (transitions,documents):(Vec<String>,i64)=query(&h_db,move |db|{
+        let states=db.query("SELECT state FROM cotest_inventory_transitions WHERE authorization_ref=$1 ORDER BY seq",&[&auth])?.into_iter().map(|row|row.get(0)).collect();
+        let count=db.query_one("SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1",&[&auth])?.get(0);
+        Ok((states,count))
+    }).await?;
+    ensure!(transitions == ["pending", "prepared"] && documents == 1);
+    if let Some(dir) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
+        let evidence = json!({
+            "groups": groups, "pending_online": true, "pending_offline": true,
+            "transitions": transitions, "documents": documents,
+            "revoked_device_welcomes": queued, "revoked_device_welcome_bindings": bound,
+            "preparation": document.0, "inventory_byte_length": document.1.len(),
+            "inventory_sha256": arkret_canonical::sha256_hex(&document.1),
+            "inventory_digest": arkret_crypto::content_history::recovery_inventory_digest(&inv)?,
+            "remote_add": {"event": event.event_id, "commit": winner.commit_id, "home_blobs_before_add": locally_available,
+                "welcome_id": delivery.welcome_id, "original_claim": intent.claim_request_id,
+                "attestation_digest": arkret_canonical::canonical_sha256(&signed)?},
+            "station_h": process_evidence(fixture.server.native_process_identity()?)?,
+            "station_g": process_evidence(governor.station.native_process_identity()?)?
+        });
+        std::fs::write(
+            std::path::PathBuf::from(dir).join("recovery-native-federated-inventory.json"),
+            serde_json::to_vec_pretty(&evidence)?,
+        )?;
+    }
+    Ok(())
+}

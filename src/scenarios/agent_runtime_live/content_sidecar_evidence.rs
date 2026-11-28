@@ -1928,6 +1928,62 @@ async fn run_sidecar_production(case: SidecarCase) -> Result<()> {
         .await
 }
 
+pub(crate) async fn ensure_controller_sidecar(
+    client: &TestActorClient,
+    account: &AccountId,
+    source_realm: &RealmId,
+    strand: &arkret_wire::StrandId,
+) -> Result<(SidecarEnsureRequestBody, SidecarEnsureAcceptedResponseBody)> {
+    let operation = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
+        .map_err(anyhow::Error::msg)?;
+    let prepare = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
+        phase: SidecarEnsurePreparePhase::Prepare,
+        operation_id: operation.clone(),
+        idempotency_key: IdempotencyKey::new(format!("sidecar-prepare-{}", unique_uuid7()))
+            .map_err(anyhow::Error::msg)?,
+        source_realm_id: source_realm.clone(),
+        controller_account_id: account.clone(),
+        context_ref: SidecarContextRef::Strand {
+            strand_id: strand.clone(),
+        },
+    });
+    let SidecarEnsureResponseBody::PreparedNew(prepared) = client
+        .sdk()
+        .agent_sidecar_ensure(&client.verify_publication(prepare)?)
+        .await
+        .context("prepare the controller Sidecar and context")?
+    else {
+        bail!("Sidecar new preparation required")
+    };
+    let create = client.sign_prepared_contact_event(
+        &prepared.create_event_draft,
+        arkret_wire::EventKind::SidecarCreate.as_str(),
+    )?;
+    let attach = client.sign_prepared_contact_event(
+        &prepared.context_attach_event_draft,
+        arkret_wire::EventKind::SidecarContextAttach.as_str(),
+    )?;
+    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
+        phase: SidecarEnsureCommitPhase::Commit,
+        operation_id: operation,
+        idempotency_key: IdempotencyKey::new(format!("sidecar-commit-{}", unique_uuid7()))
+            .map_err(anyhow::Error::msg)?,
+        reservation_handle: prepared.reservation_handle,
+        create_event: create.clone(),
+        context_attach_event: attach,
+    });
+    let signed_request = client.verify_publication(request.clone())?;
+    let sdk = client.sdk();
+    let outcome = sdk
+        .agent_sidecar_ensure(&signed_request)
+        .await
+        .context("H atomically accepts create and attach")?;
+    let SidecarEnsureResponseBody::Accepted(accepted) = outcome else {
+        bail!("Sidecar acceptance required")
+    };
+    Ok((request, accepted))
+}
+
 async fn exercise_sidecar(
     case: SidecarCase,
     deployment: coauth_session_evidence::ActualAgentDeployment,
@@ -2151,54 +2207,13 @@ async fn exercise_sidecar(
     }
     let source_realm = realm;
     let realm = principal.pcr_realm_id.clone();
-    let operation = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-        .map_err(anyhow::Error::msg)?;
-    let prepare = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: operation.clone(),
-        idempotency_key: IdempotencyKey::new(format!("sidecar-prepare-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        source_realm_id: source_realm.clone(),
-        controller_account_id: deployment.account.clone(),
-        context_ref: SidecarContextRef::Strand {
-            strand_id: strand.clone(),
-        },
-    });
-    let SidecarEnsureResponseBody::PreparedNew(prepared) = client
-        .sdk()
-        .agent_sidecar_ensure(&client.verify_publication(prepare)?)
-        .await
-        .context("prepare the controller Sidecar and context")?
-    else {
-        bail!("Sidecar new preparation required")
+    let (request, accepted) =
+        ensure_controller_sidecar(client, &deployment.account, &source_realm, &strand).await?;
+    let SidecarEnsureRequestBody::Commit(unit) = &request else {
+        unreachable!()
     };
-    let create = client.sign_prepared_contact_event(
-        &prepared.create_event_draft,
-        arkret_wire::EventKind::SidecarCreate.as_str(),
-    )?;
-    let attach = client.sign_prepared_contact_event(
-        &prepared.context_attach_event_draft,
-        arkret_wire::EventKind::SidecarContextAttach.as_str(),
-    )?;
-    let attach_id = attach.event_id.clone();
-    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
-        phase: SidecarEnsureCommitPhase::Commit,
-        operation_id: operation,
-        idempotency_key: IdempotencyKey::new(format!("sidecar-commit-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        reservation_handle: prepared.reservation_handle,
-        create_event: create.clone(),
-        context_attach_event: attach,
-    });
-    let signed_request = client.verify_publication(request.clone())?;
-    let sdk = client.sdk();
-    let outcome = sdk
-        .agent_sidecar_ensure(&signed_request)
-        .await
-        .context("H atomically accepts create and attach")?;
-    let SidecarEnsureResponseBody::Accepted(accepted) = outcome else {
-        bail!("Sidecar acceptance required")
-    };
+    let create = unit.create_event.clone();
+    let attach_id = unit.context_attach_event.event_id.clone();
     if governor.is_some() {
         let replay = client
             .sdk()

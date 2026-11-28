@@ -298,7 +298,7 @@ pub(crate) async fn wait_for_recipient_welcome(
     }
 }
 
-async fn submit_mls_commit(
+pub(crate) async fn submit_mls_commit(
     member: &Member,
     commit_event: &arkret_wire::Event,
     welcome: &MlsWelcomeDelivery,

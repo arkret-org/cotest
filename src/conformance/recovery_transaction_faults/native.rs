@@ -409,6 +409,9 @@ pub fn run_native_recovery_fault_case(
 }
 
 async fn run_owned_native_case(case: &str) -> Result<()> {
+    if case == "federated_inventory" {
+        return crate::harness::heap_future(inventory::federation::run).await;
+    }
     ensure!(
         [
             "prepared_inventory",

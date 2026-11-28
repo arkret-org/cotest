@@ -913,6 +913,293 @@ fn founding_unit_for(
     Ok((realm_id, unit))
 }
 
+async fn consume_direct_welcome(
+    bob: &Member,
+    request_id: &arkret_wire::Base64UrlString,
+    claim: &arkret_models_crypto::KeyPackageClaimRecord,
+    welcome: &arkret_wire::MlsWelcomeDelivery,
+    scope: &ScopeRef,
+) -> Result<()> {
+    let bob_signer = bob.mls_identity()?;
+    let receipt = bob_signer.sign_recipient_mls_durable_receipt(
+        arkret_models_crypto::RecipientMlsDurableReceipt {
+            domain: arkret_wire::NonEmptyString::new(
+                arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
+            )
+            .map_err(anyhow::Error::msg)?,
+            claim_request_id: request_id.clone(),
+            keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
+                .map_err(anyhow::Error::msg)?,
+            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
+                recipient_account_id: bob.account.clone(),
+                recipient_device_id: bob.device.clone(),
+                device_verification_method: bob.method.clone(),
+            },
+            recipient_id: bob.account.station_id.clone(),
+            realm_id: scope.realm_id().clone(),
+            mls_group_id: scope.canonical_mls_group_id()?,
+            mls_epoch: 1,
+            welcome_ref: welcome.welcome_id.clone(),
+            welcome_digest: welcome.durable_receipt_digest()?,
+            durable_at: chrono::Utc::now(),
+            signature: arkret_models_crypto::KeyOperationSignature {
+                kid: arkret_wire::NonEmptyString::new(bob.method.to_string())
+                    .map_err(anyhow::Error::msg)?,
+                signature_algorithm: None,
+                signature: arkret_wire::Base64UrlString::new("AA".to_owned())
+                    .map_err(anyhow::Error::msg)?,
+            },
+        },
+    )?;
+    let consume = bob_signer.signed_key_packages_consume_request(
+        arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+        receipt,
+    )?;
+    let (status, consumed) = post_bytes_at(
+        &bob.client,
+        "/_arkret/self/keys/keypackages/consume",
+        &consume,
+    )
+    .await?;
+    ensure!(
+        status == StatusCode::OK,
+        "Bob's consume was not admitted: {status} {}",
+        String::from_utf8_lossy(&consumed)
+    );
+
+    Ok(())
+}
+
+/// Found a Direct through two actual holders and the responder's own Station.
+pub(crate) async fn found_recovery_direct(
+    founder: &Member,
+    server: &crate::harness::ArkretServer,
+    peer: &Member,
+) -> Result<DirectConversationFoundingPlan> {
+    let locator = issued_locator(founder).await?;
+    peer.client
+        .request_contact_with_peer(
+            arkret::contact_operations::ContactPeer::Human {
+                account_id: founder.account.clone(),
+            },
+            ContactIntroductionEvidence::LocatorRef {
+                principal_locator: locator,
+            },
+        )
+        .await?;
+    wait_contact_state(
+        founder,
+        &peer.account,
+        arkret::ContactState::PendingIncoming,
+    )
+    .await?;
+    founder.client.accept_contact(&peer.client).await?;
+    wait_contact_state(peer, &founder.account, arkret::ContactState::Accepted).await?;
+    let (round, _) = accepted_round(founder, &peer.account).await?;
+    ensure!(accepted_round(peer, &founder.account).await?.0 == round);
+    let (realm, unit) = founding_unit_for(
+        founder,
+        server,
+        &peer.account,
+        &round,
+        arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
+    )?;
+    use crate::harness::CanonicalJsonBody as _;
+    let receipt: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
+        expect_json(
+            founder
+                .client
+                .post("/_arkret/self/events")
+                .canonical_json(&unit)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    receipt.validate()?;
+    ensure!(receipt.status == AggregateAcceptanceStatus::Committed);
+    ensure!(
+        wait_for_committed(&peer.client, &unit.events[0].event.event_id)
+            .await?
+            .commit()
+            == &receipt.commits[0]
+    );
+    let plan =
+        DirectConversationFoundingPlan::from_events(unit.events.each_ref().map(|s| &s.event))?;
+    ensure!(plan.realm_id == realm);
+    Ok(plan)
+}
+
+async fn wait_for_direct_claim(
+    founder: &Member,
+    request: &arkret_models_crypto::KeyPackagesClaimRequestBody,
+) -> Result<KeyPackagesClaimResponseBody> {
+    let claim_deadline = Instant::now() + Duration::from_secs(120);
+    let claim_bytes = loop {
+        let (status, bytes) = post_claim(&founder.client, request).await?;
+        if status == StatusCode::OK {
+            break bytes;
+        }
+        ensure!(
+            status == StatusCode::CONFLICT
+                && problem_type(&bytes)? == "failed_precondition"
+                && Instant::now() < claim_deadline,
+            "Alice's claim of Bob's KeyPackage was not admitted: {status} {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    Ok(serde_json::from_slice(&claim_bytes)?)
+}
+
+/// Complete the accepted Direct with the peer's real leaf and durable receipt.
+pub(crate) async fn bind_recovery_direct(
+    founder: &Member,
+    peer: &Member,
+    host: &crate::harness::ArkretServer,
+    destination: &crate::harness::ArkretServer,
+    plan: &DirectConversationFoundingPlan,
+    group: &mut ArkretMlsGroup,
+    genesis: &EventId,
+) -> Result<arkret_wire::CommittedEventFullView> {
+    use crate::scenarios::cross_station_mls_welcome as mls;
+    let scope = ScopeRef::realm(plan.realm_id.clone());
+    let identity = mls::publish_one(peer).await?;
+    let query = DirectConversationResolveRequestBody {
+        peer: arkret::contact_operations::ContactPeer::Human {
+            account_id: peer.account.clone(),
+        },
+    };
+    let DirectConversationResolveResponseBody::Provisional { coordinates, .. } = founder
+        .client
+        .sdk()
+        .direct_conversation_resolve(&query)
+        .await?
+    else {
+        bail!("Direct claim requires its accepted provisional founding")
+    };
+    ensure!(
+        coordinates.realm_id == plan.realm_id && coordinates.main_strand_id == plan.main_strand_id
+    );
+    let mut request = claim_request_between(
+        founder,
+        host,
+        destination,
+        peer,
+        &plan.realm_id,
+        scope.canonical_mls_group_id()?.as_str(),
+        [83; 16],
+        chrono::Duration::minutes(5),
+    )?;
+    request.claim_purpose = arkret_models_crypto::PeerKeyPackageClaimPurpose::DirectConversation;
+    request.pair_key = Some(coordinates.pair_key);
+    request.strand_id = Some(plan.main_strand_id.clone());
+    crate::scenarios::mls_lifecycle_live::sign_device_claim(founder, &mut request)?;
+    request.validate_shape()?;
+    let claim = wait_for_direct_claim(founder, &request).await?;
+    let [item] = claim.claims.as_slice() else {
+        bail!("Direct claim did not select exactly one package")
+    };
+    let binding = MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.clone()), 0, 1, 0)?;
+    let add = group
+        .add_member_with_governance_binding(&claimed_keypackage_record(item, peer)?, &binding)?;
+    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+        &founder.client,
+        group,
+        genesis.clone(),
+        0,
+        &add.commit,
+        binding,
+    )
+    .await?;
+    let create = plan.realm_id.event_id();
+    let event = authored(
+        founder,
+        arkret_wire::EventKind::MlsCommit.as_str(),
+        scope.clone(),
+        serde_json::to_value(payload)?,
+        vec![],
+        Cites::Bootstrap(&create),
+    )?;
+    let welcome = signed_welcome(founder, &event, peer, &add.welcome)?;
+    let receipt = mls::submit_mls_commit(founder, &event, &welcome).await?;
+    let original = accepted_full_view(&founder.client, &event.event_id).await?;
+    ensure!(receipt == original.commit);
+    let (_, acknowledgement_token) = mls::wait_for_welcome(peer, &welcome).await?;
+    let mut joined =
+        ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &original)?;
+    crate::scenarios::message_mls_cross_station_live::install_bindings(
+        &mut joined,
+        &[founder, peer],
+    )
+    .await?;
+    let stored = joined.export_state_record()?;
+    let file = tempfile::NamedTempFile::new()?;
+    std::fs::write(file.path(), serde_json::to_vec(&stored)?)?;
+    file.as_file().sync_all()?;
+    ensure!(
+        ArkretMlsGroup::restore_from_state_record(&serde_json::from_slice(&std::fs::read(
+            file.path()
+        )?)?)?
+        .epoch()
+            == 1
+    );
+    use crate::harness::CanonicalJsonBody as _;
+    peer.client
+        .post("/_arkret/self/device-messages/ack")
+        .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+            acknowledgement_token,
+        })?
+        .send()
+        .await?
+        .error_for_status()?;
+    consume_direct_welcome(peer, &request.claim_request_id, item, &welcome, &scope).await?;
+    let (coordinates, basis) = tokio::time::timeout(Duration::from_secs(120), async {
+        loop {
+            if let Ok(DirectConversationResolveResponseBody::Provisional {
+                coordinates,
+                authorization_basis,
+                initial_exact_pair_group_state_ref: Some(head),
+                peer_mls_admission:
+                    arkret::direct_conversation::DirectConversationPeerMlsAdmission::Durable,
+                ..
+            }) = founder
+                .client
+                .sdk()
+                .direct_conversation_resolve(&query)
+                .await
+                && head == event.event_id
+            {
+                return (coordinates, authorization_basis);
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .context("Direct pair did not reach durable peer admission")?;
+    let bound = DirectConversationBoundPayload {
+        pair_key: coordinates.pair_key,
+        unordered_participant_ids: vec![founder.actor.clone(), peer.actor.clone()],
+        realm_id: plan.realm_id.clone(),
+        main_strand_id: plan.main_strand_id.clone(),
+        founding_unit_digest: plan.founding_unit_digest.clone(),
+        authorization_basis: basis,
+        initial_exact_pair_group_state_ref: event.event_id,
+        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+    };
+    bound.validate_shape()?;
+    let signed = authored(
+        peer,
+        arkret_wire::event_kind_str::DIRECT_CONVERSATION_BOUND,
+        scope,
+        serde_json::to_value(bound)?,
+        vec![],
+        Cites::Bootstrap(&create),
+    )?;
+    expect_committed(&submit(peer, &signed).await?, &signed)?;
+    wait_for_committed(&founder.client, &signed.event_id).await?;
+    Ok(original)
+}
+
 pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> {
     let Some(founder_database) = database("direct-conversation-two-device-race")? else {
         return Ok(());
@@ -1754,22 +2041,7 @@ async fn run(
         [0x41; 16],
         chrono::Duration::minutes(4),
     )?;
-    let claim_deadline = Instant::now() + Duration::from_secs(120);
-    let claim_bytes = loop {
-        let (status, bytes) = post_claim(&alice.client, &claim_request).await?;
-        if status == StatusCode::OK {
-            break bytes;
-        }
-        ensure!(
-            status == StatusCode::CONFLICT
-                && problem_type(&bytes)? == "failed_precondition"
-                && Instant::now() < claim_deadline,
-            "Alice's claim of Bob's KeyPackage was not admitted: {status} {}",
-            String::from_utf8_lossy(&bytes)
-        );
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
-    let claimed: KeyPackagesClaimResponseBody = serde_json::from_slice(&claim_bytes)?;
+    let claimed = wait_for_direct_claim(&alice, &claim_request).await?;
     let claim = claimed
         .claims
         .first()
@@ -1898,7 +2170,6 @@ async fn run(
         "resolver did not return the exact occupied leaf Pending cut"
     );
 
-    let recipient_service_id = peer_server.service_id().clone();
     if cross_station {
         let peer_database = &peer_database
             .as_ref()
@@ -1982,52 +2253,14 @@ async fn run(
     )?;
     expect_rejected(&bob, &unconsumed, PARTICIPANT_DENIED).await?;
 
-    let bob_signer = bob.mls_identity()?;
-    let receipt = bob_signer.sign_recipient_mls_durable_receipt(
-        arkret_models_crypto::RecipientMlsDurableReceipt {
-            domain: arkret_wire::NonEmptyString::new(
-                arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
-            )
-            .map_err(anyhow::Error::msg)?,
-            claim_request_id: claim_request.claim_request_id.clone(),
-            keypackage_ref: arkret_wire::NonEmptyString::new(claim.keypackage_ref.clone())
-                .map_err(anyhow::Error::msg)?,
-            recipient: arkret_models_crypto::RecipientMlsDurableSigner::Device {
-                recipient_account_id: bob.account.clone(),
-                recipient_device_id: bob.device.clone(),
-                device_verification_method: bob.method.clone(),
-            },
-            recipient_id: recipient_service_id,
-            realm_id: realm_id.clone(),
-            mls_group_id: group_id.clone(),
-            mls_epoch: 1,
-            welcome_ref: welcome.welcome_id.clone(),
-            welcome_digest: welcome.durable_receipt_digest()?,
-            durable_at: chrono::Utc::now(),
-            signature: arkret_models_crypto::KeyOperationSignature {
-                kid: arkret_wire::NonEmptyString::new(bob.method.to_string())
-                    .map_err(anyhow::Error::msg)?,
-                signature_algorithm: None,
-                signature: arkret_wire::Base64UrlString::new("AA".to_owned())
-                    .map_err(anyhow::Error::msg)?,
-            },
-        },
-    )?;
-    let consume = bob_signer.signed_key_packages_consume_request(
-        arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
-        receipt,
-    )?;
-    let (status, consumed) = post_bytes_at(
-        &bob.client,
-        "/_arkret/self/keys/keypackages/consume",
-        &consume,
+    consume_direct_welcome(
+        &bob,
+        &claim_request.claim_request_id,
+        &claim,
+        &welcome,
+        &scope,
     )
     .await?;
-    ensure!(
-        status == StatusCode::OK,
-        "Bob's consume was not admitted: {status} {}",
-        String::from_utf8_lossy(&consumed)
-    );
 
     // Cross-Station consumption and the source Welcome outbox acknowledgement
     // converge independently. Require the same exact leaf's Durable cut rather

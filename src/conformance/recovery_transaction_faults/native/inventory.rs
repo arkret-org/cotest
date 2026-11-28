@@ -4,6 +4,7 @@ use arkret_models_crypto::*;
 use arkret_wire::{ActorId, EventKind, ScopeRef};
 
 mod rekey;
+pub(super) mod federation;
 pub(super) use rekey::run as rekey;
 
 use super::*;

@@ -81,3 +81,10 @@ async fn recovery_native_local_rekey_prepared_groups() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case("local_rekey")
         .await
 }
+
+/// Tier: live
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two owned Coland and Coauth deployments with PostgreSQL"]
+async fn recovery_native_federated_prepared_inventory() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case("federated_inventory").await
+}
