@@ -21,10 +21,13 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
-fn material(
+async fn material(
     group: &arkret::ArkretMlsGroup,
     original: &Event,
     backup: &KeyBackup,
+    store: &dyn garth::SecureKeyStore,
+    operation: &str,
+    plaintext: &[u8],
 ) -> Result<EventContentMaterial> {
     let [item] = backup.contents.as_slice() else {
         bail!("expected one root")
@@ -33,14 +36,50 @@ fn material(
     let root = group.export_content_root(&context)?;
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &context)?;
     ensure!(item.root_ref.as_ref() == Some(&root_ref));
+    let producer = group.local_content_endpoint()?;
+    let vault = garth::mls::content_roots::ContentRootVault::new(
+        store,
+        &producer.actor_id,
+        &producer.endpoint,
+    );
+    vault
+        .retain_root(&ContentRootBackupEntry {
+            item_kind: ContentRootItemKind::ContentEpochRoot,
+            secret_id: item.secret_id.clone(),
+            root_context: context.clone(),
+            root_base64url: root.clone(),
+            root_ref: root_ref.clone(),
+        })
+        .await?;
+    let protection = ContentProtection {
+        root_refs: vec![root_ref.clone()],
+        blob_refs: vec![],
+        backup_refs: vec![backup.backup_id.clone()],
+    };
+    let intent = arkret_event_draft::EventIntent::from_authored(original);
+    let salt = vault
+        .reserve_salt(
+            operation,
+            "/payload/encrypted_content",
+            &garth::mls::content_roots::ContentSaltBinding {
+                intent: &intent,
+                root_context: &context,
+                root_ref: &root_ref,
+                producer: &producer,
+                content_type: "application/vnd.arkret.message+json",
+                protection: &protection,
+                plaintext,
+            },
+        )
+        .await?;
     let content_context = ContentContext {
         root_context: context,
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
-        producer: group.local_content_endpoint()?,
-        content_key_salt: arkret_crypto::content_history::fresh_content_key_salt()?,
+        producer,
+        content_key_salt: salt,
     };
     let key = arkret_crypto::content_history::derive_content_key(&root, &content_context)?;
     Ok(EventContentMaterial {
@@ -50,34 +89,56 @@ fn material(
             &key,
         )?,
         content_context,
-        protection: ContentProtection {
-            root_refs: vec![root_ref],
-            blob_refs: vec![],
-            backup_refs: vec![backup.backup_id.clone()],
-        },
+        protection,
     })
 }
 
-/// Runs in two separate OS processes against the private temporary runtime directory.
+/// Separate OS processes share only the run-owned durable runtime directory.
 pub fn agent_first_crypto_worker() -> Result<()> {
     let dir = std::path::PathBuf::from(
         std::env::var_os("COTEST_FIRST_AGENT_DIR").context("missing private runtime directory")?,
     );
     let mut group = arkret::ArkretMlsGroup::restore_from_state_record(&read(&dir.join("mls"))?)?;
     let backup: KeyBackup = read(&dir.join("root-packet"))?;
-    match std::env::var("COTEST_FIRST_AGENT_PHASE")?.as_str() {
-        "freeze" => {
+    let phase = std::env::var("COTEST_FIRST_AGENT_PHASE")?;
+    match phase.as_str() {
+        "reserve" | "freeze" => {
             let seed: [u8; 32] = read(&dir.join("signing-seed"))?;
+            let store =
+                garth::SdkKeyStoreSecureAdapter::new(arkret_keystore::EncryptedFileKeyStore::new(
+                    dir.join("content.vault"),
+                    "agent-first",
+                    read(&dir.join("vault-master"))?,
+                )?);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
             for name in ["first", "denied"] {
                 let mut event: Event = read(&dir.join(format!("{name}-intent")))?;
                 let plain = arkret_canonical::canonical_json_bytes(&event.payload["content"])?;
-                let m = material(&group, &event, &backup)?;
+                let m =
+                    runtime.block_on(material(&group, &event, &backup, &store, name, &plain))?;
+                let digest = arkret_canonical::sha256_digest(arkret_canonical::base64url_decode(
+                    &m.content_context.content_key_salt,
+                )?);
+                let receipt = dir.join(format!("{name}-salt-digest"));
+                if phase == "reserve" {
+                    persist(&receipt, &digest)?;
+                    continue;
+                }
+                ensure!(
+                    read::<String>(&receipt)? == digest,
+                    "reopened worker changed a reserved salt"
+                );
                 let reference = m.content_context.root_context.group_state_ref.clone();
                 crate::harness::content::seal_message(
                     &mut group, &mut event, &reference, &plain, m,
                 )?;
                 crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, seed)?;
                 persist(&dir.join(format!("{name}-signed")), &event)?;
+            }
+            if phase == "reserve" {
+                std::process::exit(73);
             }
         }
         "reopen" => {
@@ -130,7 +191,11 @@ async fn worker(dir: &Path, phase: &str) -> Result<()> {
         .output()
         .await?;
     ensure!(
-        result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+        if phase == "reserve" {
+            result.status.code() == Some(73)
+        } else {
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed")
+        },
         "cold {phase} worker failed: {}",
         String::from_utf8_lossy(&result.stderr)
     );
@@ -358,6 +423,10 @@ async fn run(
     let dirpath = dir.path();
     persist(&dirpath.join("root-packet"), &packet)?;
     persist(&dirpath.join("mls"), &receiver.export_state_record()?)?;
+    let mut master = zeroize::Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *master)
+        .map_err(|e| anyhow::anyhow!("runtime test keystore entropy: {e}"))?;
+    persist(&dirpath.join("vault-master"), &*master)?;
     persist(&dirpath.join("signing-seed"), &agent.runtime_key.to_bytes())?;
     let idempotency = format!(
         "arkret-key-backup-{}",
@@ -422,6 +491,7 @@ async fn run(
         persist(&dirpath.join(format!("{name}-intent")), &e)?;
     }
     drop(receiver);
+    worker(dirpath, "reserve").await?;
     worker(dirpath, "freeze").await?;
     let first: Event = read(&dirpath.join("first-signed"))?;
     let submit = |e: &Event| {
@@ -434,6 +504,25 @@ async fn run(
     let controller_sdk = controller.client.sdk();
     let recovered = heap_future(|| controller_sdk.committed_event_get(&first.event_id)).await?;
     ensure!(recovered.reducer_input() == Some(&first));
+    let suite = first.realm_id.digest_suite_code().digest_suite();
+    first.verify_event_id_matches_content_with_digest_suite(suite)?;
+    let proof = first
+        .producer_proof
+        .as_ref()
+        .context("missing original Agent proof")?;
+    ensure!(
+        proof.verification_method == agent.verification_method
+            && first.actual_signer() == &producer.actor_id
+    );
+    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        proof,
+        &arkret_signatures::EventProofBuilder::new().envelope_bytes(&first)?,
+        &producer.actor_id,
+        &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: agent.runtime_key.verifying_key().to_bytes().to_vec(),
+        },
+        suite,
+    )?;
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(
         recovered.commit(),
         &deployment.station,

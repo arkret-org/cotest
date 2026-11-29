@@ -1490,7 +1490,7 @@ async fn verify_private_federation_absent(
     }).await?
 }
 
-async fn recover_on_new_device(
+pub(super) async fn recover_on_new_device(
     device: &TestActorClient,
     expected: &arkret_wire::CommittedEventView,
     recovery_mnemonic: &str,
@@ -1511,8 +1511,12 @@ async fn recover_on_new_device(
     let event = held
         .reducer_input()
         .context("recovery requires the full accepted original")?;
-    let envelope: EncryptedEnvelope =
-        serde_json::from_value(event.payload["encrypted_content"].clone())?;
+    use arkret_event_draft::EventContentEnvelopesExt as _;
+    let slots = event.event_content_envelopes()?;
+    let [slot] = slots.as_slice() else {
+        bail!("expected one registered original encrypted slot")
+    };
+    let envelope = &slot.envelope;
     let EncryptedEnvelopeEncryptionContext::EpochContent {
         root_ref,
         protection,
@@ -1667,7 +1671,7 @@ async fn recover_on_new_device(
             &envelope.ciphertext,
         )?)
     };
-    let first = decrypt(event, &envelope, producer)?;
+    let first = decrypt(event, envelope, producer)?;
     let Some((expected_reply, reply_producer)) = reply else {
         return Ok(vec![first]);
     };
