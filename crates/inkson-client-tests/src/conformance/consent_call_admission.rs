@@ -911,6 +911,7 @@ fn run_call_cases<'a>(
                 recording_transition: None, transcript_transition: None,
                 roster_delta: Some(arkret_models_collaboration::events_payloads::call::CallRosterDelta::Join {
                     participant: arkret_models_collaboration::events_payloads::call::CallParticipant {
+                        answer_invitation: None,
                         actor_id: response.actor_id.clone(), device_id: response.device_id.to_string(),
                         joined_at: None, foci_preferred: None,
                         participant_id: Some(response.participant_id.clone()),
