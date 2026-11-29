@@ -1,5 +1,25 @@
 use anyhow::Result;
 
+/// Tier: live. Three native issuers, Stations and independent durable stores.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_exclusion() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_exclusion",
+    )
+    .await
+}
+
+/// Tier: live. The recovering member's home is offline before its epoch root backup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_personal_backup() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_personal_backup",
+    )
+    .await
+}
+
 /// Gating: 2133 requires owned native services and isolated PostgreSQL.
 ///
 /// Tier: live

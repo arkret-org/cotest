@@ -1,5 +1,7 @@
 //! Reconcile a real remote Add that reaches the home after its recovery fence.
+pub(in crate::conformance::recovery_transaction_faults::native) mod availability;
 mod rekey;
+mod replacement;
 mod successor;
 
 use std::time::Duration;
@@ -359,6 +361,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
             &claim.claims[0],
             &delivery,
             &scope,
+            old_group.epoch(),
         )
         .await?;
         let message_content = arkret::ContentBlock::text("queued on the old member device");

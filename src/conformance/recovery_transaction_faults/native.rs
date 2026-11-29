@@ -411,6 +411,15 @@ pub fn run_native_recovery_fault_case(
 async fn run_owned_native_case(case: &str) -> Result<()> {
     if matches!(
         case,
+        "three_station_exclusion" | "three_station_personal_backup"
+    ) {
+        return crate::harness::heap_future(|| {
+            inventory::federation::availability::run(case == "three_station_personal_backup")
+        })
+        .await;
+    }
+    if matches!(
+        case,
         "federated_inventory" | "federated_successor_inventory" | "federated_rekey"
     ) {
         return crate::harness::heap_future(|| inventory::federation::run(case)).await;

@@ -217,5 +217,12 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let client = deployment
         .station
         .client_with_founding_device_grant(&principal, issued.session_grant.into_string())?;
-    Member::from_client(client, deployment.account.clone())
+    let member = Member::from_client(client, deployment.account.clone())?;
+    crate::harness::register_event_signing_identity(
+        &member.client.actor,
+        member.key.to_bytes(),
+        member.method.to_string(),
+        member.account.station_id.clone(),
+    );
+    Ok(member)
 }

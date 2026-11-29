@@ -919,6 +919,7 @@ pub(crate) async fn consume_member_welcome(
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
     welcome: &arkret_wire::MlsWelcomeDelivery,
     scope: &ScopeRef,
+    epoch: u64,
 ) -> Result<()> {
     let bob_signer = bob.mls_identity()?;
     let receipt = bob_signer.sign_recipient_mls_durable_receipt(
@@ -938,7 +939,7 @@ pub(crate) async fn consume_member_welcome(
             recipient_id: bob.account.station_id.clone(),
             realm_id: scope.realm_id().clone(),
             mls_group_id: scope.canonical_mls_group_id()?,
-            mls_epoch: 1,
+            mls_epoch: epoch,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest: welcome.durable_receipt_digest()?,
             durable_at: chrono::Utc::now(),
@@ -1152,7 +1153,7 @@ pub(crate) async fn bind_recovery_direct(
         .send()
         .await?
         .error_for_status()?;
-    consume_member_welcome(peer, &request.claim_request_id, item, &welcome, &scope).await?;
+    consume_member_welcome(peer, &request.claim_request_id, item, &welcome, &scope, 1).await?;
     let (coordinates, basis) = tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             if let Ok(DirectConversationResolveResponseBody::Provisional {
@@ -2259,6 +2260,7 @@ async fn run(
         &claim,
         &welcome,
         &scope,
+        1,
     )
     .await?;
 

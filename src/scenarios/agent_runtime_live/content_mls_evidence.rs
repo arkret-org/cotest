@@ -18,12 +18,13 @@ pub(crate) fn durable_group(group: &mut arkret::ArkretMlsGroup, path: &std::path
     Ok(())
 }
 
-async fn current(scene: &GrantFixture, scope: &ScopeRef) -> Result<arkret_wire::MlsGroupValue> {
-    let snapshot = scene
-        .deployment
-        .controller
+pub(crate) async fn current_group(
+    client: &crate::harness::TestActorClient,
+    scope: &ScopeRef,
+) -> Result<arkret_wire::MlsGroupValue> {
+    let snapshot = client
         .sdk()
-        .realm_state_snapshot_head(&scene.realm)
+        .realm_state_snapshot_head(scope.realm_id())
         .await?;
     snapshot
         .current_state_entries
@@ -203,7 +204,7 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
     );
     let recipient_path = journal.path().join("recipient-epoch-one.json");
     durable_group(&mut recipient, &recipient_path)?;
-    let base = current(&scene, &scope).await?;
+    let base = current_group(&scene.deployment.controller, &scope).await?;
     ensure!(base.epoch == 1 && group.epoch() == 1 && recipient.epoch() == 1);
     let binding = arkret::MlsGovernanceBindingPayload::new(
         scope.clone(),
