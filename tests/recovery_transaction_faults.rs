@@ -131,3 +131,13 @@ async fn recovery_native_federated_member_rekey() -> Result<()> {
     )
     .await
 }
+
+/// Tier: live. Separate native Stations, replacement backup and governing send fence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two owned Coland and Coauth deployments with PostgreSQL"]
+async fn recovery_native_federated_root_confirmation() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_root_confirmation",
+    )
+    .await
+}

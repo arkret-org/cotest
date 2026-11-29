@@ -20,6 +20,7 @@ pub(super) async fn run(
     old_message: &Event,
     home_db: &str,
     governor_db: &str,
+    root_confirmation: Option<(&recovery::RecoveryAuthority, u64)>,
 ) -> Result<()> {
     let entry = inventory
         .entries
@@ -59,12 +60,12 @@ pub(super) async fn run(
     .await?;
     let prior = established.verified_leaf_bindings()?;
     let super::replacement::Replacement {
-        group,
+        mut group,
         joined,
+        middle,
         removed,
         final_state,
         indices,
-        ..
     } = super::replacement::replace(
         member,
         governor,
@@ -106,6 +107,29 @@ pub(super) async fn run(
                 .iter()
                 .all(|l| l.signature_key.as_str() != old.endpoint.signature_key_base64url))
     );
+    if let Some((authority, generation)) = root_confirmation {
+        ensure!(established.install_accepted_commit(&joined, &base)? == middle.epoch);
+        ensure!(established.install_accepted_commit(&removed, &middle)? == final_state.epoch);
+        let bindings = group.retained_verified_leaf_bindings()?;
+        established.install_verified_leaf_bindings(bindings.clone())?;
+        group.install_verified_leaf_bindings(bindings)?;
+        super::root_confirmation::run(
+            member,
+            other,
+            governor,
+            established,
+            &mut group,
+            inventory,
+            entry,
+            &removed,
+            old_message,
+            home_db,
+            governor_db,
+            authority,
+            generation,
+        )
+        .await?;
+    }
     let response = old
         .client
         .post("/_arkret/self/events")

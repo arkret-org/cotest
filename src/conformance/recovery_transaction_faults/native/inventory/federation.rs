@@ -2,6 +2,7 @@
 pub(in crate::conformance::recovery_transaction_faults::native) mod availability;
 mod rekey;
 mod replacement;
+mod root_confirmation;
 mod successor;
 
 use std::time::Duration;
@@ -322,7 +323,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         )
         .await?;
     let delivery = mls::signed_welcome(&g, &event, &h, &add.welcome)?;
-    if case == "federated_rekey" {
+    if matches!(case, "federated_rekey" | "federated_root_confirmation") {
         let winner =
             welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery)).await?;
         human::ensure_commit_signed_by(&winner, &governor.station)?;
@@ -408,6 +409,10 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
                 &message,
                 &h_db,
                 &g_db,
+                (case == "federated_root_confirmation").then_some((
+                    &keys,
+                    completed.request.terminal_receipt.new_model_generation_ref,
+                )),
             )
         })
         .await;

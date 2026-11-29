@@ -414,6 +414,66 @@ async fn publish_root(
     generation: u64,
     database: &str,
 ) -> Result<Value> {
+    let (root, packet) = put_and_open_root(
+        member,
+        group,
+        genesis_ref,
+        pcr_cut,
+        final_view,
+        generation,
+        database,
+        material
+            .packet
+            .encryption
+            .recipient_key_ref
+            .as_deref()
+            .context("recipient")?,
+        material
+            .packet
+            .recovery_policy_ref
+            .as_ref()
+            .context("policy")?,
+        &material.recipient_public,
+        &material.recipient,
+    )
+    .await?;
+    ensure!(root.root_ref != material.root.root_ref);
+    let winner = final_view.event.event_id.to_string();
+    let (terminal, step_count): (Value, i64) = query(database, move |db| {
+        let row = db.query_one(
+            "SELECT scope_cleanup,
+                    (SELECT count(*) FROM content_recovery_group_commits c
+                     WHERE c.authorization_event_ref=r.authorization_event_ref AND c.scope_key=r.scope_key)
+             FROM content_recovery_group_commits r WHERE event_ref=$1",
+            &[&winner],
+        )?;
+        Ok((row.get(0), row.get(1)))
+    }).await?;
+    ensure!(
+        step_count == 2
+            && terminal["winning_commit"]["commit_id"] == json!(final_view.commit.commit_id)
+            && terminal["root_refs"] == json!([root.root_ref])
+            && terminal["backup_refs"] == json!([packet.backup_id])
+            && terminal["remaining_old_leaf_count"] == 0
+    );
+
+    Ok(terminal)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn put_and_open_root(
+    member: &Member,
+    group: &arkret::ArkretMlsGroup,
+    genesis_ref: &arkret_wire::EventId,
+    pcr_cut: &arkret_wire::CommittedEventRef,
+    final_view: &CommittedEventFullView,
+    generation: u64,
+    database: &str,
+    recipient_ref: &str,
+    policy: &RecoveryPolicyRef,
+    recipient_public: &[u8; 32],
+    recipient: &[u8; 32],
+) -> Result<(ContentRootBackupEntry, KeyBackup)> {
     let client = &member.client;
     let realm = group.scope().realm_id();
     let declaration = accepted_full_view(client, &realm.event_id()).await?;
@@ -456,24 +516,18 @@ async fn publish_root(
                 device_generation_ref: generation,
             },
         },
-        recipient_key_ref: material
-            .packet
-            .encryption
-            .recipient_key_ref
-            .clone()
-            .context("recipient")?,
-        recovery_policy_ref: material
-            .packet
-            .recovery_policy_ref
-            .clone()
-            .context("policy")?,
-        domain_separation: material.packet.domain_separation.clone(),
+        recipient_key_ref: recipient_ref.to_owned(),
+        recovery_policy_ref: policy.clone(),
+        domain_separation: KeyBackupDomainSeparation {
+            subdomain: "content_epoch_root".into(),
+            aead_aad_extensions: Default::default(),
+        },
         series_id: arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?,
         series_sequence: 0,
         supersedes: None,
         custody: None,
     }
-    .seal(vec![root.clone()], &material.recipient_public, |input| {
+    .seal(vec![root.clone()], recipient_public, |input| {
         Ok(member.key.sign(input).to_bytes().to_vec())
     })?;
     let ack = client
@@ -496,10 +550,10 @@ async fn publish_root(
     })
     .await?;
     let stored: KeyBackup = serde_json::from_value(stored)?;
-    ensure!(stored == packet && root.root_ref != material.root.root_ref);
+    ensure!(stored == packet);
     let bag = arkret_crypto::content_history::open_content_root_backup(
         &stored,
-        &material.recipient,
+        recipient,
         |bytes, proof| {
             let raw = arkret_canonical::base64url_decode(proof.signature.as_str())
                 .map_err(|e| arkret_crypto::Error::Protocol(e.to_string()))?;
@@ -515,26 +569,7 @@ async fn publish_root(
     ensure!(
         matches!(bag.items.as_slice(),[SecretStorageEntry::ContentRoot(actual)] if actual==&root)
     );
-    let winner = final_view.event.event_id.to_string();
-    let (terminal, step_count): (Value, i64) = query(database, move |db| {
-        let row = db.query_one(
-            "SELECT scope_cleanup,
-                    (SELECT count(*) FROM content_recovery_group_commits c
-                     WHERE c.authorization_event_ref=r.authorization_event_ref AND c.scope_key=r.scope_key)
-             FROM content_recovery_group_commits r WHERE event_ref=$1",
-            &[&winner],
-        )?;
-        Ok((row.get(0), row.get(1)))
-    }).await?;
-    ensure!(
-        step_count == 2
-            && terminal["winning_commit"]["commit_id"] == json!(final_view.commit.commit_id)
-            && terminal["root_refs"] == json!([root.root_ref])
-            && terminal["backup_refs"] == json!([packet.backup_id])
-            && terminal["remaining_old_leaf_count"] == 0
-    );
-
-    Ok(terminal)
+    Ok((root, packet))
 }
 
 async fn refuse_old_message(
