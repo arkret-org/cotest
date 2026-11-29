@@ -3,6 +3,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) mod availability
 mod rekey;
 mod replacement;
 mod root_confirmation;
+mod succession_rekey;
 mod successor;
 
 use std::time::Duration;
@@ -183,6 +184,9 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     let (home, mut governor) = cross_station_agent_join::independent_stations(None)
         .await
         .context("start H and G with independent issuers")?;
+    if case == "federated_successor_rekey" {
+        return crate::harness::heap_future(|| succession_rekey::run(home, governor)).await;
+    }
     let h = Member::from_client(home.controller.clone(), home.account.clone())?;
     let g = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let project=governor.controller.create_realm_with(json!({"title":"Remote recovery project","public":false,"join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;

@@ -1,5 +1,14 @@
 use anyhow::Result;
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two native Coland and Coauth deployments with PostgreSQL"]
+async fn recovery_native_successor_rekey() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_successor_rekey",
+    )
+    .await
+}
+
 /// Tier: live. Two authorized leaves race distinct Removes against one dirty MLS head.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]

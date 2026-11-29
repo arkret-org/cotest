@@ -18,7 +18,7 @@ use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
 };
 use crate::scenarios::message_mls_cross_station_live::{install_bindings, submit_and_open};
 
-async fn current(owner: &Member, realm: &RealmId) -> Result<MlsGroupValue> {
+pub(super) async fn current(owner: &Member, realm: &RealmId) -> Result<MlsGroupValue> {
     crate::scenarios::agent_runtime_live::current_group(
         &owner.client,
         &ScopeRef::realm(realm.clone()),
@@ -27,7 +27,7 @@ async fn current(owner: &Member, realm: &RealmId) -> Result<MlsGroupValue> {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn add(
+pub(super) async fn add(
     owner: &Member,
     governor: &ArkretServer,
     target: &Member,
@@ -151,7 +151,7 @@ async fn occurrences(db: &str, event: &EventId) -> Result<(i64, i64)> {
     })
     .await
 }
-async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Result<()> {
+pub(super) async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Result<()> {
     use arkret_event_draft::EventPayloadExt as _;
     ensure!(occurrences(db, &item.event.event_id).await? == (1, 1));
     let realm = item.event.realm_id.to_string();
@@ -223,7 +223,7 @@ async fn remove_candidate(
         idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
     })
 }
-async fn create(
+pub(super) async fn create(
     governor: &ActualAgentDeployment,
     members: &[&ActualAgentDeployment],
     title: &str,

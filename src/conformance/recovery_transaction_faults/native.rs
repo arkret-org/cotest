@@ -423,6 +423,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
         case,
         "federated_inventory"
             | "federated_successor_inventory"
+            | "federated_successor_rekey"
             | "federated_rekey"
             | "federated_root_confirmation"
     ) {
