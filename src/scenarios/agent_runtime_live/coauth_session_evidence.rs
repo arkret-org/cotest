@@ -42,7 +42,7 @@ pub struct ActualAgentDeployment {
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
-    crate::harness::heap_future(|| actual_agent_deployment_configured(label, false))
+    crate::harness::heap_future(|| actual_agent_deployment_configured(label, false, None))
 }
 
 /// The terminal lifecycle driver configures a real issuer policy before its
@@ -50,12 +50,13 @@ pub fn actual_agent_deployment(
 pub fn actual_account_erasure_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
-    crate::harness::heap_future(|| actual_agent_deployment_configured(label, true))
+    crate::harness::heap_future(|| actual_agent_deployment_configured(label, true, None))
 }
 
-async fn actual_agent_deployment_configured(
+pub(crate) async fn actual_agent_deployment_configured(
     label: &str,
     erasure_policy: bool,
+    registration_burst: Option<u32>,
 ) -> Result<ActualAgentDeployment> {
     let mut port = reserve_port()?;
     let email_base = format!("http://127.0.0.1:{}", port.port());
@@ -154,6 +155,13 @@ async fn actual_agent_deployment_configured(
     let client_id = "01GFWR28C4KNE04WG3HKXB7C9R";
     coauth.config.as_file_mut().seek(SeekFrom::Start(0))?;
     let mut config: serde_json::Value = serde_saphyr::from_reader(coauth.config.as_file_mut())?;
+    if let Some(burst) = registration_burst {
+        // Every browser in a multi-account process fixture connects over loopback.
+        config["rate_limiting"]["registration"] = json!({"burst":burst,"per_second":3.0/3600.0});
+        config["rate_limiting"]["login"]["per_ip"] = json!({"burst":burst,"per_second":3.0/60.0});
+        config["rate_limiting"]["email_authentication"]["per_ip"] =
+            json!({"burst":burst,"per_second":1.0/60.0});
+    }
     if erasure_policy {
         ensure!(
             config

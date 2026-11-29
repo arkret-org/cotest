@@ -37,6 +37,7 @@ pub(super) async fn add(
     members: &[&Member],
     seed: u8,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
+    let before = group.retained_verified_leaf_bindings()?;
     let identity = welcome::publish_one(target).await?;
     let (claim, _, intent) =
         welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?;
@@ -48,8 +49,16 @@ pub(super) async fn add(
     group.install_accepted_commit(&accepted, base)?;
     let mut joined =
         ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &accepted)?;
-    install_bindings(group, members).await?;
-    install_bindings(&mut joined, members).await?;
+    crate::scenarios::message_mls_cross_station_live::install_bindings_with_prior(
+        group, members, &before,
+    )
+    .await?;
+    crate::scenarios::message_mls_cross_station_live::install_bindings_with_prior(
+        &mut joined,
+        members,
+        &before,
+    )
+    .await?;
     let journal = tempfile::tempdir()?;
     crate::scenarios::agent_runtime_live::durable_group(
         &mut joined,

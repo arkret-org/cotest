@@ -1,4 +1,5 @@
 //! Recover one real Device leaf from a governance roster at its Account Station.
+pub(super) mod pages;
 use std::collections::BTreeMap;
 
 use arkret::{
@@ -12,6 +13,11 @@ use arkret_wire::EventId;
 
 use super::*;
 use crate::harness::{ArkretServer, CanonicalJsonBody as _};
+
+pub(super) enum Check {
+    Originals,
+    Pages(Vec<Member>),
+}
 
 struct Materials {
     genesis: MlsGroupStateMaterialResponseBody,

@@ -174,9 +174,16 @@ pub async fn run_cross_station_expired_session() -> Result<()> {
 pub(crate) async fn independent_stations(
     observer: Option<std::net::SocketAddr>,
 ) -> Result<(ActualAgentDeployment, ActualAgentDeployment)> {
-    let mut home = coauth_session_evidence::actual_agent_deployment("sidecar-owning-h")
+    let home = coauth_session_evidence::actual_agent_deployment("sidecar-owning-h")
         .await
         .context("H: normal Coauth tenant/controller onboarding")?;
+    independent_stations_with_home(home, observer).await
+}
+
+pub(crate) async fn independent_stations_with_home(
+    mut home: ActualAgentDeployment,
+    observer: Option<std::net::SocketAddr>,
+) -> Result<(ActualAgentDeployment, ActualAgentDeployment)> {
     let mut governor = coauth_session_evidence::actual_agent_deployment("sidecar-governor-g")
         .await
         .context("G: normal Coauth tenant/controller onboarding")?;

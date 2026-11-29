@@ -182,9 +182,21 @@ async fn proof(database: &str, table: &'static str, welcome: String) -> Result<V
 pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     case: &str,
 ) -> Result<()> {
-    let (home, mut governor) = cross_station_agent_join::independent_stations(None)
-        .await
-        .context("start H and G with independent issuers")?;
+    let (home, mut governor) = if case == "federated_mixed_roster_pages" {
+        let home = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
+            "sidecar-owning-h", false, Some(7),
+        ).await?;
+        cross_station_agent_join::independent_stations_with_home(home, None).await
+    } else {
+        cross_station_agent_join::independent_stations(None).await
+    }.context("start H and G with independent issuers")?;
+    let roster_check = match case {
+        "federated_recovery_roster" => Some(roster::Check::Originals),
+        "federated_mixed_roster_pages" => {
+            Some(roster::Check::Pages(roster::pages::members(&home).await?))
+        }
+        _ => None,
+    };
     if case == "federated_successor_rekey" {
         return crate::harness::heap_future(|| succession_rekey::run(home, governor)).await;
     }
@@ -330,7 +342,10 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     let delivery = mls::signed_welcome(&g, &event, &h, &add.welcome)?;
     if matches!(
         case,
-        "federated_rekey" | "federated_root_confirmation" | "federated_recovery_roster"
+        "federated_rekey"
+            | "federated_root_confirmation"
+            | "federated_recovery_roster"
+            | "federated_mixed_roster_pages"
     ) {
         let winner =
             welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery)).await?;
@@ -417,7 +432,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
                 &message,
                 &h_db,
                 &g_db,
-                case == "federated_recovery_roster",
+                roster_check,
                 (case == "federated_root_confirmation").then_some((
                     &keys,
                     completed.request.terminal_receipt.new_model_generation_ref,

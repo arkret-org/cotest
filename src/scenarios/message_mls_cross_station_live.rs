@@ -106,6 +106,14 @@ pub trait CrossStationCallObserver: Send + Sync {
 /// Bind every actual occupied leaf to the accepted founding device facts,
 /// not the isolated cryptography test helper's synthetic authorization ID.
 pub async fn install_bindings(group: &mut ArkretMlsGroup, members: &[&Member]) -> Result<()> {
+    install_bindings_with_prior(group, members, &[]).await
+}
+
+pub(crate) async fn install_bindings_with_prior(
+    group: &mut ArkretMlsGroup,
+    members: &[&Member],
+    prior: &[arkret::MlsVerifiedLeafBinding],
+) -> Result<()> {
     let mut bindings = Vec::new();
     for leaf in group.active_author_leaves() {
         let arkret::AuthorLeafCredential::Basic { identity } = leaf.credential else {
@@ -120,6 +128,16 @@ pub async fn install_bindings(group: &mut ArkretMlsGroup, members: &[&Member]) -
                         == leaf.signature_key.as_slice()
             })
             .context("an occupied leaf has no provisioned member")?;
+        if let Some(binding) = prior.iter().find(|binding|
+            binding.leaf_index == leaf.leaf_index && binding.actor_id == actor
+                && binding.device_authorize_event_id.as_ref() == Some(&member.authorize_event_id)
+                && binding.endpoint == arkret_models_crypto::MlsEndpointIdentity::human_device(
+                    member.account.principal_id.clone(), member.device.clone())
+                && binding.signature_key.as_str() == arkret_canonical::base64url_encode(&leaf.signature_key)
+        ) {
+            bindings.push(binding.clone());
+            continue;
+        }
         let authorization = accepted_full_view(&member.client, &member.authorize_event_id).await?;
         ensure!(authorization.event.kind == EventKind::DeviceAuthorize);
         ensure!(authorization.commit.event_ref == member.authorize_event_id);
