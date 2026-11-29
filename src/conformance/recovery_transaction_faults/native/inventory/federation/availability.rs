@@ -1,4 +1,5 @@
 //! Native three-Station exclusion, recovery and exact replay.
+mod concurrent;
 mod newcomer;
 mod personal;
 mod reconnect;
@@ -179,6 +180,49 @@ async fn backup_count(db: &str) -> Result<i64> {
     })
     .await
 }
+
+async fn remove_candidate(
+    author: &Member,
+    group: &mut ArkretMlsGroup,
+    departed: &Member,
+    base: &MlsGroupValue,
+) -> Result<MlsCommitSubmission> {
+    let head = &base.current_mls_commit_event_ref;
+    let binding = MlsGovernanceBindingPayload::new(
+        base.effective_scope.clone(),
+        Some(head.clone()),
+        base.epoch,
+        base.epoch + 1,
+        base.current_key_access_revision,
+    )?;
+    let remove = group.remove_members_by_actor_with_governance_binding(
+        std::slice::from_ref(&departed.actor),
+        &binding,
+    )?;
+    let payload = mls::commit_payload_with_public_material(
+        &author.client,
+        group,
+        head.clone(),
+        base.current_key_access_revision,
+        &remove.commit,
+        binding,
+    )
+    .await?;
+    let event = author
+        .client
+        .author_event(
+            base.effective_scope.realm_id().as_str(),
+            EventKind::MlsCommit.as_str(),
+            serde_json::to_value(payload)?,
+        )
+        .await?;
+    Ok(MlsCommitSubmission {
+        recovery_source: None,
+        commit_event: event,
+        welcomes: vec![],
+        idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
+    })
+}
 async fn create(
     governor: &ActualAgentDeployment,
     members: &[&ActualAgentDeployment],
@@ -246,6 +290,9 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         site.station
             .restart_with_federation_mesh(&[urls[(i + 1) % 3].clone(), urls[(i + 2) % 3].clone()])
             .await?;
+    }
+    if case == "three_station_concurrent_rekey" {
+        return crate::harness::heap_future(|| concurrent::run(&mut governor, &home, &third)).await;
     }
     if case == "three_station_unkeyed_membership" {
         return crate::harness::heap_future(|| newcomer::run(&governor, &home, &third)).await;
@@ -449,40 +496,9 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     let before = backup_count(&home_db).await?;
     let mut governor_group =
         ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(checkpoint.reopen()?)?)?;
-    let binding = MlsGovernanceBindingPayload::new(
-        dirty.effective_scope.clone(),
-        Some(head.clone()),
-        dirty.epoch,
-        dirty.epoch + 1,
-        dirty.current_key_access_revision,
-    )?;
-    let remove = governor_group.remove_members_by_actor_with_governance_binding(
-        std::slice::from_ref(&old.actor),
-        &binding,
-    )?;
-    let payload = mls::commit_payload_with_public_material(
-        &owner.client,
-        &governor_group,
-        head.clone(),
-        dirty.current_key_access_revision,
-        &remove.commit,
-        binding,
-    )
-    .await?;
-    let event = owner
-        .client
-        .author_event(
-            realm.as_str(),
-            EventKind::MlsCommit.as_str(),
-            serde_json::to_value(payload)?,
-        )
-        .await?;
-    let request = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
-        recovery_source: None,
-        commit_event: event.clone(),
-        welcomes: vec![],
-        idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
-    });
+    let candidate = remove_candidate(&owner, &mut governor_group, &old, &dirty).await?;
+    let event = candidate.commit_event.clone();
+    let request = SelfAuthoritySubmitRequestBody::MlsCommit(candidate);
     let lost = crate::harness::withhold_station_receipt(
         owner
             .client

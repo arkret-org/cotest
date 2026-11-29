@@ -412,6 +412,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
     if matches!(
         case,
         "three_station_exclusion"
+            | "three_station_concurrent_rekey"
             | "three_station_personal_backup"
             | "three_station_unkeyed_membership"
     ) {

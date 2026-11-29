@@ -52,10 +52,23 @@ impl Serialize for NonProtocolTestBody {
 /// Forward all signed headers and exact body bytes using the real Station's TLS client.
 /// Once the Station accepts the request, close the caller's socket before sending a receipt.
 pub(crate) async fn withhold_station_receipt(builder: reqwest::RequestBuilder) -> Result<Vec<u8>> {
+    let (status, bytes) = relay_without_receipt(builder, None).await?;
+    anyhow::ensure!(
+        status == reqwest::StatusCode::OK,
+        "Station declined fault-injection request: {status} {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    Ok(bytes)
+}
+
+/// A shared barrier releases concurrent relays only once each has read its entire signed request.
+pub(crate) async fn relay_without_receipt(
+    builder: reqwest::RequestBuilder,
+    gate: Option<&tokio::sync::Barrier>,
+) -> Result<(reqwest::StatusCode, Vec<u8>)> {
     use std::time::Duration;
 
-    use anyhow::{Context as _, bail, ensure};
-    use reqwest::StatusCode;
+    use anyhow::{Context as _, ensure};
     use reqwest::header::{CONTENT_LENGTH, HOST, HeaderMap, HeaderName, HeaderValue};
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
     let (upstream, request) = builder.build_split();
@@ -108,6 +121,9 @@ pub(crate) async fn withhold_station_receipt(builder: reqwest::RequestBuilder) -
         headers.remove(HOST);
         let mut bytes = vec![0; length];
         incoming.read_exact(&mut bytes).await?;
+        if let Some(gate) = gate {
+            gate.wait().await;
+        }
         let response = upstream
             .request(method, target)
             .headers(headers)
@@ -115,14 +131,10 @@ pub(crate) async fn withhold_station_receipt(builder: reqwest::RequestBuilder) -
             .send()
             .await?;
         let status = response.status();
-        if status != StatusCode::OK {
-            let problem: arkret_wire::Problem = response.json().await?;
-            bail!("Station declined fault-injection request: {status} {problem:?}");
-        }
         // No response bytes are written to the downstream socket.
         let receipt = response.bytes().await?.to_vec();
         drop(incoming);
-        anyhow::Ok(receipt)
+        anyhow::Ok((status, receipt))
     };
     let (forwarded, received) = tokio::time::timeout(Duration::from_secs(40), async {
         tokio::join!(relay, downstream.send())
