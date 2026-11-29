@@ -51,5 +51,29 @@ a live coland instance.
 - A Realm member lacking `ak.call.join` is refused with 403
   `capability_denied`; granting the capability admits them.
 
+## Two-browser federation and renewal
+
+Use two independent browser profiles and current human accounts. Run once with
+both accounts on the same Station, then move the callee to a second Station.
+Give each Station a TURN service with a distinct shared secret. Configure the
+encrypted Realm to use the first Station's LiveKit focus.
+
+1. Start a direct voice call and a direct video call from chat. On the other
+   device measure the incoming ringtone and accept. Verify the signed join
+   names the accepting account and device. Each browser requests ICE from its
+   own Station. A direct call makes no SFU token request.
+2. Repeat both media modes as group calls. Both browsers request credentials
+   through their own authenticated Station. The participant bindings identify
+   the Realm-assigned issuer and each device's own participant handle.
+3. Check inbound audio energy increases on both devices while remote audio is
+   playing. For video, also check decoded and displayed frames increase on both
+   devices. For voice only, check the absence of inbound video frames.
+4. In the cross-Station setup require TURN on both Stations and repeat direct
+   and group video calls. Use short-lived credentials. Check the selected local
+   candidate on each device is a relay both before and after renewal, the
+   selected route changes, and media counters keep advancing. Check both home
+   Stations issued new ICE credentials. For the group call, check both devices
+   obtained renewed SFU bindings for their original participant handles.
+
 Spec: crypto-media/media-service-binding.md §5/§8.1, bindings/livekit.md §2/§5,
 conformance/conformance-vectors.md §12.10/§12.16-§12.19.

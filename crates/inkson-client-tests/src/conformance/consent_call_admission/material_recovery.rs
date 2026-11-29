@@ -52,8 +52,7 @@ pub(super) async fn run(
     ))
     .await?;
     let _signer = ActiveEndpointSigner::install(sender)?;
-    let material =
-        inkson::signal::key_material_for_scope(&producer.state_store(), realm.as_str(), None)?;
+    let material = inkson::signal::key_material_for_scope(&producer.state_store(), realm.as_str())?;
     let mut payload = inkson::signal::SignalPayload::CallSignal {
         call_id: call.clone(),
         sequence: 301,
@@ -170,7 +169,7 @@ pub(super) async fn run(
         actor_id: holder.actor.clone(),
         device_id: holder.device.clone(),
         focus_id: "consent-native".into(),
-        capability_refs: Vec::new(),
+        capability_refs: None,
         desired_media: Some(
             arkret_models_collaboration::objects::media::CallMediaDesiredMedia {
                 audio: Some(true),

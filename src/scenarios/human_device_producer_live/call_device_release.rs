@@ -70,7 +70,7 @@ pub(super) async fn run(
         actor_id: ActorId::account(account.clone()),
         device_id: DEVICE_C.parse()?,
         focus_id: "device-final-cut".into(),
-        capability_refs: Vec::new(),
+        capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
             kind: CallVoluntaryJoinKind::Voluntary,

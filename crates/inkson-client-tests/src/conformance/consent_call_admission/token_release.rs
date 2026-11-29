@@ -43,7 +43,7 @@ pub(super) async fn run(
                 actor_id: holder.actor.clone(),
                 device_id: holder.device.clone(),
                 focus_id: "consent-native".into(),
-                capability_refs: Vec::new(),
+                capability_refs: None,
                 desired_media: Some(
                     arkret_models_collaboration::objects::media::CallMediaDesiredMedia {
                         audio: Some(true),

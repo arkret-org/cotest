@@ -77,7 +77,7 @@ pub(super) async fn exercise(
         actor_id: alice.actor.clone(),
         device_id: alice.device.clone(),
         focus_id: focus_id.into(),
-        capability_refs: Vec::new(),
+        capability_refs: None,
         desired_media: None,
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
             kind: CallVoluntaryJoinKind::Voluntary,

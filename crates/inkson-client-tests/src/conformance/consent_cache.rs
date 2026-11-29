@@ -237,7 +237,7 @@ fn invited_token(
         actor_id: context.holder.actor.clone(),
         device_id: context.holder.device.clone(),
         focus_id: "consent-focus".to_owned(),
-        capability_refs: vec![],
+        capability_refs: None,
         desired_media: Some(CallMediaDesiredMedia {
             audio: Some(media.audio),
             video: Some(media.video),
@@ -1733,7 +1733,6 @@ async fn presence_attempt(
     let material = inkson::signal::key_material_for_scope(
         &native.state_store(),
         context.realm.as_str(),
-        None,
     )?;
     let payload = inkson::signal::SignalPayload::Presence {
         state: "online".into(),

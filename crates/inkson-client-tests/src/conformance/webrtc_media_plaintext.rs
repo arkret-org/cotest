@@ -217,7 +217,7 @@ fn media_join_request(
             arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
             arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         ),
-        join_context: arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(
+        join_context: Some(arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(
             arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:
                     arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
@@ -231,7 +231,7 @@ fn media_join_request(
                     jws: "unused_by_plaintext_policy_gate".to_owned(),
                 },
             },
-        ),
+        )),
         realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
         call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
         actor_id: "ak:did_core:web:alice.example".to_owned(),
