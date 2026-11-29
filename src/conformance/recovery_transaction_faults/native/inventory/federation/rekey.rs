@@ -20,6 +20,7 @@ pub(super) async fn run(
     old_message: &Event,
     home_db: &str,
     governor_db: &str,
+    verify_roster: bool,
     root_confirmation: Option<(&recovery::RecoveryAuthority, u64)>,
 ) -> Result<()> {
     let entry = inventory
@@ -107,6 +108,28 @@ pub(super) async fn run(
                 .iter()
                 .all(|l| l.signature_key.as_str() != old.endpoint.signature_key_base64url))
     );
+    if verify_roster {
+        ensure!(established.install_accepted_commit(&joined, &base)? == middle.epoch);
+        ensure!(established.install_accepted_commit(&removed, &middle)? == final_state.epoch);
+        return crate::harness::heap_future(|| {
+            super::roster::run(
+                member,
+                other,
+                home,
+                governor,
+                home_db,
+                governor_db,
+                &mut group,
+                established,
+                inventory,
+                genesis,
+                add,
+                &joined,
+                &removed,
+            )
+        })
+        .await;
+    }
     if let Some((authority, generation)) = root_confirmation {
         ensure!(established.install_accepted_commit(&joined, &base)? == middle.epoch);
         ensure!(established.install_accepted_commit(&removed, &middle)? == final_state.epoch);

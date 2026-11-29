@@ -425,6 +425,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "federated_successor_inventory"
             | "federated_successor_rekey"
             | "federated_rekey"
+            | "federated_recovery_roster"
             | "federated_root_confirmation"
     ) {
         return crate::harness::heap_future(|| inventory::federation::run(case)).await;

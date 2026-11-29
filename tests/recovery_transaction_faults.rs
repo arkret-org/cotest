@@ -1,6 +1,15 @@
 use anyhow::Result;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two native Stations, independent Coauth issuers and PostgreSQL"]
+async fn recovery_native_federated_roster() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_recovery_roster",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires two native Coland and Coauth deployments with PostgreSQL"]
 async fn recovery_native_successor_rekey() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
