@@ -44,38 +44,13 @@ pub(super) async fn run(
         .await?;
     let status = response.status();
     let body: Value = response.json().await?;
-    let reason = if status.is_success() {
-        body["reason_code"].as_str().map(str::to_owned)
-    } else {
-        Some(
-            serde_json::from_value::<arkret_wire::Problem>(body.clone())?
-                .code()
-                .to_owned(),
-        )
-    };
     ensure!(
-        reason.as_deref() == Some("epoch_update_required"),
-        "other member expected recovery fence, got {status} {body}"
+        status.is_success(),
+        "other member before home backup: {status} {body}"
     );
-    let denied_id = before.event_id.to_string();
-    let accepted_count: i64 = query(governor_db, move |db| {
-        Ok(db.query_one("SELECT count(*) FROM realm_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1", &[&denied_id])?.try_get(0)?)
-    }).await?;
-    ensure!(accepted_count == 0);
-    let policy: RecoveryPolicy =
-        serde_json::from_value(authority.policy_event.payload["value"].clone())?;
-    let keys =
-        arkret_crypto::identity_root::derive_identity_recovery_key_material(&authority.seed, 0)?;
-    let recipient = policy
-        .methods
-        .iter()
-        .filter_map(|method| match method {
-            RecoveryMethod::RecoveryUnlock { keys } => Some(keys),
-            _ => None,
-        })
-        .flatten()
-        .find(|key| key.backup_hpke.public_key_multibase == keys.backup_hpke_public_key_multikey)
-        .context("accepted policy lacks replacement backup recipient")?;
+    let first = accepted_full_view(&other.client, &before.event_id).await?;
+    ensure!(body["commit"] == json!(first.commit));
+    let (policy_ref, recipient_ref, keys) = recipient(authority)?;
     let (root, backup) = super::super::rekey::put_and_open_root(
         member,
         group,
@@ -84,11 +59,8 @@ pub(super) async fn run(
         removed,
         generation,
         home_db,
-        recipient.backup_hpke.key_agreement_ref.as_str(),
-        &RecoveryPolicyRef {
-            policy_id: policy.policy_id.clone(),
-            policy_version: policy.version,
-        },
+        &recipient_ref,
+        &policy_ref,
         &keys.backup_hpke_public_key,
         &keys.backup_hpke_serialized_private_key,
     )
@@ -106,14 +78,16 @@ pub(super) async fn run(
         "independent MLS members derived different roots or group coordinates"
     );
     let winner = removed.event.event_id.to_string();
-    let terminal: Option<Value> = query(governor_db, move |db| {
-            Ok(db.query_one("SELECT scope_cleanup FROM content_recovery_group_commits WHERE step='remove' AND event_ref=$1", &[&winner])?.try_get(0)?)
-        }).await?;
-    eprintln!(
-        "member refusal={reason:?}, home backup={}, root={}, governed Remove={}, terminal={terminal:?}",
-        backup.backup_id, root.root_ref, removed.commit.commit_id
+    let terminal: Value = query(home_db, move |db| {
+        Ok(db.query_one("SELECT r.scope_cleanup FROM content_recovery_scope_results r JOIN realm_commits c ON c.commit_id=r.winning_commit_id WHERE c.commit_json->>'event_ref'=$1", &[&winner])?.get(0))
+    }).await?;
+    ensure!(
+        query(governor_db, |db| Ok(db
+            .query_one("SELECT count(*) FROM content_recovery_scope_results", &[])?
+            .get::<_, i64>(0)))
+        .await?
+            == 0
     );
-    let terminal = terminal.context("home accepted and reopened the new epoch root but the governor has no confirmation for its winning Remove")?;
     let cleanup: ContentScopeCleanup = serde_json::from_value(terminal)?;
     let ContentScopeCleanup::Rekeyed {
         effective_scope,
@@ -124,7 +98,7 @@ pub(super) async fn run(
         backup_refs,
     } = cleanup
     else {
-        anyhow::bail!("governor did not confirm a rekey")
+        anyhow::bail!("home did not settle the rekey")
     };
     ensure!(
         effective_scope == entry.effective_scope
@@ -169,13 +143,12 @@ pub(super) async fn run(
     verify_original(&received, other)?;
     let envelope: arkret::EncryptedEnvelope =
         serde_json::from_value(received.event.payload["encrypted_content"].clone())?;
-    let material = crate::harness::content::original_material(
-        &member.client,
-        group,
+    let material = arkret_models_crypto::EventContentMaterial::from_original(
         &received.event,
         &envelope,
-    )
-    .await?;
+        root.root_context,
+        group.original_content_endpoint(&received.event)?,
+    )?;
     let domain = arkret::mls_basic_credential_identity(received.event.actual_signer())?;
     let header = envelope.reconstruct_pre_encryption_header(
         arkret::EncryptedPayloadScheme::EpochContentAead,
@@ -190,4 +163,35 @@ pub(super) async fn run(
         group.decrypt_payload(&ciphertext)? == arkret_canonical::canonical_json_bytes(&plaintext)?
     );
     Ok(())
+}
+
+pub(super) fn recipient(
+    authority: &recovery::RecoveryAuthority,
+) -> Result<(
+    RecoveryPolicyRef,
+    String,
+    arkret_crypto::identity_root::IdentityRecoveryKeyMaterial,
+)> {
+    let policy: RecoveryPolicy =
+        serde_json::from_value(authority.policy_event.payload["value"].clone())?;
+    let keys =
+        arkret_crypto::identity_root::derive_identity_recovery_key_material(&authority.seed, 0)?;
+    let recipient = policy
+        .methods
+        .iter()
+        .filter_map(|method| match method {
+            RecoveryMethod::RecoveryUnlock { keys } => Some(keys),
+            _ => None,
+        })
+        .flatten()
+        .find(|key| key.backup_hpke.public_key_multibase == keys.backup_hpke_public_key_multikey)
+        .context("accepted policy lacks replacement backup recipient")?;
+    Ok((
+        RecoveryPolicyRef {
+            policy_id: policy.policy_id.clone(),
+            policy_version: policy.version,
+        },
+        recipient.backup_hpke.key_agreement_ref.to_string(),
+        keys,
+    ))
 }

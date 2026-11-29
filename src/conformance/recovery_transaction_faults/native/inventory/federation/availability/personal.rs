@@ -196,7 +196,7 @@ pub(super) async fn run(
     let (count, isolated, private_results): (i64, Option<String>, i64) =
         query(governor_db, move |db| {
             let row = db.query_one(
-                "SELECT count(*),max(isolation_commit_id),count(scope_cleanup)
+                "SELECT count(*),max(isolation_commit_id),(SELECT count(*) FROM content_recovery_scope_results WHERE authorization_event_ref=$1 AND scope_key=$2)
             FROM content_recovery_group_commits WHERE authorization_event_ref=$1 AND scope_key=$2",
                 &[&auth, &scope],
             )?;
@@ -211,5 +211,27 @@ pub(super) async fn run(
     eprintln!(
         "new-root backup rows=0; governor recovery steps={count}, private results={private_results}, isolation={isolated:?}"
     );
-    Ok(())
+    home_station.start_external_process().await?;
+    home.coauth.restart_same_config().await?;
+    super::reconnect::run(
+        &mut home_station,
+        &mut home.coauth,
+        &replacement,
+        &replaced,
+        &inventory,
+        entry,
+        completed.request.terminal_receipt.new_model_generation_ref,
+        authority,
+        owner,
+        peer,
+        owner_group,
+        peer_group,
+        realm,
+        strand,
+        home_db,
+        governor_db,
+        third_db,
+        before,
+    )
+    .await
 }

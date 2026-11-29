@@ -89,6 +89,9 @@ impl Instrumentation {
     pub(super) fn station_before_insert(database: &str) -> Result<Self> {
         Self::install(database, "security_transactions", true)
     }
+    pub(super) fn before_root_backup(database: &str) -> Result<Self> {
+        Self::install(database, "key_backups", true)
+    }
     pub(super) fn issuer_fail_insert(database: &str) -> Result<Self> {
         Self::install(database, "recovery_completion_grant_issuances", false)
     }
@@ -111,6 +114,11 @@ impl Instrumentation {
             };
             db.batch_execute(&format!("BEGIN; CREATE SEQUENCE cotest_0191_recovery_fault_hits; CREATE FUNCTION cotest_0191_recovery_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('cotest_0191_recovery_fault_hits'); {action} RETURN NEW; END $$; CREATE TRIGGER cotest_0191_recovery_fault BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION cotest_0191_recovery_fault(); COMMIT;"))?;
             let run = (|| -> Result<()> {
+                if table == "key_backups" {
+                    // Keep the artificial wait bounded while both live message deliveries run.
+                    // PostgreSQL restores the connection's lock_timeout on leaving the trigger.
+                    db.batch_execute("ALTER FUNCTION cotest_0191_recovery_fault() SET lock_timeout TO '25s'")?;
+                }
                 let pid: i32 = db.query_one("SELECT pg_backend_pid()", &[])?.get(0);
                 if pause {
                     db.query_one("SELECT pg_advisory_lock(204301915)", &[])?;

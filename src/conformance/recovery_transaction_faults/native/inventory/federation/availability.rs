@@ -1,5 +1,6 @@
 //! Native three-Station exclusion, recovery and exact replay.
 mod personal;
+mod reconnect;
 
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
