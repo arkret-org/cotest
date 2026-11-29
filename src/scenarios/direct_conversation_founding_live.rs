@@ -913,7 +913,7 @@ fn founding_unit_for(
     Ok((realm_id, unit))
 }
 
-async fn consume_direct_welcome(
+pub(crate) async fn consume_member_welcome(
     bob: &Member,
     request_id: &arkret_wire::Base64UrlString,
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
@@ -1152,7 +1152,7 @@ pub(crate) async fn bind_recovery_direct(
         .send()
         .await?
         .error_for_status()?;
-    consume_direct_welcome(peer, &request.claim_request_id, item, &welcome, &scope).await?;
+    consume_member_welcome(peer, &request.claim_request_id, item, &welcome, &scope).await?;
     let (coordinates, basis) = tokio::time::timeout(Duration::from_secs(120), async {
         loop {
             if let Ok(DirectConversationResolveResponseBody::Provisional {
@@ -2253,7 +2253,7 @@ async fn run(
     )?;
     expect_rejected(&bob, &unconsumed, PARTICIPANT_DENIED).await?;
 
-    consume_direct_welcome(
+    consume_member_welcome(
         &bob,
         &claim_request.claim_request_id,
         &claim,

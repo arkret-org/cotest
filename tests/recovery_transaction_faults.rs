@@ -101,3 +101,13 @@ async fn recovery_native_federated_departed_leaf_and_unfinished_predecessor() ->
     )
     .await
 }
+
+/// Tier: live. H authenticates a replacement for an ordinary member of G's Realm.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two owned Coland and Coauth deployments with PostgreSQL"]
+async fn recovery_native_federated_member_rekey() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_rekey",
+    )
+    .await
+}

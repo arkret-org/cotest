@@ -1,8 +1,10 @@
 //! Reconcile a real remote Add that reaches the home after its recovery fence.
+mod rekey;
 mod successor;
 
 use std::time::Duration;
 
+use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_models_collaboration::mls_roster_authority::MlsAttestAddRequestBody;
 use arkret_wire::{CommittedEventFullView, RealmId};
 
@@ -173,7 +175,7 @@ async fn proof(database: &str, table: &'static str, welcome: String) -> Result<V
 }
 
 pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
-    with_successor: bool,
+    case: &str,
 ) -> Result<()> {
     let (home, mut governor) = cross_station_agent_join::independent_stations(None)
         .await
@@ -249,7 +251,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     let keys = recovery::prepare_recovery_authority(&fixture.client).await?;
     let candidate = recovery::prepare_native(&fixture, &keys.method, keys.seed).await?;
     let scope = ScopeRef::realm(realm.clone());
-    welcome::publish_one(&h)
+    let old_identity = welcome::publish_one(&h)
         .await
         .context("old endpoint publishes actual key package")?;
     let (claim, _, intent) =
@@ -318,7 +320,96 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         )
         .await?;
     let delivery = mls::signed_welcome(&g, &event, &h, &add.welcome)?;
-    let (ancestor, candidate) = if with_successor {
+    if case == "federated_rekey" {
+        let winner =
+            welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery)).await?;
+        human::ensure_commit_signed_by(&winner, &governor.station)?;
+        let (_, acknowledgement_token) = welcome::wait_for_welcome(&h, &delivery).await?;
+        let accepted = accepted_full_view(&h.client, &event.event_id).await?;
+        ensure!(accepted.commit == winner);
+        verify_original(&accepted, &g)?;
+        let mut old_group = arkret::ArkretMlsGroup::join_from_verified_welcome_delivery(
+            old_identity,
+            &delivery,
+            &accepted,
+        )?;
+        crate::scenarios::message_mls_cross_station_live::install_bindings(
+            &mut old_group,
+            &[&g, &h],
+        )
+        .await?;
+        let journal = tempfile::tempdir()?;
+        crate::scenarios::agent_runtime_live::durable_group(
+            &mut old_group,
+            &journal.path().join("old-device.json"),
+        )?;
+        ensure!(old_group.epoch() == 1);
+        use crate::harness::CanonicalJsonBody as _;
+        h.client
+            .post("/_arkret/self/device-messages/ack")
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledgement_token,
+            })?
+            .send()
+            .await?
+            .error_for_status()?;
+        crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
+            &h,
+            &intent.claim_request_id,
+            &claim.claims[0],
+            &delivery,
+            &scope,
+        )
+        .await?;
+        let message_content = arkret::ContentBlock::text("queued on the old member device");
+        let original = h.client.author_event(
+            realm.as_str(),
+            EventKind::MessageCreate.as_str(),
+            json!({"strand_id": strand, "track_name": "discussion", "content": message_content}),
+        ).await?;
+        let (message, _) = crate::harness::content::seal_device_message(
+            &h.client,
+            &mut old_group,
+            &event.event_id,
+            original,
+        )
+        .await
+        .context("old member sealing a real epoch-1 message")?;
+        let completed = candidate.submit_native().await?;
+        let grant = issue(&http, &origin, &completed).await?;
+        let client = accepted_client(&fixture, &completed, &grant)?;
+        let cut = &completed
+            .completion
+            .completion_attestation
+            .device_authorization_event_ref;
+        wait_prepared(&client, cut).await?;
+        let document = read_document(&client, cut).await?;
+        let inv: ContentRecoveryInventory = serde_json::from_slice(&document.1)?;
+        ensure!(
+            inv.pcr_cut == *cut
+                && inv.entries.len() == 3
+                && inv.replacement == document.0.replacement
+        );
+        let replacement = Member::from_client(client, h.account.clone())?;
+        return crate::harness::heap_future(|| {
+            rekey::run(
+                &replacement,
+                &h,
+                &g,
+                &fixture.server,
+                &governor.station,
+                &mut group,
+                &project_original,
+                &accepted,
+                &inv,
+                &message,
+                &h_db,
+                &g_db,
+            )
+        })
+        .await;
+    }
+    let (ancestor, candidate) = if case == "federated_successor_inventory" {
         // Supersede one episode while the original Add is still unresolved.
         let early = candidate.submit_native().await?;
         let grant = issue(&http, &origin, &early).await?;

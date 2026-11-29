@@ -7,7 +7,7 @@ use crate::scenarios::sidecar_authority_live::private_reply;
 
 pub const REVIEWED_MLS_CONTENT_CASES: [&str; 1] = ["mls_not_ready_for_payload"];
 
-fn durable_group(group: &mut arkret::ArkretMlsGroup, path: &std::path::Path) -> Result<()> {
+pub(crate) fn durable_group(group: &mut arkret::ArkretMlsGroup, path: &std::path::Path) -> Result<()> {
     use std::io::Write as _;
     let record = group.export_state_record()?;
     let mut file = std::fs::File::create(path)?;

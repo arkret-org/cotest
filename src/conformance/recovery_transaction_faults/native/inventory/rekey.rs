@@ -10,7 +10,10 @@ use crate::scenarios::call_recording_live::material_request;
 // The private PCR has no ordinary Realm snapshot. The replacement proposes
 // against the exact state frozen by preparation, then advances only on its
 // returned originals. PostgreSQL is an independent assertion, never client input.
-async fn check_current(database: &str, expected: &arkret_wire::MlsGroupValue) -> Result<()> {
+pub(super) async fn check_current(
+    database: &str,
+    expected: &arkret_wire::MlsGroupValue,
+) -> Result<()> {
     let key = arkret_canonical::canonical_json_string(&expected.effective_scope)?;
     let actual: Value = query(database, move |db| {
         Ok(db
@@ -46,7 +49,7 @@ pub(super) fn successor(
     })
 }
 
-async fn publish(
+pub(super) async fn publish(
     member: &Member,
     base: &Event,
     revision: u64,
@@ -74,7 +77,7 @@ async fn publish(
     ))
 }
 
-async fn submit(member: &Member, event: &Event) -> Result<CommittedEventFullView> {
+pub(super) async fn submit(member: &Member, event: &Event) -> Result<CommittedEventFullView> {
     let body = MlsCommitSubmission {
         commit_event: event.clone(),
         welcomes: vec![],
