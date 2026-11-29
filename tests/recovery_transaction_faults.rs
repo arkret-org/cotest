@@ -1,5 +1,15 @@
 use anyhow::Result;
 
+/// Tier: live. A member without an accepted leaf cannot interrupt existing writers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_unkeyed_membership() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_unkeyed_membership",
+    )
+    .await
+}
+
 /// Tier: live. Three native issuers, Stations and independent durable stores.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]

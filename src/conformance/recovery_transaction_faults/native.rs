@@ -411,12 +411,12 @@ pub fn run_native_recovery_fault_case(
 async fn run_owned_native_case(case: &str) -> Result<()> {
     if matches!(
         case,
-        "three_station_exclusion" | "three_station_personal_backup"
+        "three_station_exclusion"
+            | "three_station_personal_backup"
+            | "three_station_unkeyed_membership"
     ) {
-        return crate::harness::heap_future(|| {
-            inventory::federation::availability::run(case == "three_station_personal_backup")
-        })
-        .await;
+        return crate::harness::heap_future(|| inventory::federation::availability::run(case))
+            .await;
     }
     if matches!(
         case,

@@ -1,4 +1,5 @@
 //! Native three-Station exclusion, recovery and exact replay.
+mod newcomer;
 mod personal;
 mod reconnect;
 
@@ -38,35 +39,7 @@ async fn add(
     let identity = welcome::publish_one(target).await?;
     let (claim, _, intent) =
         welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?;
-    let binding = MlsGovernanceBindingPayload::new(
-        base.effective_scope.clone(),
-        Some(base.current_mls_commit_event_ref.clone()),
-        base.epoch,
-        base.epoch + 1,
-        base.current_key_access_revision,
-    )?;
-    let add = group.add_member_with_governance_binding(
-        &mls::claimed_keypackage_record(&claim.claims[0], target)?,
-        &binding,
-    )?;
-    let payload = mls::commit_payload_with_public_material(
-        &owner.client,
-        group,
-        base.current_mls_commit_event_ref.clone(),
-        base.current_key_access_revision,
-        &add.commit,
-        binding,
-    )
-    .await?;
-    let event = owner
-        .client
-        .author_event(
-            base.effective_scope.realm_id().as_str(),
-            EventKind::MlsCommit.as_str(),
-            serde_json::to_value(payload)?,
-        )
-        .await?;
-    let welcome = mls::signed_welcome(owner, &event, target, &add.welcome)?;
+    let (event, welcome) = prepare_add(owner, target, group, base, &claim.claims[0]).await?;
     let winner = welcome::submit_mls_commit(owner, &event, std::slice::from_ref(&welcome)).await?;
     let (_, token) = welcome::wait_for_welcome(target, &welcome).await?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
@@ -100,6 +73,45 @@ async fn add(
     )
     .await?;
     Ok((joined, accepted))
+}
+
+async fn prepare_add(
+    owner: &Member,
+    target: &Member,
+    group: &mut ArkretMlsGroup,
+    base: &MlsGroupValue,
+    claim: &arkret_models_crypto::KeyPackageClaimRecord,
+) -> Result<(Event, arkret_wire::MlsWelcomeDelivery)> {
+    let binding = MlsGovernanceBindingPayload::new(
+        base.effective_scope.clone(),
+        Some(base.current_mls_commit_event_ref.clone()),
+        base.epoch,
+        base.epoch + 1,
+        base.current_key_access_revision,
+    )?;
+    let add = group.add_member_with_governance_binding(
+        &mls::claimed_keypackage_record(claim, target)?,
+        &binding,
+    )?;
+    let payload = mls::commit_payload_with_public_material(
+        &owner.client,
+        group,
+        base.current_mls_commit_event_ref.clone(),
+        base.current_key_access_revision,
+        &add.commit,
+        binding,
+    )
+    .await?;
+    let event = owner
+        .client
+        .author_event(
+            base.effective_scope.realm_id().as_str(),
+            EventKind::MlsCommit.as_str(),
+            serde_json::to_value(payload)?,
+        )
+        .await?;
+    let welcome = mls::signed_welcome(owner, &event, target, &add.welcome)?;
+    Ok((event, welcome))
 }
 
 async fn message(
@@ -172,23 +184,41 @@ async fn create(
     members: &[&ActualAgentDeployment],
     title: &str,
 ) -> Result<(RealmId, String)> {
+    let project = create_visible(governor, members, title).await?;
+    for member in members {
+        join(member, governor, &project.0).await?;
+    }
+    Ok(project)
+}
+
+async fn join(
+    member: &ActualAgentDeployment,
+    governor: &ActualAgentDeployment,
+    realm: &RealmId,
+) -> Result<arkret_wire::RealmCommit> {
+    let accepted = cross_station_agent_join::controller_join(member, governor, realm).await?;
+    governor
+        .controller
+        .grant_realm_actions_to_client(
+            realm.as_str(),
+            &member.controller,
+            &["ak.event.read", "ak.message.create"],
+        )
+        .await?;
+    Ok(accepted)
+}
+
+async fn create_visible(
+    governor: &ActualAgentDeployment,
+    members: &[&ActualAgentDeployment],
+    title: &str,
+) -> Result<(RealmId, String)> {
     let mut visible = vec![governor.station.service_id().to_string()];
     visible.extend(members.iter().map(|m| m.station.service_id().to_string()));
     let project = governor.controller.create_realm_with(json!({
         "title":title, "public":false, "join_rule":"public", "plaintext_visible_services":visible
     })).await?;
     let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
-    for member in members {
-        cross_station_agent_join::controller_join(member, governor, &realm).await?;
-        governor
-            .controller
-            .grant_realm_actions_to_client(
-                realm.as_str(),
-                &member.controller,
-                &["ak.event.read", "ak.message.create"],
-            )
-            .await?;
-    }
     Ok((
         realm,
         project["default_strand_id"]
@@ -199,7 +229,7 @@ async fn create(
 }
 
 pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
-    replacing_device: bool,
+    case: &str,
 ) -> Result<()> {
     let mut governor = actual_agent_deployment("availability-governor").await?;
     let mut home = actual_agent_deployment("availability-departing").await?;
@@ -217,10 +247,13 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
             .restart_with_federation_mesh(&[urls[(i + 1) % 3].clone(), urls[(i + 2) % 3].clone()])
             .await?;
     }
+    if case == "three_station_unkeyed_membership" {
+        return crate::harness::heap_future(|| newcomer::run(&governor, &home, &third)).await;
+    }
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let old = Member::from_client(home.controller.clone(), home.account.clone())?;
     let peer = Member::from_client(third.controller.clone(), third.account.clone())?;
-    let recovery_authority = if replacing_device {
+    let recovery_authority = if case == "three_station_personal_backup" {
         Some(recovery::prepare_recovery_authority(&old.client).await?)
     } else {
         None
@@ -565,7 +598,7 @@ async fn require_unreadable(
         serde_json::from_value(serde_json::to_value(&view.event.payload)?)?;
     let envelope = msg
         .encrypted_content
-        .context("actual post-Remove ciphertext")?;
+        .context("committed encrypted content")?;
     let material = crate::harness::content::original_material(
         &reader.client,
         reader_group,
@@ -594,7 +627,7 @@ async fn require_unreadable(
             }
         )
         .is_err(),
-        "removed holder decrypted new epoch"
+        "endpoint outside the authorized epoch decrypted its content"
     );
     Ok(())
 }

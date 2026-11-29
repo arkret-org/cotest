@@ -74,11 +74,18 @@ pub async fn root_context(
         );
         let payload: MlsCommitPayload =
             serde_json::from_value(serde_json::to_value(&original.payload)?)?;
-        let previous = source
+        let previous = match source
             .committed_event_get(payload.base_group_state_ref())
-            .await?;
+            .await
+        {
+            Ok(read) => read,
+            Err(arkret_http_client::Error::Api { status: 404, .. }) => {
+                return shared_root_context(&source, group, reference).await;
+            }
+            Err(error) => return Err(error.into()),
+        };
         let arkret::CommittedEventView::Full(previous) = previous.value()? else {
-            anyhow::bail!("content lineage original withheld");
+            return shared_root_context(&source, group, reference).await;
         };
         original = previous.event.clone();
     };
@@ -87,9 +94,15 @@ pub async fn root_context(
         realm.digest_suite_code().digest_suite(),
         realm.digest_bytes(),
     );
-    let create = source.committed_event_get(&create_ref).await?;
+    let create = match source.committed_event_get(&create_ref).await {
+        Ok(read) => read,
+        Err(arkret_http_client::Error::Api { status: 404, .. }) => {
+            return shared_root_context(&source, group, reference).await;
+        }
+        Err(error) => return Err(error.into()),
+    };
     let arkret::CommittedEventView::Full(create) = create.value()? else {
-        anyhow::bail!("original content strategy withheld");
+        return shared_root_context(&source, group, reference).await;
     };
     let strategy = create.event.as_realm_create()?;
     let context = ContentRootContext {
@@ -100,6 +113,83 @@ pub async fn root_context(
         cipher_suite: group.group_ciphersuite_canonical_id()?.to_owned(),
         encryption_backup_strategy: strategy.object.initial_encryption_backup_strategy,
         backup_strategy_ref: create.event.event_id.clone(),
+    };
+    context.validate()?;
+    source.check_session()?;
+    Ok(context)
+}
+
+/// Resolve public coordinates for a member whose business read floor is
+/// later than the MLS Genesis or Realm creation. The caller has verified the
+/// exact installed epoch against its accepted original before entering here.
+async fn shared_root_context(
+    source: &arkret_http_client::own_station_results::OwnStationStateClient,
+    group: &ArkretMlsGroup,
+    reference: &EventId,
+) -> Result<ContentRootContext> {
+    let scope = group.scope();
+    let realm = scope.realm_id();
+    let snapshot = source
+        .snapshot_head(realm)
+        .await
+        .context("read the member's accepted Realm state")?;
+    let current: arkret_wire::MlsGroupValue = snapshot
+        .value()?
+        .current_state_entries
+        .iter()
+        .find_map(|entry| match entry {
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::MlsGroup { scope_ref },
+                value,
+                ..
+            } if scope_ref == scope => Some(serde_json::from_value(value.clone())),
+            _ => None,
+        })
+        .context("accepted MLS group for a member without the prejoin prefix")??;
+    ensure!(
+        current.effective_scope == *scope
+            && current.epoch >= group.epoch()
+            && (current.epoch != group.epoch()
+                || current.current_mls_commit_event_ref == *reference),
+        "accepted MLS current differs from the installed scope or epoch"
+    );
+    let http = source.http_client()?;
+    let mut nonce = [0; 32];
+    getrandom::fill(&mut nonce).map_err(anyhow::Error::msg)?;
+    let request = arkret_wire::RealmAuthorityBundleRequestBody {
+        realm_id: realm.clone(),
+        nonce: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(nonce))
+            .map_err(anyhow::Error::msg)?,
+    };
+    let bundle = garth::AuthorityClient::new(http.clone())
+        .resolve_authority(&request)
+        .await
+        .context("read the public Realm creation proof")?;
+    let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
+    let freshness =
+        arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce);
+    let authority = arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
+    ensure!(
+        authority.realm_id() == realm
+            && matches!(
+                arkret::GenesisGovernance::from_genesis(&bundle.genesis_event)?,
+                arkret::GenesisGovernance::Collaboration
+                    | arkret::GenesisGovernance::DirectConversation(_)
+            ),
+        "content strategy proof is for another Realm or purpose"
+    );
+    let context = ContentRootContext {
+        effective_scope: scope.clone(),
+        genesis_event_ref: current.genesis_event_ref,
+        epoch: group.epoch(),
+        group_state_ref: reference.clone(),
+        cipher_suite: group.group_ciphersuite_canonical_id()?.to_owned(),
+        encryption_backup_strategy: bundle
+            .genesis_event
+            .as_realm_create()?
+            .object
+            .initial_encryption_backup_strategy,
+        backup_strategy_ref: bundle.genesis_event.event_id.clone(),
     };
     context.validate()?;
     source.check_session()?;
