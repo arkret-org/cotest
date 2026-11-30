@@ -224,6 +224,7 @@ pub(crate) async fn activate_realm_successor(
     let mut handoff = RealmAuthorityHandoff {
         pcr_private_state_digest: None,
         management_private_state_digest: Some(management.digest()?),
+        mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
             change.event_id.as_str().as_bytes(),
         )),

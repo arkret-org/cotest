@@ -892,6 +892,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     let handoff = RealmAuthorityHandoff {
         pcr_private_state_digest: None,
         management_private_state_digest: None,
+        mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(Sha256::digest(b"cotest-handoff").into()),
         realm_id: realm_id.clone(),
         from_generation: 0,

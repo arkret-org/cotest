@@ -391,6 +391,7 @@ impl World {
             ClaimedEndpoint::Agent => (None, Vec::new(), Some(())),
         };
         let request = PeerKeyPackagesClaimFields {
+            target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,
             claim_request_id: claim_request_id.clone(),
