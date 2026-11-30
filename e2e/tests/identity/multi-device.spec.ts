@@ -190,9 +190,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
     expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
     const originalName = "Before device recovery";
-    if (cut === "none") {
-      await writeProfileName(foundingFlow!.page, originalName);
-    }
+    const originalEvent = cut === "none" ? await writeProfileName(foundingFlow!.page, originalName) : undefined;
 
     const replacement = await openFreshLoginBrowser(
       browser,
@@ -371,9 +369,13 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       if (cut === "none") {
         const unlockDialog = replacement.page.getByRole("dialog", { name: "Restore encryption keys", exact: true });
         await replacement.page.addLocatorHandler(unlockDialog, async () => {
-          await unlockDialog.getByRole("button", { name: "Not now", exact: true }).click();
+          try {
+            await unlockDialog.getByRole("button", { name: "Not now", exact: true }).click({ timeout: 3_000 });
+          } catch (error) {
+            if (await unlockDialog.isVisible()) throw error;
+          }
         });
-        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName);
+        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName, originalEvent!);
         await replacement.gotoHome();
         await hardLogoutViaAccountPage(replacement);
         await serverLoginViaCoauth(replacement.page, account);
@@ -404,9 +406,9 @@ type ProtocolResponse = {
 };
 
 async function openSettingsSection(user: JointUserPage, section: "account" | "encryption") {
-  await user.gotoSettings();
-  await user.page.locator(`.settings-nav-list [href="/settings/${section}"]`).click();
+  await user.page.goto(`/settings/${section}`, { waitUntil: "domcontentloaded" });
   await expect(user.page).toHaveURL(url => url.pathname === `/settings/${section}`);
+  await expect(user.page.locator(".settings-page")).toBeVisible({ timeout: 120_000 });
 }
 
 async function writeProfileName(user: JointUserPage, name: string) {
@@ -424,9 +426,10 @@ async function writeProfileName(user: JointUserPage, name: string) {
   const id = response.request().postDataJSON()?.profile_event?.event?.event_id;
   expect(id).toMatch(/^ak:event:/);
   expect(result.commit?.event_ref).toBe(id);
+  return id as string;
 }
 
-async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string) {
+async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string) {
   await openSettingsSection(user, "encryption");
   const panel = user.page.locator(".settings-personal-history");
   const restore = panel.locator(".restore-personal-history");
@@ -434,6 +437,27 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     await panel.locator(".refresh-personal-history").click();
     await expect(panel).toContainText(/opened and saved \d+\/[1-9]\d* personal originals\./, { timeout: 5_000 });
   }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
+  // Cut only delivery of the exact original already accepted by the Station.
+  const originalPath = (url: URL) => decodeURIComponent(url.pathname) === `/_arkret/self/committed-events/${originalEvent}`;
+  let withheld = 0;
+  await user.page.route(originalPath, async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    withheld++;
+    await route.abort("failed");
+  });
+  try {
+    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
+    await restore.click();
+    await expect(panel).toContainText(`Could not read personal original ${originalEvent}.`, { timeout: 120_000 });
+    expect(withheld).toBeGreaterThan(0);
+  } finally {
+    await user.page.unroute(originalPath);
+  }
+  await panel.locator(".refresh-personal-history").click();
+  const incomplete = /opened and saved (\d+)\/([1-9]\d*) personal originals\./;
+  await expect(panel).toContainText(incomplete, { timeout: 120_000 });
+  const [, saved, total] = (await panel.innerText()).match(incomplete)!;
+  expect(Number(saved)).toBeLessThan(Number(total));
   await enterSecretText(user.page, panel.locator("input[type=password]"), words);
   await restore.click();
   const complete = /opened and saved ([1-9]\d*)\/\1 personal originals\./;
