@@ -2,7 +2,7 @@
 
 use super::*;
 
-async fn refuse_event(
+pub(super) async fn refuse_event(
     controller: &TestActorClient,
     database: &str,
     event: Event,

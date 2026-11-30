@@ -61,7 +61,7 @@ pub(super) async fn pending(
     inventory: &ContentRecoveryInventory,
     reference: &BlobRef,
     head: arkret_wire::Hash,
-) -> Result<()> {
+) -> Result<ContentRecoveryCheckpoint> {
     let checkpoint = ContentRecoveryCheckpoint {
         state: ContentRecoveryState::Pending,
         pcr_cut: inventory.pcr_cut.clone(),
@@ -73,25 +73,7 @@ pub(super) async fn pending(
         cleanup_blob_ref: None,
         replacement: inventory.replacement.clone(),
     };
-    let event = arkret_wire::test_support::raw_event_at(
-        arkret_wire::event_kind_str::MLS_HISTORY_RECOVERY,
-        ScopeRef::realm(agent.agent_pcr.clone()),
-        agent.agent_account.principal_id.clone(),
-        agent.agent_account.station_id.clone(),
-        serde_json::to_value(checkpoint)?,
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
-    )?;
-    let signer = arkret_test_kit::seeded_signer_for_seed(
-        agent.runtime_key.to_bytes(),
-        agent.agent_did.clone(),
-        agent.verification_method.clone(),
-    );
-    let signed = arkret_test_kit::sign_verifiable_event(
-        event,
-        &signer,
-        agent.agent_pcr.digest_suite_code().digest_suite(),
-    )?
-    .expect_verifiable();
+    let signed = runtime_event(agent, &checkpoint)?;
     ensure!(signed.executed_by.is_none() && signed.actor_id == inventory.actor_id);
     let request = arkret_wire::AuthoritySubmitRequestBody::Event(
         crate::publication::initial_submission(signed.clone(), "")?,
@@ -124,5 +106,134 @@ pub(super) async fn pending(
     eprintln!(
         "Agent signed pending for its own prepared coverage; exact retry returned the original Commit"
     );
+    Ok(checkpoint)
+}
+
+fn runtime_event(
+    agent: &AgentRuntimeSession,
+    checkpoint: &ContentRecoveryCheckpoint,
+) -> Result<Event> {
+    let event = arkret_wire::test_support::raw_event_at(
+        arkret_wire::event_kind_str::MLS_HISTORY_RECOVERY,
+        ScopeRef::realm(agent.agent_pcr.clone()),
+        agent.agent_account.principal_id.clone(),
+        agent.agent_account.station_id.clone(),
+        serde_json::to_value(checkpoint)?,
+        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+    )?;
+    let signer = arkret_test_kit::seeded_signer_for_seed(
+        agent.runtime_key.to_bytes(),
+        agent.agent_did.clone(),
+        agent.verification_method.clone(),
+    );
+    Ok(arkret_test_kit::sign_verifiable_event(
+        event,
+        &signer,
+        agent.agent_pcr.digest_suite_code().digest_suite(),
+    )?
+    .expect_verifiable())
+}
+
+pub(super) async fn rejected_progress(
+    controller: &TestActorClient,
+    agent: &AgentRuntimeSession,
+    mut checkpoint: ContentRecoveryCheckpoint,
+    database: &str,
+) -> Result<()> {
+    let before = cleanup_state(database, &agent.key_authorization).await?;
+    let device = controller.principal.as_ref().context("custodian device")?;
+    let delegated = sign(
+        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::MlsHistoryRecovery>::new(
+            ScopeRef::realm(agent.agent_pcr.clone()),
+            ActorId::account(agent.agent_account.clone()),
+            checkpoint.clone(),
+        )?
+        .with_executed_by(ActorId::account(agent.controller_account.clone()))
+        .with_authorization_ref(
+            arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
+                .map_err(anyhow::Error::msg)?,
+        )
+        .into_intent(arkret_canonical::normalize_timestamp_canonical(Utc::now()))?
+        .author_with_digest_suite(agent.agent_pcr.digest_suite_code().digest_suite())?,
+        &DidUrl::new(format!("{}#{}", device.did, device.device_id)).map_err(anyhow::Error::msg)?,
+        device.device_signing_key.to_bytes(),
+    )?;
+    let refused_id = delegated.event_id.to_string();
+    super::super::pcr_evidence::refuse_event(
+        controller,
+        database,
+        delegated,
+        "kind_outside_controller_delegation",
+    )
+    .await?;
+
+    // A real inventory Blob is not evidence of completed group cleanup.
+    checkpoint.state = ContentRecoveryState::Ready;
+    checkpoint.restored_event_count = checkpoint.pcr_cut.stream_position + 1;
+    checkpoint.cleanup_completed = true;
+    checkpoint.cleanup_inventory_digest = Some(arkret_wire::Hash::new(
+        checkpoint
+            .inventory_blob_ref
+            .as_str()
+            .strip_prefix("ak:blob:")
+            .context("addressed inventory")?,
+    )?);
+    checkpoint.cleanup_blob_ref = Some(checkpoint.inventory_blob_ref.clone());
+    checkpoint.validate()?;
+    let early = runtime_event(agent, &checkpoint)?;
+    let request = crate::publication::initial_submission(early.clone(), "")?;
+    let response = agent
+        .runtime
+        .post("/_arkret/self/events")
+        .canonical_json(&request)?
+        .send()
+        .await?;
+    ensure!(
+        response.status() == StatusCode::CONFLICT,
+        "false ready received {}",
+        response.status()
+    );
+    let problem: arkret_wire::Problem = response.json().await?;
+    ensure!(
+        problem.code() == arkret_wire::ErrorCode::CONFLICT,
+        "unexpected ready refusal: {:?}",
+        problem.code()
+    );
+    eprintln!("premature Agent ready refused: {}", problem.detail);
+    let ids = vec![refused_id, early.event_id.to_string()];
+    let after = cleanup_state(database, &agent.key_authorization).await?;
+    ensure!(
+        before == after,
+        "rejected progress changed the published cleanup or completion time"
+    );
+    let database = database.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let accepted: i64 = db.query_one(
+            "SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.envelope->>'event_id'=ANY($1)",
+            &[&ids],
+        )?.get(0);
+        ensure!(accepted == 0, "{accepted} rejected progress events have a Commit");
+        Ok(())
+    }).await??;
+    eprintln!(
+        "Agent recovery checkpoint: custodian delegation and wrong cleanup refused; zero accepted events, cleanup Blob and completion time unchanged"
+    );
     Ok(())
+}
+
+async fn cleanup_state(
+    database: &str,
+    authorization: &EventId,
+) -> Result<(Option<String>, Option<String>, Option<String>)> {
+    let database = database.to_owned();
+    let authorization = authorization.to_string();
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let row = db.query_one(
+            "SELECT b.blob_ref,b.cleanup_digest,e.security_completed_at::text FROM content_recovery_episodes e LEFT JOIN content_recovery_cleanup_blobs b USING (authorization_event_ref) WHERE e.authorization_event_ref=$1",
+            &[&authorization],
+        )?;
+        Ok((row.get(0), row.get(1), row.get(2)))
+    }).await?
 }

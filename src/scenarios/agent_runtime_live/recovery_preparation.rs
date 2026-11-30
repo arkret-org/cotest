@@ -463,8 +463,17 @@ async fn exercise(
         crate::harness::heap_future(|| remote.recover(&successor, &inventory)).await?;
     } else {
         let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
-        crate::harness::heap_future(|| checkpoint::pending(&successor, &inventory, reference, head))
-            .await?;
+        let pending = crate::harness::heap_future(|| {
+            checkpoint::pending(&successor, &inventory, reference, head)
+        })
+        .await?;
+        let database = station
+            .owned_database_url()
+            .context("Agent recovery database")?;
+        crate::harness::heap_future(|| {
+            checkpoint::rejected_progress(&deployment.controller, &successor, pending, database)
+        })
+        .await?;
     }
     eprintln!(
         "Agent recovery preparation: active pairing, exact runtime public key and PCR cut, unique prepared blob, old runtime denied"
