@@ -226,6 +226,8 @@ async fn remove_candidate(
         )
         .await?;
     Ok(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
         commit_event: event,
         welcomes: vec![],

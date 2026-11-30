@@ -160,6 +160,7 @@ async fn accept_event(
 ) -> Result<Event> {
     let request_id = request_id()?;
     let payload = RealmInviteLinkAcceptPayload {
+        gate_proofs: None,
         realm_invite_link_id: link.clone(),
         subject_account_id: member.account.clone(),
         link_proof: sign_realm_invite_link_proof(
@@ -377,7 +378,7 @@ pub(super) async fn run() -> Result<()> {
         let wrong_account=bob.client.author_event(realm.as_str(),EventKind::RealmInviteLinkAccept.as_str(),mls::canonical(serde_json::to_value(wrong_payload)?)?).await?;
         let mismatched_account=rejected_without_shared_effect(&source.station,&bob,&wrong_account).await?;
         let proof_request=request_id()?;
-        let preview_payload=RealmInviteLinkAcceptPayload {realm_invite_link_id:reuse_link.clone(),subject_account_id:bob.account.clone(),request_id:proof_request.clone(),link_proof:sign_realm_invite_link_proof(&reuse_secret,&realm,&reuse_link,&bob.account,&proof_request,false)?};
+        let preview_payload=RealmInviteLinkAcceptPayload {gate_proofs:None,realm_invite_link_id:reuse_link.clone(),subject_account_id:bob.account.clone(),request_id:proof_request.clone(),link_proof:sign_realm_invite_link_proof(&reuse_secret,&realm,&reuse_link,&bob.account,&proof_request,false)?};
         let preview_replay=bob.client.author_event(realm.as_str(),EventKind::RealmInviteLinkAccept.as_str(),mls::canonical(serde_json::to_value(preview_payload)?)?).await?;
         let wrong_purpose=rejected_without_shared_effect(&source.station,&bob,&preview_replay).await?;
         extra_originals.extend([reuse_create,reuse_accept,reuse_leave]);

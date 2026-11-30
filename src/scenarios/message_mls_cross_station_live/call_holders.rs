@@ -105,6 +105,8 @@ pub(super) async fn add_other(
         .await?;
     let welcome = signed_welcome(sender, &event, other, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: event.clone(),

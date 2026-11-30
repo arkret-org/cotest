@@ -167,6 +167,8 @@ async fn accept_mls(
     welcomes: Vec<arkret_wire::MlsWelcomeDelivery>,
 ) -> Result<arkret_wire::CommittedEventFullView> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: event.clone(),

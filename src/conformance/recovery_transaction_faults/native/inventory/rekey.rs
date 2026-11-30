@@ -84,6 +84,7 @@ pub(super) async fn submit(member: &Member, event: &Event) -> Result<CommittedEv
         commit_event: event.clone(),
         welcomes: vec![],
         idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
+        approval_signatures: None,
         recovery_source: None::<arkret_wire::NoRecoverySource>,
     };
     let frozen = arkret_canonical::canonical_json_bytes(&body)?;

@@ -124,6 +124,8 @@ pub(super) async fn exercise(
         .await?;
     let welcome = mls::signed_welcome(alice, &event, bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: event.clone(),

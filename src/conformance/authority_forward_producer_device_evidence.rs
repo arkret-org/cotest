@@ -1457,6 +1457,7 @@ fn mls_forward(world: &World) -> Result<Value> {
     let submission = arkret_models_collaboration::content_history::PeerMlsCommitSubmission {
         commit_event,
         welcomes: vec![],
+        approval_signatures: None,
         recovery_source: None,
         idempotency_key: arkret_wire::UuidV7::new(MLS_IDEMPOTENCY_KEY.parse()?)?,
     };

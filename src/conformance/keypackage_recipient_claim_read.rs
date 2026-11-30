@@ -335,6 +335,7 @@ impl World {
         claim_id: &str,
         keypackage: &MlsKeyPackageRecord,
         endpoint: ClaimedEndpoint,
+        request: &PeerKeyPackagesClaimFields,
     ) -> Result<KeyPackageClaimRecord> {
         let bytes = arkret_canonical::base64url_decode(&keypackage.keypackage)?;
         let (principal, device, agent) = match endpoint {
@@ -349,7 +350,40 @@ impl World {
                 Some(self.agent.principal_id.clone()),
             ),
         };
+        let (recipient, authorization_event_ref) = match endpoint {
+            ClaimedEndpoint::BobDevice => (MlsWelcomeRecipientEndpoint::Device { device_id: self.bob_device.clone() }, event_id(BOB_AUTHORIZE)),
+            ClaimedEndpoint::Agent => (MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method: self.agent_method.clone() }, event_id(AGENT_AUTHORIZE)),
+        };
+        let leaf = arkret_mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
+        let mut proof = arkret_models_crypto::KeyPackageClaimAttestation {
+            issuer_station_id: self.station_id.clone(),
+            source_station_id: self.station_id.clone(),
+            claim_request_id: request.claim_request_id.clone(),
+            request_digest: Hash::new(arkret_canonical::canonical_sha256(request)?)?,
+            claim_id: KeypackageClaimId::new(claim_id)?,
+            intended_realm_id: self.realm_id.clone(),
+            effective_scope: self.scope.clone(),
+            mls_group_id: self.mls_group_id()?,
+            target_membership_commit_id: None,
+            requester_actor_id: ActorId::account(self.alice.clone()),
+            actor_id: keypackage.actor_id.clone(),
+            endpoint: recipient,
+            authorization_event_ref,
+            keypackage_ref: NonEmptyString::new(arkret_canonical::sha256_digest(&bytes)).map_err(anyhow::Error::msg)?,
+            leaf_signature_key_base64url: Base64UrlString::new(arkret_canonical::base64url_encode(leaf.signature_key)).map_err(anyhow::Error::msg)?,
+            claim_authority_ref: None,
+            claimed_at: self.claimed_at,
+            expires_at: self.claim_expires_at,
+            signature: KeyOperationSignature {
+                kid: NonEmptyString::new(self.station_method.to_string()).map_err(anyhow::Error::msg)?,
+                signature_algorithm: None,
+                signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
+            },
+        };
+        let signature = SigningKey::from_bytes(&STATION_SEED).sign(&proof.signing_bytes()?);
+        proof.signature.signature = Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes())).map_err(anyhow::Error::msg)?;
         Ok(KeyPackageClaimRecord {
+            claim_attestation: proof,
             claim_id: claim_id.to_owned(),
             keypackage_ref: arkret_canonical::sha256_digest(&bytes),
             actor_id: keypackage.actor_id.clone(),
@@ -372,13 +406,14 @@ impl World {
     fn outcome(
         &self,
         request_seed: u8,
-        record: KeyPackageClaimRecord,
+        claim_id: &str,
+        keypackage: &MlsKeyPackageRecord,
         endpoint: ClaimedEndpoint,
     ) -> Result<KeyPackagesClaimResponseBody> {
         let claim_request_id =
             Base64UrlString::new(arkret_canonical::base64url_encode([request_seed; 24]))
                 .map_err(anyhow::Error::msg)?;
-        let required = record
+        let required = keypackage
             .capabilities
             .iter()
             .take(1)
@@ -391,6 +426,7 @@ impl World {
             ClaimedEndpoint::Agent => (None, Vec::new(), Some(())),
         };
         let request = PeerKeyPackagesClaimFields {
+            first_join_evidence_digest: None,
             target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,
@@ -415,7 +451,7 @@ impl World {
             pair_key: None,
             last_resort_allowed: None,
         };
-        let claims = vec![record];
+        let claims = vec![self.claim_record(claim_id, keypackage, endpoint, &request)?];
         let mut receipt = PeerKeyPackageClaimReceipt {
             claim_authority_ref: None,
             claim_request_id: claim_request_id.clone(),
@@ -514,8 +550,7 @@ impl Station {
             ),
         ] {
             let claim_id = &world.claim_ids[name];
-            let record = world.claim_record(claim_id, keypackage, endpoint)?;
-            let outcome = world.outcome(seed, record, endpoint)?;
+            let outcome = world.outcome(seed, claim_id, keypackage, endpoint)?;
             ledger.insert(
                 claim_id.clone(),
                 LedgerRow {
@@ -744,7 +779,7 @@ impl Recipient {
         if verify_welcome_claim(
             &add.welcome,
             &endpoint,
-            &add.accepted.event,
+            &add.accepted,
             &outcome,
             &world.station_id,
             &authorization,

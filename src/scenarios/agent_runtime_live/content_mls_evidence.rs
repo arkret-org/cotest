@@ -238,6 +238,8 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
 
                 commit_event: event.clone(),

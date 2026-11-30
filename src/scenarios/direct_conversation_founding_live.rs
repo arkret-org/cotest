@@ -2074,6 +2074,8 @@ async fn run(
     )?;
     let welcome = signed_welcome(&alice, &add_event, &bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: add_event.clone(),

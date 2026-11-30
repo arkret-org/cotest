@@ -175,6 +175,7 @@ async fn submit_creation(
     key: &str,
 ) -> Result<(u16, Value)> {
     let submission = SelfAuthoritySubmitRequestBody::Event(EventAdmissionSubmission {
+        mls_join_admission_receipt: None,
         event: event.clone(),
         approval_signatures: (!votes.is_empty()).then(|| votes.to_vec()),
     });

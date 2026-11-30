@@ -629,6 +629,8 @@ async fn run_at_two_stations(
         .await?;
     let welcome = signed_welcome(&alice, &commit_event, &bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: commit_event.clone(),

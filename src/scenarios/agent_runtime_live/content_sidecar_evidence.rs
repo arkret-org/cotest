@@ -535,6 +535,8 @@ async fn advance_epoch_material(
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
 
                 commit_event: event.clone(),

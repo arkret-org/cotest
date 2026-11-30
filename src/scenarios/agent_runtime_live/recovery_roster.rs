@@ -432,6 +432,7 @@ async fn publish(
     let submission = arkret_wire::MlsCommitSubmission {
         commit_event: event.clone(),
         welcomes: vec![],
+        approval_signatures: None,
         recovery_source: None::<arkret_wire::NoRecoverySource>,
         idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
     };

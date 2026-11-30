@@ -113,6 +113,7 @@ fn submission(event: &Event) -> Result<MlsCommitSubmission> {
     Ok(MlsCommitSubmission {
         commit_event: event.clone(),
         welcomes: vec![],
+        approval_signatures: None,
         recovery_source: None,
         idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
     })

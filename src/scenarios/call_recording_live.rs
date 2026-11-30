@@ -422,6 +422,8 @@ pub async fn run() -> Result<Value> {
     let next_submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
                 commit_event: next_event.clone(),
                 welcomes: Vec::new(),

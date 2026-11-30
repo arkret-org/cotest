@@ -284,7 +284,7 @@ pub(super) async fn join(
         .sdk()
         .open_service_resolution(station.service_id())
         .await?;
-    arkret::verify_peer_keypackage_claim_receipt_signature(&claims.claim_receipt, &resolution)?;
+    arkret::verify_keypackage_claim_outcome(&claims, &resolution)?;
     let binding =
         MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
     let add = controller.add_member_with_governance_binding(
@@ -346,6 +346,8 @@ pub(super) async fn join(
         &principal.device_signing_key,
     )?;
     let submission: arkret_wire::MlsCommitSubmission = arkret_wire::MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: commit.clone(),
@@ -399,7 +401,7 @@ pub(super) async fn join(
             ActorId::account(agent_session.agent_account.clone()),
             agent_session.verification_method.clone(),
         ),
-        &accepted.event,
+        &accepted,
         &own_claims,
         station.service_id(),
         &agent_session.key_authorization,

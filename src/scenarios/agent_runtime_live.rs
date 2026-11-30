@@ -2104,8 +2104,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .sdk()
         .open_service_resolution(station.service_id())
         .await?;
-    arkret::verify_peer_keypackage_claim_receipt_signature(
-        &outcome.claim_receipt,
+    arkret::verify_keypackage_claim_outcome(&outcome,
         &station_resolution,
     )?;
     let add_claim = outcome.claims[0].clone();
@@ -2249,6 +2248,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
 
                 commit_event: commit_event.clone(),
@@ -2307,8 +2308,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         serde_json::to_value(&own_outcome)? == serde_json::to_value(&outcome)?,
         "Agent own-Station read changed the original claim outcome"
     );
-    arkret::verify_peer_keypackage_claim_receipt_signature(
-        &own_outcome.claim_receipt,
+    arkret::verify_keypackage_claim_outcome(&own_outcome,
         &station_resolution,
     )?;
     let local_endpoint = garth::mls::LocalMlsEndpoint::agent_runtime(
@@ -2319,7 +2319,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let verified_claim = garth::mls::verify_welcome_claim(
         &welcome,
         &local_endpoint,
-        &accepted.event,
+        &accepted,
         &own_outcome,
         station.service_id(),
         &agent.key_authorization,
@@ -2379,15 +2379,14 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             arkret_canonical::base64url_encode(station_key.sign(&signing_bytes).to_bytes()),
         )
         .map_err(anyhow::Error::msg)?;
-        arkret::verify_peer_keypackage_claim_receipt_signature(
-            &changed.claim_receipt,
+        arkret::verify_keypackage_claim_outcome(&changed,
             &station_resolution,
         )?;
         ensure!(
             garth::mls::verify_welcome_claim(
                 &welcome,
                 &local_endpoint,
-                &accepted.event,
+                &accepted,
                 &changed,
                 station.service_id(),
                 &agent.key_authorization,

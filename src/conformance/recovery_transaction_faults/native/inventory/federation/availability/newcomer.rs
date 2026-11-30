@@ -186,6 +186,8 @@ async fn run_case(
             "unkeyed leave changed the accepted group"
         );
         let request = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            approval_signatures: None,
+
             recovery_source: None,
             commit_event: late.clone(),
             welcomes: vec![delivery],

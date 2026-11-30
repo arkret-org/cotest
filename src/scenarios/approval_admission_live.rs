@@ -215,6 +215,7 @@ pub async fn approval_admission_run() -> Result<()> {
         &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
     );
     let submitted = arkret_wire::EventAdmissionSubmission {
+        mls_join_admission_receipt: None,
         event: target.clone(),
         approval_signatures: Some(vec![vote]),
     };

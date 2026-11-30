@@ -136,7 +136,7 @@ pub(crate) async fn join_agent_and_consume(
         .sdk()
         .open_service_resolution(&agent.agent_account.station_id)
         .await?;
-    arkret::verify_peer_keypackage_claim_receipt_signature(&claimed.claim_receipt, &resolution)?;
+    arkret::verify_keypackage_claim_outcome(&claimed, &resolution)?;
     let selected = &claimed.claims[0];
     ensure!(selected.agent_key_authorize_event_id.as_ref() == Some(&agent.key_authorization));
     let genesis_payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
@@ -238,6 +238,8 @@ pub(crate) async fn join_agent_and_consume(
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
 
                 commit_event: event.clone(),
@@ -271,7 +273,7 @@ pub(crate) async fn join_agent_and_consume(
         })
         .await
         .context("private runtime claim receipt query")?;
-    arkret::verify_peer_keypackage_claim_receipt_signature(&queried.claim_receipt, &resolution)?;
+    arkret::verify_keypackage_claim_outcome(&queried, &resolution)?;
     let endpoint = garth::mls::LocalMlsEndpoint::agent_runtime(
         realm.clone(),
         arkret_wire::ActorId::account(agent.agent_account.clone()),
@@ -280,7 +282,7 @@ pub(crate) async fn join_agent_and_consume(
     garth::mls::verify_welcome_claim(
         &welcome,
         &endpoint,
-        &accepted.event,
+        &accepted,
         &queried,
         &agent.agent_account.station_id,
         &agent.key_authorization,

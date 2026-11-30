@@ -1338,6 +1338,8 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
         welcome_delivery(other_realm_stream, &commit_event, 2)?,
     ];
     let submission = MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: commit_event.clone(),

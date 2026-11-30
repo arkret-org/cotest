@@ -341,6 +341,8 @@ impl ConsentCallContext {
                 .await?;
             let welcome = signed_welcome(&caller, &event, member, &add.welcome)?;
             let request=arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+    approval_signatures: None,
+
     recovery_source: None,
 commit_event:event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?});
             let (status, outcome) = post_json(&caller.client, &request).await?;

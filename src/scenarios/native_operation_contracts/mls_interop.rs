@@ -163,6 +163,8 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let commit_event=alice.client.author_event(realm.as_str(),EventKind::MlsCommit.as_str(),mls::canonical(serde_json::to_value(payload)?)?).await?;
         let welcome=mls::signed_welcome(&alice,&commit_event,&bob,&add.welcome)?;
         let submission=SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+    approval_signatures: None,
+
     recovery_source: None,
  commit_event:commit_event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)? });
         let accepted_genesis=mls::accepted_full_view(&alice.client,&genesis.event_id).await?;

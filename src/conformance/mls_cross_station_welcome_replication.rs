@@ -686,6 +686,8 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
     let event = world.commit_event(&adds)?;
     let welcomes = world.welcomes(&event, &adds)?;
     let submission: MlsCommitSubmission = MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: event.clone(),

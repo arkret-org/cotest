@@ -465,6 +465,8 @@ async fn domain_case() -> Result<()> {
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                approval_signatures: None,
+
                 recovery_source: None,
                 commit_event: next.clone(),
                 welcomes: Vec::new(),

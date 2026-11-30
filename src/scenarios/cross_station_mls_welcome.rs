@@ -304,6 +304,8 @@ pub(crate) async fn submit_mls_commit(
     welcomes: &[MlsWelcomeDelivery],
 ) -> Result<arkret_wire::RealmCommit> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
 
         commit_event: commit_event.clone(),

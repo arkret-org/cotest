@@ -201,6 +201,8 @@ async fn mls_pair(
         .await?;
     let welcome = mls::signed_welcome(alice, &event, bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
+        approval_signatures: None,
+
         recovery_source: None,
         commit_event: event.clone(),
         welcomes: vec![welcome.clone()],
