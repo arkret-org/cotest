@@ -10,6 +10,7 @@ import {
   type CoauthPasswordAccount,
 } from "../../helpers/coauth-register";
 import {
+  hardLogoutViaAccountPage,
   serverLoginViaCoauth,
   submitCoauthPasswordCredentials,
 } from "../../helpers/real-oidc-login";
@@ -155,7 +156,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
     browser,
     request,
   }) => {
-    test.setTimeout(600_000);
+    test.setTimeout(cut === "none" ? 900_000 : 600_000);
     const coauth = coauthBaseUrl();
     if (!coauth) {
       assertJointStackNotRequired("24-word fresh-device recovery");
@@ -188,6 +189,10 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
     const activeRecoveryKey =
       await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
     expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
+    const originalName = "Before device recovery";
+    if (cut === "none") {
+      await writeProfileName(foundingFlow!.page, originalName);
+    }
 
     const replacement = await openFreshLoginBrowser(
       browser,
@@ -363,6 +368,25 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         timeout: 120_000,
       });
       await expect(replacement.page.locator(".auth-panel")).toHaveCount(0);
+      if (cut === "none") {
+        const unlockDialog = replacement.page.getByRole("dialog", { name: "Restore encryption keys", exact: true });
+        await replacement.page.addLocatorHandler(unlockDialog, async () => {
+          await unlockDialog.getByRole("button", { name: "Not now", exact: true }).click();
+        });
+        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName);
+        await replacement.gotoHome();
+        await hardLogoutViaAccountPage(replacement);
+        await serverLoginViaCoauth(replacement.page, account);
+        expect(await configuredDeviceId(replacement.page)).toBe(replacementDeviceId);
+        await openSettingsSection(replacement, "encryption");
+        await expect(replacement.page.locator(".settings-personal-history")).toContainText(restoredCount, { timeout: 120_000 });
+        await openSettingsSection(replacement, "account");
+        const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
+        await expect(displayName).toHaveValue("After device recovery", { timeout: 60_000 });
+        await writeProfileName(replacement, "After recovery sign-in");
+        await replacement.page.reload({ waitUntil: "domcontentloaded" });
+        await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
+      }
     } finally {
       await Promise.allSettled([
         replacement.close(),
@@ -378,6 +402,61 @@ type ProtocolResponse = {
   pathname: string;
   status: number;
 };
+
+async function openSettingsSection(user: JointUserPage, section: "account" | "encryption") {
+  await user.gotoSettings();
+  await user.page.locator(`.settings-nav-list [href="/settings/${section}"]`).click();
+  await expect(user.page).toHaveURL(url => url.pathname === `/settings/${section}`);
+}
+
+async function writeProfileName(user: JointUserPage, name: string) {
+  await openSettingsSection(user, "account");
+  const field = user.page.getByRole("textbox", { name: "Display name", exact: true });
+  await expect(field).toBeEnabled({ timeout: 60_000 });
+  await field.fill(name);
+  const [response] = await Promise.all([
+    user.page.waitForResponse(r => r.request().method() === "POST"
+      && new URL(r.url()).pathname === "/_arkret/self/account/profile", { timeout: 120_000 }),
+    user.page.locator(".settings-profile-save").click(),
+  ]);
+  const result = await response.json();
+  expect(response.ok(), `profile write returned HTTP ${response.status()} (${result.code ?? "unknown"})`).toBe(true);
+  const id = response.request().postDataJSON()?.profile_event?.event?.event_id;
+  expect(id).toMatch(/^ak:event:/);
+  expect(result.commit?.event_ref).toBe(id);
+}
+
+async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string) {
+  await openSettingsSection(user, "encryption");
+  const panel = user.page.locator(".settings-personal-history");
+  const restore = panel.locator(".restore-personal-history");
+  await expect(async () => {
+    await panel.locator(".refresh-personal-history").click();
+    await expect(panel).toContainText(/opened and saved \d+\/[1-9]\d* personal originals\./, { timeout: 5_000 });
+  }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
+  await enterSecretText(user.page, panel.locator("input[type=password]"), words);
+  await restore.click();
+  const complete = /opened and saved ([1-9]\d*)\/\1 personal originals\./;
+  await expect(panel).toContainText(complete, { timeout: 180_000 });
+  const before = (await panel.innerText()).match(complete)![0];
+  const cdp = await user.page.context().newCDPSession(user.page);
+  try {
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await user.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(panel).toContainText(before, { timeout: 120_000 });
+    await openSettingsSection(user, "account");
+    const field = user.page.getByRole("textbox", { name: "Display name", exact: true });
+    await expect(field).toHaveValue(originalName, { timeout: 60_000 });
+    const newName = "After device recovery";
+    await writeProfileName(user, newName);
+    await user.page.reload({ waitUntil: "domcontentloaded" });
+    await expect(field).toHaveValue(newName, { timeout: 120_000 });
+    return before;
+  } finally {
+    await cdp.detach();
+  }
+}
 
 async function openFreshLoginBrowser(
   browser: Browser,

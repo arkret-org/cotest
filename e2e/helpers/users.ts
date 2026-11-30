@@ -644,7 +644,7 @@ export class JointUserPage {
     for (const [dialogName, buttonName, modalTestId] of [
       ["Back up encrypted history", "Remind me later", "mls-backup-modal"],
       ["This device does not have the encryption key yet", "Dismiss", "mls-recovery-missing-modal"],
-      ["Restore encryption keys", "Close", "mls-unlock-modal"],
+      ["Restore encryption keys", "Not now", "mls-unlock-modal"],
     ] as const) {
       const dialog = this.page.getByRole("dialog", { name: dialogName, exact: true });
       const button = dialog.getByRole("button", { name: buttonName, exact: true });
