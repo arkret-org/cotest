@@ -1,6 +1,4 @@
 //! Walk both authenticated roster transports after ordinary Adds follow a recovery.
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 
 use super::super::availability;
 use super::*;
@@ -60,56 +58,6 @@ pub(in super::super) async fn members(home: &ActualAgentDeployment) -> Result<Ve
     .await
 }
 
-async fn join(
-    member: &Member,
-    owner: &Member,
-    governor: &ArkretServer,
-    realm: &RealmId,
-) -> Result<()> {
-    human::prepare_join(
-        &member.client,
-        realm.as_str(),
-        governor,
-        &format!("ak:request:{}", mls::fresh_uuid_v7()),
-        RealmJoinIntent::MemberJoin,
-    )
-    .await?;
-    let event = member
-        .client
-        .author_event(
-            realm.as_str(),
-            EventKind::MemberState.as_str(),
-            MembershipPayload::join(
-                realm.clone(),
-                member.actor.clone(),
-                "Join the recovery roster Realm",
-            )
-            .to_value()?,
-        )
-        .await?;
-    let accepted = human::submit_and_expect_commit(
-        &member.client,
-        &member.account,
-        member.device.as_str(),
-        &event,
-    )
-    .await?;
-    human::ensure_commit_signed_by(&accepted, governor)?;
-    human::ensure_same_commit(
-        &accepted,
-        &human::wait_for_committed(&owner.client, &event.event_id).await?,
-    )?;
-    owner
-        .client
-        .grant_realm_actions_to_client(
-            realm.as_str(),
-            &member.client,
-            &["ak.event.read", "ak.message.create"],
-        )
-        .await?;
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) async fn run(
     newcomers: &[Member],
@@ -127,11 +75,10 @@ pub(in super::super) async fn run(
     let mut expected: Vec<_> = first.into_iter().cloned().collect();
     let mut members = vec![owner, replacement];
     for (ordinal, member) in newcomers.iter().enumerate() {
-        join(member, owner, governor, &head.event.realm_id).await?;
         members.push(member);
         let base = availability::current(owner, &head.event.realm_id).await?;
         ensure!(base.current_mls_commit_event_ref == head.event.event_id);
-        let (_, accepted) = availability::add(
+        let (_, accepted) = availability::join_and_add(
             owner,
             governor,
             member,
@@ -148,8 +95,7 @@ pub(in super::super) async fn run(
         head = accepted;
     }
     let selector = request(replacement, &head)?;
-    // Welcome consumption queues its signed Add proof at H. G must receive
-    // every one before it can issue either roster transport.
+    // Every accepted Add already has its signed proof in G’s admission transaction.
     let database = governor.owned_database_url().context("G database")?;
     let add_refs: Vec<String> = expected
         .iter()
@@ -158,28 +104,14 @@ pub(in super::super) async fn run(
         .filter(|(i, _)| *i != 1)
         .map(|(_, id)| id.to_string())
         .collect();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-    loop {
-        let ids = add_refs.clone();
-        let installed: i64 = query(&database, move |db| {
-            Ok(db.query_one(
-            "SELECT count(*) FROM mls_add_authority_attestations WHERE commit_event_ref=ANY($1)",
-            &[&ids])?.get(0))
-        })
-        .await?;
-        if installed == add_refs.len() as i64 {
-            break;
-        }
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "G installed {installed} signed Add proofs for {} accepted Adds",
-            add_refs.len()
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    }
+    let expected_adds = add_refs.len() as i64;
+    let installed: i64 = query(&database, move |db| {
+        Ok(db.query_one("SELECT count(DISTINCT commit_event_ref) FROM mls_roster_add_claims WHERE commit_event_ref=ANY($1)", &[&add_refs])?.get(0))
+    }).await?;
+    ensure!(installed == expected_adds, "G froze {installed} original Add proofs for {expected_adds} accepted Adds");
     eprintln!(
         "governor retained all {} Add proofs through epoch {}",
-        add_refs.len(),
+        expected_adds,
         selector.target_epoch
     );
     let mut self_request = selector.clone();

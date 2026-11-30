@@ -1,9 +1,9 @@
-//! Recipient-produced Add proof must traverse the real cross-Station outbox.
+//! G freezes the original H claim in the Add transaction and serves it to members.
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_collaboration::mls_roster_authority::{
-    MlsAttestAddRequestBody, MlsAttestAddResponseBody, MlsAttestAddStatus,
+    MlsRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
 };
 use arkret_models_crypto::KeyPackagesClaimResponseBody;
 use arkret_wire::{EventKind, MlsCommitSubmission, MlsWelcomeRecipientEndpoint, ScopeRef};
@@ -11,35 +11,6 @@ use arkret_wire::{EventKind, MlsCommitSubmission, MlsWelcomeRecipientEndpoint, S
 use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
-
-async fn original(
-    station: &ArkretServer,
-    table: &'static str,
-    welcome: &str,
-) -> Result<Option<Value>> {
-    ensure!(
-        matches!(
-            table,
-            "mls_add_authority_attestations" | "mls_add_authority_attestation_outbox"
-        ),
-        "unsupported native proof table"
-    );
-    let database = station
-        .owned_database_url()
-        .context("native Add proof database")?
-        .to_owned();
-    let welcome = welcome.to_owned();
-    tokio::task::spawn_blocking(move || -> Result<Option<Value>> {
-        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        Ok(db
-            .query_opt(
-                &format!("SELECT to_jsonb(p) FROM {table} p WHERE welcome_id=$1"),
-                &[&welcome],
-            )?
-            .map(|row| row.get(0)))
-    })
-    .await?
-}
 
 pub(super) async fn exercise(
     governor: &ArkretServer,
@@ -170,85 +141,82 @@ pub(super) async fn exercise(
         restored.epoch() == 1,
         "recipient did not restore its actual durable Add state"
     );
-    let (producer, installed) = loop {
-        let producer = original(
-            recipient_station,
-            "mls_add_authority_attestation_outbox",
-            welcome.welcome_id.as_str(),
-        )
-        .await?;
-        let installed = original(
-            governor,
-            "mls_add_authority_attestations",
-            welcome.welcome_id.as_str(),
-        )
-        .await?;
-        if let (Some(producer), Some(installed)) = (producer, installed)
-            && producer["acknowledged_at"].is_string()
-        {
-            break (producer, installed);
-        }
-        ensure!(
-            tokio::time::Instant::now() < deadline,
-            "the real recipient Add producer/outbox has no completed governance installation"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let request = MlsRosterAuthorityReadRequestBody {
+        realm_id: realm.clone(),
+        effective_scope: scope,
+        mls_group_id: group_id,
+        genesis_event_ref: genesis.event_id.clone(),
+        target_commit_event_ref: event.event_id.clone(),
+        target_epoch: 1,
+        caller_actor_id: bob.actor.clone(),
+        cursor: None,
     };
-    let request: MlsAttestAddRequestBody =
-        serde_json::from_value(producer["request_json"].clone())?;
-    request.validate_claim_binding()?;
-    ensure!(
-        json!(request.claim_outcome) == json!(claim)
-            && request.attestation.mls_group_id == group_id
-            && installed["request_json"] == producer["request_json"]
-            && installed["attestation_digest"] == producer["attestation_digest"],
-        "recipient and governor did not retain one actual original"
-    );
-    let replay = super::peer_keypackage_claims::peer(
+    let page = super::peer_keypackage_claims::peer(
         governor,
         recipient_station,
-        "/_arkret/peer/mls/add-authority-attestations",
+        arkret_wire::PATH_PEER_MLS_ROSTER_AUTHORITY,
         &request,
         None,
     )
     .await?;
-    let response: MlsAttestAddResponseBody = serde_json::from_value(replay.clone())?;
-    ensure!(
-        response.status == MlsAttestAddStatus::Duplicate
-            && json!(response.attestation_digest) == producer["attestation_digest"],
-        "exact Add proof replay did not retain its original installation"
-    );
-    let after = original(
-        governor,
-        "mls_add_authority_attestations",
-        welcome.welcome_id.as_str(),
-    )
-    .await?
-    .context("accepted original disappeared")?;
-    ensure!(
-        installed == after,
-        "Add proof replay mutated its actual original"
-    );
+    let db = governor
+        .owned_database_url()
+        .context("governance claim storage")?
+        .to_owned();
+    let claim_id = claim.claims[0].claim_id.clone();
+    let event_id = event.event_id.to_string();
+    let frozen=tokio::task::spawn_blocking(move || -> Result<Value>{
+        let mut db=postgres::Client::connect(&db,postgres::NoTls)?;
+        let rows=db.query("SELECT claim_attestation FROM mls_roster_add_claims WHERE claim_id=$1 AND commit_event_ref=$2", &[&claim_id, &event_id])?;
+        ensure!(rows.len()==1,"one winning claim per exact accepted Add");
+        Ok(rows[0].get(0))
+    }).await??;
+    ensure!(frozen == json!(claim.claims[0].claim_attestation));
     Ok(
         json!({"genesis":accepted_genesis,"submission":submission,"accepted":accepted,"committed":committed,
         "welcome":welcome,"recipient_welcome":queued,"durable_state_digest":arkret_canonical::sha256_digest(&bytes),"restored_epoch":restored.epoch(),
-        "request":request,"producer_original":producer,"governance_original":installed,"governance_after":after,"replay":replay}),
+        "request":request,"page":page,"frozen_claim":frozen}),
     )
 }
 
 pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Result<()> {
-    let request: MlsAttestAddRequestBody = serde_json::from_value(evidence["request"].clone())?;
-    let attestor = native_station_resolution(
-        observations,
-        &request.attestation.attestor_station_id,
-        request.attestation.attested_at,
+    let request: MlsRosterAuthorityReadRequestBody =
+        serde_json::from_value(evidence["request"].clone())?;
+    let page: MlsRosterAuthorityReadResponseBody =
+        serde_json::from_value(evidence["page"].clone())?;
+    let exchange = original_exchange(observations, "ak.peer.mls.read.roster_authority.v1")?;
+    verify_native_station_http_request(observations, exchange, &[])?;
+    let governor =
+        arkret_wire::DidCoreId::new(&exchange.explicit_request_headers["destination-service-id"])?;
+    let history = native_station_resolution(observations, &governor, page.manifest.issued_at)?;
+    arkret::verify_mls_roster_authority_pages(
+        std::slice::from_ref(&page),
+        &request,
+        &governor,
+        &request.target_commit_event_ref,
+        &history,
     )?;
-    let issuer = native_station_resolution(
-        observations,
-        &request.claim_outcome.claim_receipt.destination_id,
-        request.claim_outcome.claim_receipt.claimed_at,
-    )?;
-    arkret::verify_mls_attest_add_request(&request, &issuer, &attestor)?;
+    let [
+        MlsRosterRecord::Genesis { .. },
+        MlsRosterRecord::Add {
+            claim_attestation,
+            commit_event_ref,
+            ..
+        },
+    ] = page.records.as_slice()
+    else {
+        anyhow::bail!("expected Genesis and the actual accepted Add")
+    };
+    ensure!(
+        *commit_event_ref == request.target_commit_event_ref
+            && json!(claim_attestation) == evidence["frozen_claim"]
+            && evidence["committed"]["event"]["event_id"] == json!(commit_event_ref)
+            && evidence["welcome"]["keypackage_claim_ref"] == json!(claim_attestation.claim_id)
+            && exchange.request_body == evidence["request"]
+            && exchange.response_body == evidence["page"]
+            && exchange.explicit_request_headers["source-service-id"]
+                == claim_attestation.issuer_station_id.as_str()
+    );
     verify_native_station_commits(
         observations,
         &[
@@ -256,25 +224,5 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
             serde_json::from_value(evidence["committed"].clone())?,
         ],
     )?;
-    let exchange = original_exchange(observations, "ak.peer.mls.command.attest_add.v1")?;
-    verify_native_station_http_request(observations, exchange, &[])?;
-    ensure!(
-        exchange.request_body == evidence["request"]
-            && exchange.response_body == evidence["replay"]
-            && exchange.explicit_request_headers["source-service-id"]
-                == request.attestation.attestor_station_id.as_str()
-            && exchange.explicit_request_headers["destination-service-id"]
-                != request.attestation.attestor_station_id.as_str()
-            && evidence["governance_original"] == evidence["governance_after"]
-            && evidence["producer_original"]["request_json"] == evidence["request"]
-            && evidence["producer_original"]["acknowledged_at"].is_string()
-            && evidence["producer_original"]["attestation_digest"]
-                == arkret_canonical::canonical_sha256(&request)?
-            && evidence["welcome"]["welcome_id"] == json!(request.attestation.welcome_id)
-            && evidence["committed"]["event"]["event_id"]
-                == json!(request.attestation.commit_event_ref)
-            && evidence["restored_epoch"] == 1,
-        "native Add proof lost its original producer, actual peer or accepted durable cut"
-    );
     Ok(())
 }

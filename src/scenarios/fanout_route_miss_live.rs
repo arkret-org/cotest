@@ -889,6 +889,7 @@ pub async fn replication_body(
         PeerAuthoritySubmitRequestBody::CommittedReplication(PeerCommittedReplicationRequestBody {
             branch: CommittedReplicationBranch::CommittedReplication,
             replications: vec![CommittedEventSubmission {
+                join_admission_receipt_digest: None,
                 event_submission: EventAdmissionSubmission::new(event.clone()),
                 source_commit: commit.clone(),
                 producer_signer_fact: Some(fact.into()),

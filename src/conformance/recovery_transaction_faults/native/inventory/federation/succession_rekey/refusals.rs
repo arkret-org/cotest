@@ -244,6 +244,7 @@ pub(super) async fn run(
             branch: AuthorityForwardBranch::AuthorityForward,
             mls_submission: request.clone().for_origin_forward(source.cloned()),
             mls_group_state_material: material.clone(),
+            mls_add_claim_sources: None,
             content_backup_sources: None,
             producer_device_evidence: None,
             producer_agent_evidence: None,

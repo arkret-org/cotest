@@ -307,6 +307,7 @@ pub(super) async fn create(
             );
     let original = EventAdmissionSubmission {
         mls_join_admission_receipt: None,
+        membership_compensation_delegation: None,
         event,
         approval_signatures: Some(vec![vote]),
     };

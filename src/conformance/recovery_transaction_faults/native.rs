@@ -403,10 +403,22 @@ async fn original_issuance(
 
 /// Opt-in actual-process coverage for 2043-M08/M15/M16/M18/M22. No model
 /// failure or caught Result is treated as proof of a process crash.
-pub fn run_native_recovery_fault_case(
-    case: &str,
-) -> impl std::future::Future<Output = Result<()>> + '_ {
-    crate::harness::heap_future(|| run_owned_native_case(case))
+pub async fn run_native_recovery_fault_case(case: &str) -> Result<()> {
+    // A debug build polls several independent deployment and recovery fixtures
+    // on the scenario driver stack. Keep the services on their normal stacks.
+    let runtime = tokio::runtime::Handle::current();
+    let case = case.to_owned();
+    let (finished, completion) = tokio::sync::oneshot::channel();
+    let driver = std::thread::Builder::new()
+        .name(format!("recovery-{case}"))
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let result = runtime.block_on(crate::harness::heap_future(|| run_owned_native_case(&case)));
+            let _ = finished.send(result);
+        })?;
+    let result = completion.await;
+    if let Err(panic) = driver.join() { std::panic::resume_unwind(panic); }
+    result.context("recovery scenario driver ended without a result")?
 }
 
 async fn run_owned_native_case(case: &str) -> Result<()> {
@@ -416,6 +428,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "three_station_concurrent_rekey"
             | "three_station_personal_backup"
             | "three_station_unkeyed_membership"
+            | "three_station_offline_roster_and_welcome"
+            | "three_station_offline_roster_ack_first"
     ) {
         return crate::harness::heap_future(|| inventory::federation::availability::run(case))
             .await;

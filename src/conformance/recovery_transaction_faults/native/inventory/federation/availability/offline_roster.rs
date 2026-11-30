@@ -1,0 +1,207 @@
+//! G, C and H are distinct processes. H is stopped before G accepts the Add.
+use arkret_models_collaboration::mls_roster_authority::{
+    MlsMemberRosterAuthorityReadRequestBody, MlsRosterRecord,
+};
+use arkret_models_crypto::{KeyPackageClaimRecord, MlsEndpointIdentity};
+
+use super::*;
+
+async fn offline_bindings(
+    reader: &Member,
+    group: &mut ArkretMlsGroup,
+    cut: &MlsGroupValue,
+    entry: &KeyPackageClaimRecord,
+) -> Result<()> {
+    let selector = MlsMemberRosterAuthorityReadRequestBody {
+        realm_id: cut.effective_scope.realm_id().clone(),
+        effective_scope: cut.effective_scope.clone(),
+        mls_group_id: cut.effective_scope.canonical_mls_group_id()?,
+        target_epoch: cut.epoch,
+        target_commit_event_ref: cut.current_mls_commit_event_ref.clone(),
+        caller_actor_id: reader.actor.clone(),
+        cursor: None,
+    };
+    let mut request = selector.clone();
+    let mut pages = Vec::new();
+    loop {
+        let page = reader
+            .client
+            .sdk()
+            .self_mls_roster_authority(&request)
+            .await?;
+        request.cursor = page.roster.next_cursor.clone();
+        pages.push(page);
+        if request.cursor.is_none() {
+            break;
+        }
+        ensure!(
+            pages.len() < 4,
+            "unexpected continuation in a three-leaf group"
+        );
+    }
+    let verified = arkret::verify_mls_member_roster_authority_pages(&pages, &selector)?;
+    ensure!(verified.genesis_event_ref == cut.genesis_event_ref);
+    let mut records = pages
+        .iter()
+        .flat_map(|p| &p.roster.records)
+        .filter_map(|r| match r {
+            MlsRosterRecord::Add {
+                claim_attestation,
+                commit_event_ref,
+                ..
+            } if commit_event_ref == &cut.current_mls_commit_event_ref => Some(claim_attestation),
+            _ => None,
+        });
+    let proof = records.next().context("missing frozen Add")?;
+    ensure!(records.next().is_none() && proof == &entry.claim_attestation);
+    let request = arkret::mls_roster_genesis_material_request(&verified, &pages[0].roster.manifest);
+    let genesis = reader
+        .client
+        .sdk()
+        .self_mls_group_state_material(&request)
+        .await?;
+    arkret::install_verified_mls_self_roster_bindings(group, &pages, &selector, &genesis)
+        .map_err(anyhow::Error::msg)?;
+    Ok(())
+}
+
+pub(super) async fn run(
+    g: &ActualAgentDeployment,
+    h: &mut ActualAgentDeployment,
+    c: &ActualAgentDeployment,
+    acknowledge_first: bool,
+) -> Result<()> {
+    let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
+    let committer = Member::from_client(c.controller.clone(), c.account.clone())?;
+    let target = Member::from_client(h.controller.clone(), h.account.clone())?;
+    let (realm, strand) = create_visible(g, &[c, h], "Late Welcome after recipient outage").await?;
+    let cj = join(c, g, &realm).await?;
+    let hj = join(h, g, &realm).await?;
+    owner
+        .client
+        .grant_realm_actions_to_client(realm.as_str(), &committer.client, &["ak.mls.commit"])
+        .await
+        .context("authorize the remote member to submit MLS Commits")?;
+    let (mut gs, ..) = activate(&owner, &realm).await?;
+    let (mut cs, _) = add_with_join(
+        &owner,
+        &g.station,
+        &committer,
+        &c.station,
+        &mut gs,
+        &current(&owner, &realm).await?,
+        &[&owner, &committer],
+        61,
+        Some(AdmissionBasis::Preactivation(&cj)),
+    )
+    .await?;
+    let base = current(&owner, &realm).await?;
+    let identity = welcome::publish_one(&target).await?;
+    let checkpoint = tempfile::tempdir()?;
+    let identity_file = checkpoint.path().join("identity");
+    std::fs::write(&identity_file, identity.export_private_state()?)?;
+    drop(identity);
+    let (batch, _, request) =
+        welcome::claim_first_leaf(&committer, &c.station, &h.station, &target, &base, &hj).await?;
+    let [entry] = batch.claims.as_slice() else {
+        anyhow::bail!("one recipient required")
+    };
+    let (event, delivery) = prepare_add(&committer, &target, &mut cs, &base, entry).await?;
+    h.station.stop_external_process().await?;
+    let winner =
+        welcome::submit_mls_commit(&committer, &event, std::slice::from_ref(&delivery)).await?;
+    human::ensure_commit_signed_by(&winner, &g.station)?;
+    ensure!(winner.committed_at < entry.claim_attestation.expires_at);
+    human::wait_for_committed(&committer.client, &event.event_id).await?;
+    let accepted = accepted_full_view(&owner.client, &event.event_id).await?;
+    ensure!(accepted.commit == winner);
+    gs.install_accepted_commit(&accepted, &base)?;
+    cs.install_accepted_commit(&accepted, &base)?;
+    let cut = current(&owner, &realm).await?;
+    offline_bindings(&owner, &mut gs, &cut, entry).await?;
+    offline_bindings(&committer, &mut cs, &cut, entry).await?;
+    submit_and_open(
+        &owner,
+        &committer,
+        &mut gs,
+        &mut cs,
+        &realm,
+        &strand,
+        &event.event_id,
+        "outage forward",
+    )
+    .await?;
+    submit_and_open(
+        &committer,
+        &owner,
+        &mut cs,
+        &mut gs,
+        &realm,
+        &strand,
+        &event.event_id,
+        "outage reverse",
+    )
+    .await?;
+    eprintln!("G and C verified the whole roster and exchanged ciphertext while H was stopped");
+    let wait = (entry.claim_attestation.expires_at - chrono::Utc::now())
+        .to_std()
+        .unwrap_or_default();
+    tokio::time::sleep(wait + std::time::Duration::from_secs(1)).await;
+    h.station.start_external_process().await?;
+    let (_, ack) = welcome::wait_for_welcome(&target, &delivery).await?;
+    let accepted = accepted_full_view(&target.client, &event.event_id).await?;
+    ensure!(accepted.commit == winner);
+    let recovered = arkret::ArkretMlsIdentity::restore_from_private_state(
+        target.actor.clone(),
+        MlsEndpointIdentity::human_device(
+            target.account.principal_id.clone(),
+            target.device.clone(),
+        ),
+        &std::fs::read(&identity_file)?,
+    )?;
+    let mut installed =
+        ArkretMlsGroup::join_from_verified_welcome_delivery(recovered, &delivery, &accepted)?;
+    offline_bindings(&target, &mut installed, &cut, entry)
+        .await
+        .context("cold recipient reconstructs leaf attribution from the signed roster")?;
+    let consume = crate::scenarios::direct_conversation_founding_live::signed_member_consume(
+        &target, &request.claim_request_id, entry, &delivery, &base.effective_scope, installed.epoch()
+    )?;
+    // Simulate a client restart after durable installation, before transport.
+    // Persist the exact pending command and the MLS state together.
+    let mut temporary = tempfile::NamedTempFile::new_in(checkpoint.path())?;
+    serde_json::to_writer(&mut temporary, &(installed.export_state_record()?, &consume))?;
+    temporary.as_file().sync_all()?;
+    let installed_file = checkpoint.path().join("installed.json");
+    temporary.persist(&installed_file)?;
+    drop(installed);
+    std::fs::remove_file(identity_file)?;
+    let (saved_group, original_command): (_, arkret_models_crypto::KeyPackagesConsumeRequestBody) =
+        serde_json::from_slice(&std::fs::read(installed_file)?)?;
+    let mut restored = ArkretMlsGroup::restore_from_state_record(&saved_group)?;
+    let acknowledge = async || -> Result<()> {
+        target.client.post("/_arkret/self/device-messages/ack")
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody { acknowledgement_token: ack.clone() })?
+            .send().await?.error_for_status()?;
+        Ok(())
+    };
+    if acknowledge_first { acknowledge().await?; }
+    let mut original = None;
+    for _ in 0..2 {
+        let (status, bytes) = crate::scenarios::mls_lifecycle_live::post_bytes_at(
+            &target.client, "/_arkret/self/keys/keypackages/consume", &original_command
+        ).await?;
+        ensure!(status == reqwest::StatusCode::OK, "late consume returned {status}");
+        let result: arkret_models_crypto::KeyPackagesConsumeResponseBody = serde_json::from_slice(&bytes)?;
+        ensure!(result.consume_receipt.claim_id == entry.claim_attestation.claim_id);
+        if let Some(first) = &original { ensure!(first == &bytes, "consume replay changed the receipt"); }
+        original = Some(bytes);
+    }
+    let (queued, _) = mls::recipient_welcomes(&target.client).await?;
+    ensure!(queued.contains(&delivery) != acknowledge_first, "unexpected queue state after consume");
+    if !acknowledge_first { acknowledge().await?; }
+    submit_and_open(&target, &committer, &mut restored, &mut cs, &realm, &strand, &event.event_id,
+        "late member sends from the restored state").await?;
+    eprintln!("cold recipient installed after expiry, replayed the original consume and sent from the restored group (ACK first: {acknowledge_first})");
+    Ok(())
+}

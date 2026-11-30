@@ -226,8 +226,7 @@ pub(crate) async fn actual_agent_deployment_configured(
             base_url: email_base,
         }),
     };
-    let (controller, controller_recovery_words) = station
-        .canonical_client_with_recovery_words(CanonicalClientRequest {
+    let onboarding = CanonicalClientRequest {
             http: &http,
             endpoints: &endpoints,
             oidc_client_id: client_id,
@@ -235,7 +234,8 @@ pub(crate) async fn actual_agent_deployment_configured(
             password: "1amTester!",
             device_id: super::CONTROLLER_DEVICE,
             display_name: "Live Agent controller",
-        })
+        };
+    let (controller, controller_recovery_words) = crate::harness::heap_future(|| station.canonical_client_with_recovery_words(onboarding))
         .await
         .context("normal Coauth controller onboarding")?;
     ensure!(

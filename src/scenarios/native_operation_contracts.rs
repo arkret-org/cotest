@@ -57,7 +57,7 @@ mod device_pairing;
 mod identity_reservations;
 mod mimi_claim;
 mod mimi_control;
-mod mls_attest_add;
+mod mls_roster_claim;
 mod mls_interop;
 
 pub async fn blob_presign() -> Result<()> {

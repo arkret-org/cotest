@@ -22,6 +22,8 @@ struct GapState {
     observations: Vec<StreamScanResponseBody>,
     scan_requests: Vec<StreamScanRequestBody>,
     planned_events: Vec<arkret_wire::EventId>,
+    withheld_join: Option<arkret_wire::EventId>,
+    refused_join_copies: usize,
     block_audit_replication: bool,
     blocked_audit_replications: usize,
     split_audit_scan: bool,
@@ -34,6 +36,16 @@ struct GapState {
 }
 
 impl ScanGapControl {
+    pub fn withhold_join_receipt(&self, event: Option<&arkret_wire::EventId>) {
+        let mut state = self.0.lock().unwrap();
+        state.withheld_join = event.cloned();
+        state.refused_join_copies = 0;
+    }
+
+    pub fn refused_join_copies(&self) -> usize {
+        self.0.lock().unwrap().refused_join_copies
+    }
+
     pub fn set_event_get_withheld(&self, event: &arkret_wire::EventId, withheld: bool) {
         let mut state = self.0.lock().unwrap();
         if withheld {
@@ -202,6 +214,16 @@ impl Relay {
         let peer_unit = (req.uri().path() == "/_arkret/peer/events")
             .then(|| serde_json::from_slice::<PeerAuthoritySubmitRequestBody>(&body).ok())
             .flatten();
+        if let Some(PeerAuthoritySubmitRequestBody::CommittedReplication(batch)) = &peer_unit {
+            let mut fault = self.control.0.lock().unwrap();
+            if batch.replications.iter().any(|item| item.join_admission_receipt_digest.is_some()
+                && fault.withheld_join.as_ref() == Some(&item.source_commit.event_ref)) {
+                fault.refused_join_copies += 1;
+                res.status_code(StatusCode::SERVICE_UNAVAILABLE);
+                res.render("withheld winning join receipt");
+                return Ok(());
+            }
+        }
         if matches!(&peer_unit, Some(PeerAuthoritySubmitRequestBody::RegisteredAtomicUnit(value)) if matches!(&value.unit, PeerRegisteredAtomicUnit::AuditPairedEvent(_)))
         {
             let blocked = {

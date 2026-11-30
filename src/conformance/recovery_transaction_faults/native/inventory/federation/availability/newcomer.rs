@@ -45,10 +45,11 @@ pub(super) async fn run(
     governor: &ActualAgentDeployment,
     home: &ActualAgentDeployment,
     third: &ActualAgentDeployment,
+    lag: crate::harness::ScanGapControl,
 ) -> Result<()> {
     let mut outcomes = Vec::new();
     for leave in [true, false] {
-        let scenario = crate::harness::heap_future(|| run_case(governor, home, third, leave)).await;
+        let scenario = crate::harness::heap_future(|| run_case(governor, home, third, leave, &lag)).await;
         if let Err(cause) = scenario {
             let branch = if leave {
                 "leave before Add"
@@ -68,6 +69,7 @@ async fn run_case(
     home: &ActualAgentDeployment,
     third: &ActualAgentDeployment,
     leave: bool,
+    lag: &crate::harness::ScanGapControl,
 ) -> Result<()> {
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let newcomer = Member::from_client(home.controller.clone(), home.account.clone())?;
@@ -82,9 +84,10 @@ async fn run_case(
         "Read from the first winning Add"
     };
     let (realm, strand) = create_visible(governor, &[third, home], title).await?;
-    join(third, governor, &realm).await?;
+    let original_join = join(third, governor, &realm).await?;
+    owner.client.grant_realm_actions_to_client(realm.as_str(), &peer.client, &["ak.mls.commit"]).await?;
     let (mut group, ..) = activate(&owner, &realm).await?;
-    let (mut peer_group, founding_add) = add(
+    let (mut peer_group, founding_add) = add_with_join(
         &owner,
         &governor.station,
         &peer,
@@ -93,6 +96,7 @@ async fn run_case(
         &current(&owner, &realm).await?,
         &[&owner, &peer],
         if leave { 41 } else { 46 },
+        Some(AdmissionBasis::Preactivation(&original_join)),
     )
     .await?;
     let base = current(&owner, &realm).await?;
@@ -108,7 +112,7 @@ async fn run_case(
         "before membership",
     )
     .await?;
-    let admitted = join(home, governor, &realm).await?;
+    let admitted = admission::join(&governor.station,&owner,&peer,&newcomer,&base,&realm,Some(lag.clone())).await?;
     ensure!(
         current(&owner, &realm).await? == base,
         "membership join changed the accepted MLS baseline"
@@ -136,19 +140,11 @@ async fn run_case(
     if leave {
         // The package has already been claimed. Freeze an actual signed but unsubmitted Add.
         let _identity = welcome::publish_one(&newcomer).await?;
-        let (claims, ..) = welcome::claim_for(
-            &owner,
-            &governor.station,
-            &home.station,
-            &newcomer,
-            &base.effective_scope,
-            43,
-        )
-        .await?;
+        let (claims, ..) = admission::claim(&peer,&third.station,&newcomer,&home.station,&admitted).await?;
         let mut candidate =
-            ArkretMlsGroup::restore_from_state_record(&group.export_state_record()?)?;
+            ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
         let (late, delivery) =
-            prepare_add(&owner, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
+            prepare_add(&peer, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
         exchange(
             &owner,
             &peer,
@@ -193,7 +189,7 @@ async fn run_case(
             welcomes: vec![delivery],
             idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
         });
-        let (status, reason) = mls::post_json(&owner.client, &request).await?;
+        let (status, reason) = mls::post_json(&peer.client, &request).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && reason["type"] == "https://arkret.org/problems/failed_precondition",
@@ -234,16 +230,16 @@ async fn run_case(
         );
         eprintln!(
             "unkeyed departure {}: membership {} -> {}; tree {} epoch {epoch} revision {revision}; late Add {status}, 0 events / 0 commits",
-            realm, admitted.commit_id, accepted.commit_id, head
+            realm, admitted.join.commit_id, accepted.commit_id, head
         );
-        // The governor originated this reservation and retained its signed result.
+        // C retains the original reservation across membership generations.
         // Rejoining must not make the frozen claim eligible again.
-        let readmitted = join(home, governor, &realm).await?;
+        let readmitted = admission::join(&governor.station,&owner,&peer,&newcomer,&base,&realm,None).await?;
         let mut replay = request.clone();
         if let SelfAuthoritySubmitRequestBody::MlsCommit(ref mut mls) = replay {
             mls.idempotency_key = arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?;
         }
-        let (status, reason) = mls::post_json(&owner.client, &replay).await?;
+        let (status, reason) = mls::post_json(&peer.client, &replay).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && reason["type"] == "https://arkret.org/problems/failed_precondition",
@@ -253,38 +249,38 @@ async fn run_case(
             current(&owner, &realm).await? == base
                 && occurrences(db, &late.event_id).await? == (0, 0)
         );
-        let (_, fresh) = add(
-            &owner,
-            &governor.station,
+        let (_, fresh) = add_with_join(
+            &peer,
+            &third.station,
             &newcomer,
             &home.station,
-            &mut group,
+            &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            51,
+            51, Some(AdmissionBasis::Reserved(&readmitted)),
         )
         .await?;
         unique_winner(db, &fresh).await?;
         eprintln!(
-            "rejoin {}: old reservation refused; fresh governor-held receipt won {}",
-            readmitted.commit_id, fresh.commit.commit_id
+            "rejoin {}: old reservation refused; fresh remote-committer receipt won {}",
+            readmitted.join.commit_id, fresh.commit.commit_id
         );
     } else {
-        let (mut joined, winner) = add(
-            &owner,
-            &governor.station,
+        let (mut joined, winner) = add_with_join(
+            &peer,
+            &third.station,
             &newcomer,
             &home.station,
-            &mut group,
+            &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            48,
+            48, Some(AdmissionBasis::Reserved(&admitted)),
         )
         .await
         .context("admit the new member and install its authorized Welcome")?;
-        human::wait_for_committed(&peer.client, &winner.event.event_id).await?;
-        peer_group.install_accepted_commit(&winner, &base)?;
-        install_bindings(&mut peer_group, &[&owner, &peer, &newcomer]).await?;
+        human::wait_for_committed(&owner.client, &winner.event.event_id).await?;
+        group.install_accepted_commit(&winner, &base)?;
+        install_bindings(&mut group, &[&owner, &peer, &newcomer]).await?;
         let next = current(&owner, &realm).await?;
         human::ensure_commit_signed_by(&winner.commit, &governor.station)?;
         unique_winner(db, &winner).await?;

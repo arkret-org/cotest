@@ -9,7 +9,7 @@ const SCOPE: [&str; 5] = [
     "ak.peer.keys.keypackages.read.claim.v1",
     "ak.peer.events.command.submit.v1",
     "ak.peer.strand.watch.command.audit_read.v1",
-    "ak.peer.mls.command.attest_add.v1",
+    "ak.peer.mls.read.roster_authority.v1",
 ];
 
 pub(crate) async fn await_source_claim(
@@ -132,7 +132,7 @@ pub(super) async fn run() -> Result<()> {
         let database=source.station.owned_database_url().context("native source relay ledger")?.to_owned();let id=request.claim_request_id.to_string();let source_id=source.station.service_id().to_string();
         let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0))}).await??;
         ensure!(source_original["state"]=="claimed" && source_original["outcome"]==json!(issued),"source did not capture the destination's actual final original");
-        let mls_add=crate::harness::heap_future(||super::mls_attest_add::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,&realm,&issued)).await?;
+        let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,&realm,&issued)).await?;
         Ok::<_,anyhow::Error>(json!({"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe().await?,"destination_description":bob.client.sdk().describe().await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
     })).await;
     retain_attempt("peer-keypackage-claims", &observations)?;
@@ -175,7 +175,7 @@ pub(super) async fn run() -> Result<()> {
     }
     super::peer_events::verify(&observations, &artifact["peer_event"])?;
     super::peer_watch::verify(&observations, &artifact["peer_watch"])?;
-    super::mls_attest_add::verify(&observations, &artifact["mls_add"])?;
+    super::mls_roster_claim::verify(&observations, &artifact["mls_add"])?;
     artifact["case"] = json!("peer_keypackage_claims");
 
     artifact["scope"] = json!(SCOPE);

@@ -76,12 +76,12 @@ class NativeOperationContractGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "fresh outstanding"):
             gate.call_invitation_verdict(outstanding, changed, delivery["received_at"], True)
 
-    def test_mls_add_ack_cannot_replace_recipient_producer_or_governance_original(self):
+    def test_mls_roster_rejects_absent_original_claim(self):
         for evidence in ({"replay": {"status": "duplicate"}},
                          {"request": {"component": True}, "producer_original": {"request_json": {"component": True}},
                           "governance_original": {"request_json": {"component": True}}}):
-            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, "acknowledged recipient producer"):
-                gate.mls_attest_add(evidence, {})
+            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, "original recipient claim"):
+                gate.mls_roster_claim(evidence, {})
 
     def test_mimi_notification_requires_the_exact_recorded_exchange(self):
         # Structural component only. No execution, issuer or signature credit.

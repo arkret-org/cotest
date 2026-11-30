@@ -34,8 +34,7 @@ use arkret_models_collaboration::governance::membership_invite::{
 };
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_collaboration::mls_roster_authority::{
-    MlsAddAuthorityAttestation, MlsAttestAddRequestBody, MlsAttestAddResponseBody,
-    MlsAttestAddStatus, MlsMemberRosterAuthorityReadRequestBody,
+    MlsMemberRosterAuthorityReadRequestBody,
     MlsRosterAuthorityReadResponseBody, MlsRosterRecord, MlsSelfRosterAuthorityReadResponseBody,
 };
 use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
@@ -79,7 +78,6 @@ const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002603";
 const DAVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002607";
 const EVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002608";
 const CLAIM_QUERY: &str = "/_arkret/self/keys/keypackages/claims/query";
-const PEER_ATTEST_ADD: &str = "/_arkret/peer/mls/add-authority-attestations";
 
 pub fn genesis_creator_leaf_authority(
     group: &mut ArkretMlsGroup,
@@ -267,6 +265,73 @@ pub async fn claim_for(
             );
         }
         attempt += 1;
+    }
+}
+
+/// Authorize the exact old-member device after Genesis, then recover the same
+/// signed request while its cross-Station result is pending.
+pub(crate) async fn claim_first_leaf(
+    requester: &Member, source: &ArkretServer, destination: &ArkretServer, target: &Member,
+    base: &arkret_wire::MlsGroupValue, join: &arkret_wire::RealmCommit,
+) -> Result<(KeyPackagesClaimResponseBody, Vec<u8>, KeyPackagesClaimRequestBody)> {
+    use ed25519_dalek::Signer as _;
+    use arkret_wire::{Base64UrlString, KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation};
+    let participant = |member: &Member| MlsJoinSigner {
+        actor_id: member.actor.clone(),
+        endpoint: MlsWelcomeRecipientEndpoint::Device { device_id: member.device.clone() },
+        authorization_event_ref: member.authorize_event_id.clone(),
+        verification_method: member.method.clone(),
+    };
+    let mut request_id = [0u8; 16];
+    getrandom::fill(&mut request_id)?;
+    let mut request = claim_request_between_scoped(requester, source, destination, target,
+        &base.effective_scope, request_id, ChronoDuration::minutes(5))?;
+    let mut nonce = [0u8; 32];
+    getrandom::fill(&mut nonce)?;
+    let mut grant = MlsLeafAllocation {
+        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(nonce)).map_err(anyhow::Error::msg)?,
+        genesis_event_ref: base.genesis_event_ref.clone(), target_membership_commit_id: join.commit_id.clone(),
+        effective_scope: base.effective_scope.clone(), mls_group_id: request.mls_group_id.clone(),
+        target: participant(target), committer: participant(requester),
+        issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        expires_at: request.expires_at, replaced_leaf: None, maintenance_authority_event_ref: None, signature: None,
+    };
+    grant.signature = Some(KeyOperationSignature {
+        kid: arkret_wire::NonEmptyString::new(target.method.to_string()).map_err(anyhow::Error::msg)?,
+        signature_algorithm: Some(arkret_wire::NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
+        signature: Base64UrlString::new(arkret_canonical::base64url_encode(target.key.sign(&grant.signing_bytes()?).to_bytes())).map_err(anyhow::Error::msg)?,
+    });
+    request.target_membership_commit_id = Some(join.commit_id.clone());
+    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&grant)?)?);
+    request.leaf_allocation = Some(Box::new(grant));
+    crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
+    request.validate_shape()?;
+    let deadline = Instant::now() + Duration::from_secs(240);
+    loop {
+        let (status, bytes) = post_claim(&requester.client, &request).await?;
+        if status == StatusCode::OK {
+            let outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
+            outcome.validate_shape()?;
+            ensure!(outcome.claim_receipt.request == request.unsigned_request());
+            return Ok((outcome, bytes, request));
+        }
+        let problem: Value = serde_json::from_slice(&bytes)?;
+        ensure!(Instant::now() < deadline, "old-member claim: {status} {problem}");
+        match problem_type(&bytes)?.as_str() {
+            "failed_precondition" => {}
+            "claim_failed" => {
+                // C fences a new participant-signed identity against its verified H receipt.
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                getrandom::fill(&mut request_id)?;
+                request.claim_request_id = Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
+                    .map_err(anyhow::Error::msg)?;
+                crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
+            }
+            _ => anyhow::bail!("old-member claim: {status} {problem}"),
+        }
+        let wait_ms = problem.pointer("/error/context/retry_after_ms").or_else(||problem.get("retry_after_ms"))
+            .and_then(Value::as_u64).unwrap_or(1000).max(1000);
+        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
     }
 }
 
@@ -579,8 +644,8 @@ pub async fn cross_station_mls_welcome_run() -> Result<()> {
     cross_station_mls_welcome_original_run().await
 }
 
-pub async fn cross_station_mls_attest_add_run() -> Result<()> {
-    cross_station_mls_attest_add_direct_run().await
+pub async fn cross_station_native_add_roster_run() -> Result<()> {
+    cross_station_native_add_roster_direct_run().await
 }
 
 async fn cross_station_mls_welcome_original_run() -> Result<()> {
@@ -857,16 +922,16 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
 /// Governance X's founder adds a real member on Y. The requester's existing
 /// Realm root authority avoids the separate 2161 cross-Station Grant witness
 /// gap while every recipient claim, remote Welcome and peer proof stays live.
-async fn cross_station_mls_attest_add_direct_run() -> Result<()> {
+async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let Some(governance_database) = database(GROUP)? else {
-        bail!("MLS attest_add live requires an isolated governance PostgreSQL database");
+        bail!("MLS Add roster live requires an isolated governance PostgreSQL database");
     };
     let Some(member_database) = database(GROUP)? else {
-        bail!("MLS attest_add live requires an isolated recipient PostgreSQL database");
+        bail!("MLS Add roster live requires an isolated recipient PostgreSQL database");
     };
     ensure!(
         governance_database.connect_url != member_database.connect_url,
-        "MLS attest_add must use two isolated PostgreSQL databases"
+        "MLS Add roster must use two isolated PostgreSQL databases"
     );
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
@@ -880,7 +945,7 @@ async fn cross_station_mls_attest_add_direct_run() -> Result<()> {
         ],
     )
     .await?
-    .context("MLS attest_add live requires a prebuilt real Coland binary")?;
+    .context("MLS Add roster live requires a prebuilt real Coland binary")?;
     let x = group.server(0);
     let y = group.server(1);
     let alice = Member::provision(x, &coauth, "xroster-alice", ALICE_DEVICE).await?;
@@ -958,18 +1023,19 @@ async fn cross_station_mls_attest_add_direct_run() -> Result<()> {
     let commit = submit_mls_commit(&alice, &commit_event, std::slice::from_ref(&welcome)).await?;
     ensure_commit_signed_by(&commit, x)?;
     wait_for_welcome(&carol, &welcome).await?;
-    attest_add_http_round_trip(
-        x,
-        y,
-        &scope,
-        &genesis.event_id,
-        &commit_event,
-        &commit,
-        &welcome,
-        &claim,
-        &carol,
-    )
-    .await?;
+    let claim_id = claim.claims[0].claim_id.clone();
+    let event_id = commit_event.event_id.to_string();
+    let db = x.owned_database_url().context("governor database")?.to_owned();
+    let proof = tokio::task::spawn_blocking(move || -> Result<arkret_wire::KeyPackageClaimAttestation> {
+        let mut db = postgres::Client::connect(&db,postgres::NoTls)?;
+        let row=db.query_one("SELECT claim_attestation,claim_issuer_resolution FROM mls_roster_add_claims
+            WHERE claim_id=$1 AND commit_event_ref=$2",&[&claim_id,&event_id])?;
+        let proof:arkret_wire::KeyPackageClaimAttestation=serde_json::from_value(row.get(0))?;
+        let history=serde_json::from_value(row.get(1))?;
+        arkret::verify_keypackage_claim_attestation(&proof,&proof.issuer_station_id,&history)?;
+        Ok(proof)
+    }).await??;
+    ensure!(proof==claim.claims[0].claim_attestation,"G did not freeze H's exact native signature");
     roster_authority_http_round_trip(x, y, &scope, &genesis.event_id, &commit_event, &carol).await
 }
 
@@ -1070,7 +1136,7 @@ async fn roster_authority_http_round_trip(
     let MlsRosterRecord::Add {
         commit_event_ref,
         proposal_wire_base64url,
-        attestation,
+        claim_attestation: attestation,
         ..
     } = &self_page.records[1]
     else {
@@ -1122,147 +1188,6 @@ async fn roster_authority_http_round_trip(
         "malformed cursor was not rejected as cursor_invalid: {status} {body}"
     );
     Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn attest_add_http_round_trip(
-    governance: &ArkretServer,
-    recipient_station: &ArkretServer,
-    scope: &ScopeRef,
-    genesis_ref: &arkret_wire::EventId,
-    commit_event: &arkret_wire::Event,
-    accepted_commit: &arkret_wire::RealmCommit,
-    welcome: &MlsWelcomeDelivery,
-    claim: &KeyPackagesClaimResponseBody,
-    recipient: &Member,
-) -> Result<()> {
-    let source_response_body = KeyPackagesClaimResponseBody {
-        claim_request_id: claim.claim_request_id.clone(),
-        claims: claim.claims.clone(),
-        claim_receipt: claim.claim_receipt.clone(),
-    };
-    source_response_body
-        .validate_shape()
-        .map_err(|error| anyhow::anyhow!("historical claim outcome invalid: {error:?}"))?;
-    let did_method = format!("{}#notary-key", recipient_station.service_did());
-    let (_, station_seed) = test_service_signing_key(&format!("{GROUP}-1"));
-    let mut attestation = MlsAddAuthorityAttestation {
-        claim_authority_ref: None,
-        attestor_station_id: recipient_station.service_id().clone(),
-        realm_id: welcome.realm_id.clone(),
-        effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
-        genesis_event_ref: genesis_ref.clone(),
-        commit_event_ref: commit_event.event_id.clone(),
-        commit_stream_position: accepted_commit.stream_position,
-        epoch: 1,
-        welcome_id: welcome.welcome_id.clone(),
-        claim_id: welcome.keypackage_claim_ref.clone(),
-        actor_id: recipient.actor.clone(),
-        endpoint: welcome.recipient_endpoint.clone(),
-        authorization_event_ref: recipient.authorize_event_id.clone(),
-        leaf_signature_key_base64url: arkret_wire::Base64UrlString::new(
-            arkret_canonical::base64url_encode(recipient.key.verifying_key().as_bytes()),
-        )
-        .map_err(anyhow::Error::msg)?,
-        claim_record_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
-            &source_response_body.claims[0],
-        )?)?,
-        claim_receipt: source_response_body.claim_receipt.clone(),
-        attested_at: Utc::now(),
-        signature: source_response_body.claim_receipt.signature.clone(),
-    };
-    attestation.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-        &station_seed,
-        &did_method,
-        &attestation.signing_bytes()?,
-    )?;
-    let request = MlsAttestAddRequestBody {
-        attestation,
-        claim_outcome: source_response_body,
-    };
-    request.validate_claim_binding()?;
-    // Both copies of the receipt stay byte identical, so the typed shape
-    // remains valid; the historical recipient-Station signature must fail.
-    let mut wrong_receipt = request.clone();
-    let bad_sig = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([7; 64]))
-        .map_err(anyhow::Error::msg)?;
-    wrong_receipt.attestation.claim_receipt.signature.signature = bad_sig.clone();
-    wrong_receipt
-        .claim_outcome
-        .claim_receipt
-        .signature
-        .signature = bad_sig;
-    wrong_receipt.attestation.signature =
-        arkret_signatures::keypackages::sign_keypackage_signing_input(
-            &station_seed,
-            &did_method,
-            &wrong_receipt.attestation.signing_bytes()?,
-        )?;
-    wrong_receipt.validate_claim_binding()?;
-    let (status, body) = post_attest_add(governance, recipient_station, &wrong_receipt).await?;
-    ensure!(
-        status != StatusCode::OK && String::from_utf8_lossy(&body).contains("signature_invalid"),
-        "bad historical claim signature escaped ingress: {status} {}",
-        String::from_utf8_lossy(&body)
-    );
-
-    // A fresh valid signature over a false accepted-cut selector passes the
-    // serving-layer signatures and is refused by governance's atomic PG gate.
-    let mut wrong_cut = request.clone();
-    wrong_cut.attestation.commit_stream_position += 1;
-    wrong_cut.attestation.signature =
-        arkret_signatures::keypackages::sign_keypackage_signing_input(
-            &station_seed,
-            &did_method,
-            &wrong_cut.attestation.signing_bytes()?,
-        )?;
-    wrong_cut.validate_claim_binding()?;
-    let (status, body) = post_attest_add(governance, recipient_station, &wrong_cut).await?;
-    ensure!(
-        status == StatusCode::CONFLICT,
-        "false accepted MLS cut was not refused: {status} {}",
-        String::from_utf8_lossy(&body)
-    );
-
-    let (status, body) = post_attest_add(governance, recipient_station, &request).await?;
-    ensure!(
-        status == StatusCode::OK,
-        "signed MLS Add attestation was not installed: {status} {}",
-        String::from_utf8_lossy(&body)
-    );
-    let installed: MlsAttestAddResponseBody = serde_json::from_slice(&body)?;
-    ensure!(
-        matches!(
-            installed.status,
-            MlsAttestAddStatus::Installed | MlsAttestAddStatus::Duplicate
-        ),
-        "attest_add returned no installed authority"
-    );
-    let (status, body) = post_attest_add(governance, recipient_station, &request).await?;
-    ensure!(status == StatusCode::OK, "exact replay failed: {status}");
-    let replay: MlsAttestAddResponseBody = serde_json::from_slice(&body)?;
-    ensure!(
-        replay.status == MlsAttestAddStatus::Duplicate
-            && replay.attestation_digest == installed.attestation_digest,
-        "exact replay changed the signed MLS Add authority outcome"
-    );
-    Ok(())
-}
-
-async fn post_attest_add(
-    governance: &ArkretServer,
-    recipient_station: &ArkretServer,
-    body: &MlsAttestAddRequestBody,
-) -> Result<(StatusCode, Vec<u8>)> {
-    governance
-        .signed_peer_post(
-            recipient_station,
-            PEER_ATTEST_ADD,
-            &arkret_canonical::canonical_json_bytes(body)?,
-            governance.service_id(),
-        )
-        .await
 }
 
 const PEER_CLAIM: &str = "/_arkret/peer/keys/keypackages/claim";

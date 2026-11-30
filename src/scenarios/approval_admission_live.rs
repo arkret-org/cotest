@@ -216,6 +216,7 @@ pub async fn approval_admission_run() -> Result<()> {
     );
     let submitted = arkret_wire::EventAdmissionSubmission {
         mls_join_admission_receipt: None,
+        membership_compensation_delegation: None,
         event: target.clone(),
         approval_signatures: Some(vec![vote]),
     };

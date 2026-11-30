@@ -88,8 +88,8 @@ async fn durable_cut(database_url: &str) -> Result<Value> {
         let mut result = serde_json::Map::new();
         for table in ["canonical_events", "realm_commits", "mls_group_current_states",
             "mls_consumed_proposal_provenance", "mls_welcome_provenance",
-            "mls_welcome_deliveries", "mls_add_authority_attestations",
-            "mls_add_authority_attestation_outbox", "mls_replica_genesis_provenance", "blobs",
+            "mls_welcome_deliveries", "mls_roster_add_claims",
+            "mls_recipient_claim_winners", "mls_replica_genesis_provenance", "blobs",
             "projection_events", "event_federation_outbox", "federation_outbox", "federation_outbox_dead_letter"] {
             let query = format!("SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r");
             let rows: Value = db.query_one(&query, &[])?.get(0);

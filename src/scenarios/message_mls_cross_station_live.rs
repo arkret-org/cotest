@@ -260,11 +260,11 @@ pub(crate) async fn submit_and_open_content(
         .body(frozen.canonical_submission_bytes().to_vec())
         .send()
         .await?;
-    ensure!(
-        outcome.status() == StatusCode::OK,
-        "encrypted Message submission: {}",
-        outcome.status()
-    );
+    if outcome.status() != StatusCode::OK {
+        let status = outcome.status();
+        let problem = outcome.text().await?;
+        anyhow::bail!("encrypted Message submission: {status} {problem}");
+    }
     let outcome: AuthoritySubmitResponseBody = outcome.json().await?;
     let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
         anyhow::bail!("encrypted Message was not accepted: {outcome:?}")

@@ -356,6 +356,7 @@ impl World {
         };
         let leaf = arkret_mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
         let mut proof = arkret_models_crypto::KeyPackageClaimAttestation {
+            leaf_allocation_digest: None,
             issuer_station_id: self.station_id.clone(),
             source_station_id: self.station_id.clone(),
             claim_request_id: request.claim_request_id.clone(),
@@ -426,7 +427,8 @@ impl World {
             ClaimedEndpoint::Agent => (None, Vec::new(), Some(())),
         };
         let request = PeerKeyPackagesClaimFields {
-            first_join_evidence_digest: None,
+            leaf_allocation_digest: None,
+            join_admission_receipt_digest: None,
             target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,

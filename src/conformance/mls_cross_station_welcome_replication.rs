@@ -776,6 +776,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
             PeerCommittedReplicationRequestBody {
                 branch: CommittedReplicationBranch::CommittedReplication,
                 replications: vec![CommittedEventSubmission {
+                    join_admission_receipt_digest: None,
                     event_submission: EventAdmissionSubmission::new(event.clone()),
                     source_commit: source_commit.clone(),
                     producer_signer_fact: None,
@@ -970,6 +971,7 @@ impl MemberStation {
             other => bail!("unknown item_event_kind {other}"),
         };
         let item = CommittedEventSubmission {
+            join_admission_receipt_digest: None,
             event_submission: EventAdmissionSubmission::new(event.clone()),
             source_commit: world.source_commit(&event)?,
             producer_signer_fact: None,

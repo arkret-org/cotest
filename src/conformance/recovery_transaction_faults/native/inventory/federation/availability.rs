@@ -1,6 +1,8 @@
 //! Native three-Station exclusion, recovery and exact replay.
+mod admission;
 mod concurrent;
 mod newcomer;
+mod offline_roster;
 mod personal;
 mod reconnect;
 
@@ -37,10 +39,37 @@ pub(super) async fn add(
     members: &[&Member],
     seed: u8,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
+    add_with_join(owner, governor, target, site, group, base, members, seed, None).await
+}
+
+/// Join an already active encrypted group using the target's original reservation.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn join_and_add(
+    owner: &Member, governor: &ArkretServer, target: &Member, home: &ArkretServer,
+    group: &mut ArkretMlsGroup, base: &MlsGroupValue, members: &[&Member], seed: u8,
+) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
+    let admission = admission::join(governor, owner, owner, target, base, base.effective_scope.realm_id(), None).await?;
+    add_with_join(owner, governor, target, home, group, base, members, seed, Some(AdmissionBasis::Reserved(&admission))).await
+}
+
+enum AdmissionBasis<'a> {
+    Preactivation(&'a arkret_wire::RealmCommit),
+    Reserved(&'a admission::Admission),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn add_with_join(
+    owner: &Member, governor: &ArkretServer, target: &Member, site: &ArkretServer,
+    group: &mut ArkretMlsGroup, base: &MlsGroupValue, members: &[&Member], seed: u8,
+    admission: Option<AdmissionBasis<'_>>,
+) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let before = group.retained_verified_leaf_bindings()?;
     let identity = welcome::publish_one(target).await?;
-    let (claim, _, intent) =
-        welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?;
+    let (claim, _, intent) = match admission {
+        Some(AdmissionBasis::Reserved(a)) => admission::claim(owner, governor, target, site, a).await?,
+        Some(AdmissionBasis::Preactivation(join)) => welcome::claim_first_leaf(owner, governor, site, target, base, join).await?,
+        None => welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?,
+    };
     let (event, welcome) = prepare_add(owner, target, group, base, &claim.claims[0]).await?;
     let winner = welcome::submit_mls_commit(owner, &event, std::slice::from_ref(&welcome)).await?;
     let (_, token) = welcome::wait_for_welcome(target, &welcome).await?;
@@ -286,9 +315,18 @@ async fn create_visible(
 pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     case: &str,
 ) -> Result<()> {
-    let mut governor = actual_agent_deployment("availability-governor").await?;
-    let mut home = actual_agent_deployment("availability-departing").await?;
-    let mut third = actual_agent_deployment("availability-retained").await?;
+    let governor = actual_agent_deployment("availability-governor").await?;
+    let home = actual_agent_deployment("availability-departing").await?;
+    let third = actual_agent_deployment("availability-retained").await?;
+    crate::harness::heap_future(|| run_with_deployments(case, governor, home, third)).await
+}
+
+async fn run_with_deployments(
+    case: &str,
+    mut governor: ActualAgentDeployment,
+    mut home: ActualAgentDeployment,
+    mut third: ActualAgentDeployment,
+) -> Result<()> {
     let urls = [
         governor.station.base_url().to_string(),
         home.station.base_url().to_string(),
@@ -305,8 +343,12 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     if case == "three_station_concurrent_rekey" {
         return crate::harness::heap_future(|| concurrent::run(&mut governor, &home, &third)).await;
     }
+    if matches!(case, "three_station_offline_roster_and_welcome" | "three_station_offline_roster_ack_first") {
+        return crate::harness::heap_future(|| offline_roster::run(&governor, &mut home, &third, case == "three_station_offline_roster_ack_first")).await;
+    }
     if case == "three_station_unkeyed_membership" {
-        return crate::harness::heap_future(|| newcomer::run(&governor, &home, &third)).await;
+        let relay = home.station.install_scan_gap_relay().await?;
+        return crate::harness::heap_future(|| newcomer::run(&governor, &home, &third, relay.control())).await;
     }
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let old = Member::from_client(home.controller.clone(), home.account.clone())?;

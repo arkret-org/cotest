@@ -913,14 +913,14 @@ fn founding_unit_for(
     Ok((realm_id, unit))
 }
 
-pub(crate) async fn consume_member_welcome(
+pub(crate) fn signed_member_consume(
     bob: &Member,
     request_id: &arkret_wire::Base64UrlString,
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
     welcome: &arkret_wire::MlsWelcomeDelivery,
     scope: &ScopeRef,
     epoch: u64,
-) -> Result<()> {
+) -> Result<arkret_models_crypto::KeyPackagesConsumeRequestBody> {
     let bob_signer = bob.mls_identity()?;
     let receipt = bob_signer.sign_recipient_mls_durable_receipt(
         arkret_models_crypto::RecipientMlsDurableReceipt {
@@ -952,21 +952,36 @@ pub(crate) async fn consume_member_welcome(
             },
         },
     )?;
-    let consume = bob_signer.signed_key_packages_consume_request(
+    Ok(bob_signer.signed_key_packages_consume_request(
         arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
         receipt,
-    )?;
-    let (status, consumed) = post_bytes_at(
-        &bob.client,
-        "/_arkret/self/keys/keypackages/consume",
-        &consume,
-    )
-    .await?;
-    ensure!(
-        status == StatusCode::OK,
-        "Bob's consume was not admitted: {status} {}",
-        String::from_utf8_lossy(&consumed)
-    );
+    )?)
+}
+
+pub(crate) async fn consume_member_welcome(
+    bob: &Member,
+    request_id: &arkret_wire::Base64UrlString,
+    claim: &arkret_models_crypto::KeyPackageClaimRecord,
+    welcome: &arkret_wire::MlsWelcomeDelivery,
+    scope: &ScopeRef,
+    epoch: u64,
+) -> Result<()> {
+    let consume = signed_member_consume(bob, request_id, claim, welcome, scope, epoch)?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        let (status, response) = post_bytes_at(
+            &bob.client, "/_arkret/self/keys/keypackages/consume", &consume,
+        ).await?;
+        if status == StatusCode::OK {
+            let result: arkret_models_crypto::KeyPackagesConsumeResponseBody = serde_json::from_slice(&response)?;
+            ensure!(result.consume_receipt.claim_id == consume.claim_id, "consume receipt names another claim");
+            break;
+        }
+        let problem: serde_json::Value = serde_json::from_slice(&response)?;
+        ensure!(problem["type"].as_str().and_then(|kind| kind.rsplit('/').next()) == Some("temporarily_unavailable")
+            && tokio::time::Instant::now() < deadline, "consume was not admitted: {status} {problem}");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
 
     Ok(())
 }
@@ -1795,6 +1810,7 @@ async fn run(
                     DirectConversationFoundingFederationSubmission {
                         unit_kind: unit.unit_kind,
                         committed_events: std::array::from_fn(|index| CommittedEventSubmission {
+                            join_admission_receipt_digest: None,
                             event_submission: unit.events[index].clone(),
                             source_commit: founded.commits[index].clone(),
                             producer_signer_fact: Some(original_facts[index].clone().into()),

@@ -1566,46 +1566,28 @@ def peer_contacts(evidence):
                 for row in exchanges), "peer Contact is not the actual two-authority recovery and replay")
 
 
-def mls_attest_add(evidence, parent):
-    request = evidence.get("request", {})
-    producer = evidence.get("producer_original", {})
-    installed = evidence.get("governance_original", {})
-    require(bool(request) and bool(producer) and bool(installed) and
-            isinstance(producer.get("acknowledged_at"), str) and
-            producer.get("request_json") == installed.get("request_json") == request and
-            installed == evidence.get("governance_after") and
-            producer.get("attestation_digest") == installed.get("attestation_digest") == "sha256:" + canonical_digest(request),
-            "MLS Add has no actual acknowledged recipient producer and unchanged original governance installation")
-    attestation = request["attestation"]
-    commit = evidence["committed"]
+def mls_roster_claim(evidence, parent):
+    claim = evidence.get("frozen_claim")
+    page = evidence.get("page", {})
+    records = page.get("records", [])
+    require(isinstance(claim, dict) and len(records) == 2 and records[1].get("claim_attestation") == claim,
+            "MLS roster has no original recipient claim frozen in the accepted Add")
     welcome = evidence["welcome"]
-    source = parent["source_description"]["service_id"]
-    recipient = parent["destination_description"]["service_id"]
-    require(source != recipient and attestation["attestor_station_id"] == recipient and
-            request["claim_outcome"] == parent["issued"] and
-            attestation["claim_receipt"] == parent["issued"]["claim_receipt"] and
-            attestation["claim_id"] == parent["issued"]["claims"][0]["claim_id"] and
-            attestation["actor_id"] == parent["issued"]["claims"][0]["actor_id"] and
-            attestation["realm_id"] == native_genesis_realm(parent["genesis"]) == commit["event"]["realm_id"] and
-            attestation["genesis_event_ref"] == evidence["genesis"]["event"]["event_id"] and
-            attestation["commit_event_ref"] == commit["event"]["event_id"] == welcome["commit_event_ref"] and
-            attestation["commit_stream_position"] == commit["commit"]["stream_position"] and
-            attestation["welcome_id"] == welcome["welcome_id"] and
-            evidence["recipient_welcome"] == [welcome] and
-            attestation["epoch"] == "1" and type(evidence["restored_epoch"]) is int and evidence["restored_epoch"] == 1 and
-            re.fullmatch(r"sha256:[a-f0-9]{64}", evidence.get("durable_state_digest", "")) is not None,
-            "MLS Add substituted its real claim, recipient, accepted Commit/Welcome or durable private state")
-    require(evidence["submission"]["commit_event"] == commit["event"] and
-            evidence["submission"]["welcomes"] == [welcome] and
-            evidence["replay"] == {"status": "duplicate", "attestation_digest": producer["attestation_digest"]},
-            "MLS Add replay changed its actual accepted unit or original attestation digest")
+    event = evidence["committed"]["event"]
+    require(claim == parent["issued"]["claims"][0]["claim_attestation"] and
+            claim["issuer_station_id"] == parent["destination_description"]["service_id"] and
+            claim["claim_id"] == welcome["keypackage_claim_ref"] and
+            records[1]["commit_event_ref"] == welcome["commit_event_ref"] == event["event_id"] and
+            evidence["recipient_welcome"] == [welcome] and evidence["restored_epoch"] == 1 and
+            evidence["submission"]["commit_event"] == event and evidence["submission"]["welcomes"] == [welcome] and
+            re.fullmatch(r"sha256:[a-f0-9]{64}", evidence["durable_state_digest"]),
+            "MLS roster differs from the accepted Commit, claim or restored Welcome")
     exchanges = [row for row in parent["observations"]["exchanges"]
-                 if row["operation_id"] == "ak.peer.mls.command.attest_add.v1" and row["response_status"] == 200]
-    require(len(exchanges) == 1 and exchanges[0]["request_body"] == request and
-            exchanges[0]["response_body"] == evidence["replay"] and
-            exchanges[0]["explicit_request_headers"].get("source-service-id") == recipient and
-            exchanges[0]["explicit_request_headers"].get("destination-service-id") == source,
-            "MLS Add lacks its exact real recipient-to-governor signed peer exchange")
+                 if row["operation_id"] == "ak.peer.mls.read.roster_authority.v1" and row["response_status"] == 200]
+    require(any(row["request_body"] == evidence["request"] and row["response_body"] == page and
+                row["explicit_request_headers"].get("source-service-id") == claim["issuer_station_id"] and
+                row["explicit_request_headers"].get("destination-service-id") == parent["source_description"]["service_id"]
+                for row in exchanges), "MLS roster lacks the authenticated member-authorized read")
 
 
 def peer_keypackage_claims(evidence):
@@ -1635,7 +1617,7 @@ def peer_keypackage_claims(evidence):
             "peer claim lacks real admitted participants, target bytes or independent authority closures")
     peer_events(evidence["peer_event"], evidence["observations"])
     peer_watch(evidence["peer_watch"], evidence["observations"])
-    mls_attest_add(evidence["mls_add"], evidence)
+    mls_roster_claim(evidence["mls_add"], evidence)
 
 
 def account_security_rotation(evidence):

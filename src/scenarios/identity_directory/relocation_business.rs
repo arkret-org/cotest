@@ -98,6 +98,7 @@ fn resolution_submission(
     );
     Ok(EventAdmissionSubmission {
         mls_join_admission_receipt: None,
+        membership_compensation_delegation: None,
         event,
         approval_signatures: None,
     })
@@ -368,6 +369,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
                 mls_join_admission_receipt: None,
+                membership_compensation_delegation: None,
                 event: forged.clone(),
                 approval_signatures: None,
             })?,
@@ -382,6 +384,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
                 mls_join_admission_receipt: None,
+                membership_compensation_delegation: None,
                 event: forged,
                 approval_signatures: None,
             })?,

@@ -65,6 +65,24 @@ async fn three_station_unkeyed_membership() -> Result<()> {
     .await
 }
 
+/// Verify the governor's frozen roster while the recipient is stopped, then cold-install the timely Add.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_offline_roster_and_welcome() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_offline_roster_and_welcome",
+    ).await
+}
+
+/// ACK of an installed late Welcome preserves its exact pending consume.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_offline_roster_ack_first() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_offline_roster_ack_first",
+    ).await
+}
+
 /// Tier: live. Three native issuers, Stations and independent durable stores.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
