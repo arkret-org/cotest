@@ -5,6 +5,8 @@ use arkret_models_crypto::{
 
 use super::*;
 
+mod checkpoint;
+
 pub async fn run_agent_recovery_preparation() -> Result<()> {
     let deployment =
         coauth_session_evidence::actual_agent_deployment("agent-recovery-preparation").await?;
@@ -43,6 +45,8 @@ async fn exercise(
     ];
     if remote.is_some() {
         ops.extend(recovery_roster::operations());
+    } else {
+        ops.push(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1);
     }
     let complete = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(ops)?;
     let ops = complete.iter().map(String::as_str).collect::<Vec<_>>();
@@ -447,16 +451,20 @@ async fn exercise(
         ensure!(count==1,"Agent pairing did not yield exactly one native inventory");
         Ok(())
     }).await??;
+    let successor = AgentRuntimeSession {
+        verification_method: payload.verification_method,
+        key_authorization: event.event_id.clone(),
+        runtime: replacement,
+        runtime_key: material.key,
+        issuer_request: None,
+        ..first
+    };
     if let Some(remote) = remote {
-        let successor = AgentRuntimeSession {
-            verification_method: payload.verification_method,
-            key_authorization: event.event_id.clone(),
-            runtime: replacement,
-            runtime_key: material.key,
-            issuer_request: None,
-            ..first
-        };
         crate::harness::heap_future(|| remote.recover(&successor, &inventory)).await?;
+    } else {
+        let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
+        crate::harness::heap_future(|| checkpoint::pending(&successor, &inventory, reference, head))
+            .await?;
     }
     eprintln!(
         "Agent recovery preparation: active pairing, exact runtime public key and PCR cut, unique prepared blob, old runtime denied"
