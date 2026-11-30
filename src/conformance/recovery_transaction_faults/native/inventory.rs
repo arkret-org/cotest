@@ -3,8 +3,12 @@ use arkret_crypto::content_history::{ContentRootBackupAuthor, ContentRootBackupD
 use arkret_models_crypto::*;
 use arkret_wire::{ActorId, EventKind, ScopeRef};
 
-mod rekey;
+pub(super) mod checkpoint;
+pub(super) mod coverage;
 pub(super) mod federation;
+pub(super) mod recipient_rotation;
+mod rekey;
+pub(super) mod root_resume;
 pub(super) use rekey::run as rekey;
 
 use super::*;
@@ -19,8 +23,24 @@ pub(super) struct Material {
     root: ContentRootBackupEntry,
     packet: KeyBackup,
     owner: Member,
-    recipient: [u8; 32],
+    recovery_words: zeroize::Zeroizing<String>,
     recipient_public: [u8; 32],
+    old_pcr_state: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl Material {
+    fn recovery_keys(&self) -> Result<arkret_crypto::identity_root::IdentityRecoveryKeyMaterial> {
+        let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+            &self.recovery_words,
+            "",
+            0,
+        )?;
+        ensure!(
+            keys.backup_hpke_public_key == self.recipient_public,
+            "recovery words do not match the published recipient"
+        );
+        Ok(keys)
+    }
 }
 
 async fn upload(client: &TestActorClient, bytes: &[u8]) -> Result<Value> {
@@ -52,7 +72,7 @@ fn private_event(
     )
 }
 
-async fn activate(
+pub(crate) async fn activate(
     owner: &Member,
     realm: &arkret_wire::RealmId,
 ) -> Result<(
@@ -105,20 +125,24 @@ async fn activate(
 }
 
 const PROFILE_FIELDS: &[u8] = br#"{"profile_fields":{"biography":"PCR recovery inventory"}}"#;
+const PROFILE_AVATAR: &[u8] = b"original PCR profile avatar";
 
 async fn publish_profile(
     owner: &Member,
     leaf: &arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority,
     root: &ContentRootBackupEntry,
     packet: &KeyBackup,
+    include_avatar: bool,
 ) -> Result<(arkret_wire::Event, EventContentPreEncryptionHeader)> {
-    use arkret_crypto::content_history as crypto;
     let basis = &root.root_context;
     let realm = basis
         .effective_scope
         .realm_id_opt()
         .context("profile PCR")?;
     let mut object = json!({"principal_id":owner.account.principal_id,"actor_kind":"user","display_name":"Inventory recovery"});
+    if include_avatar {
+        object["avatar_blob_ref"] = upload(&owner.client, PROFILE_AVATAR).await?;
+    }
     let mut event = private_event(
         owner,
         realm,
@@ -131,62 +155,13 @@ async fn publish_profile(
         authorization_event_ref: leaf.authorization_event_ref.clone(),
         signature_key_base64url: leaf.leaf_signature_key_base64url.to_string(),
     };
-    let context = ContentContext {
-        root_context: basis.clone(),
-        root_ref: root.root_ref.clone(),
-        purpose: ContentPurpose::EventBody,
-        encryption_scheme: arkret_wire::EncryptedPayloadScheme::EpochContentAead,
-        encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
+    let header = crate::scenarios::_helpers::private_profile::seal(
+        &mut event,
         producer,
-        content_key_salt: crypto::fresh_content_key_salt()?,
-    };
-    let key = crypto::derive_content_key(&root.root_base64url, &context)?;
-    let commitment = crypto::content_key_commitment(&context, &key)?;
-    let protection = ContentProtection {
-        root_refs: vec![root.root_ref.clone()],
-        backup_refs: vec![packet.backup_id.clone()],
-        blob_refs: vec![],
-    };
-    let mut outer = serde_json::to_value(&event)?;
-    for key in ["event_id", "payload", "producer_proof", "unsigned"] {
-        outer
-            .as_object_mut()
-            .context("original envelope")?
-            .remove(key);
-    }
-    let header = EventContentPreEncryptionHeader::reconstruct(
-        "1.0",
-        "application/json",
-        context.encryption_scheme.clone(),
-        basis.effective_scope.clone(),
-        event.kind.as_str(),
-        basis.epoch,
-        basis.group_state_ref.clone(),
-        arkret_canonical::canonical_json_string(&owner.actor)?,
-        EventContentRoutingContext::None,
-        EventContentMaterial {
-            content_context: context.clone(),
-            outer_event: outer,
-            protection: protection.clone(),
-            key_commitment: commitment.clone(),
-        },
+        root,
+        packet,
+        PROFILE_FIELDS,
     )?;
-    object["encrypted_private_fields"] = serde_json::to_value(EncryptedEnvelope {
-        version: "1.0".into(),
-        content_type: "application/json".into(),
-        encryption_scheme: context.encryption_scheme,
-        encryption_context: EncryptedEnvelopeEncryptionContext::EpochContent {
-            epoch: basis.epoch,
-            group_state_ref: basis.group_state_ref.clone(),
-            content_key_salt: context.content_key_salt,
-            root_ref: root.root_ref.clone(),
-            key_commitment: commitment,
-            protection,
-            routing_context: None,
-        },
-        ciphertext: crypto::seal_content(&root.root_base64url, &header, PROFILE_FIELDS)?,
-    })?;
-    event.payload.insert("object".into(), object);
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, owner.key.to_bytes())?;
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let accepted = expect_json(
@@ -209,6 +184,7 @@ async fn publish_profile(
 pub(super) async fn provision(
     fixture: &CanonicalApiFixture,
     authority: &recovery::RecoveryAuthority,
+    include_avatar: bool,
 ) -> Result<Material> {
     let client = &fixture.client;
     let principal = client.principal.as_ref().context("founding identity")?;
@@ -251,8 +227,11 @@ pub(super) async fn provision(
     };
     let policy: RecoveryPolicy =
         serde_json::from_value(authority.policy_event.payload["value"].clone())?;
-    let material =
-        arkret_crypto::identity_root::derive_identity_recovery_key_material(&authority.seed, 0)?;
+    let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &authority.words,
+        "",
+        0,
+    )?;
     let agreement = policy
         .methods
         .iter()
@@ -310,9 +289,12 @@ pub(super) async fn provision(
         .await
         .context("upload actual Human PCR root")?;
     ensure!(stored.ciphertext_digest == packet.ciphertext_digest);
-    let (profile, header) =
-        crate::harness::heap_future(|| publish_profile(&owner, &leaf, &root, &packet)).await?;
+    let (profile, header) = crate::harness::heap_future(|| {
+        publish_profile(&owner, &leaf, &root, &packet, include_avatar)
+    })
+    .await?;
     Ok(Material {
+        old_pcr_state: zeroize::Zeroizing::new(serde_json::to_vec(&group.export_state_record()?)?),
         profile,
         header,
         empty_group,
@@ -321,7 +303,7 @@ pub(super) async fn provision(
         root,
         packet,
         owner,
-        recipient: material.backup_hpke_serialized_private_key,
+        recovery_words: authority.words.clone(),
         recipient_public: material.backup_hpke_public_key,
     })
 }
@@ -600,7 +582,7 @@ pub(super) async fn verify(
     );
     let bag = arkret_crypto::content_history::open_content_root_backup(
         &packet,
-        &material.recipient,
+        &material.recovery_keys()?.backup_hpke_serialized_private_key,
         |bytes, proof| {
             let sig = ed25519_dalek::Signature::from_slice(
                 &arkret_canonical::base64url_decode(proof.signature.as_str())
@@ -639,13 +621,19 @@ pub(super) async fn verify(
         Ok((row.get(0),row.get(1),row.get(2),row.get(3)))
     }).await?;
     let coverage: ContentCoverageEntry = serde_json::from_value(covered)?;
+    let expected_blobs: Vec<arkret_wire::BlobRef> = profile.event.payload["object"]
+        .get("avatar_blob_ref")
+        .map(|v| serde_json::from_value(v.clone()))
+        .transpose()?
+        .into_iter()
+        .collect();
     ensure!(
         coverage.source.event_id == profile.event.event_id
             && coverage.source.commit_id == profile.commit.commit_id
             && coverage.source.stream_ref == profile.commit.stream_ref
             && coverage.source.stream_position == profile.commit.stream_position
             && coverage.root_refs.as_slice() == std::slice::from_ref(&restored.root_ref)
-            && coverage.blob_refs.is_empty()
+            && coverage.blob_refs == expected_blobs
     );
     ensure!(
         stored_bytes == body.as_ref()

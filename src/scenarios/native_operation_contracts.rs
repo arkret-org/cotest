@@ -32,6 +32,7 @@ mod peer_contacts;
 mod peer_events;
 mod peer_invite;
 mod peer_keypackage_claims;
+pub(crate) use peer_keypackage_claims::await_source_claim;
 mod peer_watch;
 mod realm_invite_links;
 mod watch_audit;

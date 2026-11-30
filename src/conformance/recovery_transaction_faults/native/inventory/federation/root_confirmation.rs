@@ -174,8 +174,11 @@ pub(super) fn recipient(
 )> {
     let policy: RecoveryPolicy =
         serde_json::from_value(authority.policy_event.payload["value"].clone())?;
-    let keys =
-        arkret_crypto::identity_root::derive_identity_recovery_key_material(&authority.seed, 0)?;
+    let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &authority.words,
+        "",
+        0,
+    )?;
     let recipient = policy
         .methods
         .iter()

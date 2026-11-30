@@ -42,8 +42,13 @@ impl From<&AgentRuntimeSession> for Subject {
 pub(super) struct InitialBackup {
     series: BackupSeriesId,
     root: ContentRootBackupEntry,
-    packet: KeyBackup,
+    pub(super) packet: KeyBackup,
+    pub(super) profile: arkret_wire::CommittedEventView,
+    pub(super) producer: arkret_models_crypto::ContentEndpoint,
 }
+
+pub(super) const PRIVATE_FIELDS: &[u8] =
+    br#"{"profile_fields":{"biography":"original Agent private profile"}}"#;
 
 async fn provision_runtime(
     deployment: &ActualAgentDeployment,
@@ -80,7 +85,10 @@ async fn controller_root(
     station: &ArkretServer,
     controller: &Member,
     agent: &Subject,
-) -> Result<ContentRootBackupEntry> {
+) -> Result<(
+    ContentRootBackupEntry,
+    arkret_models_crypto::ContentEndpoint,
+)> {
     let scope = ScopeRef::Realm {
         realm_id: agent.agent_pcr.clone(),
     };
@@ -149,13 +157,21 @@ async fn controller_root(
     };
     let secret = group.export_content_root(&context)?;
     let root_ref = arkret_crypto::content_history::content_root_ref(&secret, &context)?;
-    Ok(ContentRootBackupEntry {
-        item_kind: ContentRootItemKind::ContentEpochRoot,
-        secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
-        root_ref,
-        root_context: context,
-        root_base64url: secret,
-    })
+    Ok((
+        ContentRootBackupEntry {
+            item_kind: ContentRootItemKind::ContentEpochRoot,
+            secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
+            root_ref,
+            root_context: context,
+            root_base64url: secret,
+        },
+        arkret_models_crypto::ContentEndpoint {
+            actor_id: controller.actor.clone(),
+            endpoint: leaf.endpoint,
+            authorization_event_ref: leaf.authorization_event_ref,
+            signature_key_base64url: leaf.leaf_signature_key_base64url.to_string(),
+        },
+    ))
 }
 
 fn packet(
@@ -241,6 +257,20 @@ async fn backup_rows(db: &str) -> Result<serde_json::Value> {
     .await?
 }
 
+async fn profile_rows(db: &str, event: &EventId, root: &arkret_wire::Hash) -> Result<[i64; 3]> {
+    let (db, event, root) = (db.to_owned(), event.to_string(), root.to_string());
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut conn = postgres::Client::connect(&db, postgres::NoTls)?;
+        let row = conn.query_one(
+            "SELECT (SELECT count(*) FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1),
+                    (SELECT count(*) FROM content_originals WHERE event_id=$1 AND retain_full_history),
+                    (SELECT count(*) FROM content_original_roots WHERE event_id=$1 AND root_ref=$2)",
+            &[&event, &root],
+        )?;
+        Ok([row.get(0), row.get(1), row.get(2)])
+    }).await?
+}
+
 pub(super) async fn initial_backup(
     station: &ArkretServer,
     client: &TestActorClient,
@@ -250,7 +280,7 @@ pub(super) async fn initial_backup(
     let series =
         heap_future(|| super::content_sidecar_evidence::select_agent_backup_series(&owner, agent))
             .await?;
-    let root = heap_future(|| controller_root(station, &owner, agent)).await?;
+    let (root, producer) = heap_future(|| controller_root(station, &owner, agent)).await?;
     let owner_sdk = owner.client.sdk();
     let provision =
         heap_future(|| owner_sdk.committed_event_get(&agent.custody_authorization)).await?;
@@ -274,6 +304,55 @@ pub(super) async fn initial_backup(
         },
     )?;
     let token = format!("arkret-key-backup-{}", initial.backup_id);
+    let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
+        "ak.profile.create",
+        root.root_context.effective_scope.clone(),
+        ActorId::account(agent.agent_account.clone()),
+        json!({"object":{"actor_kind":"agent", "principal_id":agent.agent_account.principal_id,
+            "display_name":"Recoverable Agent", "accountable_principal_ids":[agent.controller_account.principal_id]}}),
+        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+    )?;
+    raw.executed_by = Some(owner.actor.clone());
+    raw.authorization_ref = Some(
+        arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
+            .map_err(anyhow::Error::msg)?,
+    );
+    let mut profile = sign(
+        arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+            raw,
+            arkret_canonical::DigestSuite::Sha256,
+        )?,
+        &owner.method,
+        owner.key.to_bytes(),
+    )?;
+    crate::scenarios::_helpers::private_profile::seal(
+        &mut profile,
+        producer.clone(),
+        &root,
+        &initial,
+        PRIVATE_FIELDS,
+    )?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut profile,
+        owner.key.to_bytes(),
+    )?;
+    let submission = arkret_wire::EventAdmissionSubmission::new(profile.clone());
+    let database = station
+        .owned_database_url()
+        .context("native Agent profile database")?;
+    let send = || {
+        client
+            .post("/_arkret/self/events")
+            .canonical_json(&submission)
+    };
+    let refused = send()?.send().await?;
+    let status = refused.status();
+    let problem: arkret_wire::Problem = refused.json().await?;
+    ensure!(
+        status.is_client_error() && problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION,
+        "missing Agent root was not refused at its native dependency: {status} {problem:?}"
+    );
+    ensure!(profile_rows(database, &profile.event_id, &root.root_ref).await? == [0, 0, 0]);
     let first = heap_future(|| owner_sdk.put_key_backup(&initial.backup_id, &initial, &token))
         .await
         .context("controller publishes the initial recoverable PCR root")?;
@@ -281,11 +360,30 @@ pub(super) async fn initial_backup(
         first.backup_id == initial.backup_id
             && first.ciphertext_digest == initial.ciphertext_digest
     );
+    let response: AuthoritySubmitResponseBody =
+        serde_json::from_value(expect_json(send()?, StatusCode::OK).await?)?;
+    let AuthoritySubmitResponseBody::Accepted {
+        status: AuthorityCommitStatus::Committed,
+        commit,
+        ..
+    } = response
+    else {
+        bail!("controller's encrypted Agent Profile was not committed")
+    };
+    ensure!(commit.event_ref == profile.event_id);
+    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
+    ensure!(profile_rows(database, &profile.event_id, &root.root_ref).await? == [1, 1, 1]);
+    let profile = arkret_wire::CommittedEventView::Full(arkret_wire::CommittedEventFullView {
+        event: profile,
+        commit,
+    });
     println!("[agent-pcr-backup] controller published the initial MLS root before runtime pairing");
     Ok(InitialBackup {
         series,
         root,
         packet: initial,
+        profile,
+        producer,
     })
 }
 
@@ -296,6 +394,7 @@ async fn exercise(deployment: ActualAgentDeployment) -> Result<()> {
             series,
             root,
             packet: initial,
+            ..
         },
     ) = heap_future(|| provision_runtime(&deployment, "pcr-backup-writer")).await?;
     let (other, other_backup) =

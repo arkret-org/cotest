@@ -11,7 +11,7 @@ pub(super) async fn run(
     member: &Member,
     old: &Member,
     other: &Member,
-    home: &ArkretServer,
+    home: &mut ArkretServer,
     governor: &ArkretServer,
     established: &mut arkret::ArkretMlsGroup,
     genesis: &CommittedEventFullView,
@@ -129,10 +129,18 @@ pub(super) async fn run(
             )
         })
         .await?;
-        if let super::roster::Check::Pages(newcomers) = check {
+        if let super::roster::Check::Pages {
+            members: newcomers,
+            size_limited,
+        } = check
+        {
+            if size_limited {
+                super::roster::pages::grow_attestor_history(home).await?;
+            }
             crate::harness::heap_future(|| {
                 super::roster::pages::run(
                     &newcomers,
+                    size_limited,
                     governor,
                     home,
                     other,

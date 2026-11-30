@@ -312,6 +312,7 @@ impl PreparedCandidate {
 pub(crate) struct RecoveryAuthority {
     pub(crate) method: DidUrl,
     pub(crate) seed: [u8; 32],
+    pub(crate) words: zeroize::Zeroizing<String>,
     pub(crate) policy_event: Event,
 }
 
@@ -325,20 +326,52 @@ pub(crate) async fn prepare_recovery_authority_with_trusted_service(
     founding: &TestActorClient,
     service: Option<TrustedRecoveryServiceEntry>,
 ) -> Result<RecoveryAuthority> {
+    let words = zeroize::Zeroizing::new(
+        arkret_crypto::identity_root::generate_bip39_identity_recovery_mnemonic()?,
+    );
+    prepare_word_policy(founding, words, service).await
+}
+
+pub(crate) async fn registered_word_policy(
+    founding: &TestActorClient,
+    words: zeroize::Zeroizing<String>,
+) -> Result<RecoveryAuthority> {
+    let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &words, "", 0,
+    )?;
+    ensure!(
+        keys.root_seed
+            == founding
+                .principal
+                .as_ref()
+                .context("actual Human registration")?
+                .root_key_seed,
+        "offline recovery words differ from the accepted founding key"
+    );
+    prepare_word_policy(founding, words, None).await
+}
+
+async fn prepare_word_policy(
+    founding: &TestActorClient,
+    words: zeroize::Zeroizing<String>,
+    service: Option<TrustedRecoveryServiceEntry>,
+) -> Result<RecoveryAuthority> {
     let author = RotationAuthor::from_client(founding)?;
     let custody = founding.principal.as_ref().context("founding custody")?;
     let method = verification_method(format!("{}#offline-recovery", custody.did))?;
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).context("obtain recovery authority OS entropy")?;
+    let backup = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &words, "", 0,
+    )?;
+    let seed = backup.recovery_proof_seed;
     let event = author.recovery_unlock_policy(&unique("ak:policy:"), &method, seed)?;
     let mut policy: RecoveryPolicy = serde_json::from_value(event.payload["value"].clone())?;
     policy.trust_domain =
         crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN.parse()?;
-    let backup = arkret_crypto::identity_root::derive_identity_recovery_key_material(&seed, 0)?;
     let Some(RecoveryMethod::RecoveryUnlock { keys }) = policy.methods.first_mut() else {
         anyhow::bail!("missing recovery key")
     };
     keys[0].backup_hpke.public_key_multibase = backup.backup_hpke_public_key_multikey.clone();
+    ensure!(keys[0].public_key_multibase == backup.recovery_proof_public_key_multikey);
     if let Some(service) = service {
         policy.methods.push(RecoveryMethod::TrustedRecoveryService {
             services: vec![service],
@@ -366,6 +399,7 @@ pub(crate) async fn prepare_recovery_authority_with_trusted_service(
     Ok(RecoveryAuthority {
         method,
         seed,
+        words,
         policy_event: event,
     })
 }

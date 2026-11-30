@@ -123,7 +123,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     database: &str,
     generation: u64,
     old_message: &Event,
-) -> Result<Value> {
+) -> Result<(Value, Vec<ContentRootBackupEntry>)> {
     let preparation: ContentRecoveryPreparation =
         serde_json::from_value(ready["preparation"].clone())?;
     let reference = preparation
@@ -144,6 +144,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     let early_old = refuse_old_message(material, old_message, database).await?;
     eprintln!("old Device before group cleanup: {early_old}");
     let mut results = Vec::new();
+    let mut exported = Vec::new();
     let mut failures = Vec::new();
     for entry in &inventory.entries {
         let observed = crate::harness::heap_future(|| {
@@ -151,7 +152,10 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         })
         .await;
         match observed {
-            Ok(result) => results.push(result),
+            Ok((result, root)) => {
+                results.push(result);
+                exported.push(root);
+            }
             Err(error) => failures.push(format!(
                 "{}: {error:#}",
                 if entry.genesis_event_ref == material.event.event_id {
@@ -166,12 +170,15 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     ensure!(results.len() == 2);
     let final_old = refuse_old_message(material, old_message, database).await?;
     ensure!(final_old == early_old);
-    Ok(json!({
-        "prepared": reference,
-        "groups": results,
-        "old_device_before_rekey": early_old,
-        "old_device_after_rekey": final_old,
-    }))
+    Ok((
+        json!({
+            "prepared": reference,
+            "groups": results,
+            "old_device_before_rekey": early_old,
+            "old_device_after_rekey": final_old,
+        }),
+        exported,
+    ))
 }
 
 async fn rekey_group(
@@ -181,7 +188,7 @@ async fn rekey_group(
     entry: &ContentRecoveryInventoryEntry,
     database: &str,
     generation: u64,
-) -> Result<Value> {
+) -> Result<(Value, ContentRootBackupEntry)> {
     let client = &member.client;
     let base = accepted_full_view(client, &entry.base_group_state_ref).await?;
     verify_original(&base, &material.owner)?;
@@ -318,7 +325,7 @@ async fn rekey_group(
         .context("Remove Commit admission and retry")?;
     check_recovery_proof(database, &final_view, &inventory.pcr_cut).await?;
     group.install_accepted_commit(&final_view, &middle)?;
-    let terminal = publish_root(
+    let (terminal, exported) = publish_root(
         member,
         material,
         &group,
@@ -356,18 +363,21 @@ async fn rekey_group(
     })
     .await?;
     ensure!(counts == (2, 2));
-    Ok(json!({
-        "group_kind": if entry.genesis_event_ref == material.event.event_id { "personal_pcr" } else { "empty_realm" },
-        "scope": entry.effective_scope,
-        "base_epoch": current.epoch,
-        "join": joined.commit.commit_id,
-        "join_epoch": middle.epoch,
-        "remove": final_view.commit.commit_id,
-        "epoch": resulting.epoch,
-        "old_leaves_remaining": terminal["remaining_old_leaf_count"],
-        "database_counts": {"events": counts.0, "commits": counts.1},
-        "result": terminal,
-    }))
+    Ok((
+        json!({
+            "group_kind": if entry.genesis_event_ref == material.event.event_id { "personal_pcr" } else { "empty_realm" },
+            "scope": entry.effective_scope,
+            "base_epoch": current.epoch,
+            "join": joined.commit.commit_id,
+            "join_epoch": middle.epoch,
+            "remove": final_view.commit.commit_id,
+            "epoch": resulting.epoch,
+            "old_leaves_remaining": terminal["remaining_old_leaf_count"],
+            "database_counts": {"events": counts.0, "commits": counts.1},
+            "result": terminal,
+        }),
+        exported,
+    ))
 }
 
 async fn check_recovery_proof(
@@ -415,7 +425,7 @@ async fn publish_root(
     final_view: &CommittedEventFullView,
     generation: u64,
     database: &str,
-) -> Result<Value> {
+) -> Result<(Value, ContentRootBackupEntry)> {
     let (root, packet) = put_and_open_root(
         member,
         group,
@@ -436,7 +446,7 @@ async fn publish_root(
             .as_ref()
             .context("policy")?,
         &material.recipient_public,
-        &material.recipient,
+        &material.recovery_keys()?.backup_hpke_serialized_private_key,
     )
     .await?;
     ensure!(root.root_ref != material.root.root_ref);
@@ -459,7 +469,25 @@ async fn publish_root(
             && terminal["remaining_old_leaf_count"] == 0
     );
 
-    Ok(terminal)
+    let personal = ContentScopeCleanup::Rekeyed {
+        effective_scope: final_view.event.scope_ref.clone(),
+        genesis_event_ref: genesis_ref.clone(),
+        winning_commit: arkret_wire::CommittedEventRef {
+            event_id: final_view.event.event_id.clone(),
+            commit_id: final_view.commit.commit_id.clone(),
+            stream_ref: final_view.commit.stream_ref.clone(),
+            stream_position: final_view.commit.stream_position,
+        },
+        remaining_old_leaf_count: 0,
+        root_refs: vec![root.root_ref.clone()],
+        backup_refs: vec![packet.backup_id],
+    };
+    let personal = serde_json::to_value(personal)?;
+    ensure!(
+        terminal == personal,
+        "stored terminal result differs from the client's winning Commit and root"
+    );
+    Ok((personal, root))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -575,11 +603,17 @@ pub(super) async fn put_and_open_root(
     ensure!(ack.ciphertext_digest == packet.ciphertext_digest);
     if let Some(selection) = selection {
         let winner = final_view.commit.commit_id.to_string();
-        let staged: i64 = query(database, move |db| Ok(db.query_one(
+        let staged: i64 = query(database, move |db| {
+            Ok(db.query_one(
             "SELECT count(*) FROM content_recovery_scope_results WHERE winning_commit_id=$1",
             &[&winner],
-        )?.get(0))).await?;
-        ensure!(staged == 0, "unselected root cannot complete personal recovery");
+        )?.get(0))
+        })
+        .await?;
+        ensure!(
+            staged == 0,
+            "unselected root cannot complete personal recovery"
+        );
         series::select(member, &selection).await?;
     }
     let backup_id = packet.backup_id.to_string();

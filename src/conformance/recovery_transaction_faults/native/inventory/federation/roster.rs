@@ -16,7 +16,10 @@ use crate::harness::{ArkretServer, CanonicalJsonBody as _};
 
 pub(super) enum Check {
     Originals,
-    Pages(Vec<Member>),
+    Pages {
+        members: Vec<Member>,
+        size_limited: bool,
+    },
 }
 
 struct Materials {

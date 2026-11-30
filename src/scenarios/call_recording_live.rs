@@ -189,6 +189,14 @@ pub(crate) fn material_request(
     current: &MlsGroupValue,
     state: &CommittedEventFullView,
 ) -> Result<MlsMemberGroupStateMaterialReadRequestBody> {
+    material_request_for_actor(&member.actor, current, state)
+}
+
+pub(crate) fn material_request_for_actor(
+    actor: &arkret_wire::ActorId,
+    current: &MlsGroupValue,
+    state: &CommittedEventFullView,
+) -> Result<MlsMemberGroupStateMaterialReadRequestBody> {
     let payload = &state.event.payload;
     Ok(MlsMemberGroupStateMaterialReadRequestBody {
         realm_id: state.event.realm_id.clone(),
@@ -196,7 +204,7 @@ pub(crate) fn material_request(
         mls_group_id: current.effective_scope.canonical_mls_group_id()?,
         epoch: current.epoch,
         group_state_event_id: current.current_mls_commit_event_ref.clone(),
-        caller_actor_id: member.actor.clone(),
+        caller_actor_id: actor.clone(),
         target_commit_event_ref: state.event.event_id.clone(),
         target_epoch: current.epoch,
         group_info_ref: serde_json::from_value(

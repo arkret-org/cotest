@@ -1,6 +1,24 @@
 use anyhow::Result;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires independent native Station and issuer with PostgreSQL"]
+async fn recovery_native_recipient_rotation() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "recipient_rotation",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires two native Stations and genuine signed Station DID successors"]
+async fn recovery_native_roster_byte_limit() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "federated_roster_byte_limit",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires two native Coland and Coauth deployments with PostgreSQL"]
 async fn recovery_native_mixed_roster_pages() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
@@ -136,6 +154,36 @@ async fn recovery_native_lost_holder_uses_ordinary_issue_without_rewriting_outco
 async fn recovery_native_prepared_inventory_original_and_root() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
         "prepared_inventory",
+    )
+    .await
+}
+
+/// Tier: live. A new holder resumes object-bound root downloads beyond 64 packets.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires native Coland and Coauth deployments with PostgreSQL"]
+async fn recovery_native_root_object_resume() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "root_object_resume",
+    )
+    .await
+}
+
+/// Tier: live. A replacement scans over 256 original PCR Events to its signed cut.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires owned Coland and Coauth executables with independent PostgreSQL"]
+async fn recovery_native_full_pcr_coverage() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "full_pcr_coverage",
+    )
+    .await
+}
+
+/// Tier: live. Restore original history and settle two groups before signing ready.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires owned Coland and Coauth executables with independent PostgreSQL"]
+async fn recovery_native_signed_history_checkpoints() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "history_checkpoint",
     )
     .await
 }

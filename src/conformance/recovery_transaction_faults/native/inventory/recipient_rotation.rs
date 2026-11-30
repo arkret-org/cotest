@@ -1,0 +1,364 @@
+//! Rotate a real replacement's recovery recipient over all retained roots.
+use arkret_models_collaboration::events_payloads::{
+    ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
+};
+use arkret_wire::{BackupSeriesId, CommittedEventRef, Event, Hash};
+
+use super::*;
+
+fn policy_event(
+    member: &Member,
+    prior: &RecoveryPolicy,
+    keys: Vec<RecoveryKeyEntry>,
+    realm: &arkret_wire::RealmId,
+) -> Result<(RecoveryPolicy, Event)> {
+    let mut policy = prior.clone();
+    policy.supersedes_id = Some(prior.policy_id.clone());
+    policy.policy_id = arkret_identifiers::new_prefixed_uuid7("ak:policy:").parse()?;
+    policy.version += 1;
+    policy.issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    policy.methods = vec![RecoveryMethod::RecoveryUnlock { keys }];
+    policy.signature_proof.verification_method = member.method.clone();
+    policy.signature_proof.signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            member
+                .key
+                .sign(&recovery_policy_signature_transcript_bytes(&policy)?)
+                .to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+    let event = private_event(
+        member,
+        realm,
+        EventKind::PolicySet,
+        json!({"policy_id":policy.policy_id,"value":policy}),
+    );
+    Ok((policy, event))
+}
+
+async fn accepted_policy(member: &Member, event: &Event) -> Result<()> {
+    let response =
+        crate::scenarios::security_rotation_live::publish_recovery_policy(&member.client, event)
+            .await?;
+    let status = response.status();
+    ensure!(
+        status.is_success(),
+        "recipient policy admission {status}: {}",
+        response.text().await?
+    );
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    ensure!(original.event == *event);
+    verify_original(&original, member)
+}
+
+async fn verify_new_profile(
+    member: &Member,
+    material: &Material,
+    root: &ContentRootBackupEntry,
+    packet: &KeyBackup,
+) -> Result<arkret_wire::EventId> {
+    use arkret_event_draft::EventContentEnvelopesExt as _;
+    use arkret_models_collaboration::events_payloads::{
+        ActorProfileCreatePayload, ActorProfileUpdatePayload,
+    };
+    let creation: ActorProfileCreatePayload =
+        serde_json::from_value(serde_json::to_value(&material.profile.payload)?)?;
+    let prior = creation.materialize(&material.profile)?;
+    let mut patch = arkret_wire::Patch::new();
+    patch.insert("display_name", "Recovered profile")?;
+    let update = ActorProfileUpdatePayload {
+        actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&material.profile.event_id),
+        expected_commit_id: None,
+        expected_state_digest: Some(ActorProfileUpdatePayload::state_digest(&prior)?),
+        patch,
+    };
+    let mut event = private_event(
+        member,
+        &material.profile.realm_id,
+        EventKind::ProfileUpdate,
+        serde_json::to_value(update)?,
+    );
+    let endpoint = ContentEndpoint {
+        actor_id: member.actor.clone(),
+        endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            device_id: member.device.clone(),
+        },
+        authorization_event_ref: member.authorize_event_id.clone(),
+        signature_key_base64url: arkret_canonical::base64url_encode(
+            member.key.verifying_key().to_bytes(),
+        ),
+    };
+    let clear = br#"{"note":"created after recipient rotation"}"#;
+    let header = crate::scenarios::_helpers::private_profile::seal(
+        &mut event, endpoint, root, packet, clear,
+    )?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
+    let response = expect_json(
+        member.client.post("/_arkret/self/account/profile").canonical_json(
+            &json!({"profile_event": arkret_wire::EventAdmissionSubmission::new(event.clone())}),
+        )?,
+        reqwest::StatusCode::OK,
+    ).await.context("admit the replacement device's encrypted Profile update")?;
+    let commit: arkret_wire::RealmCommit = serde_json::from_value(response["commit"].clone())?;
+    commit.validate_content_address()?;
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    ensure!(
+        original.event == event && original.commit == commit && commit.event_ref == event.event_id
+    );
+    verify_original(&original, member)?;
+    let slots = original.event.event_content_envelopes()?;
+    let [slot] = slots.as_slice() else {
+        anyhow::bail!("missing original encrypted Profile update");
+    };
+    let open = |secret: &ContentRootSecret| {
+        arkret_crypto::content_history::open_content(secret, &header, &slot.envelope.ciphertext)
+    };
+    ensure!(open(&root.root_base64url)? == clear);
+    let old = arkret::ArkretMlsGroup::restore_from_state_record(&serde_json::from_slice(
+        &material.old_pcr_state,
+    )?)?;
+    let old_root = old.export_content_root(&material.root.root_context)?;
+    ensure!(old_root == material.root.root_base64url);
+    ensure!(open(&old_root).is_err());
+    ensure!(old.export_content_root(&root.root_context).is_err());
+    ensure!(open(&ContentRootSecret::new(material.owner.key.to_bytes())).is_err());
+    Ok(original.event.event_id)
+}
+
+pub(in super::super) async fn run(
+    member: &Member,
+    material: &Material,
+    cut: &CommittedEventRef,
+    generation: u64,
+    authority: &recovery::RecoveryAuthority,
+    exported: &[ContentRootBackupEntry],
+    station: &mut crate::harness::ArkretServer,
+) -> Result<Value> {
+    let sdk = member.client.sdk();
+    let prior: RecoveryPolicy =
+        serde_json::from_value(authority.policy_event.payload["value"].clone())?;
+    let [RecoveryMethod::RecoveryUnlock { keys }] = prior.methods.as_slice() else {
+        anyhow::bail!("original policy shape");
+    };
+    let [old_key] = keys.as_slice() else {
+        anyhow::bail!("original recipient");
+    };
+    let words = zeroize::Zeroizing::new(
+        arkret_crypto::identity_root::generate_bip39_identity_recovery_mnemonic()?,
+    );
+    let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &words, "", 0,
+    )?;
+    let mut new_key = old_key.clone();
+    let did = &member
+        .client
+        .principal
+        .as_ref()
+        .context("replacement identity")?
+        .did;
+    new_key.verification_method =
+        arkret_wire::DidUrl::new(format!("{did}#successor")).map_err(anyhow::Error::msg)?;
+    new_key.public_key_multibase = keys.recovery_proof_public_key_multikey.clone();
+    new_key.backup_hpke.public_key_multibase = keys.backup_hpke_public_key_multikey.clone();
+    new_key.backup_hpke.key_agreement_ref =
+        arkret_wire::DidUrl::new(format!("{did}#successor-backup")).map_err(anyhow::Error::msg)?;
+    let recipient = new_key.backup_hpke.key_agreement_ref.to_string();
+    let realm = &material.profile.realm_id;
+    let (overlap, event) = policy_event(
+        member,
+        &prior,
+        vec![old_key.clone(), new_key.clone()],
+        realm,
+    )?;
+    accepted_policy(member, &event)
+        .await
+        .context("publish both recovery recipients")?;
+    let mut pcr = vec![material.root.clone()];
+    let mut other = Vec::new();
+    for root in exported {
+        if root.root_context.effective_scope == material.root.root_context.effective_scope {
+            pcr.push(root.clone());
+        } else {
+            other.push(root.clone());
+        }
+    }
+    ensure!(
+        pcr.len() == 2 && other.len() == 1 && pcr[0].root_context.epoch < pcr[1].root_context.epoch
+    );
+    let series: BackupSeriesId =
+        arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?;
+    let mut packets: Vec<KeyBackup> = Vec::new();
+    for entries in [&pcr, &other] {
+        let supersedes = match packets.last() {
+            Some(previous) => Some((
+                previous.backup_id.clone(),
+                Hash::new(arkret_canonical::sha256_digest(
+                    previous.signing_payload_bytes()?,
+                ))?,
+            )),
+            None => None,
+        };
+        let packet = ContentRootBackupDraft {
+            backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
+            actor_id: member.actor.clone(),
+            created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            expires_at: None,
+            author: ContentRootBackupAuthor::Device {
+                binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {
+                    device_id: member.device.clone(),
+                    verification_method: member.method.clone(),
+                    signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
+                    device_authorize_event_id: member.authorize_event_id.clone(),
+                },
+                source: KeyBackupSourceCommitRef {
+                    realm_commit_id: cut.commit_id.clone(),
+                    device_generation_ref: generation,
+                },
+            },
+            recipient_key_ref: recipient.clone(),
+            recovery_policy_ref: RecoveryPolicyRef {
+                policy_id: overlap.policy_id.clone(),
+                policy_version: overlap.version,
+            },
+            domain_separation: material.packet.domain_separation.clone(),
+            series_id: series.clone(),
+            series_sequence: packets.len() as u64,
+            supersedes,
+            custody: None,
+        }
+        .seal(entries.to_vec(), &keys.backup_hpke_public_key, |bytes| {
+            Ok(member.key.sign(bytes).to_bytes().to_vec())
+        })?;
+        let receipt = sdk
+            .put_key_backup(
+                &packet.backup_id,
+                &packet,
+                &format!("arkret-key-backup-{}", packet.backup_id),
+            )
+            .await
+            .context("admit replacement root block")?;
+        ensure!(receipt.ciphertext_digest == packet.ciphertext_digest);
+        let open = |key: &[u8; 32]| {
+            arkret_crypto::content_history::open_content_root_backup(
+                &packet,
+                key,
+                |bytes, proof| {
+                    let sig = ed25519_dalek::Signature::from_slice(
+                        &arkret_canonical::base64url_decode(proof.signature.as_str())
+                            .map_err(|e| arkret_crypto::Error::Protocol(e.to_string()))?,
+                    )
+                    .map_err(|e| arkret_crypto::Error::Protocol(e.to_string()))?;
+                    member
+                        .key
+                        .verifying_key()
+                        .verify_strict(bytes, &sig)
+                        .map_err(|e| arkret_crypto::Error::Protocol(e.to_string()))
+                },
+            )
+        };
+        let clear = open(&keys.backup_hpke_serialized_private_key)?;
+        ensure!(
+            clear.items.len() == entries.len()
+                && entries
+                    .iter()
+                    .all(|wanted| clear.items.iter().any(
+                        |e| matches!(e, SecretStorageEntry::ContentRoot(root) if root == wanted)
+                    ))
+        );
+        ensure!(open(&material.recovery_keys()?.backup_hpke_serialized_private_key).is_err());
+        ensure!(open(&material.owner.key.to_bytes()).is_err());
+        ensure!(open(material.root.root_base64url.expose()).is_err());
+        ensure!(packet.encryption.aead.enc != material.packet.encryption.aead.enc);
+        packets.push(packet);
+    }
+    ensure!(packets[0].encryption.aead.enc != packets[1].encryption.aead.enc);
+    let basis = sdk
+        .list_key_backups(&Default::default())
+        .await?
+        .active_series;
+    let BackupActiveSeriesPointer::Active {
+        active_series_id,
+        series_pointer_version,
+    } = basis.secret_storage
+    else {
+        anyhow::bail!("rekey did not select a current series");
+    };
+    let pointer = UnsignedKeyBackupActiveSeries::new(
+        member.actor.clone(),
+        BackupKind::SecretStorage,
+        series.clone(),
+        series_pointer_version + 1,
+        vec![active_series_id],
+        basis.authority_commit_id,
+        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        member.method.clone(),
+        ControllerBackupTrustAnchor {
+            authorize_event_id: member.authorize_event_id.clone(),
+            generation_ref: generation,
+        },
+    )?;
+    let sig = member.key.sign(&pointer.signing_payload_bytes()?);
+    let pointer = pointer.attach_signature(
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
+            .map_err(anyhow::Error::msg)?,
+    )?;
+    let event = private_event(
+        member,
+        realm,
+        EventKind::KeyBackupActiveSeries,
+        serde_json::to_value(pointer)?,
+    );
+    let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &event,
+    )
+    .await
+    .context("select the complete replacement series")?;
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    ensure!(original.commit == commit && original.event == event);
+    verify_original(&original, member)?;
+    let (_, final_event) = policy_event(member, &overlap, vec![new_key], realm)?;
+    accepted_policy(member, &final_event)
+        .await
+        .context("retire the old recipient after complete coverage")?;
+    for cold in [false, true] {
+        if cold {
+            station.restart_external_process().await?;
+        }
+        let source = sdk
+            .own_station_result_client()?
+            .context("bound current device")?;
+        let identity = source
+            .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
+                request_id: arkret_wire::RequestId::new_v7_at(
+                    chrono::Utc::now().timestamp_millis().try_into()?,
+                ),
+                account_id: member.account.clone(),
+            })
+            .await?;
+        let pcr = garth::own_station_results::read_own_station_human_pcr_genesis(&source, identity)
+            .await?;
+        let coverage = pcr
+            .replacement_coverage(&member.device, &cut.event_id)
+            .await?
+            .context("missing fixed coverage")?;
+        super::coverage::verify_root_packet(
+            &member.client,
+            &pcr,
+            &coverage,
+            material,
+            &packets[0],
+            &words,
+        )
+        .await
+        .context("resolve historical root to current series")?;
+        let list = sdk.list_key_backups(&Default::default()).await?;
+        ensure!(list.active_series.secret_storage.series_id() == Some(&series));
+    }
+    let protected = verify_new_profile(member, material, &pcr[1], &packets[0]).await?;
+    Ok(
+        json!({"original_cut":cut,"rotated_series":series,"original_roots":3,"compacted_pcr_roots":2,"final_policy":final_event.event_id,"cold_reads":2,"protected_profile":protected,"old_snapshot_excluded":true}),
+    )
+}

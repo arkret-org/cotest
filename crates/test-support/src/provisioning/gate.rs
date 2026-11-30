@@ -932,6 +932,7 @@ async fn verify_accepted_identity_material(
         http: &reqwest::Client,
         url: &str,
         optional: bool,
+        max_bytes: usize,
     ) -> Result<Option<Vec<u8>>> {
         let mut response = http
             .get(url)
@@ -956,18 +957,21 @@ async fn verify_accepted_identity_material(
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             ensure!(
-                body.len() + chunk.len() <= arkret_identity::DID_WEB_MAX_DOCUMENT_BYTES,
+                body.len().saturating_add(chunk.len()) <= max_bytes,
                 "native authority history exceeds the SDK byte bound"
             );
             body.extend_from_slice(&chunk);
         }
         Ok(Some(body))
     }
-    let log_bytes = fetch_native_file(&discovery, &authority_log, false)
+    // The native resolver accepts a complete WebVH log of up to 32 document sizes.
+    // The optional witness file retains the single-document budget.
+    let document_bytes = arkret_identity::DID_WEB_MAX_DOCUMENT_BYTES;
+    let log_bytes = fetch_native_file(&discovery, &authority_log, false, document_bytes * 32)
         .await?
         .context("complete authority native history absent")?;
     let witness_url = arkret_identity::DidWebvhResolver::witness_url(&authority_did)?;
-    let witnesses = fetch_native_file(&discovery, &witness_url, true).await?;
+    let witnesses = fetch_native_file(&discovery, &witness_url, true, document_bytes).await?;
     let log = arkret_identity::verify_did_webvh_v1_chain_and_witness_bytes(
         &authority_did,
         &log_bytes,

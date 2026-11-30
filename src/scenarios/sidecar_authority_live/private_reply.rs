@@ -125,12 +125,16 @@ pub(crate) async fn join_agent_and_consume(
             .encode(controller.key.sign(&bytes).to_bytes()),
     )
     .map_err(anyhow::Error::msg)?;
-    let claimed = controller.client.sdk().keypackages_claim(&claim).await?;
+    let (claimed, _) = crate::scenarios::native_operation_contracts::await_source_claim(
+        &controller.client,
+        &claim,
+    )
+    .await?;
     ensure!(claimed.claims.len() == 1);
-    let resolution = controller
-        .client
+    let resolution = agent
+        .runtime
         .sdk()
-        .open_service_resolution(&controller.account.station_id)
+        .open_service_resolution(&agent.agent_account.station_id)
         .await?;
     arkret::verify_peer_keypackage_claim_receipt_signature(&claimed.claim_receipt, &resolution)?;
     let selected = &claimed.claims[0];

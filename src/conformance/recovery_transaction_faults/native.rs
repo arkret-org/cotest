@@ -1,6 +1,7 @@
 //! Destructive native Recovery cases. Each case owns its actual Station,
 //! Coauth, process custody and independent PostgreSQL databases.
 mod inventory;
+pub(crate) use inventory::activate as activate_recovery_group;
 mod process;
 mod sql;
 
@@ -427,6 +428,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "federated_rekey"
             | "federated_recovery_roster"
             | "federated_mixed_roster_pages"
+            | "federated_roster_byte_limit"
             | "federated_root_confirmation"
     ) {
         return crate::harness::heap_future(|| inventory::federation::run(case)).await;
@@ -434,6 +436,10 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
     ensure!(
         [
             "prepared_inventory",
+            "full_pcr_coverage",
+            "history_checkpoint",
+            "root_object_resume",
+            "recipient_rotation",
             "local_rekey",
             "same_session_race",
             "pre_accept_kill",
@@ -475,14 +481,51 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
         station_identity != issuer_identity,
         "native authorities resolve to the same physical PostgreSQL database"
     );
-    let authority = recovery::prepare_recovery_authority(&fixture.client).await?;
-    let material = if matches!(case, "prepared_inventory" | "local_rekey") {
+    let authority =
+        recovery::registered_word_policy(&fixture.client, deployment.controller_recovery_words)
+            .await?;
+    let material = if matches!(
+        case,
+        "prepared_inventory"
+            | "local_rekey"
+            | "full_pcr_coverage"
+            | "root_object_resume"
+            | "recipient_rotation"
+            | "history_checkpoint"
+    ) {
         inventory::observe_transitions(&station_database).await?;
-        Some(crate::harness::heap_future(|| inventory::provision(&fixture, &authority)).await?)
+        Some(
+            crate::harness::heap_future(|| {
+                inventory::provision(&fixture, &authority, case == "history_checkpoint")
+            })
+            .await?,
+        )
     } else {
         None
     };
-    let old_message = if case == "local_rekey" {
+    if matches!(case, "full_pcr_coverage" | "root_object_resume") {
+        inventory::coverage::extend(material.as_ref().context("missing real profile")?).await?;
+    }
+    let many = if case == "root_object_resume" {
+        let mut master = [0u8; 32];
+        getrandom::fill(&mut master).map_err(|e| anyhow::anyhow!("keystore entropy: {e}"))?;
+        Some((
+            inventory::root_resume::publish(
+                material
+                    .as_ref()
+                    .context("missing original for root block series")?,
+            )
+            .await?,
+            tempfile::tempdir()?,
+            master,
+        ))
+    } else {
+        None
+    };
+    let old_message = if matches!(
+        case,
+        "local_rekey" | "history_checkpoint" | "recipient_rotation"
+    ) {
         Some(
             inventory::freeze_old_message(
                 material.as_ref().context("missing group")?,
@@ -493,16 +536,48 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
     } else {
         None
     };
-    let prepared = recovery::prepare_native(&fixture, &authority.method, authority.seed).await?;
+    let restored_keys =
+        arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+            &authority.words,
+            "",
+            0,
+        )?;
+    let prepared = recovery::prepare_native(
+        &fixture,
+        &authority.method,
+        restored_keys.recovery_proof_seed,
+    )
+    .await?;
+    drop(restored_keys);
     let request = prepared.create.clone();
     let transaction = request.recovery_receipt.transaction_id.to_string();
     let before = station_footprint(&station_database).await?;
     let initial_processes = json!({"station":process_evidence(fixture.server.native_process_identity()?)?,"coauth":process_evidence(deployment.coauth.server.native_process_identity()?)?});
     let result = match case {
-        "prepared_inventory" | "local_rekey" => {
+        "prepared_inventory" | "local_rekey" | "full_pcr_coverage" | "root_object_resume"
+        | "history_checkpoint" | "recipient_rotation" => {
             let completed = prepared.submit_native().await?;
             let grant = issue(&http, &origin, &completed).await?;
             let client = accepted_client(&fixture, &completed, &grant)?;
+            let client = if matches!(
+                case,
+                "full_pcr_coverage"
+                    | "root_object_resume"
+                    | "history_checkpoint"
+                    | "recipient_rotation"
+            ) {
+                let state = garth::SessionGrantState::from_initial_registration_outcome(
+                    &completed.request.initial_session,
+                    grant.issued_session.clone(),
+                    grant.issued_at,
+                )?;
+                fixture
+                    .server
+                    .bind_issued_device_session(client, state, &origin)
+                    .await?
+            } else {
+                client
+            };
             let material = material.as_ref().context("missing accepted PCR material")?;
             let first = crate::harness::heap_future(|| {
                 inventory::verify(
@@ -514,6 +589,58 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 )
             })
             .await?;
+            let progress = if case == "history_checkpoint" {
+                Some(
+                    crate::harness::heap_future(|| {
+                        inventory::checkpoint::start(&client, material, &first)
+                    })
+                    .await?,
+                )
+            } else {
+                None
+            };
+            let coverage = if matches!(case, "full_pcr_coverage" | "root_object_resume") {
+                Some(
+                    inventory::coverage::verify(
+                        &client,
+                        &completed.completion,
+                        material,
+                        &station_database,
+                    )
+                    .await?,
+                )
+            } else {
+                None
+            };
+            let cut = &completed
+                .completion
+                .completion_attestation
+                .device_authorization_event_ref
+                .event_id;
+            if let Some((packets, dir, key)) = &many {
+                inventory::root_resume::restore(
+                    &client,
+                    cut,
+                    material,
+                    packets,
+                    0..32,
+                    dir.path(),
+                    *key,
+                )
+                .await?;
+                let expired = transaction
+                    .strip_prefix("ak:transaction:")
+                    .context("typed recovery transaction")?
+                    .to_owned();
+                let changed = query(&station_database, move |db| Ok(db.execute(
+                    "UPDATE recovery_sessions SET expires_at=now()-interval '1 second' WHERE transaction_id=CAST($1 AS text)::uuid AND expires_at>now()",
+                    &[&expired],
+                )?)).await?;
+                ensure!(
+                    changed == 1,
+                    "could not expire the original identity recovery session"
+                );
+            }
             fixture.server.restart_external_process().await?;
             let second = crate::harness::heap_future(|| {
                 inventory::verify(
@@ -529,8 +656,42 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 first == second,
                 "restart changed the fixed recovery inventory"
             );
-            if case == "local_rekey" {
-                crate::harness::heap_future(|| {
+            if let Some(coverage) = &coverage {
+                let restored = inventory::coverage::verify(
+                    &client,
+                    &completed.completion,
+                    material,
+                    &station_database,
+                )
+                .await?;
+                ensure!(coverage == &restored, "restart changed coverage");
+            }
+            if let Some((packets, dir, key)) = &many {
+                inventory::root_resume::restore(
+                    &client,
+                    cut,
+                    material,
+                    packets,
+                    32..65,
+                    dir.path(),
+                    *key,
+                )
+                .await?;
+                let ids: Vec<_> = packets.iter().map(|p| p.backup_id.to_string()).collect();
+                let served:i64=query(&station_database,move|db|Ok(db.query_one("SELECT count(DISTINCT backup_id) FROM key_backup_unlock_entries WHERE consumed_at IS NOT NULL AND backup_id=ANY($1)",&[&ids])?.get(0))).await?;
+                ensure!(
+                    served == 65,
+                    "expected 65 independently consumed root objects, saw {served}"
+                );
+                eprintln!(
+                    "root resume: 65 admitted ciphertext objects, five metadata pages, 32 before restart and 33 after"
+                );
+            }
+            if matches!(
+                case,
+                "local_rekey" | "history_checkpoint" | "recipient_rotation"
+            ) {
+                let (rekeyed, roots) = crate::harness::heap_future(|| {
                     inventory::rekey(
                         &client,
                         material,
@@ -543,7 +704,63 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                         old_message.as_ref().expect("local rekey message"),
                     )
                 })
-                .await?
+                .await?;
+                if case == "recipient_rotation" {
+                    let member = crate::scenarios::mls_lifecycle_live::Member::from_client(
+                        client.clone(),
+                        authority
+                            .policy_event
+                            .actor_id
+                            .as_account_id()
+                            .context("Human recovery policy")?
+                            .clone(),
+                    )?;
+                    crate::harness::heap_future(|| {
+                        inventory::recipient_rotation::run(
+                            &member,
+                            material,
+                            &completed
+                                .completion
+                                .completion_attestation
+                                .device_authorization_event_ref,
+                            completed
+                                .completion
+                                .completion_attestation
+                                .new_model_generation_ref,
+                            &authority,
+                            &roots,
+                            &mut fixture.server,
+                        )
+                    })
+                    .await?
+                } else if let Some(progress) = progress {
+                    let (report, ready) = crate::harness::heap_future(|| {
+                        inventory::checkpoint::finish(
+                            &client,
+                            material,
+                            progress,
+                            &rekeyed,
+                            &station_database,
+                        )
+                    })
+                    .await?;
+                    fixture.server.restart_external_process().await?;
+                    ensure!(
+                        crate::scenarios::mls_lifecycle_live::accepted_full_view(
+                            &client,
+                            &ready.event.event_id
+                        )
+                        .await?
+                            == ready
+                    );
+                    report
+                } else {
+                    rekeyed
+                }
+            } else if many.is_some() {
+                json!({"inventory": second,"coverage":coverage.context("combined resume requires the complete PCR coverage")?,"root_blocks":65,"distinct_original_roots":1,"meta_pages":5,"before_restart":32,"after_restart":33,"fault_injection":"expire the completed identity recovery session before restart; use the issued replacement device for the remaining reads"})
+            } else if let Some(coverage) = coverage {
+                json!({"inventory":second,"coverage":coverage})
             } else {
                 second
             }
@@ -1002,7 +1219,15 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
         }
         _ => unreachable!(),
     };
-    let instrumentation = if matches!(case, "prepared_inventory" | "local_rekey") {
+    let instrumentation = if matches!(
+        case,
+        "prepared_inventory"
+            | "local_rekey"
+            | "full_pcr_coverage"
+            | "root_object_resume"
+            | "history_checkpoint"
+            | "recipient_rotation"
+    ) {
         "case-owned AFTER trigger observes native state writes; read-only checks compare durable originals, root backup and private inventory"
     } else {
         "temporary SQL trigger/lock in the case-owned database only; cleaned before success"

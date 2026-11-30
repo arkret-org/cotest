@@ -608,6 +608,25 @@ impl ArkretServer {
         .await
     }
 
+    pub(crate) async fn bind_issued_device_session(
+        &self,
+        client: TestActorClient,
+        state: garth::SessionGrantState,
+        issuer_origin: &str,
+    ) -> Result<TestActorClient> {
+        super::heap_future(|| {
+            super::native_session::bind_registered_host(
+                client,
+                state,
+                &self.service_id,
+                &self.trust_domain,
+                issuer_origin,
+                self._tls.as_ref().map(|tls| tls.ca_pem.as_slice()),
+            )
+        })
+        .await
+    }
+
     /// Reauthenticate a long-running fixture with a distinct mock-ledger grant.
     /// This preserves actor bookkeeping and the accepted Device; it is not
     /// evidence of a production Account Authority refresh transaction.
@@ -1921,6 +1940,17 @@ impl ArkretServer {
         &self,
         request: CanonicalClientRequest<'_>,
     ) -> Result<TestActorClient> {
+        self.canonical_client_with_recovery_words(request)
+            .await
+            .map(|(client, _)| client)
+    }
+
+    /// Return registration words to the offline Human tester separately from
+    /// every session and endpoint. A replacement receives only these words.
+    pub(crate) async fn canonical_client_with_recovery_words(
+        &self,
+        request: CanonicalClientRequest<'_>,
+    ) -> Result<(TestActorClient, zeroize::Zeroizing<String>)> {
         use cotest_test_support::provisioning;
 
         let CanonicalClientRequest {
@@ -2074,17 +2104,13 @@ impl ArkretServer {
         )?;
         let client = self.actor_client(&founded.did, &device_id, session, Some(principal))?;
         client.track_controlled_realm(&control_realm);
-        super::heap_future(|| {
-            super::native_session::bind_registered_host(
-                client,
-                native_session,
-                &self.service_id,
-                &self.trust_domain,
-                &endpoints.coauth_base_url,
-                self._tls.as_ref().map(|tls| tls.ca_pem.as_slice()),
-            )
-        })
-        .await
+        let client = self
+            .bind_issued_device_session(client, native_session, &endpoints.coauth_base_url)
+            .await?;
+        Ok((
+            client,
+            zeroize::Zeroizing::new(founded.recovery_key.clone()),
+        ))
     }
 
     /// Register account-first, then publish a primary localpart through the

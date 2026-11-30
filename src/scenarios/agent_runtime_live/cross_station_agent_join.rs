@@ -55,7 +55,7 @@ pub(crate) async fn controller_join(
     Ok(accepted)
 }
 
-async fn agent_join_event(
+pub(super) async fn agent_join_event(
     home: &ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     realm: &RealmId,

@@ -18,5 +18,6 @@ pub mod managed_applet_host;
 pub mod mock_http;
 pub(crate) mod native_account;
 pub(crate) mod native_issuer_binding;
+pub(crate) mod private_profile;
 pub mod protocol_values;
 pub mod service_metrics;

@@ -182,18 +182,24 @@ async fn proof(database: &str, table: &'static str, welcome: String) -> Result<V
 pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     case: &str,
 ) -> Result<()> {
-    let (home, mut governor) = if case == "federated_mixed_roster_pages" {
+    let size_limited = case == "federated_roster_byte_limit";
+    let mut page_members = None;
+    let (home, mut governor) = if size_limited || case == "federated_mixed_roster_pages" {
         let home = crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
             "sidecar-owning-h", false, Some(7),
         ).await?;
+        page_members = Some(roster::pages::members(&home).await?);
         cross_station_agent_join::independent_stations_with_home(home, None).await
     } else {
         cross_station_agent_join::independent_stations(None).await
     }.context("start H and G with independent issuers")?;
     let roster_check = match case {
         "federated_recovery_roster" => Some(roster::Check::Originals),
-        "federated_mixed_roster_pages" => {
-            Some(roster::Check::Pages(roster::pages::members(&home).await?))
+        "federated_mixed_roster_pages" | "federated_roster_byte_limit" => {
+            Some(roster::Check::Pages {
+                members: page_members.context("missing registered roster members")?,
+                size_limited,
+            })
         }
         _ => None,
     };
@@ -346,6 +352,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
             | "federated_root_confirmation"
             | "federated_recovery_roster"
             | "federated_mixed_roster_pages"
+            | "federated_roster_byte_limit"
     ) {
         let winner =
             welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery)).await?;
@@ -423,7 +430,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
                 &replacement,
                 &h,
                 &g,
-                &fixture.server,
+                &mut fixture.server,
                 &governor.station,
                 &mut group,
                 &project_original,

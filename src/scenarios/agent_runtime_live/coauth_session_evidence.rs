@@ -33,6 +33,7 @@ pub struct ActualAgentDeployment {
     pub station: ArkretServer,
     pub(crate) coauth: crate::scenarios::_helpers::coauth_bootstrap::SpawnedCoauth,
     pub controller: crate::harness::TestActorClient,
+    pub(crate) controller_recovery_words: zeroize::Zeroizing<String>,
     pub account: arkret_wire::AccountId,
     pub(crate) endpoints: DeploymentEndpoints,
     pub(crate) webvh_registration_bearer: String,
@@ -225,8 +226,8 @@ pub(crate) async fn actual_agent_deployment_configured(
             base_url: email_base,
         }),
     };
-    let controller = station
-        .canonical_client(CanonicalClientRequest {
+    let (controller, controller_recovery_words) = station
+        .canonical_client_with_recovery_words(CanonicalClientRequest {
             http: &http,
             endpoints: &endpoints,
             oidc_client_id: client_id,
@@ -272,6 +273,7 @@ pub(crate) async fn actual_agent_deployment_configured(
         station,
         coauth,
         controller,
+        controller_recovery_words,
         account,
         endpoints,
         webvh_registration_bearer: registration.to_owned(),

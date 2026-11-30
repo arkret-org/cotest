@@ -13,3 +13,12 @@ async fn issued_agent_can_upload_only_its_own_pcr_roots_until_key_revocation() -
 {
     cotest::scenarios::agent_runtime_live::run_agent_pcr_backup().await
 }
+#[tokio::test(flavor = "multi_thread")]
+async fn paired_replacement_reads_its_original_agent_preparation() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_recovery_preparation().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn replacement_runtime_recovers_its_remote_realm_roster() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_recovery_roster().await
+}

@@ -8,6 +8,37 @@ use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
     ActualAgentDeployment, additional_controller,
 };
 
+/// Grow H's real signed DID history before it issues Add evidence. Each pair of
+/// production CLI migrations ends on the original service URL and method host.
+pub(in super::super) async fn grow_attestor_history(station: &mut ArkretServer) -> Result<()> {
+    let original = station.base_url();
+    let alternate = station.reserve_public_base_target()?;
+    let did = station.service_did().to_string();
+    let database = station
+        .owned_database_url()
+        .context("H database")?
+        .to_owned();
+    station.stop_external_process().await?;
+    for _ in 0..128 {
+        for target in [&alternate, &original] {
+            let report = station
+                .migrate_public_base_with_hosting(target, false, true)
+                .await?;
+            ensure!(report["status"] == "migrated" && report["did"].as_str() == Some(&did));
+        }
+        let subject = did.clone();
+        let (versions, bytes): (i64, i64) = query(&database, move |db| {
+            let row = db.query_one("SELECT count(*), sum(octet_length(operation::text)) FROM webvh_log_events WHERE did=$1", &[&subject])?;
+            Ok((row.get(0), row.get(1)))
+        }).await?;
+        if bytes >= 440_000 {
+            eprintln!("H signed DID history: versions={versions} stored_json_bytes={bytes}");
+            return station.start_external_process().await;
+        }
+    }
+    anyhow::bail!("H's accepted signed history did not reach the paging fixture size")
+}
+
 pub(in super::super) async fn members(home: &ActualAgentDeployment) -> Result<Vec<Member>> {
     futures_util::future::try_join_all((1..=6).map(|ordinal| async move {
         let client = additional_controller(
@@ -82,6 +113,7 @@ async fn join(
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) async fn run(
     newcomers: &[Member],
+    size_limited: bool,
     governor: &ArkretServer,
     home: &ArkretServer,
     owner: &Member,
@@ -154,12 +186,10 @@ pub(in super::super) async fn run(
     let mut peer_request = selector.with_accepted_genesis(expected[0].clone());
     let mut pages = Vec::new();
     let mut ordered = Vec::new();
-    for (index, count) in [8, 1].into_iter().enumerate() {
-        let page = replacement
-            .client
-            .sdk()
-            .self_mls_roster_authority(&self_request)
-            .await?;
+    loop {
+        let index = pages.len();
+        ensure!(index < expected.len(), "roster continuation did not finish");
+        let started = std::time::Instant::now();
         let (status, bytes) = governor
             .signed_peer_post(
                 home,
@@ -167,9 +197,22 @@ pub(in super::super) async fn run(
                 &arkret_canonical::canonical_json_bytes(&peer_request)?,
                 governor.service_id(),
             )
-            .await?;
+            .await
+            .with_context(|| format!("governor serves mixed roster page {index} directly"))?;
         ensure!(status.is_success(), "peer page {index}: {status}");
+        eprintln!(
+            "peer page {index}: {} bytes in {:?}",
+            bytes.len(),
+            started.elapsed()
+        );
+        let page = replacement
+            .client
+            .sdk()
+            .self_mls_roster_authority(&self_request)
+            .await
+            .with_context(|| format!("home reads mixed roster page {index}"))?;
         let peer: arkret::MlsRosterAuthorityReadResponseBody = serde_json::from_slice(&bytes)?;
+        let count = peer.records.len();
         let self_size = arkret_canonical::canonical_json_bytes(&page)?.len();
         ensure!(
             peer.page_index == index as u64
@@ -177,16 +220,31 @@ pub(in super::super) async fn run(
                 && peer.manifest.records_digest == page.roster.manifest.records_digest
                 && page.roster.records.len() == count
                 && peer.manifest.total_record_count == 9
-                && peer.manifest.page_count == 2
+                && (1..=8).contains(&count)
+                && peer.manifest.page_count == page.roster.manifest.page_count
                 && bytes.len() <= 2_097_152
                 && self_size <= 2_097_152
                 && self_size == arkret::mls_self_roster_authority_page_encoded_size(&page.roster)?
                 && arkret_canonical::canonical_json_bytes(&peer.records)?
                     == arkret_canonical::canonical_json_bytes(&page.roster.records)?
         );
+        let recoveries = peer
+            .records
+            .iter()
+            .filter(|r| matches!(r, MlsRosterRecord::Recovery { .. }))
+            .count();
+        let adds = peer
+            .records
+            .iter()
+            .filter(|r| matches!(r, MlsRosterRecord::Add { .. }))
+            .count();
         ensure!(
-            page.recovery_signing_keys.as_ref().map(Vec::len) == (index == 0).then_some(1)
-                && page.add_signing_keys.len() == if index == 0 { 6 } else { 1 }
+            page.recovery_signing_keys
+                .as_deref()
+                .unwrap_or_default()
+                .len()
+                == recoveries
+                && page.add_signing_keys.len() == adds
         );
         for record in &peer.records {
             ordered.push(match record {
@@ -201,17 +259,47 @@ pub(in super::super) async fn run(
         }
         self_request.cursor = page.roster.next_cursor.clone();
         peer_request.cursor = peer.next_cursor;
-        ensure!(
-            self_request.cursor.is_some() == (index == 0)
-                && peer_request.cursor.is_some() == (index == 0)
-        );
+        ensure!(self_request.cursor.is_some() == peer_request.cursor.is_some());
         eprintln!(
             "mixed roster page {index}: records={count} peer_bytes={} self_bytes={self_size}",
             bytes.len()
         );
         pages.push(page);
+        if self_request.cursor.is_none() {
+            break;
+        }
     }
     ensure!(ordered == expected && replacement_group.verified_leaf_bindings().is_err());
+    let counts: Vec<_> = pages.iter().map(|p| p.roster.records.len()).collect();
+    ensure!(pages[0].roster.manifest.page_count == counts.len() as u64);
+    if size_limited {
+        let mut limited = false;
+        for (index, pair) in pages.windows(2).enumerate() {
+            if counts[index] == 8 {
+                continue;
+            }
+            let mut extended = pair[0].roster.clone();
+            extended.records.push(pair[1].roster.records[0].clone());
+            // All offsets and page numbers here have a single decimal digit.
+            // Only the terminal prefix saves the encoded continuation.
+            if index + 2 == counts.len() && counts[index + 1] == 1 {
+                extended.next_cursor = None;
+            }
+            let self_bytes = arkret::mls_self_roster_authority_page_encoded_size(&extended)?;
+            let peer_bytes = arkret_canonical::canonical_json_bytes(&extended)?.len();
+            ensure!(
+                self_bytes > 2_097_152 || peer_bytes > 2_097_152,
+                "one more entire record fits page {index} ({peer_bytes} peer, {self_bytes} self)"
+            );
+            limited = true;
+        }
+        ensure!(
+            limited,
+            "signed originals did not exercise the 2 MiB limit: {counts:?}"
+        );
+    } else {
+        ensure!(counts == [8, 1]);
+    }
     let peer = arkret::verify_mls_member_roster_authority_pages(&pages, &selector)?;
     let sdk = replacement.client.sdk();
     let genesis = sdk
@@ -220,7 +308,11 @@ pub(in super::super) async fn run(
             &pages[0].roster.manifest,
         ))
         .await?;
-    let recovery = &pages[0].roster.records[2];
+    let recovery = pages
+        .iter()
+        .flat_map(|p| &p.roster.records)
+        .find(|r| matches!(r, MlsRosterRecord::Recovery { .. }))
+        .context("missing recovery record")?;
     let material = sdk
         .self_mls_group_state_material(&arkret::mls_roster_recovery_material_request(
             recovery, &peer,
