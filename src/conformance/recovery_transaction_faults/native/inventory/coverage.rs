@@ -142,7 +142,7 @@ pub(in super::super) async fn verify(
 pub(super) async fn verify_history_download(
     client: &TestActorClient,
     pcr: &garth::own_station_results::OwnStationHumanPcrGenesis,
-    coverage: &garth::own_station_results::HumanPcrCoverage<'_>,
+    coverage: &garth::own_station_results::HumanPcrCoverage,
     material: &Material,
 ) -> Result<()> {
     verify_root_packet(
@@ -159,7 +159,7 @@ pub(super) async fn verify_history_download(
 pub(super) async fn verify_root_packet(
     client: &TestActorClient,
     pcr: &garth::own_station_results::OwnStationHumanPcrGenesis,
-    coverage: &garth::own_station_results::HumanPcrCoverage<'_>,
+    coverage: &garth::own_station_results::HumanPcrCoverage,
     material: &Material,
     packet: &KeyBackup,
     words: &str,
