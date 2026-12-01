@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
-import { addBoardList, boardSwitcher, filterCardAssignee, openNewBoard, openCardMembers, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { addBoardList, boardSwitcher, filterCardAssignee, openNewBoard, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 import {
   accountActorId,
   authHeaders,
@@ -142,15 +142,30 @@ test("Realm board remains shared after an authorized move and a read-only member
     await submitSignedEventApi(request, ownerToken, move(owner.user.id, anchor, source, initialRank(anchor), target, "m"));
     await submitSignedEventApi(request, ownerToken, move(owner.user.id, strand, source, initialRank(strand), target, "z"));
     await checkBothBoards(["Second card", "Shared card"]);
-    await submitSignedEventApi(request, ownerToken, move(owner.user.id, strand, target, "z", target, "a"));
+    const reorder = signedEventEnvelope({
+      actorId: owner.user.id, realmId: realm, kind: "ak.strand.reorder",
+      payload: {
+        board_space_id: created("space", "Shared board"), space_id: target, strand_id: strand, rank: "a",
+        expected_position: { list_space_id: target, rank: "z" },
+      },
+    });
+    await submitSignedEventApi(request, ownerToken, reorder);
+    const reordered = await scanRealmStreamApi(request, readerToken, realm);
+    expect(reordered.events.find(event => event.event_id === reorder.event_id)).toMatchObject({
+      kind: "ak.strand.reorder", payload: reorder.payload,
+    });
     await checkBothBoards(["Shared card", "Second card"]);
     const before = await readCommitStreamHeadApi(request, ownerToken, realm);
     const rejected = await rawSubmitSignedEventApi(request, readerToken, move(reader.user.id, strand, target, "a", source, "c"));
     expect(rejected.status(), await rejected.text()).toBe(403);
     expect(await readCommitStreamHeadApi(request, ownerToken, realm)).toEqual(before);
     await editor.locator(".kanban-card").filter({ hasText: "Shared card" }).click();
-    await openCardMembers(editor.locator(".card-detail-modal"));
-    await editor.locator(".card-detail-assignee-add").click();
+    const detail = editor.locator(".card-detail-modal");
+    const sidebar = detail.locator(".card-detail-sidebar");
+    await expect(sidebar).toBeAttached();
+    if (!await sidebar.isVisible()) await detail.getByRole("button", { name: "Show details", exact: true }).click();
+    await sidebar.getByRole("tab", { name: "Details", exact: true }).click();
+    await sidebar.locator(".card-detail-assignee-add").click();
     await filterCardAssignee(editor, canonicalJson(accountActorId(reader.user.id)));
     await expect(observer.locator(".card-detail-modal")).toHaveCount(0);
     await expect(observer.locator(".kanban-column").filter({ hasText: "Done" }).getByText("Shared card")).toBeVisible();
@@ -168,7 +183,7 @@ test("Realm board remains shared after an authorized move and a read-only member
   }
 });
 
-test("retired View writes are rejected while authorized document and inbox reads still work", async ({
+test("retired View writes leave no database changes and paired devices can still share inbox state", async ({
   request,
 }, testInfo) => {
   test.setTimeout(240_000);
@@ -176,7 +191,6 @@ test("retired View writes are rejected while authorized document and inbox reads
   const other = await createDpopUserSession(request, "realm-objects-outsider");
   if (!alice || !other) throw new Error("real Station and Account Authority required");
   const aliceToken = await issueUserSession(request, alice.user);
-  const otherToken = await issueUserSession(request, other.user);
   const realm = await createRealmApi(request, aliceToken, {
     title: "Realm object reads", ownerId: alice.user.id, mls_activated: false,
   });
@@ -205,7 +219,7 @@ test("retired View writes are rejected while authorized document and inbox reads
   ];
   const head = await readCommitStreamHeadApi(request, aliceToken, realm);
   expect(head).toBeDefined();
-  const refusals: Array<{ kind: string; event_id: unknown; status: number; code: string | undefined }> = [];
+  const refusals: Array<{ kind: string; status: number; code: string | undefined }> = [];
   for (const [kind, payload] of oldRequests) {
     const event = signedEventEnvelope({ actorId: actor, realmId: realm, kind, payload });
     const refusal = await rawSubmitSignedEventApi(request, aliceToken, event);
@@ -213,7 +227,7 @@ test("retired View writes are rejected while authorized document and inbox reads
     const allowed = ["422:schema_violation", "400:param_invalid"];
     if (kind.startsWith("ak.view.")) allowed.push("501:unsupported_event_kind");
     expect(allowed, await refusal.text()).toContain(`${refusal.status()}:${code}`);
-    refusals.push({ kind, event_id: event.event_id, status: refusal.status(), code });
+    refusals.push({ kind, status: refusal.status(), code });
     expect(await readCommitStreamHeadApi(request, aliceToken, realm)).toEqual(head);
   }
 
@@ -239,10 +253,9 @@ test("retired View writes are rejected while authorized document and inbox reads
   expect(wireErrCode(await refused.json())).toBe("param_invalid");
   const finalRows = await durableRows(realm, alice.principalControlRealmId, oldKey);
   expect(finalRows).toEqual(originalRows);
-  await testInfo.attach("retired-writes-database-counts", {
-    body: JSON.stringify({ refusals, rejected_private_key_status: refused.status(), before: originalRows, after: finalRows }),
-    contentType: "application/json",
-  });
+  const receipt = testInfo.outputPath("retired-writes-database-counts.json");
+  writeFileSync(receipt, JSON.stringify({ refusals, rejected_private_key_status: refused.status(), before: originalRows, after: finalRows }));
+  await testInfo.attach("retired-writes-database-counts", { path: receipt, contentType: "application/json" });
 
   const sibling = await pairSiblingDeviceSession(request, alice);
   const siblingToken = await issueUserSession(request, sibling.user, { deviceId: sibling.user.deviceId });
@@ -261,7 +274,18 @@ test("retired View writes are rejected while authorized document and inbox reads
   expect(removed.status(), await removed.text()).toBe(200);
   const missing = await readInbox();
   expect(missing.status(), await missing.text()).toBe(404);
+});
 
+test("authorized document reads expose the accepted body only to the Realm member", async ({ request }) => {
+  const alice = await createDpopUserSession(request, "document-owner");
+  const other = await createDpopUserSession(request, "document-outsider");
+  if (!alice || !other) throw new Error("real Station and Account Authority required");
+  const aliceToken = await issueUserSession(request, alice.user);
+  const otherToken = await issueUserSession(request, other.user);
+  const realm = await createRealmApi(request, aliceToken, {
+    title: "Document read", ownerId: alice.user.id, mls_activated: false,
+  });
+  const actor = accountActorId(alice.user.id);
   const createdAt = canonicalTimestamp();
   const document = signedEventEnvelope({
     actorId: actor, realmId: realm, kind: "ak.morph.create", createdAt,
