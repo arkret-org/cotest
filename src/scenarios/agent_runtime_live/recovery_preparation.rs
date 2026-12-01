@@ -61,8 +61,7 @@ async fn exercise(
         AgentRuntimeSession::establish_with_bootstrap(
             station,
             &issuer,
-            &deployment.controller,
-            &deployment.account,
+            (&deployment.controller, &deployment.account),
             "recover-agent",
             approved.clone(),
             None,

@@ -329,8 +329,7 @@ async fn rekey_group(
     let (terminal, exported) = publish_root(
         member,
         material,
-        &group,
-        &entry.genesis_event_ref,
+        (&group, &entry.genesis_event_ref),
         &inventory.pcr_cut,
         &final_view,
         generation,
@@ -420,8 +419,7 @@ async fn check_recovery_proof(
 async fn publish_root(
     member: &Member,
     material: &Material,
-    group: &arkret::ArkretMlsGroup,
-    genesis_ref: &arkret_wire::EventId,
+    (group, genesis_ref): (&arkret::ArkretMlsGroup, &arkret_wire::EventId),
     pcr_cut: &arkret_wire::CommittedEventRef,
     final_view: &CommittedEventFullView,
     generation: u64,

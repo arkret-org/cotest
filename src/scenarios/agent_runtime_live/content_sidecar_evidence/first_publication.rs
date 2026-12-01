@@ -207,8 +207,7 @@ pub(super) async fn join_and_publish(
     controller: Member,
     mut agent: AgentRuntimeSession,
     mut group: arkret::ArkretMlsGroup,
-    genesis: Event,
-    enrollment: Event,
+    (genesis, enrollment): (Event, Event),
     strand: arkret_wire::StrandId,
     actions: Vec<&str>,
 ) -> Result<()> {
@@ -256,7 +255,13 @@ pub(super) async fn join_and_publish(
     agent.runtime = write;
     heap_future(move || {
         run(
-            deployment, controller, agent, receiver, state, series, enrollment, strand,
+            deployment,
+            controller,
+            agent,
+            receiver,
+            state,
+            series,
+            (enrollment, strand),
         )
     })
     .await
@@ -365,8 +370,7 @@ async fn run(
     receiver: arkret::ArkretMlsGroup,
     state: arkret_wire::CommittedEventFullView,
     series: arkret::BackupSeriesId,
-    enrollment: Event,
-    strand: arkret_wire::StrandId,
+    (enrollment, strand): (Event, arkret_wire::StrandId),
 ) -> Result<()> {
     let scope = state.event.scope_ref.clone();
     let ScopeRef::Sidecar {

@@ -402,8 +402,7 @@ impl AgentRuntimeSession {
             Self::establish_with_bootstrap(
                 server,
                 issuer,
-                controller,
-                controller_account,
+                (controller, controller_account),
                 label,
                 scope,
                 evidence,
@@ -416,8 +415,7 @@ impl AgentRuntimeSession {
     async fn establish_with_bootstrap(
         server: &ArkretServer,
         issuer: &AgentSessionIssuer<'_>,
-        controller: &TestActorClient,
-        controller_account: &AccountId,
+        (controller, controller_account): (&TestActorClient, &AccountId),
         label: &str,
         scope: AgentKeyScope,
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,

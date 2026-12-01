@@ -52,8 +52,7 @@ async fn stage(owner: &Member, body: &serde_json::Value) -> Result<serde_json::V
 }
 
 pub(super) async fn join(
-    governor: &ArkretServer,
-    origin: &ArkretServer,
+    (governor, origin): (&ArkretServer, &ArkretServer),
     administrator: &Member,
     committer: &Member,
     target: &Member,
@@ -710,8 +709,7 @@ pub(super) async fn author_offline(
     let a = publish_join(&g.station, target, prepared, None).await?;
     let receiver_join = if case == CompensationCase::LateReader {
         let admitted = join(
-            &g.station,
-            &c.station,
+            (&g.station, &c.station),
             &owner,
             &executor,
             &home_member,

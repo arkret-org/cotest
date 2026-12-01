@@ -113,7 +113,7 @@ pub(in super::super) async fn run(
         .map(|(_, id)| id.to_string())
         .collect();
     let expected_adds = add_refs.len() as i64;
-    let installed: i64 = query(&database, move |db| {
+    let installed: i64 = query(database, move |db| {
         Ok(db.query_one("SELECT count(DISTINCT commit_event_ref) FROM mls_roster_add_claims WHERE commit_event_ref=ANY($1)", &[&add_refs])?.get(0))
     }).await?;
     ensure!(

@@ -64,8 +64,7 @@ async fn provision_runtime(
         AgentRuntimeSession::establish_with_bootstrap(
             &deployment.station,
             &issuer,
-            &deployment.controller,
-            &deployment.account,
+            (&deployment.controller, &deployment.account),
             name,
             scope,
             None,

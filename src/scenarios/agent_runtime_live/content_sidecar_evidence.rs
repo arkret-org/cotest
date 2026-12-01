@@ -1305,8 +1305,7 @@ async fn await_history_dispatch(
 
 async fn verify_queued_history_loss(
     listener: &tokio::net::TcpListener,
-    home: &ActualAgentDeployment,
-    governor: &ActualAgentDeployment,
+    (home, governor): (&ActualAgentDeployment, &ActualAgentDeployment),
     reader: &TestActorClient,
     agent: &AccountId,
     realm: &RealmId,
@@ -2201,8 +2200,7 @@ async fn exercise_sidecar(
         println!("[project-history] Agent read the exact G-signed project message through H");
         return verify_queued_history_loss(
             timing,
-            &deployment,
-            remote,
+            (&deployment, remote),
             &reader,
             &agent.agent_account,
             &realm,
@@ -2358,7 +2356,13 @@ async fn exercise_sidecar(
     if matches!(case, SidecarCase::AgentFirst) {
         return crate::harness::heap_future(move || {
             first_publication::join_and_publish(
-                deployment, controller, agent, group, genesis, enroll, strand, actions,
+                deployment,
+                controller,
+                agent,
+                group,
+                (genesis, enroll),
+                strand,
+                actions,
             )
         })
         .await;

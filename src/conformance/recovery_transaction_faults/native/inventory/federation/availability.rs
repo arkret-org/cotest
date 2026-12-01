@@ -43,8 +43,7 @@ pub(super) async fn join_and_add(
     members: &[&Member],
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let admission = admission::join(
-        governor,
-        governor,
+        (governor, governor),
         owner,
         owner,
         target,

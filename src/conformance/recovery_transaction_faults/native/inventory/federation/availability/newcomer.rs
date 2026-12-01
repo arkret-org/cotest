@@ -120,8 +120,7 @@ async fn run_case(
     )
     .await?;
     let admitted = admission::join(
-        &governor.station,
-        &third.station,
+        (&governor.station, &third.station),
         &owner,
         &peer,
         &newcomer,
@@ -253,8 +252,7 @@ async fn run_case(
         // C retains the original reservation across membership generations.
         // Rejoining must not make the frozen claim eligible again.
         let readmitted = admission::join(
-            &governor.station,
-            &third.station,
+            (&governor.station, &third.station),
             &owner,
             &peer,
             &newcomer,
