@@ -357,8 +357,8 @@ pub fn run_sidecar_eligibility_states_vector() -> Result<()> {
 pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
     let sidecar: AgentSidecar = serde_json::from_value(json!({
         "id": sidecar_id(), "schema": SchemaId::AGENT_SIDECAR_V1,
-        "realm_id": realm_id(), "controller_account_id": account(),
-        "state": "active", "created_at": "2026-08-01T00:00:00.000Z"
+        "realm_id": RealmId::from_event_id(&event_id(8)), "source_realm_id": realm_id(),
+        "controller_account_id": account(), "state": "active", "created_at": "2026-08-01T00:00:00.000Z"
     }))?;
     sidecar.validate_shape()?;
     let value = serde_json::to_value(&sidecar)?;

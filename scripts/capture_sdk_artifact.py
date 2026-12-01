@@ -35,13 +35,19 @@ def cargo_unit(path, artifact, package_name):
     target = artifact["target"]["name"]
     units = set()
     for filename in [path, *map(Path, artifact["filenames"])]:
-        if filename.suffix not in {".rlib", ".rmeta"} or filename.parent.name != "deps":
-            continue
         prefix = f"lib{target}-"
-        if filename.stem.startswith(prefix):
-            units.add((filename.parent.parent.resolve(), filename.stem[len(prefix):]))
-    directory, suffix = single(list(units), f"Cargo unit location for {target}")
-    root = directory / ".fingerprint" / f"{package_name}-{suffix}"
+        if filename.suffix not in {".rlib", ".rmeta"} or not filename.stem.startswith(prefix):
+            continue
+        suffix = filename.stem[len(prefix):]
+        parent = filename.parent
+        if parent.name == "deps":
+            directory = parent.parent
+            units.add((directory, directory / ".fingerprint" / f"{package_name}-{suffix}"))
+        elif (parent.name == "out" and parent.parent.name == suffix
+              and parent.parent.parent.name == package_name
+              and parent.parents[2].name == "build"):
+            units.add((parent.parents[3], parent.parent / "fingerprint"))
+    directory, root = single(list(units), f"Cargo unit location for {target}")
     record = root / f"lib-{target}.json"
     fingerprint = root / f"lib-{target}"
     data = json.loads(record.read_text(encoding="utf-8"))
