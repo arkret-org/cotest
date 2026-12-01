@@ -170,7 +170,7 @@ pub(super) async fn verify(
         )
         .await?;
         ensure!(previous.epoch == transition.next_epoch());
-        previous.epoch = transition.previous_epoch();
+        previous.epoch = transition.base_epoch();
         previous.group_state_ref = transition.base_group_state_ref().clone();
         ensure!(envelope.encryption_context.group_state_ref() == &previous.group_state_ref);
         let recipient_material = arkret_models_crypto::EventContentMaterial::from_original(
