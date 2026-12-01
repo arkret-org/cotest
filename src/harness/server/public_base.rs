@@ -4,6 +4,77 @@ use anyhow::ensure;
 use super::*;
 
 impl ArkretServer {
+    /// Deliver a private authenticated file to C through its native operator import.
+    pub(crate) async fn import_join_delegation(
+        &self,
+        original: &arkret_wire::EventAdmissionSubmission,
+        author_key: &[u8; 32],
+    ) -> Result<arkret::JoinDelegationAcknowledgement> {
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(
+            file.as_file(),
+            &serde_json::json!({
+                "submission": original,
+                "author_public_key_base64url": arkret_canonical::base64url_encode(author_key),
+            }),
+        )?;
+        let mut command = self.retained_operator_command()?;
+        command
+            .args(["mls-join", "import-delegation"])
+            .arg(file.path());
+        let output = tokio::task::spawn_blocking(move || {
+            let result = command.output();
+            drop(file);
+            result
+        })
+        .await??;
+        ensure!(
+            output.status.success(),
+            "C private import exited with {}",
+            output.status
+        );
+        let value = std::str::from_utf8(&output.stdout)?;
+        let start = value
+            .lines()
+            .last()
+            .context("C did not acknowledge durable import")?;
+        Ok(serde_json::from_str(start)?)
+    }
+
+    pub(crate) async fn join_terminal_certificate(
+        &self, realm: &arkret_wire::RealmId, admission: &str, join: &arkret_wire::RealmCommitId,
+    ) -> Result<Option<arkret_models_collaboration::authority_commit::MembershipCompensationTerminalCertificate>>{
+        let file = tempfile::NamedTempFile::new()?;
+        serde_json::to_writer(
+            file.as_file(),
+            &serde_json::json!({
+                "realm_id": realm, "admission_id": admission, "join_commit_ref":join,
+            }),
+        )?;
+        let mut cmd = self.retained_operator_command()?;
+        cmd.args(["mls-join", "certify-terminal"]).arg(file.path());
+        let output = tokio::task::spawn_blocking(move || {
+            let result = cmd.output();
+            drop(file);
+            result
+        })
+        .await??;
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            ensure!(
+                error.contains("reservation can still be fulfilled")
+                    || error.contains("fulfilment is pending"),
+                "C terminal check stopped before the eligibility decision: {}",
+                output.status
+            );
+            return Ok(None);
+        }
+        let bytes = std::str::from_utf8(&output.stdout)?;
+        Ok(Some(serde_json::from_str(
+            bytes.lines().last().context("missing C certificate")?,
+        )?))
+    }
+
     pub fn reserve_public_base_target(&mut self) -> Result<Url> {
         let mut port = reserve_port()?;
         let url = Url::parse(&format!("https://127.0.0.1:{}/", port.port()))?;
@@ -25,7 +96,7 @@ impl ArkretServer {
             .env("COLAND_NOTARY_SIGNING_KEY", &config.notary_signing_key)
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())
             .env("COLAND_DEVELOPMENT_MODE", "1")
-            .env("COLAND_BLOB_ROOT", blob)
+            .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"))
             .env(
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
                 EMBEDDED_WEBVH_REGISTRATION_BEARER,

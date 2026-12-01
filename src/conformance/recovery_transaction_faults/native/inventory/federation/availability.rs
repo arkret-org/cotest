@@ -1,6 +1,8 @@
 //! Native three-Station exclusion, recovery and exact replay.
 mod admission;
+mod approval;
 mod concurrent;
+mod intake;
 mod newcomer;
 mod offline_roster;
 mod personal;
@@ -39,36 +41,82 @@ pub(super) async fn add(
     members: &[&Member],
     seed: u8,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
-    add_with_join(owner, governor, target, site, group, base, members, seed, None).await
+    add_with_join(
+        owner, governor, target, site, group, base, members, seed, None,
+    )
+    .await
 }
 
 /// Join an already active encrypted group using the target's original reservation.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn join_and_add(
-    owner: &Member, governor: &ArkretServer, target: &Member, home: &ArkretServer,
-    group: &mut ArkretMlsGroup, base: &MlsGroupValue, members: &[&Member], seed: u8,
+    owner: &Member,
+    governor: &ArkretServer,
+    target: &Member,
+    home: &ArkretServer,
+    group: &mut ArkretMlsGroup,
+    base: &MlsGroupValue,
+    members: &[&Member],
+    seed: u8,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
-    let admission = admission::join(governor, owner, owner, target, base, base.effective_scope.realm_id(), None).await?;
-    add_with_join(owner, governor, target, home, group, base, members, seed, Some(AdmissionBasis::Reserved(&admission))).await
+    let admission = admission::join(
+        governor,
+        governor,
+        owner,
+        owner,
+        target,
+        base,
+        base.effective_scope.realm_id(),
+        None,
+    )
+    .await?;
+    add_with_join(
+        owner,
+        governor,
+        target,
+        home,
+        group,
+        base,
+        members,
+        seed,
+        Some(AdmissionBasis::Reserved(&admission, None)),
+    )
+    .await
 }
 
 enum AdmissionBasis<'a> {
     Preactivation(&'a arkret_wire::RealmCommit),
-    Reserved(&'a admission::Admission),
+    Reserved(&'a admission::Admission, Option<&'a std::path::Path>),
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn add_with_join(
-    owner: &Member, governor: &ArkretServer, target: &Member, site: &ArkretServer,
-    group: &mut ArkretMlsGroup, base: &MlsGroupValue, members: &[&Member], seed: u8,
+    owner: &Member,
+    governor: &ArkretServer,
+    target: &Member,
+    site: &ArkretServer,
+    group: &mut ArkretMlsGroup,
+    base: &MlsGroupValue,
+    members: &[&Member],
+    seed: u8,
     admission: Option<AdmissionBasis<'_>>,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let before = group.retained_verified_leaf_bindings()?;
-    let identity = welcome::publish_one(target).await?;
+    let retained = match &admission {
+        Some(AdmissionBasis::Reserved(_, directory)) => *directory,
+        _ => None,
+    };
+    let fresh = welcome::publish_one_retaining(target, retained).await?;
     let (claim, _, intent) = match admission {
-        Some(AdmissionBasis::Reserved(a)) => admission::claim(owner, governor, target, site, a).await?,
-        Some(AdmissionBasis::Preactivation(join)) => welcome::claim_first_leaf(owner, governor, site, target, base, join).await?,
-        None => welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?,
+        Some(AdmissionBasis::Reserved(a, _)) => {
+            admission::claim(owner, governor, target, site, a).await?
+        }
+        Some(AdmissionBasis::Preactivation(join)) => {
+            welcome::claim_first_leaf(owner, governor, site, target, base, join).await?
+        }
+        None => {
+            welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?
+        }
     };
     let (event, welcome) = prepare_add(owner, target, group, base, &claim.claims[0]).await?;
     let winner = welcome::submit_mls_commit(owner, &event, std::slice::from_ref(&welcome)).await?;
@@ -76,6 +124,16 @@ async fn add_with_join(
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
     group.install_accepted_commit(&accepted, base)?;
+    let installed_key =
+        retained.map(|dir| welcome::private_package_path(dir, &claim.claims[0].keypackage_ref));
+    let identity = match &installed_key {
+        Some(path) => arkret::ArkretMlsIdentity::restore_from_private_state(
+            target.actor.clone(),
+            fresh.endpoint.clone(),
+            &std::fs::read(path)?,
+        )?,
+        None => fresh,
+    };
     let mut joined =
         ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &accepted)?;
     crate::scenarios::message_mls_cross_station_live::install_bindings_with_prior(
@@ -93,6 +151,9 @@ async fn add_with_join(
         &mut joined,
         &journal.path().join("joined.json"),
     )?;
+    if let Some(path) = installed_key {
+        std::fs::remove_file(path)?;
+    }
     target
         .client
         .post("/_arkret/self/device-messages/ack")
@@ -189,6 +250,24 @@ async fn occurrences(db: &str, event: &EventId) -> Result<(i64, i64)> {
     })
     .await
 }
+async fn no_governing_event(db: &str, event: &EventId) -> Result<()> {
+    let id = event.to_string();
+    let rows: i64 = query(db, move |db| {
+        Ok(db
+            .query_one(
+                "SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1",
+                &[&id],
+            )?
+            .get(0))
+    })
+    .await?;
+    ensure!(
+        rows == 0,
+        "a refused MLS attempt left a governing Event row"
+    );
+    Ok(())
+}
+
 pub(super) async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Result<()> {
     use arkret_event_draft::EventPayloadExt as _;
     ensure!(occurrences(db, &item.event.event_id).await? == (1, 1));
@@ -343,12 +422,42 @@ async fn run_with_deployments(
     if case == "three_station_concurrent_rekey" {
         return crate::harness::heap_future(|| concurrent::run(&mut governor, &home, &third)).await;
     }
-    if matches!(case, "three_station_offline_roster_and_welcome" | "three_station_offline_roster_ack_first") {
-        return crate::harness::heap_future(|| offline_roster::run(&governor, &mut home, &third, case == "three_station_offline_roster_ack_first")).await;
+    let roster_case = match case {
+        "three_station_offline_roster_and_welcome" => Some(offline_roster::Case::ConsumeFirst),
+        "three_station_offline_roster_ack_first" => Some(offline_roster::Case::AckFirst),
+        "three_station_mls_approval_supplement" => Some(offline_roster::Case::Approval),
+        "three_station_oversized_roster_add" => Some(offline_roster::Case::OversizedAdd),
+        _ => None,
+    };
+    if let Some(case) = roster_case {
+        return crate::harness::heap_future(|| {
+            offline_roster::run(&mut governor, &mut home, &mut third, case)
+        })
+        .await;
+    }
+    let compensation = match case {
+        "three_station_original_author_offline" => Some(admission::CompensationCase::AuthorOffline),
+        "three_station_compensation_handoff" => Some(admission::CompensationCase::Handoff),
+        "three_station_compensation_after_history_floor" => {
+            Some(admission::CompensationCase::LateReader)
+        }
+        _ => None,
+    };
+    if let Some(case) = compensation {
+        return crate::harness::heap_future(|| {
+            admission::author_offline(&governor, &mut home, &third, case)
+        })
+        .await;
+    }
+    if case == "three_station_encrypted_join_routes" {
+        return crate::harness::heap_future(|| intake::run(&mut governor, &mut home, &third)).await;
     }
     if case == "three_station_unkeyed_membership" {
         let relay = home.station.install_scan_gap_relay().await?;
-        return crate::harness::heap_future(|| newcomer::run(&governor, &home, &third, relay.control())).await;
+        return crate::harness::heap_future(|| {
+            newcomer::run(&governor, &home, &third, relay.control())
+        })
+        .await;
     }
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let old = Member::from_client(home.controller.clone(), home.account.clone())?;

@@ -853,7 +853,10 @@ impl ArkretServer {
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
                 EMBEDDED_WEBVH_REGISTRATION_BEARER,
             )
-            .env("COLAND_BLOB_ROOT", &blob_root)
+            .env(
+                "COLAND_OBJECT_STORAGE_LOCAL_ROOT",
+                blob_root.join("objects"),
+            )
             .stdout(stdout)
             .stderr(stderr);
         tls.apply_to_command(&mut command);
@@ -1036,7 +1039,7 @@ impl ArkretServer {
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER={EMBEDDED_WEBVH_REGISTRATION_BEARER}"
             ))
             .arg("--env")
-            .arg("COLAND_BLOB_ROOT=/tmp/coland-blobs");
+            .arg("COLAND_OBJECT_STORAGE_LOCAL_ROOT=/tmp/coland-blobs");
         for (key, value) in
             harness_account_authority_env(|key| extra_env.iter().any(|(k, _)| *k == key))
         {
@@ -1127,6 +1130,11 @@ impl ArkretServer {
 
     pub fn service_id(&self) -> &DidCoreId {
         &self.service_id
+    }
+
+    /// The native object store retained across restarts of this owned Station.
+    pub(crate) fn owned_object_store_root(&self) -> Option<PathBuf> {
+        self.blob_root.as_ref().map(|root| root.join("objects"))
     }
 
     /// The managed database behind this native SUT, for acceptance footprints.
@@ -1466,7 +1474,10 @@ impl ArkretServer {
                 "COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER",
                 EMBEDDED_WEBVH_REGISTRATION_BEARER,
             )
-            .env("COLAND_BLOB_ROOT", blob_root)
+            .env(
+                "COLAND_OBJECT_STORAGE_LOCAL_ROOT",
+                blob_root.join("objects"),
+            )
             .stdout(stdout)
             .stderr(stderr);
         if let Some(tls) = &self._tls {

@@ -395,7 +395,7 @@ impl ArkretServer {
         let config = self.external_restart.as_ref().context("owned Station")?;
         let mut env = config.extra_env.iter().cloned().collect::<BTreeMap<_, _>>();
         env.remove("COLAND_METRICS_BIND");
-        env.remove("COLAND_BLOB_ROOT");
+        env.remove("COLAND_OBJECT_STORAGE_LOCAL_ROOT");
         env.insert(
             "DATABASE_URL".into(),
             self.configured_database_url()

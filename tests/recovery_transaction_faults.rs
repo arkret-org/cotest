@@ -65,13 +65,77 @@ async fn three_station_unkeyed_membership() -> Result<()> {
     .await
 }
 
-/// Verify the governor's frozen roster while the recipient is stopped, then cold-install the timely Add.
+/// Author, target and committer retain their distinct roles across encrypted join routes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_encrypted_join_routes() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_encrypted_join_routes",
+    )
+    .await
+}
+
+/// An external device completes the single authorized action after the original author goes
+/// offline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_original_author_offline() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_original_author_offline",
+    )
+    .await
+}
+
+/// A distinct successor governor accepts the external executor against the transferred activation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_compensation_handoff() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_compensation_handoff",
+    )
+    .await
+}
+
+/// The independent member verifies a later reduction without access to the original join or
+/// opening.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_compensation_after_history_floor() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_compensation_after_history_floor",
+    )
+    .await
+}
+
+/// Verify the governor's frozen roster while the recipient is stopped, then cold-install the timely
+/// Add.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
 async fn three_station_offline_roster_and_welcome() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
         "three_station_offline_roster_and_welcome",
-    ).await
+    )
+    .await
+}
+
+/// A short and a supplemented approval attempt keep separate immutable results.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_mls_approval_supplement() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_mls_approval_supplement",
+    )
+    .await
+}
+
+/// One honest signed Add record above the canonical page budget must leave no winner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Stations and a large signed WebVH history"]
+async fn three_station_oversized_roster_add() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_oversized_roster_add",
+    )
+    .await
 }
 
 /// ACK of an installed late Welcome preserves its exact pending consume.
@@ -80,7 +144,8 @@ async fn three_station_offline_roster_and_welcome() -> Result<()> {
 async fn three_station_offline_roster_ack_first() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
         "three_station_offline_roster_ack_first",
-    ).await
+    )
+    .await
 }
 
 /// Tier: live. Three native issuers, Stations and independent durable stores.

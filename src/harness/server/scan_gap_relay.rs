@@ -24,10 +24,15 @@ struct GapState {
     planned_events: Vec<arkret_wire::EventId>,
     withheld_join: Option<arkret_wire::EventId>,
     refused_join_copies: usize,
+    withheld_join_result: Option<arkret_wire::EventId>,
+    lost_join_results: usize,
     block_audit_replication: bool,
     blocked_audit_replications: usize,
     split_audit_scan: bool,
     split_audit_pages: usize,
+    withheld_mls_result: Option<(arkret_wire::EventId, u16)>,
+    lost_mls_results: usize,
+    mls_result_probes: usize,
     drop_audit_ack: bool,
     dropped_audit_acks: usize,
     hold_watch_reply: bool,
@@ -36,6 +41,29 @@ struct GapState {
 }
 
 impl ScanGapControl {
+    pub fn withhold_join_result(&self, event: &arkret_wire::EventId) {
+        let mut state = self.0.lock().unwrap();
+        state.withheld_join_result = Some(event.clone());
+        state.lost_join_results = 0;
+    }
+
+    pub fn release_join_result(&self) -> usize {
+        let mut state = self.0.lock().unwrap();
+        state.withheld_join_result = None;
+        state.lost_join_results
+    }
+
+    /// Lose only the response, after G has processed the full request or probe.
+    pub fn withhold_mls_result(&self, event: &arkret_wire::EventId, status: u16) {
+        self.0.lock().unwrap().withheld_mls_result = Some((event.clone(), status));
+    }
+
+    pub fn release_mls_result(&self) -> (usize, usize) {
+        let mut state = self.0.lock().unwrap();
+        state.withheld_mls_result = None;
+        (state.lost_mls_results, state.mls_result_probes)
+    }
+
     pub fn withhold_join_receipt(&self, event: Option<&arkret_wire::EventId>) {
         let mut state = self.0.lock().unwrap();
         state.withheld_join = event.cloned();
@@ -216,8 +244,10 @@ impl Relay {
             .flatten();
         if let Some(PeerAuthoritySubmitRequestBody::CommittedReplication(batch)) = &peer_unit {
             let mut fault = self.control.0.lock().unwrap();
-            if batch.replications.iter().any(|item| item.join_admission_receipt_digest.is_some()
-                && fault.withheld_join.as_ref() == Some(&item.source_commit.event_ref)) {
+            if batch.replications.iter().any(|item| {
+                item.join_admission_receipt_digest.is_some()
+                    && fault.withheld_join.as_ref() == Some(&item.source_commit.event_ref)
+            }) {
                 fault.refused_join_copies += 1;
                 res.status_code(StatusCode::SERVICE_UNAVAILABLE);
                 res.render("withheld winning join receipt");
@@ -353,6 +383,42 @@ impl Relay {
                 res.status_code(StatusCode::SERVICE_UNAVAILABLE);
                 headers.remove("content-type");
                 bytes = b"injected lost accepted audit acknowledgement".to_vec();
+            }
+        }
+        if let Some(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward)) = &peer_unit
+            && res.status_code == Some(StatusCode::OK)
+            && forward
+                .event_submission
+                .mls_join_admission_receipt
+                .is_some()
+        {
+            let mut state = self.control.0.lock().unwrap();
+            if state.withheld_join_result.as_ref() == Some(&forward.event_submission.event.event_id)
+            {
+                state.lost_join_results += 1;
+                res.status_code(StatusCode::SERVICE_UNAVAILABLE);
+                bytes = b"withheld governing membership response".to_vec();
+            }
+        }
+        if let Some(PeerAuthoritySubmitRequestBody::AuthorityForwardMls(forward)) = &peer_unit {
+            let mut state = self.control.0.lock().unwrap();
+            if forward.is_original_result_probe() {
+                state.mls_result_probes += 1;
+            }
+            if state
+                .withheld_mls_result
+                .as_ref()
+                .is_some_and(|(id, status)| {
+                    id == &forward.mls_submission.commit_event.event_id
+                        && res
+                            .status_code
+                            .is_some_and(|actual| actual.as_u16() == *status)
+                })
+            {
+                state.lost_mls_results += 1;
+                res.status_code(StatusCode::SERVICE_UNAVAILABLE);
+                headers.remove("content-type");
+                bytes = b"withheld governing MLS response".to_vec();
             }
         }
         if req.uri().path() == "/_arkret/peer/streams/scan"

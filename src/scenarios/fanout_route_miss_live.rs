@@ -903,7 +903,7 @@ pub async fn replication_body(
 
 /// Send `body` to `receiver` signed by `source` and return its same-order
 /// replication outcomes.
-async fn replicate(
+pub(crate) async fn replicate(
     receiver: &ArkretServer,
     source: &ArkretServer,
     body: &[u8],

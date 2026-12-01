@@ -34,8 +34,8 @@ use arkret_models_collaboration::governance::membership_invite::{
 };
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_collaboration::mls_roster_authority::{
-    MlsMemberRosterAuthorityReadRequestBody,
-    MlsRosterAuthorityReadResponseBody, MlsRosterRecord, MlsSelfRosterAuthorityReadResponseBody,
+    MlsMemberRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
+    MlsSelfRosterAuthorityReadResponseBody,
 };
 use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
 use arkret_models_crypto::{
@@ -44,8 +44,8 @@ use arkret_models_crypto::{
     PeerKeyPackagesClaimQueryResponseBody, PeerKeyPackagesClaimQueryState,
 };
 use arkret_wire::{
-    AuthorityCommitStatus, AuthoritySubmitResponseBody, EventKind, InviteId, MlsCommitSubmission,
-    MlsWelcomeDelivery, MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
+    AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventKind, InviteId,
+    MlsCommitSubmission, MlsWelcomeDelivery, MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
 };
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
@@ -121,6 +121,28 @@ pub async fn join_through_invite(
     request_id: &str,
     invite_digest: char,
 ) -> Result<()> {
+    let accept =
+        prepare_directed_accept(alice, governance, member, realm, request_id, invite_digest)
+            .await?;
+    submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &accept,
+    )
+    .await?;
+    wait_for_committed(&member.client, &accept.event_id).await?;
+    wait_for_joined_row(member, realm).await
+}
+
+pub(crate) async fn prepare_directed_accept(
+    alice: &Member,
+    governance: &ArkretServer,
+    member: &Member,
+    realm: &str,
+    request_id: &str,
+    invite_digest: char,
+) -> Result<Event> {
     let created = alice
         .client
         .submit_event(
@@ -146,7 +168,7 @@ pub async fn join_through_invite(
         },
     )
     .await?;
-    let accept = member
+    member
         .client
         .author_event(
             realm,
@@ -157,16 +179,7 @@ pub async fn join_through_invite(
                 InvitePreviousState::Pending,
             ))?,
         )
-        .await?;
-    submit_and_expect_commit(
-        &member.client,
-        &member.account,
-        member.device.as_str(),
-        &accept,
-    )
-    .await?;
-    wait_for_committed(&member.client, &accept.event_id).await?;
-    wait_for_joined_row(member, realm).await
+        .await
 }
 
 /// Wait until `member`'s realm list on its own Station names `realm` as
@@ -188,8 +201,41 @@ async fn wait_for_joined_row(member: &Member, realm: &str) -> Result<()> {
 /// Publish one fresh KeyPackage of `member` on its own Station and return
 /// the identity that holds its private state.
 pub async fn publish_one(member: &Member) -> Result<arkret::ArkretMlsIdentity> {
+    publish_one_retaining(member, None).await
+}
+
+pub(crate) fn private_package_path(
+    directory: &std::path::Path,
+    reference: &str,
+) -> std::path::PathBuf {
+    directory.join(arkret_canonical::base64url_encode(reference.as_bytes()))
+}
+
+/// Persist the matching RFC private provider before making a package available at H.
+pub(crate) async fn publish_one_retaining(
+    member: &Member,
+    directory: Option<&std::path::Path>,
+) -> Result<arkret::ArkretMlsIdentity> {
     let identity = member.mls_identity()?;
     let record = identity.key_package_record()?;
+    if let Some(directory) = directory {
+        let mut pending = tempfile::NamedTempFile::new_in(directory)?;
+        std::io::Write::write_all(&mut pending, &identity.export_private_state()?)?;
+        pending.as_file().sync_all()?;
+        pending.persist_noclobber(private_package_path(
+            directory,
+            record.keypackage_ref.as_str(),
+        ))?;
+    }
+    publish_package(member, &identity, record).await?;
+    Ok(identity)
+}
+
+pub(crate) async fn publish_package(
+    member: &Member,
+    identity: &arkret::ArkretMlsIdentity,
+    record: arkret_models_crypto::MlsKeyPackageRecord,
+) -> Result<()> {
     let upload = identity.signed_key_packages_upload_request(&[record], member.method.as_str())?;
     let uploaded: KeyPackagesUploadResponseBody = serde_json::from_value(
         expect_json(
@@ -206,7 +252,7 @@ pub async fn publish_one(member: &Member) -> Result<arkret::ArkretMlsIdentity> {
         uploaded.accepted_count == 1,
         "the KeyPackage was not published: {uploaded:?}"
     );
-    Ok(identity)
+    Ok(())
 }
 
 /// Claim one of `target`'s KeyPackages for `requester` until its outcome is
@@ -271,38 +317,70 @@ pub async fn claim_for(
 /// Authorize the exact old-member device after Genesis, then recover the same
 /// signed request while its cross-Station result is pending.
 pub(crate) async fn claim_first_leaf(
-    requester: &Member, source: &ArkretServer, destination: &ArkretServer, target: &Member,
-    base: &arkret_wire::MlsGroupValue, join: &arkret_wire::RealmCommit,
-) -> Result<(KeyPackagesClaimResponseBody, Vec<u8>, KeyPackagesClaimRequestBody)> {
-    use ed25519_dalek::Signer as _;
+    requester: &Member,
+    source: &ArkretServer,
+    destination: &ArkretServer,
+    target: &Member,
+    base: &arkret_wire::MlsGroupValue,
+    join: &arkret_wire::RealmCommit,
+) -> Result<(
+    KeyPackagesClaimResponseBody,
+    Vec<u8>,
+    KeyPackagesClaimRequestBody,
+)> {
     use arkret_wire::{Base64UrlString, KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation};
+    use ed25519_dalek::Signer as _;
     let participant = |member: &Member| MlsJoinSigner {
         actor_id: member.actor.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device { device_id: member.device.clone() },
+        endpoint: MlsWelcomeRecipientEndpoint::Device {
+            device_id: member.device.clone(),
+        },
         authorization_event_ref: member.authorize_event_id.clone(),
         verification_method: member.method.clone(),
     };
     let mut request_id = [0u8; 16];
     getrandom::fill(&mut request_id)?;
-    let mut request = claim_request_between_scoped(requester, source, destination, target,
-        &base.effective_scope, request_id, ChronoDuration::minutes(5))?;
+    let mut request = claim_request_between_scoped(
+        requester,
+        source,
+        destination,
+        target,
+        &base.effective_scope,
+        request_id,
+        ChronoDuration::minutes(5),
+    )?;
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce)?;
     let mut grant = MlsLeafAllocation {
-        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(nonce)).map_err(anyhow::Error::msg)?,
-        genesis_event_ref: base.genesis_event_ref.clone(), target_membership_commit_id: join.commit_id.clone(),
-        effective_scope: base.effective_scope.clone(), mls_group_id: request.mls_group_id.clone(),
-        target: participant(target), committer: participant(requester),
+        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(nonce))
+            .map_err(anyhow::Error::msg)?,
+        genesis_event_ref: base.genesis_event_ref.clone(),
+        target_membership_commit_id: join.commit_id.clone(),
+        effective_scope: base.effective_scope.clone(),
+        mls_group_id: request.mls_group_id.clone(),
+        target: participant(target),
+        committer: participant(requester),
         issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
-        expires_at: request.expires_at, replaced_leaf: None, maintenance_authority_event_ref: None, signature: None,
+        expires_at: request.expires_at,
+        replaced_leaf: None,
+        maintenance_authority_event_ref: None,
+        signature: None,
     };
     grant.signature = Some(KeyOperationSignature {
-        kid: arkret_wire::NonEmptyString::new(target.method.to_string()).map_err(anyhow::Error::msg)?,
-        signature_algorithm: Some(arkret_wire::NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
-        signature: Base64UrlString::new(arkret_canonical::base64url_encode(target.key.sign(&grant.signing_bytes()?).to_bytes())).map_err(anyhow::Error::msg)?,
+        kid: arkret_wire::NonEmptyString::new(target.method.to_string())
+            .map_err(anyhow::Error::msg)?,
+        signature_algorithm: Some(
+            arkret_wire::NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+        ),
+        signature: Base64UrlString::new(arkret_canonical::base64url_encode(
+            target.key.sign(&grant.signing_bytes()?).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?,
     });
     request.target_membership_commit_id = Some(join.commit_id.clone());
-    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&grant)?)?);
+    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(
+        arkret_canonical::canonical_sha256(&grant)?,
+    )?);
     request.leaf_allocation = Some(Box::new(grant));
     crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
     request.validate_shape()?;
@@ -316,21 +394,29 @@ pub(crate) async fn claim_first_leaf(
             return Ok((outcome, bytes, request));
         }
         let problem: Value = serde_json::from_slice(&bytes)?;
-        ensure!(Instant::now() < deadline, "old-member claim: {status} {problem}");
+        ensure!(
+            Instant::now() < deadline,
+            "old-member claim: {status} {problem}"
+        );
         match problem_type(&bytes)?.as_str() {
             "failed_precondition" => {}
             "claim_failed" => {
                 // C fences a new participant-signed identity against its verified H receipt.
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 getrandom::fill(&mut request_id)?;
-                request.claim_request_id = Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
-                    .map_err(anyhow::Error::msg)?;
+                request.claim_request_id =
+                    Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
+                        .map_err(anyhow::Error::msg)?;
                 crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
             }
             _ => anyhow::bail!("old-member claim: {status} {problem}"),
         }
-        let wait_ms = problem.pointer("/error/context/retry_after_ms").or_else(||problem.get("retry_after_ms"))
-            .and_then(Value::as_u64).unwrap_or(1000).max(1000);
+        let wait_ms = problem
+            .pointer("/error/context/retry_after_ms")
+            .or_else(|| problem.get("retry_after_ms"))
+            .and_then(Value::as_u64)
+            .unwrap_or(1000)
+            .max(1000);
         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
     }
 }
@@ -1025,17 +1111,33 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     wait_for_welcome(&carol, &welcome).await?;
     let claim_id = claim.claims[0].claim_id.clone();
     let event_id = commit_event.event_id.to_string();
-    let db = x.owned_database_url().context("governor database")?.to_owned();
-    let proof = tokio::task::spawn_blocking(move || -> Result<arkret_wire::KeyPackageClaimAttestation> {
-        let mut db = postgres::Client::connect(&db,postgres::NoTls)?;
-        let row=db.query_one("SELECT claim_attestation,claim_issuer_resolution FROM mls_roster_add_claims
-            WHERE claim_id=$1 AND commit_event_ref=$2",&[&claim_id,&event_id])?;
-        let proof:arkret_wire::KeyPackageClaimAttestation=serde_json::from_value(row.get(0))?;
-        let history=serde_json::from_value(row.get(1))?;
-        arkret::verify_keypackage_claim_attestation(&proof,&proof.issuer_station_id,&history)?;
-        Ok(proof)
-    }).await??;
-    ensure!(proof==claim.claims[0].claim_attestation,"G did not freeze H's exact native signature");
+    let db = x
+        .owned_database_url()
+        .context("governor database")?
+        .to_owned();
+    let proof =
+        tokio::task::spawn_blocking(move || -> Result<arkret_wire::KeyPackageClaimAttestation> {
+            let mut db = postgres::Client::connect(&db, postgres::NoTls)?;
+            let row = db.query_one(
+                "SELECT claim_attestation,claim_issuer_resolution FROM mls_roster_add_claims
+            WHERE claim_id=$1 AND commit_event_ref=$2",
+                &[&claim_id, &event_id],
+            )?;
+            let proof: arkret_wire::KeyPackageClaimAttestation =
+                serde_json::from_value(row.get(0))?;
+            let history = serde_json::from_value(row.get(1))?;
+            arkret::verify_keypackage_claim_attestation(
+                &proof,
+                &proof.issuer_station_id,
+                &history,
+            )?;
+            Ok(proof)
+        })
+        .await??;
+    ensure!(
+        proof == claim.claims[0].claim_attestation,
+        "G did not freeze H's exact native signature"
+    );
     roster_authority_http_round_trip(x, y, &scope, &genesis.event_id, &commit_event, &carol).await
 }
 

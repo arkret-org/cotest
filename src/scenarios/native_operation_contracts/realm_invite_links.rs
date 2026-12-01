@@ -63,7 +63,7 @@ async fn accepted(client: &TestActorClient, event: &Event, duplicate: bool) -> R
     Ok(commit)
 }
 
-async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result<Value> {
+pub(crate) async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result<Value> {
     let database = station
         .owned_database_url()
         .context("owned native link database")?
@@ -80,7 +80,7 @@ async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result<Value> {
     }).await?
 }
 
-fn uses(state: &Value, link: &RealmInviteLinkId) -> usize {
+pub(crate) fn uses(state: &Value, link: &RealmInviteLinkId) -> usize {
     state["links"]
         .as_array()
         .unwrap()
@@ -122,7 +122,7 @@ async fn rejected_without_shared_effect(
     )
 }
 
-async fn create(
+pub(crate) async fn create(
     alice: &Member,
     realm: &RealmId,
     max_use_count: u32,
@@ -152,7 +152,7 @@ async fn create(
     Ok((secret, event))
 }
 
-async fn accept_event(
+pub(crate) async fn accept_event(
     member: &Member,
     realm: &RealmId,
     link: &RealmInviteLinkId,
@@ -183,7 +183,7 @@ async fn accept_event(
         .await
 }
 
-async fn prepare(
+pub(crate) async fn prepare(
     member: &Member,
     governance: &ArkretServer,
     realm: &RealmId,
@@ -238,7 +238,7 @@ async fn original(alice: &Member, event: &Event) -> Result<Value> {
     Ok(json!({"original":full,"producer_source":fact}))
 }
 
-async fn publish_link_preview_policy(alice: &Member, realm: &RealmId) -> Result<()> {
+pub(crate) async fn publish_link_preview_policy(alice: &Member, realm: &RealmId) -> Result<()> {
     use arkret_models_collaboration::events_payloads::preview::{
         PreviewPolicyPayload, PreviewPolicyPayloadValue,
     };

@@ -11,7 +11,6 @@ pub async fn peer_consent() -> Result<()> {
     crate::harness::heap_future(peer_consent::run).await
 }
 
-
 pub async fn call_invitation() -> Result<()> {
     validate_registered_schema_bindings()?;
     crate::harness::heap_future(call_invitation::run).await
@@ -34,7 +33,7 @@ mod peer_invite;
 mod peer_keypackage_claims;
 pub(crate) use peer_keypackage_claims::await_source_claim;
 mod peer_watch;
-mod realm_invite_links;
+pub(crate) mod realm_invite_links;
 mod watch_audit;
 
 pub async fn realm_invite_links() -> Result<()> {
@@ -57,8 +56,8 @@ mod device_pairing;
 mod identity_reservations;
 mod mimi_claim;
 mod mimi_control;
-mod mls_roster_claim;
 mod mls_interop;
+mod mls_roster_claim;
 
 pub async fn blob_presign() -> Result<()> {
     validate_registered_schema_bindings()?;

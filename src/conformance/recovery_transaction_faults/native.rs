@@ -413,11 +413,14 @@ pub async fn run_native_recovery_fault_case(case: &str) -> Result<()> {
         .name(format!("recovery-{case}"))
         .stack_size(16 * 1024 * 1024)
         .spawn(move || {
-            let result = runtime.block_on(crate::harness::heap_future(|| run_owned_native_case(&case)));
+            let result =
+                runtime.block_on(crate::harness::heap_future(|| run_owned_native_case(&case)));
             let _ = finished.send(result);
         })?;
     let result = completion.await;
-    if let Err(panic) = driver.join() { std::panic::resume_unwind(panic); }
+    if let Err(panic) = driver.join() {
+        std::panic::resume_unwind(panic);
+    }
     result.context("recovery scenario driver ended without a result")?
 }
 
@@ -428,8 +431,14 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "three_station_concurrent_rekey"
             | "three_station_personal_backup"
             | "three_station_unkeyed_membership"
+            | "three_station_encrypted_join_routes"
+            | "three_station_original_author_offline"
+            | "three_station_compensation_handoff"
+            | "three_station_compensation_after_history_floor"
             | "three_station_offline_roster_and_welcome"
             | "three_station_offline_roster_ack_first"
+            | "three_station_oversized_roster_add"
+            | "three_station_mls_approval_supplement"
     ) {
         return crate::harness::heap_future(|| inventory::federation::availability::run(case))
             .await;

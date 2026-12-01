@@ -65,12 +65,42 @@ async fn offline_bindings(
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Case {
+    ConsumeFirst,
+    AckFirst,
+    OversizedAdd,
+    Approval,
+}
+
 pub(super) async fn run(
-    g: &ActualAgentDeployment,
+    g: &mut ActualAgentDeployment,
     h: &mut ActualAgentDeployment,
-    c: &ActualAgentDeployment,
-    acknowledge_first: bool,
+    c: &mut ActualAgentDeployment,
+    case: Case,
 ) -> Result<()> {
+    if case == Case::OversizedAdd {
+        // The method history and signed Event must each fit their independent
+        // 1 MiB limits. Only their combined roster page exceeds its budget.
+        super::super::roster::pages::grow_issuer_history(&mut h.station, 1_025_000).await?;
+        let resolution = h
+            .controller
+            .sdk()
+            .open_service_resolution(h.station.service_id())
+            .await?;
+        let history_bytes = arkret_canonical::canonical_json_bytes(&resolution)?.len();
+        ensure!(
+            (1_025_000..=1_048_576).contains(&history_bytes),
+            "the complete, independently retrievable issuer resolution must fit 1 MiB: {history_bytes}"
+        );
+        eprintln!("Oversize fixture: authenticated H resolution {history_bytes} bytes");
+    }
+    let approval_relay = if case == Case::Approval {
+        Some(g.station.install_scan_gap_relay().await?)
+    } else {
+        None
+    };
+    let acknowledge_first = case == Case::AckFirst;
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let committer = Member::from_client(c.controller.clone(), c.account.clone())?;
     let target = Member::from_client(h.controller.clone(), h.account.clone())?;
@@ -95,8 +125,25 @@ pub(super) async fn run(
         Some(AdmissionBasis::Preactivation(&cj)),
     )
     .await?;
+    if case == Case::Approval {
+        owner
+            .client
+            .grant_realm_actions_to_client(realm.as_str(), &target.client, &["ak.mls.commit"])
+            .await?;
+        owner.client.submit_event(realm.as_str(), arkret_wire::EventKind::PolicyAction.as_str(),
+            serde_json::json!({"action_id":"mls_commit_review","value":{
+                "action":"ak.mls.commit","approval_required":true,"min_approver_count":1,"policy_scope":realm
+            }})).await?;
+    }
     let base = current(&owner, &realm).await?;
-    let identity = welcome::publish_one(&target).await?;
+    let identity = if case == Case::OversizedAdd {
+        let identity = target.mls_identity()?;
+        let package = identity.key_package_record_with_private_extension(vec![0x51; 770_000])?;
+        welcome::publish_package(&target, &identity, package).await?;
+        identity
+    } else {
+        welcome::publish_one(&target).await?
+    };
     let checkpoint = tempfile::tempdir()?;
     let identity_file = checkpoint.path().join("identity");
     std::fs::write(&identity_file, identity.export_private_state()?)?;
@@ -107,6 +154,71 @@ pub(super) async fn run(
         anyhow::bail!("one recipient required")
     };
     let (event, delivery) = prepare_add(&committer, &target, &mut cs, &base, entry).await?;
+    if let Some(relay) = &approval_relay {
+        let candidate = super::approval::PendingAdd {
+            group: &mut cs,
+            base: &base,
+            event,
+            welcome: delivery,
+        };
+        return super::approval::run(g, h, c, candidate, relay.control()).await;
+    }
+    if case == Case::OversizedAdd {
+        let signed_size = arkret_canonical::canonical_json_bytes(&event)?.len();
+        ensure!(
+            signed_size <= arkret_wire::MAX_EVENT_ENVELOPE_BYTES,
+            "the signed Commit must fit the Event budget before testing the roster budget: {signed_size}"
+        );
+        eprintln!("Oversize fixture: complete signed Add Event {signed_size} bytes");
+        let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            approval_signatures: None,
+            recovery_source: None,
+            commit_event: event.clone(),
+            welcomes: vec![delivery.clone()],
+            idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
+        });
+        let (status, problem) = mls::post_json(&committer.client, &submission).await?;
+        ensure!(
+            status == reqwest::StatusCode::CONFLICT
+                && problem["type"] == "https://arkret.org/problems/failed_precondition",
+            "oversized singleton Add returned {status} {problem}"
+        );
+        let detail = problem["detail"].as_str().unwrap_or_default();
+        ensure!(
+            detail.contains("a singleton Add exceeds the roster page budget"),
+            "G refused the singleton for another reason: {detail}"
+        );
+        ensure!(
+            chrono::Utc::now() < entry.claim_attestation.expires_at,
+            "claim expired during the budget test"
+        );
+        let database = g.station.owned_database_url().context("G database")?;
+        no_governing_event(database, &event.event_id).await?;
+        ensure!(occurrences(database, &event.event_id).await? == (0, 0));
+        ensure!(current(&owner, &realm).await? == base);
+        let claim_id = entry.claim_id.clone();
+        let frozen: i64 = query(database, move |db| {
+            Ok(db
+                .query_one(
+                    "SELECT count(*) FROM mls_roster_add_claims WHERE claim_id=$1",
+                    &[&claim_id],
+                )?
+                .get(0))
+        })
+        .await?;
+        ensure!(frozen == 0);
+        ensure!(
+            !mls::recipient_welcomes(&target.client)
+                .await?
+                .0
+                .contains(&delivery)
+        );
+        eprintln!(
+            "Singleton refusal before expiry: {}; no Event, Commit, frozen claim or delivered Welcome",
+            problem["detail"].as_str().unwrap_or("no problem detail")
+        );
+        return Ok(());
+    }
     h.station.stop_external_process().await?;
     let winner =
         welcome::submit_mls_commit(&committer, &event, std::slice::from_ref(&delivery)).await?;
@@ -165,12 +277,20 @@ pub(super) async fn run(
         .await
         .context("cold recipient reconstructs leaf attribution from the signed roster")?;
     let consume = crate::scenarios::direct_conversation_founding_live::signed_member_consume(
-        &target, &request.claim_request_id, entry, &delivery, &base.effective_scope, installed.epoch()
+        &target,
+        &request.claim_request_id,
+        entry,
+        &delivery,
+        &base.effective_scope,
+        installed.epoch(),
     )?;
     // Simulate a client restart after durable installation, before transport.
     // Persist the exact pending command and the MLS state together.
     let mut temporary = tempfile::NamedTempFile::new_in(checkpoint.path())?;
-    serde_json::to_writer(&mut temporary, &(installed.export_state_record()?, &consume))?;
+    serde_json::to_writer(
+        &mut temporary,
+        &(installed.export_state_record()?, &consume),
+    )?;
     temporary.as_file().sync_all()?;
     let installed_file = checkpoint.path().join("installed.json");
     temporary.persist(&installed_file)?;
@@ -180,28 +300,61 @@ pub(super) async fn run(
         serde_json::from_slice(&std::fs::read(installed_file)?)?;
     let mut restored = ArkretMlsGroup::restore_from_state_record(&saved_group)?;
     let acknowledge = async || -> Result<()> {
-        target.client.post("/_arkret/self/device-messages/ack")
-            .canonical_json(&DeviceMessagesAcknowledgementRequestBody { acknowledgement_token: ack.clone() })?
-            .send().await?.error_for_status()?;
+        target
+            .client
+            .post("/_arkret/self/device-messages/ack")
+            .canonical_json(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledgement_token: ack.clone(),
+            })?
+            .send()
+            .await?
+            .error_for_status()?;
         Ok(())
     };
-    if acknowledge_first { acknowledge().await?; }
+    if acknowledge_first {
+        acknowledge().await?;
+    }
     let mut original = None;
     for _ in 0..2 {
         let (status, bytes) = crate::scenarios::mls_lifecycle_live::post_bytes_at(
-            &target.client, "/_arkret/self/keys/keypackages/consume", &original_command
-        ).await?;
-        ensure!(status == reqwest::StatusCode::OK, "late consume returned {status}");
-        let result: arkret_models_crypto::KeyPackagesConsumeResponseBody = serde_json::from_slice(&bytes)?;
+            &target.client,
+            "/_arkret/self/keys/keypackages/consume",
+            &original_command,
+        )
+        .await?;
+        ensure!(
+            status == reqwest::StatusCode::OK,
+            "late consume returned {status}"
+        );
+        let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
+            serde_json::from_slice(&bytes)?;
         ensure!(result.consume_receipt.claim_id == entry.claim_attestation.claim_id);
-        if let Some(first) = &original { ensure!(first == &bytes, "consume replay changed the receipt"); }
+        if let Some(first) = &original {
+            ensure!(first == &bytes, "consume replay changed the receipt");
+        }
         original = Some(bytes);
     }
     let (queued, _) = mls::recipient_welcomes(&target.client).await?;
-    ensure!(queued.contains(&delivery) != acknowledge_first, "unexpected queue state after consume");
-    if !acknowledge_first { acknowledge().await?; }
-    submit_and_open(&target, &committer, &mut restored, &mut cs, &realm, &strand, &event.event_id,
-        "late member sends from the restored state").await?;
-    eprintln!("cold recipient installed after expiry, replayed the original consume and sent from the restored group (ACK first: {acknowledge_first})");
+    ensure!(
+        queued.contains(&delivery) != acknowledge_first,
+        "unexpected queue state after consume"
+    );
+    if !acknowledge_first {
+        acknowledge().await?;
+    }
+    submit_and_open(
+        &target,
+        &committer,
+        &mut restored,
+        &mut cs,
+        &realm,
+        &strand,
+        &event.event_id,
+        "late member sends from the restored state",
+    )
+    .await?;
+    eprintln!(
+        "cold recipient installed after expiry, replayed the original consume and sent from the restored group (ACK first: {acknowledge_first})"
+    );
     Ok(())
 }

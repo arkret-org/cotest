@@ -8,16 +8,25 @@ use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
 
 /// Grow H's real signed DID history before it issues Add evidence. Each pair of
 /// production CLI migrations ends on the original service URL and method host.
-pub(in super::super) async fn grow_attestor_history(station: &mut ArkretServer) -> Result<()> {
+pub(in super::super) async fn grow_issuer_history(
+    station: &mut ArkretServer,
+    minimum_bytes: usize,
+) -> Result<()> {
     let original = station.base_url();
-    let alternate = station.reserve_public_base_target()?;
+    let mut alternate = station.reserve_public_base_target()?;
+    // Exercise an actual path-prefixed deployment. A longer, valid endpoint
+    // grows the signed log with fewer process restarts and stays under 2 KiB.
+    alternate.set_path(&"federated-station/".repeat(85));
     let did = station.service_did().to_string();
     let database = station
         .owned_database_url()
         .context("H database")?
         .to_owned();
     station.stop_external_process().await?;
-    for _ in 0..128 {
+    let mut position = -1_i64;
+    let mut log_bytes = 2_usize;
+    let mut versions = 0_usize;
+    while log_bytes < minimum_bytes {
         for target in [&alternate, &original] {
             let report = station
                 .migrate_public_base_with_hosting(target, false, true)
@@ -25,16 +34,23 @@ pub(in super::super) async fn grow_attestor_history(station: &mut ArkretServer) 
             ensure!(report["status"] == "migrated" && report["did"].as_str() == Some(&did));
         }
         let subject = did.clone();
-        let (versions, bytes): (i64, i64) = query(&database, move |db| {
-            let row = db.query_one("SELECT count(*), sum(octet_length(operation::text)) FROM webvh_log_events WHERE did=$1", &[&subject])?;
-            Ok((row.get(0), row.get(1)))
+        let entries = query(&database, move |db| {
+            let rows = db.query("SELECT sequence,operation FROM webvh_log_events WHERE did=$1 AND sequence>$2 ORDER BY sequence", &[&subject, &position])?;
+            Ok(rows.into_iter().map(|row| (row.get::<_, i64>(0), row.get::<_, serde_json::Value>(1))).collect::<Vec<_>>())
         }).await?;
-        if bytes >= 440_000 {
-            eprintln!("H signed DID history: versions={versions} stored_json_bytes={bytes}");
-            return station.start_external_process().await;
+        ensure!(
+            entries.len() >= 2,
+            "the two completed migrations must append signed history"
+        );
+        for (sequence, entry) in entries {
+            log_bytes +=
+                usize::from(versions > 0) + arkret_canonical::canonical_json_bytes(&entry)?.len();
+            position = sequence;
+            versions += 1;
         }
     }
-    anyhow::bail!("H's accepted signed history did not reach the paging fixture size")
+    eprintln!("H signed DID history: versions={versions} canonical_log_bytes={log_bytes}");
+    station.start_external_process().await
 }
 
 pub(in super::super) async fn members(home: &ActualAgentDeployment) -> Result<Vec<Member>> {
@@ -108,11 +124,13 @@ pub(in super::super) async fn run(
     let installed: i64 = query(&database, move |db| {
         Ok(db.query_one("SELECT count(DISTINCT commit_event_ref) FROM mls_roster_add_claims WHERE commit_event_ref=ANY($1)", &[&add_refs])?.get(0))
     }).await?;
-    ensure!(installed == expected_adds, "G froze {installed} original Add proofs for {expected_adds} accepted Adds");
+    ensure!(
+        installed == expected_adds,
+        "G froze {installed} original Add proofs for {expected_adds} accepted Adds"
+    );
     eprintln!(
         "governor retained all {} Add proofs through epoch {}",
-        expected_adds,
-        selector.target_epoch
+        expected_adds, selector.target_epoch
     );
     let mut self_request = selector.clone();
     let mut peer_request = selector.with_accepted_genesis(expected[0].clone());

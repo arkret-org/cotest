@@ -128,13 +128,18 @@ pub(crate) async fn install_bindings_with_prior(
                         == leaf.signature_key.as_slice()
             })
             .context("an occupied leaf has no provisioned member")?;
-        if let Some(binding) = prior.iter().find(|binding|
-            binding.leaf_index == leaf.leaf_index && binding.actor_id == actor
+        if let Some(binding) = prior.iter().find(|binding| {
+            binding.leaf_index == leaf.leaf_index
+                && binding.actor_id == actor
                 && binding.device_authorize_event_id.as_ref() == Some(&member.authorize_event_id)
-                && binding.endpoint == arkret_models_crypto::MlsEndpointIdentity::human_device(
-                    member.account.principal_id.clone(), member.device.clone())
-                && binding.signature_key.as_str() == arkret_canonical::base64url_encode(&leaf.signature_key)
-        ) {
+                && binding.endpoint
+                    == arkret_models_crypto::MlsEndpointIdentity::human_device(
+                        member.account.principal_id.clone(),
+                        member.device.clone(),
+                    )
+                && binding.signature_key.as_str()
+                    == arkret_canonical::base64url_encode(&leaf.signature_key)
+        }) {
             bindings.push(binding.clone());
             continue;
         }
@@ -177,6 +182,41 @@ pub(crate) async fn install_bindings_with_prior(
     ensure!(bindings.len() == members.len());
     group.install_verified_leaf_bindings(bindings)?;
     Ok(())
+}
+
+async fn submit_frozen_ciphertext(
+    sender: &Member,
+    frozen: &garth::FrozenMessageSubmission,
+) -> Result<AuthoritySubmitResponseBody> {
+    use std::time::Duration;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let mut backoff = Duration::from_millis(250);
+    loop {
+        let response = sender
+            .client
+            .post("/_arkret/self/events")
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(frozen.canonical_submission_bytes().to_vec())
+            .send()
+            .await?;
+        let status = response.status();
+        if status == StatusCode::OK {
+            return Ok(response.json().await?);
+        }
+        let bytes = response.bytes().await?;
+        let problem: serde_json::Value = serde_json::from_slice(&bytes)?;
+        let delay = backoff.max(Duration::from_millis(
+            problem["retry_after_ms"].as_u64().unwrap_or(0),
+        ));
+        if status != StatusCode::SERVICE_UNAVAILABLE
+            || problem["type"] != "https://arkret.org/problems/temporarily_unavailable"
+            || delay > deadline.saturating_duration_since(tokio::time::Instant::now())
+        {
+            anyhow::bail!("encrypted Message submission: {status} {problem}");
+        }
+        tokio::time::sleep(delay).await;
+        backoff = (backoff * 2).min(Duration::from_secs(2));
+    }
 }
 
 #[expect(
@@ -253,19 +293,7 @@ pub(crate) async fn submit_and_open_content(
     // run-scoped fixture file is not a product checkpoint storage format.
     let sender_checkpoint = tempfile::NamedTempFile::new()?;
     std::fs::write(sender_checkpoint.path(), serde_json::to_vec(&state_after)?)?;
-    let outcome = sender
-        .client
-        .post("/_arkret/self/events")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(frozen.canonical_submission_bytes().to_vec())
-        .send()
-        .await?;
-    if outcome.status() != StatusCode::OK {
-        let status = outcome.status();
-        let problem = outcome.text().await?;
-        anyhow::bail!("encrypted Message submission: {status} {problem}");
-    }
-    let outcome: AuthoritySubmitResponseBody = outcome.json().await?;
+    let outcome = submit_frozen_ciphertext(sender, &frozen).await?;
     let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
         anyhow::bail!("encrypted Message was not accepted: {outcome:?}")
     };
@@ -274,15 +302,7 @@ pub(crate) async fn submit_and_open_content(
         serde_json::from_slice(&std::fs::read(file.path())?)?;
     let persisted_state = serde_json::from_slice(&std::fs::read(sender_checkpoint.path())?)?;
     let mut restored_sender = ArkretMlsGroup::restore_from_state_record(&persisted_state)?;
-    let replay = sender
-        .client
-        .post("/_arkret/self/events")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(reopened.canonical_submission_bytes().to_vec())
-        .send()
-        .await?;
-    ensure!(replay.status() == StatusCode::OK);
-    let replay: AuthoritySubmitResponseBody = replay.json().await?;
+    let replay = submit_frozen_ciphertext(sender, &reopened).await?;
     ensure!(
         matches!(&replay, AuthoritySubmitResponseBody::Accepted { commit: original, .. } if original == &commit),
         "encrypted exact replay allocated another Commit"

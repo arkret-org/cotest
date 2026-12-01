@@ -15,6 +15,7 @@ use super::idempotency_live::{
 };
 use super::*;
 
+mod frozen_group;
 pub mod snapshot_matrix;
 
 pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
@@ -144,6 +145,59 @@ pub(crate) async fn activate_realm_successor(
     old_url: &str,
     new_url: &str,
 ) -> Result<(Event, RealmCommit)> {
+    activate_successor_from_material(
+        old,
+        new,
+        owner,
+        owner_account,
+        realm,
+        old_url,
+        new_url,
+        false,
+    )
+    .await
+}
+
+/// Transfer to an existing member Station without replacing its independent database.
+pub(crate) async fn activate_member_successor(
+    old: &ArkretServer,
+    new: &mut ArkretServer,
+    owner: &TestActorClient,
+    owner_account: &AccountId,
+    realm: &str,
+) -> Result<(Event, RealmCommit)> {
+    let outgoing = old
+        .owned_database_url()
+        .context("outgoing governor database")?
+        .to_owned();
+    let incoming = new
+        .owned_database_url()
+        .context("incoming member database")?
+        .to_owned();
+    activate_successor_from_material(
+        old,
+        new,
+        owner,
+        owner_account,
+        realm,
+        &outgoing,
+        &incoming,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn activate_successor_from_material(
+    old: &ArkretServer,
+    new: &mut ArkretServer,
+    owner: &TestActorClient,
+    owner_account: &AccountId,
+    realm: &str,
+    old_url: &str,
+    new_url: &str,
+    holds_member_replica: bool,
+) -> Result<(Event, RealmCommit)> {
     let typed_realm: RealmId = realm.parse()?;
     let mut nonce_bytes = [0u8; 32];
     getrandom::fill(&mut nonce_bytes).map_err(anyhow::Error::msg)?;
@@ -183,10 +237,31 @@ pub(crate) async fn activate_realm_successor(
         &old_key,
         at,
     )?;
-    let (management, private_bytes) = store.export_management_private_state(&typed_realm).await?;
+    let (management, private_bytes) = store
+        .export_management_private_state(&typed_realm)
+        .await
+        .context("export the outgoing frozen management archive")?;
+    // MLS-enabled Realms carry the outgoing frozen floor in both signatures.
+    let archive: serde_json::Value = serde_json::from_slice(&private_bytes)?;
+    let clocks = archive["tables"]["mls_admission_clocks"]
+        .as_array()
+        .context("missing frozen MLS clock inventory")?;
+    let mls_admission_floor_at = match clocks.as_slice() {
+        [] => None,
+        [clock] => {
+            ensure!(
+                clock["realm_id"].as_str() == Some(realm)
+                    && clock["governance_generation"].as_u64() == Some(0),
+                "outgoing MLS clock belongs to a different Realm or tenure"
+            );
+            Some(serde_json::from_value(clock["floor_at"].clone())?)
+        }
+        _ => anyhow::bail!("multiple frozen MLS clocks for one Realm"),
+    };
     store
         .import_management_private_state(&management, &private_bytes)
-        .await?;
+        .await
+        .context("verify the outgoing frozen management archive")?;
     let originals = store.handoff_originals(&typed_realm).await?;
     let mut facts = Vec::new();
     for full in &originals {
@@ -215,6 +290,26 @@ pub(crate) async fn activate_realm_successor(
     });
     let mut heads = material.visible_stream_heads;
     heads.sort_by(|a, b| a.stream_ref.cmp(&b.stream_ref));
+    if holds_member_replica {
+        new.stop_external_process().await?;
+        frozen_group::install(old, new, &changed)
+            .await
+            .context("import the frozen shared Realm")?;
+        let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
+        let incoming = PgAuthorityCommitStore {
+            pool: incoming.pool.context("incoming pool")?,
+        };
+        incoming
+            .import_management_private_state(&management, &private_bytes)
+            .await
+            .context("verify the incoming private inventory against its frozen source")?;
+        let imported = incoming.handoff_originals(&typed_realm).await?;
+        ensure!(
+            imported == originals,
+            "incoming authority does not hold every frozen original"
+        );
+        new.start_external_process().await?;
+    }
     let sign = |value: &serde_json::Value,
                 context,
                 method: DidUrl,
@@ -224,7 +319,7 @@ pub(crate) async fn activate_realm_successor(
     let mut handoff = RealmAuthorityHandoff {
         pcr_private_state_digest: None,
         management_private_state_digest: Some(management.digest()?),
-        mls_admission_floor_at: None,
+        mls_admission_floor_at,
         handoff_id: RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
             change.event_id.as_str().as_bytes(),
         )),
@@ -296,15 +391,17 @@ pub(crate) async fn activate_realm_successor(
     drop(originals);
     // Preserve the incoming deployment identity while importing all private
     // Realm ledgers, rather than using the public member snapshot as an import.
-    new.stop_external_process().await?;
-    import_private_database(old_url, new_url).await?;
-    let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
-    PgAuthorityCommitStore {
-        pool: incoming.pool.context("incoming pool")?,
+    if !holds_member_replica {
+        new.stop_external_process().await?;
+        import_private_database(old_url, new_url).await?;
+        let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
+        PgAuthorityCommitStore {
+            pool: incoming.pool.context("incoming pool")?,
+        }
+        .import_management_private_state(&management, &private_bytes)
+        .await?;
+        new.start_external_process().await?;
     }
-    .import_management_private_state(&management, &private_bytes)
-    .await?;
-    new.start_external_process().await?;
     let (status, body) = new
         .signed_peer_post(
             old,
