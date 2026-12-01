@@ -6,7 +6,7 @@ use arkret_models_crypto::{
     ContentRootBackupEntry, ContentRootSecret, ContentScopeCleanup, EventContentMaterial,
     HistoryRequest,
 };
-use arkret_wire::{CommittedEventFullView, CommittedEventRef};
+use arkret_wire::{CommittedEventFullView, CommittedEventRef, EventKind};
 
 use super::*;
 use crate::harness::CanonicalJsonBody as _;
