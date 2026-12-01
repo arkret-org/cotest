@@ -192,6 +192,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
     const originalName = "Before device recovery";
     const originalEvent = cut === "none" ? await writeProfileName(foundingFlow!.page, originalName) : undefined;
 
+    const avatar = cut === "none" ? await publishRecoveryAvatar(foundingFlow!.page) : undefined;
     const replacement = await openFreshLoginBrowser(
       browser,
       "device-recovery-replacement",
@@ -342,24 +343,27 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       // forces fresh grant introspection, so the superseded founding device
       // cannot survive through a resource-server cache window.
       const oldGenerationProbeUrl = `${colandBaseUrl()}/_arkret/self/account/current-principal`;
-      const oldGenerationProbe = await request.post(oldGenerationProbeUrl, {
-        headers: {
-          ...selfPathHeadersForDpopSession(
-            foundingSession!,
-            "POST",
-            oldGenerationProbeUrl,
-          ),
-          "content-type": "application/json",
-        },
-        data: canonicalJson({
-          request_id: typedId("request"),
-          account_id: foundingSession!.accountId,
-        }),
-      });
-      expect(
-        [401, 403],
-        `old-generation grant remained usable: ${await oldGenerationProbe.text()}`,
-      ).toContain(oldGenerationProbe.status());
+      const checkSupersededDevice = async () => {
+        const oldGenerationProbe = await request.post(oldGenerationProbeUrl, {
+          headers: {
+            ...selfPathHeadersForDpopSession(
+              foundingSession!,
+              "POST",
+              oldGenerationProbeUrl,
+            ),
+            "content-type": "application/json",
+          },
+          data: canonicalJson({
+            request_id: typedId("request"),
+            account_id: foundingSession!.accountId,
+          }),
+        });
+        expect(
+          [401, 403],
+          `old-generation grant remained usable: ${await oldGenerationProbe.text()}`,
+        ).toContain(oldGenerationProbe.status());
+      };
+      await checkSupersededDevice();
 
       await replacement.page.reload({ waitUntil: "domcontentloaded" });
       await expect(replacement.page.locator(".shell.app")).toBeVisible({
@@ -375,7 +379,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
             if (await unlockDialog.isVisible()) throw error;
           }
         });
-        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName, originalEvent!);
+        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName, originalEvent!, avatar!);
         await replacement.gotoHome();
         await hardLogoutViaAccountPage(replacement);
         await serverLoginViaCoauth(replacement.page, account);
@@ -388,6 +392,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         await writeProfileName(replacement, "After recovery sign-in");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
+        await checkSupersededDevice();
       }
     } finally {
       await Promise.allSettled([
@@ -429,7 +434,29 @@ async function writeProfileName(user: JointUserPage, name: string) {
   return id as string;
 }
 
-async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string) {
+async function publishRecoveryAvatar(user: JointUserPage) {
+  const chooser = user.page.waitForEvent("filechooser");
+  await user.page.getByRole("button", { name: "Upload new avatar", exact: true }).click();
+  await (await chooser).setFiles({
+    name: "recovery-avatar.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
+  });
+  const [published] = await Promise.all([
+    user.page.waitForResponse(r => r.request().method() === "POST"
+      && new URL(r.url()).pathname === "/_arkret/self/account/profile", { timeout: 120_000 }),
+    user.page.getByRole("dialog", { name: "Edit avatar", exact: true })
+      .getByRole("button", { name: "Upload cropped avatar", exact: true }).click(),
+  ]);
+  expect(published.ok()).toBe(true);
+  const event = published.request().postDataJSON().profile_event.event;
+  expect((await published.json()).commit?.event_ref).toBe(event.event_id);
+  const blob = event.payload.patch.avatar_blob_ref;
+  expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
+  return { event: event.event_id as string, blob: blob as string };
+}
+
+async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string, avatar: { event: string; blob: string }) {
   await openSettingsSection(user, "encryption");
   const panel = user.page.locator(".settings-personal-history");
   const restore = panel.locator(".restore-personal-history");
@@ -458,6 +485,22 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
   await expect(panel).toContainText(incomplete, { timeout: 120_000 });
   const [, saved, total] = (await panel.innerText()).match(incomplete)!;
   expect(Number(saved)).toBeLessThan(Number(total));
+  const blobPath = (url: URL) =>
+    url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === avatar.blob;
+  await user.page.route(blobPath, route => route.abort("failed"));
+  try {
+    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
+    await restore.click();
+    await expect(panel).toContainText(`Could not read Blob ${avatar.blob} for personal original ${avatar.event}.`, { timeout: 120_000 });
+    await panel.locator(".refresh-personal-history").click();
+    await expect(panel).toContainText(incomplete, { timeout: 120_000 });
+    const [, afterBlob, sameTotal] = (await panel.innerText()).match(incomplete)!;
+    expect(Number(afterBlob)).toBeGreaterThan(Number(saved));
+    expect(sameTotal).toBe(total);
+    expect(Number(afterBlob)).toBeLessThan(Number(total));
+  } finally {
+    await user.page.unroute(blobPath);
+  }
   await enterSecretText(user.page, panel.locator("input[type=password]"), words);
   await restore.click();
   const complete = /opened and saved ([1-9]\d*)\/\1 personal originals\./;
