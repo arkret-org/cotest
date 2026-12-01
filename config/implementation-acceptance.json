@@ -574,6 +574,12 @@
         },
         {
           "path": "cotest/tests/agent_pcr_profile_live.rs",
+          "symbol": "paired_runtime_joins_the_controller_created_agent_pcr",
+          "kind": "live",
+          "covers": "An independently paired runtime installs the controller-created Agent PCR group from its own Welcome after the first protected profile is durable."
+        },
+        {
+          "path": "cotest/tests/agent_pcr_profile_live.rs",
           "symbol": "paired_replacement_reads_its_original_agent_preparation",
           "kind": "live",
           "covers": "Read the original preparation as the paired runtime and check the controller and old-runtime boundaries."

@@ -200,6 +200,18 @@ pub(crate) async fn join_agent_and_consume(
         )
         .await?;
     event.scope_ref = scope.clone();
+    if realm == &agent.agent_pcr && sidecar_id.is_none() {
+        ensure!(
+            genesis.actor_id == arkret_wire::ActorId::account(agent.agent_account.clone())
+                && genesis.executed_by.as_ref() == Some(&controller.actor)
+        );
+        event.actor_id = genesis.actor_id.clone();
+        event.executed_by = Some(controller.actor.clone());
+        event.authorization_ref = Some(
+            arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
+                .map_err(anyhow::Error::msg)?,
+        );
+    }
     crate::harness::refresh_typed_event_proof_with_signing_seed(
         &mut event,
         controller.key.to_bytes(),

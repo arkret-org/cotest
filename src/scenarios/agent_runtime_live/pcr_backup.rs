@@ -41,6 +41,7 @@ impl From<&AgentRuntimeSession> for Subject {
 
 pub(super) struct InitialBackup {
     series: BackupSeriesId,
+    controller_group: arkret::MlsGroupStateRecord,
     root: ContentRootBackupEntry,
     pub(super) packet: KeyBackup,
     pub(super) profile: arkret_wire::CommittedEventView,
@@ -78,6 +79,71 @@ async fn provision_runtime(
     Ok((runtime, initial.context("missing pre-pairing root backup")?))
 }
 
+pub async fn run_paired_agent_pcr_join() -> Result<()> {
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("agent-pcr-runtime-join").await?;
+    heap_future(|| paired_agent_pcr_join(&deployment)).await
+}
+
+async fn paired_agent_pcr_join(deployment: &ActualAgentDeployment) -> Result<()> {
+    let issuer = AgentSessionIssuer::Coauth {
+        base: deployment.coauth.base_url(),
+        database_url: &deployment.coauth.pg.connect_url,
+    };
+    let complete = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(
+        super::recovery_roster::operations(),
+    )?;
+    let ops = complete.iter().map(String::as_str).collect::<Vec<_>>();
+    let approved = requested_scope(&ops)?;
+    let mut initial = None;
+    let paired = heap_future(|| {
+        AgentRuntimeSession::establish_with_bootstrap(
+            &deployment.station,
+            &issuer,
+            (&deployment.controller, &deployment.account),
+            "custody-join",
+            approved,
+            None,
+            Some(&mut initial),
+        )
+    })
+    .await?;
+    let runtime =
+        heap_future(|| AgentRuntimeSession::issue_paired(&deployment.station, issuer, paired))
+            .await?;
+    let initial = initial.context("controller's accepted initial root and private profile")?;
+    let owner = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
+    let mut group = arkret::ArkretMlsGroup::restore_from_state_record(&initial.controller_group)?;
+    let genesis = crate::scenarios::mls_lifecycle_live::accepted_full_view(
+        &owner.client,
+        &initial.root.root_context.genesis_event_ref,
+    )
+    .await?;
+    ensure!(
+        genesis.event.actor_id == ActorId::account(runtime.agent_account.clone())
+            && genesis.event.executed_by.as_ref() == Some(&owner.actor)
+    );
+    let (add, receiver) = heap_future(|| {
+        crate::scenarios::sidecar_authority_live::private_reply::join_agent(
+            &owner,
+            &runtime,
+            &mut group,
+            &genesis.event,
+        )
+    })
+    .await
+    .context("paired Agent joins its own existing PCR through an independent runtime leaf")?;
+    ensure!(
+        add.event.realm_id == runtime.agent_pcr
+            && add.event.actor_id == genesis.event.actor_id
+            && add.event.executed_by == genesis.event.executed_by
+            && add.event.authorization_ref == genesis.event.authorization_ref
+            && add.commit.stream_position > initial.profile.commit().stream_position
+    );
+    ensure!(receiver.epoch() == 1 && receiver.verified_leaf_bindings()?.len() == 2);
+    Ok(())
+}
+
 // Supply a genuine controller-generated MLS root as private client input. The
 // backup endpoint receives only the public index and the HPKE-encrypted packet.
 async fn controller_root(
@@ -87,6 +153,7 @@ async fn controller_root(
 ) -> Result<(
     ContentRootBackupEntry,
     arkret_models_crypto::ContentEndpoint,
+    arkret::MlsGroupStateRecord,
 )> {
     let scope = ScopeRef::Realm {
         realm_id: agent.agent_pcr.clone(),
@@ -170,6 +237,7 @@ async fn controller_root(
             authorization_event_ref: leaf.authorization_event_ref,
             signature_key_base64url: leaf.leaf_signature_key_base64url.to_string(),
         },
+        group.export_state_record()?,
     ))
 }
 
@@ -279,7 +347,8 @@ pub(super) async fn initial_backup(
     let series =
         heap_future(|| super::content_sidecar_evidence::select_agent_backup_series(&owner, agent))
             .await?;
-    let (root, producer) = heap_future(|| controller_root(station, &owner, agent)).await?;
+    let (root, producer, controller_group) =
+        heap_future(|| controller_root(station, &owner, agent)).await?;
     let owner_sdk = owner.client.sdk();
     let provision =
         heap_future(|| owner_sdk.committed_event_get(&agent.custody_authorization)).await?;
@@ -379,6 +448,7 @@ pub(super) async fn initial_backup(
     println!("[agent-pcr-backup] controller published the initial MLS root before runtime pairing");
     Ok(InitialBackup {
         series,
+        controller_group,
         root,
         packet: initial,
         profile,
