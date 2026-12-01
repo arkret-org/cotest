@@ -59,7 +59,6 @@ struct ProfileRequirement {
     required_cell_namespaces: BTreeSet<String>,
     required_cells: BTreeSet<String>,
     required_fixtures: BTreeSet<String>,
-    must_requirement_blocks: BTreeSet<String>,
     cotest_suites: BTreeSet<String>,
 }
 
@@ -339,7 +338,7 @@ fn collect_profile_requirements(
             collect_cell_refs(requirement, "required_cell_namespaces", false)?;
         let required_cells = collect_cell_refs(requirement, "required_cells", true)?;
         let required_fixtures = collect_required_fixtures(requirement, profile)?;
-        let must_requirement_blocks = collect_must_requirement_blocks(requirement, profile)?;
+        validate_must_requirement_blocks(requirement, profile)?;
         let cotest_suites = collect_cotest_suites(requirement, profile)?;
 
         for extension in string_array_field(requirement, "optional_extensions")? {
@@ -361,7 +360,6 @@ fn collect_profile_requirements(
                 required_cell_namespaces,
                 required_cells,
                 required_fixtures,
-                must_requirement_blocks,
                 cotest_suites,
             },
         );
@@ -520,15 +518,14 @@ fn collect_required_fixtures(requirement: &Value, profile: &str) -> Result<BTree
     Ok(fixtures)
 }
 
-fn collect_must_requirement_blocks(requirement: &Value, profile: &str) -> Result<BTreeSet<String>> {
+fn validate_must_requirement_blocks(requirement: &Value, profile: &str) -> Result<()> {
     let Some(blocks) = requirement
         .get("additional_requirements")
         .and_then(Value::as_object)
     else {
-        return Ok(BTreeSet::new());
+        return Ok(());
     };
 
-    let mut ids = BTreeSet::new();
     for (id, value) in blocks {
         if !id.contains("_must") {
             bail!("{profile} additional requirement block {id} must include _must");
@@ -553,9 +550,8 @@ fn collect_must_requirement_blocks(requirement: &Value, profile: &str) -> Result
         if text.trim().is_empty() {
             bail!("{profile} additional requirement block {id} must not be empty");
         }
-        ids.insert(id.to_owned());
     }
-    Ok(ids)
+    Ok(())
 }
 
 fn collect_cotest_suites(requirement: &Value, profile: &str) -> Result<BTreeSet<String>> {

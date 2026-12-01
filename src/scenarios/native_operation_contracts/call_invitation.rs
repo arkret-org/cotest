@@ -300,7 +300,6 @@ async fn invitation(
         SignalClass::Setup,
         sequence,
         call.event.scope_ref.clone(),
-        None,
         Some(plaintext.clone()),
     )?;
     let mut invitation = CallInvitationEnvelope {

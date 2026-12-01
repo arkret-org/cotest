@@ -180,7 +180,6 @@ async fn prepare_invitation_with_plaintext(
         ScopeRef::Realm {
             realm_id: context.realm.clone(),
         },
-        None,
         Some(arkret_models_collaboration::signal_plaintext::seal_signal_plaintext(&plaintext)?),
     )?;
     let mut invitation = CallInvitationEnvelope {

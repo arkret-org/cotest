@@ -91,7 +91,6 @@ fn envelope(
         ScopeRef::Realm {
             realm_id: realm.clone(),
         },
-        None,
     )
 }
 
@@ -109,10 +108,9 @@ fn scoped_envelope(
     class: SignalClass,
     sequence: u64,
     scope: ScopeRef,
-    parent_cut: Option<&RealmCommitId>,
 ) -> Result<SignalEnvelope> {
     scoped_envelope_with_payload(
-        sender, group, realm, strand, state, head, class, sequence, scope, parent_cut, None,
+        sender, group, realm, strand, state, head, class, sequence, scope, None,
     )
 }
 
@@ -127,7 +125,6 @@ pub fn scoped_envelope_with_payload(
     class: SignalClass,
     sequence: u64,
     scope: ScopeRef,
-    parent_cut: Option<&RealmCommitId>,
     product_payload: Option<Vec<u8>>,
 ) -> Result<SignalEnvelope> {
     let key_ref = SignalKeyRef {
@@ -366,7 +363,6 @@ async fn deliver(
     state: &EventId,
     head: &RealmCommitId,
     scope: ScopeRef,
-    parent_cut: Option<&RealmCommitId>,
     class: SignalClass,
     sequence: u64,
     websocket_server: Option<&crate::harness::ArkretServer>,
@@ -414,7 +410,6 @@ async fn deliver(
         class,
         sequence,
         scope,
-        parent_cut,
         product_case.as_ref().map(|(payload, _)| payload.clone()),
     )?;
     let outcome = sender
@@ -600,7 +595,6 @@ pub(crate) async fn exercise_two_station_signal(
                 ScopeRef::Realm {
                     realm_id: realm.clone(),
                 },
-                None,
                 SignalClass::Session,
                 1,
                 reverse.then_some(x),
@@ -641,7 +635,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             8,
             None,
@@ -688,7 +681,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             9,
             None,
@@ -720,7 +712,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             10,
             Some(x),
@@ -757,7 +748,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             11,
             None,
@@ -781,7 +771,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             12,
             None,
@@ -810,7 +799,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             13,
             Some(x),
@@ -865,7 +853,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             14,
             None,
@@ -904,7 +891,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             15,
             Some(x),
@@ -942,7 +928,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Session,
             16,
             None,
@@ -1009,7 +994,6 @@ pub(crate) async fn exercise_two_station_signal(
             ScopeRef::Realm {
                 realm_id: realm.clone(),
             },
-            None,
             SignalClass::Moderation,
             17,
             Some(x),

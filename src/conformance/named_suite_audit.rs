@@ -93,7 +93,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 35] = [
     "ak.suite.agent.draft_pending_intent.v1",
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
@@ -104,22 +104,27 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
     "ak.suite.authz.approval_signature.v1",
     "ak.suite.blob.content_key.v1",
     "ak.suite.call.force_mute_v1_boundary.v1",
+    "ak.suite.capability.lineage_lifetime.v1",
     "ak.suite.conformance.final_closure.v1",
+    "ak.suite.crypto.content_history.v1",
     "ak.suite.current.cas_failure_read_boundary.v1",
     "ak.suite.direct_conversation.admission_producers.v1",
     "ak.suite.direct_conversation.chat_topic_structure.v1",
     "ak.suite.direct_conversation.signal_admission.v1",
     "ak.suite.encoding.content_bound_event_id.v1",
     "ak.suite.events.redaction.v1",
+    "ak.suite.federation.authority_forward_mls_material.v1",
     "ak.suite.identity.independent_admission.v1",
     "ak.suite.identity.pcr_genesis.v1",
     "ak.suite.mls.rfc9420_kat.v1",
     "ak.suite.mls.roster_authority.v1",
     "ak.suite.mls.roster_client_roles.v1",
+    "ak.suite.mls.welcome_recipient_delivery_queue.v1",
     "ak.suite.peer.event_submit.semantic_union.v1",
     "ak.suite.privacy.security.v1",
     "ak.suite.protocol.edge_cases.v1",
     "ak.suite.reaction.authority_order.v1",
+    "ak.suite.realm_actor.content_backup.v1",
     "ak.suite.realm_actor.contract.v1",
     "ak.suite.signer_key.historical_commit_coordinate.v1",
     "ak.suite.state.registered_atomic_units_and_watch_audit.v1",
@@ -1008,7 +1013,7 @@ mod tests {
             .collect::<BTreeSet<_>>();
         ensure!(registered.len() == RUNNERS.len() + CLIENT_ENTRYPOINTS.len());
         let unwired = assert_named_gap_inventory(&fixtures, &registered)?;
-        ensure!(unwired.len() == 32);
+        ensure!(unwired.len() == KNOWN_UNWIRED_ENTRYPOINTS.len());
         let mut added = fixtures.clone();
         added.insert("unregistered_test_entrypoint".to_owned(), Vec::new());
         ensure!(assert_named_gap_inventory(&added, &registered).is_err());
@@ -1016,7 +1021,8 @@ mod tests {
         ensure!(removed.remove(KNOWN_UNWIRED_ENTRYPOINTS[0]).is_some());
         ensure!(assert_named_gap_inventory(&removed, &registered).is_err());
         println!(
-            "[named-preflight] acknowledged_unwired=32 added_rejected=1 removed_rejected=1 runtime_credit=0"
+            "[named-preflight] acknowledged_unwired={} added_rejected=1 removed_rejected=1 runtime_credit=0",
+            unwired.len()
         );
         Ok(())
     }
@@ -1053,16 +1059,17 @@ mod tests {
         let fixture = super::super::load_fixture_value("agent-vectors-fixture.json")?;
         let execution = execute_runner(entrypoint, runner, &fixture)?
             .ok_or_else(|| anyhow!("Agent runner omitted production results"))?;
-        let missing = execution.missing_against_cases(&case_sections(
+        let declared = case_sections(
             &fixture,
             &[
                 "/schema_validation_cases",
                 "/cases",
                 "/session_content_authority_contract/cases",
             ],
-        )?)?;
+        )?;
+        let missing = execution.missing_against_cases(&declared)?;
         ensure!(
-            execution.cases.len() == 96 && missing.is_empty(),
+            execution.cases.len() == declared.len() && missing.is_empty(),
             "reviewed Agent result did not complete its exact canonical coverage"
         );
         ensure!(
@@ -1119,13 +1126,20 @@ mod tests {
                     .map(str::to_owned)
             })
             .collect::<Result<BTreeSet<_>>>()?;
-        ensure!(partial.cases.len() == 30 && declared.len() == 96);
         ensure!(
-            missing.len() == 66 && missing.iter().cloned().collect::<BTreeSet<_>>() == required
+            partial.cases.len() == primary.len()
+                && declared.len() == primary.len() + required.len()
+        );
+        ensure!(
+            missing.len() == required.len()
+                && missing.iter().cloned().collect::<BTreeSet<_>>() == required
         );
         ensure!(partial.assert_complete_against_cases(&declared).is_err());
         println!(
-            "[named-agent-inventory] primary_placeholders=30 nested_required_missing=66 total_required=96 runtime_evidence_credit=0"
+            "[named-agent-inventory] primary_placeholders={} nested_required_missing={} total_required={} runtime_evidence_credit=0",
+            primary.len(),
+            required.len(),
+            declared.len()
         );
         Ok(())
     }

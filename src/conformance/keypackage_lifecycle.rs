@@ -14,6 +14,7 @@ use arkret_models_crypto::{
 use arkret_wire::{DidUrl, MlsWelcomeDelivery, ProfileId};
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};
+use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -294,62 +295,93 @@ fn claim_record_value(input: ClaimRecordInput<'_>) -> Value {
     value
 }
 
-fn claim_receipt_value(claims: &[Value]) -> Value {
-    let target_device_id = claims
-        .first()
-        .and_then(|claim| claim.get("device_id"))
-        .and_then(Value::as_str)
-        .expect("fixture claim record must carry its exact target device id");
+fn claim_outcome_value(record: Value, realm: &RealmId, allow_last_resort: bool) -> Result<Value> {
     let scope = arkret_wire::ScopeRef::Realm {
-        realm_id: RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap(),
+        realm_id: realm.clone(),
     };
-    let request = json!({
+    let mut request = json!({
         "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAA",
-        "target_account_id": {
-            "principal_id": "ak:did_core:webvh:z6mkfixture",
-            "station_id": "ak:did_core:webvh:z6mkfixtureservice"
-        },
-        "intended_realm_id": scope.realm_id(),
+        "target_account_id": record["actor_id"]["account_id"],
+        "target_device_ids": [record["device_id"]],
+        "intended_realm_id": realm,
         "effective_scope": scope,
         "requester_account_id": {
             "principal_id": "ak:did_core:webvh:z6mkfixture",
             "station_id": "ak:did_core:webvh:z6mkfixtureservice"
         },
-        "mls_group_id": scope.canonical_mls_group_id().unwrap(),
+        "mls_group_id": scope.canonical_mls_group_id()?,
         "claim_purpose": "realm_membership",
         "required_capabilities": ["ak.content.v1"],
-        "expires_at": "2026-01-01T00:05:00.000Z",
-        "target_device_ids": [target_device_id]
+        "expires_at": "2026-01-01T00:05:00.000Z"
     });
-    let request_digest = arkret_canonical::canonical_sha256(&request)
-        .expect("fixture claim request must be canonicalizable");
-    let claims_digest = arkret_canonical::canonical_sha256(&claims)
-        .expect("fixture claim records must be canonicalizable");
-    json!({
-        "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAA",
-        "request_digest": request_digest,
-        "claims_digest": claims_digest,
-        "source_id": "ak:did_core:webvh:z6mkfixtureservice",
-        "destination_id": "ak:did_core:webvh:z6mkfixtureservice",
-        "request": request,
-        "claimed_at": "2026-01-01T00:00:00.000Z",
-        "expires_at": "2026-01-01T00:05:00.000Z",
-        "signature": {
-            "kid": "did:webvh:z6mkfixtureservice:service.example#key-1",
-            "signature_algorithm": "Ed25519",
-            "signature": "c2ln"
-        }
-    })
+    if allow_last_resort {
+        request["last_resort_allowed"] = json!(true);
+    }
+    signed_device_claim_outcome(record, &request)
 }
 
-fn claim_outcome_value(record: Value) -> Value {
+/// The pool vectors supply symbolic package references. Bind those exact inputs
+/// into a signed per-package proof and batch for the lifecycle state-machine checks.
+fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Value> {
+    let station = &request["target_account_id"]["station_id"];
+    let key = SigningKey::from_bytes(&[43; 32]);
+    let leaf = SigningKey::from_bytes(&[44; 32]).verifying_key();
+    let method = format!(
+        "did:webvh:{}:station.example#service",
+        station
+            .as_str()
+            .and_then(|id| id.strip_prefix("ak:did_core:webvh:"))
+            .context("fixture Station DID")?
+    );
+    let signature = json!({ "kid": method, "signature": "AA" });
+    let request_digest = arkret_canonical::canonical_sha256(request)?;
+    let expires_at = parse_time(required_str(request, "expires_at")?)?;
+    let claimed_at = expires_at - Duration::minutes(5);
+    let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(json!({
+        "issuer_station_id": station,
+        "source_station_id": request["requester_account_id"]["station_id"],
+        "claim_request_id": request["claim_request_id"],
+        "request_digest": request_digest,
+        "claim_id": record["claim_id"],
+        "intended_realm_id": request["intended_realm_id"],
+        "effective_scope": request["effective_scope"],
+        "mls_group_id": request["mls_group_id"],
+        "requester_actor_id": { "kind": "account", "account_id": request["requester_account_id"] },
+        "actor_id": record["actor_id"],
+        "endpoint": { "kind": "device", "device_id": record["device_id"] },
+        "authorization_event_ref": record["device_authorize_event_id"],
+        "keypackage_ref": record["keypackage_ref"],
+        "leaf_signature_key_base64url": arkret_canonical::base64url_encode(leaf.to_bytes()),
+        "claimed_at": arkret_canonical::format_timestamp_canonical(claimed_at),
+        "expires_at": arkret_canonical::format_timestamp_canonical(expires_at.min(parse_time(required_str(&record, "expires_at")?)?)),
+        "signature": signature,
+    }))?;
+    let sign = |input: &[u8]| {
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            key.sign(input).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)
+    };
+    proof.signature.signature = sign(&proof.signing_bytes()?)?;
+    record["claim_attestation"] = serde_json::to_value(proof)?;
     let claims = vec![record];
-    let claim_receipt = claim_receipt_value(&claims);
-    json!({
-        "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAA",
-        "claims": claims,
-        "claim_receipt": claim_receipt
-    })
+    let mut receipt: arkret_models_crypto::PeerKeyPackageClaimReceipt =
+        serde_json::from_value(json!({
+            "claim_request_id": request["claim_request_id"],
+            "request_digest": request_digest,
+            "claims_digest": arkret_canonical::canonical_sha256(&claims)?,
+            "source_id": request["requester_account_id"]["station_id"],
+            "destination_id": station,
+            "request": request,
+            "claimed_at": arkret_canonical::format_timestamp_canonical(claimed_at),
+            "expires_at": request["expires_at"],
+            "signature": signature,
+        }))?;
+    receipt.signature.signature =
+        sign(&arkret_models_crypto::peer_keypackage_claim_receipt_signing_bytes(&receipt)?)?;
+    Ok(
+        json!({ "claim_request_id": request["claim_request_id"], "claims": claims, "claim_receipt": receipt }),
+    )
 }
 
 fn claim_failure_outcome_value() -> Value {
@@ -378,7 +410,9 @@ fn assert_claim_failed(value: &Value) -> Result<()> {
 
 fn parse_claim_outcome(value: Value) -> Result<KeyPackagesClaimResponseBody> {
     schema_valid(KEY_PACKAGES_CLAIM_OUTCOME_SCHEMA, &value)?;
-    serde_json::from_value(value).map_err(Into::into)
+    let outcome: KeyPackagesClaimResponseBody = serde_json::from_value(value)?;
+    outcome.validate_shape()?;
+    Ok(outcome)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -495,21 +529,10 @@ impl MiniKeypackage {
         })
     }
 
-    fn consume(
-        &mut self,
-        claim_id: &str,
-        realm_id: &RealmId,
-        now: DateTime<Utc>,
-    ) -> Result<MiniConsumeDecision> {
+    fn consume(&mut self, claim_id: &str, realm_id: &RealmId) -> Result<MiniConsumeDecision> {
         if self.last_resort && &self.intended_realm_id != realm_id {
             return Ok(MiniConsumeDecision::Rejected(
                 arkret_wire::ReasonCode::LAST_RESORT_REALM_AFFINITY_VIOLATION.to_owned(),
-            ));
-        }
-        if !self.last_resort && now > self.expires_at {
-            self.state = MiniKeypackageState::Revoked;
-            return Ok(MiniConsumeDecision::Rejected(
-                arkret_wire::ErrorCode::KEYPACKAGE_UNKNOWN.to_owned(),
             ));
         }
         match (self.last_resort, self.state) {
@@ -541,6 +564,21 @@ impl MiniKeypackage {
         }
     }
 
+    /// Apply the verified terminal disposition of this exact ordinary allocation.
+    fn apply_verified_finality(
+        &mut self,
+        claim_id: &str,
+        disposition: arkret_models_crypto::KeyPackageClaimTerminalState,
+    ) {
+        if disposition == arkret_models_crypto::KeyPackageClaimTerminalState::UnacceptedExpired
+            && !self.last_resort
+            && self.state == MiniKeypackageState::Claimed
+            && self.claim_ids.iter().any(|id| id == claim_id)
+        {
+            self.state = MiniKeypackageState::Revoked;
+        }
+    }
+
     /// Retire the package at its own `expires_at`.
     ///
     /// Expiry revokes the *distributable* package and nothing else. It cannot
@@ -548,7 +586,7 @@ impl MiniKeypackage {
     /// why the returned reason is a claim-side reason code and the transition
     /// touches no audit record.
     fn expire(&mut self, now: DateTime<Utc>) -> Option<&'static str> {
-        if now < self.expires_at {
+        if now < self.expires_at || self.state != MiniKeypackageState::Published {
             return None;
         }
         self.state = MiniKeypackageState::Revoked;
@@ -568,7 +606,11 @@ fn claim_from_pool(
             && package.state == MiniKeypackageState::Published
             && &package.intended_realm_id == realm_id
     }) {
-        return Ok(claim_outcome_value(package.claim_record(claim_id)));
+        return claim_outcome_value(
+            package.claim_record(claim_id),
+            realm_id,
+            explicit_last_resort_fallback,
+        );
     }
 
     if explicit_last_resort_fallback && !feature_supported {
@@ -576,13 +618,18 @@ fn claim_from_pool(
     }
 
     if feature_supported
+        && explicit_last_resort_fallback
         && let Some(package) = pool.iter_mut().find(|package| {
             package.last_resort
                 && package.state == MiniKeypackageState::Published
                 && &package.intended_realm_id == realm_id
         })
     {
-        return Ok(claim_outcome_value(package.claim_record(claim_id)));
+        return claim_outcome_value(
+            package.claim_record(claim_id),
+            realm_id,
+            explicit_last_resort_fallback,
+        );
     }
 
     Ok(claim_failure_outcome_value())
@@ -687,12 +734,20 @@ fn exhaustion_claim_limits_case(vector: &Value, tally: &mut Tally) -> Result<()>
         realm.clone(),
         parse_time(required_str(expired, "expires_at")?)?,
     );
-    package.state = MiniKeypackageState::Claimed;
-    let consume = package.consume(
-        required_str(expired, "claim_id")?,
-        &realm,
-        parse_time(required_str(expired, "consume_at")?)?,
+    let claim_id = required_str(expired, "claim_id")?;
+    package.claim_record(claim_id);
+    let consume_at = parse_time(required_str(expired, "consume_at")?)?;
+    tally.check(
+        consume_at >= package.expires_at
+            && package.expire(consume_at).is_none()
+            && package.state == MiniKeypackageState::Claimed,
+        || "the clock alone must preserve an unresolved claim".to_owned(),
     )?;
+    // This vector supplies a verified negative G result, the exact evidence
+    // that permits H to retire the claimed slot.
+    let finality = serde_json::from_value(expired["verified_governor_finality"].clone())?;
+    package.apply_verified_finality(claim_id, finality);
+    let consume = package.consume(claim_id, &realm)?;
     tally.check(
         package.state.as_str() == expected_str(vector, "expired_status")?,
         || "expired claimed keypackage did not become revoked".to_owned(),
@@ -829,7 +884,7 @@ fn last_resort_claim_and_reuse_case(vector: &Value, tally: &mut Tally) -> Result
         let claim_id = claim_id
             .as_str()
             .ok_or_else(|| anyhow!("last-resort claim id must be string"))?;
-        let consume = last_resort.consume(claim_id, &realm, expires_at)?;
+        let consume = last_resort.consume(claim_id, &realm)?;
         tally.check(
             consume == MiniConsumeDecision::Consumed(last_resort.keypackage_ref.clone()),
             || "last-resort consume did not return idempotent success".to_owned(),
@@ -1070,7 +1125,7 @@ fn last_resort_expiry_security_case(
     };
     let realm = realm("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?;
     let mut pool = vec![MiniKeypackage::new_last_resort(
-        "ak:keypackage:expiring-last-resort",
+        "sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
         "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         core_did("ak:did_core:web:alice.example")?,
         verification_method(
@@ -1096,9 +1151,9 @@ fn last_resort_expiry_security_case(
     if pool[0].consume(
         "ak:keypackage_claim:0199c001-0000-7000-8000-000000000003",
         &realm,
-        day(evidence.welcome_day)?,
-    )? != MiniConsumeDecision::Consumed("ak:keypackage:expiring-last-resort".to_owned())
-    {
+    )? != MiniConsumeDecision::Consumed(
+        "sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81".to_owned(),
+    ) {
         bail!("last-resort package was not usable before its own expiry");
     }
     let reason = pool[0]
@@ -1154,7 +1209,6 @@ fn last_resort_affinity_and_optionality_case(vector: &Value, tally: &mut Tally) 
     let cross_realm = package.consume(
         "ak:keypackage_claim:0199c001-0000-7000-8000-000000000005",
         &r2,
-        expires_at,
     )?;
     tally.check(
         !(cross_realm
@@ -1232,7 +1286,11 @@ fn welcome_keypackage_hash_case(
         last_resort: false,
         expires_at: parse_time("2100-01-01T00:00:00.000Z")?,
     });
-    let claim_outcome = parse_claim_outcome(claim_outcome_value(claim_record))?;
+    let claim_outcome = parse_claim_outcome(claim_outcome_value(
+        claim_record,
+        &delivery.realm_id,
+        false,
+    )?)?;
     let claim = claim_outcome
         .claims
         .first()
@@ -1381,10 +1439,28 @@ fn self_claim_authorization_idempotency_case(
         typed.service_binding.source_id.as_str().to_owned(),
         typed.claim_request_id.as_str().to_owned(),
     );
-    let outcome = arkret_canonical::canonical_json_bytes(&claim_outcome_value(json!({
-        "claim_id": "fixture",
-        "device_id": requester_device_id
-    })))?;
+    let target = typed
+        .target_account_id
+        .as_ref()
+        .context("fixture target Account")?;
+    let mut record = claim_record_value(ClaimRecordInput {
+        claim_id: "ak:keypackage_claim:0199c001-0000-7000-8000-000000000001",
+        keypackage_ref: "sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81",
+        principal_id: &target.principal_id,
+        device_id: typed
+            .target_device_ids
+            .first()
+            .context("fixture target Device")?,
+        device_authorize_event_id: "ak:event:ARELvWOpF6BRrks3DlbQy-9XIE6aAQQumDQp7fA4ApeM",
+        last_resort: false,
+        expires_at: typed.expires_at,
+    });
+    record["actor_id"]["account_id"] = serde_json::to_value(target)?;
+    let outcome = parse_claim_outcome(signed_device_claim_outcome(
+        record,
+        &vector["unsigned_request"],
+    )?)?;
+    let outcome = arkret_canonical::canonical_json_bytes(&outcome)?;
     let mut ledger = BTreeMap::new();
     ledger.insert(identity.clone(), (request_digest.clone(), outcome.clone()));
     let replay = ledger.get(&identity).expect("inserted terminal outcome");

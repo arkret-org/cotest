@@ -1,6 +1,8 @@
 //! Executable compact-current transcripts through shared projection, crypto
 //! and bound own-Station consumers. Fixture authority keys are explicit KAT
 //! inputs; native method authority and live admission run in the PG/joint suite.
+mod recording_codec;
+
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -349,6 +351,12 @@ fn verdict(accepted: bool) -> &'static str {
 }
 async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
     let name = case["name"].as_str().unwrap();
+    if let Some(codec_case) = name.strip_prefix("recording_codec_") {
+        return recording_codec::evaluate(
+            &fixture["capture_transcripts"]["recording_codec_kat"],
+            codec_case,
+        );
+    }
     let checkpoint = case["checkpoint"]
         .as_u64()
         .map(|n| n as usize)
@@ -757,7 +765,7 @@ pub fn run_call_current_suite() -> Result<SuiteExecutionResult> {
                 let declared = fixture["cases"]
                     .as_array()
                     .context("missing compact Call cases")?;
-                ensure!(declared.len() == 48);
+                ensure!(declared.len() == 72);
                 let mut cases = Vec::new();
                 for case in declared {
                     let observed = run_case(&fixture, case)
@@ -791,7 +799,7 @@ mod tests {
     #[test]
     fn every_compact_call_case_executes_shared_consumers() {
         let result = super::run_call_current_suite().unwrap();
-        assert_eq!(result.cases.len(), 48);
+        assert_eq!(result.cases.len(), 72);
         println!(
             "compact_call_cases={} assertions={}",
             result.cases.len(),

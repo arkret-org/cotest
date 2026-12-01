@@ -52,7 +52,6 @@ pub(super) async fn exercise(
         1,
         scope,
         None,
-        None,
     )?;
     let request = SignalRelayRequestBody {
         realm_id: realm.clone(),

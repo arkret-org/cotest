@@ -24,11 +24,11 @@ pub const REVIEWED_SIDECAR_CONTENT_CASES: [&str; 18] = [
     "future_epoch_material_after_desired_revoke",
     "valid_future_epoch_material",
     "realm_grant_cannot_replace_sidecar_authority",
-    "project_grant_cannot_authorize_private_reply",
     "sidecar_explicit_write_grant",
     "sidecar_write_grant_without_effective",
     "sidecar_write_grant_after_desired_loss",
     "sidecar_material_not_a_write_grant_operation",
+    "project_grant_cannot_authorize_private_reply",
 ];
 
 async fn diagnose_first_mode_failure(

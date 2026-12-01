@@ -145,7 +145,6 @@ fn envelope(
     state: &EventId,
     head: &RealmCommitId,
     scope: &ScopeRef,
-    parent: Option<&RealmCommitId>,
     event: &EventId,
     sequence: u64,
 ) -> Result<SignalEnvelope> {
@@ -165,7 +164,6 @@ fn envelope(
         SignalClass::Session,
         sequence,
         scope.clone(),
-        parent,
         Some(arkret_canonical::canonical_json_bytes(&receipt)?),
     )
 }
@@ -180,7 +178,6 @@ pub(super) async fn deliver(
     strand: &str,
     state: &EventId,
     scope: &ScopeRef,
-    parent: Option<&RealmCommitId>,
     target: &EventId,
     sequence: u64,
 ) -> Result<()> {
@@ -209,7 +206,6 @@ pub(super) async fn deliver(
         state,
         &head,
         scope,
-        parent,
         target,
         sequence,
     )?;
@@ -327,7 +323,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ctx.strand,
         ctx.state,
         &scope,
-        None,
         &message.event_ref,
         1,
     )
@@ -342,7 +337,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ctx.state,
         &head.commit_id,
         &scope,
-        None,
         &message.event_ref,
         2,
     )?;
@@ -363,7 +357,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ctx.state,
         &head.commit_id,
         &scope,
-        None,
         &message.event_ref,
         3,
     )?;
@@ -386,7 +379,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ctx.state,
         &head.commit_id,
         &scope,
-        None,
         &message.event_ref,
         4,
     )?;
@@ -415,7 +407,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         ctx.state,
         &head.commit_id,
         &scope,
-        None,
         &message.event_ref,
         5,
     )?;
@@ -488,7 +479,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
             ctx.strand,
             ctx.state,
             &scope,
-            None,
             &message.event_ref,
             6 + index as u64,
         )

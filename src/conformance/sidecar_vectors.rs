@@ -298,14 +298,17 @@ pub fn run_sidecar_mls_effective_access_vector() -> Result<()> {
 }
 
 pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
-    let create: SidecarCreatePayload = serde_json::from_value(json!({}))?;
+    let source = json!({"source_realm_id": realm_id()});
+    let create: SidecarCreatePayload = serde_json::from_value(source.clone())?;
     ensure!(
-        serde_json::to_value(create)? == json!({}),
-        "Sidecar create payload is not empty"
+        serde_json::to_value(create)? == source,
+        "Sidecar create must bind the source Realm"
     );
     ensure!(
-        serde_json::from_value::<SidecarCreatePayload>(json!({"sidecar_id": sidecar_id()}))
-            .is_err(),
+        serde_json::from_value::<SidecarCreatePayload>(
+            json!({"source_realm_id": realm_id(), "sidecar_id": sidecar_id()})
+        )
+        .is_err(),
         "caller supplied derived Sidecar identity"
     );
     let attach: SidecarContextAttachPayload = serde_json::from_value(json!({

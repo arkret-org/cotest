@@ -22,7 +22,7 @@ use arkret_models_crypto::keypackage_capabilities::{
     validate_advertised_keypackage_capabilities, validate_required_keypackage_capabilities,
 };
 use arkret_wire::{AccountId, ActorId, EventId, MlsWelcomeDelivery, ScopeRef};
-use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
+use ed25519_dalek::{SigningKey, Verifier as _};
 use serde_json::{Value, json};
 
 use super::super::fixture_dsl::{required_array, string_vec};
@@ -567,15 +567,19 @@ fn peer_claim_atomic_idempotency_case(case: &Value, tally: &mut Tally) -> Result
     )?;
     // The receipt binds the ledger's claim_request_id; the outcome cannot
     // carry a different one.
-    let outcome = claim_outcome_value(claim_record_value(ClaimRecordInput {
-        claim_id: "ak:keypackage_claim:0199cccc-cccc-7ccc-8ccc-cccccccccccc",
-        keypackage_ref: selected_ref,
-        principal_id: &core_did("ak:did_core:webvh:z6mkfixture")?,
-        device_id: &device("ak:device:0196419b-0000-7000-8000-000000000002")?,
-        device_authorize_event_id: "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape",
-        last_resort: false,
-        expires_at: parse_time("2100-01-01T00:00:00.000Z")?,
-    }));
+    let outcome = claim_outcome_value(
+        claim_record_value(ClaimRecordInput {
+            claim_id: "ak:keypackage_claim:0199cccc-cccc-7ccc-8ccc-cccccccccccc",
+            keypackage_ref: selected_ref,
+            principal_id: &core_did("ak:did_core:webvh:z6mkfixture")?,
+            device_id: &device("ak:device:0196419b-0000-7000-8000-000000000002")?,
+            device_authorize_event_id: "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape",
+            last_resort: false,
+            expires_at: parse_time("2100-01-01T00:00:00.000Z")?,
+        }),
+        &realm("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")?,
+        false,
+    )?;
     let parsed = parse_claim_outcome(outcome.clone())?;
     tally.check(parsed.validate_shape().is_ok(), || {
         "the canonical claim outcome is not shape-valid".to_owned()
@@ -839,7 +843,12 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
     both["agent_key_authorize_event_id"] =
         json!("ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape");
     tally.check(
-        parse_claim_outcome(claim_outcome_value(both)).is_err(),
+        parse_claim_outcome(claim_outcome_value(
+            both,
+            &realm(required_str(case, "intended_realm_id")?)?,
+            false,
+        )?)
+        .is_err(),
         || "a claim record carrying both branch authorizations was accepted".to_owned(),
     )?;
     Ok(())

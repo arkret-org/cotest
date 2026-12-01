@@ -107,7 +107,6 @@ pub(crate) async fn exercise(
         SignalClass::Session,
         1,
         scope.clone(),
-        None,
         Some(first_plain.clone()),
     )?;
     let second = scoped_envelope_with_payload(
@@ -120,7 +119,6 @@ pub(crate) async fn exercise(
         SignalClass::Session,
         1,
         scope.clone(),
-        None,
         Some(second_plain.clone()),
     )?;
     ensure!(first.encrypted_payload.nonce == second.encrypted_payload.nonce);
@@ -201,7 +199,6 @@ pub(crate) async fn exercise(
         SignalClass::Session,
         2,
         scope,
-        None,
     )?;
     ensure!(after_restart.encrypted_payload.nonce != last.encrypted_payload.nonce);
     ensure!(

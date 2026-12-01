@@ -96,7 +96,7 @@ fn accepted(
     let commit = RealmCommit {
         commit_id: RealmCommitId::from_digest([position as u8; 32]),
         realm_id: RealmId::new(REALM).unwrap(),
-        stream_ref: arkret_wire::CommitStreamRef::Realm {
+        stream_ref: CommitStreamRef::Realm {
             realm_id: event.realm_id.clone(),
         },
         stream_position: position,
