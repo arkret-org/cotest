@@ -555,6 +555,12 @@
           "covers": "Preserve the original claimed Welcome while fencing a revoked endpoint and restoring a deferred delivery."
         },
         {
+          "path": "coland/crates/storage-postgres/tests/realm_membership_fanout/main.rs",
+          "symbol": "recipient_mls_claim_winner_is_atomic_durable_and_idempotent",
+          "kind": "live",
+          "covers": "Replay a late remote Welcome after the original recipient left and retain its terminal state, original signature and claim binding."
+        },
+        {
           "path": "coland/crates/storage-postgres/tests/sidecar_authority_cut/main.rs",
           "symbol": "owned_agent_welcome_delivery_rejects_accepted_runtime_key_revocation",
           "kind": "live",
