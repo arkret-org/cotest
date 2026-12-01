@@ -1,6 +1,8 @@
 //! Three independent native Stations, with membership admitted after group activation.
 use super::*;
 
+mod history_grant;
+
 #[allow(clippy::too_many_arguments)]
 async fn exchange(
     owner: &Member,
@@ -399,6 +401,20 @@ async fn run_case(
                 .await
                 .with_context(|| format!("open prior ciphertext {event} with the newcomer"))?;
         }
+        crate::harness::heap_future(|| {
+            history_grant::verify(
+                &owner,
+                &newcomer,
+                &prior_group,
+                &joined,
+                &winner,
+                &before_join,
+                &before_add,
+                db,
+            )
+        })
+        .await
+        .context("new member opens just the authorized part of the closed epoch")?;
         let first = exchange(
             &peer,
             &newcomer,

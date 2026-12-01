@@ -589,6 +589,12 @@
           "symbol": "native_add_roster_signed_history_and_accepted_cut",
           "kind": "live",
           "covers": "Reopen the accepted group after an offline governor and recipient restart, then replay list and subscription acknowledgements."
+        },
+        {
+          "path": "cotest/tests/recovery_transaction_faults.rs",
+          "symbol": "three_station_unkeyed_membership",
+          "kind": "live",
+          "covers": "After a remote Add, request one key for an original sent since joining. Refuse an earlier original and a whole root for the partial epoch, then open the selected original with the granted key."
         }
       ],
       "engineering_checks": [
