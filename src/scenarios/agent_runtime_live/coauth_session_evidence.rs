@@ -227,17 +227,18 @@ pub(crate) async fn actual_agent_deployment_configured(
         }),
     };
     let onboarding = CanonicalClientRequest {
-            http: &http,
-            endpoints: &endpoints,
-            oidc_client_id: client_id,
-            handle: "alice",
-            password: "1amTester!",
-            device_id: super::CONTROLLER_DEVICE,
-            display_name: "Live Agent controller",
-        };
-    let (controller, controller_recovery_words) = crate::harness::heap_future(|| station.canonical_client_with_recovery_words(onboarding))
-        .await
-        .context("normal Coauth controller onboarding")?;
+        http: &http,
+        endpoints: &endpoints,
+        oidc_client_id: client_id,
+        handle: "alice",
+        password: "1amTester!",
+        device_id: super::CONTROLLER_DEVICE,
+        display_name: "Live Agent controller",
+    };
+    let (controller, controller_recovery_words) =
+        crate::harness::heap_future(|| station.canonical_client_with_recovery_words(onboarding))
+            .await
+            .context("normal Coauth controller onboarding")?;
     ensure!(
         matches!(controller.session(), ClientSession::Canonical { .. }),
         "controller has no normal issuer grant"

@@ -138,7 +138,9 @@ async fn run_matrix() -> Result<()> {
     }
     let realm = RealmId::new(fixture.realm.clone())?;
     let actor = ActorId::account(fixture.alice_account.clone());
-    let target = CommitStreamRef::Realm { realm_id: realm.clone() };
+    let target = CommitStreamRef::Realm {
+        realm_id: realm.clone(),
+    };
     let sidecar = private_sidecar(&fixture.alice, &fixture.alice_account, &realm).await?;
     let issued = snapshot(&fixture.alice, &realm).await?;
     ensure!(issued.governance_generation == 0);
@@ -150,7 +152,12 @@ async fn run_matrix() -> Result<()> {
     );
     assert_hidden_private_stream(&issued, &sidecar)?;
     let outsider = snapshot(&fixture.bob, &realm).await?;
-    ensure!(outsider.visible_stream_heads.iter().any(|head| head.stream_ref == target));
+    ensure!(
+        outsider
+            .visible_stream_heads
+            .iter()
+            .any(|head| head.stream_ref == target)
+    );
     assert_hidden_private_stream(&outsider, &sidecar)?;
     let opening_join = issued.current_state_entries.iter().find_map(|row| {
         let arkret_wire::CurrentState::Value { selector, revision, .. } = row;
@@ -240,7 +247,12 @@ async fn run_matrix() -> Result<()> {
     assert_hidden_private_stream(&current, &sidecar)?;
     let outsider_after_handoff = snapshot(&fixture.bob, &realm).await?;
     ensure!(outsider_after_handoff.governance_generation == 1);
-    ensure!(outsider_after_handoff.visible_stream_heads.iter().any(|head| head.stream_ref == target));
+    ensure!(
+        outsider_after_handoff
+            .visible_stream_heads
+            .iter()
+            .any(|head| head.stream_ref == target)
+    );
     assert_hidden_private_stream(&outsider_after_handoff, &sidecar)?;
     privacy::assert_hidden_scans(&fixture, std::slice::from_ref(&sidecar), 2).await?;
     let historical = fixture
@@ -364,9 +376,19 @@ async fn run_matrix() -> Result<()> {
         .await?;
     let recovered = snapshot(&fixture.alice, &realm).await?;
     ensure!(recovered.governance_generation == 1);
-    ensure!(recovered.visible_stream_heads.iter().any(|head| head.stream_ref == target));
+    ensure!(
+        recovered
+            .visible_stream_heads
+            .iter()
+            .any(|head| head.stream_ref == target)
+    );
     assert_hidden_private_stream(&recovered, &sidecar)?;
-    ensure!(authority.exact_snapshot(&description, &realm, &issued.snapshot_id).await? == issued);
+    ensure!(
+        authority
+            .exact_snapshot(&description, &realm, &issued.snapshot_id)
+            .await?
+            == issued
+    );
     fixture
         .group
         .server_mut(0)

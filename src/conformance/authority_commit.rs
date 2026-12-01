@@ -480,7 +480,8 @@ fn verify_cross_stream_predecessor_is_rejected(streams: &[DeclaredStream]) -> Re
         .ok_or_else(|| anyhow!("the fixture must declare a Realm stream"))?;
     let other_realm_stream = streams
         .iter()
-        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. })).nth(1)
+        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .nth(1)
         .ok_or_else(|| anyhow!("the fixture must declare a second Realm stream"))?;
 
     let realm_event = producer_event(realm_stream, 121)?;
@@ -744,7 +745,10 @@ struct AuthorityFixture {
 /// Re-root the declared streams at `realm_id`, keeping each Sidecar
 /// id and the declared commit chain intact.
 fn reroot_streams(streams: &[DeclaredStream], realm_id: &RealmId) -> Result<Vec<DeclaredStream>> {
-    let home = &streams.first().ok_or_else(|| anyhow!("fixture has no primary Realm"))?.realm_id;
+    let home = &streams
+        .first()
+        .ok_or_else(|| anyhow!("fixture has no primary Realm"))?
+        .realm_id;
     streams
         .iter()
         .filter(|stream| &stream.realm_id == home)
@@ -1322,7 +1326,8 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
     let streams = parse_independent_streams(fixture)?;
     let other_realm_stream = streams
         .iter()
-        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. })).nth(1)
+        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .nth(1)
         .ok_or_else(|| anyhow!("the fixture must declare a second Realm stream"))?;
 
     let commit_event = signed_event(arkret_wire::test_support::raw_event_for_actor_at(

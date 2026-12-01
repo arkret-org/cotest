@@ -351,8 +351,18 @@ impl World {
             ),
         };
         let (recipient, authorization_event_ref) = match endpoint {
-            ClaimedEndpoint::BobDevice => (MlsWelcomeRecipientEndpoint::Device { device_id: self.bob_device.clone() }, event_id(BOB_AUTHORIZE)),
-            ClaimedEndpoint::Agent => (MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method: self.agent_method.clone() }, event_id(AGENT_AUTHORIZE)),
+            ClaimedEndpoint::BobDevice => (
+                MlsWelcomeRecipientEndpoint::Device {
+                    device_id: self.bob_device.clone(),
+                },
+                event_id(BOB_AUTHORIZE),
+            ),
+            ClaimedEndpoint::Agent => (
+                MlsWelcomeRecipientEndpoint::AgentRuntime {
+                    verification_method: self.agent_method.clone(),
+                },
+                event_id(AGENT_AUTHORIZE),
+            ),
         };
         let leaf = arkret_mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
         let mut proof = arkret_models_crypto::KeyPackageClaimAttestation {
@@ -370,19 +380,26 @@ impl World {
             actor_id: keypackage.actor_id.clone(),
             endpoint: recipient,
             authorization_event_ref,
-            keypackage_ref: NonEmptyString::new(arkret_canonical::sha256_digest(&bytes)).map_err(anyhow::Error::msg)?,
-            leaf_signature_key_base64url: Base64UrlString::new(arkret_canonical::base64url_encode(leaf.signature_key)).map_err(anyhow::Error::msg)?,
+            keypackage_ref: NonEmptyString::new(arkret_canonical::sha256_digest(&bytes))
+                .map_err(anyhow::Error::msg)?,
+            leaf_signature_key_base64url: Base64UrlString::new(arkret_canonical::base64url_encode(
+                leaf.signature_key,
+            ))
+            .map_err(anyhow::Error::msg)?,
             claim_authority_ref: None,
             claimed_at: self.claimed_at,
             expires_at: self.claim_expires_at,
             signature: KeyOperationSignature {
-                kid: NonEmptyString::new(self.station_method.to_string()).map_err(anyhow::Error::msg)?,
+                kid: NonEmptyString::new(self.station_method.to_string())
+                    .map_err(anyhow::Error::msg)?,
                 signature_algorithm: None,
                 signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
             },
         };
         let signature = SigningKey::from_bytes(&STATION_SEED).sign(&proof.signing_bytes()?);
-        proof.signature.signature = Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes())).map_err(anyhow::Error::msg)?;
+        proof.signature.signature =
+            Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
+                .map_err(anyhow::Error::msg)?;
         Ok(KeyPackageClaimRecord {
             claim_attestation: proof,
             claim_id: claim_id.to_owned(),

@@ -1694,7 +1694,8 @@ impl Probe {
         });
         self.projection_checkpoint_ordering(controller, &realm)
             .await?;
-        self.second_realm_tail(controller, &realm, database_url).await?;
+        self.second_realm_tail(controller, &realm, database_url)
+            .await?;
         Ok(())
     }
 }
@@ -1735,7 +1736,10 @@ impl Probe {
             "ordering has no actual native account/current database"
         );
         let database = rusqlite::Connection::open(&index_path)?;
-        controller.client.create_strand(realm.as_str(), "Checkpoint ordering").await?;
+        controller
+            .client
+            .create_strand(realm.as_str(), "Checkpoint ordering")
+            .await?;
         let stream = arkret_wire::CommitStreamRef::Realm {
             realm_id: realm.clone(),
         };
@@ -1908,8 +1912,11 @@ impl Probe {
     ) -> Result<()> {
         use cotest::scenarios::human_device_producer_live::submit_and_expect_commit;
         let producer = controller;
-        let other_realm = arkret_wire::RealmId::new(controller.client.create_realm("Readable row gap").await?)?;
-        let stream = arkret_wire::CommitStreamRef::Realm { realm_id: other_realm.clone() };
+        let other_realm =
+            arkret_wire::RealmId::new(controller.client.create_realm("Readable row gap").await?)?;
+        let stream = arkret_wire::CommitStreamRef::Realm {
+            realm_id: other_realm.clone(),
+        };
         let case_id = if private_scope.is_some() {
             MISSING_REALM_CASE
         } else {
@@ -1955,7 +1962,8 @@ impl Probe {
             .context("row gap prior cursor")?;
         let key = serde_json::to_string(&stream)?;
         let base_position = before["verified_commit_stream_cursors"][&key]["stream_position"]
-            .as_u64().context("accepted Realm baseline")?;
+            .as_u64()
+            .context("accepted Realm baseline")?;
         let mut commits = Vec::new();
         for title in ["Missing original one", "Visible original two"] {
             let event = producer.client.author_event(other_realm.as_str(), arkret_wire::EventKind::StrandCreate.as_str(),
@@ -2015,7 +2023,10 @@ impl Probe {
             )
             .await?;
         } else {
-            controller.client.create_strand(realm.as_str(), "Row gap healthy sibling").await?;
+            controller
+                .client
+                .create_strand(realm.as_str(), "Row gap healthy sibling")
+                .await?;
         }
         let http = controller.client.sdk();
         // Earlier capacity cases deliberately retain this real unacknowledged
@@ -2230,8 +2241,15 @@ impl Probe {
         database_url: &str,
     ) -> Result<()> {
         use cotest::scenarios::human_device_producer_live::submit_and_expect_commit;
-        let other_realm = arkret_wire::RealmId::new(controller.client.create_realm("Independent sync tail").await?)?;
-        let stream = arkret_wire::CommitStreamRef::Realm { realm_id: other_realm.clone() };
+        let other_realm = arkret_wire::RealmId::new(
+            controller
+                .client
+                .create_realm("Independent sync tail")
+                .await?,
+        )?;
+        let stream = arkret_wire::CommitStreamRef::Realm {
+            realm_id: other_realm.clone(),
+        };
         let key = serde_json::to_string(&stream)?;
         let parent_key = serde_json::to_string(&arkret_wire::CommitStreamRef::Realm {
             realm_id: realm.clone(),
@@ -2260,8 +2278,17 @@ impl Probe {
             .flat_map(|entry| entry.committed_events.iter().flatten())
             .filter(|row| row.commit().stream_ref == stream)
             .collect::<Vec<_>>();
-        ensure!(rows.iter().any(|row| row.commit().stream_position == 0 && row.commit().previous_commit_ref.is_none()), "independent Realm did not open at position zero");
-        let first = rows.iter().map(|row| row.commit()).max_by_key(|row| row.stream_position).context("accepted Realm bootstrap head")?.clone();
+        ensure!(
+            rows.iter().any(|row| row.commit().stream_position == 0
+                && row.commit().previous_commit_ref.is_none()),
+            "independent Realm did not open at position zero"
+        );
+        let first = rows
+            .iter()
+            .map(|row| row.commit())
+            .max_by_key(|row| row.stream_position)
+            .context("accepted Realm bootstrap head")?
+            .clone();
         let before = state(&host)?;
         let first_head = serde_json::to_value(arkret_wire::CommitStreamHead {
             stream_ref: stream.clone(),
@@ -2470,7 +2497,10 @@ impl Probe {
                 && commits[1].previous_commit_ref.as_ref() == Some(&commits[0].commit_id),
             "gap setup lacks an authentic accepted continuous successor pair"
         );
-        controller.client.create_strand(realm.as_str(), "Healthy sibling").await?;
+        controller
+            .client
+            .create_strand(realm.as_str(), "Healthy sibling")
+            .await?;
         let http = controller.client.sdk();
         http.send_device_messages(
             "sync-gap-retained-ack",
@@ -2642,7 +2672,10 @@ impl Probe {
         )
         .await?;
         // This accepted second Realm creation advances only its parent Realm stream.
-        controller.client.create_strand(realm.as_str(), "Healthy sibling during gap").await?;
+        controller
+            .client
+            .create_strand(realm.as_str(), "Healthy sibling during gap")
+            .await?;
         let missing = ObservedRail {
             http: controller.client.sdk(),
             missing: Some(strand.event_id.clone()),
@@ -2655,7 +2688,10 @@ impl Probe {
             "a missing second Realm window crossed the Account checkpoint"
         );
         let batches = missing.observed.lock().unwrap().clone();
-        ensure!(batches.len() == 4, "second Realm gap retries were not bounded");
+        ensure!(
+            batches.len() == 4,
+            "second Realm gap retries were not bounded"
+        );
         let parent_commit = batches
             .iter()
             .flat_map(|batch| &batch.frames)

@@ -18,9 +18,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::harness::{
-    ArkretServer, TestServerGroup, expect_api_error, expect_json,
-};
+use crate::harness::{ArkretServer, TestServerGroup, expect_api_error, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::identity_test_support::{
     HARNESS_INTERNAL_AUTHORITY_SECRET, actor_did_for_service_did,

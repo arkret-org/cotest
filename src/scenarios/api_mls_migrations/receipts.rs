@@ -83,7 +83,7 @@ async fn verified_policy_rows(
 pub(super) async fn scope_policy_acceptance(
     ctx: &mut MlsApiContext<'_>,
     realm: &RealmId,
- ) -> Result<()> {
+) -> Result<()> {
     let scope = ScopeRef::realm(realm.clone());
     for value in [
         json!({"disclosure":"disabled"}),
@@ -93,21 +93,45 @@ pub(super) async fn scope_policy_acceptance(
         let payload: arkret_models_collaboration::events_payloads::ReadReceiptPolicyPayload =
             serde_json::from_value(value.clone())?;
         let event = crate::scenarios::signal_live::scoped_event(
-            ctx.source, &scope, arkret::EventKind::ScopeReadReceiptPolicy,
+            ctx.source,
+            &scope,
+            arkret::EventKind::ScopeReadReceiptPolicy,
             serde_json::to_value(payload)?,
-        ).await?;
+        )
+        .await?;
         let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-            &ctx.source.client, &ctx.source.account, ctx.source.device.as_str(), &event,
-        ).await?;
+            &ctx.source.client,
+            &ctx.source.account,
+            ctx.source.device.as_str(),
+            &event,
+        )
+        .await?;
         let rows = verified_policy_rows(ctx.source, ctx.holder, realm).await?;
-        let [arkret_wire::CurrentState::Value { source_stream_ref, revision, value: accepted, .. }] = rows.as_slice() else {
+        let [
+            arkret_wire::CurrentState::Value {
+                source_stream_ref,
+                revision,
+                value: accepted,
+                ..
+            },
+        ] = rows.as_slice()
+        else {
             anyhow::bail!("expected one receipt policy for the Realm");
         };
-        ensure!(source_stream_ref == &arkret::CommitStreamRef::Realm { realm_id: realm.clone() }
-            && accepted == &value && revision.commit_id == commit.commit_id
-            && revision.stream_position == commit.stream_position,
-            "receipt policy differs from its accepted whole value, source or revision");
-        ctx.receipt_policy_probe = Some(ScopePolicyRestartProbe { realm: realm.clone(), rows });
+        ensure!(
+            source_stream_ref
+                == &arkret::CommitStreamRef::Realm {
+                    realm_id: realm.clone()
+                }
+                && accepted == &value
+                && revision.commit_id == commit.commit_id
+                && revision.stream_position == commit.stream_position,
+            "receipt policy differs from its accepted whole value, source or revision"
+        );
+        ctx.receipt_policy_probe = Some(ScopePolicyRestartProbe {
+            realm: realm.clone(),
+            rows,
+        });
     }
     Ok(())
 }
@@ -436,8 +460,14 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         )
         .await?;
         let rows = verified_policy_rows(ctx.source, ctx.holder, ctx.realm).await?;
-        let [arkret_wire::CurrentState::Value { source_stream_ref, revision, value, .. }] =
-            rows.as_slice()
+        let [
+            arkret_wire::CurrentState::Value {
+                source_stream_ref,
+                revision,
+                value,
+                ..
+            },
+        ] = rows.as_slice()
         else {
             anyhow::bail!("expected one receipt policy for the Realm");
         };

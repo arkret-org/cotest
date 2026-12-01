@@ -640,9 +640,7 @@ pub async fn scope_and_policy_withdrawal() -> Result<()> {
     std::fs::create_dir_all(&directory)?;
     std::fs::write(
         directory.join("scope-policy-withdrawal.json"),
-        serde_json::to_vec_pretty(
-            &json!({"policy":policy_evidence}),
-        )?,
+        serde_json::to_vec_pretty(&json!({"policy":policy_evidence}))?,
     )?;
     println!(
         "[frozen-authority] signed_policy_withdrawal=1 cancelled_without_http=1 receiver_zero_effects=1 old_intent_not_revived=1 explicit_regrant_fresh_delivery=1"

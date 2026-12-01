@@ -2937,11 +2937,9 @@ pub(crate) async fn observe_ordinary_call_invite(
         };
         let mut stream = holder.client.sdk().signal_subscribe_frames().await?;
         let _signer = ActiveEndpointSigner::install(sender)?;
-        let material = inkson::signal::key_material_for_scope(
-            &sender_host.state_store(),
-            realm.as_str(),
-        )
-        .context("sender Native key material after accepted MLS checkpoint")?;
+        let material =
+            inkson::signal::key_material_for_scope(&sender_host.state_store(), realm.as_str())
+                .context("sender Native key material after accepted MLS checkpoint")?;
         let outcome = sender_host
             .send_call_invitation(holder.account.clone(), scope.clone(), &material, &payload)
             .await

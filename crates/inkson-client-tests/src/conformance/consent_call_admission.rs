@@ -758,10 +758,8 @@ fn run_call_cases<'a>(
                 }),
             };
             let mut stream = ready_signal_rail(holder).await?;
-            let material = inkson::signal::key_material_for_scope(
-                &sender_host.state_store(),
-                realm.as_str(),
-            )?;
+            let material =
+                inkson::signal::key_material_for_scope(&sender_host.state_store(), realm.as_str())?;
             let _signer = ActiveEndpointSigner::install(sender)?;
             let outcome = sender_host
                 .send_call_invitation(

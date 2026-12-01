@@ -4,18 +4,18 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
+use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
+use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     ActorId, CommitStreamRef, CurrentSelector, CurrentState, Event, EventKind, RealmId,
     RealmSnapshotPurpose, RealmStateSnapshot,
 };
 use cotest::harness::TestActorClient;
-use arkret_models_collaboration::governance::{membership_invite::MembershipPayloadState, realm_join_intake::RealmJoinIntent};
 use cotest::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, membership_payload, prepare_join, submit_and_expect_commit,
 };
 use garth::{AccountSubscribeBatch, AccountSubscribeParameters, AccountSubscribeTransport};
 use inkson::sync_engine::NativeAccountHost;
-
 
 struct RevokeAfterIssuance {
     author: TestActorClient,
@@ -90,10 +90,7 @@ impl RevokeAfterIssuance {
                     ..
                 } = row;
                 (source_stream_ref == &window.stream_ref
-                    && !matches!(
-                        selector,
-                        CurrentSelector::Sidecar { .. }
-                    ))
+                    && !matches!(selector, CurrentSelector::Sidecar { .. }))
                     || selector == &member
             })
             .cloned()
@@ -168,10 +165,20 @@ impl AccountSubscribeTransport for RevokeAfterIssuance {
                 })
         };
         let revoked_window = window(&self.revoked)?;
-        if revoked_window.window_start_basis.as_ref().and_then(|basis| basis.anchor_position.checked_add(21)) != Some(revoked_window.next_position) {
-            return Err(garth::Error::Protocol("expected the twenty accepted messages after the issued cut".into()));
+        if revoked_window
+            .window_start_basis
+            .as_ref()
+            .and_then(|basis| basis.anchor_position.checked_add(21))
+            != Some(revoked_window.next_position)
+        {
+            return Err(garth::Error::Protocol(
+                "expected the twenty accepted messages after the issued cut".into(),
+            ));
         }
-        let revoked = self.history_original(&revoked_window).await.map_err(|error| garth::Error::Protocol(error.to_string()))?;
+        let revoked = self
+            .history_original(&revoked_window)
+            .await
+            .map_err(|error| garth::Error::Protocol(error.to_string()))?;
         if self.held.lock().unwrap().is_some() {
             return Err(garth::Error::Protocol(
                 "refused Account frame unexpectedly retried".into(),
@@ -203,9 +210,22 @@ async fn run() -> Result<()> {
     let author = &fixture.author;
     let native =
         crate::conformance::account_blocklist_projection::native_account_session(author).await?;
-    let founder = cotest::scenarios::mls_lifecycle_live::Member::provision(&fixture.server, &fixture._coauth,
-        "revocation-founder", "ak:device:01904100-0000-7000-8000-0000000000f2").await?;
-    let realm = RealmId::new(create_realm_with_join_rule(&founder.client, "Revocable membership", "public", &[&fixture.server]).await?)?;
+    let founder = cotest::scenarios::mls_lifecycle_live::Member::provision(
+        &fixture.server,
+        &fixture._coauth,
+        "revocation-founder",
+        "ak:device:01904100-0000-7000-8000-0000000000f2",
+    )
+    .await?;
+    let realm = RealmId::new(
+        create_realm_with_join_rule(
+            &founder.client,
+            "Revocable membership",
+            "public",
+            &[&fixture.server],
+        )
+        .await?,
+    )?;
     let independent = RealmId::new(author.create_realm("Readable after withdrawal").await?)?;
     let target_original = author.sdk().realm_state_snapshot_head(&independent).await?;
     let principal = author.principal.as_ref().context("founder")?;
@@ -213,8 +233,26 @@ async fn run() -> Result<()> {
         principal.core_id.clone(),
         fixture.server.service_id().clone(),
     );
-    prepare_join(author, realm.as_str(), &fixture.server, "ak:request:019b0000-0000-7000-8000-000000002801", RealmJoinIntent::MemberJoin).await?;
-    let join = author.author_event(realm.as_str(), EventKind::MemberState.as_str(), membership_payload(realm.as_str(), account_id.clone(), MembershipPayloadState::Join, "read shared history")?).await?;
+    prepare_join(
+        author,
+        realm.as_str(),
+        &fixture.server,
+        "ak:request:019b0000-0000-7000-8000-000000002801",
+        RealmJoinIntent::MemberJoin,
+    )
+    .await?;
+    let join = author
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                realm.as_str(),
+                account_id.clone(),
+                MembershipPayloadState::Join,
+                "read shared history",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(author, &account_id, &author.device_id, &join).await?;
     let strand_id = founder.client.default_strand_id(realm.as_str())?;
     let directory = tempfile::tempdir()?;
@@ -230,22 +268,47 @@ async fn run() -> Result<()> {
     host.catch_up_selected_realm_until_complete(&realm).await?;
     let issued = author.sdk().realm_state_snapshot_head(&realm).await?;
     for index in 0..20 {
-        let payload = cotest::harness::message_create_text_payload_for_strand(arkret_wire::StrandId::new(strand_id.clone())?, &format!("Held history {index}"))?;
-        let event = founder.client.author_event(realm.as_str(), EventKind::MessageCreate.as_str(), payload).await?;
-        submit_and_expect_commit(&founder.client, &founder.account, &founder.client.device_id, &event).await?;
+        let payload = cotest::harness::message_create_text_payload_for_strand(
+            arkret_wire::StrandId::new(strand_id.clone())?,
+            &format!("Held history {index}"),
+        )?;
+        let event = founder
+            .client
+            .author_event(realm.as_str(), EventKind::MessageCreate.as_str(), payload)
+            .await?;
+        submit_and_expect_commit(
+            &founder.client,
+            &founder.account,
+            &founder.client.device_id,
+            &event,
+        )
+        .await?;
     }
     let before = serde_json::to_value(host.state_store().load())?;
     let committed =
         serde_json::to_value(host.state_store().conformance_committed_account_state()?)?;
     let checkpoint = host.state_store().conformance_account_checkpoint_token()?;
-    let leave = author.author_event(realm.as_str(), EventKind::MemberState.as_str(), membership_payload(realm.as_str(), account_id.clone(), MembershipPayloadState::Leave, "withdraw during disclosure")?).await?;
+    let leave = author
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                realm.as_str(),
+                account_id.clone(),
+                MembershipPayloadState::Leave,
+                "withdraw during disclosure",
+            )?,
+        )
+        .await?;
     let rail = RevokeAfterIssuance {
         author: author.clone(),
         http: native.client(),
         leave,
         account_id: account_id.clone(),
         issued: issued.clone(),
-        revoked: CommitStreamRef::Realm { realm_id: realm.clone() },
+        revoked: CommitStreamRef::Realm {
+            realm_id: realm.clone(),
+        },
         held: Default::default(),
     };
     let refused = host.catch_up_with_conformance_transport(&rail).await;
@@ -298,8 +361,16 @@ async fn run() -> Result<()> {
     let current = author.sdk().realm_state_snapshot_head(&independent).await?;
     ensure!(current.visible_stream_heads.iter().any(|head| matches!(&head.stream_ref, CommitStreamRef::Realm { realm_id } if realm_id == &independent)));
     drop(host);
-    let host = NativeAccountHost::new_for_realm(native.client(), account_id.clone(), principal.device_id.clone(), inkson::LocalStateStore::with_path(&path), independent.clone()).await?;
-    host.catch_up_selected_realm_until_complete(&independent).await?;
+    let host = NativeAccountHost::new_for_realm(
+        native.client(),
+        account_id.clone(),
+        principal.device_id.clone(),
+        inkson::LocalStateStore::with_path(&path),
+        independent.clone(),
+    )
+    .await?;
+    host.catch_up_selected_realm_until_complete(&independent)
+        .await?;
     ensure!(
         host.state_store().conformance_account_checkpoint_token()? != checkpoint,
         "fresh lawful Account window did not recover its checkpoint"

@@ -380,12 +380,20 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
     let mut strands = Vec::with_capacity(chat_count);
     for index in 0..chat_count {
         if last_reissue.elapsed() >= Duration::from_secs(180) {
-            alice = governor.reissue_mock_native_host_session(&alice, &issuer).await?;
-            bob = server.reissue_mock_native_host_session(&bob, &issuer).await?;
+            alice = governor
+                .reissue_mock_native_host_session(&alice, &issuer)
+                .await?;
+            bob = server
+                .reissue_mock_native_host_session(&bob, &issuer)
+                .await?;
             reissues += 1;
             last_reissue = tokio::time::Instant::now();
         }
-        strands.push(StrandId::new(alice.create_strand(&realm, &format!("Chat {index}")).await?)?);
+        strands.push(StrandId::new(
+            alice
+                .create_strand(&realm, &format!("Chat {index}"))
+                .await?,
+        )?);
     }
 
     alice = governor
@@ -402,8 +410,14 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
     );
     let prepared = wait_member_snapshot(&bob, &realm_id).await?;
     ensure!(prepared.visible_stream_heads.len() == initial_streams);
-    let target = CommitStreamRef::Realm { realm_id: realm_id.clone() };
-    let streams = bob.sdk().realm_streams_page(&realm_id, None, 500).await?.streams;
+    let target = CommitStreamRef::Realm {
+        realm_id: realm_id.clone(),
+    };
+    let streams = bob
+        .sdk()
+        .realm_streams_page(&realm_id, None, 500)
+        .await?
+        .streams;
     ensure!(streams.len() == 1 && streams[0].stream_ref == target);
     let strand_id = strands.last().context("target Chat")?;
     let busy_strand_id = &strands[0];
@@ -541,13 +555,15 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
         actors.borrow_mut().stage = "sentinel";
         let sentinel_writer =
             current_writer_for_author(governor, &issuer, &actors, core_epoch).await?;
-        let sentinel = sentinel_writer.client.author_event(
-            &realm,
-            EventKind::MessageCreate.as_str(),
-            json!({"strand_id":busy_strand_id,"track_name":"discussion",
+        let sentinel = sentinel_writer
+            .client
+            .author_event(
+                &realm,
+                EventKind::MessageCreate.as_str(),
+                json!({"strand_id":busy_strand_id,"track_name":"discussion",
                 "content":{"kind":"ak.content.text","body":"Authenticated observation boundary"}}),
-        )
-        .await?;
+            )
+            .await?;
         let sentinel_commit = submit_and_expect_commit(
             &sentinel_writer.client,
             &account_id,
@@ -583,19 +599,48 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
             let writer = current_writer_for_author(governor, &issuer, &actors, core_epoch).await?;
             let mut last = None;
             for index in 0..count {
-                let event = writer.client.author_event(&realm, EventKind::MessageCreate.as_str(),
-                    cotest::harness::message_create_text_payload_for_strand(chat.clone(), &format!("Follower write {index}"))?).await?;
-                let commit = submit_and_expect_commit(&writer.client, &account_id, &writer.client.device_id, &event).await?;
+                let event = writer
+                    .client
+                    .author_event(
+                        &realm,
+                        EventKind::MessageCreate.as_str(),
+                        cotest::harness::message_create_text_payload_for_strand(
+                            chat.clone(),
+                            &format!("Follower write {index}"),
+                        )?,
+                    )
+                    .await?;
+                let commit = submit_and_expect_commit(
+                    &writer.client,
+                    &account_id,
+                    &writer.client.device_id,
+                    &event,
+                )
+                .await?;
                 ensure!(commit.stream_ref == target);
-                last = Some(arkret_wire::CommitStreamHead { stream_ref: target.clone(), stream_position: commit.stream_position, commit_id: commit.commit_id });
+                last = Some(arkret_wire::CommitStreamHead {
+                    stream_ref: target.clone(),
+                    stream_position: commit.stream_position,
+                    commit_id: commit.commit_id,
+                });
             }
             wait_head(&store, &last.context("real message tail")?).await?;
             require_core_epoch(&actors, core_epoch)?;
         }
         let writer = current_writer_for_author(governor, &issuer, &actors, core_epoch).await?;
-        writer.client.create_strand(&realm, "Chat after subscription").await?;
-        let final_cut = writer.client.sdk().realm_state_snapshot_head(&realm_id).await?;
-        ensure!(final_cut.visible_stream_heads.len() == 1 && final_cut.visible_stream_heads[0].stream_ref == target);
+        writer
+            .client
+            .create_strand(&realm, "Chat after subscription")
+            .await?;
+        let final_cut = writer
+            .client
+            .sdk()
+            .realm_state_snapshot_head(&realm_id)
+            .await?;
+        ensure!(
+            final_cut.visible_stream_heads.len() == 1
+                && final_cut.visible_stream_heads[0].stream_ref == target
+        );
         wait_head(&store, &final_cut.visible_stream_heads[0]).await?;
         ensure!(epoch.get() > 0);
         actors.borrow_mut().stage = "rollover";

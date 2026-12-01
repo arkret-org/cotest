@@ -1730,10 +1730,8 @@ async fn presence_attempt(
     let mut stream = ready_stream(&context.caller).await?;
     let _signer =
         super::account_blocklist_projection::ActiveEndpointSigner::install(&context.holder)?;
-    let material = inkson::signal::key_material_for_scope(
-        &native.state_store(),
-        context.realm.as_str(),
-    )?;
+    let material =
+        inkson::signal::key_material_for_scope(&native.state_store(), context.realm.as_str())?;
     let payload = inkson::signal::SignalPayload::Presence {
         state: "online".into(),
         status_message: None,

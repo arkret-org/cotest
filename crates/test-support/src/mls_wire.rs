@@ -131,8 +131,7 @@ pub fn mls_genesis(input: Value) -> Result<Value> {
         realm_id: input.realm_id.clone(),
     });
     ensure!(
-        scope.realm_id_opt() == Some(&input.realm_id)
-            && matches!(scope, ScopeRef::Realm { .. }),
+        scope.realm_id_opt() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
         "MLS Genesis scope must belong to the requested Realm"
     );
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
@@ -215,8 +214,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         realm_id: input.realm_id.clone(),
     });
     ensure!(
-        scope.realm_id_opt() == Some(&input.realm_id)
-            && matches!(scope, ScopeRef::Realm { .. }),
+        scope.realm_id_opt() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
         "MLS claim scope must belong to the requested Realm"
     );
     let signed_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
@@ -712,7 +710,9 @@ mod scope_tests {
         RealmId::new("ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT").unwrap()
     }
 
-    fn scope() -> ScopeRef { ScopeRef::Realm { realm_id: realm() } }
+    fn scope() -> ScopeRef {
+        ScopeRef::Realm { realm_id: realm() }
+    }
 
     fn endpoint() -> Value {
         json!({
@@ -736,10 +736,7 @@ mod scope_tests {
         let output = mls_genesis(input.clone()).unwrap();
         let group = decode_group(output["group_state"].as_str().unwrap()).unwrap();
         assert_eq!(group.scope(), &scope());
-        assert_eq!(
-            group.group_id(),
-            scope().canonical_mls_group_id().unwrap()
-        );
+        assert_eq!(group.group_id(), scope().canonical_mls_group_id().unwrap());
         assert_eq!(group.epoch(), 0);
         assert_eq!(group.verified_leaf_bindings().unwrap().len(), 1);
         let (info, tree) = group.public_group_state_bytes().unwrap();
@@ -753,7 +750,9 @@ mod scope_tests {
         );
 
         let mut parent = input.clone();
-        let foreign = arkret_wire::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19").unwrap();
+        let foreign =
+            arkret_wire::RealmId::new("ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19")
+                .unwrap();
         parent["scope_ref"] = json!({"kind":"realm","realm_id":foreign});
         parent["realm_id"] = json!(foreign);
         let parent = mls_genesis(parent).unwrap();

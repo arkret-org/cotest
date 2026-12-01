@@ -275,7 +275,11 @@ pub fn run_agent_provision_vector() -> Result<()> {
         &ceiling_resources,
         &mandatory_constraints,
         &["ak.event.read"],
-        &[("strand", Some(realm), Some("ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"))],
+        &[(
+            "strand",
+            Some(realm),
+            Some("ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"),
+        )],
         &["controller_approval_required"],
         arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE,
     )

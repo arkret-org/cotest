@@ -117,7 +117,9 @@ impl Instrumentation {
                 if table == "key_backups" {
                     // Keep the artificial wait bounded while both live message deliveries run.
                     // PostgreSQL restores the connection's lock_timeout on leaving the trigger.
-                    db.batch_execute("ALTER FUNCTION cotest_0191_recovery_fault() SET lock_timeout TO '25s'")?;
+                    db.batch_execute(
+                        "ALTER FUNCTION cotest_0191_recovery_fault() SET lock_timeout TO '25s'",
+                    )?;
                 }
                 let pid: i32 = db.query_one("SELECT pg_backend_pid()", &[])?.get(0);
                 if pause {

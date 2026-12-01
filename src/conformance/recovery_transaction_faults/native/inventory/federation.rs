@@ -171,27 +171,48 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     case: &str,
 ) -> Result<()> {
     let size_limited = case == "federated_roster_byte_limit";
-    let (home, governor, page_members) = crate::harness::heap_future(|| deployments(case, size_limited)).await?;
-    crate::harness::heap_future(|| run_at_stations(case, size_limited, home, governor, page_members)).await
+    let (home, governor, page_members) =
+        crate::harness::heap_future(|| deployments(case, size_limited)).await?;
+    crate::harness::heap_future(|| {
+        run_at_stations(case, size_limited, home, governor, page_members)
+    })
+    .await
 }
 
-
-async fn deployments(case: &str, size_limited: bool) -> Result<(ActualAgentDeployment, ActualAgentDeployment, Option<Vec<Member>>)> {
+async fn deployments(
+    case: &str,
+    size_limited: bool,
+) -> Result<(
+    ActualAgentDeployment,
+    ActualAgentDeployment,
+    Option<Vec<Member>>,
+)> {
     if size_limited || case == "federated_mixed_roster_pages" {
         let home = crate::harness::heap_future(|| crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
             "sidecar-owning-h", false, Some(7),
         )).await?;
         let members = crate::harness::heap_future(|| roster::pages::members(&home)).await?;
-        let (home, governor) = crate::harness::heap_future(|| cross_station_agent_join::independent_stations_with_home(home, None))
-            .await.context("start H and G with independent issuers")?;
+        let (home, governor) = crate::harness::heap_future(|| {
+            cross_station_agent_join::independent_stations_with_home(home, None)
+        })
+        .await
+        .context("start H and G with independent issuers")?;
         return Ok((home, governor, Some(members)));
     }
-    let (home, governor) = crate::harness::heap_future(|| cross_station_agent_join::independent_stations(None))
-        .await.context("start H and G with independent issuers")?;
+    let (home, governor) =
+        crate::harness::heap_future(|| cross_station_agent_join::independent_stations(None))
+            .await
+            .context("start H and G with independent issuers")?;
     Ok((home, governor, None))
 }
 
-async fn run_at_stations(case: &str, size_limited: bool, home: ActualAgentDeployment, mut governor: ActualAgentDeployment, page_members: Option<Vec<Member>>) -> Result<()> {
+async fn run_at_stations(
+    case: &str,
+    size_limited: bool,
+    home: ActualAgentDeployment,
+    mut governor: ActualAgentDeployment,
+    page_members: Option<Vec<Member>>,
+) -> Result<()> {
     let roster_check = match case {
         "federated_recovery_roster" => Some(roster::Check::Originals),
         "federated_mixed_roster_pages" | "federated_roster_byte_limit" => {
@@ -579,14 +600,18 @@ async fn run_at_stations(case: &str, size_limited: bool, home: ActualAgentDeploy
     }
     let event_id = event.event_id.to_string();
     let claim_id = delivery.keypackage_claim_ref.to_string();
-    let signed: arkret_wire::KeyPackageClaimAttestation = query(&g_db,move |db| {
-        let row=db.query_one("SELECT claim_attestation,claim_issuer_resolution FROM mls_roster_add_claims
-            WHERE commit_event_ref=$1 AND claim_id=$2",&[&event_id,&claim_id])?;
-        let proof: arkret_wire::KeyPackageClaimAttestation=serde_json::from_value(row.get(0))?;
-        let resolution=serde_json::from_value(row.get(1))?;
-        arkret::verify_keypackage_claim_attestation(&proof,&proof.issuer_station_id,&resolution)?;
+    let signed: arkret_wire::KeyPackageClaimAttestation = query(&g_db, move |db| {
+        let row = db.query_one(
+            "SELECT claim_attestation,claim_issuer_resolution FROM mls_roster_add_claims
+            WHERE commit_event_ref=$1 AND claim_id=$2",
+            &[&event_id, &claim_id],
+        )?;
+        let proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(row.get(0))?;
+        let resolution = serde_json::from_value(row.get(1))?;
+        arkret::verify_keypackage_claim_attestation(&proof, &proof.issuer_station_id, &resolution)?;
         Ok(proof)
-    }).await?;
+    })
+    .await?;
     let welcome_id = delivery.welcome_id.to_string();
     let (queued, bound): (i64, i64) = query(&h_db, move |db| {
         let row = db.query_one(
@@ -602,9 +627,12 @@ async fn run_at_stations(case: &str, size_limited: bool, home: ActualAgentDeploy
         "late Add created a revoked-device Welcome or delivery binding"
     );
     ensure!(
-        claim.claims.iter().any(|entry| entry.claim_attestation==signed)
-            && signed.request_digest.as_str()==arkret_canonical::canonical_sha256(&intent)?
-            && signed.claim_id==delivery.keypackage_claim_ref
+        claim
+            .claims
+            .iter()
+            .any(|entry| entry.claim_attestation == signed)
+            && signed.request_digest.as_str() == arkret_canonical::canonical_sha256(&intent)?
+            && signed.claim_id == delivery.keypackage_claim_ref
     );
     ensure!(read_document(&client, cut).await? == document);
     fixture.server.restart_external_process().await?;

@@ -970,16 +970,29 @@ pub(crate) async fn consume_member_welcome(
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
     loop {
         let (status, response) = post_bytes_at(
-            &bob.client, "/_arkret/self/keys/keypackages/consume", &consume,
-        ).await?;
+            &bob.client,
+            "/_arkret/self/keys/keypackages/consume",
+            &consume,
+        )
+        .await?;
         if status == StatusCode::OK {
-            let result: arkret_models_crypto::KeyPackagesConsumeResponseBody = serde_json::from_slice(&response)?;
-            ensure!(result.consume_receipt.claim_id == consume.claim_id, "consume receipt names another claim");
+            let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
+                serde_json::from_slice(&response)?;
+            ensure!(
+                result.consume_receipt.claim_id == consume.claim_id,
+                "consume receipt names another claim"
+            );
             break;
         }
         let problem: serde_json::Value = serde_json::from_slice(&response)?;
-        ensure!(problem["type"].as_str().and_then(|kind| kind.rsplit('/').next()) == Some("temporarily_unavailable")
-            && tokio::time::Instant::now() < deadline, "consume was not admitted: {status} {problem}");
+        ensure!(
+            problem["type"]
+                .as_str()
+                .and_then(|kind| kind.rsplit('/').next())
+                == Some("temporarily_unavailable")
+                && tokio::time::Instant::now() < deadline,
+            "consume was not admitted: {status} {problem}"
+        );
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }
 

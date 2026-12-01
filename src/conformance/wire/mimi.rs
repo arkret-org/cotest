@@ -209,17 +209,15 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
 fn scope_receipt_decision(input: &Value) -> Result<Value> {
     let denied = || json!({"send":false,"display":false});
     let scope: arkret_wire::ScopeRef = serde_json::from_value(input["scope_ref"].clone())?;
-    if !matches!(
-        scope,
-        arkret_wire::ScopeRef::Realm { .. }
-    ) || [
-        "basis_verified",
-        "complete",
-        "scope_authorized",
-        "target_verified",
-    ]
-    .iter()
-    .any(|key| input[*key] != true)
+    if !matches!(scope, arkret_wire::ScopeRef::Realm { .. })
+        || [
+            "basis_verified",
+            "complete",
+            "scope_authorized",
+            "target_verified",
+        ]
+        .iter()
+        .any(|key| input[*key] != true)
         || ["signal_scope_ref", "target_scope_ref", "basis_scope_ref"]
             .iter()
             .any(|key| input[*key] != input["scope_ref"])

@@ -259,9 +259,23 @@ pub async fn run() -> Result<()> {
         .restart_external_process()
         .await?;
     for suffix in ["spaces", "strands"] {
-        let response: Value = fixture.alice.get(&format!("/_arkret/self/realms/{}/{suffix}?include_terminal=true", fixture.realm))
-            .send().await?.error_for_status()?.json().await?;
-        ensure!(response[suffix].as_array().context("navigation after restart")?.is_empty());
+        let response: Value = fixture
+            .alice
+            .get(&format!(
+                "/_arkret/self/realms/{}/{suffix}?include_terminal=true",
+                fixture.realm
+            ))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(
+            response[suffix]
+                .as_array()
+                .context("navigation after restart")?
+                .is_empty()
+        );
     }
     println!(
         "[terminal-consumers] controller_destroy_denied=1 signed_peer_destroy_denied=2 ordinary_vote_not_destructive_carrier=1 actual_space_placement=1 canonical_children_unchanged=1 cold_restart_navigation_closed=1 ordinary_self_peer_denied=2"

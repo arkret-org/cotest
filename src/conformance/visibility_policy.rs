@@ -4,8 +4,7 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, bail};
 use arkret_models_collaboration::governance::mls_activation::{
-    MlsActivationError, validate_mls_activation_is_irreversible,
-    validate_scope_mls_activation,
+    MlsActivationError, validate_mls_activation_is_irreversible, validate_scope_mls_activation,
 };
 use serde_json::{Value, json};
 

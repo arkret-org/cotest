@@ -122,7 +122,6 @@ async fn account_erasure_retains_native_terminal_intent_and_physical_receipt() -
     cotest::scenarios::native_operation_contracts::account_erasure_status().await
 }
 
-
 #[tokio::test(flavor = "multi_thread")]
 async fn mimi_proxy_download_retains_public_object_current_policy_and_provider_originals()
 -> anyhow::Result<()> {

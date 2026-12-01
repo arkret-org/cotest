@@ -34,7 +34,9 @@ fn identity(actor: &ActorId, seed: u8) -> ArkretMlsIdentity {
 }
 
 fn scope() -> ScopeRef {
-    ScopeRef::Realm { realm_id: RealmId::new(REALM).unwrap() }
+    ScopeRef::Realm {
+        realm_id: RealmId::new(REALM).unwrap(),
+    }
 }
 
 fn signature(context: DetachedSignatureContext) -> DetachedObjectSignature {
@@ -94,7 +96,9 @@ fn accepted(
     let commit = RealmCommit {
         commit_id: RealmCommitId::from_digest([position as u8; 32]),
         realm_id: RealmId::new(REALM).unwrap(),
-        stream_ref: arkret_wire::CommitStreamRef::Realm { realm_id: event.realm_id.clone() },
+        stream_ref: arkret_wire::CommitStreamRef::Realm {
+            realm_id: event.realm_id.clone(),
+        },
         stream_position: position,
         previous_commit_ref: Some(RealmCommitId::from_digest([0x70; 32])),
         event_ref: event.event_id.clone(),
