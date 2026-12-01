@@ -65,10 +65,40 @@ pub(super) async fn verify(
             mls::canonical(serde_json::to_value(&body)?)?,
         )
         .await?;
-    let pending = garth::mls::content_history::PendingHistoryRequest::new(
-        request.clone(),
-        hpke.private_key(),
-    )?;
+    use garth::mls::content_history::{
+        HistoryExchangeVault, PendingHistoryRequest, RetainedHistoryContentKey,
+        RetainedHistoryKeyContext,
+    };
+    let directory = tempfile::tempdir()?;
+    let mut master = [0; 32];
+    getrandom::fill(&mut master).map_err(anyhow::Error::msg)?;
+    let open_store = || -> Result<_> {
+        Ok(garth::SdkKeyStoreSecureAdapter::new(
+            arkret_keystore::EncryptedFileKeyStore::new(
+                directory.path().join("new-member"),
+                "history",
+                master,
+            )?,
+        ))
+    };
+    {
+        let store = open_store()?;
+        let vault = HistoryExchangeVault::new(&store, &recipient.actor, &body.recipient.endpoint);
+        let frozen = vault
+            .freeze_request(
+                PendingHistoryRequest::new(request.clone(), hpke.private_key())?,
+                chrono::Utc::now(),
+            )
+            .await?;
+        ensure!(frozen.event() == &request);
+    }
+    drop(hpke);
+    let store = open_store()?;
+    let vault = HistoryExchangeVault::new(&store, &recipient.actor, &body.recipient.endpoint);
+    let pending = vault
+        .request(&closure.event.scope_ref)
+        .await?
+        .context("reopened history request")?;
     let admitted = human::submit_and_expect_commit(
         &recipient.client,
         &recipient.account,
@@ -182,6 +212,7 @@ pub(super) async fn verify(
         let domain = String::from_utf8(arkret_models_crypto::mls_basic_credential_identity(
             received_source.event.actual_signer(),
         )?)?;
+        let recipient_epoch = recipient_material.content_context.root_context.clone();
         let header = envelope.reconstruct_pre_encryption_header(
             arkret::EncryptedPayloadScheme::EpochContentAead,
             received_source.event.scope_ref.clone(),
@@ -195,12 +226,120 @@ pub(super) async fn verify(
             &header,
             &envelope.ciphertext,
         )?;
-        ensure!(
-            decoded
-                == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
-                    "governor to retained member joined without a leaf"
-                ))?
+        let block: arkret::ContentBlock = serde_json::from_slice(&decoded)?;
+        ensure!(block.body == "original.bin");
+        let descriptors =
+            arkret_event_draft::history_attachment_slots(&block, "/payload/encrypted_content")?;
+        let [(path, descriptor)] = descriptors.as_slice() else {
+            anyhow::bail!("missing original attached object");
+        };
+        let selector = HistoryKeySelector::ContentKey {
+            source_event_ref: id.clone(),
+            content_path: path.clone(),
+        };
+        let object_context = descriptor.content_key_context(
+            context.root_context.effective_scope.clone(),
+            context.root_context.genesis_event_ref.clone(),
+            context.root_context.epoch,
         );
+        let object_key =
+            arkret_crypto::content_history::derive_attachment_content_key(&root, &object_context)?;
+        let file_grant = sealed_entry(&request, selector, object_key.as_ref())?;
+        let offered = author(&file_grant).await?;
+        let admission = human::submit_and_expect_commit(
+            &issuer.client,
+            &issuer.account,
+            issuer.device.as_str(),
+            &offered,
+        )
+        .await?;
+        let original_offer = accepted_full_view(&recipient.client, &offered.event_id).await?;
+        ensure!(original_offer.commit == admission && original_offer.event == offered);
+        let file_grant = original_offer.event.as_mls_history_grant()?;
+        let key = pending.open_entry(&file_grant, &file_grant.entries[0], chrono::Utc::now())?;
+        ensure!(
+            arkret_event_draft::select_history_content(&received_source.event, path, |_| {
+                Err(arkret_wire::WireError::Protocol(
+                    "parent key unavailable".into(),
+                ))
+            })
+            .is_err()
+        );
+        let selected =
+            arkret_event_draft::select_history_content(&received_source.event, path, |slot| {
+                if slot.content_path == "/payload/encrypted_content" {
+                    Ok(decoded.clone())
+                } else {
+                    Err(arkret_wire::WireError::Protocol("unknown parent".into()))
+                }
+            })?;
+        let arkret_event_draft::HistoryContentSelection::Attachment { descriptor, .. } = selected
+        else {
+            anyhow::bail!("grant did not select the original attachment");
+        };
+        let ciphertext = recipient
+            .client
+            .sdk()
+            .blob_download(descriptor.blob_ref(), None)
+            .await?;
+        let source_ref = arkret_wire::CommittedEventRef {
+            event_id: received_source.event.event_id.clone(),
+            commit_id: received_source.commit.commit_id.clone(),
+            stream_ref: received_source.commit.stream_ref.clone(),
+            stream_position: received_source.commit.stream_position,
+        };
+        let attachment_key = RetainedHistoryContentKey::new(
+            source_ref,
+            path.clone(),
+            RetainedHistoryKeyContext::Attachment {
+                root_context: recipient_epoch.clone(),
+                context: descriptor.content_key_context(
+                    recipient_epoch.effective_scope.clone(),
+                    recipient_epoch.genesis_event_ref.clone(),
+                    recipient_epoch.epoch,
+                ),
+            },
+            descriptor.key_commitment().clone(),
+            &key,
+        )?;
+        let roots = garth::mls::content_roots::ContentRootVault::new(
+            &store,
+            &recipient.actor,
+            &body.recipient.endpoint,
+        );
+        let plaintext = roots
+            .open_history_attachment(
+                &ciphertext,
+                &descriptor,
+                key.as_slice().try_into()?,
+                &recipient_epoch,
+            )
+            .await?;
+        ensure!(plaintext.as_slice() == file::PLAINTEXT);
+        vault.retain_key(&attachment_key).await?;
+        drop(key);
+        drop(attachment_key);
+        let cold = open_store()?;
+        let exchange = HistoryExchangeVault::new(&cold, &recipient.actor, &body.recipient.endpoint);
+        let roots = garth::mls::content_roots::ContentRootVault::new(
+            &cold,
+            &recipient.actor,
+            &body.recipient.endpoint,
+        );
+        ensure!(roots.root(&context.root_ref).await?.is_none());
+        let retained = exchange
+            .read_key(id, path)
+            .await?
+            .context("selected attachment key after reopening")?;
+        let bytes = roots
+            .open_history_attachment(
+                &ciphertext,
+                &descriptor,
+                retained.key()?.as_slice().try_into()?,
+                &recipient_epoch,
+            )
+            .await?;
+        ensure!(bytes.as_slice() == file::PLAINTEXT);
     }
     Ok(())
 }

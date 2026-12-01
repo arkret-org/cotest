@@ -1,6 +1,7 @@
 //! Three independent native Stations, with membership admitted after group activation.
 use super::*;
 
+mod file;
 mod history_grant;
 
 #[allow(clippy::too_many_arguments)]
@@ -323,6 +324,18 @@ async fn run_case(
             readmitted.join.commit_id, fresh.commit.commit_id
         );
     } else {
+        let file_event = crate::harness::heap_future(|| {
+            file::publish(
+                &owner,
+                &peer,
+                &mut group,
+                &mut peer_group,
+                &realm,
+                &strand,
+                head,
+            )
+        })
+        .await?;
         let (mut joined, winner, original_claim) = add_with_join(
             &peer,
             &third.station,
@@ -409,7 +422,7 @@ async fn run_case(
                 &joined,
                 &winner,
                 &before_join,
-                &before_add,
+                &file_event,
                 db,
             )
         })
