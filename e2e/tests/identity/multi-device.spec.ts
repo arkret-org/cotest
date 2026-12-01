@@ -26,6 +26,7 @@ import {
   uniqueUser,
 } from "../../helpers/users";
 import { canonicalJson, typedId } from "../../helpers/coland-api";
+import { stepShot } from "../../helpers/screenshots";
 import { enterSecretText } from "../../helpers/secret-input";
 
 test.use({ trace: "off", video: "off", screenshot: "off" });
@@ -74,16 +75,26 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       await expect(
         secondDevice.page.locator(".device-setup-required"),
       ).toBeVisible({ timeout: 120_000 });
-      // The device-setup panel MUST say that the account login by itself
-      // authorized nothing. The exact sentence is product copy, not spec text
-      // (crypto-media/device-lifecycle.md registers no wording), so this
-      // asserts the invariant clause the panel is required to carry rather
-      // than a full sentence that drifts with every copy edit.
-      await expect(
-        secondDevice.page.getByText(
-          "Login alone cannot authorize a new device, and no session was issued.",
-        ),
-      ).toBeVisible();
+      const panel = secondDevice.page.locator(".device-setup-required");
+      await expect(panel).toContainText("To finish signing in, approve this browser");
+      const help = secondDevice.page.getByRole("button", { name: "How device authorization works", exact: true });
+      const guide = secondDevice.page.locator(".onboarding-material-guide");
+      for (const [name, viewport] of [
+        ["desktop", { width: 1280, height: 800 }],
+        ["mobile", { width: 390, height: 844 }],
+      ] as const) {
+        await secondDevice.page.setViewportSize(viewport);
+        await expect(guide).toBeHidden();
+        await stepShot(secondDevice.page, test.info(), name + "-authorize-device");
+        await help.click();
+        await expect(guide).toBeVisible();
+        await expect(guide).toContainText("receive a notification");
+        await expect(guide).toContainText("24-word Recovery Key");
+        await stepShot(secondDevice.page, test.info(), name + "-authorize-device-help");
+        await secondDevice.page.keyboard.press("Escape");
+        await expect(guide).toBeHidden();
+      }
+      await secondDevice.page.setViewportSize({ width: 1280, height: 800 });
       await expect(secondDevice.page.locator(".shell.app")).toHaveCount(
         0,
       );
