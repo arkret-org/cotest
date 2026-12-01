@@ -281,11 +281,16 @@ impl World {
                 required_str(&claims[name], "claim_id")?.to_owned(),
             );
         }
+        // Preserve every vector interval relative to issuance of the real test package.
+        let offset = arkret_canonical::normalize_timestamp_canonical(Utc::now())
+            - timestamp(&world["claimed_at"])?;
+        let vector_time =
+            |value: &Value| -> Result<DateTime<Utc>> { Ok(timestamp(value)? + offset) };
         let clocks = required_field(world, "clocks")?
             .as_object()
             .context("clocks")?
             .iter()
-            .map(|(name, at)| Ok((name.clone(), timestamp(at)?)))
+            .map(|(name, at)| Ok((name.clone(), vector_time(at)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
         Ok(Self {
             scope: ScopeRef::Realm {
@@ -302,9 +307,9 @@ impl World {
             agent_method,
             readers,
             claim_ids,
-            claimed_at: timestamp(&world["claimed_at"])?,
-            claim_expires_at: timestamp(&world["claim_expires_at"])?,
-            retention_ends_at: timestamp(&world["query_retention_ends_at"])?,
+            claimed_at: vector_time(&world["claimed_at"])?,
+            claim_expires_at: vector_time(&world["claim_expires_at"])?,
+            retention_ends_at: vector_time(&world["query_retention_ends_at"])?,
             clocks,
         })
     }
@@ -900,6 +905,9 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<RealmCommit> {
                 .trim_start_matches("ak:event:")
         )
     };
+    let committed_at = arkret_canonical::format_timestamp_canonical(
+        event.created_at + chrono::Duration::minutes(1),
+    );
     Ok(serde_json::from_value(json!({
         "commit_id": commit_id(seed),
         "realm_id": event.realm_id,
@@ -909,13 +917,13 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<RealmCommit> {
         "event_ref": event.event_id,
         "governance_generation": "0",
         "authority_ref": event.event_id,
-        "committed_at": "2026-09-26T01:01:00.000Z",
+        "committed_at": committed_at,
         "signature": {
             "context": "ak.realm_commit_signature.v1",
             "signature_algorithm": "Ed25519",
             "verification_method": "did:web:governance.example#authority",
             "signed_digest": format!("sha256:{}", "4".repeat(64)),
-            "created_at": "2026-09-26T01:01:00.000Z",
+            "created_at": committed_at,
             "signature": "A".repeat(86),
         },
     }))?)

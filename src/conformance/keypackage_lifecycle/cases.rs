@@ -208,15 +208,13 @@ fn accepted_commit(
         group, envelope, &binding,
     )?;
     let payload = arkret::MlsCommitPayload::new(base.clone(), 0, envelope, binding, info, tree)?;
+    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let event = arkret::TypedEventDraft::<arkret::event_spec::MlsCommit>::new(
         scope.clone(),
         author.clone(),
         payload,
     )?
-    .author_with_digest_suite(
-        arkret_canonical::parse_timestamp_canonical("2026-09-26T00:00:00.000Z")?,
-        arkret::DigestSuite::Sha256,
-    )?
+    .author_with_digest_suite(at, arkret::DigestSuite::Sha256)?
     .into_event();
     let realm_id = scope
         .realm_id_opt()
@@ -231,7 +229,7 @@ fn accepted_commit(
         event_ref: event.event_id.clone(),
         governance_generation: 0,
         authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(base.clone()),
-        committed_at: arkret_canonical::parse_timestamp_canonical("2026-09-26T00:00:01.000Z")?,
+        committed_at: at,
         producer_signer_fact_digest: None,
         signature: fixed_signature(arkret_wire::DetachedSignatureContext::RealmCommit, seed)?,
     };
