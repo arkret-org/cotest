@@ -515,7 +515,10 @@
         "inkson/src/mls/account_recovery/content_roots.rs",
         "coland/crates/storage-postgres/src/security_transactions/content_recovery_preparation.rs",
         "coland/crates/storage-postgres/src/security_transactions/recovery_census_cut.rs",
-        "coland/crates/server/tests/recovery_atomic_unit.rs"
+        "coland/crates/server/tests/recovery_atomic_unit.rs",
+        "coland/crates/storage-postgres/src/content_history_admission.rs",
+        "garth/src/mls/content_history.rs",
+        "cotest/src/scenarios/agent_runtime_live/recovery_preparation/custody.rs"
       ],
       "tests": [
         {
@@ -613,6 +616,12 @@
           "symbol": "three_station_unkeyed_membership",
           "kind": "live",
           "covers": "After a remote Add, request one key for an original sent since joining. Refuse an earlier original and a whole root for the partial epoch, then open the selected original with the granted key."
+        },
+        {
+          "path": "coland/crates/storage-postgres/src/security_transactions/agent_recovery_episode/reader.rs",
+          "symbol": "private_grant_requires_the_replacement_keys_read_operation_at_its_own_pcr",
+          "kind": "contract",
+          "covers": "向替换 Agent 签发历史材料时重核其有效运行密钥已明确获准在本站、原 PCR 读取；外域、异站和缺操作授权被拒绝。"
         }
       ],
       "engineering_checks": [
