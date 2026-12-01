@@ -172,6 +172,51 @@ async fn publish_grant(
         arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
             .map_err(anyhow::Error::msg)?,
     );
+    // A valid Device signature with the runtime's key authorization cannot
+    // substitute for the original controller delegation.
+    let mut wrong = raw.clone();
+    wrong.authorization_ref = Some(
+        arkret_wire::AuthorizationRef::new(agent.key_authorization.as_str())
+            .map_err(anyhow::Error::msg)?,
+    );
+    let wrong = sign(
+        arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+            wrong,
+            agent.agent_pcr.digest_suite_code().digest_suite(),
+        )?,
+        &controller.method,
+        controller.key.to_bytes(),
+    )?;
+    let attempt = arkret_wire::AuthoritySubmitRequestBody::Event(
+        crate::publication::initial_submission(wrong.clone(), "")?,
+    );
+    let response = controller
+        .client
+        .post("/_arkret/self/events")
+        .canonical_json(&attempt)?
+        .send()
+        .await?;
+    ensure!(
+        matches!(
+            response.status(),
+            StatusCode::FORBIDDEN | StatusCode::CONFLICT
+        ),
+        "a different authorization reference must reject a correctly signed grant: {}",
+        response.status()
+    );
+    ensure!(
+        controller
+            .client
+            .get(&format!(
+                "/_arkret/self/committed-events/{}",
+                wrong.event_id
+            ))
+            .send()
+            .await?
+            .status()
+            == StatusCode::NOT_FOUND,
+        "rejected grant acquired a committed original"
+    );
     let event = sign(
         arkret_wire::AuthoredEvent::finalize_with_digest_suite(
             raw,
@@ -295,7 +340,23 @@ pub(super) async fn complete(
         custodian_root,
     )
     .await?;
-    ensure!(old.sdk().committed_event_get(&grant).await.is_err());
+    let stale = old
+        .get(&format!("/_arkret/self/committed-events/{grant}"))
+        .send()
+        .await?;
+    ensure!(
+        matches!(
+            stale.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+        ),
+        "superseded runtime history grant read returned {}",
+        stale.status()
+    );
+    let stale_body = stale.bytes().await?;
+    ensure!(
+        !String::from_utf8_lossy(&stale_body).contains("sealed_key_base64url"),
+        "superseded runtime received sealed history material"
+    );
     reopen_profile(agent, &grant, &pending, &initial.profile, &initial.producer).await?;
     let cleanup = ContentCleanupInventory {
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
