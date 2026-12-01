@@ -40,8 +40,8 @@ impl From<&AgentRuntimeSession> for Subject {
 }
 
 pub(super) struct InitialBackup {
-    series: BackupSeriesId,
-    controller_group: arkret::MlsGroupStateRecord,
+    pub(super) series: BackupSeriesId,
+    pub(super) controller_group: arkret::MlsGroupStateRecord,
     root: ContentRootBackupEntry,
     pub(super) packet: KeyBackup,
     pub(super) profile: arkret_wire::CommittedEventView,
@@ -241,7 +241,7 @@ async fn controller_root(
     ))
 }
 
-fn packet(
+pub(super) fn packet(
     agent: &AgentRuntimeSession,
     series: &BackupSeriesId,
     predecessor: Option<&KeyBackup>,

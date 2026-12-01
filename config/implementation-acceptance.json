@@ -580,6 +580,12 @@
         },
         {
           "path": "cotest/tests/agent_pcr_profile_live.rs",
+          "symbol": "approved_replacement_opens_its_original_agent_pcr_and_signs_ready",
+          "kind": "live",
+          "covers": "Open the controller-resealed original Agent profile on the approved superseding runtime, verify the new root and cleanup, and replay its own signed ready checkpoint."
+        },
+        {
+          "path": "cotest/tests/agent_pcr_profile_live.rs",
           "symbol": "paired_runtime_joins_the_controller_created_agent_pcr",
           "kind": "live",
           "covers": "An independently paired runtime installs the controller-created Agent PCR group from its own Welcome after the first protected profile is durable."

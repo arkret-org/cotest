@@ -109,7 +109,7 @@ pub(super) async fn pending(
     Ok(checkpoint)
 }
 
-fn runtime_event(
+pub(super) fn runtime_event(
     agent: &AgentRuntimeSession,
     checkpoint: &ContentRecoveryCheckpoint,
 ) -> Result<Event> {

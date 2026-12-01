@@ -27,3 +27,8 @@ async fn replacement_runtime_recovers_its_remote_realm_roster() -> anyhow::Resul
 async fn paired_runtime_joins_the_controller_created_agent_pcr() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_paired_agent_pcr_join().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn approved_replacement_opens_its_original_agent_pcr_and_signs_ready() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_custody_history_ready().await
+}

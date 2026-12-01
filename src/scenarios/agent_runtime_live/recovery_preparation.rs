@@ -6,22 +6,30 @@ use arkret_models_crypto::{
 use super::*;
 
 mod checkpoint;
+mod custody;
 
 pub async fn run_agent_recovery_preparation() -> Result<()> {
     let deployment =
         coauth_session_evidence::actual_agent_deployment("agent-recovery-preparation").await?;
-    crate::harness::heap_future(move || exercise(deployment, None)).await
+    crate::harness::heap_future(move || exercise(deployment, None, false)).await
 }
 
 pub async fn run_agent_recovery_roster() -> Result<()> {
     let (home, governor) = cross_station_agent_join::independent_stations(None).await?;
     let realm = recovery_roster::Realm::create(&home, governor).await?;
-    crate::harness::heap_future(move || exercise(home, Some(realm))).await
+    crate::harness::heap_future(move || exercise(home, Some(realm), false)).await
+}
+
+pub async fn run_agent_custody_history_ready() -> Result<()> {
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("agent-custody-ready").await?;
+    crate::harness::heap_future(move || exercise(deployment, None, true)).await
 }
 
 async fn exercise(
     deployment: ActualAgentDeployment,
     remote: Option<recovery_roster::Realm>,
+    verify_custody: bool,
 ) -> Result<()> {
     let station = &deployment.station;
     crate::harness::heap_future(|| {
@@ -43,7 +51,7 @@ async fn exercise(
         ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
         ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
     ];
-    if remote.is_some() {
+    if remote.is_some() || verify_custody {
         ops.extend(recovery_roster::operations());
     } else {
         ops.push(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1);
@@ -74,6 +82,11 @@ async fn exercise(
         crate::harness::heap_future(|| AgentRuntimeSession::issue_paired(station, issuer, paired))
             .await?;
     let initial = initial.context("first Agent root was not established")?;
+    let enrolled = if verify_custody {
+        Some(crate::harness::heap_future(|| custody::enroll(&deployment, &first, &initial)).await?)
+    } else {
+        None
+    };
     let remote = match remote {
         Some(remote) => {
             Some(crate::harness::heap_future(|| remote.join(&deployment, &mut first, &ops)).await?)
@@ -309,8 +322,8 @@ async fn exercise(
         .context("controller signer")?
         .device_signing_key
         .verifying_key();
-    let plain = crate::harness::heap_future(|| {
-        super::content_sidecar_evidence::recover_on_new_device(
+    let (plain, custodian_root) = crate::harness::heap_future(|| {
+        super::content_sidecar_evidence::recover_with_verified_root(
             &deployment.controller,
             &initial.profile,
             &deployment.controller_recovery_words,
@@ -450,6 +463,7 @@ async fn exercise(
         ensure!(count==1,"Agent pairing did not yield exactly one native inventory");
         Ok(())
     }).await??;
+    let superseded = first.runtime.clone();
     let successor = AgentRuntimeSession {
         verification_method: payload.verification_method,
         key_authorization: event.event_id.clone(),
@@ -470,9 +484,30 @@ async fn exercise(
             .owned_database_url()
             .context("Agent recovery database")?;
         crate::harness::heap_future(|| {
-            checkpoint::rejected_progress(&deployment.controller, &successor, pending, database)
+            checkpoint::rejected_progress(
+                &deployment.controller,
+                &successor,
+                pending.clone(),
+                database,
+            )
         })
         .await?;
+        if let Some(enrolled) = enrolled {
+            crate::harness::heap_future(|| {
+                custody::complete(
+                    &deployment,
+                    &successor,
+                    &observed,
+                    &inventory,
+                    &initial,
+                    enrolled,
+                    &custodian_root,
+                    pending,
+                    &superseded,
+                )
+            })
+            .await?;
+        }
     }
     eprintln!(
         "Agent recovery preparation: active pairing, exact runtime public key and PCR cut, unique prepared blob, old runtime denied"

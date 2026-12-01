@@ -1503,6 +1503,31 @@ pub(super) async fn recover_on_new_device(
     custody: Option<(&ActorId, &EventId)>,
     backup_verifier: &ed25519_dalek::VerifyingKey,
 ) -> Result<Vec<Vec<u8>>> {
+    let (plaintext, _) = recover_with_verified_root(
+        device,
+        expected,
+        recovery_mnemonic,
+        producer,
+        reply,
+        custody,
+        backup_verifier,
+    )
+    .await?;
+    Ok(plaintext)
+}
+
+pub(super) async fn recover_with_verified_root(
+    device: &TestActorClient,
+    expected: &arkret_wire::CommittedEventView,
+    recovery_mnemonic: &str,
+    producer: arkret_models_crypto::ContentEndpoint,
+    reply: Option<(
+        &arkret_wire::CommittedEventView,
+        arkret_models_crypto::ContentEndpoint,
+    )>,
+    custody: Option<(&ActorId, &EventId)>,
+    backup_verifier: &ed25519_dalek::VerifyingKey,
+) -> Result<(Vec<Vec<u8>>, arkret_models_crypto::ContentRootBackupEntry)> {
     use arkret_models_crypto::*;
     use ed25519_dalek::Signer as _;
     let sdk = device.sdk();
@@ -1674,7 +1699,7 @@ pub(super) async fn recover_on_new_device(
     };
     let first = decrypt(event, envelope, producer)?;
     let Some((expected_reply, reply_producer)) = reply else {
-        return Ok(vec![first]);
+        return Ok((vec![first], root.clone()));
     };
     let restored_reply = sdk
         .committed_event_get(&expected_reply.commit().event_ref)
@@ -1687,10 +1712,10 @@ pub(super) async fn recover_on_new_device(
         .reducer_input()
         .context("recovery requires the signed Agent reply")?;
     let reply_envelope = serde_json::from_value(reply.payload["encrypted_content"].clone())?;
-    Ok(vec![
-        first,
-        decrypt(reply, &reply_envelope, reply_producer)?,
-    ])
+    Ok((
+        vec![first, decrypt(reply, &reply_envelope, reply_producer)?],
+        root.clone(),
+    ))
 }
 
 pub async fn run_home_sidecar_offline() -> Result<()> {

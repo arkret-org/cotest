@@ -92,7 +92,9 @@ mod pcr_evidence;
 pub use pcr_backup::{run_agent_pcr_backup, run_paired_agent_pcr_join};
 mod recovery_preparation;
 mod recovery_roster;
-pub use recovery_preparation::{run_agent_recovery_preparation, run_agent_recovery_roster};
+pub use recovery_preparation::{
+    run_agent_custody_history_ready, run_agent_recovery_preparation, run_agent_recovery_roster,
+};
 mod presence_evidence;
 mod privacy_evidence;
 mod provision_conjunction;

@@ -187,8 +187,15 @@ impl Joined {
         inventory: &ContentRecoveryInventory,
     ) -> Result<()> {
         let governor = &self.realm.governor;
-        let scope = self.add.event.scope_ref.clone();
+        let RekeyedRuntime {
+            mut group,
+            external,
+            removed,
+            middle,
+        } = replace_runtime_leaf(governor, agent, inventory, &self.add, &mut self.established)
+            .await?;
         let actor = ActorId::account(agent.agent_account.clone());
+        let scope = self.add.event.scope_ref.clone();
         let entry = inventory
             .entries
             .iter()
@@ -197,102 +204,11 @@ impl Joined {
         let [old] = entry.old_leaves.as_slice() else {
             bail!("expected only the superseded runtime")
         };
-        ensure!(
-            old.endpoint.actor_id == actor && entry.base_group_state_ref == self.add.event.event_id
-        );
-        let base = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
-        let public = agent
-            .runtime
-            .sdk()
-            .self_mls_group_state_material(
-                &crate::scenarios::call_recording_live::material_request_for_actor(
-                    &actor, &base, &self.add,
-                )?,
-            )
-            .await?;
-        let recovery = ContentRecoveryBinding {
-            replacement: inventory.replacement.clone(),
-            authorization_event_ref: agent.key_authorization.clone(),
-            inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
-            base_group_state_ref: self.add.event.event_id.clone(),
-            expected_epoch: base.epoch,
-        };
-        let binding = next_binding(&base)?;
-        let identity = arkret::ArkretMlsIdentity::new_agent(
-            actor.clone(),
-            agent.verification_method.clone(),
-            agent.key_authorization.clone(),
-            arkret::ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
-        )?;
-        let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
-            identity, &self.add, &public, &base, &recovery, &binding,
-        )?;
-        let external = publish(
-            agent,
-            &base,
-            candidate.commit(),
-            binding,
-            recovery.clone(),
-            candidate.public_group_state_bytes()?,
-        )
-        .await?;
-        human::ensure_commit_signed_by(&external.commit, &governor.station)?;
-        let mut bindings = self.established.verified_leaf_bindings()?;
-        let (info, tree) = candidate.public_group_state_bytes()?;
-        let new_leaf = arkret::MlsPublicGroupTracker::from_external(
-            &info,
-            &tree,
-            scope.canonical_mls_group_id()?.as_str(),
-            base.epoch + 1,
-        )?
-        .leaves()?
-        .into_iter()
-        .find(|l| {
-            l.actor_id == actor
-                && l.signature_key.as_str() == inventory.replacement.signature_key_base64url
-        })
-        .context("signed replacement leaf")?;
         let endpoint = arkret::MlsEndpointIdentity::agent_runtime(
             agent.agent_account.principal_id.clone(),
             agent.verification_method.clone(),
             agent.key_authorization.clone(),
         )?;
-        bindings.push(arkret::MlsVerifiedLeafBinding {
-            leaf_index: new_leaf.leaf_index,
-            actor_id: actor.clone(),
-            endpoint: endpoint.clone(),
-            signature_key: new_leaf.signature_key,
-            device_authorize_event_id: None,
-        });
-        let mut group = candidate.install_accepted(&external, bindings)?;
-        let middle =
-            super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
-        ensure!(
-            middle.current_mls_commit_event_ref == external.event.event_id
-                && middle.epoch == base.epoch + 1
-        );
-        self.established.install_accepted_commit(&external, &base)?;
-        let binding = next_binding(&middle)?;
-        let removal = group
-            .remove_members_by_leaf_indices_with_governance_binding(&[old.leaf_index], &binding)?;
-        let material = group.pending_public_group_state_bytes(&removal.commit, &binding)?;
-        let removed = publish(
-            agent,
-            &middle,
-            &removal.commit,
-            binding,
-            ContentRecoveryBinding {
-                base_group_state_ref: external.event.event_id.clone(),
-                expected_epoch: middle.epoch,
-                ..recovery
-            },
-            material,
-        )
-        .await?;
-        human::ensure_commit_signed_by(&removed.commit, &governor.station)?;
-        group.install_accepted_commit(&removed, &middle)?;
-        self.established
-            .install_accepted_commit(&removed, &middle)?;
         for (client, caller, verifier) in [
             (&agent.runtime, actor.clone(), &mut group),
             (
@@ -428,6 +344,130 @@ impl Joined {
         }
         Ok(())
     }
+}
+
+pub(super) struct RekeyedRuntime {
+    pub group: arkret::ArkretMlsGroup,
+    pub external: CommittedEventFullView,
+    pub removed: CommittedEventFullView,
+    pub middle: MlsGroupValue,
+}
+
+/// Both the local Agent PCR and a remote collaboration Realm use the same
+/// superseding native runtime and the original member's accepted MLS state.
+pub(super) async fn replace_runtime_leaf(
+    governor: &ActualAgentDeployment,
+    agent: &AgentRuntimeSession,
+    inventory: &ContentRecoveryInventory,
+    add: &CommittedEventFullView,
+    established: &mut arkret::ArkretMlsGroup,
+) -> Result<RekeyedRuntime> {
+    let scope = add.event.scope_ref.clone();
+    let actor = ActorId::account(agent.agent_account.clone());
+    let entry = inventory
+        .entries
+        .iter()
+        .find(|e| e.effective_scope == scope)
+        .context("remote Agent inventory item")?;
+    let [old] = entry.old_leaves.as_slice() else {
+        bail!("expected only the superseded runtime")
+    };
+    ensure!(old.endpoint.actor_id == actor && entry.base_group_state_ref == add.event.event_id);
+    let base = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
+    let public = agent
+        .runtime
+        .sdk()
+        .self_mls_group_state_material(
+            &crate::scenarios::call_recording_live::material_request_for_actor(&actor, &base, add)?,
+        )
+        .await?;
+    let recovery = ContentRecoveryBinding {
+        replacement: inventory.replacement.clone(),
+        authorization_event_ref: agent.key_authorization.clone(),
+        inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
+        base_group_state_ref: add.event.event_id.clone(),
+        expected_epoch: base.epoch,
+    };
+    let binding = next_binding(&base)?;
+    let identity = arkret::ArkretMlsIdentity::new_agent(
+        actor.clone(),
+        agent.verification_method.clone(),
+        agent.key_authorization.clone(),
+        arkret::ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
+    )?;
+    let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
+        identity, add, &public, &base, &recovery, &binding,
+    )?;
+    let external = publish(
+        agent,
+        &base,
+        candidate.commit(),
+        binding,
+        recovery.clone(),
+        candidate.public_group_state_bytes()?,
+    )
+    .await?;
+    human::ensure_commit_signed_by(&external.commit, &governor.station)?;
+    let mut bindings = established.verified_leaf_bindings()?;
+    let (info, tree) = candidate.public_group_state_bytes()?;
+    let new_leaf = arkret::MlsPublicGroupTracker::from_external(
+        &info,
+        &tree,
+        scope.canonical_mls_group_id()?.as_str(),
+        base.epoch + 1,
+    )?
+    .leaves()?
+    .into_iter()
+    .find(|l| {
+        l.actor_id == actor
+            && l.signature_key.as_str() == inventory.replacement.signature_key_base64url
+    })
+    .context("signed replacement leaf")?;
+    let endpoint = arkret::MlsEndpointIdentity::agent_runtime(
+        agent.agent_account.principal_id.clone(),
+        agent.verification_method.clone(),
+        agent.key_authorization.clone(),
+    )?;
+    bindings.push(arkret::MlsVerifiedLeafBinding {
+        leaf_index: new_leaf.leaf_index,
+        actor_id: actor.clone(),
+        endpoint: endpoint.clone(),
+        signature_key: new_leaf.signature_key,
+        device_authorize_event_id: None,
+    });
+    let mut group = candidate.install_accepted(&external, bindings)?;
+    let middle = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
+    ensure!(
+        middle.current_mls_commit_event_ref == external.event.event_id
+            && middle.epoch == base.epoch + 1
+    );
+    established.install_accepted_commit(&external, &base)?;
+    let binding = next_binding(&middle)?;
+    let removal = group
+        .remove_members_by_leaf_indices_with_governance_binding(&[old.leaf_index], &binding)?;
+    let material = group.pending_public_group_state_bytes(&removal.commit, &binding)?;
+    let removed = publish(
+        agent,
+        &middle,
+        &removal.commit,
+        binding,
+        ContentRecoveryBinding {
+            base_group_state_ref: external.event.event_id.clone(),
+            expected_epoch: middle.epoch,
+            ..recovery
+        },
+        material,
+    )
+    .await?;
+    human::ensure_commit_signed_by(&removed.commit, &governor.station)?;
+    group.install_accepted_commit(&removed, &middle)?;
+    established.install_accepted_commit(&removed, &middle)?;
+    Ok(RekeyedRuntime {
+        group,
+        external,
+        removed,
+        middle,
+    })
 }
 
 fn next_binding(base: &MlsGroupValue) -> Result<arkret::MlsGovernanceBindingPayload> {
