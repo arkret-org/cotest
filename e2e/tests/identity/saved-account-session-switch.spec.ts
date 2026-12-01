@@ -25,11 +25,14 @@ async function currentAccount(page: Page): Promise<SavedAccount> {
   });
 }
 
-async function authorize(page: Page, account: RealOidcAccount): Promise<void> {
+async function beginAuthorization(page: Page): Promise<void> {
   await page.locator(".auth-station-field input").fill(colandBaseUrl());
   await page.locator(".auth-primary").click();
   await expect(page.getByLabel("Username", { exact: true }).or(page.getByLabel("Password", { exact: true })))
     .toBeVisible({ timeout: 30_000 });
+}
+
+async function finishAuthorization(page: Page, account: RealOidcAccount): Promise<void> {
   const changeAccount = page.locator(".login-container").getByRole("button", { name: "Use another account", exact: true });
   if (await changeAccount.isVisible()) await changeAccount.click();
   await submitCoauthPasswordCredentials(page, account);
@@ -38,6 +41,20 @@ async function authorize(page: Page, account: RealOidcAccount): Promise<void> {
   await expect(approve.or(inkson)).toBeVisible({ timeout: 30_000 });
   if (await approve.isVisible()) await approve.click();
   await expect(inkson).toBeVisible({ timeout: 30_000 });
+}
+
+async function authorize(page: Page, account: RealOidcAccount): Promise<void> {
+  await beginAuthorization(page);
+  await finishAuthorization(page, account);
+}
+
+async function expectOnlyOriginalDevice(page: Page, account: SavedAccount): Promise<void> {
+  expect(await currentAccount(page)).toEqual(account);
+  await page.goto("/settings/devices");
+  await expect(page.locator(".device-row-current")).toBeVisible();
+  await expect(page.locator(".device-list .device-row")).toHaveCount(1);
+  await page.goto("/");
+  await expect(page.locator(".shell.app")).toBeVisible();
 }
 
 async function completeNewIdentity(page: Page): Promise<void> {
@@ -336,6 +353,94 @@ test("real saved sessions survive add-account, switch both ways and require Coau
       headings: await page.locator("h1,h2,h3").allTextContents().catch(() => []),
       statuses: await page.locator(".auth-status,.account-handoff-status,.auth-error").allTextContents().catch(() => []),
     }));
+    await context.close();
+  }
+});
+
+test("repeat sign-in reuses saved devices and cancelled sign-ins preserve the selected account @returning-device-gate", async ({ browser, request }) => {
+  test.setTimeout(360_000);
+  const authority = coauthBaseUrl();
+  if (!authority || !optionalEnv("COTEST_REAL_OIDC_LOGIN")) {
+    assertJointStackNotRequired("returning device sign-in");
+    test.skip(true, "requires the real Coauth browser stack");
+    return;
+  }
+  const stamp = Date.now();
+  const first = await registerUnboundCoauthPasswordAccount(request, authority, { handle: `return-first-${stamp}` });
+  const second = await registerUnboundCoauthPasswordAccount(request, authority, { handle: `return-second-${stamp}` });
+  const context = await browser.newContext({
+    baseURL: inksonBaseUrl(),
+    ignoreHTTPSErrors: optionalEnv("COTEST_IGNORE_HTTPS") === "1",
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto("/login");
+    await authorize(page, first);
+    await completeNewIdentity(page);
+    const firstAccount = await currentAccount(page);
+    await addAccount(page);
+    await authorize(page, second);
+    await completeNewIdentity(page);
+    const secondAccount = await currentAccount(page);
+    expect(secondAccount.authority).not.toEqual(firstAccount.authority);
+    await test.step("repeat sign-in and retain the current account's device", async () => {
+      await addAccount(page);
+      await authorize(page, second);
+      await expect(page.locator(".shell.app")).toBeVisible({ timeout: 30_000 });
+      await expectOnlyOriginalDevice(page, secondAccount);
+    });
+    await test.step("a late callback cannot take the account back from another tab", async () => {
+      await addAccount(page);
+      await beginAuthorization(page);
+      const chooser = await context.newPage();
+      try {
+        await chooser.goto("/login");
+        await chooser.getByRole("button", { name: "Back to previous account", exact: true }).click();
+        await expect(chooser.locator(".shell.app")).toBeVisible();
+        expect(await currentAccount(chooser)).toEqual(secondAccount);
+      } finally {
+        await chooser.close();
+      }
+      await finishAuthorization(page, first);
+      await expect(page.locator(".shell.app").or(page.getByText(/sign-in was superseded/i))).toBeVisible();
+      expect(await currentAccount(page)).toEqual(secondAccount);
+      await page.goto("/");
+      await expect(page.locator(".shell.app")).toBeVisible();
+      expect(await currentAccount(page)).toEqual(secondAccount);
+    });
+    await test.step("sign in to the other saved account and retain its device", async () => {
+      await addAccount(page);
+      await authorize(page, first);
+      await expect(page.locator(".shell.app")).toBeVisible({ timeout: 30_000 });
+      await expectOnlyOriginalDevice(page, firstAccount);
+    });
+    await test.step("cancel device setup and resume the previous browser account", async () => {
+      const remote = await registerUnboundCoauthPasswordAccount(request, authority, {
+        handle: `remote-device-${stamp}`,
+      });
+      const otherBrowser = await browser.newContext({
+        baseURL: inksonBaseUrl(),
+        ignoreHTTPSErrors: optionalEnv("COTEST_IGNORE_HTTPS") === "1",
+      });
+      try {
+        const other = await otherBrowser.newPage();
+        await other.goto("/login");
+        await authorize(other, remote);
+        await completeNewIdentity(other);
+        await addAccount(page);
+        await authorize(page, remote);
+        await expect(page.locator(".device-setup-required")).toBeVisible();
+        await page.getByRole("button", { name: "Cancel and return to previous account" }).click();
+        await expect(page.locator(".shell.app")).toBeVisible();
+        expect(await currentAccount(page)).toEqual(firstAccount);
+        await page.reload();
+        await expect(page.locator(".shell.app")).toBeVisible();
+        expect(await currentAccount(page)).toEqual(firstAccount);
+      } finally {
+        await otherBrowser.close();
+      }
+    });
+  } finally {
     await context.close();
   }
 });
