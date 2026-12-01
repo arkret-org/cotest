@@ -95,7 +95,7 @@ async fn run_case(
         .grant_realm_actions_to_client(realm.as_str(), &peer.client, &["ak.mls.commit"])
         .await?;
     let (mut group, ..) = activate(&owner, &realm).await?;
-    let (mut peer_group, founding_add) = add_with_join(
+    let (mut peer_group, founding_add, _) = add_with_join(
         &owner,
         &governor.station,
         &peer,
@@ -103,8 +103,7 @@ async fn run_case(
         &mut group,
         &current(&owner, &realm).await?,
         &[&owner, &peer],
-        if leave { 41 } else { 46 },
-        Some(AdmissionBasis::Preactivation(&original_join)),
+        AdmissionBasis::Preactivation(&original_join),
     )
     .await?;
     let base = current(&owner, &realm).await?;
@@ -307,7 +306,7 @@ async fn run_case(
             &admitted.join.commit_id,
         )
         .await?;
-        let (_, fresh) = add_with_join(
+        let (_, fresh, _) = add_with_join(
             &peer,
             &third.station,
             &newcomer,
@@ -315,8 +314,7 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            51,
-            Some(AdmissionBasis::Reserved(&readmitted, Some(newcomer_keys))),
+            AdmissionBasis::Reserved(&readmitted, Some(newcomer_keys)),
         )
         .await?;
         unique_winner(db, &fresh).await?;
@@ -325,7 +323,7 @@ async fn run_case(
             readmitted.join.commit_id, fresh.commit.commit_id
         );
     } else {
-        let (mut joined, winner) = add_with_join(
+        let (mut joined, winner, original_claim) = add_with_join(
             &peer,
             &third.station,
             &newcomer,
@@ -333,8 +331,7 @@ async fn run_case(
             &mut peer_group,
             &base,
             &[&owner, &peer, &newcomer],
-            48,
-            Some(AdmissionBasis::Reserved(&admitted, Some(newcomer_keys))),
+            AdmissionBasis::Reserved(&admitted, Some(newcomer_keys)),
         )
         .await
         .context("admit the new member and install its authorized Welcome")?;
@@ -349,6 +346,38 @@ async fn run_case(
                 && next.epoch == base.epoch + 1
                 && next.current_key_access_revision == base.current_key_access_revision
         );
+        // Use the new current head. An obsolete base would independently
+        // fail the governance binding before the spent claim can be checked.
+        let mut proposed =
+            ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
+        install_bindings(&mut proposed, &[&owner, &peer, &newcomer]).await?;
+        let (second_event, second_delivery) = prepare_leaf_change(
+            &peer,
+            &newcomer,
+            &mut proposed,
+            &next,
+            &original_claim,
+            true,
+        )
+        .await?;
+        ensure!(second_event.event_id != winner.event.event_id);
+        let repeated = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            approval_signatures: None,
+            recovery_source: None,
+            commit_event: second_event.clone(),
+            welcomes: vec![second_delivery],
+            idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
+        });
+        let (status, problem) = mls::post_json(&peer.client, &repeated).await?;
+        ensure!(
+            status == reqwest::StatusCode::CONFLICT
+                && problem["type"] == "https://arkret.org/problems/duplicate_conflict",
+            "a second Add for the winning claim returned {status} {problem}"
+        );
+        ensure!(occurrences(db, &second_event.event_id).await? == (0, 0));
+        ensure!(current(&owner, &realm).await? == next);
+        unique_winner(db, &winner).await?;
+        eprintln!("same signed claim in distinct Add: duplicate_conflict, zero events and commits");
         let reservation = &admitted.receipt.commitment.reservation;
         let until_expiry = (reservation.expires_at - chrono::Utc::now())
             .to_std()

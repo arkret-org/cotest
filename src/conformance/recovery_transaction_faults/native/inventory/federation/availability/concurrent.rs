@@ -115,17 +115,24 @@ pub(super) async fn run(
         .owned_database_url()
         .context("departing database")?;
     ensure!(db != replica && db != third_db && replica != third_db);
-    let (realm, strand) = create(
+    let (realm, strand) = create_visible(
         governor,
         &[departing, retained],
         "Concurrent authorized Removes",
     )
     .await?;
-    owner
+    let old_join = join(departing, governor, &realm).await?;
+    let observer_join = join(retained, governor, &realm).await?;
+    let admitted = owner
         .client
         .add_member(realm.as_str(), &other.client)
         .await
         .context("admit the second committer")?;
+    let other_join = human::wait_for_committed(
+        &owner.client,
+        &crate::harness::submitted_event_id(&admitted)?,
+    )
+    .await?;
     let grant = owner
         .client
         .grant_realm_actions_to_client(
@@ -135,7 +142,7 @@ pub(super) async fn run(
         )
         .await?;
     let (mut a, ..) = activate(&owner, &realm).await?;
-    let (mut b, first) = add(
+    let (mut b, first, _) = add_with_join(
         &owner,
         &governor.station,
         &other,
@@ -143,12 +150,12 @@ pub(super) async fn run(
         &mut a,
         &current(&owner, &realm).await?,
         &[&owner, &other],
-        61,
+        AdmissionBasis::Preactivation(other_join.commit()),
     )
     .await
     .context("first committer admits the second leaf")?;
     let base = current(&other, &realm).await?;
-    let (_, second) = add(
+    let (_, second, _) = add_with_join(
         &other,
         &governor.station,
         &old,
@@ -156,7 +163,7 @@ pub(super) async fn run(
         &mut b,
         &base,
         &[&owner, &other, &old],
-        62,
+        AdmissionBasis::Preactivation(&old_join),
     )
     .await
     .context("second committer admits the departing leaf")?;
@@ -168,7 +175,7 @@ pub(super) async fn run(
     }
     let base = current(&owner, &realm).await?;
     let roster = [&owner, &other, &old, &observer];
-    let (mut reader, last) = add(
+    let (mut reader, last, _) = add_with_join(
         &owner,
         &governor.station,
         &observer,
@@ -176,7 +183,7 @@ pub(super) async fn run(
         &mut a,
         &base,
         &roster,
-        63,
+        AdmissionBasis::Preactivation(&observer_join),
     )
     .await
     .context("admit independent writer on retained Station")?;

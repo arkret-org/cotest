@@ -231,7 +231,7 @@ async fn run_at_stations(
     let project=governor.controller.create_realm_with(json!({"title":"Remote recovery project","public":false,"join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;
     let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
     let strand = serde_json::from_value(project["default_strand_id"].clone())?;
-    cross_station_agent_join::controller_join(&home, &governor, &realm)
+    let home_join = cross_station_agent_join::controller_join(&home, &governor, &realm)
         .await
         .context("real H member joins G")?;
     governor
@@ -300,10 +300,16 @@ async fn run_at_stations(
     let old_identity = welcome::publish_one(&h)
         .await
         .context("old endpoint publishes actual key package")?;
-    let (claim, _, intent) =
-        welcome::claim_for(&g, &governor.station, &fixture.server, &h, &scope, 37)
-            .await
-            .context("G claims H's actual pre-fence package")?;
+    let (claim, _, intent) = welcome::claim_first_leaf(
+        &g,
+        &governor.station,
+        &fixture.server,
+        &h,
+        &availability::current(&g, &realm).await?,
+        &home_join,
+    )
+    .await
+    .context("G claims H's actual pre-fence package")?;
     ensure!(claim.claims.len() == 1);
     let binding = arkret::MlsGovernanceBindingPayload::new(
         scope.clone(),

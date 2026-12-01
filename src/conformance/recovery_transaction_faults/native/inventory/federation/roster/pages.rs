@@ -94,18 +94,10 @@ pub(in super::super) async fn run(
         members.push(member);
         let base = availability::current(owner, &head.event.realm_id).await?;
         ensure!(base.current_mls_commit_event_ref == head.event.event_id);
-        let (_, accepted) = availability::join_and_add(
-            owner,
-            governor,
-            member,
-            home,
-            owner_group,
-            &base,
-            &members,
-            80 + 16 * ordinal as u8,
-        )
-        .await
-        .with_context(|| format!("durable ordinary Add {}", ordinal + 1))?;
+        let (_, accepted) =
+            availability::join_and_add(owner, governor, member, home, owner_group, &base, &members)
+                .await
+                .with_context(|| format!("durable ordinary Add {}", ordinal + 1))?;
         ensure!(replacement_group.install_accepted_commit(&accepted, &base)? == base.epoch + 1);
         expected.push(accepted.event.event_id.clone());
         head = accepted;

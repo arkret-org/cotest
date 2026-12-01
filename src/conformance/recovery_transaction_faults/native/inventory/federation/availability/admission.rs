@@ -13,7 +13,7 @@ use chrono::{Duration, Utc};
 use super::*;
 use crate::scenarios::mls_lifecycle_live as lifecycle;
 
-pub(super) struct Admission {
+pub(in super::super) struct Admission {
     pub join: RealmCommit,
     member_event: Event,
     executor_custody: ExecutorCustody,
@@ -464,6 +464,16 @@ pub(super) async fn require_former_join_refused_at_origin(
     former_join: &arkret_wire::RealmCommitId,
 ) -> Result<()> {
     let request = signed_claim_request(owner, origin, target, station, admission, former_join)?;
+    let mut missing = request.clone();
+    missing.target_membership_commit_id = None;
+    ensure!(missing.validate_shape().is_err());
+    let (status, body) = lifecycle::post_claim(&owner.client, &missing).await?;
+    let problem: serde_json::Value = serde_json::from_slice(&body)?;
+    ensure!(
+        status.is_client_error()
+            && problem["type"] == "https://arkret.org/problems/schema_violation",
+        "post-join claim missing J returned {status} {problem}"
+    );
     let (status, body) = lifecycle::post_claim(&owner.client, &request).await?;
     let problem: serde_json::Value = serde_json::from_slice(&body)?;
     ensure!(
@@ -479,6 +489,14 @@ pub(super) async fn require_former_join_refused_at_origin(
         !retained,
         "C stored a fresh intent for the former membership generation"
     );
+    let request_id = request.claim_request_id.to_string();
+    let source = request.service_binding.source_id.to_string();
+    let allocated: bool = query(station.owned_database_url().context("H claim database")?, move |db| {
+        Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM peer_keypackage_claims WHERE source_id=$1 AND claim_request_id=$2 AND outcome IS NOT NULL)",
+            &[&source, &request_id])?.get(0))
+    }).await?;
+    ensure!(!allocated, "H issued a package for a missing or former J");
+    eprintln!("C refused missing J and former J; no source intent or H allocation");
     Ok(())
 }
 
@@ -550,15 +568,28 @@ pub(super) async fn claim(
                 .as_ref()
                 .context("receipt digest")?
                 .to_string();
-            let (slots,packages): (i64,i64) = query(db, move |connection| {
-                let row = connection.query_one("SELECT count(*),COUNT(DISTINCT p.keypackage_id)
-                    FROM mls_post_join_allocations a JOIN peer_keypackage_claims p USING (source_id,claim_request_id)
-                    WHERE a.join_commit_id=$1 AND a.receipt_digest=$2",&[&join,&digest])?;
-                Ok((row.get(0),row.get(1)))
+            let scope = serde_json::to_value(&r.effective_scope)?;
+            let actor = serde_json::to_value(&r.target.actor_id)?;
+            let (slots, packages): (i64, i64) = query(db, move |connection| {
+                // Count issued packages independently of the slot table. An unbound
+                // allocation would be invisible to an inner join through that table.
+                let row = connection.query_one(
+                    "SELECT
+                        (SELECT count(*) FROM mls_post_join_allocations
+                         WHERE join_commit_id=$1 AND receipt_digest=$2),
+                        (SELECT count(DISTINCT (p.source_id,p.claim_request_id,c->>'claim_id',c->>'keypackage_ref'))
+                         FROM peer_keypackage_claims p
+                         CROSS JOIN LATERAL jsonb_array_elements(p.outcome->'claims') c
+                         WHERE c->'actor_id'=$3 AND c->'claim_attestation'->'effective_scope'=$4
+                           AND (c->'claim_attestation'->>'target_membership_commit_id'=$1
+                                OR c->'claim_attestation'->>'target_membership_commit_id' IS NULL))",
+                    &[&join, &digest, &actor, &scope],
+                )?;
+                Ok((row.get(0), row.get(1)))
             }).await?;
             ensure!(
                 (slots, packages) == (1, 1),
-                "H retained {slots} allocations and {packages} packages after replay"
+                "H retained {slots} allocation slots and issued {packages} packages after replay"
             );
             eprintln!(
                 "H recovered join {} with one durable allocation and one package",
@@ -661,8 +692,7 @@ pub(super) async fn author_offline(
         &mut gs,
         &current(&owner, &realm).await?,
         &[&owner, &executor],
-        69,
-        Some(AdmissionBasis::Preactivation(&cj)),
+        AdmissionBasis::Preactivation(&cj),
     )
     .await?;
     let base = current(&owner, &realm).await?;

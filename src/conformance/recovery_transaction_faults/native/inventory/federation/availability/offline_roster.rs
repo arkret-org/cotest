@@ -113,7 +113,7 @@ pub(super) async fn run(
         .await
         .context("authorize the remote member to submit MLS Commits")?;
     let (mut gs, ..) = activate(&owner, &realm).await?;
-    let (mut cs, _) = add_with_join(
+    let (mut cs, ..) = add_with_join(
         &owner,
         &g.station,
         &committer,
@@ -121,8 +121,7 @@ pub(super) async fn run(
         &mut gs,
         &current(&owner, &realm).await?,
         &[&owner, &committer],
-        61,
-        Some(AdmissionBasis::Preactivation(&cj)),
+        AdmissionBasis::Preactivation(&cj),
     )
     .await?;
     if case == Case::Approval {

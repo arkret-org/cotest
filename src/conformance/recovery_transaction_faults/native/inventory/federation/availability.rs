@@ -31,23 +31,6 @@ pub(super) async fn current(owner: &Member, realm: &RealmId) -> Result<MlsGroupV
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn add(
-    owner: &Member,
-    governor: &ArkretServer,
-    target: &Member,
-    site: &ArkretServer,
-    group: &mut ArkretMlsGroup,
-    base: &MlsGroupValue,
-    members: &[&Member],
-    seed: u8,
-) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
-    add_with_join(
-        owner, governor, target, site, group, base, members, seed, None,
-    )
-    .await
-}
-
 /// Join an already active encrypted group using the target's original reservation.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn join_and_add(
@@ -58,7 +41,6 @@ pub(super) async fn join_and_add(
     group: &mut ArkretMlsGroup,
     base: &MlsGroupValue,
     members: &[&Member],
-    seed: u8,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let admission = admission::join(
         governor,
@@ -79,19 +61,19 @@ pub(super) async fn join_and_add(
         group,
         base,
         members,
-        seed,
-        Some(AdmissionBasis::Reserved(&admission, None)),
+        AdmissionBasis::Reserved(&admission, None),
     )
     .await
+    .map(|(joined, accepted, _)| (joined, accepted))
 }
 
-enum AdmissionBasis<'a> {
+pub(super) enum AdmissionBasis<'a> {
     Preactivation(&'a arkret_wire::RealmCommit),
     Reserved(&'a admission::Admission, Option<&'a std::path::Path>),
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn add_with_join(
+pub(super) async fn add_with_join(
     owner: &Member,
     governor: &ArkretServer,
     target: &Member,
@@ -99,34 +81,53 @@ async fn add_with_join(
     group: &mut ArkretMlsGroup,
     base: &MlsGroupValue,
     members: &[&Member],
-    seed: u8,
-    admission: Option<AdmissionBasis<'_>>,
-) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
+    admission: AdmissionBasis<'_>,
+) -> Result<(
+    ArkretMlsGroup,
+    CommittedEventFullView,
+    arkret_models_crypto::KeyPackageClaimRecord,
+)> {
     let before = group.retained_verified_leaf_bindings()?;
     let retained = match &admission {
-        Some(AdmissionBasis::Reserved(_, directory)) => *directory,
+        AdmissionBasis::Reserved(_, directory) => *directory,
         _ => None,
     };
     let fresh = welcome::publish_one_retaining(target, retained).await?;
     let (claim, _, intent) = match admission {
-        Some(AdmissionBasis::Reserved(a, _)) => {
+        AdmissionBasis::Reserved(a, _) => {
             admission::claim(owner, governor, target, site, a).await?
         }
-        Some(AdmissionBasis::Preactivation(join)) => {
+        AdmissionBasis::Preactivation(join) => {
             welcome::claim_first_leaf(owner, governor, site, target, base, join).await?
         }
-        None => {
-            welcome::claim_for(owner, governor, site, target, &base.effective_scope, seed).await?
-        }
     };
-    let (event, welcome) = prepare_add(owner, target, group, base, &claim.claims[0]).await?;
+    let [record]: [_; 1] = claim
+        .claims
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("ordinary admission did not issue exactly one KeyPackage"))?;
+    let (event, welcome) = prepare_add(owner, target, group, base, &record).await?;
     let winner = welcome::submit_mls_commit(owner, &event, std::slice::from_ref(&welcome)).await?;
     let (_, token) = welcome::wait_for_welcome(target, &welcome).await?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
+    let proof = &record.claim_attestation;
+    ensure!(
+        proof.target_membership_commit_id.as_ref() == intent.target_membership_commit_id.as_ref()
+    );
+    eprintln!(
+        "accepted Add {} claim {} H_claimed_at_ms={} G_committed_at_ms={} current_J={}",
+        winner.commit_id,
+        proof.claim_id,
+        proof.claimed_at.timestamp_millis(),
+        winner.committed_at.timestamp_millis(),
+        proof
+            .target_membership_commit_id
+            .as_ref()
+            .context("ordinary Add missing J")?,
+    );
     group.install_accepted_commit(&accepted, base)?;
     let installed_key =
-        retained.map(|dir| welcome::private_package_path(dir, &claim.claims[0].keypackage_ref));
+        retained.map(|dir| welcome::private_package_path(dir, &record.keypackage_ref));
     let identity = match &installed_key {
         Some(path) => arkret::ArkretMlsIdentity::restore_from_private_state(
             target.actor.clone(),
@@ -167,13 +168,13 @@ async fn add_with_join(
     crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
         target,
         &intent.claim_request_id,
-        &claim.claims[0],
+        &record,
         &welcome,
         &base.effective_scope,
         joined.epoch(),
     )
     .await?;
-    Ok((joined, accepted))
+    Ok((joined, accepted, record))
 }
 
 async fn prepare_add(
@@ -183,6 +184,17 @@ async fn prepare_add(
     base: &MlsGroupValue,
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
 ) -> Result<(Event, arkret_wire::MlsWelcomeDelivery)> {
+    prepare_leaf_change(owner, target, group, base, claim, false).await
+}
+
+async fn prepare_leaf_change(
+    owner: &Member,
+    target: &Member,
+    group: &mut ArkretMlsGroup,
+    base: &MlsGroupValue,
+    claim: &arkret_models_crypto::KeyPackageClaimRecord,
+    replace: bool,
+) -> Result<(Event, arkret_wire::MlsWelcomeDelivery)> {
     let binding = MlsGovernanceBindingPayload::new(
         base.effective_scope.clone(),
         Some(base.current_mls_commit_event_ref.clone()),
@@ -190,10 +202,12 @@ async fn prepare_add(
         base.epoch + 1,
         base.current_key_access_revision,
     )?;
-    let add = group.add_member_with_governance_binding(
-        &mls::claimed_keypackage_record(claim, target)?,
-        &binding,
-    )?;
+    let package = mls::claimed_keypackage_record(claim, target)?;
+    let add = if replace {
+        group.replace_member_endpoint(&package, &target.actor, Some(&binding))?
+    } else {
+        group.add_member_with_governance_binding(&package, &binding)?
+    };
     let payload = mls::commit_payload_with_public_material(
         &owner.client,
         group,
@@ -343,19 +357,7 @@ async fn remove_candidate(
         idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
     })
 }
-pub(super) async fn create(
-    governor: &ActualAgentDeployment,
-    members: &[&ActualAgentDeployment],
-    title: &str,
-) -> Result<(RealmId, String)> {
-    let project = create_visible(governor, members, title).await?;
-    for member in members {
-        join(member, governor, &project.0).await?;
-    }
-    Ok(project)
-}
-
-async fn join(
+pub(super) async fn join(
     member: &ActualAgentDeployment,
     governor: &ActualAgentDeployment,
     realm: &RealmId,
@@ -372,7 +374,7 @@ async fn join(
     Ok(accepted)
 }
 
-async fn create_visible(
+pub(super) async fn create_visible(
     governor: &ActualAgentDeployment,
     members: &[&ActualAgentDeployment],
     title: &str,
@@ -492,17 +494,20 @@ async fn run_with_deployments(
         .context("retained db")?
         .to_owned();
     ensure!(governor_db != home_db && governor_db != third_db && home_db != third_db);
-    let (realm, strand) = create(
+    let (realm, strand) = create_visible(
         &governor,
         &[&home, &third],
         "Exclusion with independent member Stations",
     )
     .await?;
     let (control, control_strand) =
-        create(&governor, &[&third], "Independent encrypted control").await?;
+        create_visible(&governor, &[&third], "Independent encrypted control").await?;
+    let old_join = join(&home, &governor, &realm).await?;
+    let peer_join = join(&third, &governor, &realm).await?;
+    let control_join = join(&third, &governor, &control).await?;
     kick_device.client.track_controlled_realm(&realm);
     let (mut control_sender, ..) = activate(&owner, &control).await?;
-    let (mut control_reader, control_add) = add(
+    let (mut control_reader, control_add, _) = add_with_join(
         &owner,
         &governor.station,
         &peer,
@@ -510,12 +515,12 @@ async fn run_with_deployments(
         &mut control_sender,
         &current(&owner, &control).await?,
         &[&owner, &peer],
-        22,
+        AdmissionBasis::Preactivation(&control_join),
     )
     .await
     .context("add healthy control reader")?;
     let (mut governor_group, ..) = activate(&owner, &realm).await?;
-    let (mut old_group, _) = add(
+    let (mut old_group, ..) = add_with_join(
         &owner,
         &governor.station,
         &old,
@@ -523,12 +528,12 @@ async fn run_with_deployments(
         &mut governor_group,
         &current(&owner, &realm).await?,
         &[&owner, &old],
-        31,
+        AdmissionBasis::Preactivation(&old_join),
     )
     .await
     .context("add departing holder")?;
     let base = current(&owner, &realm).await?;
-    let (mut peer_group, last) = add(
+    let (mut peer_group, last, _) = add_with_join(
         &owner,
         &governor.station,
         &peer,
@@ -536,7 +541,7 @@ async fn run_with_deployments(
         &mut governor_group,
         &base,
         &[&owner, &old, &peer],
-        32,
+        AdmissionBasis::Preactivation(&peer_join),
     )
     .await
     .context("add surviving holder")?;

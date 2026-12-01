@@ -521,8 +521,7 @@ pub(super) async fn run(
             &mut group,
             &current(&owner, &realm).await?,
             &[&owner, &committer],
-            67,
-            Some(AdmissionBasis::Preactivation(&cj)),
+            AdmissionBasis::Preactivation(&cj),
         )
         .await?;
         let base = current(&owner, &realm).await?;

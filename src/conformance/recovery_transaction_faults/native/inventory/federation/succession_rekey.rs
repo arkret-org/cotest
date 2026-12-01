@@ -19,17 +19,14 @@ struct Baseline {
     leaves: Vec<arkret::MlsVerifiedLeafBinding>,
 }
 
-async fn setup(
-    owner: &ActualAgentDeployment,
-    peer: &ActualAgentDeployment,
-    seed: u8,
-) -> Result<Baseline> {
+async fn setup(owner: &ActualAgentDeployment, peer: &ActualAgentDeployment) -> Result<Baseline> {
     let a = Member::from_client(owner.controller.clone(), owner.account.clone())?;
     let b = Member::from_client(peer.controller.clone(), peer.account.clone())?;
     let (realm, _) =
-        availability::create(owner, &[peer], "Overlapping personal recoveries").await?;
+        availability::create_visible(owner, &[peer], "Overlapping personal recoveries").await?;
+    let join = availability::join(peer, owner, &realm).await?;
     let (mut group, ..) = activate(&a, &realm).await?;
-    let (_, original) = availability::add(
+    let (_, original, _) = availability::add_with_join(
         &a,
         &owner.station,
         &b,
@@ -37,7 +34,7 @@ async fn setup(
         &mut group,
         &availability::current(&a, &realm).await?,
         &[&a, &b],
-        seed,
+        availability::AdmissionBasis::Preactivation(&join),
     )
     .await?;
     let base = availability::current(&a, &realm).await?;
@@ -221,10 +218,10 @@ pub(super) async fn run(
     home: ActualAgentDeployment,
     governor: ActualAgentDeployment,
 ) -> Result<()> {
-    let local = setup(&home, &governor, 83)
+    let local = setup(&home, &governor)
         .await
         .context("establish locally governed Realm")?;
-    let remote = setup(&governor, &home, 84)
+    let remote = setup(&governor, &home)
         .await
         .context("establish remotely governed Realm")?;
     let db = home
