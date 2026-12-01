@@ -467,8 +467,15 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
   // Cut only delivery of the exact original already accepted by the Station.
   const originalPath = (url: URL) => decodeURIComponent(url.pathname) === `/_arkret/self/committed-events/${originalEvent}`;
   let withheld = 0;
+  let earlierOriginal: Buffer | undefined;
   await user.page.route(originalPath, async route => {
     if (route.request().method() !== "GET") return route.continue();
+    if (!earlierOriginal) {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      earlierOriginal = await response.body();
+      await response.dispose();
+    }
     withheld++;
     await route.abort("failed");
   });
@@ -500,6 +507,32 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     expect(Number(afterBlob)).toBeLessThan(Number(total));
   } finally {
     await user.page.unroute(blobPath);
+  }
+  // Replay the earlier authentic profile and its covering Commit at the
+  // later avatar Event's address. Both originals belong to the same PCR.
+  const avatarOriginalPath = (url: URL) =>
+    decodeURIComponent(url.pathname) === `/_arkret/self/committed-events/${avatar.event}`;
+  if (!earlierOriginal) throw new Error("Missing earlier accepted profile response");
+  const staleResponse = earlierOriginal;
+  let staleReads = 0;
+  await user.page.route(avatarOriginalPath, async route => {
+    if (route.request().method() !== "GET") return route.continue();
+    staleReads++;
+    await route.fulfill({ status: 200, contentType: "application/json", body: staleResponse });
+  });
+  try {
+    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
+    await restore.click();
+    await expect(panel).toContainText(`Could not read personal original ${avatar.event}.`, { timeout: 120_000 });
+    expect(staleReads).toBeGreaterThan(0);
+    await panel.locator(".refresh-personal-history").click();
+    await expect(panel).toContainText(incomplete, { timeout: 120_000 });
+    const [, afterReplay, replayTotal] = (await panel.innerText()).match(incomplete)!;
+    expect(Number(afterReplay)).toBeGreaterThan(Number(saved));
+    expect(Number(afterReplay)).toBeLessThan(Number(total));
+    expect(replayTotal).toBe(total);
+  } finally {
+    await user.page.unroute(avatarOriginalPath);
   }
   await enterSecretText(user.page, panel.locator("input[type=password]"), words);
   await restore.click();
