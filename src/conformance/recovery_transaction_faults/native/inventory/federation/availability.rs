@@ -5,6 +5,7 @@ mod concurrent;
 mod intake;
 mod newcomer;
 mod offline_roster;
+mod own_terminal;
 mod personal;
 mod reconnect;
 
@@ -448,6 +449,10 @@ async fn run_with_deployments(
             admission::author_offline(&governor, &mut home, &third, case)
         })
         .await;
+    }
+    if case == "three_station_own_terminal_custody" {
+        return crate::harness::heap_future(|| own_terminal::run(&mut governor, &mut home, &third))
+            .await;
     }
     if case == "three_station_encrypted_join_routes" {
         return crate::harness::heap_future(|| intake::run(&mut governor, &mut home, &third)).await;

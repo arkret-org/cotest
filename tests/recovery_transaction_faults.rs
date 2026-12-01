@@ -68,6 +68,15 @@ async fn three_station_unkeyed_membership() -> Result<()> {
 /// Author, target and committer retain their distinct roles across encrypted join routes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_own_terminal_custody() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_own_terminal_custody",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
 async fn three_station_encrypted_join_routes() -> Result<()> {
     cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
         "three_station_encrypted_join_routes",

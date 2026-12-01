@@ -312,7 +312,10 @@ async fn deny_peer(
     Ok(())
 }
 
-async fn wait_for_replica_cut(url: &str, commit: &arkret_wire::RealmCommit) -> Result<()> {
+pub(crate) async fn wait_for_replica_cut(
+    url: &str,
+    commit: &arkret_wire::RealmCommit,
+) -> Result<()> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         let url = url.to_owned();

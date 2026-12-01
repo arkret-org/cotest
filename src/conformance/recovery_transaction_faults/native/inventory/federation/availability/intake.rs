@@ -9,13 +9,40 @@ async fn submit(
     author: &Member,
     prepared: &admission::PreparedAdmission,
 ) -> Result<Option<arkret_wire::RealmCommit>> {
-    let response = crate::harness::send_recorded(
+    membership_outcome(send_membership(author, prepared).await?, prepared)
+}
+
+async fn send_membership(
+    author: &Member,
+    prepared: &admission::PreparedAdmission,
+) -> Result<crate::harness::RecordedResponse> {
+    crate::harness::send_recorded(
         author
             .client
             .post("/_arkret/self/events")
             .json(&prepared.submission),
     )
-    .await?;
+    .await
+}
+
+async fn competing_outcome(
+    author: &Member,
+    prepared: &admission::PreparedAdmission,
+    response: crate::harness::RecordedResponse,
+) -> Result<Option<arkret_wire::RealmCommit>> {
+    if response.status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+        let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
+        ensure!(problem.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable));
+        // Both initial requests finished. Resolve the same signed original at the new cut.
+        return submit(author, prepared).await;
+    }
+    membership_outcome(response, prepared)
+}
+
+fn membership_outcome(
+    response: crate::harness::RecordedResponse,
+    prepared: &admission::PreparedAdmission,
+) -> Result<Option<arkret_wire::RealmCommit>> {
     if response.status.is_client_error() {
         let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
         ensure!(
@@ -31,7 +58,11 @@ async fn submit(
         "membership submission: {}",
         response.context()
     );
-    match serde_json::from_value::<AuthoritySubmitResponseBody>(response.json()?)? {
+    let result: AuthoritySubmitResponseBody = serde_json::from_value(response.json()?)?;
+    result.validate_for_request(&arkret_wire::AuthoritySubmitRequestBody::Event(
+        prepared.submission.clone(),
+    ))?;
+    match result {
         AuthoritySubmitResponseBody::Accepted { commit, .. } => Ok(Some(commit)),
         AuthoritySubmitResponseBody::Rejected { reason_code, .. } => {
             ensure!(
@@ -43,7 +74,7 @@ async fn submit(
     }
 }
 
-async fn knock(target: &Member, governor: &ArkretServer, realm: &RealmId) -> Result<()> {
+pub(super) async fn knock(target: &Member, governor: &ArkretServer, realm: &RealmId) -> Result<()> {
     let request = RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
     human::prepare_join(
         &target.client,
@@ -76,13 +107,45 @@ async fn change_membership(
             human::membership_payload(realm.as_str(), target.account.clone(), membership, reason)?,
         )
         .await?;
-    human::submit_and_expect_commit(
+    let submission = crate::publication::initial_submission(event.clone(), "")?;
+    let response =
+        crate::harness::send_recorded(target.client.post("/_arkret/self/events").json(&submission))
+            .await?;
+    ensure!(
+        response.status == reqwest::StatusCode::OK,
+        "first own membership submission failed: {}",
+        response.context()
+    );
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(response.json()?)?;
+    outcome.validate_for_request(&arkret_wire::AuthoritySubmitRequestBody::Event(
+        submission.clone(),
+    ))?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        anyhow::bail!("first own membership submission was not accepted");
+    };
+    arkret::VerifiedProducerEvent::verify(
+        submission.event,
+        &arkret::ProducerVerificationContext {
+            actor: target.actor.clone(),
+            verification_method: target.method.clone(),
+            public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: target.key.verifying_key().to_bytes().to_vec(),
+            },
+            digest_suite: realm.digest_suite_code().digest_suite(),
+        },
+    )?;
+    ensure!(commit.event_ref == event.event_id);
+    let replay = human::submit_and_expect_commit(
         &target.client,
         &target.account,
         target.device.as_str(),
         &event,
     )
     .await?;
+    ensure!(
+        replay == commit,
+        "membership replay changed the winning Commit"
+    );
     Ok(())
 }
 
@@ -171,6 +234,30 @@ impl<'a> EntryGate<'a> {
     }
 }
 
+async fn create_replicated_link(
+    committer_station: &ArkretServer,
+    owner: &Member,
+    realm: &RealmId,
+    lifetime_seconds: i64,
+) -> Result<(
+    arkret_models_collaboration::governance::realm_invite_link::RealmInviteLinkSecret,
+    Event,
+)> {
+    let (secret, event) = links::create(owner, realm, 1, lifetime_seconds).await?;
+    let creation =
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(&owner.client, &event.event_id)
+            .await?;
+    // The issuer needs a verified local cut. Do not read the private link through the issuer.
+    crate::scenarios::signal_live::wait_for_replica_cut(
+        committer_station
+            .owned_database_url()
+            .context("committer database")?,
+        &creation.commit,
+    )
+    .await?;
+    Ok((secret, event))
+}
+
 async fn competing_link(
     gate: &EntryGate<'_>,
     c: &ArkretServer,
@@ -188,7 +275,7 @@ async fn competing_link(
     links::publish_link_preview_policy(owner, realm).await?;
     // A signed reservation alone cannot spend a link after the applicant withdrew their knock.
     let first = targets[0];
-    let (withdrawn_secret, creation) = links::create(owner, realm, 1, 3600).await?;
+    let (withdrawn_secret, creation) = create_replicated_link(c, owner, realm, 3600).await?;
     let withdrawn_link = RealmInviteLinkId::from_event_id(&creation.event_id);
     links::prepare(first, g, realm, &withdrawn_link, &withdrawn_secret).await?;
     let event = links::accept_event(first, realm, &withdrawn_link, &withdrawn_secret).await?;
@@ -210,7 +297,7 @@ async fn competing_link(
     ensure!(links::uses(&links::footprint(g, realm).await?, &withdrawn_link) == 0);
     knock(first, g, realm).await?;
     // Isolate expiry while both the knock and the longer-lived reservation are current.
-    let (secret, creation) = links::create(owner, realm, 1, 62).await?;
+    let (secret, creation) = create_replicated_link(c, owner, realm, 62).await?;
     let expiring_link = RealmInviteLinkId::from_event_id(&creation.event_id);
     let expires: chrono::DateTime<chrono::Utc> = serde_json::from_value(
         creation
@@ -229,7 +316,7 @@ async fn competing_link(
     let database = g.owned_database_url().context("G database")?;
     no_governing_event(database, &expiring.submission.event.event_id).await?;
     ensure!(links::uses(&links::footprint(g, realm).await?, &expiring_link) == 0);
-    let (secret, creation) = links::create(owner, realm, 1, 3600).await?;
+    let (secret, creation) = create_replicated_link(c, owner, realm, 3600).await?;
     let link = RealmInviteLinkId::from_event_id(&creation.event_id);
     let mut prepared = Vec::new();
     for target in targets {
@@ -239,10 +326,12 @@ async fn competing_link(
         prepared.push(admission::reserve(g, c, committer, target, target, base, event).await?);
     }
     ensure!(links::uses(&links::footprint(g, realm).await?, &link) == 0);
-    let (first, second) = tokio::try_join!(
-        submit(targets[0], &prepared[0]),
-        submit(targets[1], &prepared[1])
-    )?;
+    let (first, second) = tokio::join!(
+        send_membership(targets[0], &prepared[0]),
+        send_membership(targets[1], &prepared[1])
+    );
+    let first = competing_outcome(targets[0], &prepared[0], first?).await?;
+    let second = competing_outcome(targets[1], &prepared[1], second?).await?;
     let (winner, commit) = match (first, second) {
         (Some(commit), None) => (0, commit),
         (None, Some(commit)) => (1, commit),
@@ -257,7 +346,7 @@ async fn competing_link(
     ensure!(links::uses(&links::footprint(g, realm).await?, &link) == 1);
     // The losing applicant still has a knock. Even an unused link cannot override a later ban.
     let loser = targets[1 - winner];
-    let (secret, creation) = links::create(owner, realm, 1, 3600).await?;
+    let (secret, creation) = create_replicated_link(c, owner, realm, 3600).await?;
     let unused_link = RealmInviteLinkId::from_event_id(&creation.event_id);
     links::prepare(loser, g, realm, &unused_link, &secret).await?;
     let accept = links::accept_event(loser, realm, &unused_link, &secret).await?;
