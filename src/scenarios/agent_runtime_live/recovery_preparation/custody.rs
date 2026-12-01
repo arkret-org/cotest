@@ -314,12 +314,16 @@ pub(super) async fn complete(
             .await?
             == bytes
     );
+    let coverage = checkpoint::verify_coverage(&agent.runtime, inventory).await?;
+    ensure!(coverage.head == state.coverage_head_digest);
     ensure!(
-        checkpoint::coverage_head(&agent.runtime, inventory).await? == state.coverage_head_digest
+        coverage.protected_originals.as_slice()
+            == std::slice::from_ref(&initial.profile.commit().event_ref),
+        "Agent ready requires reopening every encrypted original in the frozen PCR"
     );
     state.state = ContentRecoveryState::Ready;
     state.cleanup_completed = true;
-    state.restored_event_count = inventory.pcr_cut.stream_position + 1;
+    state.restored_event_count = coverage.originals;
     state.cleanup_inventory_digest = Some(arkret_crypto::content_history::recovery_cleanup_digest(
         inventory, &cleanup,
     )?);

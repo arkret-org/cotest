@@ -475,7 +475,9 @@ async fn exercise(
     if let Some(remote) = remote {
         crate::harness::heap_future(|| remote.recover(&successor, &inventory)).await?;
     } else {
-        let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
+        let head = checkpoint::verify_coverage(&deployment.controller, &inventory)
+            .await?
+            .head;
         let pending = crate::harness::heap_future(|| {
             checkpoint::pending(&successor, &inventory, reference, head)
         })

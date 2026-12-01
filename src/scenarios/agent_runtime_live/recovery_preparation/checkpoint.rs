@@ -6,10 +6,18 @@ use arkret_wire::{BlobRef, CommittedEventView, StreamScanDirection, StreamScanRe
 use super::*;
 use crate::harness::CanonicalJsonBody;
 
-pub(super) async fn coverage_head(
+pub(super) struct VerifiedCoverage {
+    pub head: arkret_wire::Hash,
+    pub originals: u64,
+    pub protected_originals: Vec<arkret_wire::EventId>,
+}
+
+pub(super) async fn verify_coverage(
     custodian: &TestActorClient,
     inventory: &ContentRecoveryInventory,
-) -> Result<arkret_wire::Hash> {
+) -> Result<VerifiedCoverage> {
+    use arkret_event_draft::EventContentEnvelopesExt as _;
+    let mut protected_originals = Vec::new();
     let mut coverage = None;
     let mut after = None;
     let cut = &inventory.pcr_cut;
@@ -41,6 +49,9 @@ pub(super) async fn coverage_head(
                 .as_mut()
                 .context("missing PCR genesis")?
                 .append(&original)?;
+            if !original.event.event_content_envelopes()?.is_empty() {
+                protected_originals.push(original.event.event_id.clone());
+            }
             after = Some(original.commit.stream_position);
             if after == Some(cut.stream_position) {
                 ensure!(original.commit.commit_id == cut.commit_id);
@@ -48,12 +59,17 @@ pub(super) async fn coverage_head(
             }
         }
     }
-    Ok(coverage
-        .context("empty PCR coverage")?
-        .finish()?
-        .pop()
-        .context("empty PCR coverage pages")?
-        .page_digest)
+    let pages = coverage.context("empty PCR coverage")?.finish()?;
+    let originals = pages.iter().map(|page| page.entries.len()).sum::<usize>();
+    Ok(VerifiedCoverage {
+        head: pages
+            .last()
+            .context("empty PCR coverage pages")?
+            .page_digest
+            .clone(),
+        originals: u64::try_from(originals)?,
+        protected_originals,
+    })
 }
 
 pub(super) async fn pending(
