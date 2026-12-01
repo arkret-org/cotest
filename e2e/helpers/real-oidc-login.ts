@@ -112,8 +112,10 @@ export async function hardLogoutViaAccountPage(
   jointPage: JointUserPage,
 ): Promise<void> {
   const page = jointPage.page;
-  await page.getByRole("link", { name: "Account", exact: true }).click();
-  await page.locator(".account-page").getByRole("button", { name: "Sign out of this account", exact: true }).click();
+  await page.locator(".rail-account").click();
+  await page.locator(".account-page-settings").click();
+  await page.locator(".settings-nav-item-account").click();
+  await page.locator(".settings-session-card").getByRole("button", { name: "Sign out of this account", exact: true }).click();
   await expect(page.locator(".auth-panel:not(.registration-panel)")).toBeVisible({
     timeout: 60_000,
   });

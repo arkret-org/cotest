@@ -54,9 +54,22 @@ async function completeNewIdentity(page: Page): Promise<void> {
   await expect(page.locator(".shell.app")).toBeVisible({ timeout: 30_000 });
 }
 
+async function openSwitchAccounts(page: Page): Promise<void> {
+  if (await page.getByRole("button", { name: "Manage accounts", exact: true }).isVisible()) return;
+  const switchAccounts = page.getByRole("button", { name: "Switch accounts", exact: true });
+  if (!(await switchAccounts.isVisible())) await page.locator(".rail-account").click();
+  await switchAccounts.click();
+}
+
+async function openManageAccounts(page: Page) {
+  await openSwitchAccounts(page);
+  await page.getByRole("button", { name: "Manage accounts", exact: true }).click();
+  return page.getByRole("dialog", { name: "Manage accounts", exact: true });
+}
+
 async function addAccount(page: Page): Promise<void> {
-  await page.locator(".rail-account").click();
-  await page.locator(".account-page").locator(".account-picker__add").click();
+  const manager = await openManageAccounts(page);
+  await manager.getByRole("button", { name: "Sign in to another account", exact: true }).click();
   await expect(page.locator(".auth-panel")).toBeVisible();
   await expect(page.locator(".account-page")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Back to previous account", exact: true })).toBeVisible();
@@ -64,16 +77,12 @@ async function addAccount(page: Page): Promise<void> {
 }
 
 function accountCard(page: Page, account: SavedAccount) {
-  const station = account.server_url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const accountPage = page.locator(".account-page");
-  return accountPage.locator(".account-switch-row").filter({ hasText: account.authority.principal_id })
-    .and(accountPage.getByRole("button", { name: new RegExp(station) }));
+  return page.getByRole("button", { name: account.authority.principal_id })
+    .and(page.getByRole("button", { name: account.server_url }));
 }
 
 async function selectSavedAccount(page: Page, account: SavedAccount): Promise<void> {
-  if (!(await page.locator(".account-page").isVisible())) {
-    await page.locator(".rail-account").click();
-  }
+  await openSwitchAccounts(page);
   // The previous account's already-issued request may finish during retirement.
   // Require a real successful response for the selected principal as well as
   // the matching published account; a local metadata change alone cannot pass.
@@ -147,8 +156,8 @@ test("real saved sessions survive add-account, switch both ways and require Coau
       await expect(page).toHaveURL(/\/account$/);
       await expect(accountPage).toBeVisible();
       await page.setViewportSize(viewport);
-      await expect(settings).toBeHidden();
-      await expect(page.locator(".rail-settings")).toBeVisible();
+      await expect(settings).toBeVisible();
+      await expect(page.locator(".rail-settings")).toHaveCount(0);
     });
 
     const documentOrigin = await page.evaluate(() => performance.timeOrigin);
@@ -205,7 +214,7 @@ test("real saved sessions survive add-account, switch both ways and require Coau
     try {
       await expect(page.locator(".shell.app")).toBeVisible({ timeout: 30_000 });
       expect(await currentAccount(page)).toEqual(secondAccount);
-      await page.locator(".rail-account").click();
+      await openSwitchAccounts(page);
       await expect(accountCard(page, firstAccount)).toContainText(first.handle);
       await expect.poll(() => page.evaluate(profileId => {
         const saved = JSON.parse(localStorage.getItem("inkson.profiles.v1") ?? "{}");
@@ -235,14 +244,15 @@ test("real saved sessions survive add-account, switch both ways and require Coau
     await selectSavedAccount(page, firstAccount);
     await page.locator(".rail-account").click();
     const currentLogout = page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/gate/account/logout");
-    await page.locator(".account-page").getByRole("button", { name: "Sign out of this account", exact: true }).click();
+    await page.locator(".account-page-settings").click();
+    await page.locator(".settings-session-card").getByRole("button", { name: "Sign out of this account", exact: true }).click();
     expect((await currentLogout).status()).toBe(200);
     await expect.poll(() => currentAccount(page)).toEqual(secondAccount);
     await expect(page.locator(".shell.app")).toBeVisible();
     await page.reload();
     await expect(page.locator(".shell.app")).toBeVisible();
     expect(await currentAccount(page)).toEqual(secondAccount);
-    await page.locator(".rail-account").click();
+    await openSwitchAccounts(page);
     await accountCard(page, firstAccount).click();
     await expect(page.locator(".auth-panel")).toBeVisible();
     await expect(page.locator(".account-page")).toHaveCount(0);
@@ -294,8 +304,8 @@ test("real saved sessions survive add-account, switch both ways and require Coau
       };
       page.on("response", recordLogout);
       try {
-        await page.locator(".rail-account").click();
-        await page.locator(".account-page-sign-out-all").click();
+        const manager = await openManageAccounts(page);
+        await manager.getByRole("button", { name: "Sign out of all accounts", exact: true }).click();
         await expect(page.locator(".auth-panel")).toBeVisible();
         await expect.poll(() => logouts.filter(status => status === 200).length).toBe(2);
         for (let count = 0; count < 2; count++) {
