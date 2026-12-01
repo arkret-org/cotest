@@ -55,10 +55,15 @@ fn plain() -> PlainPayload<ContentBlock> {
     )
 }
 fn encrypted() -> MlsEncryptedPayload<ContentBlock> {
+    let root = format!("sha256:{}", "1".repeat(64));
     MlsEncryptedPayload::new(
         serde_json::from_value(json!({
             "version":"1.0", "content_type":"application/vnd.arkret.message+json",
-            "encryption_context":{"epoch":"1","group_state_ref":id(143)},
+            "encryption_context":{
+                "epoch":"1","group_state_ref":id(143),"content_key_salt":"A".repeat(43),
+                "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64)),
+                "protection":{"root_refs":[root],"blob_refs":[],"backup_refs":[]}
+            },
             "ciphertext":"c2RrMDIzLW9wYXF1ZS1jb250ZW50"
         }))
         .unwrap(),
