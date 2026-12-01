@@ -135,7 +135,13 @@ pub(super) async fn run(
             }})).await?;
     }
     let base = current(&owner, &realm).await?;
-    let identity = if case == Case::OversizedAdd {
+    let leaf_expiry = chrono::Utc::now() + chrono::Duration::seconds(120);
+    let identity = if matches!(case, Case::ConsumeFirst | Case::AckFirst) {
+        let identity = target.mls_identity()?;
+        let package = identity.key_package_record_expiring_at(leaf_expiry)?;
+        welcome::publish_package(&target, &identity, package).await?;
+        identity
+    } else if case == Case::OversizedAdd {
         let identity = target.mls_identity()?;
         let package = identity.key_package_record_with_private_extension(vec![0x51; 770_000])?;
         welcome::publish_package(&target, &identity, package).await?;
@@ -254,10 +260,12 @@ pub(super) async fn run(
     )
     .await?;
     eprintln!("G and C verified the whole roster and exchanged ciphertext while H was stopped");
-    let wait = (entry.claim_attestation.expires_at - chrono::Utc::now())
+    let wait = (entry.claim_attestation.expires_at.max(leaf_expiry) - chrono::Utc::now())
         .to_std()
         .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_secs(1)).await;
+    ensure!(winner.committed_at < leaf_expiry && chrono::Utc::now() >= leaf_expiry);
+    eprintln!("Restarting H after both the signed KeyPackage leaf and claim expired");
     h.station.start_external_process().await?;
     let (_, ack) = welcome::wait_for_welcome(&target, &delivery).await?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;

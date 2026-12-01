@@ -1245,8 +1245,9 @@ async fn roster_authority_http_round_trip(
         bail!("roster lacks the accepted Add record");
     };
     ensure!(commit_event_ref == &commit_event.event_id && attestation.actor_id == recipient.actor);
-    let proposal = arkret_mls::verify_add_proposal_leaf(
+    let proposal = arkret_mls::verify_add_proposal_leaf_at(
         &arkret_canonical::base64url::base64url_decode(proposal_wire_base64url.as_str())?,
+        attestation.claimed_at,
     )?;
     ensure!(
         proposal.actor_id == recipient.actor

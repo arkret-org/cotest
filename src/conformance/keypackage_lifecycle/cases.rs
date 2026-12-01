@@ -1482,20 +1482,22 @@ fn keypackage_actor_and_ciphersuite_closure_case(case: &Value, tally: &mut Tally
             .pointer(pointer)
             .context("KAT pointer resolves to nothing")?;
         let bytes = arkret_canonical::base64url_decode(required_str(row, "keypackage")?)?;
-        let leaf = arkret::author_leaf_from_key_package_bytes(&bytes, 0)?;
-        let arkret::AuthorLeafCredential::Basic { identity } = leaf.credential else {
-            bail!("{reference}: the KAT leaf is not a BasicCredential");
-        };
-        let actor = arkret_models_crypto::decode_mls_basic_credential_identity(&identity)?;
+        let entry: Value = serde_json::from_str(required_str(row, "upload_entry_jcs")?)?;
+        let at = required_str(&entry, "created_at")?.parse()?;
+        let mut proposal = vec![0, 1];
+        proposal.extend_from_slice(&bytes);
+        // This validator also checks the registered active ciphersuite.
+        let leaf = arkret::mls::verify_add_proposal_leaf_at(&proposal, at)?;
+        let identity = arkret_models_crypto::mls_basic_credential_identity(&leaf.actor_id)?;
         tally.check(
             std::str::from_utf8(&identity)? == required_str(row, "leaf_credential_jcs")?
-                && arkret_canonical::canonical_json_bytes(&actor)? == identity,
-            || format!("{reference}: the credential is not the ActorId's JCS"),
+                && arkret_canonical::base64url_encode(&identity)
+                    == required_str(row, "leaf_credential")?,
+            || format!("{reference}: the signed credential differs from the fixture"),
         )?;
-        tally.check(
-            arkret::keypackage_ciphersuite_canonical_id(&bytes)? == ACTIVE_SUITE,
-            || format!("{reference}: the KAT KeyPackage does not declare the active suite"),
-        )?;
+        tally.check(row["cipher_suite_hex"] == active[0]["rfc9420_id"], || {
+            format!("{reference}: the KAT KeyPackage does not declare the active suite")
+        })?;
     }
     // A real device KeyPackage carries the complete ActorId the claim and the
     // Welcome name.
