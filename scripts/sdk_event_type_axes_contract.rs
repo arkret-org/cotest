@@ -63,7 +63,10 @@ fn encrypted() -> MlsEncryptedPayload<ContentBlock> {
             "encryption_context":{
                 "epoch":"1","group_state_ref":id(143),"content_key_salt":"A".repeat(43),
                 "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64)),
-                "protection":{"root_refs":[root],"blob_refs":[],"backup_refs":[]}
+                "protection":{
+                    "root_refs":[root],"blob_refs":[],
+                    "backup_refs":["ak:backup:01904100-0000-7000-8000-000000000001"]
+                }
             },
             "ciphertext":"c2RrMDIzLW9wYXF1ZS1jb250ZW50"
         }))
@@ -134,6 +137,7 @@ fn verified_commit() -> (RealmCommit, VerifiedRealmCommit) {
     let payload: RealmCreatePayload = serde_json::from_value(json!({"object":{
         "schema":"ak.schema.realm_genesis.v1", "purpose":"collaboration", "genesis_salt":"A".repeat(43),
         "trust_domain":"ak:trust_domain:arkret.org", "security_class":"standard", "governance_station_id":station(),
+        "initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1",
         "initial_join_rule":"invite", "initial_history_access":"since_join", "initial_discoverability":"invite_only"
     }})).unwrap();
     let mut genesis =
