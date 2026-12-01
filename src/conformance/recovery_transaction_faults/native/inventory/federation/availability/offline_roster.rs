@@ -135,7 +135,8 @@ pub(super) async fn run(
             }})).await?;
     }
     let base = current(&owner, &realm).await?;
-    let leaf_expiry = chrono::Utc::now() + chrono::Duration::seconds(120);
+    // Publish a leaf covering the signed five-minute claim, then let both expire.
+    let leaf_expiry = chrono::Utc::now() + chrono::Duration::minutes(6);
     let identity = if matches!(case, Case::ConsumeFirst | Case::AckFirst) {
         let identity = target.mls_identity()?;
         let package = identity.key_package_record_expiring_at(leaf_expiry)?;
