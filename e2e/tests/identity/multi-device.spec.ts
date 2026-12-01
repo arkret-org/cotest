@@ -450,13 +450,15 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   ]);
   expect(published.ok()).toBe(true);
   const event = published.request().postDataJSON().profile_event.event;
-  expect((await published.json()).commit?.event_ref).toBe(event.event_id);
+  const commit = (await published.json()).commit;
+  expect(commit.event_ref).toBe(event.event_id);
+  expect(Number.isSafeInteger(commit.stream_position)).toBe(true);
   const blob = event.payload.patch.avatar_blob_ref;
   expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
-  return { event: event.event_id as string, blob: blob as string };
+  return { event: event.event_id as string, blob: blob as string, realm: event.realm_id as string, position: commit.stream_position as number };
 }
 
-async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string, avatar: { event: string; blob: string }) {
+async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string, avatar: Awaited<ReturnType<typeof publishRecoveryAvatar>>) {
   await openSettingsSection(user, "encryption");
   const panel = user.page.locator(".settings-personal-history");
   const restore = panel.locator(".restore-personal-history");
@@ -572,6 +574,41 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     expect(replayTotal).toBe(total);
   } finally {
     await user.page.unroute(avatarOriginalPath);
+  }
+  // Replay the PCR as it stood immediately after the original avatar write.
+  // Every retained entry keeps its real signatures. The signed replacement
+  // authorization and inventory still commit to the longer, original cut.
+  const scanPath = (url: URL) => url.pathname === "/_arkret/self/streams/scan";
+  let reachedOldHead = 0;
+  const lastCount = (await panel.innerText()).match(incomplete)![1];
+  await user.page.route(scanPath, async route => {
+    const request = route.request();
+    if (request.method() !== "POST") return route.continue();
+    const query = request.postDataJSON();
+    if (query.realm_id !== avatar.realm || !("after_position" in query)) return route.continue();
+    const response = await route.fetch();
+    try {
+      expect(response.ok()).toBe(true);
+      const page = await response.json();
+      const original = page.committed_events as { commit: { stream_position: number } }[];
+      const prefix = original.filter(row => row.commit.stream_position <= avatar.position);
+      const atHead = query.after_position === avatar.position;
+      if (prefix.length === original.length && !atHead) return await route.fulfill({ response });
+      if (atHead) reachedOldHead++;
+      await route.fulfill({ response, json: { ...page, committed_events: prefix, truncated: false } });
+    } finally {
+      await response.dispose();
+    }
+  });
+  try {
+    await panel.locator(".refresh-personal-history").click();
+    await expect(panel).toContainText("PCR scan ended before its native replacement cut", { timeout: 120_000 });
+    await expect(panel).toContainText("Last verified progress:");
+    await expect(panel).toContainText(`opened and saved ${lastCount}/${total} personal originals.`);
+    await expect(panel).toContainText("Group security cleanup is pending.");
+    expect(reachedOldHead).toBeGreaterThan(0);
+  } finally {
+    await user.page.unroute(scanPath);
   }
   await enterSecretText(user.page, panel.locator("input[type=password]"), words);
   await restore.click();
