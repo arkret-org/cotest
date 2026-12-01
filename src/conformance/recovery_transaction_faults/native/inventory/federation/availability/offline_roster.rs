@@ -268,7 +268,24 @@ pub(super) async fn run(
     ensure!(winner.committed_at < leaf_expiry && chrono::Utc::now() >= leaf_expiry);
     eprintln!("Restarting H after both the signed KeyPackage leaf and claim expired");
     h.station.start_external_process().await?;
-    let (_, ack) = welcome::wait_for_welcome(&target, &delivery).await?;
+    // Restarting H does not reset the retry schedule already persisted at G.
+    // Earlier replications on the same stream may also have to arrive first.
+    let peer = h.station.service_id().to_string();
+    let realm_id = winner.realm_id.to_string();
+    let position = i64::try_from(winner.stream_position)?;
+    let retry_delay: i64 = query(g.station.owned_database_url().context("G database")?, move |db| {
+        Ok(db.query_one(
+            "SELECT GREATEST(0, COALESCE(MAX(o.next_attempt_at), 0) - floor(extract(epoch FROM now()))::bigint)
+             FROM federation_outbox o CROSS JOIN LATERAL jsonb_array_elements(o.payload_json::jsonb->'replications') r
+             WHERE o.peer_id=$1 AND o.state IN ('pending','pending_route') AND r->'source_commit'->>'realm_id'=$2
+               AND (r->'source_commit'->>'stream_position')::bigint <= $3",
+            &[&peer, &realm_id, &position],
+        )?.get(0))
+    }).await?;
+    eprintln!("G's scheduled replication retry delay at H restart: {retry_delay}s");
+    let timeout = std::time::Duration::from_secs(120 + u64::try_from(retry_delay)?);
+    let (_, ack) =
+        welcome::wait_for_recipient_welcome_within(&target.client, &delivery, timeout).await?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
     let recovered = arkret::ArkretMlsIdentity::restore_from_private_state(

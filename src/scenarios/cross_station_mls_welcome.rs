@@ -433,7 +433,15 @@ pub(crate) async fn wait_for_recipient_welcome(
     recipient: &crate::harness::TestActorClient,
     expected: &MlsWelcomeDelivery,
 ) -> Result<(Vec<MlsWelcomeDelivery>, String)> {
-    let deadline = Instant::now() + Duration::from_secs(120);
+    wait_for_recipient_welcome_within(recipient, expected, Duration::from_secs(120)).await
+}
+
+pub(crate) async fn wait_for_recipient_welcome_within(
+    recipient: &crate::harness::TestActorClient,
+    expected: &MlsWelcomeDelivery,
+    timeout: Duration,
+) -> Result<(Vec<MlsWelcomeDelivery>, String)> {
+    let deadline = Instant::now() + timeout;
     loop {
         let (queued, token) = recipient_welcomes(recipient).await?;
         if queued.contains(expected) {
@@ -441,7 +449,7 @@ pub(crate) async fn wait_for_recipient_welcome(
         }
         if Instant::now() >= deadline {
             bail!(
-                "the expected Welcome did not arrive within 120 seconds ({} other deliveries)",
+                "the expected Welcome did not arrive within {timeout:?} ({} other deliveries)",
                 queued.len()
             );
         }
