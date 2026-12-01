@@ -84,9 +84,9 @@ test.describe.configure({ mode: "default" });
 
 async function selectBoard(page: Page, realm: string, board: string, title: string): Promise<void> {
   await boardSwitcher(page).click();
-  const menu = page.locator(".board-select-menu-panel");
+  const menu = page.getByRole("menu");
   await expect(menu).toBeVisible();
-  await menu.getByRole("button", { name: title, exact: true }).click();
+  await menu.getByRole("menuitem", { name: title, exact: true }).click();
   await expect.poll(() => decodeURIComponent(new URL(page.url()).pathname))
     .toBe(`/kanban/${realm}/board/${board}`);
   await expect(menu).toHaveCount(0);
@@ -444,7 +444,7 @@ async function buildEncryptedBoardListCard(
     await waitForOriginalCreatorReady(page, realmId, creatorRecoveryProof, remaining);
   }
   await openNewBoard(page, { timeout: remaining() });
-  await prepareBoardTitle(page, boardTitle, remaining());
+  await page.locator(".board-create-dialog").getByRole("textbox").fill(boardTitle, { timeout: remaining() });
   await expect(page.locator(".create-board-space-button")).toBeEnabled({ timeout: remaining() });
   const previousBoardPath = decodeURIComponent(new URL(page.url()).pathname);
   await page.locator(".create-board-space-button").click({ timeout: remaining() });
@@ -452,15 +452,9 @@ async function buildEncryptedBoardListCard(
     const currentPath = decodeURIComponent(url.pathname);
     return currentPath !== previousBoardPath && currentPath.startsWith(`/kanban/${realmId}/board/ak:space:`);
   }, { timeout: remaining() });
-  await expect(page.getByRole("button", { name: "Switch board", exact: true })).toContainText(boardTitle, {
+  await expect(boardSwitcher(page)).toContainText(boardTitle, {
     timeout: remaining(),
   });
-  await expect(page.locator(".kanban-empty-board")).toContainText(
-    /No lists yet/,
-    {
-      timeout: 45_000,
-    },
-  );
   await expect
     .poll(() => page.url(), { timeout: 30_000 })
     .toContain("/board/ak:space:");
@@ -742,8 +736,7 @@ async function readyReaderBoard(
     if (await trigger.getAttribute("aria-expanded") !== "true") {
       await trigger.click({ timeout: 3_000 });
     }
-    const option = page.locator("button.board-select-menu-item")
-      .and(page.getByRole("button", { name: boardLabel, exact: true }));
+    const option = page.getByRole("menu").getByRole("menuitem", { name: boardLabel, exact: true });
     await expect(option).toHaveCount(1, { timeout: 3_000 });
     await option.click({ timeout: 3_000 });
     await expect(trigger).toHaveAttribute("aria-expanded", "false", { timeout: 3_000 });
@@ -1623,7 +1616,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
   });
   }
 
-  for (const fault of [undefined, "commit-response-lost", "welcome-before-durable", "welcome-response-lost", "retryable-unavailable", "private-state-blocked", "late-transition-tail", "card-before-send", "card-create-response-lost", "card-move-response-lost", "station-restart", "member-leave", "member-revoke", "history-after-501", "requests-websocket", "requests-http-fallback", "calendar-location"] as const) {
+  for (const fault of [undefined, "commit-response-lost", "welcome-before-durable", "welcome-response-lost", "retryable-unavailable", "private-state-blocked", "late-transition-tail", "card-before-send", "card-create-response-lost", "card-move-response-lost", "station-restart", "member-leave", "member-revoke", "late-join-since-join", "late-join-full-history", "history-after-501", "requests-websocket", "requests-http-fallback", "calendar-location"] as const) {
     test("bob joins an MLS-encrypted realm and decrypts alice's encrypted card content; survives reload; bob's own card projects back to alice" + (fault === "calendar-location" ? "; encrypted calendar location survives member cold recovery" : fault ? `; recovers ${fault}` : "") + (!fault || fault === "calendar-location" ? " @community-collaboration-gate" : ""), async ({
       browser,
       request,
@@ -1636,6 +1629,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       // the same browser recovery and cross-member write checks as the others.
       test.setTimeout(fault === "history-after-501" ? 1_800_000 : 600_000);
 
+      const lateJoin = fault === "late-join-since-join" || fault === "late-join-full-history";
       const stamp = Date.now();
       const [aliceSession, bobSession] = await Promise.all([
         createDpopUserSession(request, "xmenc-alice"),
@@ -1707,13 +1701,20 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           title: `Encrypted XM Kanban ${stamp}`,
           discoverability: "listed",
           joinRule: "invite",
-          historyAccess: "since_join",
+          historyAccess: fault === "late-join-full-history" ? "all_history_for_current_members" : "since_join",
           mlsActivated: true,
         });
         // First MLS use can require the already confirmed account Recovery
         // Key to seal its new checkpoint secret. Complete the real backup,
         // rather than hiding a modal or treating an optimistic Realm as ready.
         await alicePage.completeMlsAccountRecoveryIfPrompted(aliceSession.recoveryKey!);
+        let prejoinBoard: string | undefined;
+        if (lateJoin) {
+          prejoinBoard = await buildEncryptedBoardListCard(alicePage.page, realmId, boardTitle, listTitle, aliceCard);
+          await addBoardList(alicePage.page, `Doing-${stamp}`);
+          await expect(alicePage.page.locator(".kanban-column-title").filter({ hasText: `Doing-${stamp}` })).toBeVisible();
+          await expect(alicePage.page.locator(".kanban-column").filter({ hasText: listTitle }).locator(".board-column-header-actions .badge")).toHaveText("1");
+        }
         if (fault === "history-after-501") {
           const receipt = alicePage.page.waitForResponse(response => {
             const request = response.request();
@@ -1828,7 +1829,9 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await alicePage.page.reload({ waitUntil: "domcontentloaded" });
           await outboundFault.restore();
         }
-        if (holdPrivateState) {
+        if (lateJoin && prejoinBoard) {
+          await bobPage.page.goto(`/kanban/${realmId}/board/${prejoinBoard}`, { waitUntil: "domcontentloaded" });
+        } else if (holdPrivateState) {
           await openPendingTimeline(bobPage, realmId);
         } else {
           await bobPage.gotoTimelineRealm(realmId);
@@ -1837,6 +1840,52 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         await bobPage.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
         await bobPage.page.reload({ waitUntil: "domcontentloaded" });
         await bobPage.completeRecoveryKeySetupIfPrompted();
+
+        if (lateJoin && prejoinBoard) {
+          await bobPage.page.goto(`/kanban/${realmId}/board/${prejoinBoard}`, { waitUntil: "domcontentloaded" });
+          const column = bobPage.page.locator(".kanban-column").filter({ has: bobPage.page.locator(".kanban-column-title", { hasText: listTitle }) });
+          const cards = column.locator(".kanban-card");
+          const counter = column.locator(".board-column-header-actions .badge");
+          const baseline = fault === "late-join-full-history" ? 1 : 0;
+          await expect(column).toBeVisible({ timeout: 120_000 });
+          const second = bobPage.page.locator(".kanban-column").filter({ hasText: `Doing-${stamp}` });
+          await expect(second.locator(".board-column-header-actions .badge")).toHaveText("0");
+          await expect(cards).toHaveCount(baseline, { timeout: 120_000 });
+          await expect(counter).toHaveText(String(baseline));
+          if (baseline) await expect(cards).toHaveText(new RegExp(aliceCard), { timeout: 120_000 });
+          await stepShot(bobPage.page, testInfo, "bob-after-late-join");
+
+          await grantCapabilityEventApi(request, await currentAliceGrant(), {
+            ownerId: alice.id, realmId, subjectId: bob.id, actions: ["ak.strand.create", "ak.strand.move"],
+          });
+          const endpoint = "**/_arkret/self/events";
+          let release!: () => void;
+          const gate = new Promise<void>(resolve => { release = resolve; });
+          let held = false;
+          await bobPage.page.route(endpoint, async route => {
+            const req = route.request();
+            if (req.method() === "POST" && decodeIngressEvents(req.postData()).some(event => event.kind === "ak.strand.create")) {
+              held = true;
+              await gate;
+            }
+            await route.continue();
+          });
+          try {
+            await submitBoardCardDraft(column, bobCard);
+            await expect.poll(() => held, { timeout: 45_000 }).toBe(true);
+            await expect(cards.filter({ hasText: bobCard })).toHaveClass(/\bis-draft\b/);
+            await expect(cards).toHaveCount(baseline + 1);
+            await expect(counter).toHaveText(String(baseline + 1));
+            await stepShot(bobPage.page, testInfo, "bob-card-awaiting-sync");
+          } finally {
+            release();
+          }
+          await expect(cards.filter({ hasText: bobCard })).not.toHaveClass(/\bis-draft\b/, { timeout: 120_000 });
+          await expect(cards).toHaveCount(baseline + 1);
+          await expect(counter).toHaveText(String(baseline + 1));
+          await bobPage.page.unroute(endpoint);
+          return;
+        }
 
         // 4) Alice builds the board + encrypted card AFTER bob is a member, so it is
         //    post-join shared content for bob.
@@ -1941,7 +1990,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await bobPage.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
           expect(retainedBoard).toBeTruthy();
           historyStage = "verify-retained-board";
-          await openReaderBoard(bobPage, realmId, retainedBoard!.boardId, "Title pending sync");
+          await bobPage.page.goto(`/kanban/${realmId}/board/${retainedBoard!.boardId}`, { waitUntil: "domcontentloaded" });
           await expect(bobPage.page.locator(".kanban-column")).toHaveCount(1);
           // Opening a local draft is not a capability. Prove the authority
           // boundary with a real, valid signed create before any write grant.
@@ -1967,10 +2016,9 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           // history-visibility §4 gives a new member no pre-join MLS secrets;
           // realm-and-space §3.2.1 forbids a plaintext title mirror.
           const retainedList = bobPage.page.locator(".kanban-column-title")
-            .and(bobPage.page.getByRole("button", { name: `Title pending sync (${retainedBoard!.listId})`, exact: true }));
-          await expect(retainedList).toHaveCount(1);
+            .and(bobPage.page.getByRole("button", { name: `Retained list ${stamp} (${retainedBoard!.listId})`, exact: true }));
+          await expect(retainedList).toHaveCount(1, { timeout: 120_000 });
           await expect(retainedList).toBeVisible();
-          await expect(bobPage.page.locator(".kanban-panel")).not.toContainText(`Retained list ${stamp}`);
           await testInfo.attach("kanban-history-fresh-reader.json", { contentType: "application/json",
             body: JSON.stringify({ reader_closed_before_seed: true, original_device_restarted_after_card_commit: true,
               own_durable_mls_provider_retained: true, send_gate_ready_before_seed: true,

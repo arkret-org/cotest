@@ -3,14 +3,15 @@ import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from ".
 import { decodeEventIngressBody, ingressEvents } from "./event-ingress";
 
 export function newBoardTrigger(page: Page): Locator {
-  return page.getByRole("menuitem", { name: "New Board", exact: true });
+  return page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "New Board", exact: true });
 }
 
 export async function openBoardOptions(page: Page, options?: { timeout?: number }): Promise<void> {
-  const trigger = page.getByRole("button", { name: "Board options", exact: true });
-  if (await trigger.getAttribute("aria-expanded", options) !== "true") {
-    await trigger.click(options);
-  }
+  if (await page.locator(".realm-row-actions-panel:visible").isVisible()) return;
+  const title = (await page.locator(".realm-header:visible .topbar-context-title").innerText(options)).trim();
+  const row = page.locator(".shell.app").last().locator(".sidebar-row").filter({ hasText: title }).first();
+  await row.hover(options);
+  await row.getByRole("button", { name: "Realm actions", exact: true }).click(options);
 }
 
 export async function openNewBoard(page: Page, options?: { timeout?: number }): Promise<void> {
@@ -19,7 +20,7 @@ export async function openNewBoard(page: Page, options?: { timeout?: number }): 
 }
 
 export function boardSwitcher(page: Page): Locator {
-  return page.locator(".board-select-menu-host").getByRole("button", { name: "Switch board", exact: true });
+  return page.getByRole("button", { name: "Switch board or chat", exact: true });
 }
 
 /** Open the actual member tab for the selected card. */

@@ -1295,41 +1295,22 @@ export class JointUserPage {
       )
       .toBe(true);
 
-    await this.gotoNotifications();
-    // A newly enrolled account may surface the mandatory recovery-key setup
-    // while the invite projection is arriving. Drain that legitimate modal
-    // before interacting with the notification toolbar; otherwise its dialog
-    // backdrop intercepts the refresh click and the helper times out without
-    // ever exercising invite acceptance.
+    await this.page.goto("/realms/manage", { waitUntil: "domcontentloaded" });
     await this.dismissPassiveBlockingPrompts();
-    const refresh = this.page.locator(".refresh-notifications");
-    const inviteItem = this.page
-      .getByRole("group", { name: realmId, exact: true })
-      .and(this.page.locator(".notification-item"))
-      .filter({ hasText: /Realm invite|You were invited/i });
-
-    await expect
-      .poll(
-        async () => {
-          if (await refresh.isVisible().catch(() => false)) {
-            await this.clickWithPassivePromptRetry(refresh);
-          }
-          return inviteItem.count();
-        },
-        { timeout: 90_000, intervals: [500, 1_000, 2_000, 5_000] },
-      )
-      .toBeGreaterThan(0);
-
-    const accept = inviteItem.first().locator(".notification-action");
-    await expect(accept).toBeVisible({ timeout: 30_000 });
-    await accept.click();
-    await expect(this.page.locator(".notifications-status")).toContainText(
-      /Joined Realm/,
-      { timeout: 90_000 },
-    );
-    await expect(
-      this.page.locator(".notifications-status"),
-    ).not.toContainText(/Governance verification pending/, { timeout: 1_000 });
+    const invitations = this.page.locator(".realm-invitations");
+    await expect(invitations).toBeVisible({ timeout: 90_000 });
+    const more = invitations.locator(":scope > button");
+    if (await more.isVisible()) await more.click();
+    const cards = invitations.locator(".realm-invitation");
+    const target = cards.filter({ has: this.page.getByText(realmId, { exact: true }) });
+    // The card reveals its complete Realm identity when its title is expanded.
+    for (const card of await cards.all()) {
+      if (await target.count()) break;
+      await card.locator(".notice-title").click();
+    }
+    await expect(target).toHaveCount(1);
+    await target.getByRole("button", { name: "Join Realm", exact: true }).click();
+    await expect(target).toHaveCount(0, { timeout: 90_000 });
   }
 
   // Send a message into realmId's chat feed. Asserts chat-status persistence.

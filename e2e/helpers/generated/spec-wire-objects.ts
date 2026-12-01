@@ -7747,6 +7747,209 @@ export type EventAdmissionSubmission = {
       "jws": string;
     };
   }>;
+  "mls_join_admission_receipt"?: {
+    "commitment": {
+      "reservation": {
+        "admission_id": string;
+        "join_event_ref": string;
+        "join_event_envelope_digest": string;
+        "realm_id": string;
+        "effective_scope": {
+          "kind": "realm";
+          "realm_id": string;
+        } | {
+          "kind": "sidecar";
+          "realm_id": string;
+          "sidecar_id": string;
+        };
+        "mls_group_id": string;
+        "governance_generation": string;
+        "base_group_state_ref": string;
+        "previous_epoch": string;
+        "key_access_revision": string;
+        "cipher_suite": string;
+        "target": {
+          "actor_id": {
+            "kind": "account";
+            "account_id": {
+              "principal_id": string;
+              "station_id": string;
+            };
+          } | {
+            "kind": "service";
+            "service_id": string;
+          } | {
+            "kind": "realm";
+            "realm_actor_id": {
+              "realm_id": string;
+              "principal_id": string;
+            };
+          };
+          "endpoint": {
+            "kind": "device";
+            "device_id": string;
+          } | {
+            "kind": "agent_runtime";
+            "verification_method": string;
+          };
+          "authorization_event_ref": string;
+          "verification_method": string;
+        };
+        "committer": {
+          "actor_id": {
+            "kind": "account";
+            "account_id": {
+              "principal_id": string;
+              "station_id": string;
+            };
+          } | {
+            "kind": "service";
+            "service_id": string;
+          } | {
+            "kind": "realm";
+            "realm_actor_id": {
+              "realm_id": string;
+              "principal_id": string;
+            };
+          };
+          "endpoint": {
+            "kind": "device";
+            "device_id": string;
+          } | {
+            "kind": "agent_runtime";
+            "verification_method": string;
+          };
+          "authorization_event_ref": string;
+          "verification_method": string;
+        };
+        "successor": {
+          "actor_id": {
+            "kind": "account";
+            "account_id": {
+              "principal_id": string;
+              "station_id": string;
+            };
+          } | {
+            "kind": "service";
+            "service_id": string;
+          } | {
+            "kind": "realm";
+            "realm_actor_id": {
+              "realm_id": string;
+              "principal_id": string;
+            };
+          };
+          "endpoint": {
+            "kind": "device";
+            "device_id": string;
+          } | {
+            "kind": "agent_runtime";
+            "verification_method": string;
+          };
+          "authorization_event_ref": string;
+          "verification_method": string;
+        };
+        "issuer_station_id": string;
+        "issued_at": string;
+        "expires_at": string;
+        "post_join_claim_limit"?: 1;
+        "signature": {
+          "kid": string;
+          "signature_algorithm"?: "Ed25519";
+          "signature": string;
+        };
+      };
+      "claim_attestation"?: {
+        "issuer_station_id": string;
+        "source_station_id": string;
+        "claim_request_id": string;
+        "request_digest": string;
+        "claim_id": string;
+        "intended_realm_id": string;
+        "effective_scope": {
+          "kind": "realm";
+          "realm_id": string;
+        } | {
+          "kind": "sidecar";
+          "realm_id": string;
+          "sidecar_id": string;
+        };
+        "mls_group_id": string;
+        "target_membership_commit_id"?: string;
+        "requester_actor_id": {
+          "kind": "account";
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+        } | {
+          "kind": "service";
+          "service_id": string;
+        } | {
+          "kind": "realm";
+          "realm_actor_id": {
+            "realm_id": string;
+            "principal_id": string;
+          };
+        };
+        "actor_id": {
+          "kind": "account";
+          "account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+        } | {
+          "kind": "service";
+          "service_id": string;
+        } | {
+          "kind": "realm";
+          "realm_actor_id": {
+            "realm_id": string;
+            "principal_id": string;
+          };
+        };
+        "endpoint": {
+          "kind": "device";
+          "device_id": string;
+        } | {
+          "kind": "agent_runtime";
+          "verification_method": string;
+        };
+        "authorization_event_ref": string;
+        "keypackage_ref": string;
+        "leaf_signature_key_base64url": string;
+        "claim_authority_ref"?: string;
+        "claimed_at": string;
+        "expires_at": string;
+        "signature": {
+          "kid": string;
+          "signature_algorithm"?: "Ed25519";
+          "signature": string;
+        };
+        "leaf_allocation_digest"?: string;
+      };
+      "signature": {
+        "kid": string;
+        "signature_algorithm"?: "Ed25519";
+        "signature": string;
+      };
+    };
+    "issued_at": string;
+    "signature": {
+      "kid": string;
+      "signature_algorithm"?: "Ed25519";
+      "signature": string;
+    };
+  };
+  "membership_compensation_delegation"?: {
+    "delegation_id": string;
+    "core": unknown;
+    "proof": {
+      "verification_method": string;
+      "created_at": string;
+      "jws": string;
+    };
+  };
 };
 
 /** `current-state.schema.json#/$defs/mls_group_value` — closed object schema. */
