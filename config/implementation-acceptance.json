@@ -63,9 +63,9 @@
       "tests": [
         {
           "path": "arkret-spec/tools/test_event_admission_contract.py",
-          "symbol": "test_retired_applet_provision_semantic_ref_is_rejected",
+          "symbol": "test_current_grant_and_direct_semantic_refs_keep_their_typed_targets",
           "kind": "contract",
-          "covers": "旧 provision role 的 critical true/false 拒绝；正式 schema 回归，不授生产验收。"
+          "covers": "现行 grant 与 Direct semantic ref 在两种 critical 值下接受登记的目标类型，拒绝错误 ID 前缀。"
         },
         {
           "path": "arkret-rust-sdk/crates/identity/src/realm_authority_chain/tests.rs",
@@ -172,7 +172,7 @@
     {
       "task": "2026-09-18-2345c-security-evidence-suites-must-actually-run.md",
       "criteria_count": 2,
-      "criteria_sha256": "364f6de18e3b38eca3ebb2c276e165042e73fc6864050967a74dcbc6bfa42cac",
+      "criteria_sha256": "bf3fa7f4a4fb72de4fbe3982bae5e2db2abd007fca4b03de22c20dde12f18e16",
       "spec_refs": [
         "arkret-spec/spec/v1/zh/conformance/conformance-suite.md"
       ],
@@ -353,7 +353,7 @@
       ],
       "engineering_checks": [],
       "remaining_scenarios": [
-        "按当前 fixture、正式登记和实际 runner 重算未接线集合，处理 30／32 漂移。检查原草稿五组 57 分支的现行适用性，补真实执行、判定点与 required_case_refs，涵盖 Agent／Account 响应及 bootstrap 的实际消费。",
+        "对已登记的未接线套件核对生产消费者并实际接线。检查原草稿五组 57 分支的现行适用性，补真实执行、判定点与 required_case_refs，涵盖 Agent／Account 响应及 bootstrap 的实际消费。",
         "分别结算内部具名审计和每份声明的适用范围。使用 SDK 的正式签发／验证工具，将逐条用例和可接受证据、来源版本、产物摘要、issuer、签名密钥和签名原像绑定；保留缺项、重复项、错误绑定和不适用理由的拒绝验证。"
       ]
     },
@@ -481,7 +481,7 @@
     {
       "task": "2026-10-22-2129-local-ci-repair.md",
       "criteria_count": 3,
-      "criteria_sha256": "549d9a9687ba435feba3e82a11eb1370b2a2d1d3c6b20d6fdd535d766f35f0a0",
+      "criteria_sha256": "398f034786fdac4abca25377510bf9ea8897d3ec87354123b42d94a890bb3a7c",
       "spec_refs": [],
       "source_refs": [
         "coland/Cargo.toml",
@@ -497,7 +497,7 @@
       ],
       "remaining_scenarios": [
         "在当前源复验备份解锁与资料页的具名失败并归因；修正有问题的产品或夹具。用正式 just test-wasm 入口验证两个目标、渲染特性、runner 与浏览器结果。",
-        "逐仓以当前 main 的首个有效失败诊断 CI、Coland 的 Docker／HTTP 及 Cotest 原生、文档与集成分片。保留现行工作流的分片、真实 10000 历史、MLS、SLO 与来源要求；逐项对照旧 235／31／8 分片记录。0328 的历史 CI 对账在此复用。第十四轮单站 60 个业务失败中，45 个停在已修看板定位器；针对其余失败逐个对照首个错误（勿扰、联系人侧栏、加密附件、跨站会话、Agent 授权等），复现后修正或交回对应生产任务。[运行记录](../../reports/acceptance/2026-11-27-circle-removal-and-protocol-simplification.md)",
+        "逐仓以当前 main 的首个有效失败诊断 CI、Coland 的 Docker／HTTP 及 Cotest 原生、文档与集成分片。保留现行工作流的分片、真实 10000 历史、MLS、SLO 与来源要求；逐项对照旧 235／31／8 分片记录。0328 的历史 CI 对账在此复用。以第十九轮固定版本三站结果继续排查：45 个业务失败中，33 个停在已修的旧看板标题表单。第二十轮已复测加密看板缓存和社区活动两个入口。其余受影响场景仍需按用例重跑；另 12 个失败按首个错误核查勿扰设置、联系人侧栏、加密附件、看板操作、Agent 授权与私有读取等。[运行记录](../../reports/acceptance/2026-11-27-circle-removal-and-protocol-simplification.md)",
         "账单／支出限制修复后复验受影响的协调仓工作流。Coauth 的真实 OIDC/FAPI 证据继续区分 PAR、授权响应 iss、OAuth DPoP 和五项人工 REVIEW。已明确延期的 mTLS、31 项原生证明及保留的 admin／RFD 红项按原裁决记录。"
       ]
     },
@@ -848,6 +848,45 @@
         "SS-C1：记录实际部署合同、本人 caller、认证来源、分页与权限边界；仅该部署可用时显示入口，缺 provider 能力时明确不可用，不伪造标准能力。",
         "SS-C2：本人真实分页列表、重命名、选择性撤销以及当前／其它 session 的产品反馈接通现有服务，失败不假成功，不重新实现服务端 session 生命周期。",
         "SS-C3：跨账号／越权拒绝；异步列表和写结果受现有账号／session fence 保护，切换账号后旧结果不能覆盖；刷新和重新登录读回准确状态，并验证撤销的实际失效效果。"
+      ]
+    },
+    {
+      "task": "2026-11-30-0927-mls-admission-claim-attestation.md",
+      "criteria_count": 8,
+      "criteria_sha256": "858e5d0ff28e26025c1afdf29e787ef907ea21dc4ecc3c2888c987ce98420b59",
+      "spec_refs": [
+        "arkret-spec/spec/v1/artifacts/schemas/keypackage-operations.schema.json"
+      ],
+      "source_refs": [
+        "coland/crates/storage-postgres/src/mls_keypackage_claim_admission.rs",
+        "coland/crates/storage-postgres/src/mls_keypackage_claim_endpoints.rs"
+      ],
+      "tests": [
+        {
+          "path": "cotest/tests/recovery_transaction_faults.rs",
+          "symbol": "three_station_unkeyed_membership",
+          "kind": "live",
+          "covers": "三站检查成员接纳到第一次获胜 Add，以及未获组密钥时的读写边界。"
+        },
+        {
+          "path": "cotest/tests/mls_roster_native_add_live.rs",
+          "symbol": "native_add_roster_signed_history_and_accepted_cut",
+          "kind": "live",
+          "covers": "从真实已接纳的 Add 核对签名名册和原始领取事实。"
+        }
+      ],
+      "engineering_checks": [
+        "保存三站 SUT、各仓源码和实际执行结果，分别签收四条入口、补偿、重复领取和冷名册读。"
+      ],
+      "remaining_scenarios": [
+        "四条普通成员入口先在 G 接纳 J，核原签、预约与限用途委托，成功时原子扣链接名额或消费邀请。覆盖 knock 撤回、禁入、过期、最后一个名额竞争及丢响应。H 在 J 后验锚定副本与专属获胜摘要，按端点授权实例至多成功一次，覆盖并发换号和重启。",
+        "验原作者离线、原执行者接手、外站指定执行者首次补偿、G 交接、Add 与补偿竞争、旧 J 与重复终态。已获胜 Add 始终允许迟到安装与首次消费。",
+        "`arkret-rust-sdk` 完成全部 DTO、签名域 `ak.keypackage_claim_attestation.v1\\n`、校验器与客户端接口同步，彻底移除 `ak.peer.mls.command.attest_add.v1` 与旧 `mls_add_authority_attestation`／`attestor_resolution`／`claim_receipt_signing_key`／`attestation_signing_key` 类型，通过 SDK 全量单测、schema／KAT 对账与 `cargo +nightly fmt --check`／严格 Clippy。",
+        "`coland` 完成 H 侧 claim-time `claim_attestation` 签署与本地副本 `target_membership_commit_id` 核验、C 侧 `mls_add_claim_sources[]` 组装（`forward_body_digest` 覆盖）、G 侧接纳事务离线验签／因果锚点／`(effective_scope, claim_id)` 唯一性／2 MiB 页预算／原子名册冻结、SQL 结构直接更新与 `attest_add` 路由／后台任务彻底清理，以及 self 名册 `claim_attestation_signing_key` 投影。",
+        "`garth` 与 `inkson` 完成重新入群 `target_membership_commit_id` 携带、成员资格变化后以新 `claim_request_id`／`event_id`／`welcome_id` 重试、普通客户端单签 `claim_attestation_signing_key` + 全名册 `claim_id` 唯一性校验，以及旧双签名册代码清理。",
+        "三站（G／C／H 分离）真实进程验收通过重新入群因果绑定（`1631`）：成员在获叶前退群后重入，验证退群前旧领取、延迟到达的旧领取、缺 `target_membership_commit_id`、错 `target_membership_commit_id`、跨站时钟偏差、重复 `claim_id`（`duplicate_conflict`）及领取后成员资格变化（`failed_precondition`）均零写入被拒且不影响其他成员收发或纯 Remove；绑定当前有效 join `RealmCommitId` 的新领取成功接纳；丢回执重试与冷重启后领取、获胜 Commit、名册与 Welcome 均保持唯一原件。",
+        "三站真实进程验收通过远端 Add 接纳后收件站永久离线故障隔离（`1119`）：三站 Add Commit 接纳并原子冻结完整 `roster_add_record` 后立即停止收件站 H，验证既有健康成员继续双向收发，且新入群成员或冷启动客户端离线读回完整已验名册（无 `revision_unavailable`）；验证单条 Add 完整记录超 2 MiB 时在 Commit 接纳阶段即零写入拒绝。",
+        "核实 Realm actor 跨治理交接场景的 `claim_authority_ref` 延续与全工作区（SDK／Coland／Garth／Inkson／Cotest）零残留 `attest_add` 路由／符号，各仓定向与完整门禁、nightly fmt、严格 Clippy 通过并留档验收报告。"
       ]
     }
   ]
