@@ -508,6 +508,26 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
   } finally {
     await user.page.unroute(blobPath);
   }
+  // A successful transport response must still match the signed Blob address.
+  let corruptReads = 0;
+  await user.page.route(blobPath, async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    const bytes = await response.body();
+    expect(bytes.length).toBeGreaterThan(0);
+    bytes[0] ^= 1;
+    corruptReads++;
+    await route.fulfill({ status: 200, contentType: "application/octet-stream", body: bytes });
+    await response.dispose();
+  });
+  try {
+    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
+    await restore.click();
+    await expect(panel).toContainText(`Could not read Blob ${avatar.blob} for personal original ${avatar.event}.`, { timeout: 120_000 });
+    expect(corruptReads).toBeGreaterThan(0);
+  } finally {
+    await user.page.unroute(blobPath);
+  }
   // Replay the earlier authentic profile and its covering Commit at the
   // later avatar Event's address. Both originals belong to the same PCR.
   const avatarOriginalPath = (url: URL) =>

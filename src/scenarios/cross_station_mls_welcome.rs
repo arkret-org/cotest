@@ -1031,7 +1031,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
+    let mut group = TestServerGroup::try_multi_external_with_node_envs(
         GROUP,
         &[
             station_env(&governance_database.connect_url, &coauth),
@@ -1087,7 +1087,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let genesis_commit =
         submit_and_expect_commit(&alice.client, &alice.account, ALICE_DEVICE, &genesis).await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
-    let _ = publish_one(&carol).await?;
+    let identity = publish_one(&carol).await?;
     let (claim, ..) = claim_for(&alice, x, y, &carol, &scope, 0x71).await?;
     ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == carol.actor);
     let binding =
@@ -1116,7 +1116,15 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let welcome = signed_welcome(&alice, &commit_event, &carol, &add.welcome)?;
     let commit = submit_mls_commit(&alice, &commit_event, std::slice::from_ref(&welcome)).await?;
     ensure_commit_signed_by(&commit, x)?;
-    wait_for_welcome(&carol, &welcome).await?;
+    let (queue, before_restart) = wait_for_welcome(&carol, &welcome).await?;
+    ensure!(queue == [welcome.clone()]);
+    let original = accepted_full_view(&carol.client, &commit_event.event_id).await?;
+    let joined =
+        ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &original)?;
+    let journal = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(journal.as_file(), &joined.export_state_record()?)?;
+    journal.as_file().sync_all()?;
+    drop(joined);
     let claim_id = claim.claims[0].claim_id.clone();
     let event_id = commit_event.event_id.to_string();
     let db = x
@@ -1146,7 +1154,67 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         proof == claim.claims[0].claim_attestation,
         "G did not freeze H's exact native signature"
     );
-    roster_authority_http_round_trip(x, y, &scope, &genesis.event_id, &commit_event, &carol).await
+    roster_authority_http_round_trip(x, y, &scope, &genesis.event_id, &commit_event, &carol)
+        .await?;
+    group.server_mut(0).stop_external_process().await?;
+    group.server_mut(1).restart_external_process().await?;
+    let reopened =
+        ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(journal.reopen()?)?)?;
+    ensure!(reopened.epoch() == 1);
+    let (again, after_restart) = recipient_welcomes(&carol.client).await?;
+    ensure!(
+        again == [welcome.clone()],
+        "recipient home lost or changed the original while the governor was offline"
+    );
+    let subscription = subscribed_welcome_token(&carol.client, &welcome).await?;
+    ensure!(acknowledge_welcomes(&carol.client, &before_restart).await? == 1);
+    group.server_mut(0).start_external_process().await?;
+    group.server_mut(1).restart_external_process().await?;
+    ensure!(acknowledge_welcomes(&carol.client, &before_restart).await? == 0);
+    ensure!(acknowledge_welcomes(&carol.client, &after_restart).await? == 0);
+    ensure!(acknowledge_welcomes(&carol.client, &subscription).await? == 0);
+    ensure!(recipient_welcomes(&carol.client).await?.0.is_empty());
+    Ok(())
+}
+
+/// Read the same signed object from the bounded account subscription and keep
+/// that read chain's own acknowledgement token.
+pub(crate) async fn subscribed_welcome_token(
+    client: &crate::harness::TestActorClient,
+    expected: &MlsWelcomeDelivery,
+) -> Result<String> {
+    let frames = account_frames(client, None).await?;
+    let mut matches = frames.iter().filter_map(|frame| frame.to_device.as_ref()).filter(|page|
+        page.deliveries.iter().any(|item| matches!(item,
+            arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome { mls_welcome } if mls_welcome == expected)));
+    let page = matches
+        .next()
+        .context("account subscription omitted the queued original Welcome")?;
+    ensure!(
+        matches.next().is_none(),
+        "subscription repeated a Welcome page"
+    );
+    page.acknowledgement_token
+        .clone()
+        .context("Welcome page omitted its ACK token")
+}
+
+pub(crate) async fn acknowledge_welcomes(
+    client: &crate::harness::TestActorClient,
+    token: &str,
+) -> Result<u64> {
+    let (status, body) = post_json_at(
+        client,
+        "/_arkret/self/device-messages/ack",
+        &DeviceMessagesAcknowledgementRequestBody {
+            acknowledgement_token: token.to_owned(),
+        },
+    )
+    .await?;
+    ensure!(status == StatusCode::OK, "Welcome ACK failed: {status}");
+    let ack: arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementResponseBody =
+        serde_json::from_value(body)?;
+    Ok(ack.pruned_count)
 }
 
 async fn roster_authority_http_round_trip(

@@ -17,6 +17,7 @@ pub(super) fn operations() -> Vec<&'static str> {
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
+        ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
         ServiceOperationId::SELF_REALM_READ_STREAMS_V1,
@@ -39,6 +40,36 @@ pub(super) struct Joined {
     pub realm: Realm,
     add: CommittedEventFullView,
     established: arkret::ArkretMlsGroup,
+}
+
+struct AgentWelcomeRead;
+
+#[async_trait::async_trait(?Send)]
+impl crate::scenarios::sidecar_authority_live::private_reply::JoinObserver for AgentWelcomeRead {
+    async fn before_consume(
+        &self,
+        _controller: &Member,
+        agent: &AgentRuntimeSession,
+        _controller_group: &mut arkret::ArkretMlsGroup,
+        _agent_group: &mut arkret::ArkretMlsGroup,
+        accepted: &CommittedEventFullView,
+        _durable_state_path: &std::path::Path,
+    ) -> Result<()> {
+        use crate::scenarios::cross_station_mls_welcome::{
+            acknowledge_welcomes, subscribed_welcome_token,
+        };
+        let (items, list_token) =
+            crate::scenarios::mls_lifecycle_live::recipient_welcomes(&agent.runtime).await?;
+        let [welcome] = items.as_slice() else {
+            anyhow::bail!("expected the runtime's single native Welcome");
+        };
+        ensure!(welcome.commit_event_ref == accepted.event.event_id);
+        let token = subscribed_welcome_token(&agent.runtime, welcome).await?;
+        ensure!(acknowledge_welcomes(&agent.runtime, &token).await? == 1);
+        ensure!(acknowledge_welcomes(&agent.runtime, &token).await? == 0);
+        ensure!(acknowledge_welcomes(&agent.runtime, &list_token).await? == 0);
+        Ok(())
+    }
 }
 
 impl Realm {
@@ -132,7 +163,12 @@ impl Realm {
             .await?;
         let (add, _) =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
-                &member, agent, &mut group, &genesis, None, false,
+                &member,
+                agent,
+                &mut group,
+                &genesis,
+                Some(&AgentWelcomeRead),
+                false,
             )
             .await
             .context("governor adds the original runtime with H's signed claim")?;

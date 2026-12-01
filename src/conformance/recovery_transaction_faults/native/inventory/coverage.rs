@@ -101,7 +101,16 @@ pub(in super::super) async fn verify(
         coverage.pages == pages,
         "client historical signatures and independently accepted cut differ from the native originals"
     );
-    verify_history_download(client, &pcr, &coverage, material).await?;
+    verify_root_packet(
+        client,
+        &pcr,
+        &coverage,
+        material,
+        &material.packet,
+        &material.recovery_words,
+        Some(database),
+    )
+    .await?;
     ensure!(
         updates == 256
             && pages.len() == 2
@@ -152,6 +161,7 @@ pub(super) async fn verify_history_download(
         material,
         &material.packet,
         &material.recovery_words,
+        None,
     )
     .await
 }
@@ -163,6 +173,7 @@ pub(super) async fn verify_root_packet(
     material: &Material,
     packet: &KeyBackup,
     words: &str,
+    fault_database: Option<&str>,
 ) -> Result<()> {
     use garth::mls::content_roots::ContentRootVault;
     use garth::own_station_results::PcrHistoryBackupReader;
@@ -221,13 +232,46 @@ pub(super) async fn verify_root_packet(
         };
         let vault = ContentRootVault::new(&store, actor, &endpoint);
         ensure!(vault.root(&material.root.root_ref).await?.is_some() == resumed);
+        let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+            words, "", 0,
+        )?;
+        if !resumed && let Some(database) = fault_database {
+            // In this run-owned Station lose exactly one stored ciphertext,
+            // preserving its accepted address, source, signatures and metadata.
+            let valid = packet.ciphertext.as_str();
+            let mut bytes = arkret_canonical::base64url_decode(valid)?;
+            let first_byte = bytes.first_mut().context("empty root ciphertext")?;
+            *first_byte ^= 1;
+            let corrupt = arkret_canonical::base64url_encode(bytes);
+            swap_test_ciphertext(database, packet.backup_id.as_str(), valid, &corrupt).await?;
+            let rejected = match original
+                .download_content_root_backup(summary, roots, &context)
+                .await
+            {
+                Err(_) => true,
+                Ok(block) => original
+                    .import_content_root_backup(
+                        &block,
+                        &policy,
+                        &keys.backup_hpke_serialized_private_key,
+                        &device.device_id,
+                        roots,
+                        &store,
+                    )
+                    .await
+                    .is_err(),
+            };
+            swap_test_ciphertext(database, packet.backup_id.as_str(), &corrupt, valid).await?;
+            ensure!(rejected, "recovery accepted a corrupt root block");
+            ensure!(
+                vault.root(&material.root.root_ref).await?.is_none(),
+                "corrupt block advanced local recovery"
+            );
+        }
         let block = original
             .download_content_root_backup(summary, roots, &context)
             .await?;
         ensure!(block == *packet);
-        let keys = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
-            words, "", 0,
-        )?;
         if !resumed {
             let refused = original
                 .import_content_root_backup(
@@ -275,4 +319,30 @@ pub(super) async fn verify_root_packet(
         }
     }
     Ok(())
+}
+
+/// Only the ciphertext changes. Compare-and-swap prevents restoring over a
+/// different write and the integration database belongs to this scenario.
+async fn swap_test_ciphertext(database: &str, id: &str, before: &str, after: &str) -> Result<()> {
+    let (database, id, before, after) = (
+        database.to_owned(),
+        id.to_owned(),
+        before.to_owned(),
+        after.to_owned(),
+    );
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let changed = db.execute(
+            "UPDATE key_backups
+             SET payload = jsonb_set(payload, '{ciphertext}', to_jsonb($3::text), false)
+             WHERE payload->>'backup_id' = $1 AND payload->>'ciphertext' = $2",
+            &[&id, &before, &after],
+        )?;
+        ensure!(
+            changed == 1,
+            "root fault did not match exactly one stored packet"
+        );
+        Ok(())
+    })
+    .await?
 }

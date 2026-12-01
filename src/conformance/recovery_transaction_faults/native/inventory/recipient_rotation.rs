@@ -351,6 +351,7 @@ pub(in super::super) async fn run(
             material,
             &packets[0],
             &words,
+            None,
         )
         .await
         .context("resolve historical root to current series")?;

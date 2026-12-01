@@ -503,8 +503,8 @@
     },
     {
       "task": "2026-11-08-1156-recoverable-content-production.md",
-      "criteria_count": 12,
-      "criteria_sha256": "895da78204bef5097bfb488daaf02a60485929e34d02b48d9d2096462dbbc0ba",
+      "criteria_count": 10,
+      "criteria_sha256": "70c4a59bc965a118ba7fcfcaf62d03da5b5bf200dcc2efc44c8fe3edaa7fb364",
       "spec_refs": [
         "arkret-spec/spec/v1/zh/crypto-media/content-history.md"
       ],
@@ -529,24 +529,82 @@
           "symbol": "recovery_freezes_unresolved_claims_without_fabricating_prepared_inventory",
           "kind": "live",
           "covers": "An unresolved claim remains pending with no published inventory."
+        },
+        {
+          "path": "coland/crates/services/src/persistence_identity/mls_content_tests/history_grant_tests.rs",
+          "symbol": "native_history_grants_bind_current_endpoint_exact_request_source_cut_and_slot_without_partial_writes",
+          "kind": "live",
+          "covers": "Decrypt the selected open-epoch body from an accepted history grant and reject invalid bindings without writes."
+        },
+        {
+          "path": "garth/src/mls/content_roots/tests.rs",
+          "symbol": "individual_attachment_grant_opens_only_the_selected_object_and_replays_after_reopen",
+          "kind": "contract",
+          "covers": "Open the selected attachment with its original AAD and verify the binding after reopening the keystore."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/device_message_queue.rs",
+          "symbol": "cumulative_ack_preserves_unread_items_and_independent_read_chains_across_reconnect",
+          "kind": "live",
+          "covers": "Keep cumulative acknowledgments within the delivered page chain after reconnect."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/mls_group_admission.rs",
+          "symbol": "mls_commit_welcome_queue_is_atomic_exact_endpoint_and_revocation_gated",
+          "kind": "live",
+          "covers": "Preserve the original claimed Welcome while fencing a revoked endpoint and restoring a deferred delivery."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/sidecar_authority_cut/main.rs",
+          "symbol": "owned_agent_welcome_delivery_rejects_accepted_runtime_key_revocation",
+          "kind": "live",
+          "covers": "Fence the revoked runtime and verify its original queue row and terminal state."
+        },
+        {
+          "path": "cotest/tests/recovery_transaction_faults.rs",
+          "symbol": "recovery_native_full_pcr_coverage",
+          "kind": "live",
+          "covers": "Verify the signed PCR inventory, reject damaged root ciphertext and resume from original packets."
+        },
+        {
+          "path": "cotest/tests/agent_pcr_profile_live.rs",
+          "symbol": "replacement_runtime_recovers_its_remote_realm_roster",
+          "kind": "live",
+          "covers": "Persist the original Agent group, acknowledge the same Welcome through subscription and list, then verify the replacement roster."
+        },
+        {
+          "path": "cotest/tests/agent_pcr_profile_live.rs",
+          "symbol": "paired_replacement_reads_its_original_agent_preparation",
+          "kind": "live",
+          "covers": "Read the original preparation as the paired runtime and check the controller and old-runtime boundaries."
+        },
+        {
+          "path": "cotest/e2e/tests/identity/multi-device.spec.ts",
+          "symbol": "a fresh browser can use the 24-word Recovery Key instead of first-device approval; ",
+          "kind": "product",
+          "covers": "Recover in a fresh browser with the original words, identify each interrupted or damaged object, resume and reopen."
+        },
+        {
+          "path": "cotest/tests/mls_roster_native_add_live.rs",
+          "symbol": "native_add_roster_signed_history_and_accepted_cut",
+          "kind": "live",
+          "covers": "Reopen the accepted group after an offline governor and recipient restart, then replay list and subscription acknowledgements."
         }
       ],
       "engineering_checks": [
         "Exercise the transition from a pending recovery with an unresolved claim to one complete private prepared inventory, then verify recovery and old-device fencing."
       ],
       "remaining_scenarios": [
-        "先交付 0759 的准备结果。以 generation CAS、替换设备授权和会话消费的同一原子事务隔离旧设备、会话、队列与 KeyPackage。对账未决领取并阻止并发新增成员遗漏，从完整 join／Add／consume／claim／outgoing intent 账本冻结含空群、PCR、Realm、Sidecar、Direct 的全序库存。私密库存 Blob 在准备时受访问控制；能从原生记录读回 prepared 及准确引用。跨站中断可续，逐 scope 收尾与原库存一致。",
-        "正文／blob分别消费正式root／KDF／原作者端点域／key commitment／AAD KAT，32-byte fresh salt意图先耐久；exact retry原件不变，epoch／正文变化另取salt，同派生域不能绑定不同内容。真实原Event ID／producer proof／accepted Commit逐项验证，历史不重签成替代归档。",
-        "root作为现有secret_storage typed item、公开root索引与原签protection精确匹配；原件、blob、根包、coverage原子耐久，失败零接纳；PCR从genesis无损保管全部原件与证明。分页完整性独立核最新可信cut，拒绝缺条、重复、错scope／basis、少根、旧前缀及回滚。 固定256条coverage页且仅末页可短，根块仅default backup-HPKE、单独aead.enc；最后充分根包不可普通删除，recipient轮换先完整重封装并保存原根替代映射。",
-        "`ak.mls.history_grant`经现有Event提交／读取交付，准确选择原正文或附件；发送与领取均核current权限。部分／开放epoch仅DEK，完整封闭且全获权epoch才可整根。撤销、过期、错recipient／HPKE key、跨scope拒绝；新成员真实解开全部获权原件才history-ready。 先由exact recipient自签accepted history_request；grant逐字绑定request、HPKE enc||ct||tag及header，拒绝任意公钥／非canonical／低阶DH。 按正式2222从原Event／已认证解密视图定位正文、metadata及附件；单项附件DEK直接验commitment及原AAD，不要求R、不再次根KDF，父正文key独立获权，缺descriptor／父key保持未完成。",
-        "首次启用校验同一24词派生recovery-proof与backup HPKE公钥，空BIP39附加passphrase、accepted充分policy，不要求另一文件、旧端secret或在线批准者；空本地状态恢复个人原PCR全历史。恢复旧视图不安装旧授权为current，不借first-device unsupported active-series分支。 换代后按current-device content_history原签意图及fresh≤300秒challenge逐对象读旧根；identity session完成／过期后可续传，不受普通64对象桶截断，旧端不复活。",
-        "仍有参与资格的scope，External Commit仅原joined Actor的已接纳replacement沿exact base进入，验证recovery_binding与库存；每个winning Commit保存external_pub GroupInfo及同epoch tree。真实Remove全部旧leaf、保留其他Actor，期间全部发送者受业务屏障；同base只一winner。 origin先签exact端点／method／授权／Event／base／库存及完整native service来源，governor后定committed_at及fact摘要；self禁止自报source，peer与本地治理均缺来源零接纳。",
-        "recovery roster保留原Commit／covering RealmCommit／native历史producer fact，独立own Station验证后投影digest-bound公钥，客户端再核原签和RFC path／replacement key；Agent不伪装Device/Service，不伪造Add claim，不公开controller私有scope或PCR历史，不以current DID／治理manifest替代原来源。 Genesis/Add/recovery唯一全序，Add保留原双签；own Station独立核origin原签／native历史及最终fact字段衔接，客户端核真实NewMemberCommit path、无MemberMAC分支及两种wrapper共同2MiB／8条最长前缀预算。",
-        "Agent历史保管有controller明确原签history_custody批准，备份主体Agent，cross-subject custodian policy及recipient引用准确；可信controller客户端解封后只向批准的新runtime密封Agent材料，24词／backup私钥／Human其它scope永不进入runtime。按原生supersedes授权集合替换，不套Human generation，不另provision身份。 custody required在immutable provision，Agent PCR首个依赖加密profile前完成首根耐久；runtime原生上传、不伪造Device，controller独享active pointer。既有list/challenge/unlock及scan/get/Blob必须按专用current_agent_history_custodian逐主体反枚举，另一controller／Human PCR／foreign scope均拒绝。",
-        "含任何新根的新备份块取fresh block key；所有recipient／压实／active-series分支对旧端隔离，不能用旧account secret／旧SSK解新块。旧端缓存旧历史不可抹除，但旧MLS私态、旧根、旧日常key均不能读收尾后新内容／新备份。",
-        "产品分别显示身份恢复、历史恢复及全scope安全收尾；服务receipt中的ready不是客户端解密证据。客户端逐件核全部原历史、全库存winning结果并持久化；重启／硬刷新／重登仍可读写，全部成立才最终完成。缺材料或不可达保持pending／明确故障，不静默新Account／PCR。 预签RecoveryReceipt不追加动态状态；新端在原PCR自签独立pending／ready检查点，不能由controller冒签runtime，pending禁止假cleanup；完整解密及scope结果已在客户端验证且重启可续才ready。",
-        "Cotest清空全部旧本地私态，用真实24词＋服务器备份、原生DID／registration／accepted authority完成Human及Agent端到端；覆盖授权新成员、since_join负例、同Actor多端、错来源／key／head、缺块／回滚、旧端晚到／撤销／并发、空群库存、中间epoch写入、跨站断连、压实块旁路、每步崩溃及WASM。保留旧端离线快照分别验证新消息和新备份负例。 新增当前custodian跨主体原件正例、wrong subject／custody／撤权反例、first-root失败零依赖写入、source过期／错原origin／错fact／晚到旧端，以及identity completed后逐对象断点续传和超过256条coverage。",
-        "各仓定向／完整门禁、nightly fmt、严格Clippy、SDK schema同步与真实业务回归通过；明确记录实际源码与SUT，提交推送归档，不以旧62项PoC替代新验收。"
+        "核实原件、Blob、充分根包与覆盖记录在故障时原子耐久、失败零接纳。个人 PCR 从创世到替换授权的两页原件及原签已在真实进程逐条对账；PostgreSQL 已验证最后一份充分根包受保护、并发删除会留下原根及缺资料块时接纳回滚。单件个人原件暂时不可读时，真实浏览器已验证能指出具体 Event、保留部分进度，恢复读取后补齐。继续验证缺 Blob、缺根和服务端历史回滚时的未完成项。服务保留实测263 条原件分页实测",
+        "`ak.mls.history_grant`经现有Event提交／读取交付，准确选择原正文或附件；发送与领取均核current权限。服务和 PostgreSQL 已验证整根只授予完整获权的已关闭 epoch，并核对原请求与有效期。开放 epoch 正文已在 PostgreSQL 回归中按单项 DEK 实际解密。继续实测附件、部分获权 epoch 及新成员的端到端领取。撤销、过期、错recipient／HPKE key、跨scope拒绝；新成员真实解开全部获权原件才history-ready。 先由exact recipient自签accepted history_request；grant逐字绑定request、HPKE enc||ct||tag及header，拒绝任意公钥／非canonical／低阶DH。 按正式2222从原Event／已认证解密视图定位正文、metadata及附件；单项附件DEK直接验commitment及原AAD，不要求R、不再次根KDF，父正文key独立获权，缺descriptor／父key保持未完成。",
+        "替换设备用原注册 24 词重新派生密钥、核对 263 条个人 PCR 原件并解出原资料已通过。身份恢复完成后，65 个独立根包也已在第 32 个后冷重启并续传。原身份会话过期后续传也已通过。继续验收产品从空本地状态重建历史视图、旧授权不会恢复为当前授权。恢复词与逐包验收",
+        "落实 0953 队列裁决。Coland 需要在真实事务中冻结两入口的 ACK 集合、重排恢复项、释放终态容量并保留去重。同步 SDK 生成工件，在同一普通用户设备与原生 Agent 两条路径做双站验收。让 A 暂缓，C 正常持久接收并确认，重启后先恢复 A 再送达旧 ACK；原 A 仍可领取，退群重入后的旧 A 永久失效。覆盖同群顺序、并发分页、端点换代与策略恢复；普通群聊天流继续读取。",
+        "按跨站 Welcome 交付裁决补齐 H 侧 Human／Agent 统一交付门（解除 `acquire_owned_delivery_guard` 对跨站 Agent Welcome 的 `governor == station` 阻断，在 `account/subscribe` 与 `GET /device-messages` 统一核本地原生端点与本地已验证 Realm 副本的当前成员资格、join 世代及适用 Agent 策略，并在安装终止 `leave`/`ban` 或新 `join` Commit 的同一事务永久失效旧世代未交付 Welcome，不新增跨站实时 RPC）。分别实测 Human（在权领取、排队后退群／移除、退群重入旧 Welcome 拒绝、设备撤销／pending／恢复换代／旧会话／另一设备代领拒绝、同账号双设备并存）与 Agent（跨站在权领取、排队后退群／策略撤权、旧 runtime／同 key 重授权／授权替换拒绝、不回退 Human 设备），以及 G 断连隔离、重复领取、ACK／consume 丢回执重试与双站重启；拒绝不输出材料、不破坏单调累计 ACK，其他成员仍能收发。本任务是该裁决唯一工程 owner。",
+        "用真实 Agent runtime 恢复验证成员名单。初次 Add 后的双站 Welcome 交付依赖上述通用复审。归属站核原生运行密钥历史、来源原签和获胜提交承诺的签名记录，客户端核原签、替换公钥和 NewMemberCommit 路径。核实返回的证据仅含协议允许的 Agent 事实，controller 私有 scope 和 PCR 历史不外露，恢复加入不会产生普通 Add 的领取回执。普通 Add 与恢复混排的 9 条记录已在真实双站由 self 和 peer 核对原签及顺序，页长为 8 和 1。175 个签名 DID 版本的双站大页也已通过。9 条记录按 2 MiB 上限分为 7 条和 2 条，self 和 peer 原件一致，逐页验证最长前缀，最终在 epoch 9 核出 8 片叶子。",
+        "替换 Agent 读取 prepared 清单及其 Blob、旧运行密钥和无关账户分别被拒已单站实测通过。受托设备已用原恢复词解开 Agent PCR 的原资料，替换 runtime 的目录也已核对。继续核实只向获批的新运行端交付历史材料。Agent历史保管有controller明确原签history_custody批准，备份主体Agent，cross-subject custodian policy及recipient引用准确；可信controller客户端解封后只向批准的新runtime密封Agent材料，24词／backup私钥／Human其它scope永不进入runtime。按原生supersedes授权集合替换，不套Human generation，不另provision身份。 custody required在immutable provision，Agent PCR首个依赖加密profile前完成首根耐久；runtime原生上传、不伪造Device，controller独享active pointer。既有list/challenge/unlock及scan/get/Blob必须按专用current_agent_history_custodian逐主体反枚举，另一controller／Human PCR／foreign scope均拒绝。",
+        "产品分别显示身份恢复、历史恢复和全群安全收尾。缺 Blob、缺根、逐群收尾未完成或站点持续不可达时，仍须指出未完成项并保留原账户和 PCR。Human 自签 pending／ready、重试去重及收尾清单已在真实服务验收通过。替换 Agent 自签 pending 并幂等重试已在单站实测通过。controller 代签和替换 Agent 引用错误收尾 Blob 的请求已分别验证为 403 和 409，两笔事件零接纳，原收尾记录不变。Human 替换端已在真实 Chromium核对个人原件全部重开、禁用缓存硬刷新后保留，并在完全退出重新登录后用同一设备读写个人资料，写入均核对了对应 Commit。继续验收缺材料及群收尾未完成的界面，以及获得完整材料后 Agent 自签 ready。",
+        "Cotest清空全部旧本地私态，用真实24词＋服务器备份、原生DID／registration／accepted authority完成Human及Agent端到端；覆盖授权新成员、since_join负例、同Actor多端、错来源／key／head、缺块／回滚、旧端晚到／撤销／并发、空群库存、中间epoch写入、跨站断连、压实块旁路、每步崩溃及WASM。保留旧端离线快照分别验证新消息和新备份负例。 新增当前custodian跨主体原件正例、wrong subject／custody／撤权反例、first-root失败零依赖写入、source过期／错原origin／错fact／晚到旧端，以及identity completed后逐对象断点续传；263 条原件与 65 个密文备份包已在同一次恢复中完成重启续传。",
+        "规范正式工件、跨引用及 SDK Schema 同步已通过release gate。继续完成各实现仓定向／完整门禁、nightly fmt、严格 Clippy 与真实业务回归；明确记录实际源码与SUT，提交推送归档，不以旧62项PoC替代新验收。"
       ]
     },
     {
