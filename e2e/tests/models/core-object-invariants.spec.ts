@@ -1,5 +1,5 @@
 // Core object invariants — common fields, patch precondition CAS, lifecycle
-// cascade, relation cardinality, view projection fallback.
+// cascade, relation cardinality, object projection.
 //
 // Contract: e2e/scenarios/models/core-object-invariants.md
 // Spec refs:
@@ -11,8 +11,7 @@
 //     cascade), §3.4 (Space lifecycle, space_has_live_dependents)
 //   - models/relation.md §3.2 (cardinality table, dedup rule), §4.4
 //     (cross-Realm structural constraint)
-//   - models/views.md §2.2 (kind is response family), §6 / §6.3 (Board
-//     projection derived from query → contains → strand)
+//   - models/space-hierarchy.md (Board, List and Strand placement)
 //
 // Phase B uses the ordinary data Event's explicit position CAS. Phase C
 // verifies independent Space lifecycles and the live-dependent refusal.
@@ -35,7 +34,6 @@ import {
   retypeEventDerivedId,
   signedEventEnvelope,
   submitSignedEventApi,
-  typedId,
   wireErrCode,
   readCommitStreamHeadApi,
   scanRealmStreamApi,
@@ -617,7 +615,7 @@ test.describe("core object invariants", () => {
   });
 
   // ── Phase D — Relation primary conflict domain CAS (relation.md section 6).
-  // - has_default_view registers a `from` domain: the first create at a
+  // - belongs_to registers a `from` domain: the first create at a
   //   never-written domain (`expected_commit_id=null`) wins; a second create on
   //   the same active domain is `failed_precondition` with zero writes, so the
   //   relation list shows exactly the first edge. No implicit auto-tombstone.
@@ -625,7 +623,7 @@ test.describe("core object invariants", () => {
   // - structural `contains` across Realms is rejected with
   //   `cross_realm_structural_relation` (HTTP 409) — relation.md section 4.4.
   // Reads use the product-private `/_coland/self/relations` list.
-  test("Phase D — has_default_view is one active value per from domain; exact Relation replay is idempotent; cross-Realm contains rejected", async ({
+  test("Phase D — belongs_to is one active value per from domain; exact Relation replay is idempotent; cross-Realm contains rejected", async ({
     request,
   }) => {
     const stamp = Date.now();
@@ -642,10 +640,10 @@ test.describe("core object invariants", () => {
       aliceToken,
       alice.id,
       realmId,
-      `has_default_view anchor ${stamp}`,
+      `belongs_to anchor ${stamp}`,
     );
-    const v1 = typedId("view");
-    const v2 = typedId("view");
+    const firstParent = await createStrandApi(request, aliceToken, alice.id, realmId, `first parent ${stamp}`);
+    const secondParent = await createStrandApi(request, aliceToken, alice.id, realmId, `second parent ${stamp}`);
     const eventsUrl = `${colandBaseUrl()}/_arkret/self/events`;
     const postEvent = (envelope: Record<string, unknown>) =>
       request.post(eventsUrl, {
@@ -655,30 +653,30 @@ test.describe("core object invariants", () => {
         },
         data: canonicalJson({ event: envelope }),
       });
-    const defaultView = (viewId: string) =>
+    const belongsTo = (parent: string) =>
       signedEventEnvelope({
         actorId: alice.id,
         realmId,
         kind: "ak.relation.create",
         payload: relationCreatePayload({
-          relationKind: "has_default_view",
+          relationKind: "belongs_to",
           fromRef: sourceRef,
-          toRef: viewId,
+          toRef: parent,
         }),
       });
 
-    await submitSignedEventApi(request, aliceToken, defaultView(v1), {
-      context: `has_default_view -> ${v1}`,
+    await submitSignedEventApi(request, aliceToken, belongsTo(firstParent), {
+      context: `belongs_to -> ${firstParent}`,
     });
     const headBeforeSecond = await fetchRealmCommitHead(request, aliceToken, realmId);
-    const second = await postEvent(defaultView(v2));
+    const second = await postEvent(belongsTo(secondParent));
     expect(second.status(), await second.text()).toBe(409);
     expect(wireErrCode(await second.json())).toBe("failed_precondition");
     expect(await fetchRealmCommitHead(request, aliceToken, realmId)).toEqual(
       headBeforeSecond,
     );
 
-    const relationsUrl = `${colandBaseUrl()}/_coland/self/relations?from_ref=${encodeURIComponent(sourceRef)}&relation_kind=has_default_view&state=active`;
+    const relationsUrl = `${colandBaseUrl()}/_coland/self/relations?from_ref=${encodeURIComponent(sourceRef)}&relation_kind=belongs_to&state=active`;
     const activeEdges = await request.get(relationsUrl, {
       headers: authHeaders(aliceToken, "GET", relationsUrl),
     });
@@ -686,7 +684,7 @@ test.describe("core object invariants", () => {
     const activeItems = ((await activeEdges.json()).items ?? []) as Array<{
       to_ref?: string;
     }>;
-    expect(activeItems.map((item) => item.to_ref)).toEqual([v1]);
+    expect(activeItems.map((item) => item.to_ref)).toEqual([firstParent]);
 
     // An exact accepted Event replay is idempotent and returns the original
     // Commit.
@@ -697,7 +695,7 @@ test.describe("core object invariants", () => {
       payload: relationCreatePayload({
         relationKind: "references",
         fromRef: sourceRef,
-        toRef: v2,
+        toRef: secondParent,
       }),
     });
     const first = await submitSignedEventApi(request, aliceToken, duplicateEnvelope, {

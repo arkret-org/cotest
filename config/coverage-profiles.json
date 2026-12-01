@@ -38,7 +38,7 @@
       "summary_status": "partial",
       "requirements": [
         { "name": "Board Space / List Space / Strand(kind=\"card\")", "status": "partial", "sources": ["interaction_models", "schema_policy_realtime", "conformance_sync"], "tests": ["sync_fixture_suite_matches_reference_semantics"] },
-        { "name": "contains Relation position", "status": "implemented", "sources": ["interaction_models", "conformance_projection_position"], "tests": ["projection_position_discriminator_suite_matches_reference_semantics"] },
+        { "name": "contains Relation position", "status": "implemented", "sources": ["e2e/tests/models/core-object-invariants.spec.ts"], "tests": ["Phase B — stale ak.strand.move expected_position rejects with zero writes; fresh position CAS succeeds"] },
         { "name": "strand move / reorder", "status": "implemented", "sources": ["conformance_state_resolution", "protocol_payloads"], "tests": ["state_resolution_fixture_suite_matches_reference_semantics"] },
         { "name": "list rebalance", "status": "implemented", "sources": ["conformance_event_envelope", "conformance_state_resolution"], "tests": ["event_envelope_fixture_suite_matches_reference_semantics"] },
         { "name": "collection projection", "status": "implemented", "sources": ["interaction_models", "identity_directory", "conformance_sync"], "tests": ["sync_fixture_suite_matches_reference_semantics"] },

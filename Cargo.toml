@@ -46,7 +46,7 @@ members = [
     "crates/detached-object-signature-runner",
     "crates/device-verification-runner",
     "crates/protocol-version-runner",
-    "crates/private-view-inbox-runner",
+    "crates/notification-inbox-runner",
     "crates/producer-identity-runner",
     "crates/push-registration-handoff-runner",
     "crates/push-rule-core-runner",
@@ -60,7 +60,6 @@ members = [
     "crates/string-profile-runner",
     "crates/test-support",
     "crates/test-material-runner",
-    "crates/view-write-contract-runner",
 ]
 
 [workspace.package]
@@ -98,7 +97,7 @@ cotest-crypto-hpke-runner = { path = "crates/crypto-hpke-runner" }
 cotest-detached-object-signature-runner = { path = "crates/detached-object-signature-runner" }
 cotest-mls-governance-binding-runner = { path = "crates/mls-governance-binding-runner" }
 cotest-protocol-version-runner = { path = "crates/protocol-version-runner" }
-cotest-private-view-inbox-runner = { path = "crates/private-view-inbox-runner" }
+cotest-notification-inbox-runner = { path = "crates/notification-inbox-runner" }
 cotest-producer-identity-runner = { path = "crates/producer-identity-runner" }
 cotest-push-registration-handoff-runner = { path = "crates/push-registration-handoff-runner" }
 cotest-push-rule-core-runner = { path = "crates/push-rule-core-runner" }
@@ -109,7 +108,6 @@ cotest-sdk-precheck-runner = { path = "crates/sdk-precheck-runner" }
 cotest-strand-watch-current-runner = { path = "crates/strand-watch-current-runner" }
 cotest-string-profile-runner = { path = "crates/string-profile-runner" }
 cotest-test-material-runner = { path = "crates/test-material-runner" }
-cotest-view-write-contract-runner = { path = "crates/view-write-contract-runner" }
 anyhow = "1.0.104"
 arbitrary = "1.4"
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
@@ -219,7 +217,7 @@ cotest-crypto-hpke-runner = { workspace = true }
 cotest-detached-object-signature-runner = { workspace = true }
 cotest-mls-governance-binding-runner = { workspace = true }
 cotest-protocol-version-runner = { workspace = true }
-cotest-private-view-inbox-runner = { workspace = true }
+cotest-notification-inbox-runner = { workspace = true }
 cotest-producer-identity-runner = { workspace = true }
 cotest-push-registration-handoff-runner = { workspace = true }
 cotest-push-rule-core-runner = { workspace = true }
@@ -228,7 +226,6 @@ cotest-relation-structural-realm-runner = { workspace = true }
 cotest-sdk-precheck-runner = { workspace = true }
 cotest-strand-watch-current-runner = { workspace = true }
 cotest-string-profile-runner = { workspace = true }
-cotest-view-write-contract-runner = { workspace = true }
 # CT-19 — `arbitrary` powers the wire-envelope fuzz harness in
 # `cotest/src/fuzz/`. Lives in `[dependencies]` rather than
 # `[dev-dependencies]` so the harness types (FuzzEventInput / FuzzSignalInput /

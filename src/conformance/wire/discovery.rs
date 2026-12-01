@@ -137,40 +137,9 @@ pub fn run_discovery_profile_fixture_suite() -> Result<()> {
     Ok(())
 }
 
-/// Facet renderer/query structural guard. The historical fixture was folded
-/// into the canonical `view.schema.json`; keep this suite as an executable
-/// regression so stale Morph/View query shapes do not silently reappear.
+/// Check the built-in projection renderers and their reusable object query.
 pub fn run_facet_renderer_query_fixture_suite() -> Result<()> {
-    let schema = crate::conformance::load_artifact_json("schemas/view.schema.json")?;
     let query_schema = crate::conformance::load_artifact_json("schemas/query.schema.json")?;
-    let required = schema
-        .get("required")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("view schema missing required[]"))?;
-    // `id` is deliberately absent: a View is an event-derived kind, so its id
-    // comes from its create Event rather than from the authored object, and
-    // requiring it here would contradict `object_id_not_event_derived`.
-    for field in [
-        "schema",
-        "realm_id",
-        "kind",
-        "state",
-        "query",
-        "created_by",
-        "created_at",
-    ] {
-        if !required.iter().any(|value| value.as_str() == Some(field)) {
-            bail!("view schema required[] missing {field}");
-        }
-    }
-
-    if schema
-        .pointer("/$defs/view_renderer/$ref")
-        .and_then(Value::as_str)
-        != Some("./query.schema.json#/$defs/view_renderer")
-    {
-        bail!("view schema must reference the canonical query view_renderer definition");
-    }
     let renderer_enum = query_schema
         .pointer("/$defs/view_renderer/enum")
         .and_then(Value::as_array)
@@ -182,14 +151,14 @@ pub fn run_facet_renderer_query_fixture_suite() -> Result<()> {
             .iter()
             .any(|value| value.as_str() == Some(renderer))
         {
-            bail!("view renderer enum missing {renderer}");
+            bail!("query renderer enum missing {renderer}");
         }
     }
 
-    let query_properties = schema
-        .pointer("/$defs/query/properties")
+    let query_properties = query_schema
+        .pointer("/$defs/query_request_body/properties")
         .and_then(Value::as_object)
-        .ok_or_else(|| anyhow!("view schema missing $defs.query.properties"))?;
+        .ok_or_else(|| anyhow!("query request schema missing properties"))?;
     for field in [
         "realm_ids",
         "object_kinds",
@@ -199,22 +168,13 @@ pub fn run_facet_renderer_query_fixture_suite() -> Result<()> {
         "order_by",
     ] {
         if !query_properties.contains_key(field) {
-            bail!("view query properties missing {field}");
+            bail!("query request properties missing {field}");
         }
     }
-    if schema
-        .pointer("/$defs/query/additionalProperties")
-        .and_then(Value::as_bool)
-        != Some(true)
-    {
-        bail!("view query must preserve forward-compatible additional properties");
-    }
-
     emit_vector(
         "facet_renderer_query.schema",
         &json!({
-            "schema": "ak.schema.view.v1",
-            "required_query": "query",
+            "schema": "schemas/query.schema.json#/$defs/query_request_body",
             "facet_field": "facets"
         }),
         json!({

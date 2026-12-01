@@ -24,9 +24,9 @@ use cotest::conformance::{
     run_keypackage_lifecycle_suite, run_keypackage_write_transcripts_suite,
     run_media_binding_suite, run_member_identity_vector_suite, run_member_roster_vector_suite,
     run_mention_rendering_vector_suite, run_mls_governance_binding_suite,
-    run_object_addressing_vector_suite, run_object_identity_collision_suite,
-    run_poll_reducer_fixture_suite, run_presence_signal_vector_suite,
-    run_primary_handle_vector_suite, run_private_view_inbox_suite, run_producer_identity_suite,
+    run_notification_inbox_suite, run_object_addressing_vector_suite,
+    run_object_identity_collision_suite, run_poll_reducer_fixture_suite,
+    run_presence_signal_vector_suite, run_primary_handle_vector_suite, run_producer_identity_suite,
     run_protocol_time_tolerance_suite, run_protocol_version_suite, run_push_rule_core_suite,
     run_realm_join_candidate_suite, run_relation_structural_realm_suite,
     run_sdk_precheck_suite_diagnostic, run_sidecar_vector_suite, run_strand_watch_current_suite,
@@ -110,13 +110,13 @@ fn account_data_cas_named_suite_executes_all_current_cases() -> Result<()> {
 }
 
 #[test]
-fn private_view_inbox_named_suite_executes_all_current_cases() -> Result<()> {
-    let execution = run_private_view_inbox_suite()?;
+fn notification_inbox_named_suite_executes_all_current_cases() -> Result<()> {
+    let execution = run_notification_inbox_suite()?;
     assert_eq!(
         execution.entrypoint,
-        "ak.suite.account_data.private_view_inbox_binding.v1"
+        "ak.suite.account_data.notification_inbox_binding.v1"
     );
-    assert_eq!(execution.cases.len(), 7);
+    assert_eq!(execution.cases.len(), 5);
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }

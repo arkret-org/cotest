@@ -42,7 +42,7 @@
 
 ## Phase D：Relation
 
-真实 Strand 的 `has_default_view` primary domain 首次 create 成功。第二个同源 active create 以 `failed_precondition` 拒绝，head 不变，active 列表只含首条。另一个 `references` Event 的 exact replay 返回原 Commit。跨 Realm 的 structural `contains` 返回 `failed_precondition / cross_realm_structural_relation`。
+真实 Strand 的 `belongs_to` primary domain 首次 create 成功。第二个同源 active create 以 `failed_precondition` 拒绝，head 不变，active 列表只含首条。另一个 `references` Event 的 exact replay 返回原 Commit。跨 Realm 的 structural `contains` 返回 `failed_precondition / cross_realm_structural_relation`。
 
 不允许“自动关闭旧 edge 或拒绝二选一”的宽松断言；不将 `assigned_to` 的多人分配误写为单负责人互斥。
 

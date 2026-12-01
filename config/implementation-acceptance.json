@@ -743,9 +743,9 @@
     {
       "task": "views-product.md",
       "criteria_count": 4,
-      "criteria_sha256": "f14f7d35b8093351afdba8d3ce993f55168e300de7bffab91d0c685ef0bd1dcd",
+      "criteria_sha256": "65cf025d7184861fede8ea53ef4c144dd5a510ed266f4e0f0f457c56769f0440",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/models/views.md"
+        "arkret-spec/spec/v1/zh/models/realm-and-space.md"
       ],
       "source_refs": [
         "arkret-work/tasks/impl-active/views-product.md",
@@ -756,13 +756,13 @@
       ],
       "tests": [],
       "engineering_checks": [
-        "Verify private encrypted View persistence and authorized publication into a shared View, including failed private cleanup and restart."
+        "Verify the retirement of user-defined views while preserving authorized Realm boards, document reads and notification inboxes."
       ],
       "remaining_scenarios": [
-        "VP-C1：追通当前 shared create/update/reconcile 的唯一 writer／subject／冻结前态 patch／same-cut current／授权 reader；仅修真实差集，update/reconcile 不创建不存在的 View，tombstone 终态不得重开。",
-        "VP-C2：接通 private encrypted account-data 枚举、解密、SDK 明文校验、CAS 和 physical delete；不可读条目显式呈现，key 使用 registry 允许的完整 ViewId，不加入 Realm/title 信息。",
-        "VP-C3：shared/private 列表与五种互斥 typed config 的 renderer 入口接通，复用既有 Board/Table/Calendar，未知renderer不执行；规范合法但本端不支持的renderer保留定义并明确不可渲染，不把合法View整体判非法，不在UI重写validator。",
-        "VP-C4：private→shared 为显式 ak.view.create，覆盖 accepted 后 private 删除失败及耐久恢复；无 shared→private 降级入口，真实账号证明隔离、刷新与重启一致。"
+        "修订 v1 并验证保留的合同",
+        "清理 SDK 与服务接纳路径",
+        "清理产品入口并实测 Realm 统一视图",
+        "拆开混合测试并验收保留功能"
       ]
     }
   ]

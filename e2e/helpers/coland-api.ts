@@ -356,7 +356,6 @@ export function typedId(kind: string): string {
       "relation",
       "space",
       "realm",
-      "view",
     ].includes(kind)
   ) {
     const token = EVENT_DERIVED_FIXTURE_TOKEN_BODIES[eventDerivedFixtureCursor];
@@ -1747,7 +1746,7 @@ const privateAccountDataKeys = new Set([
   "ak.push_rules",
 ]);
 
-function encryptedAccountDataValue(
+export function encryptedAccountDataValue(
   actorId: ActorId,
   dataType: string,
   content: Record<string, unknown>,

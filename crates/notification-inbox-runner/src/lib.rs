@@ -1,6 +1,6 @@
-//! Executable private-View and notification-inbox Account Data conformance.
+//! Executable notification-inbox Account Data conformance.
 //!
-//! The runner drives the production SDK's typed key parsers, View validators,
+//! The runner drives the production SDK's typed key parser, inbox value validator,
 //! and notification-inbox merge primitive. Only the opaque encrypted-value
 //! boundary and the server-side physical-delete CAS register are modeled here.
 
@@ -10,20 +10,18 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::events_payloads::{
-    AccountDataSetPayload, ViewCreatePayload, ViewDefinition, ViewUpdatePayload,
-    notification_inbox_account_data_key_notification_id, private_view_account_data_key_view_id,
+    AccountDataSetPayload, notification_inbox_account_data_key_notification_id,
 };
 use arkret_models_collaboration::objects::productivity::validate_private_account_data_key;
-use arkret_models_collaboration::objects::queries::View;
 use arkret_models_collaboration::objects::read_receipts::NotificationInboxValue;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-pub const PRIVATE_VIEW_INBOX_ENTRYPOINT: &str =
-    "ak.suite.account_data.private_view_inbox_binding.v1";
-pub const FIXTURE: &str = "private-view-inbox-account-data-fixture.json";
+pub const NOTIFICATION_INBOX_ENTRYPOINT: &str =
+    "ak.suite.account_data.notification_inbox_binding.v1";
+pub const FIXTURE: &str = "notification-inbox-account-data-fixture.json";
 
-const VECTOR_ID: &str = "ak.vector.account_data.private_view_inbox_binding.v1";
+const VECTOR_ID: &str = "ak.vector.account_data.notification_inbox_binding.v1";
 const DEFAULT_HLC: &str = "01970e589d21-0001-a13f9c2e";
 const DEFAULT_DEVICE: &str = "ak:device:0196419b-0000-7000-8000-000000000001";
 
@@ -31,7 +29,6 @@ const DEFAULT_DEVICE: &str = "ak:device:0196419b-0000-7000-8000-000000000001";
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
     profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
@@ -52,7 +49,7 @@ pub struct CaseExecutionResult {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PrivateViewInboxExecution {
+pub struct NotificationInboxExecution {
     pub entrypoint: &'static str,
     pub fixture: &'static str,
     pub cases: Vec<CaseExecutionResult>,
@@ -128,8 +125,7 @@ fn key_patterns(case: &Value) -> Result<CaseExecutionResult> {
     for key in &accepted {
         validate_private_account_data_key(key)
             .with_context(|| format!("registered private key rejected: {key}"))?;
-        let parsed = private_view_account_data_key_view_id(key).is_some()
-            || notification_inbox_account_data_key_notification_id(key).is_some();
+        let parsed = notification_inbox_account_data_key_notification_id(key).is_some();
         ensure!(parsed, "accepted key has no typed namespace parser: {key}");
     }
     for key in &rejected {
@@ -187,139 +183,6 @@ fn storage_is_encrypted(case: &Value) -> Result<CaseExecutionResult> {
     Ok(CaseExecutionResult {
         case_id: string(case, "name")?.to_owned(),
         assertions: 8,
-    })
-}
-
-fn merge_object(base: &Map<String, Value>, overlay: &Map<String, Value>) -> Map<String, Value> {
-    let mut merged = base.clone();
-    merged.remove("name");
-    merged.remove("accepted");
-    for (key, value) in overlay {
-        if key != "name" && key != "accepted" {
-            merged.insert(key.clone(), value.clone());
-        }
-    }
-    merged
-}
-
-fn production_view(mut value: Map<String, Value>) -> Result<View> {
-    let realm_id = value
-        .get("realm_id")
-        .cloned()
-        .context("View realm_id missing")?;
-    if value.get("query").is_some_and(|query| query == &json!({})) {
-        value.insert("query".to_owned(), json!({"realm_ids": [realm_id]}));
-    }
-    serde_json::from_value(Value::Object(value)).context("decode production View")
-}
-
-fn private_view_plaintext(case: &Value) -> Result<CaseExecutionResult> {
-    let key = string(case, "account_data_key")?;
-    let candidates = array(case, "decrypted_plaintext_cases")?;
-    let base = candidates
-        .first()
-        .and_then(Value::as_object)
-        .context("accepted private View base missing")?;
-    let mut assertions = 0;
-    for candidate in candidates {
-        let candidate = candidate
-            .as_object()
-            .context("View case is not an object")?;
-        let expected = candidate
-            .get("accepted")
-            .and_then(Value::as_bool)
-            .context("View case accepted missing")?;
-        let result = production_view(merge_object(base, candidate))
-            .and_then(|view| view.validate_private_account_data(key).map_err(Into::into));
-        let actual = result.is_ok();
-        ensure!(
-            actual == expected,
-            "private View case {} binding result drifted: {:?}",
-            candidate
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("unnamed"),
-            result.err()
-        );
-        assertions += 1;
-    }
-    let expected = object(case, "expected")?;
-    ensure!(expected["enforcement_point"] == "holder_client");
-    ensure!(expected["server_can_recheck"] == false);
-    Ok(CaseExecutionResult {
-        case_id: string(case, "name")?.to_owned(),
-        assertions: assertions + 2,
-    })
-}
-
-fn shared_view_surfaces(case: &Value, private_view_case: &Value) -> Result<CaseExecutionResult> {
-    let private_base = array(private_view_case, "decrypted_plaintext_cases")?
-        .first()
-        .and_then(Value::as_object)
-        .context("private View base missing")?;
-    let mut create_object = private_base.clone();
-    // A shared Event authors only `view_definition`. The private Account Data
-    // fixture is a materialized View, so discard reducer-owned members before
-    // crossing the typed authoring boundary.
-    for field in [
-        "name",
-        "accepted",
-        "id",
-        "type",
-        "schema",
-        "realm_id",
-        "state",
-        "state_changed_at",
-        "created_by",
-        "created_at",
-        "updated_by",
-        "updated_at",
-    ] {
-        create_object.remove(field);
-    }
-    let definition: ViewDefinition = serde_json::from_value(Value::Object(create_object))?;
-    definition.validate()?;
-    let view_id = private_base
-        .get("id")
-        .cloned()
-        .context("private View id missing")?;
-    let mut assertions = 0;
-    for request in array(case, "requests")? {
-        ensure!(string(request, "visibility")? == "private");
-        let error = match string(request, "surface")? {
-            "ak.view.create" => ViewCreatePayload {
-                object: definition.clone(),
-            }
-            .validate()
-            .expect_err("shared View create accepted private visibility")
-            .to_string(),
-            "ak.view.update" => {
-                let payload = json!({"view_id": view_id, "patch": {"visibility": "private"}});
-                match serde_json::from_value::<ViewUpdatePayload>(payload) {
-                    Ok(payload) => payload
-                        .validate()
-                        .expect_err("shared View update accepted private visibility")
-                        .to_string(),
-                    Err(error) => error.to_string(),
-                }
-            }
-            surface => bail!("unexpected shared View surface {surface}"),
-        };
-        ensure!(
-            error.contains("private_view_requires_account_data"),
-            "shared View private rejection reason drifted: {error}"
-        );
-        assertions += 3;
-    }
-    let expected = object(case, "expected")?;
-    ensure!(expected["all_rejected"] == true);
-    ensure!(expected["error"] == "schema_violation");
-    ensure!(expected["reason_code"] == "private_view_requires_account_data");
-    ensure!(expected["shared_view_query_visibility"] == json!(["shared"]));
-    ensure!(expected["private_definition_in_shared_realm_result"] == false);
-    Ok(CaseExecutionResult {
-        case_id: string(case, "name")?.to_owned(),
-        assertions: assertions + 5,
     })
 }
 
@@ -506,39 +369,32 @@ fn deletion(case: &Value) -> Result<CaseExecutionResult> {
     })
 }
 
-fn run_case(case: &Value, cases: &[Value]) -> Result<CaseExecutionResult> {
+fn run_case(case: &Value) -> Result<CaseExecutionResult> {
     match string(case, "name")? {
         "key_patterns_require_a_full_typed_id_tail" => key_patterns(case),
         "storage_is_encrypted_account_data" => storage_is_encrypted(case),
-        "private_view_plaintext_binds_its_own_key" => private_view_plaintext(case),
-        "shared_view_surfaces_never_carry_private" => shared_view_surfaces(
-            case,
-            cases
-                .get(2)
-                .context("private View plaintext case must precede shared surfaces")?,
-        ),
         "inbox_state_is_closed_to_dismissed_and_archived" => inbox_state(case),
         "inbox_merge_is_hlc_then_device_tie_break" => inbox_merge(case),
         "deletion_mode_is_physical_delete" => deletion(case),
-        other => bail!("unknown private View / Inbox case {other}"),
+        other => bail!("unknown notification inbox case {other}"),
     }
 }
 
-pub fn run_private_view_inbox_suite() -> Result<PrivateViewInboxExecution> {
+pub fn run_notification_inbox_suite() -> Result<NotificationInboxExecution> {
     let fixture = load_fixture()?;
     ensure!(fixture.profile == "ak.profile.full_client.v1");
 
     ensure!(fixture.runner.kind == "named_suite");
-    ensure!(fixture.runner.entrypoint == PRIVATE_VIEW_INBOX_ENTRYPOINT);
+    ensure!(fixture.runner.entrypoint == NOTIFICATION_INBOX_ENTRYPOINT);
     ensure!(fixture.covers_vectors == [VECTOR_ID]);
     ensure!(fixture.minimum_independent_runners >= 2);
     let cases = fixture
         .cases
         .iter()
-        .map(|case| run_case(case, &fixture.cases))
+        .map(run_case)
         .collect::<Result<Vec<_>>>()?;
-    Ok(PrivateViewInboxExecution {
-        entrypoint: PRIVATE_VIEW_INBOX_ENTRYPOINT,
+    Ok(NotificationInboxExecution {
+        entrypoint: NOTIFICATION_INBOX_ENTRYPOINT,
         fixture: FIXTURE,
         cases,
     })
@@ -549,18 +405,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn executes_every_private_view_and_inbox_case() {
-        let execution = run_private_view_inbox_suite().unwrap();
-        assert_eq!(execution.cases.len(), 7);
+    fn executes_every_notification_inbox_case() {
+        let execution = run_notification_inbox_suite().unwrap();
+        assert_eq!(execution.cases.len(), 5);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
     #[test]
     fn typed_key_parsers_reject_bare_and_wrong_id_tails() {
         for key in [
-            "ak.views.private",
-            "ak.views.private.quarterly-plan",
-            "ak.notifications.inbox.ak:view:AQwfxZZieb7Udz28u8Z_wXvR3hFpZzHl4sWKOICaiKC6",
+            "ak.notifications.inbox",
+            "ak.notifications.inbox.missing-id",
+            "ak.notifications.inbox.ak:strand:AQwfxZZieb7Udz28u8Z_wXvR3hFpZzHl4sWKOICaiKC6",
         ] {
             assert!(validate_private_account_data_key(key).is_err());
         }
@@ -569,7 +425,11 @@ mod tests {
     #[test]
     fn inbox_merge_is_commutative() {
         let fixture = load_fixture().unwrap();
-        let case = &fixture.cases[5];
+        let case = fixture
+            .cases
+            .iter()
+            .find(|case| case["name"] == "inbox_merge_is_hlc_then_device_tie_break")
+            .unwrap();
         let key = string(case, "account_data_key").unwrap();
         let values = array(case, "values").unwrap();
         let left = inbox_value(key, values[0].as_object().unwrap()).unwrap();

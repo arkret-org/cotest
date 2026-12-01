@@ -114,7 +114,6 @@ fn content_selector(kind: &str) -> bool {
             | "morph"
             | "object"
             | "relation"
-            | "view"
             | "event"
             | "actor"
             | "schema"

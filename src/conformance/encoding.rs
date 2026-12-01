@@ -1,8 +1,8 @@
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{RANK_MAX_LENGTH, load_fixture_value, value_field_str};
+use super::{load_fixture_value, value_field_str};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,112 +114,4 @@ fn rank_order_entry_id(entry: &Value) -> Result<String> {
         return Ok(value.to_owned());
     }
     bail!("encoding rank_order entry missing strand_id");
-}
-
-// ── Projection position discriminator fixture suite ─────────────────────────
-
-pub fn run_projection_position_discriminator_fixture_suite() -> Result<()> {
-    // Mirrors `models/views.md §3.3 CollectionGrouping`: discriminator field is
-    // `mode`, enumerated `none | field | relation_container | time_bucket |
-    // matrix`. `relation_container` binds a board Space via `board_space_id`
-    // (`ak:space:` typed-id) plus `container_relation_kind` / `item_relation_kind`.
-    let positions = [
-        json!({
-            "mode": "none",
-            "rank": "F"
-        }),
-        json!({
-            "mode": "field",
-            "field": "fields.status",
-            "lanes": [
-                { "key": "todo" },
-                { "key": "in_progress" }
-            ],
-            "rank": "F"
-        }),
-        json!({
-            "mode": "relation_container",
-            "board_space_id": "ak:space:AdouNWm0_Osk7GwYrppoMcCJUjPlKufC8wapFR7Bj4eN",
-            "container_relation_kind": "contains",
-            "item_relation_kind": "contains",
-            "rank": "V"
-        }),
-        json!({
-            "mode": "time_bucket",
-            "start_field": "fields.starts_at",
-            "rank": "k"
-        }),
-        json!({
-            "mode": "matrix",
-            "rows_by": "fields.priority",
-            "columns_by": "fields.status",
-            "rank": "F"
-        }),
-    ];
-    for position in positions {
-        validate_projection_position(&position)?;
-    }
-
-    let invalid = json!({
-        "mode": "relation_container",
-        "container_relation_kind": "contains",
-        "rank": "F"
-    });
-    if validate_projection_position(&invalid).is_ok() {
-        bail!("projection position suite accepted incomplete relation_container grouping");
-    }
-
-    Ok(())
-}
-
-// ── Shared validation helpers (encoding/projection) ─────────────────────────
-
-pub(crate) fn validate_projection_position(position: &Value) -> Result<()> {
-    // `CollectionGrouping` per `models/views.md §3.3`. The discriminator is
-    // `mode`; per-mode conditional fields follow the spec table.
-    match value_field_str(position, "mode")? {
-        "none" => {
-            require_rank(position)?;
-        }
-        "field" => {
-            require_position_field(position, "field")?;
-            if !position.get("lanes").map(Value::is_array).unwrap_or(false) {
-                bail!("field grouping requires a `lanes` array");
-            }
-            require_rank(position)?;
-        }
-        "relation_container" => {
-            let board_space_id = require_position_field(position, "board_space_id")?;
-            if !board_space_id.starts_with("ak:space:") {
-                bail!("relation_container grouping board_space_id must be a ak:space: id");
-            }
-            // `container_relation_kind` is optional (defaults to `contains`);
-            // `item_relation_kind` is mandatory and MUST NOT be inferred.
-            require_position_field(position, "item_relation_kind")?;
-            require_rank(position)?;
-        }
-        "time_bucket" => {
-            require_position_field(position, "start_field")?;
-            require_rank(position)?;
-        }
-        "matrix" => {
-            require_position_field(position, "rows_by")?;
-            require_position_field(position, "columns_by")?;
-            require_rank(position)?;
-        }
-        other => bail!("unknown projection grouping mode {other}"),
-    }
-    Ok(())
-}
-
-fn require_position_field<'a>(position: &'a Value, field: &str) -> Result<&'a str> {
-    let value = value_field_str(position, field)?;
-    if value.is_empty() {
-        bail!("projection position field {field} must not be empty");
-    }
-    Ok(value)
-}
-
-fn require_rank(position: &Value) -> Result<()> {
-    super::validate_rank(require_position_field(position, "rank")?, RANK_MAX_LENGTH)
 }

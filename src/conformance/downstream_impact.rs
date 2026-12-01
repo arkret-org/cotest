@@ -1,61 +1,16 @@
 use anyhow::{Result, anyhow, bail};
 use arkret_event_draft::ProjectedEventOperation as Operation;
 use arkret_event_draft::test_support::raw_projected_operation;
-use arkret_models_collaboration::events_payloads::private_view_account_data_key;
-use arkret_models_collaboration::objects::queries::View;
 use arkret_wire::{ErrorCode, ErrorStatusContext, EventKind, OperationId, RealmId};
 use coland_domain::hlc::ServerHlc;
 use coland_domain::reducer::{ProjectionEffect, ProjectionState};
 use serde_json::{Value, json};
 
 pub fn run_downstream_impact_contract_suite() -> Result<()> {
-    run_private_view_account_data_vector()?;
     run_moderation_dismiss_and_concurrent_fold_vector()?;
     run_error_status_context_vector()?;
     run_error_code_vocabulary_unregistered_spelling_vector()?;
     run_event_kind_unregistered_spelling_vector()?;
-    Ok(())
-}
-
-pub fn run_private_view_account_data_vector() -> Result<()> {
-    let value = json!({
-        "schema": "ak.schema.view.v1",
-        "id": "ak:view:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-",
-        "realm_id": "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1",
-        "kind": "collection",
-        "visibility": "private",
-        "state": "active",
-        "title": "Quarterly plan",
-        "query": {"realm_ids": []},
-        "collection": {},
-        "created_by": arkret_wire::ActorId::account(arkret_wire::AccountId::new(
-            arkret_wire::DidCoreId::new("ak:did_core:web:holder.example")?,
-            arkret_wire::DidCoreId::new("ak:did_core:web:station.example")?,
-        )),
-        "created_at": "2026-08-01T00:00:00.000Z"
-    });
-    let view: View = serde_json::from_value(value.clone())?;
-    let key = private_view_account_data_key(&view.id);
-    view.validate_private_account_data(&key)?;
-
-    for (field, replacement) in [
-        ("visibility", json!("shared")),
-        (
-            "id",
-            json!("ak:view:AWRG_dEWzM4Zq0kKT_o7Ki7Pbl39AAAer0QSkhWLhblO"),
-        ),
-        ("state", json!("tombstoned")),
-    ] {
-        let mut invalid = value.clone();
-        invalid[field] = replacement;
-        if field == "state" {
-            invalid["state_changed_at"] = json!("2026-08-01T00:00:01.000Z");
-        }
-        let invalid: View = serde_json::from_value(invalid)?;
-        if invalid.validate_private_account_data(&key).is_ok() {
-            bail!("private View accepted invalid {field} binding");
-        }
-    }
     Ok(())
 }
 

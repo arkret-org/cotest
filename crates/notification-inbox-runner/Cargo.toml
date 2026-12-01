@@ -1,5 +1,5 @@
 [package]
-name = "cotest-view-write-contract-runner"
+name = "cotest-notification-inbox-runner"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,9 +7,8 @@ publish.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-arkret-schema = { workspace = true }
-arkret-schema-conformance = { workspace = true }
-serde = { workspace = true }
+arkret-models-collaboration = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [lints]

@@ -2717,7 +2717,7 @@ dependencies = [
  "cotest-detached-object-signature-runner",
  "cotest-managed-governance-runner",
  "cotest-mls-governance-binding-runner",
- "cotest-private-view-inbox-runner",
+ "cotest-notification-inbox-runner",
  "cotest-producer-identity-runner",
  "cotest-protocol-version-runner",
  "cotest-push-registration-handoff-runner",
@@ -2730,7 +2730,6 @@ dependencies = [
  "cotest-suite-evidence",
  "cotest-test-material-runner",
  "cotest-test-support",
- "cotest-view-write-contract-runner",
  "ed25519-dalek 3.0.0",
  "fs2",
  "futures-util",
@@ -3002,7 +3001,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "cotest-private-view-inbox-runner"
+name = "cotest-notification-inbox-runner"
 version = "0.3.0"
 dependencies = [
  "anyhow",
@@ -3205,17 +3204,6 @@ dependencies = [
  "sha2 0.11.1",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "cotest-view-write-contract-runner"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "arkret-schema",
- "arkret-schema-conformance",
- "serde",
- "serde_json",
 ]
 
 [[package]]

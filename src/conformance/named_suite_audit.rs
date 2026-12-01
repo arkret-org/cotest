@@ -23,33 +23,33 @@ use super::{
     KEY_BACKUP_HARDENING_ENTRYPOINT, KEYPACKAGE_LIFECYCLE_ENTRYPOINT,
     KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT, KEYPACKAGE_WRITE_TRANSCRIPTS_ENTRYPOINT,
     MEDIA_BINDING_ENTRYPOINT, MLS_CROSS_STATION_WELCOME_REPLICATION_ENTRYPOINT,
-    MLS_GOVERNANCE_BINDING_ENTRYPOINT, OBJECT_IDENTITY_COLLISION_ENTRYPOINT,
-    PRIVATE_VIEW_INBOX_ENTRYPOINT, PRODUCER_IDENTITY_ENTRYPOINT,
+    MLS_GOVERNANCE_BINDING_ENTRYPOINT, NOTIFICATION_INBOX_ENTRYPOINT,
+    OBJECT_IDENTITY_COLLISION_ENTRYPOINT, PRODUCER_IDENTITY_ENTRYPOINT,
     PROTOCOL_TIME_TOLERANCE_ENTRYPOINT, PROTOCOL_VERSION_ENTRYPOINT, PUSH_RULE_CORE_ENTRYPOINT,
     REALM_JOIN_CANDIDATE_ENTRYPOINT, RELATION_STRUCTURAL_REALM_ENTRYPOINT, SDK_PRECHECK_ENTRYPOINT,
     STRAND_WATCH_CURRENT_ENTRYPOINT, STRING_PROFILE_ENTRYPOINT, SuiteExecutionResult,
-    TEST_MATERIAL_REJECTION_ENTRYPOINT, VIEW_WRITE_CONTRACT_ENTRYPOINT,
-    run_account_data_cas_convergence_suite, run_account_status_issuer_ledger_vector,
-    run_actor_private_events_submit_suite, run_aead_nonce_replay_suite,
-    run_agent_membership_cascade_suite, run_agent_mls_keypackage_authorization_suite,
-    run_applet_registration_epoch_kat_suite, run_authority_commit_suite,
-    run_authority_forward_genesis_material_suite, run_blob_stream_aead_suite,
-    run_call_current_suite, run_call_media_lifecycle_suite, run_call_state_core_suite,
-    run_capability_relinquish_authoring_suite, run_content_backup_source_suite,
-    run_crypto_hpke_suite, run_cursor_negative_suite, run_detached_object_signature_suite,
-    run_encoding_fixture_suite, run_event_envelope_fixture_suite, run_fanout_route_miss_suite,
+    TEST_MATERIAL_REJECTION_ENTRYPOINT, run_account_data_cas_convergence_suite,
+    run_account_status_issuer_ledger_vector, run_actor_private_events_submit_suite,
+    run_aead_nonce_replay_suite, run_agent_membership_cascade_suite,
+    run_agent_mls_keypackage_authorization_suite, run_applet_registration_epoch_kat_suite,
+    run_authority_commit_suite, run_authority_forward_genesis_material_suite,
+    run_blob_stream_aead_suite, run_call_current_suite, run_call_media_lifecycle_suite,
+    run_call_state_core_suite, run_capability_relinquish_authoring_suite,
+    run_content_backup_source_suite, run_crypto_hpke_suite, run_cursor_negative_suite,
+    run_detached_object_signature_suite, run_encoding_fixture_suite,
+    run_event_envelope_fixture_suite, run_fanout_route_miss_suite,
     run_file_transfer_stream_aead_fixture_suite, run_invite_new_source_quota_suite,
     run_key_backup_hardening_suite, run_keypackage_lifecycle_suite,
     run_keypackage_recipient_claim_read_suite, run_keypackage_write_transcripts_suite,
     run_media_binding_suite, run_mimi_admission_guards_suite,
     run_mimi_room_binding_migration_suite, run_mls_creator_bootstrap_recovery_suite,
     run_mls_cross_station_welcome_replication_suite, run_mls_governance_binding_suite,
-    run_object_identity_collision_suite, run_private_view_inbox_suite, run_producer_identity_suite,
+    run_notification_inbox_suite, run_object_identity_collision_suite, run_producer_identity_suite,
     run_protocol_time_tolerance_suite, run_protocol_version_suite, run_push_rule_core_suite,
     run_realm_join_candidate_suite, run_relation_structural_realm_suite, run_sdk_precheck_suite,
     run_security_transaction_resilience_joint_gate, run_session_grant_issuer_ledger_suite,
     run_signal_sequence_high_water_suite, run_strand_watch_current_suite, run_string_profile_suite,
-    run_view_write_contract_suite, run_websocket_binding_suite, spec_artifacts_root,
+    run_websocket_binding_suite, spec_artifacts_root,
 };
 
 const ACCOUNT_STATUS_ENTRYPOINT: &str = "ak.suite.account_status.issuer_ledger.v1";
@@ -172,7 +172,7 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
     "sidecar",
 ];
 
-const RUNNERS: [(&str, Runner); 60] = [
+const RUNNERS: &[(&str, Runner)] = &[
     (
         "ak.suite.realm_invite_link.proofs.v1",
         Runner::Cases(super::run_realm_invite_link_proof_suite),
@@ -395,8 +395,8 @@ const RUNNERS: [(&str, Runner); 60] = [
         Runner::Cases(run_protocol_time_tolerance_suite),
     ),
     (
-        PRIVATE_VIEW_INBOX_ENTRYPOINT,
-        Runner::Cases(run_private_view_inbox_suite),
+        NOTIFICATION_INBOX_ENTRYPOINT,
+        Runner::Cases(run_notification_inbox_suite),
     ),
     (
         OBJECT_IDENTITY_COLLISION_ENTRYPOINT,
@@ -464,10 +464,6 @@ const RUNNERS: [(&str, Runner); 60] = [
             reviewed_cases: &[cotest_test_material_runner::EXECUTED_CASES],
             pointers: &["/cases"],
         },
-    ),
-    (
-        VIEW_WRITE_CONTRACT_ENTRYPOINT,
-        Runner::Cases(run_view_write_contract_suite),
     ),
 ];
 

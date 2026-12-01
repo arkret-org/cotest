@@ -88,6 +88,7 @@ pub use realm_invite_links::run_realm_invite_link_proof_suite;
 mod sdk_event_type_axes;
 pub use sdk_event_type_axes::{SDK_EVENT_TYPE_AXES_ENTRYPOINT, run_sdk_event_type_axes_suite};
 mod non_governance_receiver;
+mod notification_inbox;
 mod object_addressing_vectors;
 mod object_identity_collision;
 mod operation_clause_registry;
@@ -99,7 +100,6 @@ mod primary_handle_vectors;
 mod privacy;
 mod privacy_security;
 mod private_chat_privacy;
-mod private_view_inbox;
 mod producer_identity;
 mod profile_matrix;
 mod profile_registry;
@@ -141,7 +141,6 @@ mod suite_execution;
 mod sync;
 mod test_material_rejection;
 mod vector_registry_gate;
-mod view_write_contract;
 mod visibility_policy;
 mod websocket_binding;
 mod wire;
@@ -279,11 +278,9 @@ pub use direct_conversation_admission::{
 pub use direct_conversation_flow::run_direct_conversation_flow_suite;
 pub use downstream_impact::{
     run_downstream_impact_contract_suite, run_error_status_context_vector,
-    run_moderation_dismiss_and_concurrent_fold_vector, run_private_view_account_data_vector,
+    run_moderation_dismiss_and_concurrent_fold_vector,
 };
-pub use encoding::{
-    run_encoding_fixture_suite, run_projection_position_discriminator_fixture_suite,
-};
+pub use encoding::run_encoding_fixture_suite;
 pub use envelope::run_event_envelope_fixture_suite;
 pub use expected_state_digest::{
     VECTOR_ID_EXPECTED_STATE_DIGEST, run_expected_state_digest_known_answers,
@@ -394,6 +391,7 @@ pub use non_governance_receiver::{
     VECTOR_ID_NON_GOVERNANCE_RECEIVER_TRUSTS_GOVERNANCE_COMMIT,
     run_non_governance_receiver_trusts_governance_commit_vector,
 };
+pub use notification_inbox::{NOTIFICATION_INBOX_ENTRYPOINT, run_notification_inbox_suite};
 pub use object_addressing_vectors::{
     ALL_OBJECT_ADDRESSING_VECTOR_IDS, run_grammar_fail_closed_vector,
     run_object_addressing_vector_suite, run_realm_id_vs_alias_vector,
@@ -429,7 +427,6 @@ pub use primary_handle_vectors::{
 };
 pub use privacy::run_privacy_security_fixture_suite;
 pub use private_chat_privacy::run_private_chat_privacy_contract_suite;
-pub use private_view_inbox::{PRIVATE_VIEW_INBOX_ENTRYPOINT, run_private_view_inbox_suite};
 pub use producer_identity::{PRODUCER_IDENTITY_ENTRYPOINT, run_producer_identity_suite};
 pub use profile_matrix::{run_profile_requirement_gate_suite, validate_server_profile_claims};
 pub use profile_registry::{
@@ -521,7 +518,6 @@ pub use vector_registry_gate::{
     validate_vector_registry_gate, validate_vector_registry_gate_report,
     validate_vector_registry_gate_report_with_mode,
 };
-pub use view_write_contract::{VIEW_WRITE_CONTRACT_ENTRYPOINT, run_view_write_contract_suite};
 pub use visibility_policy::run_visibility_policy_fixture_suite;
 pub use websocket_binding::run_websocket_binding_suite;
 pub use wire::{
@@ -821,20 +817,6 @@ pub fn looks_like_sha256_digest(value: &str) -> bool {
         && value["sha256:".len()..]
             .chars()
             .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
-}
-
-pub(crate) const RANK_ALPHABET: &str =
-    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-pub(crate) const RANK_MAX_LENGTH: usize = 128;
-
-pub(crate) fn validate_rank(rank: &str, max_length: usize) -> Result<()> {
-    if rank.is_empty() || rank.len() > max_length {
-        bail!("invalid_rank");
-    }
-    if !rank.chars().all(|ch| RANK_ALPHABET.contains(ch)) {
-        bail!("invalid_rank");
-    }
-    Ok(())
 }
 
 mod service_did_routes;

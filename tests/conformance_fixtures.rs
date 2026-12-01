@@ -198,12 +198,6 @@ conformance_test!(
 );
 
 conformance_test!(
-    projection_position_discriminator_suite_matches_reference_semantics,
-    "projection_position_discriminator",
-    cotest::conformance::run_projection_position_discriminator_fixture_suite,
-);
-
-conformance_test!(
     sync_fixture_suite_matches_reference_semantics,
     "sync_fixture",
     cotest::conformance::run_sync_fixture_suite,
