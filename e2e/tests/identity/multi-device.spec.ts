@@ -488,10 +488,27 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     await user.page.unroute(originalPath);
   }
   await panel.locator(".refresh-personal-history").click();
+  await expect(panel).not.toContainText("Last verified progress:", { timeout: 120_000 });
   const incomplete = /opened and saved (\d+)\/([1-9]\d*) personal originals\./;
   await expect(panel).toContainText(incomplete, { timeout: 120_000 });
   const [, saved, total] = (await panel.innerText()).match(incomplete)!;
   expect(Number(saved)).toBeLessThan(Number(total));
+  await expect(panel).toContainText("Group security cleanup is pending.");
+  const currentPrincipal = (url: URL) => url.pathname === "/_arkret/self/account/current-principal";
+  let unavailableChecks = 0;
+  await user.page.route(currentPrincipal, async route => {
+    unavailableChecks++;
+    await route.abort("failed");
+  });
+  try {
+    await panel.locator(".refresh-personal-history").click();
+    await expect(panel).toContainText("Last verified progress:", { timeout: 120_000 });
+    expect(unavailableChecks).toBeGreaterThan(0);
+    await expect(panel).toContainText(`opened and saved ${saved}/${total} personal originals.`);
+    await expect(panel).toContainText("Group security cleanup is pending.");
+  } finally {
+    await user.page.unroute(currentPrincipal);
+  }
   const blobPath = (url: URL) =>
     url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === avatar.blob;
   await user.page.route(blobPath, route => route.abort("failed"));
@@ -500,6 +517,7 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     await restore.click();
     await expect(panel).toContainText(`Could not read Blob ${avatar.blob} for personal original ${avatar.event}.`, { timeout: 120_000 });
     await panel.locator(".refresh-personal-history").click();
+    await expect(panel).not.toContainText("Last verified progress:", { timeout: 120_000 });
     await expect(panel).toContainText(incomplete, { timeout: 120_000 });
     const [, afterBlob, sameTotal] = (await panel.innerText()).match(incomplete)!;
     expect(Number(afterBlob)).toBeGreaterThan(Number(saved));
@@ -546,6 +564,7 @@ async function verifyHistoryAfterReload(user: JointUserPage, words: string, orig
     await expect(panel).toContainText(`Could not read personal original ${avatar.event}.`, { timeout: 120_000 });
     expect(staleReads).toBeGreaterThan(0);
     await panel.locator(".refresh-personal-history").click();
+    await expect(panel).not.toContainText("Last verified progress:", { timeout: 120_000 });
     await expect(panel).toContainText(incomplete, { timeout: 120_000 });
     const [, afterReplay, replayTotal] = (await panel.innerText()).match(incomplete)!;
     expect(Number(afterReplay)).toBeGreaterThan(Number(saved));
