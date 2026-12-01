@@ -59,6 +59,7 @@ fn encrypted() -> MlsEncryptedPayload<ContentBlock> {
     MlsEncryptedPayload::new(
         serde_json::from_value(json!({
             "version":"1.0", "content_type":"application/vnd.arkret.message+json",
+            "encryption_scheme":EncryptedPayloadScheme::EpochContentAead,
             "encryption_context":{
                 "epoch":"1","group_state_ref":id(143),"content_key_salt":"A".repeat(43),
                 "root_ref":root,"key_commitment":format!("sha256:{}", "2".repeat(64)),
