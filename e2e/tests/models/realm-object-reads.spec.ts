@@ -10,7 +10,6 @@ import {
   authHeaders,
   buildCapabilityGrantEnvelope,
   canonicalJson,
-  canonicalTimestamp,
   createRealmApi,
   discoverRealmAuthorityRootRef,
   encryptedAccountDataValue,
@@ -274,38 +273,4 @@ test("retired View writes leave no database changes and paired devices can still
   expect(removed.status(), await removed.text()).toBe(200);
   const missing = await readInbox();
   expect(missing.status(), await missing.text()).toBe(404);
-});
-
-test("authorized document reads expose the accepted body only to the Realm member", async ({ request }) => {
-  const alice = await createDpopUserSession(request, "document-owner");
-  const other = await createDpopUserSession(request, "document-outsider");
-  if (!alice || !other) throw new Error("real Station and Account Authority required");
-  const aliceToken = await issueUserSession(request, alice.user);
-  const otherToken = await issueUserSession(request, other.user);
-  const realm = await createRealmApi(request, aliceToken, {
-    title: "Document read", ownerId: alice.user.id, mls_activated: false,
-  });
-  const actor = accountActorId(alice.user.id);
-  const createdAt = canonicalTimestamp();
-  const document = signedEventEnvelope({
-    actorId: actor, realmId: realm, kind: "ak.morph.create", createdAt,
-    payload: { object: {
-      schema: "ak.schema.morph.v1", realm_id: realm, morph_kind: "document", schema_refs: ["ak.schema.morph.v1"],
-      facets: {},
-      metadata: { title: "Shared document" }, fields: { body: "Document retained" },
-      created_by: actor, created_at: createdAt,
-    } },
-  });
-  await submitSignedEventApi(request, aliceToken, document);
-  const docId = retypeEventDerivedId(String(document.event_id), "morph");
-  const docUrl = `${colandBaseUrl()}/_arkret/self/realms/${realm}/morphs/${docId}`;
-  const visible = await request.get(docUrl, { headers: authHeaders(aliceToken, "GET", docUrl) });
-  expect(visible.status(), await visible.text()).toBe(200);
-  expect(await visible.json()).toMatchObject({
-    document: { morph_id: docId, body: "Document retained" }, versions: expect.any(Array),
-    relations: [], comments: [],
-  });
-  const denied = await request.get(docUrl, { headers: authHeaders(otherToken, "GET", docUrl) });
-  expect([403, 404]).toContain(denied.status());
-  expect(await denied.text()).not.toContain("Document retained");
 });

@@ -672,6 +672,34 @@
       ]
     },
     {
+      "task": "2026-12-01-2202-document-morph-create-and-read.md",
+      "criteria_count": 2,
+      "criteria_sha256": "e5a2ec6550830ac39a35bf27efde5053a86ff80f1167fafbc345207650d5bdfb",
+      "spec_refs": [
+        "arkret-spec/spec/v1/zh/models/morph.md",
+        "arkret-spec/spec/v1/zh/models/common-fields.md"
+      ],
+      "source_refs": [
+        "coland/crates/http/src/state/authority_port.rs",
+        "coland/crates/storage-postgres/src/morph_projection_reads.rs"
+      ],
+      "tests": [
+        {
+          "path": "coland/crates/storage-postgres/src/morph_projection_reads.rs",
+          "symbol": "native_morph_document_body_requires_additive_content_permission",
+          "kind": "contract",
+          "covers": "治理站 PostgreSQL 读取文档正文时核对内容权限。"
+        }
+      ],
+      "engineering_checks": [
+        "核对同一 Realm 的业务 schema、签名创建原件和治理站接纳记录，再通过有权及无权账户分别读回。"
+      ],
+      "remaining_scenarios": [
+        "**创建与重试。** 在真实 Realm 通过 `ak.schema.define` 登记不可变业务 schema，然后用有创建权的真实账号签名提交 document Morph。治理站在同一事务中核实设备、成员资格、写权限、业务字段以及 Realm profile 的限制，绑定作者、时间、对象 ID 与获胜 Commit。相同签名重试返回同一 Commit；无权创建、伪造作者、使用容器当业务 schema 或正文类型错误时，提交头与记录数均不变。",
+        "**按权限读回。** 用有权和无权账号 GET 同一文档，核对正文、版本和原提交，无权响应不泄露内容。复验已有 PostgreSQL 权限测试及预期的 MLS 明密文规则。快照或复制路径须保留已接纳的对象身份、来源和必要的读取权限，防止完整快照漏掉文档或向仅有元数据权限的成员披露正文。"
+      ]
+    },
+    {
       "task": "applet-installation-audit.md",
       "criteria_count": 4,
       "criteria_sha256": "2be2477bf337d23172cda962452621831dbda025b8f371923927c99af90765ec",
@@ -738,31 +766,6 @@
         "SS-C1：记录实际部署合同、本人 caller、认证来源、分页与权限边界；仅该部署可用时显示入口，缺 provider 能力时明确不可用，不伪造标准能力。",
         "SS-C2：本人真实分页列表、重命名、选择性撤销以及当前／其它 session 的产品反馈接通现有服务，失败不假成功，不重新实现服务端 session 生命周期。",
         "SS-C3：跨账号／越权拒绝；异步列表和写结果受现有账号／session fence 保护，切换账号后旧结果不能覆盖；刷新和重新登录读回准确状态，并验证撤销的实际失效效果。"
-      ]
-    },
-    {
-      "task": "views-product.md",
-      "criteria_count": 4,
-      "criteria_sha256": "65cf025d7184861fede8ea53ef4c144dd5a510ed266f4e0f0f457c56769f0440",
-      "spec_refs": [
-        "arkret-spec/spec/v1/zh/models/realm-and-space.md"
-      ],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/views-product.md",
-        "coland/Cargo.toml",
-        "inkson/Cargo.toml",
-        "coland/crates/http/src/routing/events/operations/semantics.rs",
-        "inkson/src/account_data/keys.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Verify the retirement of user-defined views while preserving authorized Realm boards, document reads and notification inboxes."
-      ],
-      "remaining_scenarios": [
-        "修订 v1 并验证保留的合同",
-        "清理 SDK 与服务接纳路径",
-        "清理产品入口并实测 Realm 统一视图",
-        "拆开混合测试并验收保留功能"
       ]
     }
   ]
