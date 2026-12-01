@@ -1457,7 +1457,8 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     const acceptedToVisibleMs = Date.now() - foundingAcceptedAt!;
     await expect(inkson.locator(".send-chat-button")).toBeDisabled();
     await expect(inkson.locator(".chat-panel")).not.toContainText("Strand not found");
-    await inkson.locator(".rail-settings").click();
+    await inkson.locator(".rail-account").click();
+    await inkson.locator(".account-page-settings").click();
     await expect(inkson.locator(".settings-content-column")).toBeVisible();
     await inkson.goBack();
     await expect(inkson).toHaveURL(url => url.pathname === acceptedPath);
