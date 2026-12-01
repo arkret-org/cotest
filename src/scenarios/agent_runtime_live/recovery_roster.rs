@@ -374,12 +374,32 @@ pub(super) async fn replace_runtime_leaf(
     };
     ensure!(old.endpoint.actor_id == actor && entry.base_group_state_ref == add.event.event_id);
     let base = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
+    let material =
+        crate::scenarios::call_recording_live::material_request_for_actor(&actor, &base, add)?;
+    if scope == ScopeRef::realm(agent.agent_pcr.clone()) {
+        let mut wrong = material.clone();
+        wrong.target_commit_event_ref = entry.genesis_event_ref.clone();
+        let rejection = agent
+            .runtime
+            .post("/_arkret/self/mls/group-state-material/query")
+            .canonical_json(&wrong)?
+            .send()
+            .await?;
+        ensure!(
+            rejection.status() == StatusCode::NOT_FOUND,
+            "replacement public material must bind the inventoried predecessor: {}",
+            rejection.status()
+        );
+        let body = rejection.bytes().await?;
+        ensure!(
+            !String::from_utf8_lossy(&body).contains("group_info_base64url"),
+            "denied predecessor disclosed MLS bytes"
+        );
+    }
     let public = agent
         .runtime
         .sdk()
-        .self_mls_group_state_material(
-            &crate::scenarios::call_recording_live::material_request_for_actor(&actor, &base, add)?,
-        )
+        .self_mls_group_state_material(&material)
         .await?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
