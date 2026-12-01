@@ -291,14 +291,47 @@ pub(crate) async fn join_agent_and_consume(
         arkret_wire::ActorId::account(agent.agent_account.clone()),
         agent.verification_method.clone(),
     );
-    garth::mls::verify_welcome_claim(
-        &welcome,
-        &endpoint,
-        &accepted,
-        &queried,
-        &agent.agent_account.station_id,
-        &agent.key_authorization,
-    )?;
+    let verify = |authority| {
+        garth::mls::verify_welcome_claim(
+            &welcome,
+            &endpoint,
+            &accepted,
+            &queried,
+            authority,
+            &agent.key_authorization,
+        )
+    };
+    let station = &agent.agent_account.station_id;
+    let account_route = garth::mls::WelcomeClaimAuthority::AccountStation(station);
+    if realm == &agent.agent_pcr && sidecar_id.is_none() {
+        ensure!(
+            verify(account_route).is_err(),
+            "a controller cannot claim as its Agent on the ordinary route"
+        );
+        let private = |own_pcr, controller| garth::mls::WelcomeClaimAuthority::AgentPcr {
+            station,
+            own_pcr,
+            controller,
+            accepted_genesis: genesis,
+        };
+        ensure!(
+            verify(private(&agent.agent_pcr, &genesis.actor_id)).is_err(),
+            "the Agent itself cannot replace the authenticated controller"
+        );
+        let human_authorization =
+            accepted_full_view(&controller.client, &controller.authorize_event_id).await?;
+        ensure!(
+            verify(private(
+                &human_authorization.event.realm_id,
+                &controller.actor
+            ))
+            .is_err(),
+            "the Human PCR must not receive the paired Agent's Welcome"
+        );
+        verify(private(&agent.agent_pcr, &controller.actor))?;
+    } else {
+        verify(account_route)?;
+    }
     let mut agent_group =
         arkret::ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &accepted)?;
     for (http, participant_group, actor) in [
