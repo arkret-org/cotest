@@ -251,6 +251,23 @@ struct GatewayIngress {
     captures: Captures,
 }
 
+/// The deployed WebVH method host serves the exact history used to start Floria.
+struct MethodArtifact {
+    media_type: &'static str,
+    bytes: salvo::hyper::body::Bytes,
+}
+
+#[handler]
+impl MethodArtifact {
+    async fn handle(&self, res: &mut Response) {
+        res.headers_mut().insert(
+            "content-type",
+            salvo::http::HeaderValue::from_static(self.media_type),
+        );
+        res.body(self.bytes.clone());
+    }
+}
+
 #[handler]
 impl GatewayIngress {
     async fn handle(&self, req: &mut Request, res: &mut Response) {
@@ -482,7 +499,34 @@ impl NativeFloria {
             authority: format!("127.0.0.1:{}", public.port().unwrap()),
             captures: forwarded.clone(),
         };
+        let history = &identity.history;
+        let head = history
+            .entries
+            .last()
+            .context("native Gateway WebVH head")?;
+        let document = head.get("state").context("native Gateway DID document")?;
+        let document_url = url::Url::parse(&arkret_identity::DidWebvhResolver::document_url(
+            &history.did,
+        )?)?;
+        let log_url = url::Url::parse(&arkret_identity::DidWebvhResolver::log_url(&history.did)?)?;
+        ensure!(
+            document_url.origin() == public.origin() && log_url.origin() == public.origin(),
+            "native Gateway DID is hosted on another origin"
+        );
+        let mut log_bytes = Vec::new();
+        for entry in &history.entries {
+            log_bytes.extend(arkret_canonical::canonical_json_bytes(entry)?);
+            log_bytes.push(b'\n');
+        }
         let router = Router::new()
+            .push(Router::with_path(document_url.path()).get(MethodArtifact {
+                media_type: "application/json",
+                bytes: arkret_canonical::canonical_json_bytes(document)?.into(),
+            }))
+            .push(Router::with_path(log_url.path()).get(MethodArtifact {
+                media_type: "application/jsonl",
+                bytes: log_bytes.into(),
+            }))
             .goal(ingress.clone())
             .push(Router::with_path("{**rest}").goal(ingress));
         let relay = AbortTask(tokio::spawn(async move {
