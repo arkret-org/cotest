@@ -250,6 +250,29 @@ impl LifecycleStations {
     }
 }
 
+async fn join_before_genesis(member: &Member, realm: &RealmId) -> Result<arkret_wire::RealmCommit> {
+    let join = member
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                realm.as_str(),
+                member.account.clone(),
+                MembershipPayloadState::Join,
+                "MLS lifecycle member",
+            )?,
+        )
+        .await?;
+    submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &join,
+    )
+    .await
+}
+
 async fn run_lifecycle(
     observer: Option<&dyn MlsClientObserver>,
     observe_receipt: bool,
@@ -262,13 +285,21 @@ async fn run_lifecycle(
         .then(|| std::env::temp_dir().join(format!("cotest-invite-{}.pause", fresh_uuid_v7())));
     // Stop the Station before releasing its issuer and database leases, including
     // on early assertion failure (bindings are dropped in reverse order).
-    let (_database, coauth, native, mut group) = if api_case.is_some() {
-        use super::api_mls_migrations::MlsApiCase;
-        let label = match api_case.context("native MLS case absent")? {
-            MlsApiCase::MarkerPrivacy => "api-mls-marker-privacy",
-            MlsApiCase::Discussion => "api-mls-discussion",
-            MlsApiCase::ReceiptSignals => "api-mls-receipt-signals",
-        };
+    use super::api_mls_migrations::MlsApiCase;
+    let native_label = match api_case {
+        Some(MlsApiCase::MarkerPrivacy) => Some("api-mls-marker-privacy"),
+        Some(MlsApiCase::Discussion) => Some("api-mls-discussion"),
+        Some(MlsApiCase::ReceiptSignals) => Some("api-mls-receipt-signals"),
+        None if observer.is_none()
+            && genesis_observer.is_none()
+            && std::env::var_os("COAUTH_BIN").is_some()
+            && std::env::var_os("COTEST_COLAND_DATABASE_URL").is_some() =>
+        {
+            Some("mls-claim-lifecycle")
+        }
+        None => None,
+    };
+    let (_database, coauth, native, mut group) = if let Some(label) = native_label {
         let deployment = actual_agent_deployment(label).await?;
         let provisioner = NativeAccountProvisioner::new(&deployment);
         (
@@ -346,20 +377,59 @@ async fn run_lifecycle(
         create_realm_with_join_rule(&alice.client, "MLS lifecycle", "public", &[station]).await?,
     )?;
     let strand_id = alice.client.default_strand_id(realm_id.as_str())?;
-    let join = bob
-        .client
-        .author_event(
-            realm_id.as_str(),
-            EventKind::MemberState.as_str(),
-            membership_payload(
-                realm_id.as_str(),
-                bob.account.clone(),
-                MembershipPayloadState::Join,
-                "MLS lifecycle member",
-            )?,
-        )
+    let bob_join = join_before_genesis(&bob, &realm_id).await?;
+    let recovery_targets = if recovery_matrix {
+        let label = "mls-revoked";
+        let device = "ak:device:01904100-0000-7000-8000-000000002203";
+        let member = if let Some(native) = &native {
+            Member::provision_native(station, native, label, device).await?
+        } else {
+            Member::provision(
+                station,
+                coauth.as_ref().context("legacy issuer absent")?,
+                label,
+                device,
+            )
+            .await?
+        };
+        let join = join_before_genesis(&member, &realm_id).await?;
+        let deployment = match &group {
+            LifecycleStations::Native(native) => Some(native.as_ref()),
+            LifecycleStations::Legacy(_) => None,
+        };
+        let agent = crate::harness::heap_future(|| {
+            super::agent_runtime_live::AgentRuntimeSession::for_keypackage_upload(
+                station,
+                deployment,
+                coauth.as_ref(),
+                &bob,
+            )
+        })
         .await?;
-    submit_and_expect_commit(&bob.client, &bob.account, BOB_DEVICE, &join).await?;
+        let mut membership =
+            arkret_models_collaboration::governance::membership_invite::MembershipPayload::join(
+                realm_id.clone(),
+                ActorId::account(agent.agent_account.clone()),
+                "KeyPackage recovery recipient",
+            );
+        membership.agent_controller_binding = Some(arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding {
+            controller_account_id: bob.account.clone(),
+            controller_membership_generation_ref: bob_join.event_ref.clone(),
+            controller_terminal_event_ref: None,
+        });
+        let event = bob
+            .client
+            .author_event(
+                realm_id.as_str(),
+                EventKind::MemberState.as_str(),
+                membership.to_value()?,
+            )
+            .await?;
+        submit_and_expect_commit(&bob.client, &bob.account, bob.device.as_str(), &event).await?;
+        Some(((member, join), agent))
+    } else {
+        None
+    };
 
     // Publish: two KeyPackages under the active suite, one whose outer label
     // names a suite its bytes do not declare.
@@ -473,128 +543,10 @@ async fn run_lifecycle(
         "the Station stored a KeyPackage outside the active-suite pair: {uploaded:?}"
     );
 
-    // Claim: the self claim, its exact replay, a conflicting reuse of the
-    // same identity, and a genuinely new attempt.
     let scope = ScopeRef::Realm {
         realm_id: realm_id.clone(),
     };
     let group_id = scope.canonical_mls_group_id()?;
-    let first_request = claim_request(
-        &alice,
-        station,
-        &bob,
-        &realm_id,
-        group_id.as_str(),
-        [0x31; 16],
-        chrono::Duration::minutes(4),
-    )?;
-    let (status, first_bytes) = post_claim(&alice.client, &first_request).await?;
-    ensure!(
-        status == StatusCode::OK,
-        "the self claim was not admitted: {status} {}",
-        String::from_utf8_lossy(&first_bytes)
-    );
-    let claimed: KeyPackagesClaimResponseBody = serde_json::from_slice(&first_bytes)?;
-    claimed
-        .validate_shape()
-        .map_err(|error| anyhow!("claim outcome shape: {error:?}"))?;
-    ensure!(
-        claimed.claims.len() == 1 && published.contains(&claimed.claims[0].keypackage_ref),
-        "the claim did not select exactly one published KeyPackage: {claimed:?}"
-    );
-    let claim = claimed.claims[0].clone();
-    ensure!(
-        claim.actor_id == bob.actor
-            && claim.device_id.as_ref() == Some(&bob.device)
-            && claim.device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id)
-            && claim.agent_key_authorize_event_id.is_none(),
-        "the claim record does not carry the exact device-branch owner: {claim:?}"
-    );
-
-    let (status, replay_bytes) = post_claim(&alice.client, &first_request).await?;
-    ensure!(
-        status == StatusCode::OK && json_equal(&replay_bytes, &first_bytes)?,
-        "the exact claim replay did not return the stored outcome: {status} {}",
-        String::from_utf8_lossy(&replay_bytes)
-    );
-
-    // Claim read (device-lifecycle §9 `claims/query`): only the claimed
-    // endpoint reads the original outcome; the requester sees the same
-    // `keypackage_unknown` as for an unknown id.
-    let query = KeyPackagesClaimQueryRequestBody {
-        claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
-    };
-    let (status, read_bytes) = post_bytes_at(
-        &bob.client,
-        "/_arkret/self/keys/keypackages/claims/query",
-        &query,
-    )
-    .await?;
-    ensure!(
-        status == StatusCode::OK && json_equal(&read_bytes, &first_bytes)?,
-        "the claimed endpoint did not read the original claim outcome: {status}"
-    );
-    for (reader, body) in [
-        (&alice, query.clone()),
-        (
-            &bob,
-            KeyPackagesClaimQueryRequestBody {
-                claim_id: arkret_wire::KeypackageClaimId::new(
-                    "ak:keypackage_claim:01904100-0000-7000-8000-00000000c1a1".to_owned(),
-                )?,
-            },
-        ),
-    ] {
-        let (status, refused) = post_bytes_at(
-            &reader.client,
-            "/_arkret/self/keys/keypackages/claims/query",
-            &body,
-        )
-        .await?;
-        ensure!(
-            status == StatusCode::NOT_FOUND && problem_type(&refused)? == "keypackage_unknown",
-            "a claim read outside the claimed endpoint was not keypackage_unknown: {status}"
-        );
-    }
-
-    let conflicting = claim_request(
-        &alice,
-        station,
-        &bob,
-        &realm_id,
-        group_id.as_str(),
-        [0x31; 16],
-        chrono::Duration::minutes(3),
-    )?;
-    let (status, conflict_bytes) = post_claim(&alice.client, &conflicting).await?;
-    ensure!(
-        status == StatusCode::CONFLICT && problem_type(&conflict_bytes)? == "duplicate_conflict",
-        "reusing claim_request_id with another digest was not duplicate_conflict: {status} {}",
-        String::from_utf8_lossy(&conflict_bytes)
-    );
-    let fresh = claim_request(
-        &alice,
-        station,
-        &bob,
-        &realm_id,
-        group_id.as_str(),
-        [0x32; 16],
-        chrono::Duration::minutes(4),
-    )?;
-    let (status, fresh_bytes) = post_claim(&alice.client, &fresh).await?;
-    ensure!(
-        status == StatusCode::OK,
-        "a new claim attempt found no KeyPackage after the refused conflict: {status} {}",
-        String::from_utf8_lossy(&fresh_bytes)
-    );
-    let fresh_claim: KeyPackagesClaimResponseBody = serde_json::from_slice(&fresh_bytes)?;
-    ensure!(
-        fresh_claim.claims.len() == 1
-            && fresh_claim.claims[0].keypackage_ref != claim.keypackage_ref
-            && published.contains(&fresh_claim.claims[0].keypackage_ref),
-        "the refused conflict claimed a second KeyPackage: {fresh_claim:?}"
-    );
-
     // Genesis: Alice activates the Realm scope with herself as its only leaf.
     let alice_identity = alice.mls_identity()?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
@@ -690,6 +642,98 @@ async fn run_lifecycle(
         "plaintext after Realm Genesis changed accepted durable state"
     );
     assert_second_genesis_refused(&alice, &genesis, &database_url).await?;
+
+    let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    ensure!(base.genesis_event_ref == genesis.event_id);
+    let (claimed, first_bytes, first_request) = super::cross_station_mls_welcome::claim_first_leaf(
+        &alice, station, station, &bob, &base, &bob_join,
+    )
+    .await?;
+    ensure!(
+        claimed.claims.len() == 1 && published.contains(&claimed.claims[0].keypackage_ref),
+        "the claim did not select exactly one published KeyPackage: {claimed:?}"
+    );
+    let claim = claimed.claims[0].clone();
+    ensure!(
+        claim.actor_id == bob.actor
+            && claim.device_id.as_ref() == Some(&bob.device)
+            && claim.device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id)
+            && claim.agent_key_authorize_event_id.is_none(),
+        "the claim record does not carry the exact device-branch owner: {claim:?}"
+    );
+
+    let (status, replay_bytes) = post_claim(&alice.client, &first_request).await?;
+    ensure!(
+        status == StatusCode::OK && json_equal(&replay_bytes, &first_bytes)?,
+        "the exact claim replay did not return the stored outcome: {status} {}",
+        String::from_utf8_lossy(&replay_bytes)
+    );
+
+    // Claim read (device-lifecycle §9 `claims/query`): only the claimed
+    // endpoint reads the original outcome; the requester sees the same
+    // `keypackage_unknown` as for an unknown id.
+    let query = KeyPackagesClaimQueryRequestBody {
+        claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+    };
+    let (status, read_bytes) = post_bytes_at(
+        &bob.client,
+        "/_arkret/self/keys/keypackages/claims/query",
+        &query,
+    )
+    .await?;
+    ensure!(
+        status == StatusCode::OK && json_equal(&read_bytes, &first_bytes)?,
+        "the claimed endpoint did not read the original claim outcome: {status}"
+    );
+    for (reader, body) in [
+        (&alice, query.clone()),
+        (
+            &bob,
+            KeyPackagesClaimQueryRequestBody {
+                claim_id: arkret_wire::KeypackageClaimId::new(
+                    "ak:keypackage_claim:01904100-0000-7000-8000-00000000c1a1".to_owned(),
+                )?,
+            },
+        ),
+    ] {
+        let (status, refused) = post_bytes_at(
+            &reader.client,
+            "/_arkret/self/keys/keypackages/claims/query",
+            &body,
+        )
+        .await?;
+        ensure!(
+            status == StatusCode::NOT_FOUND && problem_type(&refused)? == "keypackage_unknown",
+            "a claim read outside the claimed endpoint was not keypackage_unknown: {status}"
+        );
+    }
+
+    let mut conflicting = first_request.clone();
+    conflicting.expires_at -= chrono::Duration::seconds(1);
+    sign_device_claim(&alice, &mut conflicting)?;
+    let (status, conflict_bytes) = post_claim(&alice.client, &conflicting).await?;
+    ensure!(
+        status == StatusCode::CONFLICT && problem_type(&conflict_bytes)? == "duplicate_conflict",
+        "reusing claim_request_id with another digest was not duplicate_conflict: {status} {}",
+        String::from_utf8_lossy(&conflict_bytes)
+    );
+    // A different request ID cannot spend this member's first-leaf slot again.
+    let inventory = upload_durable_cut(&database_url).await?;
+    let mut fresh = first_request.clone();
+    fresh.claim_request_id =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0x32; 16]))
+            .map_err(anyhow::Error::msg)?;
+    sign_device_claim(&alice, &mut fresh)?;
+    let (status, fresh_bytes) = post_claim(&alice.client, &fresh).await?;
+    ensure!(
+        status.is_client_error() && problem_type(&fresh_bytes)? == "claim_failed",
+        "another claim for the occupied first-leaf slot returned {status} {}",
+        String::from_utf8_lossy(&fresh_bytes)
+    );
+    ensure!(
+        upload_durable_cut(&database_url).await?["mls_key_packages"]
+            == inventory["mls_key_packages"]
+    );
 
     // Add Bob: one inline Add Commit carrying the Welcome that names the claim.
     let add_binding =
@@ -986,13 +1030,17 @@ async fn run_lifecycle(
         after_restart.is_empty(),
         "the ACKed Welcome was delivered again after restart: {after_restart:?}"
     );
-    if recovery_matrix {
+    if let Some((revoked_target, last_resort_target)) = &recovery_targets {
         expired_claim_recovery_matrix(
             &mut group,
             &alice,
             &bob,
             &realm_id,
-            group_id.as_str(),
+            &base,
+            &bob_join,
+            &commit_event.event_id,
+            revoked_target,
+            last_resort_target,
             &first_request,
             &first_bytes,
             &database_url,
@@ -1140,49 +1188,52 @@ async fn expired_claim_recovery_matrix(
     requester: &Member,
     target: &Member,
     realm: &RealmId,
-    mls_group: &str,
+    base: &arkret_wire::MlsGroupValue,
+    target_join: &arkret_wire::RealmCommit,
+    accepted_add: &EventId,
+    revoked_endpoint: &(Member, arkret_wire::RealmCommit),
+    last_resort_agent: &super::agent_runtime_live::AgentRuntimeSession,
     consumed_request: &KeyPackagesClaimRequestBody,
     consumed_bytes: &[u8],
     database_url: &str,
 ) -> Result<()> {
-    let identity = target.mls_identity()?;
-    let packages = [
-        identity.key_package_record()?,
-        identity.key_package_record()?,
-        identity.last_resort_key_package_record()?,
-    ];
-    let upload = identity.signed_key_packages_upload_request(&packages, target.method.as_str())?;
-    let response = expect_json(
-        target
-            .client
-            .post("/_arkret/self/keys/keypackages/upload")
-            .header("content-type", "application/json")
-            .body(arkret_canonical::canonical_json_bytes(&upload)?),
-        StatusCode::OK,
-    )
-    .await?;
-    let response: KeyPackagesUploadResponseBody = serde_json::from_value(response)?;
-    ensure!(
-        response.accepted_count == 3,
-        "recovery packages were not published: {response:?}"
-    );
-    let expired_request = claim_request(
-        requester,
-        group.server(0),
+    use super::cross_station_mls_welcome::{authorize_leaf_request, publish_package};
+    let (revoked_member, revoked_join) = revoked_endpoint;
+    let mls_group = consumed_request.mls_group_id.as_str();
+    for member in [target, revoked_member] {
+        let identity = member.mls_identity()?;
+        let package = identity.key_package_record()?;
+        publish_package(member, &identity, package).await?;
+    }
+    let signed_request = |member, join, id, lifetime, replaced_leaf| -> Result<_> {
+        let mut request = claim_request(
+            requester,
+            group.server(0),
+            member,
+            realm,
+            mls_group,
+            id,
+            lifetime,
+        )?;
+        authorize_leaf_request(&mut request, requester, member, base, join, replaced_leaf)?;
+        Ok(request)
+    };
+    let expired_request = signed_request(
         target,
-        realm,
-        mls_group,
+        target_join,
         [0x71; 16],
         chrono::Duration::seconds(3),
+        Some(arkret_wire::MlsReplacedLeaf {
+            commit_event_ref: accepted_add.clone(),
+            consumed_proposal_ordinal: Some(0),
+        }),
     )?;
-    let revoked_request = claim_request(
-        requester,
-        group.server(0),
-        target,
-        realm,
-        mls_group,
+    let revoked_request = signed_request(
+        revoked_member,
+        revoked_join,
         [0x72; 16],
         chrono::Duration::minutes(4),
+        None,
     )?;
     let (status, expired_bytes) = post_claim(&requester.client, &expired_request).await?;
     ensure!(
@@ -1199,16 +1250,16 @@ async fn expired_claim_recovery_matrix(
     let revoked: KeyPackagesClaimResponseBody = serde_json::from_slice(&revoked_bytes)?;
     let unsigned = arkret_models_crypto::KeyPackagesRevokeFields {
         keypackage_refs: vec![revoked.claims[0].keypackage_ref.clone()],
-        device_id: target.device.clone(),
+        device_id: revoked_member.device.clone(),
         reason: None,
     };
     let signature = arkret_signatures::keypackages::sign_keypackages_revoke_request(
         &unsigned,
-        target.method.as_str(),
-        &target.key.to_bytes(),
+        revoked_member.method.as_str(),
+        &revoked_member.key.to_bytes(),
     )?;
     let (status, bytes) = post_bytes_at(
-        &target.client,
+        &revoked_member.client,
         "/_arkret/self/keys/keypackages/revoke",
         &unsigned.into_signed(signature),
     )
@@ -1221,8 +1272,34 @@ async fn expired_claim_recovery_matrix(
         String::from_utf8_lossy(&bytes)
     );
 
-    // Ordinary inventory is exhausted; explicitly authorize the genuine
-    // reusable package whose signed OpenMLS extension is generated above.
+    // A Human first-leaf or replacement grant permits only a single-use package.
+    // The independently joined Agent has an authorized reusable package.
+    let identity = ArkretMlsIdentity::new_agent(
+        ActorId::account(last_resort_agent.agent_account.clone()),
+        last_resort_agent.verification_method.clone(),
+        last_resort_agent.key_authorization.clone(),
+        ArkretMlsSigner::from_ed25519_signing_key(last_resort_agent.runtime_key.clone()),
+    )?;
+    let package = identity.last_resort_key_package_record()?;
+    let upload = identity.signed_key_packages_upload_request(
+        std::slice::from_ref(&package),
+        last_resort_agent.verification_method.as_str(),
+    )?;
+    let uploaded: KeyPackagesUploadResponseBody = serde_json::from_value(
+        expect_json(
+            last_resort_agent
+                .runtime
+                .post("/_arkret/self/keys/keypackages/upload")
+                .header("content-type", "application/json")
+                .body(arkret_canonical::canonical_json_bytes(&upload)?),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure!(
+        uploaded.accepted_count == 1,
+        "Agent reusable package upload: {uploaded:?}"
+    );
     let mut last_resort_request = claim_request(
         requester,
         group.server(0),
@@ -1232,8 +1309,16 @@ async fn expired_claim_recovery_matrix(
         [0x74; 16],
         chrono::Duration::seconds(3),
     )?;
+    last_resort_request.target_account_id = None;
+    last_resort_request.target_device_ids.clear();
+    last_resort_request.target_agent_id =
+        Some(last_resort_agent.agent_account.principal_id.clone());
+    last_resort_request.target_agent_verification_method =
+        Some(last_resort_agent.verification_method.clone());
+    last_resort_request.target_agent_key_authorize_event_id =
+        Some(last_resort_agent.key_authorization.clone());
     last_resort_request.last_resort_allowed = Some(true);
-    resign_claim(requester, &mut last_resort_request)?;
+    sign_device_claim(requester, &mut last_resort_request)?;
     let (status, last_resort_bytes) = post_claim(&requester.client, &last_resort_request).await?;
     ensure!(
         status == StatusCode::OK,
@@ -1242,7 +1327,9 @@ async fn expired_claim_recovery_matrix(
     );
     let last_resort: KeyPackagesClaimResponseBody = serde_json::from_slice(&last_resort_bytes)?;
     ensure!(
-        last_resort.claims.len() == 1 && last_resort.claims[0].last_resort == Some(true),
+        last_resort.claims.len() == 1
+            && last_resort.claims[0].last_resort == Some(true)
+            && last_resort.claims[0].keypackage_ref == package.keypackage_ref.as_str(),
         "last-resort claim selected ordinary inventory"
     );
 
@@ -1263,8 +1350,8 @@ async fn expired_claim_recovery_matrix(
             last_resort_bytes.as_slice(),
         ),
         (
-            "expired_single_use",
-            "revoked",
+            "expired_single_use_without_finality",
+            "claimed",
             &expired_request,
             expired_bytes.as_slice(),
         ),
@@ -1297,6 +1384,11 @@ async fn expired_claim_recovery_matrix(
                 row["state"] == expected_state,
                 "recovery changed terminal state: {row}"
             );
+            if label == "expired_single_use_without_finality" {
+                ensure!(
+                    row["terminal_receipt"].is_null() && request.expires_at <= chrono::Utc::now()
+                );
+            }
             ensure!(
                 row["outcome"] == serde_json::from_slice::<Value>(original)?,
                 "stored outcome changed"
@@ -1378,7 +1470,8 @@ async fn expired_claim_recovery_matrix(
             *requester_device_id = target.device.clone();
         }
         resign_claim(requester, &mut request)?;
-        negatives.push(("wrong_device", request, "capability_denied"));
+        // The changed device no longer matches the signed leaf allocation.
+        negatives.push(("device_differs_from_leaf_grant", request, "schema_violation"));
         for (label, request, expected_problem) in negatives {
             let before = upload_durable_cut(database_url).await?;
             let (status, bytes) = post_claim(&requester.client, &request).await?;

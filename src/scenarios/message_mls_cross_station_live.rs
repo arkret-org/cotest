@@ -418,7 +418,18 @@ pub async fn run_with_call_observer(observer: &dyn CrossStationCallObserver) -> 
     .await
 }
 
-async fn run_at_two_stations(
+fn run_at_two_stations(
+    include_signal: bool,
+    boundary: super::signal_live::emission::Boundary,
+    observer: Option<&dyn CrossStationCallObserver>,
+    same_actor_signal: bool,
+) -> impl std::future::Future<Output = Result<()>> + '_ {
+    crate::harness::heap_future(move || {
+        run_at_two_stations_inner(include_signal, boundary, observer, same_actor_signal)
+    })
+}
+
+async fn run_at_two_stations_inner(
     include_signal: bool,
     boundary: super::signal_live::emission::Boundary,
     observer: Option<&dyn CrossStationCallObserver>,
@@ -464,7 +475,9 @@ async fn run_at_two_stations(
             pause_file.to_string_lossy().into_owned(),
         ));
     }
-    let mut group = if same_actor_signal {
+    let native_welcome =
+        !include_signal && observer.is_none() && std::env::var_os("COAUTH_BIN").is_some();
+    let mut group = if same_actor_signal || native_welcome {
         use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
         let mut left = actual_agent_deployment("signal-native-left").await?;
         let mut right = actual_agent_deployment("signal-native-right").await?;
@@ -536,7 +549,7 @@ async fn run_at_two_stations(
         })
         .await?
         .realm_stream_head;
-    join_through_invite(
+    let bob_join = join_through_invite(
         &alice,
         x,
         &bob,
@@ -562,11 +575,6 @@ async fn run_at_two_stations(
     let scope = ScopeRef::Realm {
         realm_id: realm_id.clone(),
     };
-    let (claim, ..) = claim_for(&alice, x, y, &bob, &scope, 0x81).await?;
-    ensure!(claim.claims.len() == 1);
-    ensure!(claim.claims[0].actor_id == bob.actor);
-    ensure!(claim.claims[0].device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id));
-    ensure!(claim.claims[0].agent_key_authorize_event_id.is_none());
     let mut alice_group = alice.mls_identity()?.create_group_with_governance_binding(
         &scope,
         &MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?,
@@ -601,6 +609,22 @@ async fn run_at_two_stations(
     )
     .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
+    let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    ensure!(
+        base.genesis_event_ref == genesis.event_id
+            && base.current_mls_commit_event_ref == genesis.event_id
+            && base.epoch == 0
+            && base.public_tree_ref.as_str() == tree_ref
+    );
+    let (claim, ..) = crate::scenarios::cross_station_mls_welcome::claim_first_leaf(
+        &alice, x, y, &bob, &base, &bob_join,
+    )
+    .await?;
+    ensure!(claim.claims.len() == 1);
+    ensure!(claim.claims[0].actor_id == bob.actor);
+    ensure!(claim.claims[0].device_authorize_event_id.as_ref() == Some(&bob.authorize_event_id));
+    ensure!(claim.claims[0].agent_key_authorize_event_id.is_none());
+
     install_bindings(&mut alice_group, &[&alice]).await?;
     let stale_event = alice
         .client
@@ -669,19 +693,6 @@ async fn run_at_two_stations(
     };
     ensure_commit_signed_by(&commit, x)?;
     let accepted = accepted_full_view(&alice.client, &commit_event.event_id).await?;
-    let base = arkret_wire::MlsGroupValue {
-        effective_scope: scope,
-        genesis_event_ref: genesis.event_id.clone(),
-        cipher_suite: arkret_wire::NonEmptyString::new(
-            "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
-        )
-        .unwrap(),
-        current_mls_commit_event_ref: genesis.event_id,
-        epoch: 0,
-        current_key_access_revision: 0,
-        covered_key_access_revision: 0,
-        public_tree_ref: arkret_wire::BlobRef::new(tree_ref)?,
-    };
     alice_group.install_accepted_commit(&accepted, &base)?;
     wait_for_welcome(&bob, &welcome).await?;
     let remote_commit = accepted_full_view(&bob.client, &commit_event.event_id).await?;

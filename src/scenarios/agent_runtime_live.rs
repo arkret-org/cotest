@@ -389,6 +389,36 @@ impl AgentRuntimeSession {
         .await
     }
 
+    /// Provision the endpoint used to verify reusable-package recovery.
+    pub(crate) async fn for_keypackage_upload(
+        station: &ArkretServer,
+        native: Option<&coauth_session_evidence::ActualAgentDeployment>,
+        fixture: Option<&MockCoauthIntrospectionServer>,
+        controller: &super::mls_lifecycle_live::Member,
+    ) -> Result<Self> {
+        let issuer = match native {
+            Some(deployment) => AgentSessionIssuer::Coauth {
+                base: deployment.coauth.base_url(),
+                database_url: &deployment.coauth.pg.connect_url,
+            },
+            None => AgentSessionIssuer::Fixture(fixture.context("missing test account issuer")?),
+        };
+        let actions = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
+            ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        ])?;
+        let actions = actions.iter().map(String::as_str).collect::<Vec<_>>();
+        Self::establish_observed(
+            station,
+            issuer,
+            &controller.client,
+            &controller.account,
+            "mls-recovery-agent",
+            requested_scope(&actions)?,
+            None,
+        )
+        .await
+    }
+
     async fn establish_paired_observed(
         server: &ArkretServer,
         issuer: &AgentSessionIssuer<'_>,

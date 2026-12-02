@@ -120,19 +120,21 @@ pub async fn join_through_invite(
     realm: &str,
     request_id: &str,
     invite_digest: char,
-) -> Result<()> {
+) -> Result<arkret_wire::RealmCommit> {
     let accept =
         prepare_directed_accept(alice, governance, member, realm, request_id, invite_digest)
             .await?;
-    submit_and_expect_commit(
+    let join = submit_and_expect_commit(
         &member.client,
         &member.account,
         member.device.as_str(),
         &accept,
     )
     .await?;
-    wait_for_committed(&member.client, &accept.event_id).await?;
-    wait_for_joined_row(member, realm).await
+    let observed = wait_for_committed(&member.client, &accept.event_id).await?;
+    crate::scenarios::human_device_producer_live::ensure_same_commit(&join, &observed)?;
+    wait_for_joined_row(member, realm).await?;
+    Ok(join)
 }
 
 pub(crate) async fn prepare_directed_accept(
@@ -328,16 +330,23 @@ pub(crate) async fn claim_first_leaf(
     Vec<u8>,
     KeyPackagesClaimRequestBody,
 )> {
-    use arkret_wire::{Base64UrlString, KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation};
-    use ed25519_dalek::Signer as _;
-    let participant = |member: &Member| MlsJoinSigner {
-        actor_id: member.actor.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device {
-            device_id: member.device.clone(),
-        },
-        authorization_event_ref: member.authorize_event_id.clone(),
-        verification_method: member.method.clone(),
-    };
+    claim_allocated_leaf(requester, source, destination, target, base, join, None).await
+}
+
+async fn claim_allocated_leaf(
+    requester: &Member,
+    source: &ArkretServer,
+    destination: &ArkretServer,
+    target: &Member,
+    base: &arkret_wire::MlsGroupValue,
+    join: &arkret_wire::RealmCommit,
+    replaced_leaf: Option<arkret_wire::MlsReplacedLeaf>,
+) -> Result<(
+    KeyPackagesClaimResponseBody,
+    Vec<u8>,
+    KeyPackagesClaimRequestBody,
+)> {
+    use arkret_wire::Base64UrlString;
     let mut request_id = [0u8; 16];
     getrandom::fill(&mut request_id)?;
     let mut request = claim_request_between_scoped(
@@ -349,41 +358,7 @@ pub(crate) async fn claim_first_leaf(
         request_id,
         ChronoDuration::minutes(5),
     )?;
-    let mut nonce = [0u8; 32];
-    getrandom::fill(&mut nonce)?;
-    let mut grant = MlsLeafAllocation {
-        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(nonce))
-            .map_err(anyhow::Error::msg)?,
-        genesis_event_ref: base.genesis_event_ref.clone(),
-        target_membership_commit_id: join.commit_id.clone(),
-        effective_scope: base.effective_scope.clone(),
-        mls_group_id: request.mls_group_id.clone(),
-        target: participant(target),
-        committer: participant(requester),
-        issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
-        expires_at: request.expires_at,
-        replaced_leaf: None,
-        maintenance_authority_event_ref: None,
-        signature: None,
-    };
-    grant.signature = Some(KeyOperationSignature {
-        kid: arkret_wire::NonEmptyString::new(target.method.to_string())
-            .map_err(anyhow::Error::msg)?,
-        signature_algorithm: Some(
-            arkret_wire::NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
-        ),
-        signature: Base64UrlString::new(arkret_canonical::base64url_encode(
-            target.key.sign(&grant.signing_bytes()?).to_bytes(),
-        ))
-        .map_err(anyhow::Error::msg)?,
-    });
-    request.target_membership_commit_id = Some(join.commit_id.clone());
-    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(
-        arkret_canonical::canonical_sha256(&grant)?,
-    )?);
-    request.leaf_allocation = Some(Box::new(grant));
-    crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, &mut request)?;
-    request.validate_shape()?;
+    authorize_leaf_request(&mut request, requester, target, base, join, replaced_leaf)?;
     let deadline = Instant::now() + Duration::from_secs(240);
     loop {
         let (status, bytes) = post_claim(&requester.client, &request).await?;
@@ -419,6 +394,63 @@ pub(crate) async fn claim_first_leaf(
             .max(1000);
         tokio::time::sleep(Duration::from_millis(wait_ms)).await;
     }
+}
+
+/// Bind a prepared claim to the recipient's signed allocation for this membership.
+pub(crate) fn authorize_leaf_request(
+    request: &mut KeyPackagesClaimRequestBody,
+    requester: &Member,
+    target: &Member,
+    base: &arkret_wire::MlsGroupValue,
+    join: &arkret_wire::RealmCommit,
+    replaced_leaf: Option<arkret_wire::MlsReplacedLeaf>,
+) -> Result<()> {
+    use arkret_wire::{Base64UrlString, KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation};
+    use ed25519_dalek::Signer as _;
+    let participant = |member: &Member| MlsJoinSigner {
+        actor_id: member.actor.clone(),
+        endpoint: MlsWelcomeRecipientEndpoint::Device {
+            device_id: member.device.clone(),
+        },
+        authorization_event_ref: member.authorize_event_id.clone(),
+        verification_method: member.method.clone(),
+    };
+    let mut nonce = [0u8; 32];
+    getrandom::fill(&mut nonce)?;
+    let mut grant = MlsLeafAllocation {
+        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(nonce))
+            .map_err(anyhow::Error::msg)?,
+        genesis_event_ref: base.genesis_event_ref.clone(),
+        target_membership_commit_id: join.commit_id.clone(),
+        effective_scope: base.effective_scope.clone(),
+        mls_group_id: request.mls_group_id.clone(),
+        target: participant(target),
+        committer: participant(requester),
+        issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        expires_at: request.expires_at,
+        replaced_leaf,
+        maintenance_authority_event_ref: None,
+        signature: None,
+    };
+    grant.signature = Some(KeyOperationSignature {
+        kid: arkret_wire::NonEmptyString::new(target.method.to_string())
+            .map_err(anyhow::Error::msg)?,
+        signature_algorithm: Some(
+            arkret_wire::NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+        ),
+        signature: Base64UrlString::new(arkret_canonical::base64url_encode(
+            target.key.sign(&grant.signing_bytes()?).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?,
+    });
+    request.target_membership_commit_id = Some(join.commit_id.clone());
+    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(
+        arkret_canonical::canonical_sha256(&grant)?,
+    )?);
+    request.leaf_allocation = Some(Box::new(grant));
+    crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, request)?;
+    request.validate_shape()?;
+    Ok(())
 }
 
 /// The Welcomes in `member`'s recipient queue once `expected` arrived.
@@ -501,7 +533,7 @@ async fn forwarded_add(
     scope: &ScopeRef,
     base: &arkret_wire::EventId,
     base_epoch: u64,
-    seed: u8,
+    added_join: &arkret_wire::RealmCommit,
 ) -> Result<(
     arkret_wire::Event,
     MlsWelcomeDelivery,
@@ -509,7 +541,8 @@ async fn forwarded_add(
     Vec<u8>,
     arkret_wire::RealmCommit,
 )> {
-    let (outcome, bytes, _) = claim_for(adder, y, y, added, scope, seed).await?;
+    let current = super::agent_runtime_live::current_group(&adder.client, scope).await?;
+    let (outcome, bytes, _) = claim_first_leaf(adder, y, y, added, &current, added_join).await?;
     ensure!(
         outcome.claims.len() == 1 && outcome.claims[0].actor_id == added.actor,
         "the claim did not select the added member's KeyPackage: {outcome:?}"
@@ -783,21 +816,33 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         create_realm_with_join_rule(&alice.client, "Cross-Station Welcome", "invite", &[x, y])
             .await?;
     let realm_id = RealmId::new(realm.clone())?;
-    for (member, request_id, digest) in [
-        (&bob, "ak:request:019b0000-0000-7000-8000-000000002604", 'a'),
-        (
-            &carol,
-            "ak:request:019b0000-0000-7000-8000-000000002605",
-            'b',
-        ),
-        (
-            &dave,
-            "ak:request:019b0000-0000-7000-8000-000000002606",
-            'c',
-        ),
-    ] {
-        join_through_invite(&alice, x, member, &realm, request_id, digest).await?;
-    }
+    join_through_invite(
+        &alice,
+        x,
+        &bob,
+        &realm,
+        "ak:request:019b0000-0000-7000-8000-000000002604",
+        'a',
+    )
+    .await?;
+    let carol_join = join_through_invite(
+        &alice,
+        x,
+        &carol,
+        &realm,
+        "ak:request:019b0000-0000-7000-8000-000000002605",
+        'b',
+    )
+    .await?;
+    let dave_join = join_through_invite(
+        &alice,
+        x,
+        &dave,
+        &realm,
+        "ak:request:019b0000-0000-7000-8000-000000002606",
+        'c',
+    )
+    .await?;
     let bob_grant = grant_realm_actions(
         &alice.client,
         x,
@@ -871,7 +916,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         &scope,
         &genesis.event_id,
         0,
-        0x41,
+        &carol_join,
     )
     .await?;
     ensure_commit_signed_by(&first_commit, x)?;
@@ -968,7 +1013,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         &scope,
         &first_event.event_id,
         1,
-        0x51,
+        &dave_join,
     )
     .await?;
     ensure_commit_signed_by(&second_commit, x)?;
@@ -985,12 +1030,24 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     )?;
     ensure!(dave_group.epoch() == 2, "Dave did not join at epoch 2");
 
-    // (4) Alice on X claims one of Dave's KeyPackages at Y, Dave's own
+    // (4) Dave signs a replacement for his accepted Add. Alice claims on his own
     //     Station: X durably relays her self claim, Y executes it as the
     //     claim destination, and X answers the stored outcome.
     publish_one(&dave).await?;
-    let (relayed, relayed_bytes, relayed_request) =
-        claim_for(&alice, x, y, &dave, &scope, 0x61).await?;
+    let current = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    let (relayed, relayed_bytes, relayed_request) = claim_allocated_leaf(
+        &alice,
+        x,
+        y,
+        &dave,
+        &current,
+        &dave_join,
+        Some(arkret_wire::MlsReplacedLeaf {
+            commit_event_ref: second_event.event_id.clone(),
+            consumed_proposal_ordinal: Some(0),
+        }),
+    )
+    .await?;
     ensure!(
         relayed.claims.len() == 1 && relayed.claims[0].actor_id == dave.actor,
         "the relayed claim did not select Dave's KeyPackage: {relayed:?}"
@@ -1048,7 +1105,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let realm =
         create_realm_with_join_rule(&alice.client, "Cross-Station MLS Roster", "invite", &[x, y])
             .await?;
-    join_through_invite(
+    let carol_join = join_through_invite(
         &alice,
         x,
         &carol,
@@ -1088,7 +1145,8 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         submit_and_expect_commit(&alice.client, &alice.account, ALICE_DEVICE, &genesis).await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     let _ = publish_one(&carol).await?;
-    let (claim, ..) = claim_for(&alice, x, y, &carol, &scope, 0x71).await?;
+    let current = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    let (claim, ..) = claim_first_leaf(&alice, x, y, &carol, &current, &carol_join).await?;
     ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == carol.actor);
     let binding =
         MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
@@ -1493,22 +1551,9 @@ async fn peer_claim_at_destination(
 
     // The same identity under another digest is duplicate_conflict at X and
     // at Y, and changes nothing.
-    let seed: [u8; 16] = base64::Engine::decode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        request.claim_request_id.as_str(),
-    )?
-    .try_into()
-    .map_err(|_| anyhow::anyhow!("the claim request id is not 16 bytes"))?;
-    let altered = claim_request_between(
-        requester,
-        x,
-        y,
-        target,
-        realm_id,
-        group_id,
-        seed,
-        ChronoDuration::minutes(4),
-    )?;
+    let mut altered = request.clone();
+    altered.expires_at -= ChronoDuration::seconds(1);
+    super::mls_lifecycle_live::sign_device_claim(requester, &mut altered)?;
     ensure!(
         altered.claim_request_id == request.claim_request_id
             && arkret_canonical::canonical_json_bytes(&altered)?
