@@ -1,5 +1,6 @@
 //! Private JSON delivery through Inkson's membership form operations and a real Station.
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
@@ -10,8 +11,11 @@ use inkson::conformance::private_join as client;
 use inkson::secure_key_store::{
     ActiveDeviceSeedScope, active_device_seed_scope, set_active_device_seed_scope,
 };
+use inkson::sync_engine::NativeAccountHost;
 
-use super::account_blocklist_projection::{ActiveEndpointSigner, native_call_endpoint};
+use super::account_blocklist_projection::{
+    ActiveEndpointSigner, native_call_endpoint, native_empty_endpoint,
+};
 
 struct Device {
     scope: ActiveDeviceSeedScope,
@@ -60,239 +64,371 @@ pub struct PrivateAdmission;
 #[async_trait::async_trait(?Send)]
 impl PrivateJoinClient for PrivateAdmission {
     async fn join(&self, fixture: PrivateJoinFixture<'_>) -> Result<()> {
-        let PrivateJoinFixture {
-            station,
-            committer,
-            target,
-            executor,
-            realm,
-            group_event,
-            group,
-        } = fixture;
         let dir = tempfile::tempdir()?;
-        let room = realm.as_str();
+        let committer = fixture.committer;
+        let target = fixture.target;
+        let realm = fixture.realm;
         let host = Box::pin(native_call_endpoint(
             committer,
             realm,
-            group_event,
-            group,
+            fixture.group_event,
+            fixture.group,
             &dir.path().join("committer.json"),
         ))
-        .await
-        .context("open the committer at the accepted group")?;
-        let identity = target.mls_identity()?;
-        let package = identity.key_package_record()?;
-        let upload =
-            identity.signed_key_packages_upload_request(&[package], target.method.as_str())?;
-        target
-            .client
-            .sdk()
-            .keypackages_upload(&upload)
-            .await
-            .context("upload the target device KeyPackage")?;
-        let endpoint = {
-            let device = Device::open(executor)?;
-            client::export_endpoint(&executor.client.sdk(), &device.scope)
-                .await
-                .context("export the designated executor")?
-        };
-        let endpoint = exchange(dir.path(), "executor.json", &endpoint)?;
-        let settings = {
-            let device = Device::open(committer)?;
-            client::prepare_settings(
-                &committer.client.sdk(),
-                &device.scope,
-                room,
-                "",
-                &host.state_store_handle(),
-            )
-            .await
-            .context("read admission settings from the committer’s verified group")?
-        };
-        let settings = exchange(dir.path(), "settings.json", &settings)?;
-        human::prepare_join(
-            &target.client,
-            room,
-            station,
-            arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64)
-                .as_str(),
-            RealmJoinIntent::MemberJoin,
-        )
         .await?;
-        let event = target
+        let first = Box::pin(admit_member(&fixture, &host, &dir.path().join("first"))).await?;
+        let recipient = {
+            let _device = Device::open(target)?;
+            Box::pin(native_empty_endpoint(
+                target,
+                realm,
+                &dir.path().join("recipient.json"),
+            ))
+            .await?
+        };
+        let first_welcome = Box::pin(install_welcome(&fixture, &recipient, &first)).await?;
+
+        let leave = target
             .client
             .author_event(
-                room,
+                realm.as_str(),
                 arkret_wire::EventKind::MemberState.as_str(),
                 human::membership_payload(
-                    room,
+                    realm.as_str(),
                     target.account.clone(),
-                    MembershipPayloadState::Join,
-                    "private JSON membership",
+                    MembershipPayloadState::Leave,
+                    "leave before a new private join",
                 )?,
             )
             .await?;
-        let (original, reservation) = {
-            let device = Device::open(target)?;
-            client::prepare_original(&device.scope, room).await?;
-            ensure!(client::capture_prepared_original(&event, &target.account).await?);
-            let original = exchange(
-                dir.path(),
-                "event.json",
-                &client::export_original(&device.scope, room)?,
-            )?;
-            let reservation = client::sign_reservation(
-                &target.client.sdk(),
-                &device.scope,
-                room,
-                &original,
-                &settings,
-            )
+        human::submit_and_expect_commit(
+            &target.client,
+            &target.account,
+            target.device.as_str(),
+            &leave,
+        )
+        .await?;
+        {
+            let _device = Device::open(committer)?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+                if !client::group_members(&host, realm)?.contains(&target.actor) {
+                    break;
+                }
+                ensure!(
+                    tokio::time::Instant::now() < deadline,
+                    "the departed member still occupies an MLS leaf"
+                );
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+            // The removal was submitted in the Account projector's post-commit hook.
+            // Read its accepted group state before issuing the next reservation.
+            Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+        }
+        let second = Box::pin(admit_member(&fixture, &host, &dir.path().join("second"))).await?;
+        let second_welcome = Box::pin(install_welcome(&fixture, &recipient, &second)).await?;
+        ensure!(
+            first.target_membership_commit_id != second.target_membership_commit_id,
+            "membership Commit ID reused"
+        );
+        ensure!(
+            first.claim_request_id != second.claim_request_id,
+            "claim request ID reused across joins"
+        );
+        ensure!(
+            first_welcome.commit_event_ref != second_welcome.commit_event_ref,
+            "MLS Add Event ID reused across joins"
+        );
+        ensure!(
+            first_welcome.welcome_id != second_welcome.welcome_id,
+            "Welcome ID reused across joins"
+        );
+        Ok(())
+    }
+}
+
+async fn install_welcome(
+    fixture: &PrivateJoinFixture<'_>,
+    recipient: &NativeAccountHost,
+    claim: &arkret_wire::KeyPackageClaimAttestation,
+) -> Result<arkret_wire::MlsWelcomeDelivery> {
+    let _device = Device::open(fixture.target)?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        Box::pin(recipient.catch_up_selected_realm_until_complete(fixture.realm)).await?;
+        if let Some(welcome) = Box::pin(client::installed_welcome(
+            recipient,
+            fixture.realm,
+            &claim.claim_id,
+        ))
+        .await?
+        {
+            ensure!(
+                welcome.recipient_actor_id == fixture.target.actor
+                    && client::group_members(recipient, fixture.realm)?
+                        .contains(&fixture.target.actor),
+                "installed group lacks its own admitted Actor"
+            );
+            return Ok(welcome);
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "recipient did not install its accepted Welcome for claim {}",
+            claim.claim_id
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+async fn admit_member(
+    fixture: &PrivateJoinFixture<'_>,
+    host: &NativeAccountHost,
+    dir: &Path,
+) -> Result<arkret_wire::KeyPackageClaimAttestation> {
+    let PrivateJoinFixture {
+        station,
+        committer,
+        target,
+        executor,
+        realm,
+        ..
+    } = *fixture;
+    let room = realm.as_str();
+    std::fs::create_dir(dir)?;
+    let identity = target.mls_identity()?;
+    let package = identity.key_package_record()?;
+    inkson::mls::runtime::store_mls_key_package_identity_state_durable(
+        inkson::secure_key_store::default_secure_key_store("inkson").as_ref(),
+        &target.account,
+        &target.device,
+        package.keypackage_ref.as_str(),
+        &identity.export_private_state()?,
+    )
+    .await?;
+    let upload = identity.signed_key_packages_upload_request(&[package], target.method.as_str())?;
+    target
+        .client
+        .sdk()
+        .keypackages_upload(&upload)
+        .await
+        .context("upload the target device KeyPackage")?;
+    let endpoint = {
+        let device = Device::open(executor)?;
+        client::export_endpoint(&executor.client.sdk(), &device.scope)
             .await
-            .context("target signs the reservation")?;
-            (
-                original,
-                exchange(dir.path(), "reservation.json", &reservation)?,
-            )
-        };
-        let receipt = {
-            let device = Device::open(committer)?;
-            let receipt = client::issue(
+            .context("export the designated executor")?
+    };
+    let endpoint = exchange(dir, "executor.json", &endpoint)?;
+    let settings = {
+        let device = Device::open(committer)?;
+        client::prepare_settings(
+            &committer.client.sdk(),
+            &device.scope,
+            room,
+            "",
+            &host.state_store_handle(),
+        )
+        .await
+        .context("read admission settings from the committer’s verified group")?
+    };
+    let settings = exchange(dir, "settings.json", &settings)?;
+    human::prepare_join(
+        &target.client,
+        room,
+        station,
+        arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64).as_str(),
+        RealmJoinIntent::MemberJoin,
+    )
+    .await?;
+    let event = target
+        .client
+        .author_event(
+            room,
+            arkret_wire::EventKind::MemberState.as_str(),
+            human::membership_payload(
+                room,
+                target.account.clone(),
+                MembershipPayloadState::Join,
+                "private JSON membership",
+            )?,
+        )
+        .await?;
+    let (original, reservation) = {
+        let device = Device::open(target)?;
+        client::prepare_original(&device.scope, room).await?;
+        ensure!(client::capture_prepared_original(&event, &target.account).await?);
+        let original = exchange(
+            dir,
+            "event.json",
+            &client::export_original(&device.scope, room)?,
+        )?;
+        let reservation = client::sign_reservation(
+            &target.client.sdk(),
+            &device.scope,
+            room,
+            &original,
+            &settings,
+        )
+        .await
+        .context("target signs the reservation")?;
+        (original, exchange(dir, "reservation.json", &reservation)?)
+    };
+    let receipt = {
+        let device = Device::open(committer)?;
+        let receipt = client::issue(
+            &committer.client.sdk(),
+            &device.scope,
+            room,
+            &original,
+            &reservation,
+        )
+        .await
+        .context("committer obtains the Station receipt")?;
+        ensure!(
+            client::issue(
                 &committer.client.sdk(),
                 &device.scope,
                 room,
                 &original,
-                &reservation,
+                &reservation
             )
-            .await
-            .context("committer obtains the Station receipt")?;
-            ensure!(
-                client::issue(
-                    &committer.client.sdk(),
-                    &device.scope,
-                    room,
-                    &original,
-                    &reservation
-                )
-                .await?
-                    == receipt
-            );
-            exchange(dir.path(), "receipt.json", &receipt)?
-        };
-        let delivery = {
-            let device = Device::open(target)?;
-            client::delegate(
-                &target.client.sdk(),
-                &device.scope,
-                room,
-                &original,
-                &receipt,
-                &endpoint,
-            )
-            .await
-            .context("author delegates the original to the executor")?
-        };
-        let delivery = exchange(dir.path(), "delegation.json", &delivery)?;
-        let submission: arkret_wire::EventAdmissionSubmission = serde_json::from_value(
-            serde_json::from_str::<serde_json::Value>(&delivery)?["submission"].clone(),
-        )?;
-        ensure!(
-            submission
-                .membership_compensation_delegation
-                .as_ref()
-                .context("missing delegation")?
-                .core
-                .executor_id
-                == executor.actor
+            .await?
+                == receipt
         );
-        let station_ack = station
-            .import_join_delegation(&submission, &target.key.verifying_key().to_bytes())
-            .await
-            .context("station records the original")?;
-        let station_ack = exchange(
-            dir.path(),
-            "station-ack.json",
-            &serde_json::to_string(&station_ack)?,
-        )?;
-        {
-            let device = Device::open(committer)?;
-            ensure!(
-                client::accept(&committer.client.sdk(), &device.scope, room, &delivery)
-                    .await
-                    .is_err(),
-                "committer accepted another executor's original"
-            );
-        }
-        let executor_ack = {
-            let device = Device::open(executor)?;
-            client::accept(&executor.client.sdk(), &device.scope, room, &delivery)
-                .await
-                .context("designated executor records the original")?
-        };
-        let executor_ack = exchange(dir.path(), "executor-ack.json", &executor_ack)?;
-        {
-            let device = Device::open(target)?;
-            ensure!(
-                client::publish(
-                    &target.client.sdk(),
-                    &device.scope,
-                    room,
-                    &delivery,
-                    &station_ack,
-                    "{}"
-                )
-                .await
-                .is_err()
-            );
-            client::publish(
-                &target.client.sdk(),
-                &device.scope,
-                room,
-                &delivery,
-                &station_ack,
-                &executor_ack,
-            )
-            .await
-            .context("publish membership with both acknowledgements")?;
-            client::publish(
-                &target.client.sdk(),
-                &device.scope,
-                room,
-                &delivery,
-                &station_ack,
-                &executor_ack,
-            )
-            .await?;
-        }
-        let accepted = committer
-            .client
-            .sdk()
-            .committed_event_get(&event.event_id)
-            .await?;
-        ensure!(
-            accepted.commit().event_ref == event.event_id && accepted.commit().realm_id == *realm
-        );
-        let device = Device::open(committer)?;
-        let first = client::claim(
-            committer.client.sdk(),
+        exchange(dir, "receipt.json", &receipt)?
+    };
+    let delivery = {
+        let device = Device::open(target)?;
+        client::delegate(
+            &target.client.sdk(),
             &device.scope,
-            &event,
-            accepted.commit(),
+            room,
+            &original,
+            &receipt,
+            &endpoint,
         )
         .await
-        .context("claim the package against the accepted membership")?;
-        let replay = client::claim(
-            committer.client.sdk(),
+        .context("author delegates the original to the executor")?
+    };
+    let delivery = exchange(dir, "delegation.json", &delivery)?;
+    let submission: arkret_wire::EventAdmissionSubmission = serde_json::from_value(
+        serde_json::from_str::<serde_json::Value>(&delivery)?["submission"].clone(),
+    )?;
+    ensure!(
+        submission
+            .membership_compensation_delegation
+            .as_ref()
+            .context("missing delegation")?
+            .core
+            .executor_id
+            == executor.actor
+    );
+    let station_ack = station
+        .import_join_delegation(&submission, &target.key.verifying_key().to_bytes())
+        .await
+        .context("station records the original")?;
+    let station_ack = exchange(
+        dir,
+        "station-ack.json",
+        &serde_json::to_string(&station_ack)?,
+    )?;
+    {
+        let device = Device::open(committer)?;
+        ensure!(
+            client::accept(&committer.client.sdk(), &device.scope, room, &delivery)
+                .await
+                .is_err(),
+            "committer accepted another executor's original"
+        );
+    }
+    let executor_ack = {
+        let device = Device::open(executor)?;
+        client::accept(&executor.client.sdk(), &device.scope, room, &delivery)
+            .await
+            .context("designated executor records the original")?
+    };
+    let executor_ack = exchange(dir, "executor-ack.json", &executor_ack)?;
+    {
+        let device = Device::open(target)?;
+        ensure!(
+            client::publish(
+                &target.client.sdk(),
+                &device.scope,
+                room,
+                &delivery,
+                &station_ack,
+                "{}"
+            )
+            .await
+            .is_err()
+        );
+        client::publish(
+            &target.client.sdk(),
             &device.scope,
-            &event,
-            accepted.commit(),
+            room,
+            &delivery,
+            &station_ack,
+            &executor_ack,
+        )
+        .await
+        .context("publish membership with both acknowledgements")?;
+        client::publish(
+            &target.client.sdk(),
+            &device.scope,
+            room,
+            &delivery,
+            &station_ack,
+            &executor_ack,
         )
         .await?;
-        ensure!(
-            first.claims.len() == 1
-                && arkret_canonical::canonical_json_bytes(&first)?
-                    == arkret_canonical::canonical_json_bytes(&replay)?
-        );
-        Ok(())
     }
+    {
+        let device = Device::open(target)?;
+        client::end_preparation(&device.scope, room, &original).await?;
+    }
+    let accepted = committer
+        .client
+        .sdk()
+        .committed_event_get(&event.event_id)
+        .await?;
+    ensure!(accepted.commit().event_ref == event.event_id && accepted.commit().realm_id == *realm);
+    let device = Device::open(committer)?;
+    Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
+    Box::pin(client::admit_joined_members(host, realm)).await?;
+    // The ordinary admission already made this request. Read the same signed result
+    // twice before the recipient consumes its KeyPackage.
+    let first = client::claim(
+        committer.client.sdk(),
+        &device.scope,
+        &event,
+        accepted.commit(),
+    )
+    .await
+    .context("claim the package against the accepted membership")?;
+    let replay = client::claim(
+        committer.client.sdk(),
+        &device.scope,
+        &event,
+        accepted.commit(),
+    )
+    .await?;
+    ensure!(
+        first.claims.len() == 1
+            && arkret_canonical::canonical_json_bytes(&first)?
+                == arkret_canonical::canonical_json_bytes(&replay)?
+    );
+    let claim = first
+        .claims
+        .into_iter()
+        .next()
+        .context("missing target claim")?
+        .claim_attestation;
+    ensure!(
+        claim.target_membership_commit_id.as_ref() == Some(&accepted.commit().commit_id)
+            && claim.claim_request_id == first.claim_request_id
+            && claim.actor_id == target.actor,
+        "claim does not attest this target and its accepted membership"
+    );
+    Ok(claim)
 }

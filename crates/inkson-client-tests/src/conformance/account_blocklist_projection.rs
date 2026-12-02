@@ -2444,13 +2444,10 @@ pub(super) async fn native_call_endpoint(
     native_endpoint(member, realm, accepted_group, group, path, false).await
 }
 
-async fn native_endpoint(
+pub(super) async fn native_empty_endpoint(
     member: &crate::scenarios::mls_lifecycle_live::Member,
     realm: &arkret_wire::RealmId,
-    accepted_group: &arkret_wire::EventId,
-    group: &arkret::ArkretMlsGroup,
     path: &std::path::Path,
-    audit_retained_history: bool,
 ) -> Result<inkson::sync_engine::NativeAccountHost> {
     use base64::Engine as _;
     let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(SECRET);
@@ -2480,6 +2477,20 @@ async fn native_endpoint(
         &member.device,
         &registration.pcr_realm_id,
     )?;
+    Ok(host)
+}
+
+async fn native_endpoint(
+    member: &crate::scenarios::mls_lifecycle_live::Member,
+    realm: &arkret_wire::RealmId,
+    accepted_group: &arkret_wire::EventId,
+    group: &arkret::ArkretMlsGroup,
+    path: &std::path::Path,
+    audit_retained_history: bool,
+) -> Result<inkson::sync_engine::NativeAccountHost> {
+    use base64::Engine as _;
+    let secret = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(SECRET);
+    let host = Box::pin(native_empty_endpoint(member, realm, path)).await?;
     let record = group.export_state_record()?;
     let accepted = member
         .client
