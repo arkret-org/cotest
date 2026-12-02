@@ -128,7 +128,7 @@ pub(super) async fn exercise(
     };
     ensure!(
         forward.event_submission.event == accepted.event
-            && original["accepted_commit_json"] == json!(accepted.commit),
+            && original["terminal_outcome_json"]["commit"] == json!(accepted.commit),
         "origin's original differs from the real admitted participant Event"
     );
     let before = target_original(target, &accepted.event.event_id).await?;
@@ -149,7 +149,7 @@ pub(super) async fn exercise(
     for key in [
         "original_submission_json",
         "device_evidence_originals",
-        "accepted_commit_json",
+        "terminal_outcome_json",
     ] {
         ensure!(
             original[key] == origin_after[key],

@@ -12,23 +12,13 @@ use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
-pub(super) async fn exercise(
-    governor: &ArkretServer,
-    recipient_station: &ArkretServer,
+pub(super) async fn start_group(
     alice: &Member,
-    bob: &Member,
-    identity: ArkretMlsIdentity,
     realm: &arkret_wire::RealmId,
-    claim: &KeyPackagesClaimResponseBody,
-) -> Result<Value> {
-    ensure!(
-        governor.service_id() != recipient_station.service_id(),
-        "Add attestation requires two actual authorities"
-    );
+) -> Result<(ArkretMlsGroup, arkret_wire::CommittedEventFullView)> {
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
-    let group_id = scope.canonical_mls_group_id()?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = alice
         .mls_identity()?
@@ -66,6 +56,27 @@ pub(super) async fn exercise(
     let accepted_genesis = mls::accepted_full_view(&alice.client, &genesis.event_id).await?;
     crate::scenarios::message_mls_cross_station_live::install_bindings(&mut group, &[alice])
         .await?;
+    Ok((group, accepted_genesis))
+}
+
+pub(super) async fn exercise(
+    governor: &ArkretServer,
+    recipient_station: &ArkretServer,
+    alice: &Member,
+    bob: &Member,
+    identity: ArkretMlsIdentity,
+    roster: (ArkretMlsGroup, arkret_wire::CommittedEventFullView),
+    claim: &KeyPackagesClaimResponseBody,
+) -> Result<Value> {
+    ensure!(
+        governor.service_id() != recipient_station.service_id(),
+        "Add attestation requires two actual authorities"
+    );
+    let (mut group, accepted_genesis) = roster;
+    let genesis = &accepted_genesis.event;
+    let realm = &genesis.realm_id;
+    let scope = genesis.scope_ref.clone();
+    let group_id = scope.canonical_mls_group_id()?;
     ensure!(
         claim.claims.len() == 1,
         "native Add requires the exact single actual claim"

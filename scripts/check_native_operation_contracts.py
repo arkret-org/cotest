@@ -1455,7 +1455,7 @@ def peer_events(evidence, observations):
             evidence["device_evidence_original"] in original["device_evidence_originals"] and
             evidence["device_evidence_original"]["evidence_json"] == request["producer_device_evidence"] and
             request["event_submission"]["event"] == accepted["event"] and
-            original["accepted_commit_json"] == response["response_body"]["commit"] == accepted["commit"] and
+            original["terminal_outcome_json"]["commit"] == response["response_body"]["commit"] == accepted["commit"] and
             response["response_body"]["status"] in {"committed", "duplicate"} and response == evidence["replay"],
             "peer Events did not recover an actual frozen native-origin forward and accepted Commit")
     require(evidence["before"] == evidence["after"] and
@@ -1463,7 +1463,7 @@ def peer_events(evidence, observations):
             evidence["before"]["event"]["envelope"] == accepted["event"] and
             evidence["before"]["commit"]["commit_json"] == accepted["commit"] and
             all(original[key] == evidence["origin_after"][key] for key in
-                ("original_submission_json", "device_evidence_originals", "accepted_commit_json")),
+                ("original_submission_json", "device_evidence_originals", "terminal_outcome_json")),
             "peer Events has no unique durable original or changed canonical history on exact replay")
     core = request["producer_device_evidence"]["device_projection_attestation"]["attestation"]
     unsigned = {key: value for key, value in request.items() if key != "producer_device_evidence"}

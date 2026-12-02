@@ -108,14 +108,15 @@ pub(super) async fn run() -> Result<()> {
         let upload=bob_identity.signed_key_packages_upload_request(std::slice::from_ref(&material),bob.method.as_str())?;
         let uploaded:KeyPackagesUploadResponseBody=serde_json::from_value(expect_json(bob.client.post("/_arkret/self/keys/keypackages/upload").json(&upload),reqwest::StatusCode::OK).await?)?;
         ensure!(uploaded.accepted_count==1 && uploaded.rejections.is_empty(),"native target did not accept its actual single-use original");
-        let group=arkret_wire::ScopeRef::Realm {realm_id:realm.clone()}.canonical_mls_group_id()?;
+        let roster=crate::harness::heap_future(||super::mls_roster_claim::start_group(&alice,&realm)).await?;
+        let scope=arkret_wire::ScopeRef::Realm {realm_id:realm.clone()};
+        let group=scope.canonical_mls_group_id()?;
+        let base=crate::scenarios::agent_runtime_live::current_group(&alice.client,&scope).await?;
+        ensure!(base.genesis_event_ref==roster.1.event.event_id && base.epoch==0,"peer first-leaf claim does not reference the accepted MLS Genesis");
         let mut entropy=[0u8;16];getrandom::fill(&mut entropy).context("native cross-Station claim entropy")?;
         let mut request=crate::scenarios::mls_lifecycle_live::claim_request_between(&alice,&source.station,&destination.station,&bob,&realm,group.as_str(),entropy,chrono::Duration::minutes(4))?;
         request.target_keypackage_ref=Some(arkret_wire::KeyPackageRef::new(material.keypackage_ref.as_str()).map_err(anyhow::Error::msg)?);
-        let signed=keypackage_claim_authorization_signing_bytes(&request.unsigned_request(),&request.service_binding,&request.requester_authorization)?;
-        use ed25519_dalek::Signer as _;
-        let PeerKeyPackageRequesterAuthorization::Device {signature,..}=&mut request.requester_authorization else {anyhow::bail!("native Human requester lost its accepted Device")};
-        signature.signature=arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(alice.key.sign(&signed).to_bytes())).map_err(anyhow::Error::msg)?;
+        crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(&mut request,&alice,&bob,&base,&membership.commit,None)?;
         // The real source Station first checks its current requester and performs
         // its own signed peer delivery. Only its accepted original is replayed.
         let (issued,relay_pending)=await_source_claim(&alice.client,&request).await?;
@@ -132,7 +133,7 @@ pub(super) async fn run() -> Result<()> {
         let database=source.station.owned_database_url().context("native source relay ledger")?.to_owned();let id=request.claim_request_id.to_string();let source_id=source.station.service_id().to_string();
         let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0))}).await??;
         ensure!(source_original["state"]=="claimed" && source_original["outcome"]==json!(issued),"source did not capture the destination's actual final original");
-        let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,&realm,&issued)).await?;
+        let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,roster,&issued)).await?;
         Ok::<_,anyhow::Error>(json!({"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe().await?,"destination_description":bob.client.sdk().describe().await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
     })).await;
     retain_attempt("peer-keypackage-claims", &observations)?;
