@@ -631,11 +631,12 @@ def push_gateway_component_fixture():
         if operation.endswith("notify.v1"):
             headers["idempotency-key"] = value["notify_key"]
         ingress = {"public_target":url,"private_request_target":url,"request_headers":[[key,base64.b64encode(item.encode()).decode()] for key,item in headers.items()],
+                   "received_at":"2026-11-16T00:00:00.000Z","observed_at":"2026-11-16T00:00:41.000Z",
                    "request_body_base64":encoded(body),"response_body_base64":encoded(result),"response_status":status}
         value[name] = [{"ingress":ingress,"request":copy.deepcopy(body),"response":copy.deepcopy(result),"status":status}]
         if 200 <= status < 300:
             value["observations"]["exchanges"].append({"operation_id":operation,"request_body":copy.deepcopy(body),"response_body":copy.deepcopy(result),
-                "url":url,"response_status":status,"explicit_request_headers":copy.deepcopy(headers)})
+                "url":url,"response_status":status,"explicit_request_headers":copy.deepcopy(headers),"observed_at":ingress["received_at"]})
     apply, wakeup = "ak.edge.push.command.apply_registration.v1", "ak.edge.push.command.notify.v1"
     actual("apply",apply,request,accepted)
     actual("replay_exchange",apply,request,accepted)
@@ -695,9 +696,11 @@ class NativePushGatewayProofGates(unittest.TestCase):
             value["provider_after_notify"]["provider_received"][0]["body"]["actor_id"] = "private-account"
         def lose_native_gateway(value):
             value["gateway"]["gateway_history"]["entries"] = []
+        def substitute_response_time(value):
+            value["observations"]["exchanges"][0]["observed_at"] = value["apply"][0]["ingress"]["observed_at"]
         for mutate in (change_tenant, remove_provider, double_dispatch, plaintext_route, rewrite_receipt, change_canonical_request,
                        lose_source_identity, swap_private_target, mutate_actual_bytes, borrow_other_station, revive_terminal,
-                       substitute_cache_key, leak_private_body, lose_native_gateway):
+                       substitute_cache_key, leak_private_body, lose_native_gateway, substitute_response_time):
             value = push_gateway_component_fixture()
             mutate(value)
             with self.subTest(mutation=mutate.__name__), self.assertRaises((ValueError, KeyError, IndexError, TypeError)):

@@ -2007,6 +2007,9 @@ def push_gateway_actual(evidence, name, operation, request, response, status=200
             json.loads(base64.b64decode(ingress["response_body_base64"], validate=True)) == response,
             "push proof changed its actual request or response bytes")
     headers = {name.lower(): base64.b64decode(value, validate=True).decode() for name, value in ingress["request_headers"]}
+    require(datetime.fromisoformat(ingress["received_at"].replace("Z", "+00:00")) <=
+            datetime.fromisoformat(ingress["observed_at"].replace("Z", "+00:00")),
+            "Gateway response precedes the observed request arrival")
     require(headers["arkret-operation"] == operation and headers["destination-service-id"] == evidence["gateway"]["gateway_resolution"]["service_id"] and
             bool(headers["signature"]) and bool(headers["signature-input"]) and
             ingress["private_request_target"] == ingress["public_target"] and
@@ -2017,7 +2020,8 @@ def push_gateway_actual(evidence, name, operation, request, response, status=200
         matching = [exchange for exchange in evidence["observations"]["exchanges"]
                     if exchange["operation_id"] == operation and exchange["request_body"] == request and
                     exchange["response_body"] == response and exchange["url"] == ingress["public_target"] and
-                    exchange["response_status"] == status and exchange["explicit_request_headers"] == headers]
+                    exchange["response_status"] == status and exchange["explicit_request_headers"] == headers and
+                    exchange["observed_at"] == ingress["received_at"]]
         require(bool(matching) and headers["source-service-id"] == evidence["source_station"],
                 "push success has no exact recorded owning native source exchange")
     return headers

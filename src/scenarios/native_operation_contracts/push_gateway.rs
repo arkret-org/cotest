@@ -95,7 +95,18 @@ pub(super) fn record_forwarded(gateway: &NativeFloria, cursor: &mut usize) -> Re
                 .as_u64()
                 .context("actual Gateway response status")?,
         )?;
-        cotest_test_support::operation_observation::record_response(Some(&request), status, &body)?;
+        let received_at = chrono::DateTime::parse_from_rfc3339(
+            row["received_at"]
+                .as_str()
+                .context("actual Gateway request arrival")?,
+        )?
+        .to_utc();
+        cotest_test_support::operation_observation::record_response_at(
+            Some(&request),
+            status,
+            &body,
+            received_at,
+        )?;
         fresh.push(json!({"ingress":row,"request":serde_json::from_slice::<Value>(request.body().context("buffered actual body")?.as_bytes().context("actual body bytes")?)?,"status":status,"response":serde_json::from_slice::<Value>(&body)?}));
     }
     *cursor = all.len();

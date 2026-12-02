@@ -279,6 +279,7 @@ impl GatewayIngress {
     }
 
     async fn forward(&self, req: &mut Request, res: &mut Response) -> Result<()> {
+        let received_at = arkret_canonical::format_timestamp_canonical(chrono::Utc::now());
         let path = req
             .uri()
             .path_and_query()
@@ -350,7 +351,7 @@ impl GatewayIngress {
             .await
             .map_err(|error| anyhow::anyhow!("native Gateway response stream: {error}"))?
             .to_bytes();
-        self.captures.lock().unwrap().push(json!({"public_target":target,"private_request_target":target,"observed_at":arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),"method":req.method().as_str(),"request_headers":received_headers,"request_body_base64":bytes(&raw),"response_status":status.as_u16(),"response_headers":response_headers,"response_body_base64":bytes(&body)}));
+        self.captures.lock().unwrap().push(json!({"public_target":target,"private_request_target":target,"received_at":received_at,"observed_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),"method":req.method().as_str(),"request_headers":received_headers,"request_body_base64":bytes(&raw),"response_status":status.as_u16(),"response_headers":response_headers,"response_body_base64":bytes(&body)}));
         res.status_code(status);
         *res.headers_mut() = outgoing;
         res.write_body(body)?;

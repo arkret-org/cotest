@@ -58,6 +58,16 @@ pub fn freeze_request(builder: &reqwest::RequestBuilder) -> Result<Option<reqwes
 
 /// Record actual successful bytes; registered empty responses retain no entity body.
 pub fn record_response(request: Option<&reqwest::Request>, status: u16, body: &[u8]) -> Result<()> {
+    record_response_at(request, status, body, chrono::Utc::now())
+}
+
+/// Record a completed exchange using the time its receiver observed the request.
+pub fn record_response_at(
+    request: Option<&reqwest::Request>,
+    status: u16,
+    body: &[u8],
+    observed_at: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
     if !(200..300).contains(&status) {
         return Ok(());
     }
@@ -67,11 +77,12 @@ pub fn record_response(request: Option<&reqwest::Request>, status: u16, body: &[
     let Some(operation) = request.headers().get("arkret-operation") else {
         return Ok(());
     };
-    record_json_exchange(
+    record_json_exchange_at(
         operation.to_str()?,
         Some(request),
         status,
         std::str::from_utf8(body)?,
+        observed_at,
     )
 }
 
@@ -103,6 +114,22 @@ pub(crate) fn record_json_exchange(
     request: Option<&reqwest::Request>,
     response_status: u16,
     decoded_response_text: &str,
+) -> Result<()> {
+    record_json_exchange_at(
+        operation_id,
+        request,
+        response_status,
+        decoded_response_text,
+        chrono::Utc::now(),
+    )
+}
+
+fn record_json_exchange_at(
+    operation_id: &str,
+    request: Option<&reqwest::Request>,
+    response_status: u16,
+    decoded_response_text: &str,
+    observed_at: chrono::DateTime<chrono::Utc>,
 ) -> Result<()> {
     let Ok(records) = OBSERVATIONS.try_with(Arc::clone) else {
         return Ok(());
@@ -170,7 +197,7 @@ pub(crate) fn record_json_exchange(
         decoded_response_bytes_base64url: arkret_canonical::base64url_encode(
             decoded_response_text.as_bytes(),
         ),
-        observed_at: arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),
+        observed_at: arkret_canonical::format_timestamp_canonical(observed_at),
     };
     records
         .lock()
