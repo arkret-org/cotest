@@ -1,6 +1,5 @@
 //! Real single-use MIMI claim and the destination native CAS ledger.
 use arkret_models_crypto::*;
-use ed25519_dalek::Signer as _;
 
 use super::*;
 use crate::harness::{ArkretServer, expect_json};
@@ -10,8 +9,8 @@ pub(super) async fn exercise(
     station: &ArkretServer,
     alice: &Member,
     bob: &Member,
-    realm: &arkret_wire::RealmId,
-    group: &arkret_wire::MlsGroupId,
+    membership: &arkret_wire::RealmCommit,
+    accepted_add: &arkret_wire::CommittedEventFullView,
     room: &str,
 ) -> Result<Value> {
     let identity = bob.mls_identity()?;
@@ -32,12 +31,22 @@ pub(super) async fn exercise(
     );
     let mut entropy = [0u8; 16];
     getrandom::fill(&mut entropy).context("native MIMI claim entropy")?;
+    let base = crate::scenarios::agent_runtime_live::current_group(
+        &alice.client,
+        &accepted_add.event.scope_ref,
+    )
+    .await?;
+    ensure!(
+        base.current_mls_commit_event_ref == accepted_add.event.event_id,
+        "MIMI replacement must use the current accepted single-member Add"
+    );
+    let group = base.effective_scope.canonical_mls_group_id()?;
     let mut request = mls::claim_request_between(
         alice,
         station,
         station,
         bob,
-        realm,
+        &accepted_add.event.realm_id,
         group.as_str(),
         entropy,
         chrono::Duration::minutes(4),
@@ -50,20 +59,17 @@ pub(super) async fn exercise(
         arkret_wire::KeyPackageRef::new(material.keypackage_ref.as_str())
             .map_err(anyhow::Error::msg)?,
     );
-    let bytes = keypackage_claim_authorization_signing_bytes(
-        &request.unsigned_request(),
-        &request.service_binding,
-        &request.requester_authorization,
+    crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(
+        &mut request,
+        alice,
+        bob,
+        &base,
+        membership,
+        Some(arkret_wire::MlsReplacedLeaf {
+            commit_event_ref: accepted_add.event.event_id.clone(),
+            consumed_proposal_ordinal: Some(0),
+        }),
     )?;
-    let PeerKeyPackageRequesterAuthorization::Device { signature, .. } =
-        &mut request.requester_authorization
-    else {
-        anyhow::bail!("native participant must retain its exact device authorization")
-    };
-    signature.signature = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-        alice.key.sign(&bytes).to_bytes(),
-    ))
-    .map_err(anyhow::Error::msg)?;
     let request_wire = json!(request);
     let post = || {
         crate::scenarios::mimi_facade_live::signed_post_inner(

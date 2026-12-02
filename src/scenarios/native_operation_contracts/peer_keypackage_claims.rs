@@ -4,12 +4,11 @@ use arkret_models_crypto::*;
 use super::*;
 use crate::harness::expect_json;
 
-const SCOPE: [&str; 5] = [
+const SCOPE: [&str; 4] = [
     "ak.peer.keys.keypackages.command.claim.v1",
     "ak.peer.keys.keypackages.read.claim.v1",
     "ak.peer.events.command.submit.v1",
     "ak.peer.strand.watch.command.audit_read.v1",
-    "ak.peer.mls.read.roster_authority.v1",
 ];
 
 pub(crate) async fn await_source_claim(
@@ -153,11 +152,10 @@ pub(super) async fn run() -> Result<()> {
             serde_json::from_value(artifact["membership"].clone())?,
         ],
     )?;
-    for exchange in observations
-        .exchanges
-        .iter()
-        .filter(|row| SCOPE.contains(&row.operation_id.as_str()))
-    {
+    for exchange in observations.exchanges.iter().filter(|row| {
+        SCOPE.contains(&row.operation_id.as_str())
+            || row.operation_id.as_str() == super::mls_roster_claim::READ_OPERATION
+    }) {
         let mut required = vec![
             arkret_signatures::http_signature::Component::Header("source-trust-domain".into()),
             arkret_signatures::http_signature::Component::Header("destination-trust-domain".into()),

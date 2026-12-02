@@ -87,9 +87,11 @@ pub(super) async fn exercise(
     server: &ArkretServer,
     alice: &Member,
     bob: &Member,
-    realm: &arkret_wire::RealmId,
-    group: &arkret_wire::MlsGroupId,
+    membership: &arkret_wire::RealmCommit,
+    accepted_add: &arkret_wire::CommittedEventFullView,
 ) -> Result<Value> {
+    let realm = &accepted_add.event.realm_id;
+    let group = accepted_add.event.scope_ref.canonical_mls_group_id()?;
     let database = server.owned_database_url().context("owned MIMI database")?;
     let directory = crate::harness::expect_json(
         server
@@ -149,7 +151,7 @@ pub(super) async fn exercise(
         "room binding exact retry changed its original"
     );
     let claim_material = crate::harness::heap_future(|| {
-        super::mimi_claim::exercise(server, alice, bob, realm, group, &room)
+        super::mimi_claim::exercise(server, alice, bob, membership, accepted_add, &room)
     })
     .await?;
     let before_receipt = snapshot(database, realm).await?;

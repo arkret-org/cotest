@@ -206,7 +206,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         ensure!(revoked["revoked"]==json!([unused]),"native revoke did not remove the unused accepted package");
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;
         phase.mark("mimi_control", line!());
-        let mimi_control=crate::harness::heap_future(|| super::mimi_control::exercise(&deployment.station,&alice,&bob,&realm,&group_id)).await?;
+        let mimi_control=crate::harness::heap_future(|| super::mimi_control::exercise(&deployment.station,&alice,&bob,&membership.commit,&committed)).await?;
         phase.mark("peer_membership_reads", line!());
         let peer_reads=crate::harness::heap_future(|| super::peer_membership_reads::exercise(&deployment.station,&alice,&bob,&realm,&membership)).await?;
         phase.mark("peer_signal", line!());

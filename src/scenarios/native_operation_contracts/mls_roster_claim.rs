@@ -190,12 +190,15 @@ pub(super) async fn exercise(
     )
 }
 
+pub(super) const READ_OPERATION: &str = "ak.peer.mls.read.roster_authority.v1";
+
 pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Result<()> {
+    validate_registered_exchange_schemas(observations, &[READ_OPERATION])?;
     let request: MlsRosterAuthorityReadRequestBody =
         serde_json::from_value(evidence["request"].clone())?;
     let page: MlsRosterAuthorityReadResponseBody =
         serde_json::from_value(evidence["page"].clone())?;
-    let exchange = original_exchange(observations, "ak.peer.mls.read.roster_authority.v1")?;
+    let exchange = original_exchange(observations, READ_OPERATION)?;
     verify_native_station_http_request(observations, exchange, &[])?;
     let governor =
         arkret_wire::DidCoreId::new(&exchange.explicit_request_headers["destination-service-id"])?;
