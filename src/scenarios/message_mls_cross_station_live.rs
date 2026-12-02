@@ -530,10 +530,18 @@ async fn run_at_two_stations_inner(
                 deployments[0].controller.clone(),
                 deployments[0].account.clone(),
             )?,
-            Member::from_client(
-                deployments[1].controller.clone(),
-                deployments[1].account.clone(),
-            )?,
+            if observer.is_some() {
+                let issuer =
+                    crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(
+                        &deployments[1],
+                    );
+                Member::provision_native(y, &issuer, "call-recipient", BOB_DEVICE).await?
+            } else {
+                Member::from_client(
+                    deployments[1].controller.clone(),
+                    deployments[1].account.clone(),
+                )?
+            },
         ),
         SignalStations::Legacy(_) => (
             Member::provision(x, &coauth, "message-mls-alice", ALICE_DEVICE).await?,

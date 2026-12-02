@@ -122,7 +122,13 @@ pub(super) fn reject_changed_admission_requests<'a>(
             match changed {
                 "audience" => delivery.request.audience_actor_id = sender.actor.clone(),
                 "subject" => delivery.request.subject_actor_id = sender.actor.clone(),
-                "device" => delivery.request.subject_device_id = sender.device.clone(),
+                "device" => {
+                    ensure!(
+                        delivery.request.subject_device_id != sender.device,
+                        "ringing mutation requires distinct registered Devices"
+                    );
+                    delivery.request.subject_device_id = sender.device.clone();
+                }
                 _ => unreachable!(),
             }
             ensure!(

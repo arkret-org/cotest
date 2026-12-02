@@ -383,7 +383,13 @@ async fn exercise_token_invitation_mismatches(
                 context.envelope.encrypted_payload.ciphertext =
                     arkret_canonical::base64url_encode(bytes);
             }
-            "subject_device" => request.device_id = sender.device.clone(),
+            "subject_device" => {
+                ensure!(
+                    request.device_id != sender.device,
+                    "device mutation requires distinct registered Devices"
+                );
+                request.device_id = sender.device.clone();
+            }
             _ => unreachable!(),
         }
         // Keep the relation signature valid so a changed coordinate cannot be
@@ -397,14 +403,25 @@ async fn exercise_token_invitation_mismatches(
             mutation,
             "inviter_station" | "scope" | "signer" | "ciphertext"
         );
-        let invalid_parameter = broken_envelope_relation || mutation == "subject_device";
+        let (status, problem_type) = if mutation == "subject_device" {
+            (
+                reqwest::StatusCode::FORBIDDEN,
+                "https://arkret.org/problems/capability_denied",
+            )
+        } else if broken_envelope_relation {
+            (
+                reqwest::StatusCode::BAD_REQUEST,
+                "https://arkret.org/problems/param_invalid",
+            )
+        } else {
+            (
+                reqwest::StatusCode::CONFLICT,
+                "https://arkret.org/problems/failed_precondition",
+            )
+        };
         let problem = cotest::harness::expect_json(
             holder.client.post("/_arkret/self/rtc/token").json(&request),
-            if invalid_parameter {
-                reqwest::StatusCode::BAD_REQUEST
-            } else {
-                reqwest::StatusCode::CONFLICT
-            },
+            status,
         )
         .await
         .with_context(|| {
@@ -413,15 +430,10 @@ async fn exercise_token_invitation_mismatches(
             )
         })?;
         ensure!(
-            problem["type"]
-                == if invalid_parameter {
-                    "https://arkret.org/problems/param_invalid"
-                } else {
-                    "https://arkret.org/problems/failed_precondition"
-                },
+            problem["type"] == problem_type,
             "changed {mutation} hit another boundary"
         );
-        if !invalid_parameter {
+        if status == reqwest::StatusCode::CONFLICT {
             ensure!(
                 problem["detail"].as_str().is_some_and(
                     |s| s.contains("invitation is not this exact first-contact request")
