@@ -24,6 +24,8 @@
 
 use std::time::{Duration, Instant};
 
+mod queue_isolation;
+
 use anyhow::{Context, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, MlsEndpointIdentity, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
@@ -1045,77 +1047,19 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let alice = Member::provision(x, &coauth, "xroster-alice", ALICE_DEVICE).await?;
     let carol = Member::provision(y, &coauth, "xroster-carol", CAROL_DEVICE).await?;
     create_human_actor_profile(&carol.client, "Carol Roster").await?;
-    let realm =
-        create_realm_with_join_rule(&alice.client, "Cross-Station MLS Roster", "invite", &[x, y])
-            .await?;
-    join_through_invite(
-        &alice,
-        x,
-        &carol,
-        &realm,
-        "ak:request:019b0000-0000-7000-8000-000000002609",
-        'd',
-    )
-    .await?;
-    let realm_id = RealmId::new(realm.clone())?;
-    let scope = ScopeRef::Realm {
-        realm_id: realm_id.clone(),
-    };
-    let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
-    let mut alice_group = alice
-        .mls_identity()?
-        .create_group_with_governance_binding(&scope, &genesis_binding)?;
-    let creator_leaf_authority = genesis_creator_leaf_authority(&mut alice_group, &alice)?;
-    let (group_info, tree) = alice_group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&alice.client, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&alice.client, &realm_id, &tree).await?;
-    let genesis = alice
-        .client
-        .author_event(
-            &realm,
-            EventKind::MlsGenesis.as_str(),
-            canonical(json!({
-                "cipher_suite": ACTIVE_SUITE,
-                "group_info_ref": group_info_ref,
-                "ratchet_tree_ref": tree_ref,
-                "governance_binding": genesis_binding,
-                "creator_leaf_authority": creator_leaf_authority,
-                "created_at": arkret_canonical::format_timestamp_canonical(Utc::now()),
-            }))?,
-        )
-        .await?;
-    let genesis_commit =
-        submit_and_expect_commit(&alice.client, &alice.account, ALICE_DEVICE, &genesis).await?;
-    ensure_commit_signed_by(&genesis_commit, x)?;
-    let identity = publish_one(&carol).await?;
-    let (claim, ..) = claim_for(&alice, x, y, &carol, &scope, 0x71).await?;
-    ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == carol.actor);
-    let binding =
-        MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
-    let add = alice_group.add_member_with_governance_binding(
-        &claimed_keypackage_record(&claim.claims[0], &carol)?,
-        &binding,
-    )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        &alice_group,
-        genesis.event_id.clone(),
-        0,
-        &add.commit,
-        binding,
-    )
-    .await?;
-    let commit_event = alice
-        .client
-        .author_event(
-            &realm,
-            EventKind::MlsCommit.as_str(),
-            canonical(serde_json::to_value(&payload)?)?,
-        )
-        .await?;
-    let welcome = signed_welcome(&alice, &commit_event, &carol, &add.welcome)?;
-    let commit = submit_mls_commit(&alice, &commit_event, std::slice::from_ref(&welcome)).await?;
-    ensure_commit_signed_by(&commit, x)?;
+    let deferred = queue_isolation::admit(&alice, &carol, x, y, "Deferred roster", b'a').await?;
+    let (first_page, _) = wait_for_welcome(&carol, &deferred.welcome).await?;
+    ensure!(first_page == [deferred.welcome.clone()]);
+    let interrupted = queue_isolation::InterruptedJoin::interrupt(y, &deferred.welcome).await?;
+    ensure!(recipient_welcomes(&carol.client).await?.0.is_empty());
+    let queue_isolation::RemoteAdd {
+        scope,
+        genesis,
+        commit_event,
+        claim,
+        welcome,
+        identity,
+    } = queue_isolation::admit(&alice, &carol, x, y, "Cross-Station MLS Roster", b'c').await?;
     let (queue, before_restart) = wait_for_welcome(&carol, &welcome).await?;
     ensure!(queue == [welcome.clone()]);
     let original = accepted_full_view(&carol.client, &commit_event.event_id).await?;
@@ -1166,13 +1110,37 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         again == [welcome.clone()],
         "recipient home lost or changed the original while the governor was offline"
     );
-    let subscription = subscribed_welcome_token(&carol.client, &welcome).await?;
+    let subscription =
+        subscribed_welcome_token_excluding(&carol.client, &welcome, Some(&deferred.welcome))
+            .await?;
+    interrupted.restore().await?;
+    let (redelivered, _) = wait_for_welcome(&carol, &deferred.welcome).await?;
+    ensure!(redelivered == [welcome.clone(), deferred.welcome.clone()]);
+    // The late ACK covers only the healthy group, even after the first group resumes.
     ensure!(acknowledge_welcomes(&carol.client, &before_restart).await? == 1);
     group.server_mut(0).start_external_process().await?;
     group.server_mut(1).restart_external_process().await?;
     ensure!(acknowledge_welcomes(&carol.client, &before_restart).await? == 0);
     ensure!(acknowledge_welcomes(&carol.client, &after_restart).await? == 0);
     ensure!(acknowledge_welcomes(&carol.client, &subscription).await? == 0);
+    let (remaining, token) = recipient_welcomes(&carol.client).await?;
+    ensure!(remaining == [deferred.welcome.clone()]);
+    let original = accepted_full_view(&carol.client, &deferred.commit_event.event_id).await?;
+    let joined = ArkretMlsGroup::join_from_verified_welcome_delivery(
+        deferred.identity,
+        &deferred.welcome,
+        &original,
+    )?;
+    let journal = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(journal.as_file(), &joined.export_state_record()?)?;
+    journal.as_file().sync_all()?;
+    drop(joined);
+    ensure!(
+        ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(journal.reopen()?)?)?
+            .epoch()
+            == 1
+    );
+    ensure!(acknowledge_welcomes(&carol.client, &token).await? == 1);
     ensure!(recipient_welcomes(&carol.client).await?.0.is_empty());
     Ok(())
 }
@@ -1183,7 +1151,20 @@ pub(crate) async fn subscribed_welcome_token(
     client: &crate::harness::TestActorClient,
     expected: &MlsWelcomeDelivery,
 ) -> Result<String> {
+    subscribed_welcome_token_excluding(client, expected, None).await
+}
+
+async fn subscribed_welcome_token_excluding(
+    client: &crate::harness::TestActorClient,
+    expected: &MlsWelcomeDelivery,
+    deferred: Option<&MlsWelcomeDelivery>,
+) -> Result<String> {
     let frames = account_frames(client, None).await?;
+    if let Some(deferred) = deferred {
+        ensure!(!frames.iter().filter_map(|frame| frame.to_device.as_ref()).flat_map(|page| &page.deliveries).any(|item| matches!(item,
+            arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome { mls_welcome } if mls_welcome == deferred)),
+            "subscription returned a Welcome with an unavailable recipient join");
+    }
     let mut matches = frames.iter().filter_map(|frame| frame.to_device.as_ref()).filter(|page|
         page.deliveries.iter().any(|item| matches!(item,
             arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome { mls_welcome } if mls_welcome == expected)));
