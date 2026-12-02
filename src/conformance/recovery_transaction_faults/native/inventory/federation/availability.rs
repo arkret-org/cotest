@@ -8,6 +8,7 @@ mod offline_roster;
 mod own_terminal;
 mod personal;
 mod reconnect;
+mod retirement;
 
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
@@ -469,7 +470,10 @@ async fn run_with_deployments(
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let old = Member::from_client(home.controller.clone(), home.account.clone())?;
     let peer = Member::from_client(third.controller.clone(), third.account.clone())?;
-    let recovery_authority = if case == "three_station_personal_backup" {
+    let recovery_authority = if matches!(
+        case,
+        "three_station_personal_backup" | "three_station_recovery_scope_handoff"
+    ) {
         Some(recovery::prepare_recovery_authority(&old.client).await?)
     } else {
         None
@@ -575,7 +579,8 @@ async fn run_with_deployments(
             personal::run(
                 &mut governor,
                 home,
-                &third,
+                &mut third,
+                case == "three_station_recovery_scope_handoff",
                 &owner,
                 &old,
                 &peer,

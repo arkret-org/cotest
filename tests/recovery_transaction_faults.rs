@@ -179,6 +179,16 @@ async fn three_station_exclusion() -> Result<()> {
     .await
 }
 
+/// Tier: live. Former member H retrieves G's original signed Remove from successor S.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]
+async fn three_station_recovery_scope_handoff() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_recovery_scope_handoff",
+    )
+    .await
+}
+
 /// Tier: live. The recovering member's home is offline before its epoch root backup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]

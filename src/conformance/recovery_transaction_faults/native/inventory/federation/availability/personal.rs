@@ -7,7 +7,8 @@ use super::*;
 pub(super) async fn run(
     governor: &mut ActualAgentDeployment,
     mut home: ActualAgentDeployment,
-    third: &ActualAgentDeployment,
+    third: &mut ActualAgentDeployment,
+    retirement: bool,
     owner: &Member,
     old: &Member,
     peer: &Member,
@@ -58,6 +59,21 @@ pub(super) async fn run(
                 .iter()
                 .any(|leaf| leaf.endpoint.authorization_event_ref == old.authorize_event_id)
     );
+    if retirement {
+        return crate::harness::heap_future(|| {
+            super::retirement::run(
+                governor,
+                third,
+                &client,
+                owner,
+                old,
+                owner_group,
+                &inventory,
+                entry,
+            )
+        })
+        .await;
+    }
     let replacement = Member::from_client(client, old.account.clone())?;
     let old_bindings = owner_group.verified_leaf_bindings()?;
     let replaced = super::super::replacement::replace(

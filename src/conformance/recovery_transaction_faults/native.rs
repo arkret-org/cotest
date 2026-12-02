@@ -430,6 +430,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
         "three_station_exclusion"
             | "three_station_concurrent_rekey"
             | "three_station_personal_backup"
+            | "three_station_recovery_scope_handoff"
             | "three_station_unkeyed_membership"
             | "three_station_own_terminal_custody"
             | "three_station_encrypted_join_routes"
