@@ -7,8 +7,8 @@ use arkret_models_integration::{
     PushKey, PushRegisterDeviceRequestBody, PushUnregisterDeviceRequestBody,
 };
 use arkret_wire::{
-    AccountId, ActorId, DeviceId, DidCoreId, MorphId, RealmId, RelationId, ResourceSelectorKind,
-    StrandId, WireResourceSelector,
+    AccountId, ActorId, DeviceId, DidCoreId, RealmId, RelationId, ResourceSelectorKind, StrandId,
+    WireResourceSelector,
 };
 use reqwest::StatusCode;
 
@@ -215,7 +215,6 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     // keep independent frozen Event-derived coordinates instead of retyping
     // the Realm token into unrelated object kinds.
     let relation_id = "ak:relation:AU2FuIl7Kq70taw5RT2eOqgjJZDbJIZs_nCtuwEaOLTH";
-    let morph_id = "ak:morph:AeoIMm0SoT07OMMZlyYNG7b9bvXo9Dj-aK28dRBThbn7";
     let negative_realm = RealmId::new(realm_id.clone())?;
     let negative_strand = StrandId::new(strand_id)?;
     let negative_checks = [
@@ -245,15 +244,6 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
                 kind: ResourceSelectorKind::Relation,
                 relation_id: Some(RelationId::new(relation_id)?),
                 ..WireResourceSelector::realm(negative_realm.clone())
-            },
-            "capability_denied",
-        ),
-        (
-            "ak.morph.create",
-            WireResourceSelector {
-                kind: ResourceSelectorKind::Morph,
-                morph_id: Some(MorphId::new(morph_id)?),
-                ..WireResourceSelector::realm(negative_realm)
             },
             "capability_denied",
         ),

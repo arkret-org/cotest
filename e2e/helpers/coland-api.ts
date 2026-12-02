@@ -352,7 +352,6 @@ export function typedId(kind: string): string {
       "grant",
       "invite",
       "message",
-      "morph",
       "relation",
       "space",
       "realm",

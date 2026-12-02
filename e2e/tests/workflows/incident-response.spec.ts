@@ -4,7 +4,6 @@
 //   - models/strand-and-message.md §8 (reply / edit / redact)
 //   - discovery/push-notifications.md §3-§4 (routing, priority, DnD override)
 //   - models/common-fields.md §5.3 (canonical Strand stage)
-//   - models/morph.md §2-§4 (postmortem document morph)
 
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
