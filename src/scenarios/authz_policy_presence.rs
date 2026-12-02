@@ -306,20 +306,11 @@ async fn expect_authz_check_hard_deny(
 }
 
 pub async fn push_and_ice_contracts_work() -> Result<()> {
-    let station = spawn_with_standard_grant_authority("presence-policy", &[]).await?;
-    let server = &station.server;
-    let alice_actor = actor_did_for_service_did(server.service_did(), "presence-alice")?;
-    // Alice creates a Realm below, which needs her Standard SessionGrant.
-    let alice = station.standard_grant_client(
-        &server
-            .demo_client(
-                &alice_actor,
-                "ak:device:01904100-0000-7000-8000-a11ce0000001",
-            )
-            .await?,
-    )?;
-    let alice_core_id = actor_core_id(&alice.actor)?;
-
+    let deployment = super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+        "presence-policy",
+    )
+    .await?;
+    let alice = &deployment.controller;
     // client-sync.md: the account subscribe surface is read-only — there is no
     // `set_presence` subscribe parameter, and the stream carries no presence at
     // all in v1. Presence rides the encrypted Signal rail
@@ -381,7 +372,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(media_realm_id)?,
                 call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it".to_owned(),
-                actor_id: account_actor(&alice, &alice_core_id)?,
+                actor_id: ActorId::account(deployment.account.clone()),
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 mode: MediaIceMode::P2p,
             }),
@@ -390,7 +381,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
     .await?;
     assert_eq!(
         ice["actor_id"],
-        serde_json::to_value(account_actor(&alice, &alice_core_id)?)?
+        serde_json::to_value(ActorId::account(deployment.account.clone()))?
     );
     assert!(ice["ice_servers"].is_array());
     assert!(ice["signature"].is_object());
