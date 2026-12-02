@@ -36,11 +36,11 @@ jobs:
         script: |
           const refs = {cotest: context.sha};
           const producerPins = {
-            'arkret-rust-sdk': 'e84ab4be3f1004ef5f48ea2250cd403787c4e706',
-            'garth': '0df727f46130ea18673785952846ee250724fdc6',
-            'arkret-spec': '66c9261b58fa211505ce8a710c1464bdc4a63dc8',
-            'chime': 'aa8e2afc78fa35c6248c1a1016280b22d7502645',
-            'flagon': '42655527c279fb2895d259058ec0f20422e61222',
+            'arkret-rust-sdk': '8c739ce949ab9fec23b006f0882b402a4727a2f1',
+            'garth': 'dd11740011645f035437a3af6650b7cf4d40579c',
+            'arkret-spec': 'f8004d76c3efa8235011abff76c1490ff79d756f',
+            'chime': '5296e2c3ba6fd0d483e121aa8467f2a62fead222',
+            'flagon': '924385cb5f62fc55a5d902a13780b4fee23fd17f',
           };
           const siblings = ['arkret-spec', 'arkret-rust-sdk', 'inkson', 'coland',
             'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges'];
