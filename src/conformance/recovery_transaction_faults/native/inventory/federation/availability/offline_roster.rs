@@ -284,8 +284,9 @@ pub(super) async fn run(
     }).await?;
     eprintln!("G's scheduled replication retry delay at H restart: {retry_delay}s");
     let timeout = std::time::Duration::from_secs(120 + u64::try_from(retry_delay)?);
-    let (_, ack) =
-        welcome::wait_for_recipient_welcome_within(&target.client, &delivery, timeout).await?;
+    let (_, ack) = welcome::wait_for_recipient_welcome_within(&target.client, &delivery, timeout)
+        .await
+        .context("cold recipient receives the original Welcome")?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
     let recovered = arkret::ArkretMlsIdentity::restore_from_private_state(
@@ -377,7 +378,8 @@ pub(super) async fn run(
         &event.event_id,
         "late member sends from the restored state",
     )
-    .await?;
+    .await
+    .context("publish and open the restored member's first ciphertext after consume and ACK")?;
     eprintln!(
         "cold recipient installed after expiry, replayed the original consume and sent from the restored group (ACK first: {acknowledge_first})"
     );
