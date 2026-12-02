@@ -247,8 +247,12 @@ pub(super) async fn run() -> Result<()> {
             push_key:arkret_models_integration::PushKey::new(push_key.clone()).map_err(anyhow::Error::msg)?,
             platform:None,app_id:Some("org.arkret.native-push".into()),display_name:None,visible_notification_opt_in:false,
         };
-        let registered = source.controller.sdk().push_register_device(&registration).await?;
+        let registered = source.controller.sdk().push_register_device(&registration).await;
         let apply = record_forwarded(&gateway,&mut cursor)?;
+        let registered = registered.with_context(|| {
+            let statuses: Vec<_> = apply.iter().filter_map(|row| row["status"].as_u64()).collect();
+            format!("native Station registration failed after Gateway apply statuses {statuses:?}")
+        })?;
         ensure!(apply.len()==1 && apply[0]["status"]==200,"Station did not complete exactly one actual Gateway apply");
         let request:PushRegistrationHandoffRequestBody = serde_json::from_value(apply[0]["request"].clone())?;
         let accepted:PushRegistrationHandoffResponseBody = serde_json::from_value(apply[0]["response"].clone())?;
