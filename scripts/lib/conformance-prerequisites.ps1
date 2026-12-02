@@ -107,6 +107,7 @@ function Get-ConformanceNativeRequirements {
         Services = $Profile -in @('all', 'full-nightly', 'services-live', 'inkson-client-live')
         Sdk = $full -or $aggregate
         Binding = $full -or $Target -in @('agent_runtime_binding_live', 'agent_vectors_production') -or ($aggregate -and $client)
+        Gateway = ($full -and (-not $Package -or $Package -eq 'cotest')) -or $Target -eq 'agent_runtime_binding_live'
         Media = ($full -and $client) -or ($client -and ($aggregate -or $Target -in @('consent_current_production', 'consent_call_admission')))
         RouteEvidence = $full -or $aggregate -or $Target -eq 'sdk_precheck_production'
         Browser = $full -or $Target -in @('agent_provision_production', 'agent_vectors_production') -or ($aggregate -and $client)

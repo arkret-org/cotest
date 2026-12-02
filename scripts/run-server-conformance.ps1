@@ -2530,7 +2530,7 @@ if ($nativeRequirements.Services -and -not $delegatedProfile -and -not $PlanOnly
 }
 
 $originalEnv = @()
-foreach ($name in "COTEST_SUT_MODE", "COTEST_SUT_MANIFEST", "COTEST_SUT_IMAGE", "COTEST_ARTIFACT_DIR", "COTEST_SERVICE_LOG_DIR", "COTEST_TRANSCRIPT_PATH", "COLAND_BIN", "COAUTH_BIN", "FLAGON_BIN", "FLAGON_DATABASE_URL", "FLAGON_METRICS_BIND", "COTEST_COLAND_DATABASE_URL", "COTEST_COAUTH_DATABASE_URL", "COTEST_COAUTH_ROUTE_DATABASE_URL", "COTEST_FLAGON_DATABASE_URL", "DATABASE_URL", "COTEST_REQUIRE_LIVE_SERVICES", "COLAND_TEST_DATABASE_URL", "COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER", "COTEST_PYTHON_BIN", "COTEST_BROWSER_DNS_SUFFIX", "COTEST_WIRE_BIN", "COTEST_PROVISION_BIN", "INKSON_WIRE_BIN") {
+foreach ($name in "COTEST_SUT_MODE", "COTEST_SUT_MANIFEST", "COTEST_SUT_IMAGE", "COTEST_ARTIFACT_DIR", "COTEST_SERVICE_LOG_DIR", "COTEST_TRANSCRIPT_PATH", "COLAND_BIN", "COAUTH_BIN", "FLAGON_BIN", "FLAGON_DATABASE_URL", "FLAGON_METRICS_BIND", "COTEST_COLAND_DATABASE_URL", "COTEST_COAUTH_DATABASE_URL", "COTEST_COAUTH_ROUTE_DATABASE_URL", "COTEST_FLAGON_DATABASE_URL", "DATABASE_URL", "COTEST_REQUIRE_LIVE_SERVICES", "COLAND_TEST_DATABASE_URL", "COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER", "COTEST_SAVFOX_GATEWAY", "COTEST_PYTHON_BIN", "COTEST_BROWSER_DNS_SUFFIX", "COTEST_WIRE_BIN", "COTEST_PROVISION_BIN", "INKSON_WIRE_BIN") {
     $originalEnv += [pscustomobject]@{
         Name   = $name
         Exists = Test-Path "Env:$name"
@@ -2652,6 +2652,7 @@ try {
             $prepareArgs = @((Join-Path $PSScriptRoot 'prepare-native-conformance.py'), '--repo', $repoRoot, '--output', $prepared)
             if ($nativeRequirements.Sdk) { $prepareArgs += '--sdk' }
             if ($nativeRequirements.Binding) { $prepareArgs += '--binding' }
+            if ($nativeRequirements.Gateway) { $prepareArgs += '--gateway' }
             & $env:COTEST_PYTHON_BIN @prepareArgs
             if ($LASTEXITCODE -ne 0) { throw 'Native conformance artifact preparation failed' }
             $preparedEnvironment = Get-Content -Raw (Join-Path $prepared 'environment.json') | ConvertFrom-Json -AsHashtable

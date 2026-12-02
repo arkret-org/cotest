@@ -14,7 +14,7 @@ def capture(command, output):
         subprocess.run(command, check=True, stdout=stream)
 
 
-def prepare(repo, output, *, sdk, binding):
+def prepare(repo, output, *, sdk, binding, gateway=False, savfox_manifest=None):
     repo = repo.resolve()
     output.mkdir(parents=True, exist_ok=True)
     environment = {}
@@ -32,29 +32,33 @@ def prepare(repo, output, *, sdk, binding):
         sealed = output / "sdk-artifact"
         seal(messages, metadata, repo.parent / "arkret-rust-sdk/crates/sdk/Cargo.toml", sealed)
         environment["COTEST_SDK_ARTIFACT_MANIFEST"] = str(sealed / "artifact.json")
+    manifest = (savfox_manifest or repo.parent.parent / "savfox-ai/savfox/Cargo.toml").resolve()
+    targets = []
     if binding and not os.environ.get("COTEST_SAVFOX_BINDING_WORKER"):
-        manifest = repo.parent.parent / "savfox-ai/savfox/Cargo.toml"
-        metadata = output / "binding-metadata.json"
-        messages = output / "binding-build.jsonl"
+        targets.append(("COTEST_SAVFOX_BINDING_WORKER", "binding", "arkret_binding_worker", "example",
+                        ["-p", "savfox-channels", "--no-default-features", "--features", "arkret"]))
+    if gateway and not os.environ.get("COTEST_SAVFOX_GATEWAY"):
+        targets.append(("COTEST_SAVFOX_GATEWAY", "gateway", "savfox", "bin",
+                        ["-p", "savfox-cli", "--features", "savfox-gateway-server/arkret"]))
+    for variable, label, name, kind, arguments in targets:
+        metadata = output / f"{label}-metadata.json"
+        messages = output / f"{label}-build.jsonl"
         capture(["cargo", "metadata", "--manifest-path", str(manifest), "--locked",
                  "--no-deps", "--format-version", "1"], metadata)
         capture(["cargo", "build", "--manifest-path", str(manifest), "--locked",
-                 "-p", "savfox-channels", "--no-default-features", "--features", "arkret",
-                 "--example", "arkret_binding_worker",
-                 "--message-format=json-render-diagnostics"], messages)
+                 *arguments, f"--{kind}", name, "--message-format=json-render-diagnostics"], messages)
         target = Path(json.loads(metadata.read_text())["target_directory"]).resolve()
         artifacts = [json.loads(line) for line in messages.read_text().splitlines() if line.startswith("{")]
-        workers = {item["executable"] for item in artifacts
-                   if item.get("reason") == "compiler-artifact"
-                   and item["target"]["name"] == "arkret_binding_worker"
-                   and "example" in item["target"]["kind"] and item.get("executable")}
-        if len(workers) != 1:
-            raise ValueError("expected exactly one actual native binding worker")
-        worker = Path(workers.pop()).resolve()
-        if not worker.is_relative_to(target) or not worker.is_file():
-            raise ValueError("binding worker is absent or outside its Cargo target directory")
-        environment["COTEST_SAVFOX_BINDING_WORKER"] = str(worker)
-    for name in ("COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER"):
+        binaries = {item["executable"] for item in artifacts
+                    if item.get("reason") == "compiler-artifact" and item["target"]["name"] == name
+                    and kind in item["target"]["kind"] and item.get("executable")}
+        if len(binaries) != 1:
+            raise ValueError(f"expected exactly one native {name} executable")
+        binary = Path(binaries.pop()).resolve()
+        if not binary.is_relative_to(target) or not binary.is_file():
+            raise ValueError(f"{name} is absent or outside its Cargo target directory")
+        environment[variable] = str(binary)
+    for name in ("COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER", "COTEST_SAVFOX_GATEWAY"):
         value = environment.get(name, os.environ.get(name))
         if value and not Path(value).is_file():
             raise ValueError(f"{name} must name an existing artifact")
@@ -67,8 +71,11 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sdk", action="store_true")
     parser.add_argument("--binding", action="store_true")
+    parser.add_argument("--gateway", action="store_true")
+    parser.add_argument("--savfox-manifest", type=Path)
     args = parser.parse_args()
-    prepare(args.repo, args.output, sdk=args.sdk, binding=args.binding)
+    prepare(args.repo, args.output, sdk=args.sdk, binding=args.binding,
+            gateway=args.gateway, savfox_manifest=args.savfox_manifest)
 
 
 if __name__ == "__main__":

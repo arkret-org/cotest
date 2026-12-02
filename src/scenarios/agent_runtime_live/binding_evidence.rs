@@ -13,6 +13,10 @@ use serde_json::Value;
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
+#[path = "binding_mls_evidence.rs"]
+mod mls;
+pub use mls::run_savfox_mls_recipient;
+
 struct NativeBinding {
     worker: PathBuf,
     home: tempfile::TempDir,
@@ -61,7 +65,9 @@ impl NativeBinding {
             "native {operation} failed: {}",
             String::from_utf8_lossy(&result.stderr)
         );
-        println!("[agent-binding] native_operation={operation} process_id={pid} exit_code=0");
+        if operation != "mls-observe" {
+            println!("[agent-binding] native_operation={operation} process_id={pid} exit_code=0");
+        }
         Ok(serde_json::from_slice(&std::fs::read(result_file)?)?)
     }
 

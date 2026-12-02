@@ -145,15 +145,32 @@ async fn capture_claim_diagnostics(
     Ok(())
 }
 
-pub(super) async fn join(
+/// Public endpoint of the Agent whose actual published package the controller claims.
+pub(super) struct Recipient<'a> {
+    pub controller: &'a AccountId,
+    pub account: &'a AccountId,
+    pub method: &'a DidUrl,
+    pub authorization: &'a EventId,
+}
+
+pub(super) struct ControllerAdd {
+    pub controller: ArkretMlsGroup,
+    pub request: KeyPackagesClaimRequestBody,
+    pub claim: arkret_models_crypto::KeyPackageClaimRecord,
+    pub welcome: arkret_wire::MlsWelcomeDelivery,
+    pub accepted: arkret_wire::CommittedEventFullView,
+}
+
+/// The controller side uses only public recipient evidence. The consumer keeps
+/// exclusive custody of the private package, including when it is another process.
+pub(super) async fn send_controller_add(
     station: &ArkretServer,
     controller_client: &TestActorClient,
-    agent_session: &AgentRuntimeSession,
-    runtime: &TestActorClient,
-    founded: direct_evidence::Founded,
-) -> Result<Joined> {
+    recipient: Recipient<'_>,
+    founded: &direct_evidence::Founded,
+    package_ref: &str,
+) -> Result<ControllerAdd> {
     let realm = founded.coordinates.realm_id.clone();
-    let strand = founded.coordinates.main_strand_id.clone();
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
@@ -164,14 +181,14 @@ pub(super) async fn join(
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let identity = ArkretMlsIdentity::new_human_device(
-        ActorId::account(agent_session.controller_account.clone()),
+        ActorId::account(recipient.controller.clone()),
         principal.device_id.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
     )?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut controller = identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
     controller.install_local_creator_binding(
-        ActorId::account(agent_session.controller_account.clone()),
+        ActorId::account(recipient.controller.clone()),
         Some(principal.founding_authorize_event_id.clone()),
     )?;
     let leaves = controller.verified_leaf_bindings()?;
@@ -192,7 +209,7 @@ pub(super) async fn join(
     let created_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let genesis = authored(
         controller_client,
-        &agent_session.controller_account,
+        recipient.controller,
         "ak.mls.genesis",
         scope.clone(),
         json!({
@@ -205,40 +222,19 @@ pub(super) async fn join(
         None,
     )?;
     submit(controller_client, &genesis).await?;
-    let agent_identity = ArkretMlsIdentity::new_agent(
-        ActorId::account(agent_session.agent_account.clone()),
-        agent_session.verification_method.clone(),
-        agent_session.key_authorization.clone(),
-        ArkretMlsSigner::from_ed25519_signing_key(agent_session.runtime_key.clone()),
-    )?;
-    let package = agent_identity.key_package_record()?;
-    let private = tempfile::NamedTempFile::new()?;
-    std::fs::write(private.path(), agent_identity.export_private_state()?)?;
-    private.as_file().sync_all()?;
-    let upload = agent_identity.signed_key_packages_upload_request(
-        std::slice::from_ref(&package),
-        agent_session.verification_method.as_str(),
-    )?;
-    let uploaded = runtime.sdk().keypackages_upload(&upload).await?;
-    ensure!(
-        uploaded.accepted_count == 1
-            && uploaded.rejections.is_empty()
-            && uploaded.keypackage_refs == [package.keypackage_ref.to_string()],
-        "Direct Agent KeyPackage publication was not accepted exactly: {uploaded:?}"
-    );
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
     let mut request: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_id":URL_SAFE_NO_PAD.encode(claim_entropy),
-        "target_agent_id":agent_session.agent_account.principal_id,
-        "target_agent_verification_method":agent_session.verification_method,
-        "target_agent_key_authorize_event_id":agent_session.key_authorization,
+        "target_agent_id":recipient.account.principal_id,
+        "target_agent_verification_method":recipient.method,
+        "target_agent_key_authorize_event_id":recipient.authorization,
         "intended_realm_id":realm,"effective_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
         "claim_purpose":"realm_membership","required_capabilities":["ak.content.v1"],
-        "target_keypackage_ref":package.keypackage_ref,
+        "target_keypackage_ref":package_ref,
         "expires_at":arkret_canonical::format_timestamp_canonical(Utc::now()+chrono::Duration::minutes(4)),
-        "requester_account_id":agent_session.controller_account,
+        "requester_account_id":recipient.controller,
         "service_binding":{"source_id":station.service_id(),"destination_id":station.service_id()},
         "requester_authorization":{"kind":"device","verification_method":method,
             "requester_device_id":principal.device_id,"device_authorize_event_id":principal.founding_authorize_event_id,
@@ -280,11 +276,15 @@ pub(super) async fn join(
     let [claim] = claims.claims.as_slice() else {
         bail!("Direct claim did not select one Agent package");
     };
-    let resolution = runtime
+    let resolution = controller_client
         .sdk()
         .open_service_resolution(station.service_id())
         .await?;
     arkret::verify_keypackage_claim_outcome(&claims, &resolution)?;
+    ensure!(
+        claim.keypackage_ref == package_ref,
+        "Station selected another package"
+    );
     let binding =
         MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
     let add = controller.add_member_with_governance_binding(
@@ -293,7 +293,7 @@ pub(super) async fn join(
     )?;
     let commit = authored(
         controller_client,
-        &agent_session.controller_account,
+        recipient.controller,
         "ak.mls.commit",
         scope.clone(),
         serde_json::to_value(
@@ -317,9 +317,9 @@ pub(super) async fn join(
         realm_id: realm.clone(),
         effective_scope: scope.clone(),
         commit_event_ref: commit.event_id.clone(),
-        recipient_actor_id: ActorId::account(agent_session.agent_account.clone()),
+        recipient_actor_id: ActorId::account(recipient.account.clone()),
         recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
-            verification_method: agent_session.verification_method.clone(),
+            verification_method: recipient.method.clone(),
         },
         keypackage_claim_ref: add.welcome.keypackage_claim_ref.clone(),
         ciphertext_base64url: add.welcome.ciphertext_base64url.clone(),
@@ -385,6 +385,68 @@ pub(super) async fn join(
         public_tree_ref: tree_ref,
     };
     controller.install_accepted_commit(&accepted, &base)?;
+    Ok(ControllerAdd {
+        controller,
+        request,
+        claim: claim.clone(),
+        welcome,
+        accepted,
+    })
+}
+
+pub(super) async fn join(
+    station: &ArkretServer,
+    controller_client: &TestActorClient,
+    agent_session: &AgentRuntimeSession,
+    runtime: &TestActorClient,
+    founded: direct_evidence::Founded,
+) -> Result<Joined> {
+    let realm = founded.coordinates.realm_id.clone();
+    let strand = founded.coordinates.main_strand_id.clone();
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let agent_identity = ArkretMlsIdentity::new_agent(
+        ActorId::account(agent_session.agent_account.clone()),
+        agent_session.verification_method.clone(),
+        agent_session.key_authorization.clone(),
+        ArkretMlsSigner::from_ed25519_signing_key(agent_session.runtime_key.clone()),
+    )?;
+    let package = agent_identity.key_package_record()?;
+    let private = tempfile::NamedTempFile::new()?;
+    std::fs::write(private.path(), agent_identity.export_private_state()?)?;
+    private.as_file().sync_all()?;
+    let upload = agent_identity.signed_key_packages_upload_request(
+        std::slice::from_ref(&package),
+        agent_session.verification_method.as_str(),
+    )?;
+    let uploaded = runtime.sdk().keypackages_upload(&upload).await?;
+    ensure!(
+        uploaded.accepted_count == 1
+            && uploaded.rejections.is_empty()
+            && uploaded.keypackage_refs == [package.keypackage_ref.to_string()],
+        "Direct Agent KeyPackage publication was not accepted exactly: {uploaded:?}"
+    );
+    let ControllerAdd {
+        mut controller,
+        request,
+        claim,
+        welcome,
+        accepted,
+    } = send_controller_add(
+        station,
+        controller_client,
+        Recipient {
+            controller: &agent_session.controller_account,
+            account: &agent_session.agent_account,
+            method: &agent_session.verification_method,
+            authorization: &agent_session.key_authorization,
+        },
+        &founded,
+        package.keypackage_ref.as_str(),
+    )
+    .await?;
+    let commit = &accepted.event;
     let (queued, acknowledgement_token) =
         crate::scenarios::mls_lifecycle_live::recipient_welcomes(runtime).await?;
     ensure!(queued.contains(&welcome));
@@ -616,7 +678,7 @@ pub(super) async fn join(
         realm,
         strand,
         binding,
-        state_ref: commit.event_id,
+        state_ref: commit.event_id.clone(),
         controller,
         agent,
     })

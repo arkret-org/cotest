@@ -16,8 +16,10 @@ foreach ($profile in @('all', 'full-nightly')) {
         if (-not $clientAll.$field) { throw "Client package selection omits transitive $field" }
     }
 }
+$gateway = Get-ConformanceNativeRequirements -Profile all -Package cotest -Target agent_runtime_binding_live
+if (-not $gateway.Gateway -or -not $gateway.Binding -or -not $server.Gateway -or $clientAll.Gateway) { throw 'Gateway recipient target prerequisites are incorrect' }
 $agent = Get-ConformanceNativeRequirements -Profile all -Package cotest -Target agent_vectors_production
-if (-not $agent.Binding -or -not $agent.Browser -or $agent.Media -or $agent.Sdk) { throw 'Agent production target omits transitive worker or browser prerequisites' }
+if ($agent.Gateway -or -not $agent.Binding -or -not $agent.Browser -or $agent.Media -or $agent.Sdk) { throw 'Agent production target omits transitive worker or browser prerequisites' }
 $media = Get-ConformanceNativeRequirements -Profile all -Package cotest-inkson-client-tests -Target consent_current_production
 if (-not $media.Media -or $media.Sdk -or $media.Binding) { throw 'Media target selection has incorrect prerequisites' }
 $aggregate = Get-ConformanceNativeRequirements -Profile all -Package cotest-inkson-client-tests -Target conformance_vectors

@@ -105,7 +105,7 @@ pub use act_on_behalf_conjunction::{
     REVIEWED_APPROVAL_CONTENT_CASES, run_agent_act_on_behalf_production,
 };
 pub use act_on_behalf_evidence::run_agent_act_on_behalf_boundary;
-pub use binding_evidence::run_agent_runtime_binding_admission;
+pub use binding_evidence::{run_agent_runtime_binding_admission, run_savfox_mls_recipient};
 pub use coauth_session_evidence::{
     run_agent_longevity_session_boundary, run_agent_session_grant_replay_production,
 };
@@ -1223,7 +1223,7 @@ async fn wait_for_activation(
     pairing_code: &str,
     agent_id: &DidCoreId,
     authorization: &EventId,
-) -> Result<()> {
+) -> Result<AgentRuntimeApprovalStatusResponseBody> {
     let request = AgentRuntimeApprovalStatusRequestBody {
         pairing_request_id: bootstrap.pairing_request_id.clone(),
         pairing_code: NonEmptyString::new(pairing_code).map_err(anyhow::Error::msg)?,
@@ -1246,7 +1246,7 @@ async fn wait_for_activation(
                 status.current_signer_evidence.is_some(),
                 "an active pairing delivers its current signer evidence"
             );
-            return Ok(());
+            return Ok(status);
         }
         ensure!(
             Instant::now() < deadline,
