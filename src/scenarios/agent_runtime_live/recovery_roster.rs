@@ -229,7 +229,10 @@ impl Realm {
             .pop()
             .context("unacknowledged original Agent Welcome")?;
         ensure!(deferred.commit_event_ref == first_add.event.event_id);
-        let join = InterruptedJoin::interrupt(&home.station, &deferred).await?;
+        let join = InterruptedJoin::interrupt(
+            home.station.owned_database_url().context("owned Agent recipient database")?,
+            &deferred,
+        ).await?;
         ensure!(
             crate::scenarios::mls_lifecycle_live::recipient_welcomes(&agent.runtime)
                 .await?

@@ -108,13 +108,10 @@ pub(crate) struct InterruptedJoin {
 
 impl InterruptedJoin {
     pub(crate) async fn interrupt(
-        home: &ArkretServer,
+        owned_database_url: &str,
         welcome: &MlsWelcomeDelivery,
     ) -> Result<Self> {
-        let database = home
-            .owned_database_url()
-            .context("owned recipient database")?
-            .to_owned();
+        let database = owned_database_url.to_owned();
         let realm = welcome.realm_id.to_string();
         let member = welcome.recipient_actor_id.to_string();
         tokio::task::spawn_blocking(move || {
