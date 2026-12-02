@@ -613,6 +613,18 @@
         },
         {
           "path": "cotest/tests/recovery_transaction_faults.rs",
+          "symbol": "three_station_offline_roster_and_welcome",
+          "kind": "live",
+          "covers": "Recover a timely remote Add after the recipient Station restarts, install the original Welcome durably and replay its consume receipt."
+        },
+        {
+          "path": "cotest/tests/recovery_transaction_faults.rs",
+          "symbol": "three_station_offline_roster_ack_first",
+          "kind": "live",
+          "covers": "Acknowledge the durably installed Welcome before consuming its claim, then verify the original consume receipt on retry."
+        },
+        {
+          "path": "cotest/tests/recovery_transaction_faults.rs",
           "symbol": "three_station_unkeyed_membership",
           "kind": "live",
           "covers": "After a remote Add, request one key for an original sent since joining. Refuse an earlier original and a whole root for the partial epoch, then open the selected original with the granted key."
