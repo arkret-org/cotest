@@ -313,7 +313,9 @@ fn run_schema_validation_fixture_file_with_identity(
         validate_event_payload_value_closure_coverage(&fixture.schema_validation_cases)?;
     }
     run_cases(&fixture.schema_validation_cases)?;
-    run_semantic_cases(file_name, &fixture.schema_validation_cases)?;
+    if file_name == SDK_CONFORMANCE_CLAIM_FIXTURE {
+        run_sdk_claim_semantic_cases(&value["runner"], &fixture.schema_validation_cases)?;
+    }
     if file_name == EVENT_PAYLOAD_VALUE_CLOSURE_FIXTURE {
         let semantic_fixture: SchemaSemanticCasesFixture = serde_json::from_value(value)
             .with_context(|| format!("decode semantic-rule cases from {file_name}"))?;
@@ -486,10 +488,9 @@ fn run_schema_semantic_cases(cases: &[SchemaSemanticCase]) -> Result<()> {
     Ok(())
 }
 
-fn run_semantic_cases(file_name: &str, cases: &[SchemaValidationCase]) -> Result<()> {
-    if file_name != SDK_CONFORMANCE_CLAIM_FIXTURE {
-        return Ok(());
-    }
+fn run_sdk_claim_semantic_cases(runner: &Value, cases: &[SchemaValidationCase]) -> Result<()> {
+    let revision = super::required_str(runner, "specification_revision")?;
+    let artifact_digest = super::required_str(runner, "sdk_artifact_digest")?;
     let artifacts = spec_artifacts_root();
     let profiles: Value = serde_json::from_slice(
         &fs::read(artifacts.join("profiles/conformance-profiles.json"))
@@ -517,6 +518,9 @@ fn run_semantic_cases(file_name: &str, cases: &[SchemaValidationCase]) -> Result
         active_vectors,
     )
     .context("parse canonical SDK conformance contract")?;
+    if contract.digest() != super::required_str(runner, "contract_digest")? {
+        bail!("packaged SDK contract digest differs from the fixture's pinned source");
+    }
 
     for case in cases {
         // Schema-negative cases have already been executed by `run_cases` and
@@ -529,8 +533,8 @@ fn run_semantic_cases(file_name: &str, cases: &[SchemaValidationCase]) -> Result
                 .with_context(|| format!("decode typed SDK claim case {}", case.name))?;
         let result = claim.validate_against_contract(
             &contract,
-            &claim.sdk_artifact.digest,
-            &claim.specification_revision,
+            artifact_digest,
+            revision,
             |_, proof, signing_bytes| {
                 let Some(multibase) = proof
                     .kid
@@ -565,10 +569,16 @@ fn run_semantic_cases(file_name: &str, cases: &[SchemaValidationCase]) -> Result
                     && matches!(
                         result,
                         Err(
-                            arkret_schema::sdk_conformance::SdkConformanceClaimError::BindingMismatch(
-                                _
-                            )
-                        )
+                            arkret_schema::sdk_conformance::SdkConformanceClaimError::BindingMismatch(ref field)
+                        ) if field == "contract_digest"
+                    ) => {}
+            Some("reject_specification_revision")
+                if case.expected_reason_code.as_deref() == Some("governance_binding_mismatch")
+                    && matches!(
+                        result,
+                        Err(
+                            arkret_schema::sdk_conformance::SdkConformanceClaimError::BindingMismatch(ref field)
+                        ) if field == "specification_revision"
                     ) => {}
             expected => bail!(
                 "{} semantic outcome drifted: expected {:?}/{:?}, observed {result:?}",
