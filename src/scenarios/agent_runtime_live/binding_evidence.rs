@@ -332,6 +332,8 @@ async fn approval_body(
     })
 }
 
+// Exercise the owning Station's normal controller route so each refusal checks
+// the frozen candidate and its original business-state footprint.
 async fn refused_approval(
     controller: &TestActorClient,
     database: &str,
@@ -374,38 +376,37 @@ async fn refused_approval(
 
 pub async fn run_agent_runtime_binding_admission()
 -> Result<crate::conformance::SuiteExecutionResult> {
-    let name = "agent-runtime-binding-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
+    let deployment = actual_agent_deployment("agent-runtime-binding-production").await?;
+    let station = &deployment.station;
+    let controller = &deployment.controller;
+    let account = &deployment.account;
+    let database = station
+        .owned_database_url()
+        .context("owned Station database")?;
+    let scope = requested_scope(&runtime_operations())?;
+    let mut agent = crate::harness::heap_future(|| {
+        AgentRuntimeSession::establish_observed(
+            station,
+            AgentSessionIssuer::Coauth {
+                base: deployment.coauth.base_url(),
+                database_url: &deployment.coauth.pg.connect_url,
+            },
+            controller,
+            account,
+            "binding-agent",
+            scope,
+            None,
+        )
+    })
     .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &issuer)],
-    )
-    .await?
-    .context("actual Station required")?;
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &issuer, "binding-controller", CONTROLLER_DEVICE).await?;
-    let mut agent =
-        AgentRuntimeSession::establish(station, &issuer, &controller, &account, "binding-agent")
-            .await?;
-    let bootstrap = renew(station, &controller, &agent).await?;
-    let native = NativeBinding::new(&bootstrap, &account)?;
+    let bootstrap = renew(station, controller, &agent).await?;
+    let native = NativeBinding::new(&bootstrap, account)?;
     let first = native.request("create")?;
     let approval = candidate(station, &first).await?;
     let (cursor, notification) =
-        notifications(&controller, None, &approval.approval_request_id).await?;
+        notifications(controller, None, &approval.approval_request_id).await?;
     let frozen = approval_body(
-        station,
-        &controller,
-        &account,
-        &agent,
-        &bootstrap,
-        &first,
-        &approval,
+        station, controller, account, &agent, &bootstrap, &first, &approval,
     )
     .await?;
     let restart = native.request("load")?;
@@ -427,7 +428,7 @@ pub async fn run_agent_runtime_binding_admission()
         "stable proof refresh replaced approval identity"
     );
     let (_, retry_notification) =
-        notifications(&controller, Some(&cursor), &retry.approval_request_id).await?;
+        notifications(controller, Some(&cursor), &retry.approval_request_id).await?;
     ensure!(
         notification == retry_notification,
         "stable proof refresh replaced notification identity"
@@ -494,7 +495,7 @@ pub async fn run_agent_runtime_binding_admission()
         .body;
     refused_request(
         station,
-        &database.connect_url,
+        database,
         serde_json::to_value(different)?,
         "different_stable_binding",
         false,
@@ -538,7 +539,7 @@ pub async fn run_agent_runtime_binding_admission()
         } else {
             *bad.pointer_mut(field).context("SDK negative field")? = replacement;
         }
-        refused_request(station, &database.connect_url, bad, label, false).await?;
+        refused_request(station, database, bad, label, false).await?;
     }
     let expiry =
         arkret_canonical::format_timestamp_canonical(recreated.proof_of_possession.expires_at);
@@ -548,18 +549,11 @@ pub async fn run_agent_runtime_binding_admission()
     ] {
         let mut bad = serde_json::to_value(&recreated)?;
         bad["proof_of_possession"]["expires_at"] = Value::String(wire);
-        refused_request(station, &database.connect_url, bad, label, true).await?;
+        refused_request(station, database, bad, label, true).await?;
     }
     let mut extra = serde_json::to_value(&recreated)?;
     extra["proof_of_possession"]["extra_field"] = json!(true);
-    refused_request(
-        station,
-        &database.connect_url,
-        extra,
-        "closed_possession_shape",
-        true,
-    )
-    .await?;
+    refused_request(station, database, extra, "closed_possession_shape", true).await?;
     let mut long = serde_json::to_value(&recreated)?;
     long["proof_of_possession"]["expires_at"] =
         json!(arkret_canonical::format_timestamp_canonical(
@@ -567,7 +561,7 @@ pub async fn run_agent_runtime_binding_admission()
         ));
     refused_request(
         station,
-        &database.connect_url,
+        database,
         long,
         "possession_window_over_300_seconds",
         false,
@@ -578,8 +572,8 @@ pub async fn run_agent_runtime_binding_admission()
         OpaqueLocalId::new(format!("agent_runtime_approval:{}", unique_uuid7(),))
             .map_err(anyhow::Error::msg)?;
     refused_approval(
-        &controller,
-        &database.connect_url,
+        controller,
+        database,
         &wrong_approval,
         "different_controller_approval_instance",
         "candidate",
@@ -590,15 +584,11 @@ pub async fn run_agent_runtime_binding_admission()
     payload.approval_evidence.request_canonical_digest = Some(
         arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64))).map_err(anyhow::Error::msg)?,
     );
-    bad.authorize_event = arkret_wire::EventAdmissionSubmission::new(author(
-        &controller,
-        &account,
-        &agent,
-        &payload,
-    )?);
+    bad.authorize_event =
+        arkret_wire::EventAdmissionSubmission::new(author(controller, account, &agent, &payload)?);
     refused_approval(
-        &controller,
-        &database.connect_url,
+        controller,
+        database,
         &bad,
         "persisted_request_binding_recomputed",
         "request_canonical_digest",
@@ -608,27 +598,27 @@ pub async fn run_agent_runtime_binding_admission()
         native.invoke("lose_key")?["bound_key_missing_stopped_request"] == true,
         "lost-key runtime continued"
     );
-    let renewed = renew(station, &controller, &agent).await?;
+    let renewed = renew(station, controller, &agent).await?;
     ensure!(
         renewed.pairing_request_id != bootstrap.pairing_request_id,
         "lost-key recovery reused old handle"
     );
     refused_approval(
-        &controller,
-        &database.connect_url,
+        controller,
+        database,
         &frozen,
         "stale_controller_approval",
         "pairing",
     )
     .await?;
     drop(native);
-    let new_native = NativeBinding::new(&renewed, &account)?;
+    let new_native = NativeBinding::new(&renewed, account)?;
     let request = new_native.request("create")?;
     let new_approval = candidate(station, &request).await?;
     let body = approval_body(
         station,
-        &controller,
-        &account,
+        controller,
+        account,
         &agent,
         &renewed,
         &request,
@@ -644,7 +634,10 @@ pub async fn run_agent_runtime_binding_admission()
     let paired: AgentKeyPairResponseBody = serde_json::from_value(
         expect_json(
             controller
-                .post("/_arkret/gate/account/agent-key-pair")
+                .authorize(deployment.http.post(format!(
+                    "{}/_arkret/gate/account/agent-key-pair",
+                    deployment.coauth.base_url()
+                )))
                 .header(
                     "Idempotency-Key",
                     body.authorize_event.event.event_id.as_str(),
@@ -668,7 +661,7 @@ pub async fn run_agent_runtime_binding_admission()
     );
     // Exercise nonempty optional attestation bytes on the same real consumer.
     agent.key_authorization = paired.authorize_event_ref.clone();
-    let attested_bootstrap = renew(station, &controller, &agent).await?;
+    let attested_bootstrap = renew(station, controller, &agent).await?;
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed)
         .map_err(|error| anyhow::anyhow!("attested runtime entropy: {error}"))?;
@@ -689,7 +682,7 @@ pub async fn run_agent_runtime_binding_admission()
         "attestation privacy input was empty"
     );
     let attested_approval = candidate(station, &attested).await?;
-    notifications(&controller, None, &attested_approval.approval_request_id).await?;
+    notifications(controller, None, &attested_approval.approval_request_id).await?;
     println!(
         "[agent-binding] actual_native_persistence=1 stable_notification_upsert=1 same_binding_approval_preserved=1 lost_key_stop_and_renew=1 actual_final_binding_admission=1"
     );
