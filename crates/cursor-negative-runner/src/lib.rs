@@ -253,10 +253,56 @@ fn run_positive_control(consumer: &CursorAdmissionConsumer) -> Result<usize> {
     Ok(12)
 }
 
+fn check_decoded_body_size_controls(vector: &Value, now_ms: i64) -> Result<()> {
+    let controls = &vector["decoded_body_size_controls"];
+    let base = &controls["base_body"];
+    ensure!(base["_pad"] == "", "cursor padding must start empty");
+    let base_len = arkret_canonical::canonical_json_bytes(base)?.len();
+    let cases = controls["cases"]
+        .as_array()
+        .context("missing cursor size controls")?;
+    ensure!(!cases.is_empty(), "no cursor size controls");
+    for case in cases {
+        let size = usize::try_from(
+            case["decoded_bytes"]
+                .as_u64()
+                .context("missing decoded_bytes")?,
+        )?;
+        let mut body = base.clone();
+        let pad = size
+            .checked_sub(base_len)
+            .context("cursor base exceeds requested size")?;
+        body["_pad"] = Value::String("x".repeat(pad));
+        let bytes = arkret_canonical::canonical_json_bytes(&body)?;
+        ensure!(bytes.len() == size, "incorrect cursor generator size");
+        let token = format!(
+            "ak:cursor:{}",
+            arkret_canonical::base64url::base64url_encode(&bytes)
+        );
+
+        let decoded = Cursor::decode_at(&token, now_ms);
+        let decode_ok = case["decode_ok"].as_bool().context("missing decode_ok")?;
+        ensure!(
+            decoded.is_ok() == decode_ok,
+            "unexpected decoder result at {size}: {decoded:?}"
+        );
+        let frame_ok = case["subscribe_frame_ok"]
+            .as_bool()
+            .context("missing subscribe_frame_ok")?;
+        let transport = arkret_wire::cursor::validate_stream_cursor(&token, "cursor");
+        ensure!(
+            transport.is_ok() == frame_ok,
+            "unexpected subscribe-frame result at {size}"
+        );
+    }
+    Ok(())
+}
+
 pub fn run_cursor_negative_suite() -> Result<CursorNegativeExecution> {
     let fixture = load_fixture()?;
     let consumer = CursorAdmissionConsumer::fixed_receiver_clock()?;
     let positive_control_assertions = run_positive_control(&consumer)?;
+    check_decoded_body_size_controls(&fixture["vectors"][0], consumer.now_ms)?;
     let mut results = Vec::new();
 
     for case in fixture_cases(&fixture)? {
