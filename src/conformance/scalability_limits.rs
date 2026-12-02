@@ -11,8 +11,7 @@ use super::{load_fixture_value, required_str, required_u64, validate_profile};
 const FIXTURE_FILE: &str = "scalability-limits-fixture.json";
 
 /// `scalability-constraints.md` section 2.1.1: the complete canonical accepted
-/// Event envelope, every active producer proof included and the read-view
-/// `unsigned` excluded.
+/// Event envelope including every active producer proof.
 const ACCEPTED_EVENT_ENVELOPE_MAX_BYTES: u64 = 1_048_576;
 
 pub fn run_scalability_limits_fixture_suite() -> Result<()> {
@@ -154,10 +153,26 @@ fn run_case(case: &Value) -> Result<()> {
         }
         "non_streaming_json_operation_canonical_body" => {
             validate_limit_values(generator, "encoded_size_bytes", 8_388_608)?;
+            if case["expected"]["at_or_below_limit"] != "accept_when_all_other_checks_pass"
+                || case["expected"]["over_limit"] != "reject"
+                || case["expected"]["over_error_code"] != arkret_wire::ErrorCode::PAYLOAD_TOO_LARGE
+            {
+                bail!("{name} canonical operation limit decisions drifted");
+            }
             return Ok(());
         }
         "non_streaming_json_http_message_content" => {
             validate_limit_values(generator, "wire_bytes", 16_777_216)?;
+            let expected = &case["expected"];
+            if expected["at_or_below_limit"] != "continue_to_json_parse"
+                || expected["over_limit"] != "terminate_at_byte_16777217"
+                || expected["over_error_code"] != arkret_wire::ErrorCode::PAYLOAD_TOO_LARGE
+                || expected["json_parser_started_on_overflow"] != false
+                || expected["jcs_started_on_overflow"] != false
+                || expected["handler_started_on_overflow"] != false
+            {
+                bail!("{name} wire overflow decisions drifted");
+            }
             return Ok(());
         }
         "json_wire_amplification" => {
@@ -169,47 +184,22 @@ fn run_case(case: &Value) -> Result<()> {
             return Ok(());
         }
         "non_streaming_json_request_headers" => {
-            if case
-                .pointer("/expected/http_status")
-                .and_then(Value::as_u64)
-                != Some(415)
-                || case
-                    .pointer("/expected/body_read_started")
-                    .and_then(Value::as_bool)
-                    != Some(false)
-            {
-                bail!("{name} Content-Encoding ordering drifted");
-            }
-            return Ok(());
-        }
-        "operation_batch_matrix" => {
-            let rows = generator
-                .get("cases")
+            let encodings = generator
+                .get("content_encodings")
                 .and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("{name} missing operation batch cases"))?;
-            if rows.len() != 3
-                || rows[0]["count"].as_u64() != Some(1_000)
-                || rows[0]["canonical_body_bytes"].as_u64() != Some(8_388_608)
-                || rows[1]["canonical_body_bytes"].as_u64() != Some(8_388_609)
-                || rows[2]["count"].as_u64() != Some(1_001)
+                .ok_or_else(|| anyhow!("{name} missing content_encodings"))?;
+            let expected = &case["expected"];
+            if !["gzip", "br", "deflate", "identity"]
+                .iter()
+                .all(|codec| encodings.iter().any(|entry| entry.as_str() == Some(*codec)))
+                || expected["decision"] != "reject"
+                || expected["http_status"] != 415
+                || expected["error_code"] != "unsupported_content_encoding"
+                || expected["body_read_started"] != false
+                || expected["decompression_started"] != false
             {
-                bail!("{name} batch count/byte conjunction drifted");
+                bail!("{name} Content-Encoding rejection or ordering drifted");
             }
-            return Ok(());
-        }
-        "response_page_candidates" => {
-            if required_u64(generator, "candidate_count")? != 1_000
-                || required_u64(
-                    generator,
-                    "next_candidate_would_exceed_canonical_body_bytes",
-                )? != 8_388_608
-            {
-                bail!("{name} response page byte stop drifted");
-            }
-            return Ok(());
-        }
-        "service_added_event_read_unsigned_canonical_bytes" => {
-            validate_limit_values(generator, "encoded_size_bytes", 16_384)?;
             return Ok(());
         }
         "http_header" => match required_str(generator, "name")? {
@@ -219,7 +209,6 @@ fn run_case(case: &Value) -> Result<()> {
         },
         "http_header_aggregate" => decision(generator, "encoded_size_bytes", 32_768)?,
         "http_path_query" => decision(generator, "encoded_size_bytes", 8_192)?,
-        "operation_batch_items" => decision(generator, "count", 1_000)?,
         "federation_transaction_events" => decision(generator, "count", 500)?,
         "sync_page_candidates" => {
             let count = required_u64(generator, "count")?;
@@ -244,6 +233,19 @@ fn run_case(case: &Value) -> Result<()> {
         "seal_new_control_moves" => decision(generator, "count", 1_000)?,
         "capability_delegation_chain" => bounded_outcome(generator, "depth", 4, "accept", "deny")?,
         "capability_grant_constraints" => decision(generator, "count", 64)?,
+        "grant_constraint_shape" => {
+            let constraint = serde_json::json!({
+                "constraint_kind": required_str(generator, "candidate_kind")?, "effect": "deny"
+            });
+            if super::schema_validation_fixture::schema_rejects(
+                "schemas/grant-constraint.schema.json",
+                &constraint,
+            )? {
+                "reject"
+            } else {
+                "accept"
+            }
+        }
         "resource_selector_ast" => decision(generator, "depth", 8)?,
         "authorization_grant_expansion" => {
             bounded_outcome(generator, "count", 1_024, "accept", "fail_closed")?
@@ -376,7 +378,6 @@ fn valid_v1_patch_path(path: &str) -> bool {
 
 fn validate_decoded_canonical_size_matrix(case: &Value, generator: &Value) -> Result<()> {
     const EXPECTED_DIMENSIONS: &[(&str, u64, &str)] = &[
-        ("cursor_payload", 65_536, "param_invalid"),
         ("resource_selector", 65_536, "selector_too_complex"),
         (
             "resource_selector.unknown_field_count",
@@ -546,8 +547,12 @@ fn validate_relation_expansion_depth(case: &Value, generator: &Value) -> Result<
 
     let name = required_str(case, "name")?;
     let depth = required_u64(generator, "depth")?;
-    let truncated = depth > RELATION_EXPANSION_DEPTH_LIMIT;
-    let expanded_depth = depth.min(RELATION_EXPANSION_DEPTH_LIMIT);
+    let query_depth = required_u64(generator, "query_depth")?;
+    if query_depth > RELATION_EXPANSION_DEPTH_LIMIT {
+        bail!("{name} relation query exceeds the schema depth bound");
+    }
+    let truncated = depth > query_depth;
+    let expanded_depth = depth.min(query_depth);
     let decision = if truncated {
         "accept_with_truncation"
     } else {

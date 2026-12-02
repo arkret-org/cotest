@@ -18,8 +18,19 @@ struct EncodingArtifactFixture {
     /// `covers_vectors`.
     applies_to_vectors: Vec<String>,
     vectors: Vec<Value>,
+    rank_between_cases: Vec<RankInterval>,
+    flat_chat_order: Value,
+    relation_rank_update: Value,
     rank_order: Vec<Value>,
     expected_order: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RankInterval {
+    left: String,
+    right: String,
+    has_interior: bool,
 }
 
 pub fn run_encoding_fixture_suite() -> Result<()> {
@@ -60,11 +71,29 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
     if carried != covered || !fixture.applies_to_vectors.is_empty() {
         bail!("encoding fixture covers_vectors drifted from its carried vectors");
     }
+    for case in &fixture.rank_between_cases {
+        let left = Some(case.left.as_str()).filter(|s| !s.is_empty());
+        let right = Some(case.right.as_str()).filter(|s| !s.is_empty());
+        if case.has_interior {
+            let rank = arkret_event_draft::rank_between(left, right)?;
+            if rank.is_empty()
+                || rank.len() > 128
+                || !rank.bytes().all(|b| b.is_ascii_alphanumeric())
+                || rank <= case.left
+                || right.is_some_and(|bound| rank.as_str() >= bound)
+            {
+                bail!("allocated rank is outside its declared interval");
+            }
+        } else if !arkret_event_draft::rank_exhausted(left, right)? {
+            bail!("allocated a rank in an exhausted interval");
+        }
+    }
     let mut sorted = fixture.rank_order.clone();
     sorted.sort_by(|left, right| {
         left.get("rank")
             .and_then(Value::as_str)
             .cmp(&right.get("rank").and_then(Value::as_str))
+            .then_with(|| left["strand_id"].as_str().cmp(&right["strand_id"].as_str()))
     });
     let actual = sorted
         .iter()
@@ -73,7 +102,60 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
     if actual != fixture.expected_order {
         bail!("encoding rank_order did not match expected_order");
     }
+    check_container_rank_order(fixture)?;
     run_encrypted_envelope_digest_vector(fixture)?;
+    Ok(())
+}
+
+fn check_container_rank_order(fixture: &EncodingArtifactFixture) -> Result<()> {
+    let chat_case = &fixture.flat_chat_order;
+    let mut chats = Vec::new();
+    for chat in chat_case["chats"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing chats"))?
+    {
+        let id = value_field_str(chat, "strand_id")?;
+        let key = match chat.get("chat_rank") {
+            Some(_) => value_field_str(chat, "chat_rank")?.to_owned(),
+            None => id
+                .strip_prefix("ak:strand:")
+                .ok_or_else(|| anyhow!("invalid Strand ID"))?
+                .bytes()
+                .map(|b| format!("{b:02X}"))
+                .collect(),
+        };
+        if key != value_field_str(chat_case, "expected_shared_key")? {
+            bail!("explicit and derived chat ranks must collide in this case");
+        }
+        chats.push((key, id));
+    }
+    chats.sort_unstable();
+    if serde_json::to_value(chats.iter().map(|(_, id)| id).collect::<Vec<_>>())?
+        != chat_case["expected_order"]
+    {
+        bail!("flat chats with equal keys must follow their Strand IDs");
+    }
+
+    let relation_case = &fixture.relation_rank_update;
+    let update = &relation_case["update"];
+    let target = value_field_str(update, "relation_id")?;
+    let mut relations = Vec::new();
+    for row in relation_case["before"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing relations"))?
+    {
+        let id = value_field_str(row, "relation_id")?;
+        let rank = value_field_str(if id == target { update } else { row }, "rank")?;
+        relations.push((rank, id));
+    }
+    relations.sort_unstable();
+    if relations.len() != 2
+        || relations[0].0 != relations[1].0
+        || serde_json::to_value(relations.iter().map(|(_, id)| id).collect::<Vec<_>>())?
+            != relation_case["expected_order"]
+    {
+        bail!("updated relations with equal ranks must follow their original Relation IDs");
+    }
     Ok(())
 }
 
