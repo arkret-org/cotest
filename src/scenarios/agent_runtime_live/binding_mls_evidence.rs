@@ -146,22 +146,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         station, controller, owner, &agent, &bootstrap, &runtime, &pending,
     )
     .await?;
-    let pair: AgentKeyPairResponseBody = serde_json::from_value(
-        expect_json(
-            controller
-                .authorize(deployment.http.post(format!(
-                    "{}/_arkret/gate/account/agent-key-pair",
-                    deployment.coauth.base_url()
-                )))
-                .header(
-                    "Idempotency-Key",
-                    body.authorize_event.event.event_id.as_str(),
-                )
-                .json(&body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let pair = submit_controller_approval(&deployment, &body).await?;
     ensure!(pair.authorize_event_ref == body.authorize_event.event.event_id);
     let activation = wait_for_activation(
         station,

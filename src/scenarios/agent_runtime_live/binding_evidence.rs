@@ -11,6 +11,7 @@ use arkret_models_collaboration::agent_scope::{
 use serde_json::Value;
 
 use super::*;
+use crate::harness::CanonicalJsonBody;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
 #[path = "binding_mls_evidence.rs"]
@@ -338,6 +339,27 @@ async fn approval_body(
     })
 }
 
+async fn submit_controller_approval(
+    deployment: &ActualAgentDeployment,
+    body: &AgentKeyPairRequestBody,
+) -> Result<AgentKeyPairResponseBody> {
+    let url = format!(
+        "{}/_arkret/gate/account/agent-key-pair",
+        deployment.coauth.base_url()
+    );
+    let request = deployment
+        .controller
+        .authorize(deployment.station.http().post(url))
+        .header(
+            "Idempotency-Key",
+            body.authorize_event.event.event_id.as_str(),
+        )
+        .canonical_json(body)?;
+    Ok(serde_json::from_value(
+        expect_json(request, StatusCode::OK).await?,
+    )?)
+}
+
 // Exercise the owning Station's normal controller route so each refusal checks
 // the frozen candidate and its original business-state footprint.
 async fn refused_approval(
@@ -637,22 +659,7 @@ pub async fn run_agent_runtime_binding_admission()
         refresh.approval_request_id == new_approval.approval_request_id,
         "proof refresh invalidated frozen controller approval"
     );
-    let paired: AgentKeyPairResponseBody = serde_json::from_value(
-        expect_json(
-            controller
-                .authorize(deployment.http.post(format!(
-                    "{}/_arkret/gate/account/agent-key-pair",
-                    deployment.coauth.base_url()
-                )))
-                .header(
-                    "Idempotency-Key",
-                    body.authorize_event.event.event_id.as_str(),
-                )
-                .json(&body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let paired = submit_controller_approval(&deployment, &body).await?;
     wait_for_activation(
         station,
         &renewed,
