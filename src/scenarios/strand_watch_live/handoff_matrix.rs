@@ -23,7 +23,7 @@ mod guard_contracts;
     reason = "Handoff matrix carries both Stations and the original accepted unit and frozen read"
 )]
 pub(super) async fn run(
-    group: &mut TestServerGroup,
+    group: &mut [crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment],
     delivery: &crate::harness::ScanGapControl,
     old_url: &str,
     new_url: &str,
@@ -38,8 +38,8 @@ pub(super) async fn run(
     owner_transfer: bool,
 ) -> Result<()> {
     ensure!(old_url != new_url, "handoff uses one database");
-    let old = group.server(1);
-    let new = group.server(2);
+    let old = &group[1].station;
+    let new = &group[2].station;
     let typed_realm: RealmId = realm.parse()?;
     let owner_actor = ActorId::account(arkret_wire::AccountId::new(
         owner.principal.as_ref().context("owner")?.core_id.clone(),
@@ -87,7 +87,7 @@ pub(super) async fn run(
         strand_id: strand.clone(),
         watcher_actor_id: ActorId::account(arkret_wire::AccountId::new(
             bob.principal.as_ref().context("watcher")?.core_id.clone(),
-            group.server(0).service_id().clone(),
+            group[0].station.service_id().clone(),
         )),
     };
     delivery.hold_next_watch_reply();
@@ -254,7 +254,7 @@ pub(super) async fn run(
     drop(originals);
     // Preserve the incoming deployment identity while importing all private
     // Realm ledgers, rather than using the public member snapshot as an import.
-    group.server_mut(2).stop_external_process().await?;
+    group[2].station.stop_external_process().await?;
     import_private_database(old_url, new_url).await?;
     let incoming = Db::connect(Some(new_url), PoolTuning::default()).await?;
     PgAuthorityCommitStore {
@@ -262,9 +262,9 @@ pub(super) async fn run(
     }
     .import_management_private_state(&management, &private_bytes)
     .await?;
-    group.server_mut(2).start_external_process().await?;
-    let old = group.server(1);
-    let new = group.server(2);
+    group[2].station.start_external_process().await?;
+    let old = &group[1].station;
+    let new = &group[2].station;
     let (status, body) = new
         .signed_peer_post(
             old,
@@ -316,7 +316,7 @@ pub(super) async fn run(
         "old-tenure reply crossed handoff delivery: {status} {body}"
     );
     for ordinal in [0, 1, 2] {
-        group.server_mut(ordinal).restart_external_process().await?;
+        group[ordinal].station.restart_external_process().await?;
     }
     let replay: AuditPairedEventAcceptanceOutcome = serde_json::from_value(
         expect_json(

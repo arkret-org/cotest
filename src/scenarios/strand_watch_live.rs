@@ -740,71 +740,71 @@ async fn run_registered_watch_audit(
     } else {
         "registered-watch-audit-live"
     };
-    let Some(db) = database(scenario)? else {
-        return Ok(());
-    };
-    let peer_db = if cross_station {
-        database(scenario)?
-    } else {
-        None
-    };
-    if cross_station && peer_db.is_none() {
-        return skip_or_fail(scenario, "second PostgreSQL unavailable");
+    use super::_helpers::coauth_bootstrap::coauth_with_db_available;
+    use super::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
+    use super::_helpers::native_account::NativeAccountProvisioner;
+    use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured;
+
+    if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
+        return skip_or_fail(scenario, "native Station and Account Authority required");
     }
-    let new_db = if handoff { database(scenario)? } else { None };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let mut environments = vec![station_env(&db.connect_url, &coauth)];
-    if let Some(peer_db) = &peer_db {
+    let mut group = Vec::new();
+    let mut databases = Vec::new();
+    for index in 0..1 + usize::from(cross_station) + usize::from(handoff) {
+        let label = format!("{scenario}-{index}");
+        let deployment = crate::harness::heap_future(|| {
+            actual_agent_deployment_configured(&label, false, None, &[])
+        })
+        .await?;
+        let database = deployment
+            .station
+            .configured_database_url()
+            .context("native Station DB")?
+            .to_owned();
         ensure!(
-            db.connect_url != peer_db.connect_url,
+            !databases.contains(&database),
             "stations share their database"
         );
-        environments.push(station_env(&peer_db.connect_url, &coauth));
+        databases.push(database);
+        group.push(deployment);
     }
-    if let Some(new_db) = &new_db {
-        environments.push(station_env(&new_db.connect_url, &coauth));
+    if cross_station {
+        let endpoints: Vec<_> = group
+            .iter()
+            .map(|node| node.station.base_url().to_string())
+            .collect();
+        for (index, node) in group.iter_mut().enumerate() {
+            let peers = endpoints
+                .iter()
+                .enumerate()
+                .filter(|(ordinal, _)| *ordinal != index)
+                .map(|(_, endpoint)| endpoint.clone())
+                .collect::<Vec<_>>();
+            node.station.restart_with_federation_mesh(&peers).await?;
+        }
     }
-    let Some(mut group) =
-        TestServerGroup::try_multi_external_with_node_envs(scenario, &environments).await?
-    else {
-        return skip_or_fail(scenario, "prebuilt Coland unavailable");
-    };
     let relay_origin = if faults {
-        Some(group.server_mut(0).install_scan_gap_relay().await?)
+        Some(group[0].station.install_scan_gap_relay().await?)
     } else {
         None
     };
     let relay_governor = if cross_station {
-        Some(group.server_mut(1).install_scan_gap_relay().await?)
+        Some(group[1].station.install_scan_gap_relay().await?)
     } else {
         None
     };
-    let station = group.server(0);
-    let governor = group.server(usize::from(cross_station));
+    let station = &group[0].station;
+    let governor_index = usize::from(cross_station);
+    let governor = &group[governor_index].station;
     let governor_id = governor.service_id().clone();
-    let (alice, alice_account) =
-        standard_client(station, &coauth, "audit-watch-alice", ALICE_DEVICE).await?;
-    let (bob, bob_account) =
-        standard_client(station, &coauth, "audit-watch-bob", BOB_DEVICE).await?;
-    let owner = if cross_station {
-        Some(
-            standard_client(
-                governor,
-                &coauth,
-                "audit-watch-governor",
-                "ak:device:01904100-0000-7000-8000-000000002363",
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
-    let controller = owner.as_ref().map_or(&alice, |owner| &owner.0);
+    let (alice, alice_account) = (group[0].controller.clone(), group[0].account.clone());
+    let (bob, bob_account) = NativeAccountProvisioner::new(&group[0])
+        .provision(station, "audit-watch-bob", BOB_DEVICE)
+        .await?;
+    let governing_controller = group[governor_index].controller.clone();
+    let controller = &governing_controller;
     let services = if handoff {
-        vec![station, governor, group.server(2)]
+        vec![station, governor, &group[2].station]
     } else if cross_station {
         vec![station, governor]
     } else {
@@ -818,11 +818,11 @@ async fn run_registered_watch_audit(
     let writer = ActorId::account(alice_account.clone());
     let joining = if cross_station {
         vec![
-            (&alice, &alice_account, ALICE_DEVICE),
-            (&bob, &bob_account, BOB_DEVICE),
+            (&alice, &alice_account, alice.device_id.as_str()),
+            (&bob, &bob_account, bob.device_id.as_str()),
         ]
     } else {
-        vec![(&bob, &bob_account, BOB_DEVICE)]
+        vec![(&bob, &bob_account, bob.device_id.as_str())]
     };
     let mut joining_revisions = Vec::new();
     for (index, (joining, joining_account, joining_device)) in joining.into_iter().enumerate() {
@@ -855,15 +855,7 @@ async fn run_registered_watch_audit(
         ));
     }
     if owner_transfer && !handoff {
-        return owner_transfer::run(
-            &mut group,
-            controller,
-            &bob,
-            &realm,
-            1,
-            &peer_db.as_ref().context("governor DB")?.connect_url,
-        )
-        .await;
+        return owner_transfer::run(&mut group, controller, &bob, &realm, 1, &databases[1]).await;
     }
     grant_realm_actions(
         controller,
@@ -976,7 +968,7 @@ async fn run_registered_watch_audit(
                 == 1,
             "governor did not accept before injected ACK loss"
         );
-        group.server_mut(0).restart_external_process().await?;
+        group[0].station.restart_external_process().await?;
     }
     let accepted: SelfAuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
@@ -992,7 +984,7 @@ async fn run_registered_watch_audit(
         .validate_for_request(&unit)
         .map_err(anyhow::Error::msg)?;
     if cross_station {
-        let database_url = db.connect_url.clone();
+        let database_url = databases[0].clone();
         let expected = accepted.commits.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut connection = postgres::Client::connect(&database_url, postgres::NoTls)?;
@@ -1044,8 +1036,8 @@ async fn run_registered_watch_audit(
         );
         // Reopen both processes before exact replay; SQL remains the only
         // durable source of the pair acceptance and origin acknowledgement.
-        group.server_mut(0).restart_external_process().await?;
-        group.server_mut(1).restart_external_process().await?;
+        group[0].station.restart_external_process().await?;
+        group[1].station.restart_external_process().await?;
     }
     let replay: SelfAuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
@@ -1115,7 +1107,7 @@ async fn run_registered_watch_audit(
         ),
     )
     .await?;
-    submit_and_expect_commit(&bob, &bob_account, BOB_DEVICE, &clear).await?;
+    submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &clear).await?;
     let audit=alice.author_event(&realm,EventKind::AuditAccessed.as_str(),serde_json::json!({
         "access_kind":"watch_audit_read","writer_actor_id":writer,"target_actor_id":watcher,
         "target_ref":strand,"purpose":"authorized cleared observation","accessed_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
@@ -1141,11 +1133,8 @@ async fn run_registered_watch_audit(
             &bob,
             &bob_account,
             controller,
-            group.server(1),
-            &peer_db
-                .as_ref()
-                .context("approval governor DB")?
-                .connect_url,
+            &group[1].station,
+            &databases[1],
             &realm,
             &strand,
         )
@@ -1196,8 +1185,8 @@ async fn run_registered_watch_audit(
         handoff_matrix::run(
             &mut group,
             &relay_governor.as_ref().context("governor relay")?.control(),
-            &peer_db.as_ref().context("outgoing DB")?.connect_url,
-            &new_db.as_ref().context("incoming DB")?.connect_url,
+            &databases[1],
+            &databases[2],
             controller,
             &alice,
             &bob,
@@ -1211,7 +1200,7 @@ async fn run_registered_watch_audit(
         .await?;
     }
     if !cross_station {
-        mute_matrix::run(&alice, &alice_account, &realm, &db.connect_url).await?;
+        mute_matrix::run(&alice, &alice_account, &realm, &databases[0]).await?;
     }
     Ok(())
 }

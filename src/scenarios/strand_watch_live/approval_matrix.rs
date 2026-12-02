@@ -11,7 +11,6 @@ use serde_json::json;
 
 use super::*;
 use crate::harness::{ArkretServer, CanonicalJsonBody};
-use crate::scenarios::identity_test_support::test_principal_root_signing_authority;
 
 #[expect(
     clippy::too_many_arguments,
@@ -189,8 +188,22 @@ pub(super) async fn run(
     );
     renew_unit(&mut bare, 1)?;
     let digest = Hash::new(arkret_canonical::canonical_sha256(&bare)?)?;
-    let (method, seed) = test_principal_root_signing_authority(&bob.actor)?;
-    let signer = arkret_signatures::Ed25519DetachedJwsSigner::from_seed(seed, method.as_str());
+    let principal = bob.principal.as_ref().context("native approver Account")?;
+    let custody = principal
+        .native_root_rotation
+        .as_ref()
+        .context("native approver registration")?;
+    let inception =
+        arkret_signatures::webvh::validate_principal_inception_operation(&custody.registration)?;
+    ensure!(
+        inception.principal_id == principal.core_id,
+        "approval registration belongs to another Account"
+    );
+    let method = inception.root_verification_method;
+    let signer = arkret_signatures::Ed25519DetachedJwsSigner::from_seed(
+        principal.root_key_seed,
+        method.as_str(),
+    );
     let make_vote = |index: usize, action: CapabilityActionId| -> Result<ApprovalSignature> {
         let mut nonce = [0_u8; 32];
         getrandom::fill(&mut nonce).map_err(anyhow::Error::msg)?;

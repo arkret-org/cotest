@@ -1,6 +1,6 @@
 //! Real C peer lookup and A self submission, before/after the native Gov handoff.
-//! AA introspection is the enclosing fixture's explicit mock; Human PCR,
-//! Device, peer HTTP, C's signed observation and Gov Commit are actual SUTs.
+//! Both Account Authorities, the Human PCRs, peer HTTP, C's signed observation
+//! and the governing Commit use independent native services.
 use std::time::{Duration, Instant};
 
 use arkret_models_collaboration::events_payloads::DeviceAuthorizePayload;
@@ -15,7 +15,7 @@ use arkret_models_crypto::{
 use arkret_models_identity::AccountDeviceSignerEvidence;
 use arkret_signatures::realm_owner_transfer::sign_realm_owner_transfer_acceptance;
 use arkret_wire::{
-    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidCoreId, DidUrl, Hash,
+    AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl, Hash,
     RealmAuthorityRootValue, RequestId, ScopeRef,
 };
 use coland_storage::AuthorityCommitStore as _;
@@ -44,10 +44,11 @@ fn account(client: &TestActorClient) -> Result<AccountId> {
 
 async fn root(
     client: &TestActorClient,
-    governor: &DidCoreId,
+    governor_station: &ArkretServer,
     realm: &RealmId,
     minimum: Option<&RealmCommit>,
 ) -> Result<RealmAuthorityRootValue> {
+    let governor = governor_station.service_id();
     let http = client.sdk();
     let source = http
         .own_station_result_client()?
@@ -88,7 +89,10 @@ async fn root(
         }
         // Verify the real Gov's original signature, even when this response is
         // delivered by A. describe(A) must never be substituted for Gov G.
-        let resolution = http.open_service_resolution(governor).await?;
+        let resolution = governor_station
+            .sdk()?
+            .open_service_resolution(governor)
+            .await?;
         let document = arkret_identity::authenticated_service_document_at(
             &resolution,
             governor,
@@ -226,7 +230,6 @@ async fn peer(
 async fn witness(
     a: &ArkretServer,
     c: &ArkretServer,
-    author: &TestActorClient,
     successor: &TestActorClient,
     component: &RealmOwnerTransferAcceptance,
 ) -> Result<AccountDeviceSignerEvidence> {
@@ -267,7 +270,7 @@ async fn witness(
     // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let evidence = AccountDeviceSignerEvidence {
         device_projection_attestation: row.device_projection_attestation.clone(),
-        service_resolution: author.sdk().open_service_resolution(c.service_id()).await?,
+        service_resolution: c.sdk()?.open_service_resolution(c.service_id()).await?,
     };
     arkret_identity::account_device_signer_evidence::verify_owner_transfer_successor_evidence(
         &evidence,
@@ -430,16 +433,17 @@ async fn stored_witness(database: &str, event: &Event) -> Result<AccountDeviceSi
 }
 
 pub(super) async fn run(
-    group: &mut TestServerGroup,
+    group: &mut [crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment],
     author: &TestActorClient,
     successor: &TestActorClient,
     realm: &str,
     governor_index: usize,
     governor_database: &str,
 ) -> Result<()> {
-    let a = group.server(1);
-    let c = group.server(0);
-    let governor = group.server(governor_index).service_id().clone();
+    let a = &group[1].station;
+    let c = &group[0].station;
+    let governor_station = &group[governor_index].station;
+    let governor = governor_station.service_id().clone();
     let a_id = a.service_id().clone();
     let c_id = c.service_id().clone();
     ensure!(
@@ -451,7 +455,7 @@ pub(super) async fn run(
         "native Accounts have another own Station"
     );
     let realm_id: RealmId = realm.parse()?;
-    let previous = root(author, &governor, &realm_id, None).await?;
+    let previous = root(author, governor_station, &realm_id, None).await?;
     ensure!(
         previous.controller_actor_id == ActorId::account(account(author)?),
         "A is not actual root"
@@ -462,7 +466,7 @@ pub(super) async fn run(
         &realm_id,
         Hash::new(arkret_canonical::canonical_sha256(&previous)?)?,
     )?;
-    witness(a, c, author, successor, &component).await?;
+    witness(a, c, successor, &component).await?;
     let before = realm_business_footprint(governor_database, realm).await?;
     rejected_queries(a, c, &component).await?;
     ensure!(
@@ -478,7 +482,7 @@ pub(super) async fn run(
         &realm_id,
         Hash::new(format!("sha256:{}", "0".repeat(64)))?,
     )?;
-    witness(a, c, author, successor, &wrong).await?;
+    witness(a, c, successor, &wrong).await?;
     let refused = event(author, &wrong).await?;
     let submission = crate::publication::initial_submission(refused.clone(), "")?;
     let response = author
@@ -514,7 +518,7 @@ pub(super) async fn run(
         commit.governance_generation == u64::from(governor_index == 2),
         "wrong accepting tenure"
     );
-    let after = root(author, &governor, &realm_id, Some(&commit)).await?;
+    let after = root(author, governor_station, &realm_id, Some(&commit)).await?;
     ensure!(
         after.controller_actor_id == ActorId::account(account(successor)?)
             && after.controller_epoch
@@ -597,7 +601,7 @@ pub(super) async fn run(
         while now() <= expiry {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        group.server_mut(0).stop_external_process().await?;
+        group[0].station.stop_external_process().await?;
     }
     let replay =
         submit_and_expect_commit(author, &account(author)?, &author.device_id, &accepted).await?;
@@ -613,7 +617,7 @@ pub(super) async fn run(
     println!(
         "[owner-transfer-peer] {}",
         json!({
-            "aa_introspection":"explicit mock", "a":a_id, "c":c_id, "gov":governor,
+            "aa_introspection":"native Coauth", "a":a_id, "c":c_id, "gov":governor,
             "actual_native_human_pcr":true, "peer_lookup":"standard RFC9421 + original C attestation + native history",
             "negative_queries":8, "wrong_root_zero_business_effects":true,
             "event":accepted.event_id, "commit":commit.commit_id, "root":after,
