@@ -64,7 +64,7 @@ const EXECUTED_CASES: [(&str, &[&str]); 3] = [
             "other_device_of_the_claimed_account",
             "unknown_claim_id",
             "agent_after_its_authorization_was_replaced",
-            "claim_past_its_query_retention",
+            "claim_after_final_unused_proof_and_gc",
             "claimed_device_after_the_refusals",
         ],
     ),
@@ -72,11 +72,12 @@ const EXECUTED_CASES: [(&str, &[&str]); 3] = [
         "the_recipient_binds_the_claim_before_decrypting",
         &[
             "exact_claim_receipt_welcome_and_add_commit",
-            "claim_read_refused",
+            "wrong_endpoint_claim_read_refused",
             "claim_record_altered_after_the_receipt",
             "receipt_signed_by_another_key",
             "claimed_keypackage_not_added_by_the_commit",
             "endpoint_authorization_replaced",
+            "timely_winner_restored_after_expiry",
         ],
     ),
 ];
@@ -93,6 +94,7 @@ const FOREIGN_SEED: [u8; 32] = [0x62; 32];
 const ALICE_SEED: [u8; 32] = [0x63; 32];
 const BOB_SEED: [u8; 32] = [0x64; 32];
 const AGENT_SEED: [u8; 32] = [0x65; 32];
+const ALICE_AUTHORIZE: [u8; 32] = [0x70; 32];
 const BOB_AUTHORIZE: [u8; 32] = [0x71; 32];
 const BOB_REPLACED_AUTHORIZE: [u8; 32] = [0x72; 32];
 const AGENT_AUTHORIZE: [u8; 32] = [0x73; 32];
@@ -537,7 +539,6 @@ struct LedgerRow {
 
 struct Station {
     ledger: BTreeMap<String, LedgerRow>,
-    retention_ends_at: DateTime<Utc>,
     station_id: DidCoreId,
     /// bob's MLS identity; `bob_private_state` snapshots it with the
     /// claimed KeyPackage's private material, which only a verified Welcome
@@ -586,7 +587,6 @@ impl Station {
         }
         Ok(Self {
             ledger,
-            retention_ends_at: world.retention_ends_at,
             station_id: world.station_id.clone(),
             bob_private_state: bob_identity.export_private_state()?,
             bob_identity,
@@ -599,15 +599,14 @@ impl Station {
     /// else. Nothing is written.
     fn read(
         &self,
+        ledger: &BTreeMap<String, LedgerRow>,
         reader: &Reader,
         claim_id: &str,
-        at: DateTime<Utc>,
     ) -> std::result::Result<Vec<u8>, &'static str> {
         const UNKNOWN: &str = "keypackage_unknown";
-        let row = self
-            .ledger
+        let row = ledger
             .get(claim_id)
-            .filter(|_| at < self.retention_ends_at)
+            .filter(|row| !row.outcome.is_empty())
             .ok_or(UNKNOWN)?;
         let outcome: KeyPackagesClaimResponseBody =
             serde_json::from_slice(&row.outcome).map_err(|_| UNKNOWN)?;
@@ -624,22 +623,6 @@ impl Station {
         }
     }
 
-    fn states(&self) -> (&'static str, &'static str) {
-        let common = |state: fn(&LedgerRow) -> &'static str| {
-            let mut states = self.ledger.values().map(state);
-            let first = states.next().unwrap_or("absent");
-            if states.all(|next| next == first) {
-                first
-            } else {
-                "mixed"
-            }
-        };
-        (
-            common(|row| row.claim_state),
-            common(|row| row.keypackage_state),
-        )
-    }
-
     fn read_variant(&mut self, world: &World, variant: &Value) -> Result<Value> {
         ensure!(variant["operation_id"] == "ak.self.keys.keypackages.read.claim.v1");
         let reader = world
@@ -650,18 +633,34 @@ impl Station {
             .claim_ids
             .get(required_str(variant, "claim")?)
             .context("unknown claim")?;
-        let before = self.ledger.clone();
-        let answer = self.read(reader, claim_id, world.clock(variant)?);
-        let state_writes = self
-            .ledger
+        // Each observation starts at the cut named by its vector. Collection
+        // is a prior transaction, and never an effect of the read.
+        let mut ledger = self.ledger.clone();
+        if let Some(finality) = variant.get("governor_finality") {
+            ensure!(
+                finality == "unaccepted_expired" && variant["batch_retention_complete"] == true
+            );
+            ensure!(world.clock(variant)? >= world.retention_ends_at);
+            let row = ledger.get_mut(claim_id).context("terminal claim")?;
+            row.outcome.clear();
+            row.claim_state = "expired";
+            row.keypackage_state = "revoked";
+        }
+        let before = ledger.clone();
+        let answer = self.read(&ledger, reader, claim_id);
+        let state_writes = ledger
             .iter()
             .filter(|(id, row)| before.get(*id) != Some(row))
             .count()
-            + before.len().abs_diff(self.ledger.len());
-        let (claim_state, keypackage_state) = self.states();
+            + before.len().abs_diff(ledger.len());
+        let row = ledger
+            .get(claim_id)
+            .or_else(|| ledger.values().next())
+            .context("empty claim ledger")?;
+        let (claim_state, keypackage_state) = (row.claim_state, row.keypackage_state);
         Ok(match answer {
             Ok(bytes) => {
-                let stored = &self.ledger[claim_id].outcome;
+                let stored = &ledger[claim_id].outcome;
                 let parsed: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
                 parsed
                     .validate_shape()
@@ -762,9 +761,12 @@ impl Recipient {
                 "refused_by": by,
             })
         };
-        let reader = &world.readers["bob_device"];
+        let reader = world
+            .readers
+            .get(required_str(variant, "reader")?)
+            .context("unknown Welcome reader")?;
         let claim_id = &world.claim_ids[required_str(variant, "claim")?];
-        let Ok(bytes) = station.read(reader, claim_id, world.clock(variant)?) else {
+        let Ok(bytes) = station.read(&station.ledger, reader, claim_id) else {
             return Ok(refused("claim_read"));
         };
         let mut outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
@@ -817,11 +819,96 @@ impl Recipient {
             station.bob_identity.endpoint_identity(),
             &station.bob_private_state,
         )?;
-        let group = ArkretMlsGroup::join_from_verified_welcome_delivery(
+        let mut group = ArkretMlsGroup::join_from_verified_welcome_delivery(
             identity,
             &add.welcome,
             &add.accepted,
         )?;
+        if variant.get("winning_binding").is_some() {
+            ensure!(
+                variant["winning_binding"] == "exact" && variant["consume_after_durable"] == true
+            );
+            let now = world.clock(variant)?;
+            ensure!(
+                add.accepted.commit.committed_at < world.claim_expires_at
+                    && now >= world.retention_ends_at
+            );
+            let (group_info, tree) = group.public_group_state_bytes()?;
+            let leaves = arkret_mls::validate_public_group_state(
+                &group_info,
+                &tree,
+                group.group_id().as_str(),
+                group.epoch(),
+            )?;
+            ensure!(leaves.len() == 2);
+            let mut bindings = Vec::new();
+            for leaf in leaves {
+                let (account, device, seed, authorization) =
+                    if leaf.actor_id == ActorId::account(world.bob.clone()) {
+                        (
+                            &world.bob,
+                            &world.bob_device,
+                            BOB_SEED,
+                            event_id(BOB_AUTHORIZE),
+                        )
+                    } else {
+                        ensure!(leaf.actor_id == ActorId::account(world.alice.clone()));
+                        (
+                            &world.alice,
+                            &world.alice_device,
+                            ALICE_SEED,
+                            event_id(ALICE_AUTHORIZE),
+                        )
+                    };
+                ensure!(
+                    leaf.signature_key.as_str()
+                        == arkret_canonical::base64url_encode(
+                            SigningKey::from_bytes(&seed).verifying_key().as_bytes()
+                        )
+                );
+                bindings.push(arkret::MlsVerifiedLeafBinding {
+                    leaf_index: leaf.leaf_index,
+                    actor_id: leaf.actor_id,
+                    endpoint: arkret::MlsEndpointIdentity::HumanDevice {
+                        principal_id: account.principal_id.clone(),
+                        device_id: device.clone(),
+                    },
+                    signature_key: leaf.signature_key,
+                    device_authorize_event_id: Some(authorization),
+                });
+            }
+            group.install_verified_leaf_bindings(bindings)?;
+            let file = tempfile::NamedTempFile::new()?;
+            serde_json::to_writer(file.as_file(), &group.export_state_record()?)?;
+            file.as_file().sync_all()?;
+            let restored = ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(
+                file.reopen()?,
+            )?)?;
+            let method = DidUrl::new(format!(
+                "did:web:bob.example#{}",
+                world.bob_device.as_str().trim_start_matches("ak:device:")
+            ))
+            .map_err(anyhow::Error::msg)?;
+            let consume = garth::mls::signed_welcome_consume(
+                &add.welcome,
+                &outcome,
+                arkret_models_crypto::RecipientMlsDurableSigner::Device {
+                    recipient_account_id: world.bob.clone(),
+                    recipient_device_id: world.bob_device.clone(),
+                    device_verification_method: method,
+                },
+                &world.station_id,
+                restored.epoch(),
+                now,
+                |method, input| {
+                    arkret_signatures::keypackages::sign_keypackage_signing_input(
+                        &BOB_SEED, method, input,
+                    )
+                    .map_err(|e| garth::Error::Protocol(e.to_string()))
+                },
+            )?;
+            ensure!(consume.claim_id.as_str() == claim_id && restored.epoch() == group.epoch());
+        }
         Ok(json!({
             "decision": "accept",
             "decrypted": true,

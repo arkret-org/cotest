@@ -97,6 +97,7 @@ const EXECUTED_CASES: [(&str, &[&str]); 7] = [
             "claim_bound_to_another_welcome",
             "claim_names_another_endpoint",
             "no_welcome_passes",
+            "replica_after_expiry_original_winner",
         ],
     ),
     (
@@ -380,6 +381,9 @@ impl World {
             "commit_base64url": arkret_canonical::base64url_encode(
                 format!("commit adding {}", adds.join(",")).as_bytes()
             ),
+            // The replication vector's published public-material references.
+            "group_info_ref": format!("ak:blob:sha256:{}", "3".repeat(64)),
+            "ratchet_tree_ref": format!("ak:blob:sha256:{}", "4".repeat(64)),
             "governance_binding": {
                 "effective_scope": self.scope,
                 "base_group_state_ref": base,
@@ -467,7 +471,7 @@ impl World {
     }
 
     /// The governance Station's RealmCommit of `event`.
-    fn source_commit(&self, event: &Event) -> Result<RealmCommit> {
+    fn source_commit(&self, event: &Event, committed_at: &str) -> Result<RealmCommit> {
         let commit_id = format!(
             "ak:realm_commit:{}",
             event.event_id.as_str().trim_start_matches("ak:event:")
@@ -481,13 +485,13 @@ impl World {
             "event_ref": event.event_id,
             "governance_generation": "0",
             "authority_ref": event.event_id,
-            "committed_at": COMMITTED_AT,
+            "committed_at": committed_at,
             "signature": {
                 "context": "ak.realm_commit_signature.v1",
                 "signature_algorithm": "Ed25519",
                 "verification_method": "did:web:governance-x.example#authority",
                 "signed_digest": format!("sha256:{}", "4".repeat(64)),
-                "created_at": COMMITTED_AT,
+                "created_at": committed_at,
                 "signature": "A".repeat(86),
             },
         }))?)
@@ -594,6 +598,7 @@ impl Queues {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Claim {
     state: ClaimState,
+    expires_at: Option<DateTime<Utc>>,
     endpoint: DeviceId,
     /// The Welcome the claim is bound to, if its Welcome was queued.
     bound_welcome: Option<String>,
@@ -768,7 +773,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
         }
     }
 
-    let source_commit = world.source_commit(&event)?;
+    let source_commit = world.source_commit(&event, COMMITTED_AT)?;
     let mut intents = Map::new();
     for target in &targets {
         let carried = routed.remove(target);
@@ -841,6 +846,15 @@ impl PartialEq for MemberStation {
 
 impl MemberStation {
     fn new(world: &World, variant: &Value) -> Result<Self> {
+        let expires_at = variant
+            .get("claim_expires_at")
+            .map(|at| serde_json::from_value::<DateTime<Utc>>(at.clone()))
+            .transpose()?;
+        if let Some(received) = variant.get("received_at") {
+            let received: DateTime<Utc> = serde_json::from_value(received.clone())?;
+            ensure!(received > expires_at.context("missing claim expiry for late replication")?);
+            ensure!(variant["active_session"] == false);
+        }
         let mut claims = BTreeMap::new();
         for (name, state) in required_field(variant, "claims")?
             .as_object()
@@ -850,12 +864,16 @@ impl MemberStation {
             let claim_id = member.claim_id.clone().context("claim id")?;
             let mut claim = Claim {
                 state: ClaimState::Live,
+                expires_at,
                 endpoint: member.device_id.clone(),
                 bound_welcome: None,
             };
             match state.as_str().context("claim state")? {
                 "live" => {}
                 "absent" => continue,
+                "expired" if variant["committed_at_equals_expiry"] == true => {
+                    claim.expires_at = Some(world.created_at()?);
+                }
                 "expired" => claim.state = ClaimState::Expired,
                 "consumed" => claim.state = ClaimState::Consumed,
                 "bound_to_other_welcome" => {
@@ -949,7 +967,7 @@ impl MemberStation {
     /// Commit, which carries no Welcome.
     fn scan(&mut self, world: &World) -> Result<Value> {
         let event = self.commit_event(world)?;
-        let commit = world.source_commit(&event)?;
+        let commit = world.source_commit(&event, COMMITTED_AT)?;
         self.replicas.insert(commit.commit_id.to_string(), event);
         self.render(&json!({}), None)
     }
@@ -973,7 +991,12 @@ impl MemberStation {
         let item = CommittedEventSubmission {
             join_admission_receipt_digest: None,
             event_submission: EventAdmissionSubmission::new(event.clone()),
-            source_commit: world.source_commit(&event)?,
+            source_commit: world.source_commit(
+                &event,
+                variant["source_committed_at"]
+                    .as_str()
+                    .unwrap_or(COMMITTED_AT),
+            )?,
             producer_signer_fact: None,
             genesis_event_ref: if event.kind == EventKind::MlsCommit {
                 Some(match variant.get("genesis_event_ref") {
@@ -999,12 +1022,22 @@ impl MemberStation {
 
         // The request: the published schema and the SDK DTO both decide.
         let schema_ok = world.peer_request.is_valid(&body);
-        let parsed = serde_json::from_value::<PeerAuthoritySubmitRequestBody>(body)
+        let parsed = serde_json::from_value::<PeerAuthoritySubmitRequestBody>(body.clone())
             .map_err(anyhow::Error::from)
             .and_then(|request| request.validate().map(|()| request).map_err(Into::into));
         let request = match parsed {
             Ok(request) if schema_ok => request,
-            Ok(_) => bail!("the SDK accepted a replication request the schema refuses"),
+            Ok(_) => {
+                let errors = world
+                    .peer_request
+                    .iter_errors(&body)
+                    .map(|e| format!("{}: {e}", e.instance_path()))
+                    .collect::<Vec<_>>();
+                bail!(
+                    "replication request failed schema validation: {}",
+                    errors.join(", ")
+                )
+            }
             Err(_) => {
                 ensure!(!schema_ok, "the schema accepted what the SDK refuses");
                 ensure!(*self == before, "a refused request changed Station Y");
@@ -1083,7 +1116,7 @@ impl MemberStation {
         let mut decisions = Map::new();
         for welcome in item.welcomes.iter().flatten() {
             let name = world.recipient_name(welcome)?.to_owned();
-            let passes = self.reverify(world, &name, welcome);
+            let passes = self.reverify(world, &name, welcome, item.source_commit.committed_at);
             if passes {
                 let claim = self
                     .claims
@@ -1128,7 +1161,13 @@ impl MemberStation {
     /// Welcome's exact endpoint and is bound to no other Welcome. A Welcome
     /// already queued and bound to this claim passes without a second queue
     /// row.
-    fn reverify(&self, world: &World, name: &str, welcome: &MlsWelcomeDelivery) -> bool {
+    fn reverify(
+        &self,
+        world: &World,
+        name: &str,
+        welcome: &MlsWelcomeDelivery,
+        committed_at: DateTime<Utc>,
+    ) -> bool {
         let member = &world.members[name];
         if welcome.recipient_actor_id.fixed_route_service_id() != Some(&self.station_id)
             || !member.joined
@@ -1146,7 +1185,11 @@ impl MemberStation {
                 bound == welcome.welcome_id.as_str()
                     && self.queues.holds(name, welcome.welcome_id.as_str())
             }
-            None => claim.state == ClaimState::Live && &claim.endpoint == device_id,
+            None => {
+                claim.state == ClaimState::Live
+                    && claim.expires_at.is_none_or(|expiry| committed_at < expiry)
+                    && &claim.endpoint == device_id
+            }
         }
     }
 }

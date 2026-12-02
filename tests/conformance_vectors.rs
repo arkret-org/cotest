@@ -402,7 +402,7 @@ fn mls_cross_station_welcome_replication_named_suite_executes_every_variant() ->
             ("welcomes_ride_only_an_mls_commit_item", 3),
             (
                 "destination_reverifies_each_claim_in_the_replica_transaction",
-                7
+                8
             ),
             ("replay_after_scan_queues_the_missing_welcomes", 3),
             (
@@ -430,7 +430,7 @@ fn keypackage_recipient_claim_read_named_suite_executes_every_variant() -> Resul
         [
             ("the_claimed_endpoint_reads_the_original_outcome", 3),
             ("every_other_reader_is_keypackage_unknown", 6),
-            ("the_recipient_binds_the_claim_before_decrypting", 6),
+            ("the_recipient_binds_the_claim_before_decrypting", 7),
         ]
     );
     Ok(())
