@@ -1,6 +1,30 @@
 //! Three independent native Stations, with membership admitted after group activation.
 use super::*;
 
+fn verify_winning_claim(
+    record: &arkret_models_crypto::KeyPackageClaimRecord,
+    join: &arkret_wire::RealmCommit,
+    winner: &CommittedEventFullView,
+) -> Result<()> {
+    let proof = &record.claim_attestation;
+    ensure!(
+        proof.target_membership_commit_id.as_ref() == Some(&join.commit_id),
+        "winning Add used a claim for a different join"
+    );
+    if std::env::var_os("COTEST_MLS_REQUIRE_INVERTED_CLOCKS").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        ensure!(
+            proof.claimed_at > winner.commit.committed_at,
+            "expected H's signed claim time {} to exceed G's accepted time {} for join {}",
+            proof.claimed_at,
+            winner.commit.committed_at,
+            join.commit_id
+        );
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn exchange(
     owner: &Member,
@@ -304,7 +328,7 @@ async fn run_case(
             &admitted.join.commit_id,
         )
         .await?;
-        let (_, fresh, _) = add_with_join(
+        let (_, fresh, fresh_claim) = add_with_join(
             &peer,
             &third.station,
             &newcomer,
@@ -315,6 +339,7 @@ async fn run_case(
             AdmissionBasis::Reserved(&readmitted, Some(newcomer_keys)),
         )
         .await?;
+        verify_winning_claim(&fresh_claim, &readmitted.join, &fresh)?;
         unique_winner(db, &fresh).await?;
         eprintln!(
             "rejoin {}: old reservation refused; fresh remote-committer receipt won {}",
@@ -333,6 +358,7 @@ async fn run_case(
         )
         .await
         .context("admit the new member and install its authorized Welcome")?;
+        verify_winning_claim(&original_claim, &admitted.join, &winner)?;
         human::wait_for_committed(&owner.client, &winner.event.event_id).await?;
         group.install_accepted_commit(&winner, &base)?;
         install_bindings(&mut group, &[&owner, &peer, &newcomer]).await?;
