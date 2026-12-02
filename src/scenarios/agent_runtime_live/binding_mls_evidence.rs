@@ -23,6 +23,15 @@ impl Gateway {
         std::fs::create_dir_all(&directory)?;
         let log = directory.join(format!("savfox-mls-recipient-{}.log", port.port()));
         let file = std::fs::File::create(&log)?;
+        // The owned Station and issuer listen on loopback. Desktop system
+        // proxies may route IP literals even when localhost is exempt.
+        let mut no_proxy = vec!["127.0.0.1,localhost,::1".to_owned()];
+        for name in ["NO_PROXY", "no_proxy"] {
+            if let Ok(value) = std::env::var(name) {
+                no_proxy.push(value);
+            }
+        }
+        let no_proxy = no_proxy.join(",");
         let mut command = Command::new(executable);
         command
             .args(["gateway", "--host", "127.0.0.1", "--port"])
@@ -30,6 +39,8 @@ impl Gateway {
             .arg("--token")
             .arg(unique_uuid7())
             .env("SAVFOX_HOME", native.home.path())
+            .env("NO_PROXY", &no_proxy)
+            .env("no_proxy", no_proxy)
             .env_remove("SAVFOX_ARKRET_NATIVE_OWNER_HOME")
             .env(
                 "RUST_LOG",
