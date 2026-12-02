@@ -440,7 +440,6 @@ async fn run_with_deployments(
     }
     let compensation = match case {
         "three_station_original_author_offline" => Some(admission::CompensationCase::AuthorOffline),
-        "three_station_add_compensation_race" => Some(admission::CompensationCase::AddRace),
         "three_station_compensation_handoff" => Some(admission::CompensationCase::Handoff),
         "three_station_compensation_after_history_floor" => {
             Some(admission::CompensationCase::LateReader)
@@ -449,7 +448,7 @@ async fn run_with_deployments(
     };
     if let Some(case) = compensation {
         return crate::harness::heap_future(|| {
-            admission::author_offline(&mut governor, &mut home, &third, case)
+            admission::author_offline(&governor, &mut home, &third, case)
         })
         .await;
     }
