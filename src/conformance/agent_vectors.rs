@@ -111,7 +111,6 @@ fn content_selector(kind: &str) -> bool {
             | "space"
             | "strand"
             | "message"
-            | "morph"
             | "object"
             | "relation"
             | "event"

@@ -64,7 +64,6 @@ const TARGETS = [
   { file: "event-payload.schema.json", pointer: "#/$defs/consent_replace_payload", typeName: "ConsentReplacePayload" },
   { file: "event-payload.schema.json", pointer: "#/$defs/strand_patch_payload", typeName: "StrandPatchPayload" },
   { file: "event-payload.schema.json", pointer: "#/$defs/strand_tracks_update_payload", typeName: "StrandTracksUpdatePayload" },
-  { file: "event-payload.schema.json", pointer: "#/$defs/morph_update_payload", typeName: "MorphUpdatePayload" },
   { file: "event-payload.schema.json", pointer: "#/$defs/actor_profile_update_payload", typeName: "ActorProfileUpdatePayload" },
   { file: "event-payload.schema.json", pointer: "#/$defs/profile_realm_override_payload", typeName: "ProfileRealmOverridePayload" },
   { file: "consent-operations.schema.json", pointer: "#/$defs/consent_view", typeName: "ConsentView" },

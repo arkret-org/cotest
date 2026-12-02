@@ -186,7 +186,7 @@ pub async fn run_strand_lifecycle_live() -> Result<()> {
     for target in [
         json!({"target_ref":strand}),
         json!({"strand_id":strand,"target_ref":strand}),
-        json!({"strand_id":strand.as_str().replace("ak:strand:","ak:morph:")}),
+        json!({"strand_id":strand.as_str().replace("ak:strand:","ak:message:")}),
     ] {
         let mut payload = target;
         payload["patch"] = json!({"metadata.summary":{"$op":"set","value":"refused target shape"}});

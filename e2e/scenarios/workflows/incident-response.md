@@ -2,7 +2,7 @@
 
 ## 目标
 
-覆盖真实 SRE 事故处理流程:值班人创建 war room,后端同学诊断并回复,对外沟通同学发布脱敏进展,最后值班人沉淀最终摘要和 postmortem。该场景把消息 reply/edit、public-update hygiene、状态 transition、文档 Morph 串成一条业务链路,避免只测单页 smoke。
+覆盖真实 SRE 事故处理流程:值班人创建 war room,后端同学诊断并回复,对外沟通同学发布脱敏进展,最后值班人沉淀最终摘要和 postmortem。该场景把消息 reply/edit、public-update hygiene、状态 transition 串成一条业务链路,避免只测单页 smoke。
 
 ## Actors
 
@@ -33,4 +33,4 @@
 - status transition 已由 inkson `incident-status-*` 控件和 coland `incident.status.transition` audit 覆盖。
 - sanitized public-update guard 与 E2EE no-plaintext-leak 检查已 live;完整 DnD override 属于 push notification 策略覆盖。
 - 隐私 readback 使用持有者 DPoP 会话的 `POST /_arkret/self/streams/scan`，从该 Realm stream 的获准 floor 读取；必须完整覆盖、每项为 exact Event/Commit 的 full 分支。仍断言 blocked 更新零提交、safe 更新唯一密文提交且 wire 无两条明文，不使用退役的 Realm-wide Event query。
-- postmortem link controls 与本地版本列表已 live;完整 Document Morph 投影仍归 P2 文档链路。
+- postmortem link controls 与本地版本列表已 live。

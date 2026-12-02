@@ -159,14 +159,7 @@ pub fn run_facet_renderer_query_fixture_suite() -> Result<()> {
         .pointer("/$defs/query_request_body/properties")
         .and_then(Value::as_object)
         .ok_or_else(|| anyhow!("query request schema missing properties"))?;
-    for field in [
-        "realm_ids",
-        "object_kinds",
-        "morph_kinds",
-        "facets",
-        "filters",
-        "order_by",
-    ] {
+    for field in ["realm_ids", "object_kinds", "facets", "filters", "order_by"] {
         if !query_properties.contains_key(field) {
             bail!("query request properties missing {field}");
         }

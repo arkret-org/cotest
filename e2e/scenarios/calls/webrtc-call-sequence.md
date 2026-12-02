@@ -11,8 +11,7 @@ Verifies the `ak.call.signal` ordering contract against a live coland instance.
 Expected:
 
 - The server assigns a strictly monotonic dense `sequence` (1, 2, 3, 4).
-- Call Morph: `invite` -> connecting, `answer` -> active, `candidate` leaves
-  the lifecycle untouched (ephemeral status), `hangup` -> ended.
+- Durable call state comes from accepted `ak.call.create` and `ak.call.state` events. ICE candidates are ephemeral.
 - Read-back attributes each frame to the correct sender DID.
 
 ## Multi-party focus_join

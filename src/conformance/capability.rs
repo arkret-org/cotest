@@ -15,7 +15,7 @@ pub fn run_capability_facet_fixture_suite() -> Result<()> {
         critical: true,
     };
     let matching = ObjectTarget {
-        object_kind: "morph".to_owned(),
+        object_kind: "strand".to_owned(),
         facets: Some(BTreeSet::from([
             "assignable".to_owned(),
             "renderable".to_owned(),
@@ -27,7 +27,7 @@ pub fn run_capability_facet_fixture_suite() -> Result<()> {
     }
 
     let missing_facets = ObjectTarget {
-        object_kind: "morph".to_owned(),
+        object_kind: "strand".to_owned(),
         facets: None,
     };
     if grant.allows(&missing_facets) {
@@ -35,7 +35,7 @@ pub fn run_capability_facet_fixture_suite() -> Result<()> {
     }
 
     let label_only = ObjectTarget {
-        object_kind: "assignable_stateful_morph".to_owned(),
+        object_kind: "assignable_stateful_strand".to_owned(),
         facets: Some(BTreeSet::from(["renderable".to_owned()])),
     };
     if grant.allows(&label_only) {

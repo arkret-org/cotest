@@ -2,10 +2,10 @@
   "tasks": [
     {
       "task": "2026-08-29-2134-retained-http-product-sdk-wiring.md",
-      "criteria_count": 9,
-      "criteria_sha256": "ad49b13c8ffefcea1ebf4b5aeeb54206ad7730f13db08101cff937dd1cd06b23",
+      "criteria_count": 5,
+      "criteria_sha256": "7869e791d1f4569d98e805777ab37a2b600d924ade44714f7127b5d60590b3eb",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/models/morph.md"
+        "arkret-spec/spec/v1/artifacts/registry/operation-registry.json"
       ],
       "source_refs": [
         "arkret-work/tasks/impl-active/2026-08-29-2134-retained-http-product-sdk-wiring.md",
@@ -15,20 +15,15 @@
         "inkson/Cargo.toml",
         "coauth/Cargo.toml",
         "codmin/Cargo.toml",
-        "flagon/Cargo.toml",
-        "coland/crates/storage-postgres/src/morph_projection_reads.rs"
+        "flagon/Cargo.toml"
       ],
       "tests": [],
       "engineering_checks": [
-        "Compare the registered responder, SDK caller and product entry, and measure SQL work for the same Morph output as unrelated Realm history grows."
+        "Compare registered operations with SDK callers and product entry points."
       ],
       "remaining_scenarios": [
-        "**MR-S1 成本基线。** 对1/100/1000个Realm及单Realm递增历史分别记录实际请求的SQL次数、读取/reduce行数、锁持有与输出；区分Realm数量和单流历史长度，固定caller、scope与输出大小，不把纯SQL计划当产品容量通过。",
-        "**MR-S2 有界正常读取。** 正常list/absence/document按实际目标、依赖和已验证cut读取，不重复加载/reduce全Realm历史；已有接纳/复制事务共同维护派生状态和精确来源，冷启动/修复才replay。若使用检查点，须有逐stream完整coverage与确定性来源，缺材料返回原Unavailable，不以TTL或裸verified证明新读取获准。",
-        "**MR-S3 保留反例。** mapping substitution、缺原件、缺tail、空/不存在、跨scope、retention、redaction、controller/membership/Policy变更、交付替换与撤权竞态保持现行披露和失败合同；长历史、非零任期、重启/恢复输出一致。不能为了有界目标去删仍需履行的历史来源检查；若需改变协议义务，留下具名规范边界，不在本项实施新语义。",
-        "**MR-S4 唯一实现和收益。** 定向真实PG/HTTP与受影响完整门禁在最终源码运行，比较相同输入的响应、拒绝和成本，证明正常读取不再随无关历史逐项取材/reduce；迁移caller后删除旧热路径及仅服务旧实现的helper。replay只保留一个明确恢复/验证入口，不长期维护两套正常reader。",
         "按当前 registry 为上述历史候选逐行列出 operation、responder、SDK 方法、生产 caller、产品入口、验证来源与实际剩项；已存在的方法复用，已退役项移除，不能仅凭原始 fetch 或方法定义声称产品接通。",
-        "Gate/Self/Contact/Realm/Morph 的实际缺口按领域接通 Garth/Inkson/Codmin 或合适共享客户端；wire DTO 来自 SDK，不在产品拼 canonical URL。公开 Realm Directory 读取只在发现具体缺口后纳入本工作包。",
+        "Gate/Self/Contact/Realm 的实际缺口按领域接通 Garth/Inkson/Codmin 或合适共享客户端；wire DTO 来自 SDK，不在产品拼 canonical URL。公开 Realm Directory 读取只在发现具体缺口后纳入本工作包。",
         "按现行Contact current-state／scope_update／current_refresh合同核真实双边caller差集及grant实例／closure；不得恢复连续checkpoint、same-sequence永久fork或旧mirror前置。已由[CC0712](../impl-done/2026-10-21-0819-contact-current-state-production.md)交付的SDK／产品／耐久幂等不重复持有；无新差集则以引用关闭该子项，完整joint仍0900。",
         "peer account-status/MLS material 有实际 federation 发起端和签名/失败恢复；organization registration 部署运维产品入口按实际需求继续核对（五方法SDK与授权子边界已由OR交付）；open/provider 不强行加入 Inkson UI。",
         "产品/SDK 成功路径有当前源码真实证据，原始 HTTP 保留负向 contract；仅运行受影响目标的有效门禁，最后保存 SHA/features/SUT 与具名验收结果。"
@@ -669,34 +664,6 @@
         "核 Applet 整体快照、专用错误类型和导出；把仍有价值的断言迁到正式入口后删除孤立整链。保留裁决确认的 Sidecar 列表、公开查询、别名与部署预留。",
         "逐项复核公共通知折叠归 Garth、本机已读／审批归 Inkson；邀请域名 63／64 边界、受管设备签名头、Gateway 广告、恢复公钥算法声明在真实消费者一致。两个 MLS 收尾路由由 2133 接线。",
         "对旧矩阵仍开放或部分交付的候选按目前调用者决定去留，保护独立协议／事务／平台差异。每批验证实际成功与拒绝无部分写入，并在最终源码完成受影响 native、WASM 和 feature 回归。"
-      ]
-    },
-    {
-      "task": "2026-12-01-2202-document-morph-create-and-read.md",
-      "criteria_count": 2,
-      "criteria_sha256": "e5a2ec6550830ac39a35bf27efde5053a86ff80f1167fafbc345207650d5bdfb",
-      "spec_refs": [
-        "arkret-spec/spec/v1/zh/models/morph.md",
-        "arkret-spec/spec/v1/zh/models/common-fields.md"
-      ],
-      "source_refs": [
-        "coland/crates/http/src/state/authority_port.rs",
-        "coland/crates/storage-postgres/src/morph_projection_reads.rs"
-      ],
-      "tests": [
-        {
-          "path": "coland/crates/storage-postgres/src/morph_projection_reads.rs",
-          "symbol": "native_morph_document_body_requires_additive_content_permission",
-          "kind": "contract",
-          "covers": "治理站 PostgreSQL 读取文档正文时核对内容权限。"
-        }
-      ],
-      "engineering_checks": [
-        "核对同一 Realm 的业务 schema、签名创建原件和治理站接纳记录，再通过有权及无权账户分别读回。"
-      ],
-      "remaining_scenarios": [
-        "**创建与重试。** 在真实 Realm 通过 `ak.schema.define` 登记不可变业务 schema，然后用有创建权的真实账号签名提交 document Morph。治理站在同一事务中核实设备、成员资格、写权限、业务字段以及 Realm profile 的限制，绑定作者、时间、对象 ID 与获胜 Commit。相同签名重试返回同一 Commit；无权创建、伪造作者、使用容器当业务 schema 或正文类型错误时，提交头与记录数均不变。",
-        "**按权限读回。** 用有权和无权账号 GET 同一文档，核对正文、版本和原提交，无权响应不泄露内容。复验已有 PostgreSQL 权限测试及预期的 MLS 明密文规则。快照或复制路径须保留已接纳的对象身份、来源和必要的读取权限，防止完整快照漏掉文档或向仅有元数据权限的成员披露正文。"
       ]
     },
     {

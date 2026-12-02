@@ -29,11 +29,6 @@ fn payloads() -> Vec<(&'static str, &'static str, Value)> {
             json!({"strand_id":format!("ak:strand:{TOKEN}"),"patch":{"tracks.discussion.enabled":{"$op":"set","value":true}}}),
         ),
         (
-            "ak.morph.update",
-            "morph_id",
-            json!({"morph_id":format!("ak:morph:{TOKEN}"),"patch":{"metadata.title":{"$op":"set","value":"Named target"}}}),
-        ),
-        (
             "ak.profile.update",
             "actor_profile_id",
             json!({"actor_profile_id":format!("ak:actor_profile:{TOKEN}"),"patch":{"display_name":{"$op":"set","value":"Named target"}}}),
@@ -102,10 +97,10 @@ fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations()
                         .insert("target_ref".to_owned(), payload[field].clone());
                 }
                 _ => {
-                    let wrong_kind = if field == "morph_id" {
-                        "strand"
+                    let wrong_kind = if field == "strand_id" {
+                        "message"
                     } else {
-                        "morph"
+                        "strand"
                     };
                     changed
                         .payload
