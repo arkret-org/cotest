@@ -35,12 +35,40 @@ struct GapState {
     mls_result_probes: usize,
     drop_audit_ack: bool,
     dropped_audit_acks: usize,
+    governing_race: Option<GoverningRace>,
     hold_watch_reply: bool,
     watch_reply_started: Arc<tokio::sync::Notify>,
     watch_reply_release: Arc<tokio::sync::Notify>,
 }
 
+struct GoverningRace {
+    pending: std::collections::BTreeSet<arkret_wire::EventId>,
+    barrier: Arc<tokio::sync::Barrier>,
+}
+
 impl ScanGapControl {
+    /// Release both complete C-signed units together at G's ingress. A result
+    /// probe or a committed replication cannot satisfy this barrier.
+    pub fn race_governing_units(
+        &self,
+        add: &arkret_wire::EventId,
+        reduction: &arkret_wire::EventId,
+    ) {
+        self.0.lock().unwrap().governing_race = Some(GoverningRace {
+            pending: [add.clone(), reduction.clone()].into(),
+            barrier: Arc::new(tokio::sync::Barrier::new(2)),
+        });
+    }
+
+    pub fn both_governing_units_arrived(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .governing_race
+            .as_ref()
+            .is_some_and(|r| r.pending.is_empty())
+    }
+
     pub fn withhold_join_result(&self, event: &arkret_wire::EventId) {
         let mut state = self.0.lock().unwrap();
         state.withheld_join_result = Some(event.clone());
@@ -242,6 +270,27 @@ impl Relay {
         let peer_unit = (req.uri().path() == "/_arkret/peer/events")
             .then(|| serde_json::from_slice::<PeerAuthoritySubmitRequestBody>(&body).ok())
             .flatten();
+        let governing_unit = match &peer_unit {
+            Some(PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request))
+                if !request.is_original_result_probe() =>
+            {
+                Some(&request.mls_submission.commit_event.event_id)
+            }
+            Some(PeerAuthoritySubmitRequestBody::AuthorityForwardCompensation(request)) => {
+                Some(&request.atomic_submission.event_submission.event.event_id)
+            }
+            _ => None,
+        };
+        let barrier = governing_unit.and_then(|id| {
+            let mut state = self.control.0.lock().unwrap();
+            let race = state.governing_race.as_mut()?;
+            race.pending.remove(id).then(|| race.barrier.clone())
+        });
+        if let Some(barrier) = barrier {
+            tokio::time::timeout(std::time::Duration::from_secs(20), barrier.wait())
+                .await
+                .context("G did not receive both original race candidates")?;
+        }
         if let Some(PeerAuthoritySubmitRequestBody::CommittedReplication(batch)) = &peer_unit {
             let mut fault = self.control.0.lock().unwrap();
             if batch.replications.iter().any(|item| {

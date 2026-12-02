@@ -641,7 +641,7 @@ pub(super) enum CompensationCase {
 }
 
 pub(super) async fn author_offline(
-    g: &ActualAgentDeployment,
+    g: &mut ActualAgentDeployment,
     h: &mut ActualAgentDeployment,
     c: &ActualAgentDeployment,
     case: CompensationCase,
@@ -650,6 +650,11 @@ pub(super) async fn author_offline(
         MembershipCompensationAcceptanceOutcome, MembershipCompensationEvidence,
         MembershipCompensationSingleUseBinding, MembershipCompensationUnitKind,
         MembershipCompensationUnitSubmission,
+    };
+    let race_relay = if case == CompensationCase::AddRace {
+        Some(g.station.install_scan_gap_relay().await?)
+    } else {
+        None
     };
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let home_member = Member::from_client(h.controller.clone(), h.account.clone())?;
@@ -755,7 +760,7 @@ pub(super) async fn author_offline(
             .is_none(),
         "C certified failure before the closed reservation deadline"
     );
-    let held_add = if case == CompensationCase::AddRace {
+    let held_add = if let Some(relay) = &race_relay {
         welcome::publish_one(target).await?;
         let (batch, ..) = claim(&executor, &c.station, target, &c.station, &a).await?;
         let [entry] = batch.claims.as_slice() else {
@@ -764,17 +769,32 @@ pub(super) async fn author_offline(
         let (event, welcome) =
             prepare_add(&executor, target, &mut executor_group, &base, entry).await?;
         ensure!(Utc::now() < entry.claim_attestation.expires_at);
-        Some((
-            SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
-                approval_signatures: None,
-                recovery_source: None,
-                commit_event: event.clone(),
-                welcomes: vec![welcome],
-                idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
-            }),
-            event.event_id,
-            entry.claim_id.clone(),
-        ))
+        let add = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            approval_signatures: None,
+            recovery_source: None,
+            commit_event: event.clone(),
+            welcomes: vec![welcome],
+            idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
+        });
+        // C freezes its complete G-bound unit before the claim expires. The
+        // failed first transport leaves G without an Add or an acknowledgement.
+        const PEER: &str = "/_arkret/peer/events";
+        let control = relay.control();
+        control.set_path_unavailable(PEER, true);
+        let attempt = lifecycle::post_json(&executor.client, &add).await;
+        control.set_path_unavailable(PEER, false);
+        let (status, problem) = attempt?;
+        ensure!(
+            status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                && control.unavailable_request_count(PEER) > 0,
+            "C did not queue the original Add during the outage: {status} {problem}"
+        );
+        no_governing_event(
+            g.station.owned_database_url().context("G database")?,
+            &event.event_id,
+        )
+        .await?;
+        Some((add, event.event_id, entry.claim_id.clone()))
     } else {
         None
     };
@@ -879,9 +899,15 @@ pub(super) async fn author_offline(
     };
     if let Some((add, add_id, claim_id)) = held_add {
         use arkret_models_collaboration::authority_commit::AggregateAcceptanceStatus;
+        let control = race_relay.as_ref().context("G ingress relay")?.control();
+        control.race_governing_units(&add_id, &event.event_id);
         let (late, reduction) = tokio::join!(
             lifecycle::post_json(&executor.client, &add),
             lifecycle::post_json(&executor.client, &unit)
+        );
+        ensure!(
+            control.both_governing_units_arrived(),
+            "G did not observe both complete original candidates"
         );
         let (status, problem) = late?;
         ensure!(

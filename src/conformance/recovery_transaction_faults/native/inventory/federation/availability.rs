@@ -448,7 +448,7 @@ async fn run_with_deployments(
     };
     if let Some(case) = compensation {
         return crate::harness::heap_future(|| {
-            admission::author_offline(&governor, &mut home, &third, case)
+            admission::author_offline(&mut governor, &mut home, &third, case)
         })
         .await;
     }
