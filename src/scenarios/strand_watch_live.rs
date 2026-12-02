@@ -25,7 +25,6 @@ use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 
 mod approval_matrix;
 mod handoff_matrix;
-mod mute_matrix;
 mod owner_transfer;
 
 const GROUP: &str = "strand-watch-current-live";
@@ -1198,9 +1197,6 @@ async fn run_registered_watch_audit(
             owner_transfer,
         )
         .await?;
-    }
-    if !cross_station {
-        mute_matrix::run(&alice, &alice_account, &realm, &databases[0]).await?;
     }
     Ok(())
 }

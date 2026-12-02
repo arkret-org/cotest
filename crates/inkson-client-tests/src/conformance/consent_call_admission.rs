@@ -930,7 +930,7 @@ fn run_call_cases<'a>(
                             audio: Some(true), video: Some(video), screen: Some(false),
                         }), focus_id: Some("consent-native".into()),
                     },
-                }), moderation_delta: None, mute_override: None,
+                }), moderation_delta: None,
             })?,
         ).await?;
             submit_and_expect_commit(

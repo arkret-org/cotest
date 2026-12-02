@@ -10,11 +10,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret_identifiers::{
-    AppletId, BackupId, BackupSeriesId, BatchId, BlobId, BlockId, CapabilityId, ChunkId, ClaimId,
-    ConsentId, DeviceId, DeviceMessageId, Did, FilterId, FrameId, InviteLocatorId,
-    KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, NotificationId, OperationId,
-    PolicyId, PresentationId, ReceiptId, RecoverySessionId, RequestId, RtcParticipantId,
-    ScheduledSendId, SubscriptionId, TransactionId,
+    AppletId, BackupId, BackupSeriesId, BlobId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
+    InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, NotificationId,
+    OperationId, PolicyId, ReceiptId, RecoverySessionId, RequestId, RtcParticipantId,
+    ScheduledSendId, TransactionId,
 };
 use arkret_schema::REGISTERED_ID_KINDS;
 use serde::Deserialize;
@@ -260,17 +259,11 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "applet" => parse_id!(AppletId, value),
         "backup" => parse_id!(BackupId, value),
         "backup_series" => parse_id!(BackupSeriesId, value),
-        "batch" => parse_id!(BatchId, value),
         "blob" => parse_id!(BlobId, value),
         "block" => parse_id!(BlockId, value),
-        "capability" => parse_id!(CapabilityId, value),
-        "chunk" => parse_id!(ChunkId, value),
-        "claim" => parse_id!(ClaimId, value),
         "consent" => parse_id!(ConsentId, value),
         "device" => parse_id!(DeviceId, value),
         "device_message" => parse_id!(DeviceMessageId, value),
-        "filter" => parse_id!(FilterId, value),
-        "frame" => parse_id!(FrameId, value),
         "invite_locator" => parse_id!(InviteLocatorId, value),
         "keypackage_claim" => parse_id!(KeypackageClaimId, value),
         "message_stream" => parse_id!(MessageStreamId, value),
@@ -278,13 +271,11 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "notification" => parse_id!(NotificationId, value),
         "operation" => parse_id!(OperationId, value),
         "policy" => parse_id!(PolicyId, value),
-        "presentation" => parse_id!(PresentationId, value),
         "receipt" => parse_id!(ReceiptId, value),
         "recovery_session" => parse_id!(RecoverySessionId, value),
         "request" => parse_id!(RequestId, value),
         "rtc_participant" => parse_id!(RtcParticipantId, value),
         "scheduled_send" => parse_id!(ScheduledSendId, value),
-        "subscription" => parse_id!(SubscriptionId, value),
         "transaction" => parse_id!(TransactionId, value),
         other => bail!("fixture selected unsupported producer ID kind {other}"),
     }
@@ -392,9 +383,13 @@ fn validate_driver(fixture: &FixtureRoot) -> Result<()> {
     ensure!(fixture.driver.registry_ref == "registry/id-kind-registry.json#/id_kinds");
     ensure!(fixture.driver.selector.id_form == "producer_allocated");
     ensure!(fixture.driver.selector.identity_authority == "producer_signature");
+    let selector = &fixture.driver.selector;
     let generated = REGISTERED_ID_KINDS
         .iter()
-        .filter(|entry| entry.wire_form.ends_with(":<uuidv7>"))
+        .filter(|entry| {
+            entry.id_form == selector.id_form
+                && entry.identity_authority == selector.identity_authority
+        })
         .map(|entry| entry.kind)
         .collect::<BTreeSet<_>>();
     let selected = fixture
@@ -410,10 +405,10 @@ fn validate_driver(fixture: &FixtureRoot) -> Result<()> {
     Ok(())
 }
 
-fn producer_id_kinds() -> Vec<&'static str> {
+fn id_kinds_by_form(id_form: &str) -> Vec<&'static str> {
     REGISTERED_ID_KINDS
         .iter()
-        .filter(|entry| entry.wire_form.ends_with(":<uuidv7>"))
+        .filter(|entry| entry.id_form == id_form)
         .map(|entry| entry.kind)
         .collect()
 }
@@ -554,7 +549,7 @@ pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution
     ensure!(fixture.parameter_source.filter.id_form == "producer_allocated");
     ensure!(fixture.parameter_source.identity_key == ["mint_authority", "typed_id"]);
 
-    let kinds = producer_id_kinds();
+    let kinds = id_kinds_by_form(&fixture.parameter_source.filter.id_form);
     let mut stores = kinds
         .iter()
         .map(|kind| (*kind, ReservationStore::default()))
@@ -592,7 +587,7 @@ mod tests {
     fn executes_all_cases_for_every_registry_selected_id_kind() {
         let execution = run_producer_identity_suite().unwrap();
         assert_eq!(execution.cases.len(), 5);
-        assert_eq!(execution.id_kinds_executed, 29);
+        assert_eq!(execution.id_kinds_executed, 21);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 
@@ -623,7 +618,7 @@ mod tests {
     fn executes_all_object_identity_cases_for_every_producer_kind() {
         let execution = run_object_identity_collision_suite().unwrap();
         assert_eq!(execution.cases.len(), 6);
-        assert_eq!(execution.id_kinds_executed, 29);
+        assert_eq!(execution.id_kinds_executed, 21);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 }

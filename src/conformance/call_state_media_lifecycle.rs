@@ -316,7 +316,6 @@ fn ready_call_state_payload(artifact: Option<CallRecordingArtifact>) -> CallStat
         transcript_transition: None,
         roster_delta: None,
         moderation_delta: None,
-        mute_override: None,
     }
 }
 
@@ -594,7 +593,6 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         }),
         roster_delta: None,
         moderation_delta: None,
-        mute_override: None,
     };
     ready
         .validate_transcript_result_storage()
