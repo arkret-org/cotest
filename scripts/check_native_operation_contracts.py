@@ -2050,7 +2050,7 @@ def push_gateway(evidence):
             len(evidence["processes"]) == 5 and gateway["process"] in evidence["processes"] and
             len(evidence["observations"]["issuer_bindings"]) == 2,
             "push gateway lacks its independent real native identity and source authority foundation")
-    push_gateway_actual(evidence, "apply", apply_operation, request, response)
+    apply_headers = push_gateway_actual(evidence, "apply", apply_operation, request, response)
     push_gateway_receipt(evidence, request, response)
     registered = evidence["registered"]
     require(request["state"] == "active" and all(registered[field] == request[field] for field in ("registration_id", "push_target_id")) and
@@ -2077,7 +2077,9 @@ def push_gateway(evidence):
             "push receipt and encrypted provider route do not match the real source transaction")
     require(installed == evidence["after_replay"] == evidence["after_changed"] == evidence["after_notify"] and
             evidence["replay"] == response, "exact push replay or notify rewrote registration originals")
-    push_gateway_actual(evidence, "replay_exchange", apply_operation, request, evidence["replay"])
+    replay_headers = push_gateway_actual(evidence, "replay_exchange", apply_operation, request, evidence["replay"])
+    require(apply_headers["signature"] != replay_headers["signature"],
+            "registration retry reused its first transport signature")
     changed = evidence["changed_exchange"][0]
     changed_headers = push_gateway_actual(evidence, "changed_exchange", apply_operation, changed["request"], changed["response"], 409)
     require(changed["request"]["registration_id"] == request["registration_id"] and changed["request"]["push_key"] != request["push_key"] and
@@ -2090,8 +2092,9 @@ def push_gateway(evidence):
             "push notify accepted a different device/target or no actual positive outcome")
     first_headers = push_gateway_actual(evidence, "notify_exchange", notify_operation, notify, notified)
     retry_headers = push_gateway_actual(evidence, "duplicate_exchange", notify_operation, notify, evidence["duplicate"])
-    require(first_headers["idempotency-key"] == retry_headers["idempotency-key"] == evidence["notify_key"],
-            "notify replay substituted its exact signed identity")
+    require(first_headers["idempotency-key"] == retry_headers["idempotency-key"] == evidence["notify_key"] and
+            first_headers["signature"] != retry_headers["signature"],
+            "notify retry requires the original idempotency key and a fresh transport signature")
     provider = evidence["provider_after_notify"]
     received = provider["provider_received"]
     require(provider["deployment"] == "explicit_operator_connect_proxy" and

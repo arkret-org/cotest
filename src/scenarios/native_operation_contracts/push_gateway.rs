@@ -14,6 +14,12 @@ const SCOPE: [&str; 2] = [
     "ak.edge.push.command.notify.v1",
 ];
 
+async fn wait_for_fresh_transport_signature() {
+    // RFC 9421 creation time has second precision. The Gateway rejects reused
+    // signatures, including identical signatures on a retry of the same body.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+}
+
 async fn footprint(station: &ArkretServer, gateway: &NativeFloria) -> Result<Value> {
     let station = station
         .owned_database_url()
@@ -260,6 +266,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(request.registration_id()==&registered.registration_id && request.push_target_id()==&registered.push_target_id && request.device_id()==&registration.device_id,"Gateway request changed the Station-derived registration identity");
         let installed = footprint(&source.station,&gateway).await?;
         let source_client = client(&source.station,&gateway)?;
+        wait_for_fresh_transport_signature().await;
         let replay = source_client.push_apply_registration(&request,source.station.service_id(),&gateway.identity.service_id).await?;
         let replay_exchange = record_forwarded(&gateway,&mut cursor)?;
         receipt(&gateway,&source.station,&request,&replay)?;
@@ -280,6 +287,7 @@ pub(super) async fn run() -> Result<()> {
         let provider_after_notify = gateway.observations()?["provider"].clone();
         let received = provider_after_notify["provider_received"].as_array().context("actual provider boundary")?;
         ensure!(received.len()==1 && received[0]["uri"].as_str().context("provider route")?.ends_with(&push_key) && received[0]["body"]["push_target_id"]==json!(registered.push_target_id) && received[0]["body"]["wakeup_kind"]=="message" && received[0]["body"].get("actor_id").is_none() && received[0]["body"].get("account_id").is_none() && received[0]["body"].get("realm_id").is_none(),"provider did not receive the exact opaque installed route and blind wakeup");
+        wait_for_fresh_transport_signature().await;
         let duplicate = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
         let duplicate_exchange = record_forwarded(&gateway,&mut cursor)?;
         let provider_after_duplicate = gateway.observations()?["provider"].clone();
