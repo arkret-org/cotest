@@ -289,7 +289,9 @@ impl MockCoauthIntrospectionServer {
         authorization: &arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload,
         runtime_key: &ed25519_dalek::VerifyingKey,
     ) -> Result<()> {
-        use arkret_models_collaboration::events_payloads::agent::AgentKeyScopeResourceKind;
+        use arkret_models_collaboration::events_payloads::agent::{
+            AgentKeyScopeResourceKind, AgentKeyScopeResourceRef,
+        };
         anyhow::ensure!(
             authorization
                 .agent_key_scope
@@ -355,8 +357,10 @@ impl MockCoauthIntrospectionServer {
             .resources
             .iter()
             .filter(|resource| resource.kind == AgentKeyScopeResourceKind::Strand)
-            .filter_map(|resource| resource.resource_ref.as_ref())
-            .map(ToString::to_string)
+            .filter_map(|resource| match &resource.resource_ref {
+                Some(AgentKeyScopeResourceRef::Object(reference)) => Some(reference.clone()),
+                _ => None,
+            })
             .collect();
         let scope_details = json!({
             "controller_principal_id": authorization.accountable_principal_id,
