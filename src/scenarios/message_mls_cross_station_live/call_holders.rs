@@ -6,17 +6,17 @@ pub(super) async fn provision_other(
     sender: &Member,
     governance: &ArkretServer,
     hosting: &ArkretServer,
-    coauth: &MockCoauthIntrospectionServer,
+    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
     realm: &RealmId,
-) -> Result<Member> {
-    let member = Member::provision(
+) -> Result<(Member, arkret_wire::RealmCommit)> {
+    let member = Member::provision_native(
         hosting,
-        coauth,
+        &crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(deployment),
         "consent-other-holder",
         "ak:device:01904100-0000-7000-8000-000000002806",
     )
     .await?;
-    join_through_invite(
+    let join = join_through_invite(
         sender,
         governance,
         &member,
@@ -33,7 +33,7 @@ pub(super) async fn provision_other(
         &[arkret_wire::CapabilityActionId::CALL_JOIN],
     )
     .await?;
-    Ok(member)
+    Ok((member, join))
 }
 
 #[expect(
@@ -44,6 +44,7 @@ pub(super) async fn add_other(
     sender: &Member,
     holder: &Member,
     other: &Member,
+    join: Option<&arkret_wire::RealmCommit>,
     governance: &ArkretServer,
     hosting: &ArkretServer,
     realm: &RealmId,
@@ -60,8 +61,6 @@ pub(super) async fn add_other(
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
-    let (claim, ..) = claim_for(sender, governance, hosting, other, &scope, 0x82).await?;
-    ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == other.actor);
     let url = database_url.to_owned();
     let realm_text = realm.to_string();
     let scope_value = serde_json::to_value(&scope)?;
@@ -75,6 +74,16 @@ pub(super) async fn add_other(
         base.epoch == 1 && base.current_key_access_revision == base.covered_key_access_revision,
         "both holders joined before the original MLS activation"
     );
+    let (claim, ..) = match join {
+        Some(join) => {
+            crate::scenarios::cross_station_mls_welcome::claim_first_leaf(
+                sender, governance, hosting, other, &base, join,
+            )
+            .await?
+        }
+        None => claim_for(sender, governance, hosting, other, &scope, 0x82).await?,
+    };
+    ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == other.actor);
     let binding = MlsGovernanceBindingPayload::new(
         scope,
         Some(base.current_mls_commit_event_ref.clone()),

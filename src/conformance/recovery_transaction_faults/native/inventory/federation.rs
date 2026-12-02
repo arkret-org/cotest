@@ -189,7 +189,7 @@ async fn deployments(
 )> {
     if size_limited || case == "federated_mixed_roster_pages" {
         let home = crate::harness::heap_future(|| crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
-            "sidecar-owning-h", false, Some(7),
+            "sidecar-owning-h", false, Some(7), &[],
         )).await?;
         let members = crate::harness::heap_future(|| roster::pages::members(&home)).await?;
         let (home, governor) = crate::harness::heap_future(|| {

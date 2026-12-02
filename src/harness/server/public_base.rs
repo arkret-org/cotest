@@ -5,7 +5,7 @@ use super::*;
 
 impl ArkretServer {
     /// Deliver a private authenticated file to C through its native operator import.
-    pub(crate) async fn import_join_delegation(
+    pub async fn import_join_delegation(
         &self,
         original: &arkret_wire::EventAdmissionSubmission,
         author_key: &[u8; 32],

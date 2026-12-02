@@ -60,7 +60,7 @@ use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
 use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, actual_agent_deployment,
+    ActualAgentDeployment, actual_agent_deployment_configured,
 };
 use crate::scenarios::delivery_media::blob_upload_form;
 use crate::scenarios::human_device_producer_live::{
@@ -198,8 +198,28 @@ pub trait MlsGenesisObserver {
     async fn after_restart(&self, member: &Member) -> Result<()>;
 }
 
+/// Real accounts and an already accepted MLS group for an external native client.
+pub struct PrivateJoinFixture<'a> {
+    pub station: &'a ArkretServer,
+    pub committer: &'a Member,
+    pub target: &'a Member,
+    pub executor: &'a Member,
+    pub realm: &'a RealmId,
+    pub group_event: &'a EventId,
+    pub group: &'a ArkretMlsGroup,
+}
+
+#[async_trait::async_trait(?Send)]
+pub trait PrivateJoinClient {
+    async fn join(&self, fixture: PrivateJoinFixture<'_>) -> Result<()>;
+}
+
+pub async fn run_private_join_client(client: &dyn PrivateJoinClient) -> Result<()> {
+    run_lifecycle(None, false, None, None, false, Some(client)).await
+}
+
 pub async fn run_with_genesis_observer(observer: &dyn MlsGenesisObserver) -> Result<()> {
-    run_lifecycle(None, false, Some(observer), None, false).await
+    run_lifecycle(None, false, Some(observer), None, false, None).await
 }
 
 pub async fn run_same_station_mls_keypackage_lifecycle_live() -> Result<()> {
@@ -210,16 +230,16 @@ pub async fn run_with_blocklist_observer(
     observer: Option<&dyn MlsClientObserver>,
     observe_receipt: bool,
 ) -> Result<()> {
-    run_lifecycle(observer, observe_receipt, None, None, false).await
+    run_lifecycle(observer, observe_receipt, None, None, false, None).await
 }
 
 pub async fn run_with_api_migration(case: super::api_mls_migrations::MlsApiCase) -> Result<()> {
-    run_lifecycle(None, false, None, Some(case), false).await
+    run_lifecycle(None, false, None, Some(case), false, None).await
 }
 
 /// Real PostgreSQL/HTTP recovery across original command expiry and a cold restart.
 pub async fn run_expired_claim_recovery_live() -> Result<()> {
-    run_lifecycle(None, false, None, None, true).await
+    run_lifecycle(None, false, None, None, true, None).await
 }
 
 // The API migration owns a real issuer; older observers retain their existing fixture.
@@ -279,10 +299,21 @@ async fn run_lifecycle(
     genesis_observer: Option<&dyn MlsGenesisObserver>,
     api_case: Option<super::api_mls_migrations::MlsApiCase>,
     recovery_matrix: bool,
+    private_join: Option<&dyn PrivateJoinClient>,
 ) -> Result<()> {
     let invite_probe = observer
         .is_some_and(|observer| observer.verify_invite_delivery_race())
         .then(|| std::env::temp_dir().join(format!("cotest-invite-{}.pause", fresh_uuid_v7())));
+    let mut station_options = Vec::new();
+    if let Some(ttl) = observer.and_then(|observer| observer.media_token_ttl_seconds()) {
+        station_options.push(("COLAND_MEDIA_TOKEN_TTL_SECONDS".to_owned(), ttl.to_string()));
+    }
+    if let Some(path) = &invite_probe {
+        station_options.push((
+            "COLAND_CONFORMANCE_INVITE_DELIVERY_PAUSE_FILE".to_owned(),
+            path.to_string_lossy().into_owned(),
+        ));
+    }
     // Stop the Station before releasing its issuer and database leases, including
     // on early assertion failure (bindings are dropped in reverse order).
     use super::api_mls_migrations::MlsApiCase;
@@ -290,6 +321,8 @@ async fn run_lifecycle(
         Some(MlsApiCase::MarkerPrivacy) => Some("api-mls-marker-privacy"),
         Some(MlsApiCase::Discussion) => Some("api-mls-discussion"),
         Some(MlsApiCase::ReceiptSignals) => Some("api-mls-receipt-signals"),
+        None if private_join.is_some() => Some("native-private-join"),
+        None if !station_options.is_empty() => Some("native-call-consent"),
         None if observer.is_none()
             && genesis_observer.is_none()
             && std::env::var_os("COAUTH_BIN").is_some()
@@ -300,7 +333,10 @@ async fn run_lifecycle(
         None => None,
     };
     let (_database, coauth, native, mut group) = if let Some(label) = native_label {
-        let deployment = actual_agent_deployment(label).await?;
+        let deployment = crate::harness::heap_future(|| {
+            actual_agent_deployment_configured(label, false, None, &station_options)
+        })
+        .await?;
         let provisioner = NativeAccountProvisioner::new(&deployment);
         (
             None,
@@ -324,15 +360,7 @@ async fn run_lifecycle(
         )
         .await?;
         let mut environment = station_env(&database.connect_url, &coauth);
-        if let Some(ttl) = observer.and_then(|observer| observer.media_token_ttl_seconds()) {
-            environment.push(("COLAND_MEDIA_TOKEN_TTL_SECONDS".into(), ttl.to_string()));
-        }
-        if let Some(path) = &invite_probe {
-            environment.push((
-                "COLAND_CONFORMANCE_INVITE_DELIVERY_PAUSE_FILE".into(),
-                path.to_string_lossy().into_owned(),
-            ));
-        }
+        environment.extend(station_options);
         let Some(group) =
             TestServerGroup::try_multi_external_with_node_envs(GROUP, &[environment]).await?
         else {
@@ -966,6 +994,30 @@ async fn run_lifecycle(
         None
     };
 
+    if let Some(client) = private_join {
+        let provisioner = native
+            .as_ref()
+            .context("private join requires a native issuer")?;
+        let target = Member::provision_native(
+            station,
+            provisioner,
+            "private-join-target",
+            "ak:device:01904100-0000-7000-8000-000000002207",
+        )
+        .await?;
+        return client
+            .join(PrivateJoinFixture {
+                station,
+                committer: &alice,
+                target: &target,
+                executor: &bob,
+                realm: &realm_id,
+                group_event: &commit_event.event_id,
+                group: &alice_group,
+            })
+            .await;
+    }
+
     if observer
         .and_then(|observer| observer.media_token_ttl_seconds())
         .is_some()
@@ -1471,7 +1523,11 @@ async fn expired_claim_recovery_matrix(
         }
         resign_claim(requester, &mut request)?;
         // The changed device no longer matches the signed leaf allocation.
-        negatives.push(("device_differs_from_leaf_grant", request, "schema_violation"));
+        negatives.push((
+            "device_differs_from_leaf_grant",
+            request,
+            "schema_violation",
+        ));
         for (label, request, expected_problem) in negatives {
             let before = upload_durable_cut(database_url).await?;
             let (status, bytes) = post_claim(&requester.client, &request).await?;

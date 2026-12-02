@@ -43,7 +43,7 @@ pub struct ActualAgentDeployment {
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
-    crate::harness::heap_future(|| actual_agent_deployment_configured(label, false, None))
+    crate::harness::heap_future(|| actual_agent_deployment_configured(label, false, None, &[]))
 }
 
 /// The terminal lifecycle driver configures a real issuer policy before its
@@ -51,13 +51,14 @@ pub fn actual_agent_deployment(
 pub fn actual_account_erasure_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
-    crate::harness::heap_future(|| actual_agent_deployment_configured(label, true, None))
+    crate::harness::heap_future(|| actual_agent_deployment_configured(label, true, None, &[]))
 }
 
 pub(crate) async fn actual_agent_deployment_configured(
     label: &str,
     erasure_policy: bool,
     registration_burst: Option<u32>,
+    extra_station_environment: &[(String, String)],
 ) -> Result<ActualAgentDeployment> {
     let mut port = reserve_port()?;
     let email_base = format!("http://127.0.0.1:{}", port.port());
@@ -125,33 +126,31 @@ pub(crate) async fn actual_agent_deployment_configured(
         .try_into()
         .map_err(|_| anyhow::anyhow!("Coauth issuer public key is not 32 bytes"))?;
     let public_key = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key_bytes);
-    let station = ArkretServer::spawn_with_env(
-        label,
-        &[
-            ("COLAND_SEED_DEMO_DATA", "0"),
-            ("COLAND_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
-            ("COLAND_ACCOUNT_AUTHORITY_URL", coauth.base_url()),
-            (
-                "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-                &format!(
-                    "{}/_coauth/internal/session-grants/introspect",
-                    coauth.base_url().trim_end_matches('/')
-                ),
-            ),
-            (
-                "COLAND_AUTH_SESSION_LOGOUT_URL",
-                &format!(
-                    "{}/_coauth/internal/auth-sessions/logout",
-                    coauth.base_url().trim_end_matches('/')
-                ),
-            ),
-            ("COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE", &public_key),
-            ("COLAND_INTERNAL_AUTHORITY_SHARED_SECRET", secret),
-            ("COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
-            ("COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER", registration),
-        ],
-    )
-    .await?;
+    let introspection_url = format!(
+        "{}/_coauth/internal/session-grants/introspect",
+        coauth.base_url().trim_end_matches('/')
+    );
+    let logout_url = format!(
+        "{}/_coauth/internal/auth-sessions/logout",
+        coauth.base_url().trim_end_matches('/')
+    );
+    let mut environment: Vec<(&str, &str)> = vec![
+        ("COLAND_SEED_DEMO_DATA", "0"),
+        ("COLAND_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
+        ("COLAND_ACCOUNT_AUTHORITY_URL", coauth.base_url()),
+        ("COLAND_SESSION_GRANT_INTROSPECTION_URL", &introspection_url),
+        ("COLAND_AUTH_SESSION_LOGOUT_URL", &logout_url),
+        ("COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE", &public_key),
+        ("COLAND_INTERNAL_AUTHORITY_SHARED_SECRET", secret),
+        ("COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
+        ("COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER", registration),
+    ];
+    environment.extend(
+        extra_station_environment
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str())),
+    );
+    let station = ArkretServer::spawn_with_env(label, &environment).await?;
     coauth.configure_station(&station, secret, registration)?;
     let client_id = "01GFWR28C4KNE04WG3HKXB7C9R";
     coauth.config.as_file_mut().seek(SeekFrom::Start(0))?;

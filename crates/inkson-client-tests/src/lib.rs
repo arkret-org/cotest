@@ -10,6 +10,7 @@ pub mod conformance {
     mod consent_set;
     mod consent_support;
     pub mod message_send;
+    pub mod private_join;
     pub mod webrtc_media_plaintext;
     pub use account_blocklist_projection::*;
     pub use webrtc_media_plaintext::*;

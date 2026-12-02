@@ -70,7 +70,7 @@ pub trait CrossStationCallObserver: Send + Sync {
         holder: &Member,
         station: &crate::harness::ArkretServer,
         holder_station: &crate::harness::ArkretServer,
-        coauth: &MockCoauthIntrospectionServer,
+        coauth: Option<&MockCoauthIntrospectionServer>,
         realm: &RealmId,
         accepted_group: &EventId,
         sender_group: &mut ArkretMlsGroup,
@@ -456,13 +456,13 @@ async fn run_at_two_stations_inner(
     .await?;
     let emission_probe = tempfile::tempdir()?;
     let pause_file = emission_probe.path().join("signal-emission.pause");
-    let mut recipient_env = station_env(&y_database.connect_url, &coauth);
+    let mut recipient_options = Vec::new();
     if let Some(ttl) = observer.and_then(|observer| observer.media_token_ttl_seconds()) {
-        recipient_env.push(("COLAND_MEDIA_TOKEN_TTL_SECONDS".into(), ttl.to_string()));
+        recipient_options.push(("COLAND_MEDIA_TOKEN_TTL_SECONDS".into(), ttl.to_string()));
     }
     if include_signal || observer.is_some() {
         if observer.is_some() {
-            recipient_env.push((
+            recipient_options.push((
                 "COLAND_CONFORMANCE_MEDIA_TOKEN_RELEASE_PAUSE_FILE".into(),
                 pause_file
                     .with_file_name("media-token-release.pause")
@@ -470,17 +470,25 @@ async fn run_at_two_stations_inner(
                     .into_owned(),
             ));
         }
-        recipient_env.push((
+        recipient_options.push((
             "COLAND_CONFORMANCE_SIGNAL_EMISSION_PAUSE_FILE".to_owned(),
             pause_file.to_string_lossy().into_owned(),
         ));
     }
     let native_welcome =
         !include_signal && observer.is_none() && std::env::var_os("COAUTH_BIN").is_some();
-    let mut group = if same_actor_signal || native_welcome {
+    let mut group = if same_actor_signal || native_welcome || observer.is_some() {
         use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
         let mut left = actual_agent_deployment("signal-native-left").await?;
-        let mut right = actual_agent_deployment("signal-native-right").await?;
+        let mut right = crate::harness::heap_future(|| {
+            super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured(
+                "signal-native-right",
+                false,
+                None,
+                &recipient_options,
+            )
+        })
+        .await?;
         left.station
             .restart_with_federation_mesh(&[right.station.base_url().to_string()])
             .await?;
@@ -490,6 +498,8 @@ async fn run_at_two_stations_inner(
             .await?;
         SignalStations::Native(vec![left, right])
     } else {
+        let mut recipient_env = station_env(&y_database.connect_url, &coauth);
+        recipient_env.extend(recipient_options);
         let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
             GROUP,
             &[station_env(&x_database.connect_url, &coauth), recipient_env],
@@ -514,7 +524,7 @@ async fn run_at_two_stations_inner(
         .configured_database_url()
         .context("right Station database")?
         .to_owned();
-    let (mut alice, mut bob) = match &group {
+    let (alice, bob) = match &group {
         SignalStations::Native(deployments) => (
             Member::from_client(
                 deployments[0].controller.clone(),
@@ -567,7 +577,10 @@ async fn run_at_two_stations_inner(
     )
     .await?;
     let other = if observer.is_some() {
-        Some(call_holders::provision_other(&alice, x, y, &coauth, &realm_id).await?)
+        let SignalStations::Native(deployments) = &group else {
+            anyhow::bail!("Call holders require the recipient Station's native issuer")
+        };
+        Some(call_holders::provision_other(&alice, x, y, &deployments[1], &realm_id).await?)
     } else {
         None
     };
@@ -717,6 +730,7 @@ async fn run_at_two_stations_inner(
             &alice,
             &bob,
             &other,
+            None,
             x,
             x,
             &realm_id,
@@ -741,13 +755,14 @@ async fn run_at_two_stations_inner(
         .await;
     }
     if let Some(observer) = observer {
-        let other = other
+        let (other, join) = other
             .as_ref()
             .context("Call fixture's actual second holder")?;
         let (other_group, call_group_event) = call_holders::add_other(
             &alice,
             &bob,
             other,
+            Some(join),
             x,
             y,
             &realm_id,
@@ -765,7 +780,7 @@ async fn run_at_two_stations_inner(
                 &bob,
                 x,
                 y,
-                &coauth,
+                None,
                 &realm_id,
                 &call_group_event,
                 &mut alice_group,
@@ -776,27 +791,6 @@ async fn run_at_two_stations_inner(
             )
             .await?;
         write_call_phase_progress("ordinary_observer_join", Some(phase_started));
-        // The completed observer owned and dropped its native hosts. Reauthenticate
-        // the same accepted Devices before the next phase opens new hosts; this
-        // creates distinct fixture-ledger records, never extends old expiry or
-        // claims to exercise the production Account Authority refresh operation.
-        let phase_started = std::time::Instant::now();
-        write_call_phase_progress("reauth_sender", None);
-        alice.client = x
-            .reissue_mock_native_host_session(&alice.client, &coauth)
-            .await
-            .context("reauthenticate the sender between completed Call phases")?;
-        write_call_phase_progress("reauth_sender", Some(phase_started));
-        let phase_started = std::time::Instant::now();
-        write_call_phase_progress("reauth_holder", None);
-        bob.client = y
-            .reissue_mock_native_host_session(&bob.client, &coauth)
-            .await
-            .context("reauthenticate the holder between completed Call phases")?;
-        write_call_phase_progress("reauth_holder", Some(phase_started));
-        eprintln!(
-            "[consent-call] phase=material_recovery_reauthentication distinct_mock_grants=2 predecessor_expiry_unchanged=1"
-        );
         let phase_started = std::time::Instant::now();
         write_call_phase_progress("relay_install", None);
         let material_relay = group.server_mut(1).install_scan_gap_relay().await?;
