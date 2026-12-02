@@ -434,6 +434,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             | "three_station_own_terminal_custody"
             | "three_station_encrypted_join_routes"
             | "three_station_original_author_offline"
+            | "three_station_add_compensation_race"
             | "three_station_compensation_handoff"
             | "three_station_compensation_after_history_floor"
             | "three_station_offline_roster_and_welcome"

@@ -97,6 +97,16 @@ async fn three_station_original_author_offline() -> Result<()> {
     .await
 }
 
+/// Concurrently present the original delayed Add and genuine terminal compensation for one J.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires three native Stations and real claim expiry and closure"]
+async fn three_station_add_compensation_race() -> Result<()> {
+    cotest::conformance::recovery_transaction_faults::run_native_recovery_fault_case(
+        "three_station_add_compensation_race",
+    )
+    .await
+}
+
 /// A distinct successor governor accepts the external executor against the transferred activation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires three native Coland and Coauth deployments with PostgreSQL"]

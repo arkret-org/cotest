@@ -637,6 +637,7 @@ pub(super) enum CompensationCase {
     AuthorOffline,
     Handoff,
     LateReader,
+    AddRace,
 }
 
 pub(super) async fn author_offline(
@@ -653,10 +654,21 @@ pub(super) async fn author_offline(
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let home_member = Member::from_client(h.controller.clone(), h.account.clone())?;
     let local_applicant;
-    let target = if case == CompensationCase::LateReader {
+    let target = if matches!(
+        case,
+        CompensationCase::LateReader | CompensationCase::AddRace
+    ) {
+        // For the race, C also hosts the separate target Account. Its normal
+        // maintenance worker can retain H's terminal receipt on the original
+        // requester ledger. The third Station independently verifies the result.
+        let applicant_home = if case == CompensationCase::AddRace {
+            c
+        } else {
+            g
+        };
         let client =
             crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
-                g,
+                applicant_home,
                 "compensation-applicant",
                 &format!("ak:device:{}", mls::fresh_uuid_v7()),
             )
@@ -668,7 +680,7 @@ pub(super) async fn author_offline(
                 .context("local applicant")?
                 .core_id
                 .clone(),
-            g.station.service_id().clone(),
+            applicant_home.station.service_id().clone(),
         );
         local_applicant = Member::from_client(client, account)?;
         &local_applicant
@@ -683,7 +695,7 @@ pub(super) async fn author_offline(
         .grant_realm_actions_to_client(realm.as_str(), &executor.client, &["ak.mls.commit"])
         .await?;
     let (mut gs, ..) = activate(&owner, &realm).await?;
-    let _occupied = add_with_join(
+    let (mut executor_group, ..) = add_with_join(
         &owner,
         &g.station,
         &executor,
@@ -695,7 +707,11 @@ pub(super) async fn author_offline(
     )
     .await?;
     let base = current(&owner, &realm).await?;
-    // This case intentionally dispatches no claim and observes the real signed expiry.
+    let reservation_lifetime = if case == CompensationCase::AddRace {
+        Duration::minutes(3)
+    } else {
+        Duration::seconds(60)
+    };
     let prepared = reserve_self_join(
         &g.station,
         &c.station,
@@ -703,11 +719,14 @@ pub(super) async fn author_offline(
         target,
         &base,
         &realm,
-        Duration::seconds(60),
+        reservation_lifetime,
     )
     .await?;
     let a = publish_join(&g.station, target, prepared, None).await?;
-    let receiver_join = if case == CompensationCase::LateReader {
+    let receiver_join = if matches!(
+        case,
+        CompensationCase::LateReader | CompensationCase::AddRace
+    ) {
         let admitted = join(
             (&g.station, &c.station),
             &owner,
@@ -736,13 +755,55 @@ pub(super) async fn author_offline(
             .is_none(),
         "C certified failure before the closed reservation deadline"
     );
+    let held_add = if case == CompensationCase::AddRace {
+        welcome::publish_one(target).await?;
+        let (batch, ..) = claim(&executor, &c.station, target, &c.station, &a).await?;
+        let [entry] = batch.claims.as_slice() else {
+            anyhow::bail!("one issued claim required")
+        };
+        let (event, welcome) =
+            prepare_add(&executor, target, &mut executor_group, &base, entry).await?;
+        ensure!(Utc::now() < entry.claim_attestation.expires_at);
+        Some((
+            SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+                approval_signatures: None,
+                recovery_source: None,
+                commit_event: event.clone(),
+                welcomes: vec![welcome],
+                idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
+            }),
+            event.event_id,
+            entry.claim_id.clone(),
+        ))
+    } else {
+        None
+    };
     let wait = (r.expires_at - Utc::now()).to_std().unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_millis(100)).await;
-    let cert = c
-        .station
-        .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
-        .await?
-        .context("C did not close an expired reservation with no dispatched claims")?;
+    let cert = if held_add.is_some() {
+        // An allocated but undelivered Add remains pending until G proves
+        // non-acceptance and H freezes its signed unaccepted_expired receipt.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(900);
+        loop {
+            if let Some(cert) = c
+                .station
+                .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
+                .await?
+            {
+                break cert;
+            }
+            ensure!(
+                tokio::time::Instant::now() < deadline,
+                "the unused allocation lacks its closed terminal evidence"
+            );
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        }
+    } else {
+        c.station
+            .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
+            .await?
+            .context("C did not close an expired reservation with no dispatched claims")?
+    };
     ensure!(
         c.station
             .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
@@ -816,6 +877,51 @@ pub(super) async fn author_offline(
     } else {
         &g.station
     };
+    if let Some((add, add_id, claim_id)) = held_add {
+        use arkret_models_collaboration::authority_commit::AggregateAcceptanceStatus;
+        let (late, reduction) = tokio::join!(
+            lifecycle::post_json(&executor.client, &add),
+            lifecycle::post_json(&executor.client, &unit)
+        );
+        let (status, problem) = late?;
+        ensure!(
+            status == reqwest::StatusCode::CONFLICT
+                && problem["type"] == "https://arkret.org/problems/failed_precondition",
+            "closed signed Add returned {status}: {problem}"
+        );
+        let (status, body) = reduction?;
+        ensure!(
+            status.is_success(),
+            "compensation lost to expired Add: {status} {body}"
+        );
+        let winner: MembershipCompensationAcceptanceOutcome = serde_json::from_value(body)?;
+        ensure!(
+            winner.status == AggregateAcceptanceStatus::Committed
+                && winner.commit.event_ref == event.event_id
+        );
+        human::ensure_commit_signed_by(&winner.commit, current_governor)?;
+        let db = current_governor
+            .owned_database_url()
+            .context("G race database")?;
+        no_governing_event(db, &add_id).await?;
+        ensure!(
+            occurrences(db, &add_id).await? == (0, 0)
+                && occurrences(db, &event.event_id).await? == (1, 1)
+        );
+        let frozen: i64 = query(db, move |db| {
+            Ok(db
+                .query_one(
+                    "SELECT count(*) FROM mls_roster_add_claims WHERE claim_id=$1",
+                    &[&claim_id],
+                )?
+                .get(0))
+        })
+        .await?;
+        ensure!(frozen == 0 && current(&owner, &realm).await? == base);
+        eprintln!(
+            "Submitted the original signed Add and compensation concurrently for the same J; G stored one reduction and zero Add Events, Commits or frozen claims"
+        );
+    }
     let mut original = None;
     for _ in 0..2 {
         let reply =
