@@ -606,6 +606,12 @@
           "covers": "Recover in a fresh browser with the original words, identify each interrupted or damaged object, resume and reopen."
         },
         {
+          "path": "inkson/src/views/settings/personal_history.rs",
+          "symbol": "missing_root_names_its_original_and_preserves_only_current_session_progress",
+          "kind": "contract",
+          "covers": "Render the unavailable root and its original Event, preserve the last verified progress and pending cleanup, and discard the earlier session's progress."
+        },
+        {
           "path": "cotest/tests/mls_roster_native_add_live.rs",
           "symbol": "native_add_roster_signed_history_and_accepted_cut",
           "kind": "live",
