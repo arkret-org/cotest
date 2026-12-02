@@ -99,7 +99,7 @@ pub(super) async fn admit(
 
 /// Only the derived link on this run's recipient database is interrupted.
 /// Both signed originals and the immutable remote Add stay installed.
-pub(super) struct InterruptedJoin {
+pub(crate) struct InterruptedJoin {
     database: String,
     realm: String,
     member: String,
@@ -107,7 +107,7 @@ pub(super) struct InterruptedJoin {
 }
 
 impl InterruptedJoin {
-    pub(super) async fn interrupt(
+    pub(crate) async fn interrupt(
         home: &ArkretServer,
         welcome: &MlsWelcomeDelivery,
     ) -> Result<Self> {
@@ -124,7 +124,7 @@ impl InterruptedJoin {
         }).await?
     }
 
-    pub(super) async fn restore(self) -> Result<()> {
+    pub(crate) async fn restore(self) -> Result<()> {
         tokio::task::spawn_blocking(move || {
             let mut db = postgres::Client::connect(&self.database, postgres::NoTls)?;
             ensure!(db.execute("UPDATE member_state_current_states SET current_stream_position=$3 WHERE realm_id=$1 AND member_id=$2 AND current_stream_position=$4", &[&self.realm, &self.member, &self.position, &(self.position+1)])? == 1, "recipient join changed during the scoped outage");

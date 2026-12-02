@@ -27,7 +27,7 @@ pub async fn run_agent_custody_history_ready() -> Result<()> {
 }
 
 async fn exercise(
-    deployment: ActualAgentDeployment,
+    mut deployment: ActualAgentDeployment,
     remote: Option<recovery_roster::Realm>,
     verify_custody: bool,
 ) -> Result<()> {
@@ -60,9 +60,11 @@ async fn exercise(
     let ops = complete.iter().map(String::as_str).collect::<Vec<_>>();
     let mut approved = requested_scope(&ops)?;
     if let Some(remote) = &remote {
-        approved.resources.push(serde_json::from_value(
-            json!({"kind":"realm","realm_id":remote.realm}),
-        )?);
+        for realm in [&remote.realm, &remote.deferred_realm] {
+            approved.resources.push(serde_json::from_value(
+                json!({"kind":"realm","realm_id":realm}),
+            )?);
+        }
     }
     let mut initial = None;
     let paired = crate::harness::heap_future(|| {
@@ -88,11 +90,12 @@ async fn exercise(
         None
     };
     let remote = match remote {
-        Some(remote) => {
-            Some(crate::harness::heap_future(|| remote.join(&deployment, &mut first, &ops)).await?)
-        }
+        Some(remote) => Some(
+            crate::harness::heap_future(|| remote.join(&mut deployment, &mut first, &ops)).await?,
+        ),
         None => None,
     };
+    let station = &deployment.station;
     let path = |id: &EventId| format!("/_arkret/self/mls/content-recoveries/{id}");
     ensure!(
         first

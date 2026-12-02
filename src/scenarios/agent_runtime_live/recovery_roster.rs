@@ -33,6 +33,8 @@ pub(super) struct Realm {
     governor: ActualAgentDeployment,
     pub realm: RealmId,
     controller_join: EventId,
+    pub(super) deferred_realm: RealmId,
+    deferred_controller_join: EventId,
     controller_pcr: RealmId,
 }
 
@@ -42,10 +44,23 @@ pub(super) struct Joined {
     established: arkret::ArkretMlsGroup,
 }
 
-struct AgentWelcomeRead;
+use crate::scenarios::cross_station_mls_welcome::queue_isolation::InterruptedJoin;
+
+struct AgentWelcomeRead<'a> {
+    deferred: arkret_wire::MlsWelcomeDelivery,
+    outage: std::cell::RefCell<Option<AgentQueueOutage<'a>>>,
+}
+
+struct AgentQueueOutage<'a> {
+    home: &'a mut crate::harness::ArkretServer,
+    governor: &'a mut crate::harness::ArkretServer,
+    join: InterruptedJoin,
+}
 
 #[async_trait::async_trait(?Send)]
-impl crate::scenarios::sidecar_authority_live::private_reply::JoinObserver for AgentWelcomeRead {
+impl crate::scenarios::sidecar_authority_live::private_reply::JoinObserver
+    for AgentWelcomeRead<'_>
+{
     async fn before_consume(
         &self,
         _controller: &Member,
@@ -56,18 +71,37 @@ impl crate::scenarios::sidecar_authority_live::private_reply::JoinObserver for A
         _durable_state_path: &std::path::Path,
     ) -> Result<()> {
         use crate::scenarios::cross_station_mls_welcome::{
-            acknowledge_welcomes, subscribed_welcome_token,
+            acknowledge_welcomes, subscribed_welcome_token_excluding,
         };
-        let (items, list_token) =
-            crate::scenarios::mls_lifecycle_live::recipient_welcomes(&agent.runtime).await?;
+        use crate::scenarios::mls_lifecycle_live::recipient_welcomes;
+        let (items, list_token) = recipient_welcomes(&agent.runtime).await?;
         let [welcome] = items.as_slice() else {
-            anyhow::bail!("expected the runtime's single native Welcome");
+            anyhow::bail!("expected only the healthy group's native Welcome");
         };
         ensure!(welcome.commit_event_ref == accepted.event.event_id);
-        let token = subscribed_welcome_token(&agent.runtime, welcome).await?;
+        let token =
+            subscribed_welcome_token_excluding(&agent.runtime, welcome, &self.deferred).await?;
+        let outage = self
+            .outage
+            .borrow_mut()
+            .take()
+            .context("original queue outage")?;
+        outage.governor.stop_external_process().await?;
+        outage.home.restart_external_process().await?;
+        ensure!(recipient_welcomes(&agent.runtime).await?.0 == items);
+        outage.join.restore().await?;
+        let (restored, _) = recipient_welcomes(&agent.runtime).await?;
+        ensure!(restored == [welcome.clone(), self.deferred.clone()]);
         ensure!(acknowledge_welcomes(&agent.runtime, &token).await? == 1);
         ensure!(acknowledge_welcomes(&agent.runtime, &token).await? == 0);
         ensure!(acknowledge_welcomes(&agent.runtime, &list_token).await? == 0);
+        let (remaining, last) = recipient_welcomes(&agent.runtime).await?;
+        ensure!(remaining.as_slice() == std::slice::from_ref(&self.deferred));
+        ensure!(acknowledge_welcomes(&agent.runtime, &last).await? == 1);
+        outage.governor.start_external_process().await?;
+        outage.home.restart_external_process().await?;
+        ensure!(acknowledge_welcomes(&agent.runtime, &last).await? == 0);
+        ensure!(recipient_welcomes(&agent.runtime).await?.0.is_empty());
         Ok(())
     }
 }
@@ -77,18 +111,16 @@ impl Realm {
         home: &ActualAgentDeployment,
         governor: ActualAgentDeployment,
     ) -> Result<Self> {
-        let project = governor.controller.create_realm_with(json!({"title":"Agent recovery roster","public":false,
-            "join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;
-        let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
-        let controller = cross_station_agent_join::controller_join(home, &governor, &realm).await?;
-        governor
-            .controller
-            .grant_realm_actions_to_client(realm.as_str(), &home.controller, &["ak.event.read"])
-            .await?;
+        let (realm, controller_join) =
+            Self::create_membership(home, &governor, "Agent recovery roster").await?;
+        let (deferred_realm, deferred_controller_join) =
+            Self::create_membership(home, &governor, "Deferred Agent Welcome").await?;
         Ok(Self {
             governor,
             realm,
-            controller_join: controller.event_ref,
+            controller_join,
+            deferred_realm,
+            deferred_controller_join,
             controller_pcr: home
                 .controller
                 .principal
@@ -99,29 +131,48 @@ impl Realm {
         })
     }
 
-    pub(super) async fn join(
-        self,
+    async fn create_membership(
         home: &ActualAgentDeployment,
+        governor: &ActualAgentDeployment,
+        title: &str,
+    ) -> Result<(RealmId, EventId)> {
+        let project = governor.controller.create_realm_with(json!({"title":title,"public":false,
+            "join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;
+        let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
+        let controller = cross_station_agent_join::controller_join(home, governor, &realm).await?;
+        governor
+            .controller
+            .grant_realm_actions_to_client(realm.as_str(), &home.controller, &["ak.event.read"])
+            .await?;
+        Ok((realm, controller.event_ref))
+    }
+
+    pub(super) async fn join(
+        mut self,
+        home: &mut ActualAgentDeployment,
         agent: &mut AgentRuntimeSession,
         ops: &[&str],
     ) -> Result<Joined> {
         let governor = &self.governor;
         let member = Member::from_client(governor.controller.clone(), governor.account.clone())?;
-        let event = cross_station_agent_join::agent_join_event(
-            home,
-            agent,
-            &self.realm,
-            &self.controller_join,
-        )
-        .await?;
-        let accepted = human::submit_and_expect_commit(
-            &home.controller,
-            &home.account,
-            &home.controller.device_id,
-            &event,
-        )
-        .await?;
-        human::ensure_commit_signed_by(&accepted, &governor.station)?;
+        for (realm, controller_join) in [
+            (&self.deferred_realm, &self.deferred_controller_join),
+            (&self.realm, &self.controller_join),
+        ] {
+            let event =
+                cross_station_agent_join::agent_join_event(home, agent, realm, controller_join)
+                    .await?;
+            let accepted = human::submit_and_expect_commit(
+                &home.controller,
+                &home.account,
+                &home.controller.device_id,
+                &event,
+            )
+            .await?;
+            human::ensure_commit_signed_by(&accepted, &governor.station)?;
+        }
+        let mut realm_ids = vec![self.realm.clone(), self.deferred_realm.clone()];
+        realm_ids.sort();
         let (grant, request) = coauth_session_evidence::issue_runtime_session_outcome(
             &home.station,
             home.coauth.base_url(),
@@ -132,7 +183,7 @@ impl Realm {
             &agent.runtime_key,
             ops,
             RequestedAgentSessionGrantScope {
-                realm_ids: vec![self.realm.clone()],
+                realm_ids,
                 strand_ids: vec![],
                 track_names: vec![],
             },
@@ -155,6 +206,44 @@ impl Realm {
                 grant,
             )
             .await?;
+        let (mut first_group, first_genesis, ..) =
+            crate::conformance::recovery_transaction_faults::activate_recovery_group(
+                &member,
+                &self.deferred_realm,
+            )
+            .await?;
+        let (first_add, _) =
+            crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
+                &member,
+                agent,
+                &mut first_group,
+                &first_genesis,
+                None,
+                false,
+            )
+            .await?;
+        let (mut first_page, _) =
+            crate::scenarios::mls_lifecycle_live::recipient_welcomes(&agent.runtime).await?;
+        ensure!(first_page.len() == 1);
+        let deferred = first_page
+            .pop()
+            .context("unacknowledged original Agent Welcome")?;
+        ensure!(deferred.commit_event_ref == first_add.event.event_id);
+        let join = InterruptedJoin::interrupt(&home.station, &deferred).await?;
+        ensure!(
+            crate::scenarios::mls_lifecycle_live::recipient_welcomes(&agent.runtime)
+                .await?
+                .0
+                .is_empty()
+        );
+        let observer = AgentWelcomeRead {
+            deferred,
+            outage: std::cell::RefCell::new(Some(AgentQueueOutage {
+                home: &mut home.station,
+                governor: &mut self.governor.station,
+                join,
+            })),
+        };
         let (mut group, genesis, ..) =
             crate::conformance::recovery_transaction_faults::activate_recovery_group(
                 &member,
@@ -167,11 +256,12 @@ impl Realm {
                 agent,
                 &mut group,
                 &genesis,
-                Some(&AgentWelcomeRead),
+                Some(&observer),
                 false,
             )
             .await
             .context("governor adds the original runtime with H's signed claim")?;
+        drop(observer);
         Ok(Joined {
             realm: self,
             add,
@@ -187,6 +277,14 @@ impl Joined {
         inventory: &ContentRecoveryInventory,
     ) -> Result<()> {
         let governor = &self.realm.governor;
+        ensure!(
+            inventory
+                .entries
+                .iter()
+                .any(|entry| entry.effective_scope
+                    == ScopeRef::realm(self.realm.deferred_realm.clone())),
+            "second remote Agent group missing from the replacement inventory"
+        );
         let RekeyedRuntime {
             mut group,
             external,

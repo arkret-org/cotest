@@ -579,7 +579,7 @@
           "path": "cotest/tests/agent_pcr_profile_live.rs",
           "symbol": "replacement_runtime_recovers_its_remote_realm_roster",
           "kind": "live",
-          "covers": "Persist the original Agent group, acknowledge the same Welcome through subscription and list, then verify the replacement roster."
+          "covers": "Install two real remote groups on the same runtime. Hold one group's Welcome while the other is durable, restart the recipient with the governor offline, replay independent ACKs, and verify the replacement roster against its original inventory."
         },
         {
           "path": "cotest/tests/agent_pcr_profile_live.rs",

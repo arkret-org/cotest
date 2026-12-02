@@ -24,7 +24,7 @@
 
 use std::time::{Duration, Instant};
 
-mod queue_isolation;
+pub(crate) mod queue_isolation;
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, MlsEndpointIdentity, MlsGovernanceBindingPayload};
@@ -1111,8 +1111,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         "recipient home lost or changed the original while the governor was offline"
     );
     let subscription =
-        subscribed_welcome_token_excluding(&carol.client, &welcome, Some(&deferred.welcome))
-            .await?;
+        subscribed_welcome_token_excluding(&carol.client, &welcome, &deferred.welcome).await?;
     interrupted.restore().await?;
     let (redelivered, _) = wait_for_welcome(&carol, &deferred.welcome).await?;
     ensure!(redelivered == [welcome.clone(), deferred.welcome.clone()]);
@@ -1147,24 +1146,15 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
 
 /// Read the same signed object from the bounded account subscription and keep
 /// that read chain's own acknowledgement token.
-pub(crate) async fn subscribed_welcome_token(
+pub(crate) async fn subscribed_welcome_token_excluding(
     client: &crate::harness::TestActorClient,
     expected: &MlsWelcomeDelivery,
-) -> Result<String> {
-    subscribed_welcome_token_excluding(client, expected, None).await
-}
-
-async fn subscribed_welcome_token_excluding(
-    client: &crate::harness::TestActorClient,
-    expected: &MlsWelcomeDelivery,
-    deferred: Option<&MlsWelcomeDelivery>,
+    deferred: &MlsWelcomeDelivery,
 ) -> Result<String> {
     let frames = account_frames(client, None).await?;
-    if let Some(deferred) = deferred {
-        ensure!(!frames.iter().filter_map(|frame| frame.to_device.as_ref()).flat_map(|page| &page.deliveries).any(|item| matches!(item,
+    ensure!(!frames.iter().filter_map(|frame| frame.to_device.as_ref()).flat_map(|page| &page.deliveries).any(|item| matches!(item,
             arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome { mls_welcome } if mls_welcome == deferred)),
             "subscription returned a Welcome with an unavailable recipient join");
-    }
     let mut matches = frames.iter().filter_map(|frame| frame.to_device.as_ref()).filter(|page|
         page.deliveries.iter().any(|item| matches!(item,
             arkret_models_collaboration::device_messages::RecipientDelivery::MlsWelcome { mls_welcome } if mls_welcome == expected)));
