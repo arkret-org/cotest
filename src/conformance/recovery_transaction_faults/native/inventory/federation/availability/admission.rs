@@ -666,7 +666,7 @@ pub(super) async fn author_offline(
         // For the race, C also hosts the separate target Account. Its normal
         // maintenance worker can retain H's terminal receipt on the original
         // requester ledger. The third Station independently verifies the result.
-        let applicant_home = if case == CompensationCase::AddRace {
+        let applicant_home: &ActualAgentDeployment = if case == CompensationCase::AddRace {
             c
         } else {
             g
