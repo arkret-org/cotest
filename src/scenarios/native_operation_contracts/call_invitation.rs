@@ -114,6 +114,7 @@ async fn mls_pair(
     alice: &Member,
     bob: &Member,
     realm: &arkret_wire::RealmId,
+    membership: &arkret_wire::RealmCommit,
 ) -> Result<(ArkretMlsGroup, ArkretMlsGroup, Value)> {
     use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
     use arkret_models_crypto::KeyPackagesClaimRequestBody;
@@ -121,24 +122,6 @@ async fn mls_pair(
         realm_id: realm.clone(),
     };
     let identity = crate::scenarios::cross_station_mls_welcome::publish_one(bob).await?;
-    let mut entropy = [0u8; 16];
-    getrandom::fill(&mut entropy).context("native invitation KeyPackage request entropy")?;
-    let request: KeyPackagesClaimRequestBody = mls::claim_request_between(
-        alice,
-        source,
-        destination,
-        bob,
-        realm,
-        scope.canonical_mls_group_id()?.as_str(),
-        entropy,
-        chrono::Duration::minutes(4),
-    )?;
-    let (claim, pending) =
-        super::peer_keypackage_claims::await_source_claim(&alice.client, &request).await?;
-    ensure!(
-        claim.claims.len() == 1 && claim.claims[0].actor_id == bob.actor,
-        "native invitation claim changed actual recipient"
-    );
     let binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut sender = alice
         .mls_identity()?
@@ -163,17 +146,40 @@ async fn mls_pair(
     )
     .await?;
     let accepted_genesis = mls::accepted_full_view(&alice.client, &genesis.event_id).await?;
-    let base = arkret_wire::MlsGroupValue {
-        effective_scope: scope.clone(),
-        genesis_event_ref: genesis.event_id.clone(),
-        cipher_suite: arkret_wire::NonEmptyString::new(mls::ACTIVE_SUITE)
-            .map_err(anyhow::Error::msg)?,
-        current_mls_commit_event_ref: genesis.event_id.clone(),
-        epoch: 0,
-        current_key_access_revision: 0,
-        covered_key_access_revision: 0,
-        public_tree_ref: tree_ref,
-    };
+    let base = crate::scenarios::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    ensure!(
+        base.genesis_event_ref == genesis.event_id
+            && base.current_mls_commit_event_ref == genesis.event_id
+            && base.epoch == 0
+            && base.public_tree_ref == tree_ref,
+        "native invitation MLS current differs from its accepted Genesis"
+    );
+    let mut entropy = [0u8; 16];
+    getrandom::fill(&mut entropy).context("native invitation KeyPackage request entropy")?;
+    let mut request: KeyPackagesClaimRequestBody = mls::claim_request_between(
+        alice,
+        source,
+        destination,
+        bob,
+        realm,
+        scope.canonical_mls_group_id()?.as_str(),
+        entropy,
+        chrono::Duration::minutes(4),
+    )?;
+    crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(
+        &mut request,
+        alice,
+        bob,
+        &base,
+        membership,
+        None,
+    )?;
+    let (claim, pending) =
+        super::peer_keypackage_claims::await_source_claim(&alice.client, &request).await?;
+    ensure!(
+        claim.claims.len() == 1 && claim.claims[0].actor_id == bob.actor,
+        "native invitation claim changed actual recipient"
+    );
     crate::scenarios::message_mls_cross_station_live::install_bindings(&mut sender, &[alice])
         .await?;
     let binding =
@@ -504,7 +510,7 @@ pub(super) async fn run() -> Result<()> {
         let membership=mls::accepted_full_view(&alice.client,&join.event_id).await?;
         let mut grants=Vec::new();
         for member in [&alice,&bob] { let grant=crate::scenarios::human_device_producer_live::grant_realm_actions(&alice.client,&source.station,realm.as_str(),&member.account,&[arkret_wire::CapabilityActionId::CALL_JOIN,arkret_wire::CapabilityActionId::CALL_SIGNAL_SEND]).await?; grants.push(mls::accepted_full_view(&alice.client,&grant.event_ref).await?); }
-        let (mut sender,mut receiver,mls_originals)=crate::harness::heap_future(||mls_pair(&source.station,&holder.station,&alice,&bob,&realm)).await?;
+        let (mut sender,mut receiver,mls_originals)=crate::harness::heap_future(||mls_pair(&source.station,&holder.station,&alice,&bob,&realm,&membership.commit)).await?;
         let state:arkret_wire::EventId=serde_json::from_value(mls_originals["committed"]["event"]["event_id"].clone())?;
         let event=alice.client.author_event(realm.as_str(),EventKind::CallCreate.as_str(),json!({"initial_state":"connecting"})).await?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(&alice.client,&alice.account,alice.device.as_str(),&event).await?;
