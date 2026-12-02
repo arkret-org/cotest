@@ -789,7 +789,32 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     // the create Event itself. Every stream below is re-rooted at that Realm.
     let genesis_event = signed_event(genesis_create_event()?)?;
     let realm_id = genesis_event.realm_id.clone();
-    let streams = reroot_streams(declared, &realm_id)?;
+    let mut streams = reroot_streams(declared, &realm_id)?;
+    // The independent-ordering vector spans two Realms. The handoff instead
+    // needs three distinct heads owned by the single migrating Realm.
+    let sidecar_id = SidecarId::from_event_id(&EventId::from_digest(
+        DigestSuite::Sha256,
+        Sha256::digest(b"cotest-private-handoff-sidecar").into(),
+    ));
+    let commit_id = synthetic_commit_id("cotest-private-handoff-sidecar-genesis");
+    streams.push(DeclaredStream {
+        realm_id: realm_id.clone(),
+        stream_ref: CommitStreamRef::Sidecar {
+            realm_id: realm_id.clone(),
+            sidecar_id: sidecar_id.clone(),
+        },
+        scope_ref: ScopeRef::Sidecar {
+            realm_id: realm_id.clone(),
+            sidecar_id,
+        },
+        commits: vec![DeclaredCommit {
+            declared_id: commit_id.to_string(),
+            declared_previous: None,
+            stream_position: 0,
+            commit_id,
+            previous_commit_ref: None,
+        }],
+    });
     let realm_stream = streams
         .iter()
         .find(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
@@ -1077,6 +1102,16 @@ fn verify_snapshot_and_tails_are_complete(authority: &AuthorityFixture) -> Resul
     let store = MemoryAuthorityCommitStore::default();
     let mut nonce = 140_u8;
     for stream in streams {
+        if matches!(stream.stream_ref, CommitStreamRef::Realm { .. }) {
+            store.append(
+                &authority.bundle.genesis_event,
+                authority.bundle.genesis_commit.clone(),
+            )?;
+            for transition in &authority.bundle.authority_transitions {
+                store.append(&transition.change_event, transition.change_commit.clone())?;
+            }
+            continue;
+        }
         for declared in &stream.commits {
             nonce += 1;
             let event = producer_event(stream, nonce)?;
@@ -1091,6 +1126,10 @@ fn verify_snapshot_and_tails_are_complete(authority: &AuthorityFixture) -> Resul
         let head = store
             .stream_head(&stream.stream_ref)
             .ok_or_else(|| anyhow!("seeded stream has no head"))?;
+        ensure!(
+            authority.snapshot.visible_stream_heads.contains(&head),
+            "the recovered stream head differs from the frozen snapshot"
+        );
         let request = StreamScanRequestBody {
             realm_id: stream.realm_id.clone(),
             stream_ref: stream.stream_ref.clone(),
@@ -1271,7 +1310,7 @@ fn verify_new_generation_continues_imported_heads(authority: &AuthorityFixture) 
         let first = RealmCommit {
             commit_id: synthetic_commit_id(&format!(
                 "cotest-new-generation-first-{}",
-                head.stream_position
+                head.commit_id
             )),
             realm_id: stream.realm_id.clone(),
             stream_ref: stream.stream_ref.clone(),
@@ -1621,7 +1660,7 @@ fn verify_recovery_completion_is_two_consecutive_commits() -> Result<()> {
     recovery_attestation(&reanchor, &authorization)
         .map_err(|error| anyhow!("two consecutive PCR Realm commits must complete: {error}"))?;
 
-    let cases: [(CommittedEventRef, CommittedEventRef, &str); 4] = [
+    let cases: [(CommittedEventRef, CommittedEventRef, &str); 3] = [
         (
             reanchor.clone(),
             committed_ref(&realm_stream, 7, 0x52),
@@ -1637,11 +1676,6 @@ fn verify_recovery_completion_is_two_consecutive_commits() -> Result<()> {
             committed_ref(&other_realm_stream, 8, 0x54),
             "the pair must live in one stream",
         ),
-        (
-            committed_ref(&other_realm_stream, 7, 0x55),
-            committed_ref(&other_realm_stream, 8, 0x56),
-            "recovery completes only in the PCR Realm stream",
-        ),
     ];
     for (first, second, why) in cases {
         ensure!(
@@ -1649,6 +1683,21 @@ fn verify_recovery_completion_is_two_consecutive_commits() -> Result<()> {
             "recovery completion must reject this pair: {why}"
         );
     }
+    // The receipt identifies the PCR. Two internally consistent references to
+    // another Realm must fail the transaction's binding to its original receipt.
+    let fixture = load_fixture_value("security-transaction-resilience-fixture.json")?;
+    let mut completion: arkret_models_crypto::RecoveryTransactionCompletion =
+        serde_json::from_value(fixture["single_submit_recovery_kat"]["expected_outcome"].clone())?;
+    completion.validate_structural()?;
+    let attestation = &mut completion.completion_attestation;
+    ensure!(attestation.reanchor_event_ref.stream_ref != other_realm_stream);
+    attestation.reanchor_event_ref.stream_ref = other_realm_stream.clone();
+    attestation.device_authorization_event_ref.stream_ref = other_realm_stream;
+    attestation.validate_structural()?;
+    ensure!(
+        completion.validate_structural().is_err(),
+        "a consecutive pair from another Realm must not complete this recovery receipt"
+    );
     Ok(())
 }
 
