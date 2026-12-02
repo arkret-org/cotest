@@ -1050,7 +1050,11 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     let deferred = queue_isolation::admit(&alice, &carol, x, y, "Deferred roster", b'a').await?;
     let (first_page, _) = wait_for_welcome(&carol, &deferred.welcome).await?;
     ensure!(first_page == [deferred.welcome.clone()]);
-    let interrupted = queue_isolation::InterruptedJoin::interrupt(&member_database.connect_url, &deferred.welcome).await?;
+    let interrupted = queue_isolation::InterruptedJoin::interrupt(
+        &member_database.connect_url,
+        &deferred.welcome,
+    )
+    .await?;
     ensure!(recipient_welcomes(&carol.client).await?.0.is_empty());
     let queue_isolation::RemoteAdd {
         scope,
