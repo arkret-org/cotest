@@ -156,13 +156,11 @@ async fn install_welcome(
     let _device = Device::open(fixture.target)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
-        Box::pin(recipient.catch_up_selected_realm_until_complete(fixture.realm)).await?;
-        if let Some(welcome) = Box::pin(client::installed_welcome(
-            recipient,
-            fixture.realm,
-            &claim.claim_id,
-        ))
-        .await?
+        Box::pin(recipient.catch_up_selected_realm_until_complete(fixture.realm))
+            .await
+            .context("catch up the recipient Account window for its current membership")?;
+        if let Some(welcome) =
+            Box::pin(client::installed_welcome(recipient, fixture.realm, claim)).await?
         {
             ensure!(
                 welcome.recipient_actor_id == fixture.target.actor
