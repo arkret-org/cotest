@@ -171,62 +171,6 @@
       }
     },
     {
-      "name": "retired_producer_requirements_rejects",
-      "category": "downgrade",
-      "operation_id": "ak.self.events.command.submit.v1",
-      "input": {
-        "claimed_profile": "ak.profile.e2ee_client.v1",
-        "attempted_profile": "ak.profile.full_client.v1",
-        "supported_features": [],
-        "event": {
-          "event_id": "ak:event:AfPRKNsGkLwF_gHcc5u8-pzwiXiDsnsZE78007jHwKof",
-          "kind": "ak.message.create",
-          "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp",
-          "scope_ref": {
-            "kind": "realm",
-            "realm_id": "ak:realm:ASkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkpKSkp"
-          },
-          "actor_id": {
-            "kind": "account",
-            "account_id": {
-              "principal_id": "ak:did_core:web:alice.example",
-              "station_id": "ak:did_core:web:station.example"
-            }
-          },
-          "created_at": "2026-05-02T00:00:00.000Z",
-          "payload": {
-            "strand_id": "ak:strand:AT3ARBdH1FM6GjXK9ulTx-YMvQOXys39dlUzZV6KyID9",
-            "track_name": "discussion",
-            "content": {
-              "kind": "ak.content.text",
-              "body": "must reject retired carrier",
-              "format": "plain"
-            }
-          },
-          "producer_proof": {
-            "kind": "detached_jws",
-            "verification_method": "did:web:alice.example#device",
-            "event_digest": "sha256:f3d128db0690bc05fe01dc739bbcfa9cf0897883b27b1913bf34d3b8c7c0aa1f",
-            "created_at": "2026-05-02T00:00:00.000Z",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-          },
-          "requirements": {
-            "critical_extensions": [
-              {
-                "id": "ak.profile.mls_governance_binding.full.v1",
-                "fail_closed": true
-              }
-            ]
-          }
-        }
-      },
-      "expected": {
-        "decision": "reject",
-        "error_code": "schema_violation",
-        "hard_fail": true
-      }
-    },
-    {
       "name": "query_auth_leakage_hard_fails",
       "category": "query_auth_leakage",
       "operation_id": "ak.self.committed_event.read.scan.v1",

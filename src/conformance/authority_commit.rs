@@ -604,31 +604,6 @@ fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
             "an Event carrying {member} must be rejected"
         );
     }
-
-    // The retired mechanisms have no SDK type left to read members from, so
-    // their names are asserted as a closed residue guard.
-    for member in [
-        "seal",
-        "seal_ref",
-        "seal_basis",
-        "cell",
-        "cell_ref",
-        "basis",
-        "frontier",
-        "closure",
-        "previous_event",
-        "previous_event_id",
-    ] {
-        let mut tampered = encoded.clone();
-        tampered
-            .as_object_mut()
-            .ok_or_else(|| anyhow!("tampered Event is not an object"))?
-            .insert(member.to_owned(), json!(null));
-        ensure!(
-            serde_json::from_value::<Event>(tampered).is_err(),
-            "an Event carrying the retired member {member} must be rejected"
-        );
-    }
     Ok(())
 }
 

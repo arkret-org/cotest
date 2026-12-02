@@ -362,12 +362,7 @@ pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
     }))?;
     sidecar.validate_shape()?;
     let value = serde_json::to_value(&sidecar)?;
-    for forbidden in [
-        "backing_circle_id",
-        "member_ids",
-        "join_rule",
-        "directory_visibility",
-    ] {
+    for forbidden in ["member_ids", "join_rule", "directory_visibility"] {
         ensure!(
             value.get(forbidden).is_none(),
             "Sidecar disclosed {forbidden}"

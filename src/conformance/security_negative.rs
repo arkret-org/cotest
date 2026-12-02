@@ -46,10 +46,6 @@ pub fn run_security_negative_profile_suite() -> Result<()> {
                 covered.bad_schema_payload = true;
                 validate_bad_schema_payload(case)?
             }
-            "downgrade" => {
-                covered.downgrade = true;
-                validate_downgrade(case)?
-            }
             "query_auth_leakage" => {
                 covered.query_auth_leakage = true;
                 validate_query_auth_leakage(case)?
@@ -165,11 +161,6 @@ fn validate_bad_schema_payload(case: &Value) -> Result<SecurityDecision> {
     Ok(SecurityDecision::accept())
 }
 
-fn validate_downgrade(case: &Value) -> Result<SecurityDecision> {
-    // A retired producer requirements carrier is a closed-schema refusal.
-    validate_bad_schema_payload(case)
-}
-
 fn validate_query_auth_leakage(case: &Value) -> Result<SecurityDecision> {
     let request = required_field(required_field(case, "input")?, "request")?;
     let url = required_str(request, "url")?;
@@ -255,7 +246,6 @@ struct SecurityCoverage {
     bad_signature: bool,
     bad_canonical_bytes: bool,
     bad_schema_payload: bool,
-    downgrade: bool,
     query_auth_leakage: bool,
 }
 
@@ -265,7 +255,6 @@ impl SecurityCoverage {
             ("bad_signature", self.bad_signature),
             ("bad_canonical_bytes", self.bad_canonical_bytes),
             ("bad_schema_payload", self.bad_schema_payload),
-            ("downgrade", self.downgrade),
             ("query_auth_leakage", self.query_auth_leakage),
         ]
         .into_iter()

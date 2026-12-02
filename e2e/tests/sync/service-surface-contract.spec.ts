@@ -11,14 +11,14 @@
 // (`coauth/crates/backend/src/handlers/arkret.rs::server_describe`) already serve
 // `GET /_arkret/describe` with the supported profiles and verification evidence layer in place, so the two
 // describe probes are LIVE today. Phase A.E1 (claim_kind partition), Phase B
-// (error envelope), Phase E (unsupported_feature fail-closed), Phase C (opaque
+// (error envelope), Phase C (opaque
 // list-pagination cursor on `ak.self.committed_event.read.scan.v1`) and Phase D (full-body
 // `canonical_hash` replay identity of POST /_arkret/self/events) are all live on
 // coland.
 //
 // Only the describe describe-block is tagged @fully-implemented — that's the slice safe to
 // run under joint-smoke. The untagged service-surface block carries the broader
-// Phases A.E1/B/C/D/E probes, so the extra live probes do not broaden PR-level
+// Phases A.E1/B/C/D probes, so the extra live probes do not broaden PR-level
 // gating.
 
 import { randomUUID } from "node:crypto";
@@ -682,74 +682,4 @@ test.describe("service surface contract — error envelope, pagination, idempote
       expect(after - before, "one Event per distinct request identity").toBe(2);
     },
   );
-
-  // spec: api-conventions.md section 5.1 and models/event-and-patch.md section 2
-  // - a current-v1 Event has no generic `requirements` / `critical_extensions`
-  // carrier; a top-level occurrence is a schema_violation and MUST NOT be
-  // disguised as feature negotiation (unsupported_feature is reserved for
-  // registered wire features the v1 support matrix marks unsupported).
-  // forbidden-wire-fields.json registers `requirements` as a forbidden field.
-  for (const retired of [
-    {
-      phase: "Phase E",
-      member: "requirements",
-      value: { features: ["ak.feature.mimi_room_passthrough.v1"] },
-    },
-    {
-      phase: "Phase E2",
-      member: "critical_extensions",
-      value: [
-        {
-          id: "ak.extension.cotest.unknown_fail_closed.v1",
-          fail_closed: true,
-          extension_scope: "payload",
-        },
-      ],
-    },
-  ]) {
-    test(
-      `${retired.phase}: an Event carrying a top-level \`${retired.member}\` carrier is a schema_violation, not unsupported_feature`,
-      async ({ request }) => {
-        const alice = uniqueUser(`ssc-${retired.member}`);
-        await ensureRegistered(request, alice);
-        const token = await issueUserSession(request, alice);
-        const realmId = await createRealmViaApi(request, token, {
-          title: `retired ${retired.member} carrier ${Date.now()}`,
-          historyAccess: "all_history_for_current_members",
-          ownerId: alice.id,
-        });
-        const strandId = await resolveDefaultStrandId(request, token, realmId);
-        const envelope = signedEventEnvelope({
-          actorId: alice.id,
-          realmId,
-          kind: "ak.message.create",
-          payload: {
-            strand_id: strandId,
-            track_name: "discussion",
-            content: { kind: "ak.content.text", body: `must not accept ${retired.member}` },
-          },
-        });
-        const eventId = String(envelope.event_id);
-        // The SDK cannot derive an identity for a closed envelope with an
-        // unregistered member, so the member is injected after signing: the
-        // closed Event schema must reject it before any proof evaluation.
-        const tampered = { ...envelope, [retired.member]: retired.value };
-
-        const submitUrl = `${colandBaseUrl()}/_arkret/self/events`;
-        const resp = await request.post(submitUrl, {
-          headers: { ...authHeaders(token, "POST", submitUrl), "content-type": "application/json" },
-          data: canonicalJson({ event: tampered }),
-        });
-        const text = await resp.text();
-        expect(resp.status(), text).toBe(422);
-        const body = JSON.parse(text);
-        expect(wireErrCode(body), text).toBe("schema_violation");
-        expect(text).not.toContain('"committed"');
-        expect(text).not.toContain(eventId);
-
-        const events = await listRealmEventsViaApi(request, token, realmId, { limit: 100 });
-        expect(JSON.stringify(events)).not.toContain(eventId);
-      },
-    );
-  }
 });

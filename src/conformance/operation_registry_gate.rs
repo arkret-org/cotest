@@ -2409,9 +2409,9 @@ mod tests {
 
     #[test]
     fn regex_capture_group_path_preserves_tail_segments() {
-        let line = r#"url.pathname.match(/^\/_arkret\/self\/circles\/([^/]+)\/members$/)"#;
+        let line = r#"url.pathname.match(/^\/_arkret\/self\/realms\/([^/]+)\/spaces$/)"#;
         let paths = extract_regex_path_candidates(line);
-        assert_eq!(paths, vec!["/_arkret/self/circles/{wildcard}/members"]);
+        assert_eq!(paths, vec!["/_arkret/self/realms/{wildcard}/spaces"]);
     }
 
     #[test]

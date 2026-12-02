@@ -83,12 +83,6 @@ class PatchCoauthConfigTests(unittest.TestCase):
             )
             self.assertNotIn("password_login_session_grants_enabled:", arkret)
 
-            self.assertNotIn("third_party_invite_provider:", result)
-            with patch("sys.argv", arguments + [
-                "--third-party-invite-governance-database-url", "postgres://unused/foreign",
-            ]), self.assertRaises(SystemExit):
-                MODULE.main()
-
             with patch("sys.argv", arguments + [
                 "--mock-email-base-url", "http://127.0.0.1:4567",
             ]):

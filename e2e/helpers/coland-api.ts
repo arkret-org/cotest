@@ -471,27 +471,6 @@ export function accountActorId(
   };
 }
 
-/// Canonical composite cell subject: `base64url_nopad(sha256(canonical_json([...])))`
-/// over the components in the order the family's `cell_subject` declares
-/// (encoding.md section 9.5).
-export function compositeCellSubject(parts: unknown[]): string {
-  return createHash("sha256").update(canonicalJson(parts), "utf8").digest(
-    "base64url",
-  );
-}
-
-/// The Realm live-target slot for one invitee account.
-///
-/// governance-objects.md section 5.3: the subject is the single-component
-/// canonical_json composite over `payload.invitee_account_id` and carries no
-/// `realm_id` — the cell is already located by the Event envelope's Realm.
-export function inviteLiveTargetCell(
-  accountId: Record<string, unknown>,
-): string {
-  const subject = compositeCellSubject([canonicalJson(accountId)]);
-  return `ak:cell:ak.component.invite.live_target.v1:${subject}`;
-}
-
 export function serviceActorId(serviceId: string): ActorId {
   return { kind: "service", service_id: requireDidCoreId(serviceId) };
 }

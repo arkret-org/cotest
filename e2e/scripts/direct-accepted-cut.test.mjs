@@ -74,7 +74,7 @@ test("an absent original cut at its deadline fails and never takes a later succe
 
 test("a non-Realm or invalid acknowledged position fails before any observation", async () => {
   for (const invalid of [
-    { ...accepted, stream_ref: { kind: "circle", realm_id: "fixture-direct", circle_id: "circle" } },
+    { ...accepted, stream_ref: { kind: "sidecar", realm_id: "fixture-direct", sidecar_id: "fixture-sidecar" } },
     { ...accepted, stream_position: -1 },
   ]) {
     let reads = 0;

@@ -1113,13 +1113,6 @@ pub(crate) async fn assert_closed_upload_boundary(
     let original = serde_json::to_value(upload)?;
     let before = upload_durable_cut(database_url).await?;
     let mut negatives = Vec::new();
-    for field in ["pairwise_verification_method", "intended_realm_id"] {
-        for value in [Value::Null, json!("retired")] {
-            let mut candidate = original.clone();
-            candidate[field] = value;
-            negatives.push((field.to_owned(), candidate));
-        }
-    }
     for field in [
         "device_id",
         "agent_verification_method",

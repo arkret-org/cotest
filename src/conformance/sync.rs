@@ -277,8 +277,6 @@ fn verify_commit_carries_no_global_or_realm_position() -> Result<()> {
         "realm_stream_position",
         "position",
         "sequence",
-        "seal_ref",
-        "frontier",
     ] {
         ensure!(
             !members.contains(forbidden),

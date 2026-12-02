@@ -39,6 +39,6 @@ test("patch descendants and explicit aggregate matchers are checked", () => {
   ]) assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch } }).some(v => v.id === "patch:metadata.fields.assignee"));
   assert.deepEqual(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch: { metadata: { fields: { jira_status: "custom" } } } } }), []);
   assert.ok(scanner.scanEvent({ kind: "ak.strand.update", payload: { patch: { metadata: { fields: { status: "closed" } } } } }).some(v => v.id === "metadata.fields.status"));
-  assert.ok(scanner.scan({ allowed_circle_refs: [] }, "schema_instance", "grant-constraint.schema.json").some(v => v.id === "grant_constraint_single_kind_refs_to_ids"));
+  assert.ok(scanner.scan({ allowed_strand_refs: [] }, "schema_instance", "grant-constraint.schema.json").some(v => v.id === "grant_constraint_single_kind_refs_to_ids"));
   assert.deepEqual(scanner.scan({ type: "about:blank" }, "http_response", "http-problem-details.schema.json"), []);
 });

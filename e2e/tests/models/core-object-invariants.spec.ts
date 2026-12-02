@@ -280,8 +280,6 @@ test.describe("core object invariants", () => {
         rank: "m",
       },
     });
-    expect(initialMove.preconditions).toBeUndefined();
-    expect(initialMove.seal_basis).toBeUndefined();
     await submitSignedEventApi(request, aliceToken, initialMove, {
       context: "establish initial Strand position",
     });

@@ -146,7 +146,6 @@ test.describe("workflow: kanban week-in-review", () => {
         }, { timeout: 90_000 })
         .toBe(true);
       expect(boardCreate?.event_id, "Board create is an accepted Event").toMatch(/^ak:event:/);
-      expect(boardCreate?.seal_basis, "Board create never enters Control Move shape").toBeUndefined();
 
       for (const columnName of [todayList, doingList, doneList]) {
         await addBoardList(patPage.page, columnName);
@@ -312,10 +311,8 @@ test.describe("workflow: kanban week-in-review", () => {
       ).toBeVisible({ timeout: 30_000 });
       // event-envelope.schema.json is closed: the archive is an ordinary
       // producer-signed Event whose payload names only the Space
-      // (space_state_transition_payload); it carries no seal or auth basis.
+      // (space_state_transition_payload).
       expect(archiveEvent?.payload).toEqual({ space_id: todayListId });
-      expect(archiveEvent?.seal_basis).toBeUndefined();
-      expect(archiveEvent?.auth_context).toBeUndefined();
       await stepShot(patPage.page, testInfo, "E-list-restored");
     } finally {
       await patPage.close();

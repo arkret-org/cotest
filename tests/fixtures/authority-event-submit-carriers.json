@@ -14,13 +14,12 @@
   "required_static_cases": [
     "self_and_peer_closed_unions",
     "approval_signature_sidecar_reuse",
-    "replication_exact_source_event_commit_witness",
+    "replication_exact_source_event_and_commit",
     "replication_bound_1_through_100",
     "direct_conversation_four_event_order",
-    "direct_conversation_receipt_and_authority_evidence",
+    "direct_conversation_commits_and_authority_evidence",
     "membership_compensation_self_and_peer",
-    "typed_dependency_missing_problem",
-    "forbid_partial_accepted_arrays"
+    "typed_dependency_missing_problem"
   ],
   "non_claims": [
     "no_live_station_was_started",

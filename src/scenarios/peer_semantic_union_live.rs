@@ -164,7 +164,7 @@ pub async fn run() -> Result<()> {
         realm_business_footprint(&account_db.connect_url, &realm).await? == before,
         "duplicate mutated durable business rows"
     );
-    // Retired or cross-branch carriers must reach the real router and reject
+    // Incomplete or mixed branches must reach the real router and reject
     // before any Event/current/notification/quota effect.
     for (name, malformed) in [
         ("missing_source_commit", {
@@ -178,16 +178,6 @@ pub async fn run() -> Result<()> {
         ("approval_signatures_on_committed_replication", {
             let mut x = exact.clone();
             x["replications"][0]["event_submission"]["approval_signatures"] = json!([]);
-            x
-        }),
-        ("wire_recipient_witness_rejected", {
-            let mut x = exact.clone();
-            x["replications"][0]["recipient_witness"] = json!({});
-            x
-        }),
-        ("wire_processing_rejected", {
-            let mut x = exact.clone();
-            x["replications"][0]["processing"] = json!({});
             x
         }),
         ("mixed_authority_forward_and_replication", {

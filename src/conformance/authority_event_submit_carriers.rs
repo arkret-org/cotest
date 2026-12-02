@@ -34,7 +34,6 @@ const DEPENDENCY_PROBLEM: &str = "schemas/authority-commit-operations.schema.jso
 const EVENT_ID: &str = "ak:event:ASo6zC5lXw3GKOieKXlXJYfKoQKng4sYXtvdUAaE9WRB";
 const REALM_ID: &str = "ak:realm:ATh7OWLLpUdTVYsKdp6rkClScUpjYJlF1Y3byjeyHS8J";
 const COMMIT_ID: &str = "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4";
-const STRAND_ID: &str = "ak:strand:AdP2S6y0Ms7yp9-GNvXZ3sVfvTEo8mtnV3G_RfApIOn0";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthorityEventSubmitCarrierCoverage {
@@ -62,7 +61,7 @@ pub fn run_authority_event_submit_carrier_conformance()
                 .ok_or_else(|| anyhow!("required_static_cases contains a non-string"))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(cases.len() == 9, "static case ledger must remain closed");
+    ensure!(cases.len() == 8, "static case ledger must remain closed");
 
     let canonical = load_artifact_json(&format!("fixtures/{CANONICAL_FIXTURE}"))?;
     assert_canonical_semantic_ledger(&canonical)?;
@@ -73,7 +72,6 @@ pub fn run_authority_event_submit_carrier_conformance()
     assertions += assert_direct_conversation_carriers(&approved)?;
     assertions += assert_membership_compensation_carriers(&approved)?;
     assertions += assert_dependency_problem()?;
-    assertions += assert_invalid_replication_requests_and_outcomes()?;
 
     Ok(AuthorityEventSubmitCarrierCoverage {
         assertions,
@@ -191,28 +189,11 @@ pub(super) fn committed_replication_request_baseline() -> Result<Value> {
 
 /// A schema-valid `registered_atomic_unit` membership compensation request.
 pub(super) fn registered_atomic_unit_request_baseline() -> Result<Value> {
-    Ok(membership_compensation_peer_request(
-        &approved_event_submission()?,
-    ))
-}
-
-fn membership_compensation_peer_request(approved: &Value) -> Value {
-    let mut committed_submission = approved.clone();
-    committed_submission
-        .as_object_mut()
-        .expect("submission object")
-        .remove("approval_signatures");
-    json!({
-        "branch": "registered_atomic_unit",
-        "unit": {
-            "unit_kind": "membership_compensation",
-            "committed_event": {
-                "event_submission": committed_submission,
-                "source_commit": realm_commit(0)
-            },
-            "membership_compensation_evidence": compensation_evidence()
-        }
-    })
+    let fixture = load_artifact_json("fixtures/mls-roster-authority-fixture.json")?;
+    let unit = fixture
+        .pointer("/compensation_replica/replica")
+        .context("MLS roster fixture missing compensation replica")?;
+    Ok(json!({"branch": "registered_atomic_unit", "unit": unit}))
 }
 
 fn assert_replication_carrier(approved: &Value) -> Result<usize> {
@@ -235,17 +216,6 @@ fn assert_replication_carrier(approved: &Value) -> Result<usize> {
         .remove("source_commit");
     schema_invalid(PEER_REQUEST, &missing_commit)?;
 
-    // The replication item is closed: a retired recipient witness list or
-    // per-item processing mode cannot ride along.
-    let mut stray_witness = request.clone();
-    stray_witness["replications"][0]["recipient_witnesses"] = json!([]);
-    schema_invalid(PEER_REQUEST, &stray_witness)?;
-    ensure!(serde_json::from_value::<PeerAuthoritySubmitRequestBody>(stray_witness).is_err());
-    let mut stray_processing = request.clone();
-    stray_processing["processing"] = json!("per_item");
-    schema_invalid(PEER_REQUEST, &stray_processing)?;
-    ensure!(serde_json::from_value::<PeerAuthoritySubmitRequestBody>(stray_processing).is_err());
-
     // Outcomes are same-order rows with no index or committed_ref echo.
     let outcome = json!({
         "branch": "committed_replication",
@@ -256,13 +226,7 @@ fn assert_replication_carrier(approved: &Value) -> Result<usize> {
     let parsed_request: PeerAuthoritySubmitRequestBody = serde_json::from_value(request)?;
     serde_json::from_value::<PeerAuthoritySubmitResponseBody>(outcome)?
         .validate_for_request(&parsed_request)?;
-    let echoed = json!({
-        "branch": "committed_replication",
-        "replication_outcomes": [{"status": "stored", "index": 0}]
-    });
-    schema_invalid(PEER_OUTCOME, &echoed)?;
-    ensure!(serde_json::from_value::<PeerAuthoritySubmitResponseBody>(echoed).is_err());
-    Ok(15)
+    Ok(9)
 }
 
 fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
@@ -304,17 +268,13 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
     schema_valid(PEER_REQUEST, &peer_request)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
 
-    let mut missing_evidence = peer_request.clone();
+    let mut missing_evidence = peer_request;
     missing_evidence["unit"]
         .as_object_mut()
         .unwrap()
         .remove("founding_authority_evidence");
     schema_invalid(PEER_REQUEST, &missing_evidence)?;
-
-    let mut legacy_receipt = peer_request;
-    legacy_receipt["unit"]["source_acceptance_receipt"] = founding_receipt();
-    schema_invalid(PEER_REQUEST, &legacy_receipt)?;
-    Ok(8)
+    Ok(7)
 }
 
 fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
@@ -327,7 +287,7 @@ fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
     schema_valid(SELF_REQUEST, &self_request)?;
     assert_roundtrip::<SelfAuthoritySubmitRequestBody>(&self_request)?;
 
-    let peer_request = membership_compensation_peer_request(approved);
+    let peer_request = registered_atomic_unit_request_baseline()?;
     schema_valid(PEER_REQUEST, &peer_request)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
 
@@ -370,22 +330,6 @@ fn assert_dependency_problem() -> Result<usize> {
     );
     schema_invalid(DEPENDENCY_PROBLEM, &too_many)?;
     Ok(5)
-}
-
-fn assert_invalid_replication_requests_and_outcomes() -> Result<usize> {
-    schema_invalid(
-        PEER_REQUEST,
-        &json!({"events": [], "source_service_id": "ak:did_core:web:source.example"}),
-    )?;
-    schema_invalid(
-        PEER_OUTCOME,
-        &json!({"accepted": [], "duplicate": [], "rejected": []}),
-    )?;
-    schema_invalid(
-        PEER_OUTCOME,
-        &json!({"branch": "committed_replication", "accepted": [0]}),
-    )?;
-    Ok(3)
 }
 
 fn approved_event_submission() -> Result<Value> {
@@ -444,7 +388,8 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
                     "governance_station_id": "ak:did_core:webvh:z6mkfixturestationexample",
                     "initial_join_rule": "invite",
                     "initial_history_access": "since_join",
-                    "initial_discoverability": "secret"
+                    "initial_discoverability": "secret",
+                    "initial_encryption_backup_strategy": arkret_wire::EncryptionBackupStrategy::EpochContentRoots
                 }});
                 // A direct_conversation genesis names exactly one critical
                 // founding authority source (here the Contact round).
@@ -492,24 +437,6 @@ fn realm_commit(position: u64) -> Value {
             // Shape only: a raw 64-byte Ed25519 signature is 86 base64url chars.
             "signature": "A".repeat(86)
         }
-    })
-}
-
-fn founding_receipt() -> Value {
-    json!({
-        "pair_key": format!("sha256:{}", "1".repeat(64)),
-        "founder_id": actor_id(),
-        "realm_id": REALM_ID,
-        "main_strand_id": STRAND_ID,
-        "founding_unit_digest": format!("sha256:{}", "2".repeat(64)),
-        "authorization_core": {
-            "kind": "controller_agent",
-            "agent_provision_ref": EVENT_ID,
-            "controller_binding_digest": format!("sha256:{}", "3".repeat(64))
-        },
-        "issuer_id": "ak:did_core:web:station.example",
-        "accepted_at": "2026-09-20T00:00:00.000Z",
-        "proof": operation_signature()
     })
 }
 

@@ -240,7 +240,7 @@ conformance_test!(
 
 conformance_test!(
     /// C40.5 — security negative profile vectors. Hard-fails bad signatures,
-    /// canonical-byte conflicts, schema/payload violations, retired requirement carriers,
+    /// canonical-byte conflicts, schema/payload violations,
     /// and query-string auth leakage.
     security_negative_profile_suite_matches_reference_semantics,
     "security_negative_profile",

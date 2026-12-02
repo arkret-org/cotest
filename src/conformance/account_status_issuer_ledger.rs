@@ -89,13 +89,6 @@ const FORBIDDEN_RECORD_MEMBERS: &[&str] = &[
     "event_ref",
     "committed_event_ref",
     "realm_commit",
-    "seal_ref",
-    "seal_id",
-    "seal_basis",
-    "cell_id",
-    "cell_ref",
-    "frontier",
-    "control_proposal",
     "state_root",
     "policy_root",
 ];

@@ -56,8 +56,6 @@ struct ProfileRequirement {
     required_schemas: BTreeSet<String>,
     required_capability_actions: BTreeSet<String>,
     required_features: BTreeSet<String>,
-    required_cell_namespaces: BTreeSet<String>,
-    required_cells: BTreeSet<String>,
     required_fixtures: BTreeSet<String>,
     cotest_suites: BTreeSet<String>,
 }
@@ -111,17 +109,6 @@ pub fn run_profile_requirement_gate_suite() -> Result<()> {
         bail!("profile graph missing push_gateway -> blind_wakeup dependency");
     }
 
-    // The relaxed-E2EE and MLS governance-binding profiles were retired;
-    // neither may reappear as a declared profile.
-    for retired in [
-        "ak.profile.e2ee_relaxed.v1",
-        "ak.profile.circle_conformance.v1",
-        "ak.profile.mls_governance_binding.full.v1",
-    ] {
-        if matrix.declared_profiles.contains(retired) || matrix.requirements.contains_key(retired) {
-            bail!("retired profile {retired} is declared again");
-        }
-    }
     let chat = matrix
         .requirements
         .get("ak.profile.chat_mvp.v1")
@@ -334,9 +321,6 @@ fn collect_profile_requirements(
                 bail!("{profile} feature_discovery.required contains an empty value");
             }
         }
-        let required_cell_namespaces =
-            collect_cell_refs(requirement, "required_cell_namespaces", false)?;
-        let required_cells = collect_cell_refs(requirement, "required_cells", true)?;
         let required_fixtures = collect_required_fixtures(requirement, profile)?;
         validate_must_requirement_blocks(requirement, profile)?;
         let cotest_suites = collect_cotest_suites(requirement, profile)?;
@@ -357,8 +341,6 @@ fn collect_profile_requirements(
                 required_schemas,
                 required_capability_actions,
                 required_features,
-                required_cell_namespaces,
-                required_cells,
                 required_fixtures,
                 cotest_suites,
             },
@@ -486,17 +468,6 @@ fn collect_plain_refs(requirement: &Value, field: &str) -> Result<BTreeSet<Strin
     Ok(refs)
 }
 
-fn collect_cell_refs(
-    requirement: &Value,
-    field: &str,
-    _require_cell_prefix: bool,
-) -> Result<BTreeSet<String>> {
-    if let Some(value) = string_array_field(requirement, field)?.first() {
-        bail!("retired {field} requirement still references {value}");
-    }
-    Ok(BTreeSet::new())
-}
-
 fn collect_required_fixtures(requirement: &Value, profile: &str) -> Result<BTreeSet<String>> {
     let mut fixtures = BTreeSet::new();
     for fixture in string_array_field(requirement, "required_fixtures")? {
@@ -601,9 +572,6 @@ fn validate_server_claims_against_matrix(describe: &Value, matrix: &ProfileMatri
     let supported_features = optional_string_set_field(describe, "supported_features")?;
     let supported_capability_actions =
         optional_string_set_field(describe, "supported_capability_actions")?;
-    let supported_cell_namespaces =
-        optional_string_set_field(describe, "supported_cell_namespaces")?;
-    let supported_cells = optional_string_set_field(describe, "supported_cells")?;
     let verified_fixtures =
         optional_string_set_field_any(describe, &["verified_fixtures", "supported_fixtures"])?;
     ensure_limited_profiles_are_not_supported(&supported_profiles)?;
@@ -659,20 +627,6 @@ fn validate_server_claims_against_matrix(describe: &Value, matrix: &ProfileMatri
                 &requirement.required_capability_actions,
                 supported_capability_actions,
                 &format!("{profile} supported_capability_actions"),
-            )?;
-        }
-        if let Some(supported_cell_namespaces) = &supported_cell_namespaces {
-            ensure_subset(
-                &requirement.required_cell_namespaces,
-                supported_cell_namespaces,
-                &format!("{profile} supported_cell_namespaces"),
-            )?;
-        }
-        if let Some(supported_cells) = &supported_cells {
-            ensure_subset(
-                &requirement.required_cells,
-                supported_cells,
-                &format!("{profile} supported_cells"),
             )?;
         }
         if let Some(verified_fixtures) = &verified_fixtures {

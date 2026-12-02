@@ -57,18 +57,6 @@
       ],
       "tests": [
         {
-          "path": "arkret-spec/tools/test_event_admission_contract.py",
-          "symbol": "test_retired_applet_provision_semantic_ref_is_rejected",
-          "kind": "contract",
-          "covers": "旧 provision role 的 critical true/false 拒绝；正式 schema 回归，不授生产验收。"
-        },
-        {
-          "path": "arkret-rust-sdk/crates/identity/src/realm_authority_chain/tests.rs",
-          "symbol": "retired_applet_pcr_cannot_establish_signed_current_or_handoff_authority",
-          "kind": "contract",
-          "covers": "旧 Applet PCR 的真实签名链仍不能建立 current 或 handoff 权威；最终 SDK 来源必须重跑。"
-        },
-        {
           "path": "arkret-rust-sdk/crates/schema/tests/capability_registry_contract.rs",
           "symbol": "only_registered_creation_approvals_use_an_explicit_administrator_grant",
           "kind": "contract",

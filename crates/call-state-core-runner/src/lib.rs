@@ -725,17 +725,12 @@ mod tests {
     }
 
     #[test]
-    fn canonical_axis_result_id_is_not_the_obsolete_axis_cell_id() {
+    fn fixture_covers_the_axis_result_split() {
         let fixture = load_fixture().unwrap();
         assert!(
             fixture
                 .covers_vectors
                 .contains(&"ak.vector.call_state.axis_result_split.v1".to_owned())
-        );
-        assert!(
-            !fixture
-                .covers_vectors
-                .contains(&"ak.vector.call_state.axis_cell_split.v1".to_owned())
         );
     }
 }

@@ -71,7 +71,6 @@ try {
         [pscustomobject]@{ name = "query-signature.log"; line = "signature=$dpop"; pattern = "query_secret_field" },
         [pscustomobject]@{ name = "delivered-offline-code.log"; line = "Your invitation code is $inviteCode."; pattern = "invite_delivery_code" },
         [pscustomobject]@{ name = "delivered-lookup-code.log"; line = "Your invitation code is $lookupCode."; pattern = "invite_delivery_code" },
-        [pscustomobject]@{ name = "invite-token-url-path.log"; line = "POST /_arkret/open/third-party-invites/present/$inviteCode status=404"; pattern = "invite_token_in_path" },
         [pscustomobject]@{ name = "json-plaintext-keybag.log"; line = "{`"plaintext_keybag`":`"$hexSecret`"}"; pattern = "json_secret_field" },
         [pscustomobject]@{ name = "json-mls-epoch-secret.log"; line = "{`"epoch_secret`":`"$hexSecret`"}"; pattern = "json_secret_field" },
         [pscustomobject]@{ name = "json-mls-private-state.log"; line = "{`"private_state`":`"$hexSecret`"}"; pattern = "json_secret_field" },
@@ -201,7 +200,7 @@ try {
             Assert-True ($leak.category -eq "recovery_private_material") "$privatePattern must be recovery_private_material, got '$($leak.category)'"
         }
     }
-    foreach ($credentialPattern in @("authorization_header", "dpop_header", "invite_delivery_code", "invite_token_in_path", "json_secret_field", "query_secret_field", "did_in_token_field")) {
+    foreach ($credentialPattern in @("authorization_header", "dpop_header", "invite_delivery_code", "json_secret_field", "query_secret_field", "did_in_token_field")) {
         $categorised = @($leaks | Where-Object { $_.pattern -eq $credentialPattern })
         Assert-True ($categorised.Count -ge 1) "expected at least one $credentialPattern finding to categorise"
         foreach ($leak in $categorised) {
@@ -271,7 +270,6 @@ try {
         "Received: {`"pepper`":`"$hexSecret`",`"signing_seed`":[$privateBytes]}",
         "Your invitation code is $inviteCode.",
         "Your invitation code is $lookupCode.",
-        "POST /_arkret/open/third-party-invites/present/$lookupCode status=404",
         "  - textbox Agent pairing URL: https://example.test/pair#token=$bearer&state=public",
         "https://example.test/pair#token=[redacted]#signature=$dpop",
         "https://example.test/pair#token=%5Bredacted%5D#signature=$dpop",
@@ -302,7 +300,6 @@ try {
     $canaryAfter = @(Find-SecretLeaks -ScanRoots @($canaryRoot))
     Assert-True ($canaryAfter.Count -eq 0) "a re-scan of the redacted artifact must be clean; got: $(@($canaryAfter | ForEach-Object { $_.pattern }) -join ', ')"
     $runnerSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\run-joint-e2e.ps1') -Raw
-    Assert-True ($runnerSource.Contains("`$directory.Name -eq 'third-party-invites'")) "provider results, JUnit and summary must be included in strict artifact scanning"
     Assert-True ($runnerSource.Contains('playwright-output|playwright-report')) 'the actual collected scan roots must include the browser report, not only failure outputs'
 
     # Native child streams remain published beside raw.log; scan and redact

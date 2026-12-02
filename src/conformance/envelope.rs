@@ -196,17 +196,6 @@ fn validate_event_envelope(
     };
 
     let Some(kind_info) = event_kinds.get(kind) else {
-        // An unregistered kind the Event itself declares as a fail-closed
-        // critical extension is an unsupported *declared capability*, not a
-        // malformed envelope: api-conventions.md §5.1 binds
-        // `requirements.critical_extensions[]` to `unsupported_feature` and
-        // forbids substituting the two codes for one another.
-        if declares_unsupported_critical_extension(event, context)? {
-            return Ok(EventEnvelopeDecision::reject(
-                "unsupported_feature",
-                "unknown critical extension must fail closed",
-            ));
-        }
         return Ok(EventEnvelopeDecision::reject(
             "schema_violation",
             "Event.kind is not registered",
@@ -320,12 +309,6 @@ fn validate_event_envelope(
         return Ok(EventEnvelopeDecision::reject(
             "schema_violation",
             "semantic_refs[role=authorized_by] must contain immutable ak:grant: ids",
-        ));
-    }
-    if declares_unsupported_critical_extension(event, context)? {
-        return Ok(EventEnvelopeDecision::reject(
-            "unsupported_feature",
-            "unknown critical extension must fail closed",
         ));
     }
 
@@ -502,7 +485,6 @@ pub(crate) fn canonical_event_digest(event: &Value) -> Result<String> {
 
 struct EventEnvelopeContext {
     durable_history: bool,
-    supported_features: BTreeSet<String>,
     max_canonical_bytes: usize,
 }
 
@@ -510,7 +492,6 @@ impl EventEnvelopeContext {
     fn default_for_durable_history() -> Self {
         Self {
             durable_history: true,
-            supported_features: BTreeSet::new(),
             max_canonical_bytes: 1_048_576,
         }
     }
@@ -573,29 +554,6 @@ fn sample_envelope_event(kind: &str, created_at: &str, content: Value) -> Value 
         canonical_event_payload_digest(&event).expect("synthetic event is canonicalizable");
     event["producer_proof"]["event_digest"] = Value::String(digest);
     event
-}
-
-/// Whether the Event declares a fail-closed critical extension this receiver
-/// has not advertised. `requirements.critical_extensions` is the only carrier.
-fn declares_unsupported_critical_extension(
-    event: &Value,
-    context: &EventEnvelopeContext,
-) -> Result<bool> {
-    let declared = event
-        .get("requirements")
-        .and_then(|requirements| requirements.get("critical_extensions"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten();
-    for extension in declared {
-        let id = required_str(extension, "id")?;
-        if extension.get("fail_closed").and_then(Value::as_bool) == Some(true)
-            && !context.supported_features.contains(id)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn assert_event_decision(

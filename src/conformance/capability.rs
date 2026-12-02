@@ -166,7 +166,7 @@ fn boundary_fixtures() -> Vec<BoundaryFixture> {
     let mut out = Vec::new();
     // 1) Empty
     out.push(BoundaryFixture {
-        name: "empty_circle",
+        name: "empty_resource",
         target_len: 0,
         alphabet: Alphabet::Ascii,
         expected: Decision::Deny,

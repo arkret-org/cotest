@@ -1361,7 +1361,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await expect(publishCard.locator(".chat-message")
           .filter({ hasText: sharedBody })).toBeVisible({ timeout: 120_000 });
         expect(JSON.stringify(publishSubmission)).not.toMatch(
-          /sidecar_id|backing_circle|private_relation|exchange_id|private_history|context_locator/,
+          /sidecar_id|private_relation|exchange_id|private_history|context_locator/,
         );
         if (process.env.COTEST_SEARCH_ACCEPTANCE === "1") {
           await assertSidecarLocalSearchPrivacy(jointRealm, testInfo, sidecarPrompt,
@@ -2191,7 +2191,7 @@ async function assertSidecarNonDisclosure(
   expect(ordinaryMemberList.status(), ordinaryMemberListText).toBe(200);
   expect(ordinaryMemberListText).not.toContain(sidecarId);
   expect(ordinaryMemberListText).not.toMatch(
-    /backing_circle|private_strand|agent_sidecar_of|exchange_id/,
+    /private_strand|agent_sidecar_of|exchange_id/,
   );
 
   const anonymousView = await request.get(detailUrl);

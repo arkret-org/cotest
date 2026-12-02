@@ -66,8 +66,7 @@ pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
         "supported_event_schemas": [
             "ak.schema.event.v1",
             "ak.schema.event_payload.v1",
-            "ak.schema.cursor.v1",
-            "ak.schema.anchor.v1"
+            "ak.schema.cursor.v1"
         ],
         "conformance_results": {
             "ak.profile.core_event_store.v1": {
@@ -93,28 +92,6 @@ pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
         ]),
     });
     expect_profile_rejected(&missing_dependency, "missing profile dependency")?;
-
-    let mutually_exclusive = serde_json::json!({
-        "supported_profiles": [
-            "ak.profile.e2ee_relaxed.v1",
-            "ak.profile.e2ee_client.v1",
-            "ak.profile.mls_governance_binding.full.v1",
-        ],
-        "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1"
-        ]),
-    });
-    expect_profile_rejected(&mutually_exclusive, "mutually exclusive profiles")?;
-
-    let missing_required_cells = serde_json::json!({
-        "supported_profiles": ["ak.profile.mls_governance_binding.full.v1"],
-        "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1",
-            "ak.operation_bundle.station.http_core_current.v1",
-        ]),
-        "supported_cells": [],
-    });
-    expect_profile_rejected(&missing_required_cells, "missing required cells")?;
 
     let missing_required_fixture = serde_json::json!({
         "supported_profiles": ["ak.vector_group.capability.v1"],

@@ -66,7 +66,7 @@ class DirectOriginalOracleTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.validate()
 
     def test_wrong_scope_even_on_both_sides_is_rejected(self):
-        self.source["expected_commits"][0]["stream_ref"] = {"kind": "circle", "realm_id": REALM, "circle_id": "ak:circle:other"}
+        self.source["expected_commits"][0]["stream_ref"] = {"kind": "sidecar", "realm_id": REALM, "sidecar_id": REALM.replace("ak:realm:", "ak:sidecar:")}
         self.rows[0]["commit"] = copy.deepcopy(self.source["expected_commits"][0])
         with self.assertRaises(ValueError): self.validate()
 

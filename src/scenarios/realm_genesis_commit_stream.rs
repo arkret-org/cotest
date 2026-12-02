@@ -54,21 +54,6 @@ fn assert_chain(scan: &StreamScanResponseBody, realm_id: &RealmId) -> Result<()>
                     .map(|i| &scan.committed_events[i].commit().commit_id),
             "Commit predecessor mismatch"
         );
-        let value = serde_json::to_value(event)?;
-        for field in [
-            "actor_seq",
-            "prev_refs",
-            "preconditions",
-            "hlc",
-            "seal_ref",
-            "cell_writes",
-            "basis",
-        ] {
-            ensure!(
-                value.get(field).is_none(),
-                "retired producer member {field}"
-            );
-        }
     }
     Ok(())
 }

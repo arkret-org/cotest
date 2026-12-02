@@ -8,7 +8,6 @@ pub mod call_recording_live;
 pub mod certification_report;
 pub mod chaos_kill_midwrite;
 pub mod collaboration_workflow;
-pub mod consent_pairwise_isolation_live;
 pub mod contact_federation_live;
 pub mod cross_station_invite_join;
 pub mod cross_station_mls_genesis;

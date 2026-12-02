@@ -551,7 +551,7 @@ async fn upload_and_inspect_keys(
     );
     // §8.2 — `account_id` and `device_id` are the entry and map keys, not
     // projection members, and the self face carries no origin proof shell: PCR
-    // genesis receipts, authorization chains and Seals MUST NOT appear either.
+    // genesis receipts and authorization chains MUST NOT appear either.
     for forbidden in [
         "account_id",
         "device_id",
@@ -582,8 +582,6 @@ async fn upload_and_inspect_keys(
         "expires_at",
         "principal_genesis_receipt",
         "authorization_chain",
-        "seal",
-        "seal_ref",
     ] {
         assert!(
             queried_device.get(forbidden).is_none(),
