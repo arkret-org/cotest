@@ -626,7 +626,8 @@ def push_gateway_component_fixture():
         path = "/_arkret/edge/push/registrations:apply" if operation.endswith("apply_registration.v1") else "/_arkret/edge/push/notify"
         url = gateway_process["origin"] + path
         headers = {"host":"127.0.0.1:1234","arkret-operation":operation,"source-service-id":sender,
-                   "destination-service-id":destination,"signature":"component-signature","signature-input":"component-signature-input"}
+                   "destination-service-id":destination,"signature":f"component-signature-{name}",
+                   "signature-input":f"component-signature-input-{name}"}
         if operation.endswith("notify.v1"):
             headers["idempotency-key"] = value["notify_key"]
         ingress = {"public_target":url,"private_request_target":url,"request_headers":[[key,base64.b64encode(item.encode()).decode()] for key,item in headers.items()],
