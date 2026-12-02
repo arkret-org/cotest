@@ -93,7 +93,7 @@ pub(crate) async fn join_agent_and_consume(
     let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let mut claim: arkret_models_crypto::KeyPackagesClaimRequestBody = serde_json::from_value(
         json!({
-            "claim_request_id":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([47u8;16]),
+            "claim_request_id":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(uuid::Uuid::now_v7().as_bytes()),
             "target_agent_id":agent.agent_account.principal_id,
             "target_agent_verification_method":agent.verification_method,
             "target_agent_key_authorize_event_id":agent.key_authorization,
