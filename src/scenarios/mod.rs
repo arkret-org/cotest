@@ -80,4 +80,6 @@ pub mod private_read_marker_api;
 pub mod realm_links_live;
 pub mod realm_organization_account_live;
 pub mod realm_parent_membership_live;
+#[cfg(test)]
+mod session_budget_live;
 pub mod transport_negotiation_api;
