@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { openNewBoard, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
 import type { StrandTracksUpdatePayload } from "../../helpers/generated/spec-wire-objects";
 // Kanban end-to-end
@@ -14,10 +15,13 @@ import {
   type Locator,
   type Page,
 } from "../../helpers/arkret-test";
+import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { readOrdinaryHistoryDiagnostic } from "../../helpers/ordinary-history-diagnostics";
 import { colandBaseUrl } from "../../helpers/env";
 import { stepShot } from "../../helpers/screenshots";
 import {
   accountActorId,
+  assertAuthoritySubmitOutcome,
   authHeaders,
   canonicalJson,
   canonicalTimestamp,
@@ -107,7 +111,7 @@ async function waitForStrandProjection(
 }
 
 async function addCardThroughColumn(column: Locator, title: string) {
-  const titleInput = column.locator(".new-card-title-input").last();
+  const titleInput = column.getByRole("textbox", { name: "Card title", exact: true }).last();
   if (!(await titleInput.isVisible({ timeout: 250 }).catch(() => false))) {
     const addButton = column.locator(".add-card-button").last();
     await expect(addButton).toBeVisible({ timeout: 30_000 });
@@ -136,7 +140,7 @@ async function buildEncryptedBoardAndCard(
   await openNewBoard(page);
   await page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(`Enc Board ${stamp}`);
   await page.locator(".create-board-space-button").click();
-  await expect(page.locator(".kanban-empty-board")).toContainText(/No lists yet/, {
+  await expect(page.locator(".board-first-list")).toContainText(/No lists yet/, {
     timeout: 45_000,
   });
   const columnName = `Todo-${stamp}`;
@@ -265,7 +269,7 @@ test.describe("kanban end-to-end", () => {
         .locator(".new-board-title-input input, .new-board-title-input textarea")
         .fill(`Sprint 23 ${stamp}`);
       await alicePage.page.locator(".create-board-space-button").click();
-      await expect(alicePage.page.locator(".kanban-empty-board")).toContainText(
+      await expect(alicePage.page.locator(".board-first-list")).toContainText(
         /No lists yet/,
         { timeout: 30_000 },
       );
@@ -667,7 +671,7 @@ test.describe("kanban end-to-end", () => {
       await openNewBoard(alicePage.page);
       await alicePage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(`Column Drag ${stamp}`);
       await alicePage.page.locator(".create-board-space-button").click();
-      await expect(alicePage.page.locator(".kanban-empty-board")).toContainText(/No lists yet/, {
+      await expect(alicePage.page.locator(".board-first-list")).toContainText(/No lists yet/, {
         timeout: 30_000,
       });
 
@@ -728,7 +732,7 @@ test.describe("kanban end-to-end", () => {
       await openNewBoard(alicePage.page);
       await alicePage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(`Order Board ${stamp}`);
       await alicePage.page.locator(".create-board-space-button").click();
-      await expect(alicePage.page.locator(".kanban-empty-board")).toContainText(/No lists yet/, {
+      await expect(alicePage.page.locator(".board-first-list")).toContainText(/No lists yet/, {
         timeout: 30_000,
       });
       await expect
@@ -858,7 +862,7 @@ test.describe("kanban end-to-end", () => {
       await openNewBoard(alicePage.page);
       await alicePage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(`Enc Board ${stamp}`);
       await alicePage.page.locator(".create-board-space-button").click();
-      await expect(alicePage.page.locator(".kanban-empty-board")).toContainText(/No lists yet/, {
+      await expect(alicePage.page.locator(".board-first-list")).toContainText(/No lists yet/, {
         timeout: 45_000,
       });
 
@@ -1058,33 +1062,33 @@ test.describe("kanban end-to-end", () => {
 
       await alicePage.page.locator(".chat-input").fill(comment);
       await expect(alicePage.page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });
-      const messageCreate = alicePage.page.waitForResponse(
-        (response) =>
-          response.url().includes("/_arkret/self/events") &&
-          response.request().method() === "POST" &&
-          (response.request().postData() ?? "").includes("ak.message.create"),
-        { timeout: 60_000 },
-      );
-      await alicePage.page.locator(".send-chat-button").click();
+      const discussion = alicePage.page.locator(".card-detail-modal .chat-panel");
+      const originalDocument = await alicePage.page.evaluateHandle(() => document);
 
-      const response = await messageCreate;
-      const responseBody = await response.text();
-      expect(
-        responseBody.includes("content_encryption_floor_violation"),
-        `discussion comment hit the content-encryption floor: ${response.status()} ${responseBody.slice(0, 500)}`,
-      ).toBe(false);
-      expect(
-        response.status(),
-        `discussion ak.message.create should be accepted (encrypted), not rejected; body=${responseBody.slice(0, 500)}`,
-      ).toBeLessThan(400);
-      expect(
-        (response.request().postData() ?? "").includes(comment),
-        `comment leaked as plaintext into the ak.message.create body — realm not actually encrypted or client skipped MLS encryption`,
-      ).toBe(false);
+      const messageCreate = alicePage.page.waitForResponse(response =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
+        && decodeIngressEvents(response.request().postData()).some(event =>
+          event.kind === "ak.message.create" && event.realm_id === realmId), { timeout: 60_000 });
+      const [response] = await Promise.all([messageCreate, discussion.locator(".send-chat-button").click()]);
+      const original = decodeIngressEvents(response.request().postData()).find(event =>
+        event.kind === "ak.message.create" && event.realm_id === realmId)!;
+      expect(response.ok()).toBe(true);
+      expect(original.event_id).toBeTruthy();
+      expect(original.payload?.encrypted_content).toBeTruthy();
+      expect(response.request().postData()).not.toContain(comment);
+      const outcome = await response.json();
+      expect(outcome.status).toBe("committed");
+      assertAuthoritySubmitOutcome(outcome, original, "encrypted card discussion");
+      const evidence = testInfo.outputPath("card-discussion-commit.json");
+      await writeFile(evidence, JSON.stringify({ event_id: original.event_id, commit_id: outcome.commit.commit_id }));
+      await testInfo.attach("card-discussion-commit", { path: evidence, contentType: "application/json" });
 
-      await expect(alicePage.page.locator(".chat-panel")).toContainText(comment, {
-        timeout: 120_000,
-      });
+      await expect.poll(async () => {
+        const diagnostic = await readOrdinaryHistoryDiagnostic(alicePage.page, realmId, original.event_id);
+        return diagnostic.exact_committed_count;
+      }, { timeout: 120_000, message: "install the verified commit for the submitted message" }).toBe(1);
+      await expect(discussion.locator(".chat-message").filter({ hasText: comment })).toBeVisible();
+      expect(await originalDocument.evaluate(original => original === document)).toBe(true);
       expect(floorViolations, floorViolations.join("\n")).toEqual([]);
       await stepShot(alicePage.page, testInfo, "encrypted-discussion-comment");
     } finally {
