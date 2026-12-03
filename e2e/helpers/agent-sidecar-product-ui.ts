@@ -20,7 +20,7 @@ export async function openSavfoxArkretChannel(
   savfoxBaseUrl: string,
   savfoxToken: string,
 ): Promise<void> {
-  await savfox.goto(`${savfoxBaseUrl}/channels/edit/arkret`);
+  await savfox.goto(`${savfoxBaseUrl}/channels/edit/arkret`, { waitUntil: "domcontentloaded" });
   const tokenInput = savfox.getByLabel("Gateway token", { exact: true });
   const configureHeading = savfox.getByRole("heading", {
     name: "Configure channel", exact: true,
@@ -48,7 +48,7 @@ export async function openSavfoxArkretChannel(
   if (await missingConfiguration.isVisible()) {
     // An isolated gateway has no saved channel yet. Use the product's add
     // form instead of attempting to edit a nonexistent configuration.
-    await savfox.goto(`${savfoxBaseUrl}/channels/add`);
+    await savfox.goto(`${savfoxBaseUrl}/channels/add`, { waitUntil: "domcontentloaded" });
     await expect(configureHeading).toBeVisible({ timeout: 30_000 });
     await selectProductOptionByLabel(savfox.getByRole("combobox", {
       name: "Messaging platform", exact: true,
@@ -172,6 +172,15 @@ export async function provisionAgent(
   };
 }
 
+export async function reviewAgentApproval(controller: Page, requestId?: string): Promise<void> {
+  const list = controller.locator(".agent-approval-list");
+  const notice = requestId
+    ? list.getByRole("button", { name: requestId, exact: true })
+    : list.locator(".agent-approval-request");
+  await expect(notice).toHaveCount(1, { timeout: 120_000 });
+  await notice.click();
+  await expect(controller.locator(".agent-runtime-approval-dialog")).toBeVisible({ timeout: 120_000 });
+}
 
 export async function pairManagedSavfoxAgent(
   inkson: Page,
@@ -180,7 +189,7 @@ export async function pairManagedSavfoxAgent(
 ): Promise<void> {
   const approvalModal = inkson.locator(".agent-runtime-approval-dialog");
   await startSavfoxPairing(savfox, pairing.pairingLink);
-  await expect(approvalModal).toBeVisible({ timeout: 120_000 });
+  await reviewAgentApproval(inkson);
   await expect(inkson.locator(".device-pair-approval-code")).toHaveText(
     displayPairingCode(pairing.pairingCode),
   );

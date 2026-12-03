@@ -11,44 +11,39 @@ const chat = "ak:strand:notification-fixture";
 
 async function fixture(page, wrongRoute = false) {
   await page.route("https://notification-fixture.invalid/**", route => route.fulfill({
-    contentType: "text/html", body: `<button class="topbar-notifications-link" style="display:none">Mobile notifications</button>
-<button id="open" class="topbar-notifications-link">Notifications</button>
-<section class="notifications-drawer-panel" hidden><button id="close">Close</button>
-<div class="notification-item" aria-label="another-Realm"><button class="notification-open-chat" id="decoy">Open chat</button></div>
-<div class="notification-item" aria-label="${realm}"><button class="notification-open-chat" id="target">Open chat</button></div></section>
+    contentType: "text/html", body: `<button class="rail-private-chats" id="open">Private chats</button>
+<section class="private-chat-list" hidden>
+<button class="private-chat-row">Another peer</button><div class="notice-activity"><button class="notice-activity-toggle" id="decoy">Unread</button></div>
+<button class="private-chat-row is-active">Current peer</button><div class="notice-activity"><button class="notice-activity-toggle" id="toggle">Unread (1)</button>
+<div class="navigation-notice" hidden><button class="notice-source" id="target">Message</button></div></div></section>
 <div class="direct-structure"><select aria-label="Chat"><option value="main">Main</option><option value="${chat}">Actual chat, 1 unread</option></select></div>
 <script>
-window.closedByUser = 0;
 document.getElementById('open').onclick = () => document.querySelector('section').hidden = false;
+document.getElementById('toggle').onclick = () => document.querySelector('.navigation-notice').hidden = false;
 document.getElementById('decoy').onclick = () => history.pushState(null, '', '/wrong-realm');
 document.getElementById('target').onclick = () => {
   document.querySelector('select').value = ${JSON.stringify(chat)};
   document.querySelector('select').selectedOptions[0].textContent = 'Actual chat';
   history.pushState(null, '', ${JSON.stringify(wrongRoute ? '/wrong-route' : `/direct/${realm}/${chat}`)});
 };
-document.getElementById('close').onclick = () => { window.closedByUser++; document.querySelector('section').remove(); };
 </script>` }));
   await page.goto(`https://notification-fixture.invalid/direct/${realm}/main`);
 }
 
-test("a nonmodal notification uses the visible button, exact Realm and an explicit Close action", async () => {
+test("the active peer's unread activity opens the exact Chat", async () => {
   const page = await browser.newPage();
   try {
     await fixture(page);
     await openDirectChatNotification(page, realm, chat);
-    assert.equal(await page.evaluate(() => window.closedByUser), 1);
-    assert.equal(await page.locator('.notifications-drawer-panel').count(), 0);
     assert.equal(new URL(page.url()).pathname, `/direct/${realm}/${chat}`);
   } finally { await page.close(); }
 });
 
 
-test("a wrong notification route fails before the panel is dismissed", async () => {
+test("a notification that opens the wrong Chat fails verification", async () => {
   const page = await browser.newPage();
   try {
     await fixture(page, true);
     await assert.rejects(openDirectChatNotification(page, realm, chat));
-    assert.equal(await page.evaluate(() => window.closedByUser), 0);
-    assert.equal(await page.locator('.notifications-drawer-panel').isVisible(), true);
   } finally { await page.close(); }
 });

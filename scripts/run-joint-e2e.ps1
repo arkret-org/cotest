@@ -5812,6 +5812,8 @@ try {
                     script_path = (Join-Path $PSScriptRoot "control-joint-e2e-service.ps1")
                     state_path = (Join-Path $jointDir "controls\$($server.Name).json")
                     working_directory = if ($colandManaged.Kind -eq "process") { $colandManaged.WorkingDirectory } else { $null }
+                    executable_path = if ($generatedColandCommand -and $colandManaged.Kind -eq "process") { $colandBinary } else { $null }
+                    config_path = if ($generatedColandCommand -and $colandManaged.Kind -eq "process") { $serverArtifactLayouts[$server.Name].ColandConfigPath } else { $null }
                     command_log = if ($colandManaged.Kind -eq "process") { $colandManaged.CommandLog } else { $null }
                 } } else { $null }
             }

@@ -5,6 +5,7 @@ import { boardSwitcher, prepareBoardTitle, openNewBoard, addBoardList, fillCardN
 import { restartRunnerStation } from "../../helpers/station-runtime";
 import { proveKanbanHistoryTail, seedKanbanHistory } from "../../helpers/kanban-history";
 import { observeRequestCost } from "../../helpers/request-cost";
+import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { waitForDurableCurrentCut } from "../../helpers/durable-current-cut";
 import type { CommitStreamHead } from "../../helpers/generated/spec-wire-objects";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
@@ -177,43 +178,28 @@ async function readCreatorIntents(page: Page): Promise<Record<string, any>[]> {
 // accepted member-add Commit before the recipient reload/decrypt assertions.
 async function waitForMlsCommit(
   request: APIRequestContext,
-  session: DpopUserSession,
   realmId: string,
   recipientId: string,
   currentGrant: () => Promise<string>,
   minimumEpoch = 1,
+  afterPosition?: number,
 ): Promise<void> {
   await expect
-    .poll(
-      async () => {
-        const url = `${colandBaseUrl()}/_arkret/self/streams/scan`;
-        const response = await request.fetch(url, {
-          method: "POST",
-          data: canonicalJson({
-            realm_id: realmId,
-            stream_ref: { kind: "realm", realm_id: realmId },
-            after_position: null,
-            limit: 500,
-          }),
-          headers: {
-            "content-type": "application/json",
-            ...selfPathGrantHeaders({
-              deviceKey: session.deviceKey,
-              grantJwt: await currentGrant(),
-              method: "POST",
-              url,
-            }),
-          },
+    .poll(async () => {
+      for (;;) {
+        const page = await scanRealmStreamApi(request, await currentGrant(), realmId, {
+          limit: 500, afterPosition, waitForJoinedCut: true,
         });
-        if (response.status() !== 200) {
-          return `status ${response.status()}: ${await response.text()}`;
-        }
-        const body = await response.json();
-        return (body.committed_events ?? []).some(
-          (item: { event?: Record<string, any> }) =>
-            item.event?.kind === "ak.mls.commit" && Number(item.event.payload?.next_epoch) >= minimumEpoch,
-        );
-      },
+        if (page.events.some(event => event.kind === "ak.mls.commit"
+            && Number((event.payload as { next_epoch?: number })?.next_epoch) >= minimumEpoch)) return true;
+        const end = page.commits.at(-1);
+        if (!end) return false;
+        const next = Number(end.stream_position);
+        expect(next).toBeGreaterThan(afterPosition ?? -1);
+        afterPosition = next;
+        if (!page.truncated) return false;
+      }
+    },
       {
         timeout: 120_000,
         intervals: [1_000, 2_000, 5_000],
@@ -1675,6 +1661,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       const privateClaimQuery = /\/_arkret\/self\/keys\/keypackages\/claims\/query(?:\?.*)?$/;
       let privateClaimRouteOwner: Page | undefined;
       let historyStage = "before-seed";
+      let preJoinPosition = 0;
       let holdPrivateState = fault === "private-state-blocked";
       let privateReadCuts = 0;
 
@@ -1743,6 +1730,12 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(listId).toMatch(/^ak:space:/);
           await expect(alicePage.page.getByRole("button", { name: `Retained list ${stamp} (${listId})`, exact: true })).toBeVisible();
           retainedBoard = { boardId, listId: listId!, eventId: String(event.event_id), streamPosition: Number(outcome.commit.stream_position) };
+          const preJoin = await seedKanbanHistory(request,
+            { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
+          preJoinPosition = preJoin.last_seed_position;
+          expect(preJoinPosition).toBeGreaterThan(500);
+          await testInfo.attach("kanban-501-before-membership.json", {
+            contentType: "application/json", body: JSON.stringify(preJoin) });
         }
         await grantInviteConsentArkret(
           request,
@@ -1820,7 +1813,19 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           });
           privateClaimRouteOwner = bobPage.page;
         }
-        await bobPage.acceptInvite(realmId);
+        let membershipPosition: number | undefined;
+        if (requestCase || fault === "history-after-501") {
+          historyStage = "private-membership";
+          const admission = await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
+          membershipPosition = admission.stream_position;
+          if (fault === "history-after-501") {
+            expect(admission.stream_position).toBeGreaterThan(preJoinPosition);
+            await testInfo.attach("kanban-after-501-membership-commit.json", {
+              contentType: "application/json", body: JSON.stringify(admission) });
+          }
+        } else {
+          await bobPage.acceptInvite(realmId);
+        }
         if (outboundFault) {
           await outboundFault.waitForCut();
           if (fault === "retryable-unavailable") await alicePage.page.waitForTimeout(1_500);
@@ -1836,7 +1841,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         } else {
           await bobPage.gotoTimelineRealm(realmId);
         }
-        await waitForMlsCommit(request, aliceSession, realmId, bob.id, currentAliceGrant);
+        await waitForMlsCommit(request, realmId, bob.id, currentAliceGrant, 1, membershipPosition);
         await bobPage.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
         await bobPage.page.reload({ waitUntil: "domcontentloaded" });
         await bobPage.completeRecoveryKeySetupIfPrompted();
@@ -2222,7 +2227,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await carolPage.completeRecoveryKeySetupIfPrompted();
           await carolPage.acknowledgeRecommendedEncryptionPromptIfVisible();
           await carolPage.acceptInvite(realmId);
-          await waitForMlsCommit(request, aliceSession, realmId, carol.id, currentAliceGrant, 2);
+          await waitForMlsCommit(request, realmId, carol.id, currentAliceGrant, 2);
           await carolPage.gotoTimelineRealm(realmId);
           // Bob was not a new recipient of this Welcome. His durable epoch-one
           // group must apply the accepted tail, rather than borrow Carol's secret.

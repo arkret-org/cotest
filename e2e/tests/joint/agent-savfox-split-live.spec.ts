@@ -7,7 +7,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
+import { reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -300,11 +300,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         // notification projection.
         if (lifecycleEvidenceOnly) {
           await startSavfoxPairing(savfox, pairingLink);
-          await expect(approvalModal).toBeVisible({ timeout: 120_000 });
+          await reviewAgentApproval(inkson);
         } else {
           const listOutage = await failAgentListQuery(inkson);
           try {
             await startSavfoxPairing(savfox, pairingLink);
+            await reviewAgentApproval(inkson);
             await expect(
               approvalModal,
               `Agent detail reads during notification wakeup: ${approvalDetailStatuses.join(",") || "none"}`,
@@ -448,6 +449,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         if (lifecycleEvidenceOnly) {
           await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
           await startSavfoxPairing(savfox, replacementLink);
+          await reviewAgentApproval(inkson);
           await expect(approvalModal).toBeVisible({
             timeout: 3 * APPROVAL_FALLBACK_POLL_MS,
           });
@@ -473,13 +475,13 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             }, { timeout: 120_000 }).toBe(true);
             const outageEndsAt = Date.now() + 3 * APPROVAL_FALLBACK_POLL_MS;
             while (Date.now() < outageEndsAt) {
-              expect(await approvalModal.count()).toBe(0);
+              expect(await inkson.locator(".agent-approval-request, .agent-runtime-approval-dialog").count()).toBe(0);
               expect(listReadsDuringOutage, "supported notifications forbid list fallback").toBe(0);
               // This is an intentional fault duration, not a readiness delay.
               const remaining = outageEndsAt - Date.now();
               if (remaining > 0) await inkson.waitForTimeout(Math.min(1_000, remaining));
             }
-            expect(await approvalModal.count()).toBe(0);
+            expect(await inkson.locator(".agent-approval-request, .agent-runtime-approval-dialog").count()).toBe(0);
             expect(listReadsDuringOutage).toBe(0);
           } finally {
             inkson.off("request", observeList);
@@ -489,7 +491,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
             streamOutage.blockedCount(),
             "the notification transport must have been cut before creating the request",
           ).toBeGreaterThan(0);
-          await expect(approvalModal).toBeVisible({ timeout: 120_000 });
+          await reviewAgentApproval(inkson, retainedApprovalRequestId);
           expect(await pendingControllerApprovalId(request, jointRealm, replacementPairing))
             .toBe(retainedApprovalRequestId);
         }
@@ -1707,7 +1709,7 @@ async function pairNativeManagedSavfoxAgent(
 ): Promise<void> {
   await startSavfoxPairing(savfox, pairing.pairingLink);
   const retainedPairingInput = await savfox.getByLabel("Inkson pairing link", { exact: true }).inputValue();
-  await expect(controller.locator(".agent-runtime-approval-dialog")).toBeVisible({ timeout: 120_000 });
+  await reviewAgentApproval(controller);
   expect((await controller.locator(".device-pair-approval-code").innerText()).trim() === displayPairingCode(pairing.pairingCode)).toBe(true);
   await controller.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
   await expect(controller.locator(".agent-runtime-approval-dialog")).toHaveCount(0, { timeout: 180_000 });

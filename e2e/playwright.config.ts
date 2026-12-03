@@ -48,11 +48,11 @@ const tlsSpkiSha256 = process.env.COTEST_TLS_SPKI_SHA256?.trim();
 const chromiumLaunchArgs = tlsSpkiSha256
   ? [`--ignore-certificate-errors-spki-list=${tlsSpkiSha256}`]
   : [];
-if (process.env.COTEST_CHROMIUM_MANUAL_PROXY) {
+if (tlsSpkiSha256 && process.env.COTEST_BROWSER_NO_PROXY === "1") {
+  chromiumLaunchArgs.push("--no-proxy-server");
+} else if (process.env.COTEST_CHROMIUM_MANUAL_PROXY) {
   const { server, bypass } = JSON.parse(process.env.COTEST_CHROMIUM_MANUAL_PROXY);
   chromiumLaunchArgs.push(`--proxy-server=${server}`, `--proxy-bypass-list=${bypass}`);
-} else if (tlsSpkiSha256 && process.env.COTEST_BROWSER_NO_PROXY === "1") {
-  chromiumLaunchArgs.push("--no-proxy-server");
 }
 
 export default defineConfig({
