@@ -1,7 +1,7 @@
 // Real accepted MLS ciphertext; a new authorized Device has no group secrets.
 import { expect, test } from "../../helpers/arkret-test";
 import { createRealmViaApi, listRealmEventsViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
-import { resolveDefaultStrandId } from "../../helpers/coland-api";
+import { grantCapabilityEventApi, resolveDefaultStrandId } from "../../helpers/coland-api";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { nativeSearchEvidence } from "../../helpers/native-search-evidence";
 import { postponeSearchEncryptionPrompts } from "../../helpers/local-search";
@@ -93,5 +93,52 @@ test("0540 real local search never treats missing MLS keys or opaque ciphertext 
       contentType: "application/json",
     });
     await second.page.close();
+  }
+});
+
+test("2223 encrypted member search matches the masked body after a field grant", async ({ browser, request }) => {
+  test.setTimeout(1_200_000);
+  const holder = await createDpopUserSession(request, "field-search-member");
+  if (!holder) throw new Error("missing real issuer-backed member");
+  const open = await openDpopUserPageFromSession(browser, holder);
+  if (!open) throw new Error("member Device did not initialize");
+  try {
+    const realm = await open.page.createRealm({ title: "Member search fields", discoverability: "listed",
+      historyAccess: "since_join", mlsActivated: true });
+    const original = `private member body ${Date.now()}`;
+    await open.page.sendTimelineMessage(realm, original);
+    const page = open.page.page;
+    await page.keyboard.press("Control+F");
+    const panel = page.locator(".global-search-panel");
+    const query = async (text: string) => {
+      await panel.locator(".global-search-input").fill(text);
+      await panel.locator(".global-search-submit").click();
+    };
+    await query(original);
+    await expect(panel.locator(".global-search-result-snippet")).toHaveText(original);
+    const token = await issueUserSession(request, holder.user);
+    const source = (await listRealmEventsViaApi(request, token, realm)).filter(e => e.kind === "ak.message.create").at(-1);
+    if (typeof source?.event_id !== "string" || !source.payload || typeof source.payload !== "object") {
+      throw new Error("missing committed Message creation for the member search");
+    }
+    const eventId = source.event_id;
+    expect(source.payload).toHaveProperty("encrypted_content");
+    expect(source.payload).not.toHaveProperty("content");
+    await grantCapabilityEventApi(request, token, {
+      ownerId: holder.user.id, subjectId: holder.user.id, realmId: realm,
+      actions: ["ak.object.read_content"],
+      constraints: [{ constraint_kind: "field_access", effect: "allow",
+        sensitive_fields: ["content.body"], sensitive_handling: "redact" }],
+    });
+    await expect(async () => {
+      await query("redacted");
+      await expect(panel.locator(".global-search-result-snippet")).toHaveText("[redacted]", { timeout: 5000 });
+      await expect(panel.locator(".global-search-result-event-reference")).toHaveText(eventId);
+    }).toPass({ timeout: 120_000 });
+    await query(original);
+    await expect(panel.locator(".global-search-results-no-results")).toBeVisible();
+    await expect(panel.locator(".global-search-result-item")).toHaveCount(0);
+  } finally {
+    await open.page.close();
   }
 });

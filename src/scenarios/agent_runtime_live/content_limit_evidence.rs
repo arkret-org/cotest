@@ -28,7 +28,7 @@ fn consumed(rows: &serde_json::Value, grant: &arkret_wire::GrantId) -> Result<i6
         .sum()
 }
 
-async fn refused_message(
+pub(super) async fn refused_message(
     scene: &GrantFixture,
     runtime: &TestActorClient,
     event: &Event,

@@ -10,7 +10,7 @@ use super::_helpers::native_account::NativeAccountProvisioner;
 use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
 use crate::harness::ClientSession;
 
-async fn observation(
+pub(super) async fn observation(
     http: &reqwest::Client,
     issuer: &str,
     operation: &SessionBudgetOperation,

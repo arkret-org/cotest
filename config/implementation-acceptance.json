@@ -297,24 +297,83 @@
     {
       "task": "2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
       "criteria_count": 4,
-      "criteria_sha256": "b3e0c953ed38f7caf077b78700baf31007dd8a16985bae7ad46ae33a7d67a359",
-      "spec_refs": [],
+      "criteria_sha256": "0d31aedaa9a5b31b83aa4eae395daed817220e3c1172db61bab0e763fec5b885",
+      "spec_refs": [
+        "arkret-spec/spec/v1/zh/authz/constraint-schema.md",
+        "arkret-spec/spec/v1/zh/authz/capabilities.md"
+      ],
       "source_refs": [
         "arkret-work/tasks/impl-active/2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
-        "coland/Cargo.toml",
-        "garth/Cargo.toml",
-        "inkson/Cargo.toml",
         "arkret-rust-sdk/crates/policy/src/grant_evaluation.rs",
-        "coland/crates/storage/src/grant_evaluation.rs"
+        "arkret-rust-sdk/crates/policy/src/grant_authority.rs",
+        "coauth/crates/backend/src/handlers/arkret/session_grant/budget.rs",
+        "coland/crates/storage-postgres/src/committed_disclosure.rs",
+        "coland/crates/storage-postgres/src/object_projection_reads.rs",
+        "inkson/src/views/global_search.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "cotest/src/scenarios/session_budget_live.rs",
+          "symbol": "session_budget_survives_live_issuer_refresh_and_station_restart",
+          "kind": "live",
+          "covers": "Device issuer anchors and a committed message across refresh and restart."
+        },
+        {
+          "path": "cotest/src/scenarios/agent_runtime_live/content_grant_evidence.rs",
+          "symbol": "agent_message_advances_only_its_own_session_budget",
+          "kind": "live",
+          "covers": "Agent message refusal, durable commit and independent Agent and controller session activity."
+        },
+        {
+          "path": "coauth/crates/backend/src/handlers/arkret/tests.rs",
+          "symbol": "session_budget_tracks_only_first_confirmed_business_outcome",
+          "kind": "product",
+          "covers": "Concurrent receipt deduplication, rollback and late confirmation after logout."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "assigned_strand_field_rule_tracks_committed_relations",
+          "kind": "product",
+          "covers": "Committed Strand assignment gates the same write before and after assignment."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "realm_projection_resolves_the_actual_controller_from_the_accepted_root",
+          "kind": "product",
+          "covers": "Current root controller and ordinary reader on the Realm projection."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "committed_plain_message_proves_the_encryption_condition_on_its_own_selector",
+          "kind": "product",
+          "covers": "Read the canonical accepted plaintext under opposite encryption conditions."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "strand_projection_masks_signed_source_fields_at_the_read_cut",
+          "kind": "product",
+          "covers": "Redact and omit plaintext list fields, including the fallback for unconfigured hash."
+        },
+        {
+          "path": "inkson/src/views/global_search/session_tests.rs",
+          "symbol": "native_search_applies_sensitive_body_rules_before_query_matching",
+          "kind": "product",
+          "covers": "Native search matches only permitted rendered plaintext."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "same_scope_child_preserves_parent_selector_at_admission",
+          "kind": "product",
+          "covers": "Exact scope at regrant admission and omitted terminal permission."
+        }
+      ],
       "engineering_checks": [
         "Bind issuer-supplied temporal facts and constraint decisions to real consumers and verify redaction, hashing or omission at the plaintext output."
       ],
       "remaining_scenarios": [
-        "CP-C1：按0173修正Temporal evaluation_class与缓存依赖，在唯一SDK与实际consumer接入原授权接受、issuer原会话起点及单调活动事实；复用issuer ledger和既有认证部署内路径，不建立Station本地session authority或客户端heartbeat授权。区分明确无活动与事实缺失、sessionless与缺session、局部grant失败与issuer终态；覆盖UTC月末／零时长／准点到期、四种effect、跨grant与父级上限、刷新／重连／真实重启、迟到／并发／重放／时钟回退、跨完整Account／Device／Agent holder与撤销。源码中的Unknown不能当正向支持；静态规范fixture不能替代真实签发、耐久恢复与业务消费，缺事实继续unknown且拒绝类不消失。",
-        "CP-C2：沿实际目标核10个condition及authority scope／path的现行生产判据、当前来源、收窄／终端child与作用范围；确认缺口后在唯一SDK／实际事务consumer修复，不能以字段搜索无caller判死代码。",
-        "CP-C3：对真实明文输出方核sensitive_fields／handling，分别证明redact／hash／omit不泄漏原值、不可执行处理时omit及E2EE成员侧责任；共享matcher允许和普通对象redaction不算实现证据。",
+        "CP-C1 部分验收。本人设备在本地 Realm 发消息已有跨服务正向、局部到期、独立 grant、重复、故障补投和刷新／重启证据。Coauth 已验证注销后的迟到确认被拒。Coauth 已验证重复并发确认和时钟回退；Agent 首次拒绝、独立授权成功、主人会话隔离及新拒绝不续期已验证。剩余为已验证无会话的服务级正向、祖先预算和其它 issuer 终态。读取交付等待单独复审。[跨服务范围](../../reports/engineering/2026-12-03-2223-cross-service-session-budgets.md)",
+        "CP-C2：补真实加密原件的服务侧验收，核定 responsible、guardian 与 actor container 的权威事实。DID 路径等待规范裁决。",
+        "CP-C3：Coland 的 Strand 列表已验证标题打码、摘要删除及 hash 配置缺失时删除标题。Inkson 原生搜索也验证了先处理字段再匹配。Chrome 已验证真实 MLS 解密后的搜索，打码词命中同一事件，原词零命中。剩余为其它声明支持的明文入口。",
         "CP-C4：将真实正向／拒绝／unknown证据与声明绑定，复核跨平台依赖及必要资源成本；未知部署使用如实保留，不虚构全量core、HTTP／浏览器或joint通过。"
       ]
     },
