@@ -830,7 +830,7 @@ impl AgentRuntimeSession {
         let AgentProvisionResponseBody::Complete(complete) = complete else {
             bail!("the bound Agent completes provisioning: {complete:?}");
         };
-        if let Some(evidence) = evidence.as_deref_mut() {
+        if let Some(evidence) = evidence {
             evidence
                 .bound(server, controller, &complete, &commit_body)
                 .await?;
