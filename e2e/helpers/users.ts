@@ -1257,7 +1257,7 @@ export class JointUserPage {
   }
 
   // Accept a pending Realm invite through the visible inkson notification UI.
-  async acceptInviteFromNotifications(realmId: string) {
+  async acceptInviteFromNotifications(realmId: string, preparePrivateOriginal = false) {
     // Inkson imports `/_arkret/self/authz/invites` only during the initial
     // notification bootstrap. If navigation wins the race with invite
     // projection, repeatedly clicking the UI refresh cannot recover that
@@ -1310,6 +1310,10 @@ export class JointUserPage {
     }
     await expect(target).toHaveCount(1);
     await target.getByRole("button", { name: "Join Realm", exact: true }).click();
+    if (preparePrivateOriginal) {
+      await expect(target).toContainText("Signed membership Event saved on this device.");
+      return;
+    }
     await expect(target).toHaveCount(0, { timeout: 90_000 });
   }
 
@@ -1446,7 +1450,7 @@ export class JointUserPage {
     await closeUser(this.session);
   }
 
-  private async dismissPassiveBlockingPrompts(completeRecoveryKeySetup = true): Promise<boolean> {
+  async dismissPassiveBlockingPrompts(completeRecoveryKeySetup = true): Promise<boolean> {
     return await this.dismissCreateRealmBlockingPrompts({
       completeRecoveryKeySetup,
       allowPassivePromptDismissal: true,

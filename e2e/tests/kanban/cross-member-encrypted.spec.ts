@@ -5,6 +5,7 @@ import { boardSwitcher, prepareBoardTitle, openNewBoard, addBoardList, fillCardN
 import { restartRunnerStation } from "../../helpers/station-runtime";
 import { proveKanbanHistoryTail, seedKanbanHistory } from "../../helpers/kanban-history";
 import { observeRequestCost } from "../../helpers/request-cost";
+import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { waitForDurableCurrentCut } from "../../helpers/durable-current-cut";
 import type { CommitStreamHead } from "../../helpers/generated/spec-wire-objects";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
@@ -1743,6 +1744,11 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(listId).toMatch(/^ak:space:/);
           await expect(alicePage.page.getByRole("button", { name: `Retained list ${stamp} (${listId})`, exact: true })).toBeVisible();
           retainedBoard = { boardId, listId: listId!, eventId: String(event.event_id), streamPosition: Number(outcome.commit.stream_position) };
+          const preJoin = await seedKanbanHistory(request,
+            { ...aliceSession, ...await alicePage.currentSessionGrantOptions() }, realmId);
+          expect(preJoin.last_seed_position).toBeGreaterThan(500);
+          await testInfo.attach("kanban-501-before-membership.json", {
+            contentType: "application/json", body: JSON.stringify(preJoin) });
         }
         await grantInviteConsentArkret(
           request,
@@ -1820,7 +1826,11 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           });
           privateClaimRouteOwner = bobPage.page;
         }
-        await bobPage.acceptInvite(realmId);
+        if (requestCase || fault === "history-after-501") {
+          await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
+        } else {
+          await bobPage.acceptInvite(realmId);
+        }
         if (outboundFault) {
           await outboundFault.waitForCut();
           if (fault === "retryable-unavailable") await alicePage.page.waitForTimeout(1_500);

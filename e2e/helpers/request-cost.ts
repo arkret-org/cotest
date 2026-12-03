@@ -2,7 +2,8 @@ import type { Page, Request, WebSocket } from "@playwright/test";
 
 type PublicScanCost = { realm: string; scope: "realm" | "sidecar";
   target: string; direction: "after" | "before"; position: string | null; limit: number };
-type CostPhase = "same-cut" | "ordinary-messages" | "real-lifecycle" | "board-switches";
+type CostPhase = "same-cut" | "ordinary-messages" | "real-lifecycle" | "board-switches"
+  | "open-history" | "history-visible" | "quiet-start" | "quiet-end";
 
 // Only a public coordinate projection leaves the observer; no raw body or
 // arbitrary property is retained, including for a malformed outgoing request.
@@ -27,7 +28,7 @@ function publicScanCost(request: Request): PublicScanCost | null {
 }
 
 type HttpCost = { method: string; origin: string; path: string; started_ms: number; elapsed_ms: number | null;
-  failed: boolean; response_body_bytes: number | null; response_header_bytes: number | null;
+  failed: boolean; status: number | null; response_body_bytes: number | null; response_header_bytes: number | null;
   request_body_bytes: number | null; request_header_bytes: number | null; rows: number | null;
   public_scan: PublicScanCost | null };
 type SocketCost = { origin: string; path: string; opened_ms: number; sent_frames: number; received_frames: number;
@@ -57,7 +58,7 @@ export function observeRequestCost(page: Page) {
     const { origin, pathname: path } = new URL(request.url());
     if (!path.startsWith("/_arkret/")) return;
     requests.set(request, { method: request.method(), origin, path, started_ms: elapsed(), elapsed_ms: null,
-      failed: false, response_body_bytes: null, response_header_bytes: null,
+      failed: false, status: null, response_body_bytes: null, response_header_bytes: null,
       request_body_bytes: null, request_header_bytes: null, rows: null,
       public_scan: request.method() === "POST" && path === "/_arkret/self/streams/scan"
         ? publicScanCost(request) : null });
@@ -84,12 +85,15 @@ export function observeRequestCost(page: Page) {
         row.request_body_bytes = known(sizes.requestBodySize);
         row.request_header_bytes = known(sizes.requestHeadersSize);
       } catch { /* Unavailable transport sizes remain null. */ }
-      if (failed || !key && !/\/(scan|snapshot|current)$/.test(row.path)) return;
+      const snapshot = row.path === "/_arkret/self/realm-state-snapshot/head";
       try {
         const response = await request.response();
+        row.status = response?.status() ?? null;
+        if (!snapshot && !key && !/\/(scan|snapshot|current)$/.test(row.path)) return;
         if (!response?.ok() || !(await response.headerValue("content-type"))?.includes("application/json")) return;
         const body = await response.json();
-        const values = key ? body[key] : body.committed_events ?? body.events ?? body.items;
+        const values = snapshot ? body.current_state_entries
+          : key ? body[key] : body.committed_events ?? body.events ?? body.items;
         if (Array.isArray(values)) row.rows = values.length;
       } catch { /* A non-list response has no inferred zero row count. */ }
     })();
