@@ -744,7 +744,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       const actualRecoveryKey = recoveryKeys.get(alice) ?? jointUsers.aliceSession.recoveryKey;
       expect(Boolean(actualRecoveryKey), "the paired holder retains its actual accepted recovery material").toBe(true);
       await paired.page.unlockMlsAccountSecret(actualRecoveryKey!);
+      const pairedDraft = paired.page.page.locator(".chat-input");
+      await paired.page.fillWithPassivePromptRetry(pairedDraft, "paired device readiness probe");
+      await expect(pairedDraft).toHaveValue("paired device readiness probe");
       await expect(paired.page.page.locator(".send-chat-button")).toBeEnabled({ timeout: 180_000 });
+      await pairedDraft.fill("");
       const outsideRealm = await createRealmApi(request, await currentAliceToken(), {
         title: `DM boundary outside ${Date.now()}`, mls_activated: false,
       });

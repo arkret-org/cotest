@@ -6,12 +6,18 @@ import { resolveDefaultStrandId } from "../../helpers/coland-api";
 import { ensureRegistered, issueUserSession, openDpopUserPage, uniqueUser } from "../../helpers/users";
 import { stepShot } from "../../helpers/screenshots";
 import { sampleAndAdvanceTimeline } from "../../helpers/timeline-visibility";
+import { observeRequestCost } from "../../helpers/request-cost";
+import { isHttpSubscriptionPath } from "../../helpers/subscription-cut";
 
 test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reachable", async ({
   browser, request,
 }, testInfo) => {
   test.setTimeout(900_000);
-  const flow = await openDpopUserPage(browser, request, "history-owner", { prepareMlsDevice: false });
+  let cost!: ReturnType<typeof observeRequestCost>;
+  const flow = await openDpopUserPage(browser, request, "history-owner", {
+    prepareMlsDevice: false,
+    beforeNavigate: async page => { cost = observeRequestCost(page); },
+  });
   if (!flow) throw new Error("history acceptance requires real Coauth DPoP login");
   const peer = uniqueUser("history-peer");
   try {
@@ -76,10 +82,12 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
       }, true);
     });
     const started = Date.now();
+    cost.mark("open-history");
     await flow.page.gotoTimelineRealm(realmId);
     const feed = page.locator(".message-list");
     await expect(feed.getByText("history-row-255", { exact: false })).toBeVisible({ timeout: 120_000 });
     const coldVisibleMs = Date.now() - started;
+    cost.mark("history-visible");
     const seen = new Set<number>();
     await feed.evaluate(element => { element.scrollTop = 0; });
     await expect(feed.getByText("history-row-000", { exact: false })).toBeVisible({ timeout: 30_000 });
@@ -142,7 +150,33 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
     expect(evidence.inputFrames.length, "real composer input paint evidence").toBeGreaterThanOrEqual(2);
     expect(Math.max(...evidence.inputFrames), "input remains responsive under retained history")
       .toBeLessThan(1000);
+    const subscriptions = [
+      "ak.self.account.stream.subscribe.v1",
+      "ak.self.committed_event.stream.subscribe.v1",
+      "ak.self.signal.stream.subscribe.v1",
+    ];
+    const activeOperations = async () => (await cost.snapshot()).websocket
+      .filter(socket => socket.closed_ms === null)
+      .flatMap(socket => socket.opened_channels
+        .filter(channel => !socket.channel_frame_kinds[channel.channel_id]?.closed)
+        .map(channel => channel.operation_id)).sort();
+    await expect.poll(activeOperations, { timeout: 60_000 }).toEqual(subscriptions.sort());
+    const start = cost.mark("quiet-start");
+    await page.waitForTimeout(60_000);
+    const end = cost.mark("quiet-end");
+    const quiet = await cost.snapshot(start);
+    expect(end - start).toBeGreaterThanOrEqual(59_999);
+    expect(quiet.http.filter(row => isHttpSubscriptionPath(row.path))).toHaveLength(0);
+    expect(await activeOperations()).toEqual(subscriptions);
+    await expect(feed.getByText("history-row-255", { exact: false })).toBeVisible();
   } finally {
-    await flow.page.close();
+    try {
+      const path = testInfo.outputPath("history-request-cost.json");
+      await writeFile(path, JSON.stringify(await cost.snapshot()));
+      await testInfo.attach("history-request-cost", { path, contentType: "application/json" });
+    } finally {
+      cost.dispose();
+      await flow.page.close();
+    }
   }
 });

@@ -20,7 +20,7 @@ export async function openSavfoxArkretChannel(
   savfoxBaseUrl: string,
   savfoxToken: string,
 ): Promise<void> {
-  await savfox.goto(`${savfoxBaseUrl}/channels/edit/arkret`);
+  await savfox.goto(`${savfoxBaseUrl}/channels/edit/arkret`, { waitUntil: "domcontentloaded" });
   const tokenInput = savfox.getByLabel("Gateway token", { exact: true });
   const configureHeading = savfox.getByRole("heading", {
     name: "Configure channel", exact: true,
@@ -48,7 +48,7 @@ export async function openSavfoxArkretChannel(
   if (await missingConfiguration.isVisible()) {
     // An isolated gateway has no saved channel yet. Use the product's add
     // form instead of attempting to edit a nonexistent configuration.
-    await savfox.goto(`${savfoxBaseUrl}/channels/add`);
+    await savfox.goto(`${savfoxBaseUrl}/channels/add`, { waitUntil: "domcontentloaded" });
     await expect(configureHeading).toBeVisible({ timeout: 30_000 });
     await selectProductOptionByLabel(savfox.getByRole("combobox", {
       name: "Messaging platform", exact: true,
