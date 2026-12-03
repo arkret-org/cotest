@@ -295,33 +295,6 @@
       ]
     },
     {
-      "task": "2026-10-16-0322-call-consent-proof-boundary-cost-audit.md",
-      "criteria_count": 4,
-      "criteria_sha256": "11b9e021dbbe1b7cc1c16e8605b1fd60f407b092b893817b2a928306008ad9af",
-      "spec_refs": [
-        "arkret-spec/spec/v1/zh/sync/authority-commit-log.md"
-      ],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/2026-10-16-0322-call-consent-proof-boundary-cost-audit.md",
-        "coland/Cargo.toml",
-        "arkret-rust-sdk/Cargo.toml",
-        "garth/Cargo.toml",
-        "inkson/Cargo.toml",
-        "coland/crates/http/src/routing/consent_private.rs",
-        "cotest/crates/inkson-client-tests/src/conformance/consent_call_admission/token_release.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Measure local Human and eligible Organization consent paths at the same authorization cut. Record missing samples separately."
-      ],
-      "remaining_scenarios": [
-        "**PB-A1 边界表。** 对producer、hosting/current governor、holder Consent、完整ActorId／真实DeviceId的accepted roster及public participant_binding、issuer/token和解密后产品sink列出输入、可信来源、输出、失效条件和真正caller。按architecture §6.0区分同认证TCB内exact已验证事实承接、跨独立Station取材与E2EE验证；注明同cut可共用取材与必须重验current的边界，不恢复已退役private receipt／匿名主体映射。",
-        "**PB-A2 成本样本。** 在相同输入/输出和明确cache状态下记录来源查询、authority解析/网络、验签次数及cut/fence持有；覆盖Human本地、具资格独立Organization PCR分离hosting/governor及其真实零/非零任期与冷恢复，并加入用户Agent固定站拒绝对照；不为Human或用户Agent制造新治理任期，不把Bot/Ghost当PCR holder。只能把语义和有效期完全相同的重复取材列为候选，最终交付重验不能当浪费删除。",
-        "**PB-A3 成败与可用性。** 正常请求、旧head/generation、撤权、过期、恢复pending publication和拒绝/重试分别有准确归属；区分必须安全失败的边界、已支持能力的可用性成本及真正实现缺陷，不以增加TTL或复用裸allow票改善统计。",
-        "**PB-A4 唯一移交。** 每个已证实重复给出文件/函数/同cut依据、推荐现有共享层和等价反例，交CD或现有领域owner，避免平行helper；若没有独立差集，按盘点产物结案，不创建假定必需的重构。新协议问题进入唯一spec owner，实际业务失败返回原owner。"
-      ]
-    },
-    {
       "task": "2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
       "criteria_count": 4,
       "criteria_sha256": "b3e0c953ed38f7caf077b78700baf31007dd8a16985bae7ad46ae33a7d67a359",
