@@ -138,3 +138,58 @@ test("Contact address instructions advertise only supported inputs @fully-implem
     await expect(form.locator(".contact-target-input input")).not.toHaveAttribute("placeholder", /alice:|handle/i);
   } finally { await flow.page.close(); }
 });
+
+
+test("Contacts page and sidebar share the shell's in-flight list and fresh result @fully-implemented", async ({ browser, request }, testInfo) => {
+  test.setTimeout(300_000);
+  const flow = await openRegisteredUserPage(browser, request, "contact-owner");
+  const page = flow.page.page;
+  const cost = observeRequestCost(page);
+  const list = (url: URL) => url.pathname === "/_arkret/self/contacts";
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  await page.route(list, async route => {
+    if (route.request().method() === "GET") {
+      reads++;
+      await held;
+    }
+    await route.continue();
+  });
+  try {
+    await page.goto("/settings/account", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => reads, { timeout: 90_000 }).toBe(1);
+    const document = await page.evaluateHandle(() => window.document);
+    const contacts = page.getByRole("link", { name: "Contacts", exact: true });
+    await contacts.click();
+    await expect(page.locator(".contacts-list-pane")).toBeVisible();
+    expect(reads, "mounting Contacts coalesces with the outstanding shell read").toBe(1);
+
+    const loaded = page.waitForResponse(response => list(new URL(response.url()))
+      && response.request().method() === "GET" && response.ok());
+    release();
+    await (await loaded).finished();
+    const fresh = performance.now();
+    await page.locator(".rail-realms").click();
+    await expect(page).not.toHaveURL(url => url.pathname === "/contacts");
+    await contacts.click();
+    await expect(page.locator(".contacts-list-pane")).toBeVisible();
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(performance.now() - fresh, "remount fits inside the 15 s polling interval").toBeLessThan(15_000);
+    expect(reads, "remount reuses the completed list").toBe(1);
+    expect(await document.evaluate(value => value === window.document)).toBe(true);
+    await document.dispose();
+    const reread = page.waitForResponse(response => list(new URL(response.url()))
+      && response.request().method() === "GET" && response.ok());
+    await page.locator(".contacts-refresh-button").click();
+    await (await reread).finished();
+    expect(reads, "explicit refresh reads the server again").toBe(2);
+  } finally {
+    release();
+    await testInfo.attach("contact-owner-browser-cost", {
+      body: JSON.stringify(await cost.snapshot()), contentType: "application/json",
+    });
+    cost.dispose();
+    await flow.page.close();
+  }
+});

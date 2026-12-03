@@ -1,4 +1,5 @@
 // Real account/WASM history acceptance; no injected projection or DOM fixture.
+import { writeFile } from "node:fs/promises";
 import { expect, test } from "../../helpers/arkret-test";
 import { createSharedRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
 import { resolveDefaultStrandId } from "../../helpers/coland-api";
@@ -134,10 +135,9 @@ test("AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reac
       return { ...record, viewport: { width: innerWidth, height: innerHeight },
         hardwareConcurrency: navigator.hardwareConcurrency, userAgent: navigator.userAgent };
     });
-    await testInfo.attach("real-wasm-history-performance", {
-      body: JSON.stringify({ count, coldVisibleMs, reachableRows: seen.size, ...evidence }, null, 2),
-      contentType: "application/json",
-    });
+    const report = testInfo.outputPath("real-wasm-history-performance.json");
+    await writeFile(report, JSON.stringify({ count, coldVisibleMs, reachableRows: seen.size, ...evidence }, null, 2));
+    await testInfo.attach("real-wasm-history-performance", { path: report, contentType: "application/json" });
     expect(evidence.peakRows, "transient DOM peak also respects window cap").toBeLessThanOrEqual(120);
     expect(evidence.inputFrames.length, "real composer input paint evidence").toBeGreaterThanOrEqual(2);
     expect(Math.max(...evidence.inputFrames), "input remains responsive under retained history")
