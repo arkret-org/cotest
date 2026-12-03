@@ -170,7 +170,25 @@ pub(super) async fn send_controller_add(
     founded: &direct_evidence::Founded,
     package_ref: &str,
 ) -> Result<ControllerAdd> {
-    let realm = founded.coordinates.realm_id.clone();
+    admit_agent(
+        station,
+        controller_client,
+        recipient,
+        &founded.coordinates.realm_id,
+        Some(&founded.create_ref),
+        package_ref,
+    )
+    .await
+}
+
+async fn admit_agent(
+    station: &ArkretServer,
+    controller_client: &TestActorClient,
+    recipient: Recipient<'_>,
+    realm: &RealmId,
+    direct_founding: Option<&EventId>,
+    package_ref: &str,
+) -> Result<ControllerAdd> {
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
@@ -193,7 +211,7 @@ pub(super) async fn send_controller_add(
     )?;
     let leaves = controller.verified_leaf_bindings()?;
     let [creator] = leaves.as_slice() else {
-        bail!("Direct Genesis requires one controller leaf");
+        bail!("Genesis requires one controller leaf");
     };
     let creator_authority =
         arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
@@ -204,27 +222,44 @@ pub(super) async fn send_controller_add(
             authorization_event_ref: principal.founding_authorize_event_id.clone(),
         };
     let (info, tree) = controller.public_group_state_bytes()?;
-    let info_ref = blob(controller_client, &info).await?;
-    let tree_ref = blob(controller_client, &tree).await?;
+    let (info_ref, tree_ref) = if direct_founding.is_some() {
+        (
+            blob(controller_client, &info).await?,
+            blob(controller_client, &tree).await?,
+        )
+    } else {
+        use crate::scenarios::mls_lifecycle_live::upload_public_blob;
+        (
+            arkret_wire::BlobRef::new(upload_public_blob(controller_client, realm, &info).await?)?,
+            arkret_wire::BlobRef::new(upload_public_blob(controller_client, realm, &tree).await?)?,
+        )
+    };
     let created_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let genesis = authored(
-        controller_client,
-        recipient.controller,
-        "ak.mls.genesis",
-        scope.clone(),
-        json!({
-            "cipher_suite": crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
-            "group_info_ref": info_ref, "ratchet_tree_ref": tree_ref,
-            "creator_leaf_authority": creator_authority, "governance_binding": genesis_binding,
-            "created_at": arkret_canonical::format_timestamp_canonical(created_at),
-        }),
-        created_at,
-        None,
-    )?;
+    let payload = json!({
+        "cipher_suite": crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
+        "group_info_ref": info_ref, "ratchet_tree_ref": tree_ref,
+        "creator_leaf_authority": creator_authority, "governance_binding": genesis_binding,
+        "created_at": arkret_canonical::format_timestamp_canonical(created_at),
+    });
+    let genesis = if direct_founding.is_some() {
+        authored(
+            controller_client,
+            recipient.controller,
+            "ak.mls.genesis",
+            scope.clone(),
+            payload,
+            created_at,
+            None,
+        )?
+    } else {
+        controller_client
+            .author_event(realm.as_str(), "ak.mls.genesis", payload)
+            .await?
+    };
     submit(controller_client, &genesis).await?;
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
-        .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("claim entropy: {error}"))?;
     let mut request: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_id":URL_SAFE_NO_PAD.encode(claim_entropy),
         "target_agent_id":recipient.account.principal_id,
@@ -264,7 +299,7 @@ pub(super) async fn send_controller_add(
         StatusCode::OK,
     )
     .await;
-    if claim_result.is_err() {
+    if direct_founding.is_some() && claim_result.is_err() {
         let captured = capture_claim_diagnostics(station, &request).await;
         eprintln!(
             "[agent-direct-claim-diagnostic] read_only_snapshot_saved={} raw_local_only=1",
@@ -274,7 +309,7 @@ pub(super) async fn send_controller_add(
     let claims: arkret_models_crypto::KeyPackagesClaimResponseBody =
         serde_json::from_value(claim_result?)?;
     let [claim] = claims.claims.as_slice() else {
-        bail!("Direct claim did not select one Agent package");
+        bail!("claim did not select one Agent package");
     };
     let resolution = controller_client
         .sdk()
@@ -291,25 +326,32 @@ pub(super) async fn send_controller_add(
         &arkret::mls_key_package_record_from_claim(claim)?,
         &binding,
     )?;
-    let commit = authored(
-        controller_client,
-        recipient.controller,
-        "ak.mls.commit",
-        scope.clone(),
-        serde_json::to_value(
-            crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-                controller_client,
-                &controller,
-                genesis.event_id.clone(),
-                0,
-                &add.commit,
-                binding,
-            )
-            .await?,
-        )?,
-        Utc::now(),
-        Some(&founded.create_ref),
+    let payload = serde_json::to_value(
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            controller_client,
+            &controller,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            binding,
+        )
+        .await?,
     )?;
+    let commit = if let Some(founding) = direct_founding {
+        authored(
+            controller_client,
+            recipient.controller,
+            "ak.mls.commit",
+            scope.clone(),
+            payload,
+            Utc::now(),
+            Some(founding),
+        )?
+    } else {
+        controller_client
+            .author_event(realm.as_str(), "ak.mls.commit", payload)
+            .await?
+    };
     let mut welcome = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(u64::try_from(
             Utc::now().timestamp_millis(),
@@ -366,7 +408,7 @@ pub(super) async fn send_controller_add(
     )?;
     ensure!(
         matches!(&outcome, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit: accepted } if accepted.event_ref == commit.event_id),
-        "owned Direct MLS Add was not accepted: {outcome:?}"
+        "controller MLS Add was not accepted: {outcome:?}"
     );
     let accepted = crate::scenarios::mls_lifecycle_live::accepted_full_view(
         controller_client,
@@ -394,15 +436,31 @@ pub(super) async fn send_controller_add(
     })
 }
 
-pub(super) async fn join(
+pub(super) struct MemberGroups {
+    pub state_ref: EventId,
+    pub controller: ArkretMlsGroup,
+    pub agent: ArkretMlsGroup,
+}
+
+/// Enroll an authorized Agent in an ordinary Realm using its own runtime
+/// session and the controller's accepted membership and Device key.
+pub(super) async fn enroll_ordinary_group(
+    station: &ArkretServer,
+    controller: &TestActorClient,
+    session: &AgentRuntimeSession,
+    realm: &RealmId,
+) -> Result<MemberGroups> {
+    enroll_group(station, controller, session, &session.runtime, realm, None).await
+}
+
+async fn enroll_group(
     station: &ArkretServer,
     controller_client: &TestActorClient,
     agent_session: &AgentRuntimeSession,
     runtime: &TestActorClient,
-    founded: direct_evidence::Founded,
-) -> Result<Joined> {
-    let realm = founded.coordinates.realm_id.clone();
-    let strand = founded.coordinates.main_strand_id.clone();
+    realm: &RealmId,
+    direct_founding: Option<&EventId>,
+) -> Result<MemberGroups> {
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
@@ -425,7 +483,7 @@ pub(super) async fn join(
         uploaded.accepted_count == 1
             && uploaded.rejections.is_empty()
             && uploaded.keypackage_refs == [package.keypackage_ref.to_string()],
-        "Direct Agent KeyPackage publication was not accepted exactly: {uploaded:?}"
+        "Agent KeyPackage publication was not accepted exactly: {uploaded:?}"
     );
     let ControllerAdd {
         mut controller,
@@ -433,7 +491,7 @@ pub(super) async fn join(
         claim,
         welcome,
         accepted,
-    } = send_controller_add(
+    } = admit_agent(
         station,
         controller_client,
         Recipient {
@@ -442,7 +500,8 @@ pub(super) async fn join(
             method: &agent_session.verification_method,
             authorization: &agent_session.key_authorization,
         },
-        &founded,
+        realm,
+        direct_founding,
         package.keypackage_ref.as_str(),
     )
     .await?;
@@ -579,8 +638,40 @@ pub(super) async fn join(
         .send()
         .await?
         .error_for_status()?;
+    Ok(MemberGroups {
+        state_ref: commit.event_id.clone(),
+        controller,
+        agent,
+    })
+}
+
+pub(super) async fn join(
+    station: &ArkretServer,
+    controller_client: &TestActorClient,
+    agent_session: &AgentRuntimeSession,
+    runtime: &TestActorClient,
+    founded: direct_evidence::Founded,
+) -> Result<Joined> {
+    let realm = founded.coordinates.realm_id.clone();
+    let strand = founded.coordinates.main_strand_id.clone();
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let MemberGroups {
+        state_ref,
+        controller,
+        agent,
+    } = enroll_group(
+        station,
+        controller_client,
+        agent_session,
+        runtime,
+        &realm,
+        Some(&founded.create_ref),
+    )
+    .await?;
     let payload = arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload {
-        pair_key: founded.coordinates.pair_key, unordered_participant_ids: vec![ActorId::account(agent_session.controller_account.clone()), ActorId::account(agent_session.agent_account.clone())], realm_id: realm.clone(), main_strand_id: founded.coordinates.main_strand_id, founding_unit_digest: founded.plan.founding_unit_digest, authorization_basis: founded.authorization_basis, initial_exact_pair_group_state_ref: commit.event_id.clone(), created_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        pair_key: founded.coordinates.pair_key, unordered_participant_ids: vec![ActorId::account(agent_session.controller_account.clone()), ActorId::account(agent_session.agent_account.clone())], realm_id: realm.clone(), main_strand_id: founded.coordinates.main_strand_id, founding_unit_digest: founded.plan.founding_unit_digest, authorization_basis: founded.authorization_basis, initial_exact_pair_group_state_ref: state_ref.clone(), created_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
     };
     let controller_bound = authored(
         controller_client,
@@ -663,7 +754,7 @@ pub(super) async fn join(
     else {
         bail!("accepted Direct MLS binding did not resolve Found");
     };
-    ensure!(group_state_ref == commit.event_id);
+    ensure!(group_state_ref == state_ref);
     let binding = coordinates
         .binding_event_ref
         .context("found Direct accepted binding")?;
@@ -678,7 +769,7 @@ pub(super) async fn join(
         realm,
         strand,
         binding,
-        state_ref: commit.event_id.clone(),
+        state_ref,
         controller,
         agent,
     })

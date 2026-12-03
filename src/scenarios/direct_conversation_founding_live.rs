@@ -272,6 +272,62 @@ async fn fixed_station_footprint(
     }).await?
 }
 
+/// Exercise the serving Station's read-only Signal decision at the real Add
+/// and binding cuts of the same two provisioned Human devices.
+async fn check_direct_signal_cut(
+    store: &coland_storage_postgres::PgAuthorityCommitStore,
+    head: &arkret_wire::RealmCommit,
+    participants: [&Member; 2],
+    bound_group_state: Option<&EventId>,
+) -> Result<()> {
+    use coland_storage::{AuthorityCommitStore, SignalScopeAuthorityQuery};
+
+    let scope = ScopeRef::realm(head.realm_id.clone());
+    let before = store
+        .realm_state_snapshot_material_for_account(&head.realm_id, &participants[0].account)
+        .await?
+        .context("founder's accepted Direct snapshot")?;
+    for sender in participants {
+        let cut = store
+            .signal_scope_authority(SignalScopeAuthorityQuery {
+                scope: &scope,
+                authority_commit_id: &head.commit_id,
+                sender: &sender.actor,
+                signal_class: arkret_wire::SignalClass::Session,
+                sent_at: head.committed_at,
+                at: chrono::Utc::now(),
+                include_product_authority: false,
+                product_agent: None,
+            })
+            .await?;
+        if let Some(group_state) = bound_group_state {
+            let cut = cut.context("bound Human participant lacks a Session Signal cut")?;
+            ensure!(
+                cut.historical_mls_event_ref == *group_state
+                    && cut.current_mls.current_mls_commit_event_ref == *group_state
+                    && cut.recipient_actors.len() == participants.len()
+                    && participants
+                        .iter()
+                        .all(|m| cut.recipient_actors.contains(&m.actor)),
+                "Signal decision did not retain the winning Add and exact Human pair"
+            );
+        } else {
+            ensure!(
+                cut.is_none(),
+                "durable Welcome alone enabled a Session Signal"
+            );
+        }
+    }
+    let after = store
+        .realm_state_snapshot_material_for_account(&head.realm_id, &participants[0].account)
+        .await?;
+    ensure!(
+        after.as_ref() == Some(&before),
+        "Session Signal authority reads changed the committed Direct snapshot"
+    );
+    Ok(())
+}
+
 async fn fixed_station_bundle(
     alice: &Member,
     realm: &RealmId,
@@ -825,6 +881,100 @@ pub async fn contact_round_founds_direct_conversation() -> Result<()> {
     run(false, false, false, false, false, None).await
 }
 
+/// Two normal Human device sessions on the same registered Station edge.
+pub async fn station_channel_humans_bind_direct() -> Result<()> {
+    use crate::scenarios::agent_runtime_live::coauth_session_evidence;
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("station-channel-direct").await?;
+    let founder = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
+    let peer_client =
+        coauth_session_evidence::additional_controller(&deployment, "bob", BOB_DEVICE).await?;
+    let peer_account = AccountId::new(
+        peer_client
+            .principal
+            .as_ref()
+            .context("onboarded peer")?
+            .core_id
+            .clone(),
+        deployment.station.service_id().clone(),
+    );
+    let peer = Member::from_client(peer_client, peer_account)?;
+    ensure!(founder.account != peer.account);
+    let plan = Box::pin(found_recovery_direct(&founder, &deployment.station, &peer)).await?;
+    let (mut group, genesis, _, _) = Box::pin(
+        crate::conformance::recovery_transaction_faults::activate_recovery_group(
+            &founder,
+            &plan.realm_id,
+        ),
+    )
+    .await?;
+    let add = Box::pin(bind_recovery_direct(
+        &founder,
+        &peer,
+        &deployment.station,
+        &deployment.station,
+        &plan,
+        &mut group,
+        &genesis.event_id,
+    ))
+    .await?;
+    let mut bindings = Vec::new();
+    for (reader, other) in [(&founder, &peer), (&peer, &founder)] {
+        let DirectConversationResolveResponseBody::Found {
+            coordinates,
+            group_state_ref,
+            send_blockers,
+        } = reader
+            .client
+            .sdk()
+            .direct_conversation_resolve(&DirectConversationResolveRequestBody {
+                peer: arkret::contact_operations::ContactPeer::Human {
+                    account_id: other.account.clone(),
+                },
+            })
+            .await?
+        else {
+            bail!("the two accepted Human devices must each resolve the bound Direct");
+        };
+        ensure!(
+            coordinates.realm_id == plan.realm_id
+                && coordinates.main_strand_id == plan.main_strand_id
+                && group_state_ref == add.event.event_id
+                && send_blockers.is_empty()
+        );
+        let binding = coordinates
+            .binding_event_ref
+            .context("accepted Direct binding reference")?;
+        let accepted = accepted_full_view(&reader.client, &binding).await?;
+        ensure!(
+            accepted.event.event_id == binding
+                && accepted.event.kind == arkret_wire::EventKind::DirectConversationBound
+        );
+        bindings.push(accepted);
+    }
+    ensure!(bindings[0] == bindings[1]);
+    let database = coland_storage_postgres::Db::connect(
+        deployment.station.owned_database_url(),
+        Default::default(),
+    )
+    .await?;
+    let store = coland_storage_postgres::PgAuthorityCommitStore {
+        pool: database.pool.context("Direct governance pool")?,
+    };
+    Box::pin(check_direct_signal_cut(
+        &store,
+        &bindings[0].commit,
+        [&founder, &peer],
+        Some(&add.event.event_id),
+    ))
+    .await?;
+    eprintln!(
+        "[station-channel-human] real_accounts=2 restored_welcome=1 signed_consume=1 bound_signal_pair=2 binding={}",
+        bindings[0].event.event_id
+    );
+    Ok(())
+}
+
 pub async fn cross_station_contact_round_founds_direct_conversation() -> Result<()> {
     run(true, false, false, false, false, None).await
 }
@@ -958,6 +1108,113 @@ pub(crate) fn signed_member_consume(
     )?)
 }
 
+/// The Human Direct at epoch one has one Genesis leaf and one accepted Add.
+async fn install_direct_pair_roster(
+    member: &Member,
+    group: &mut ArkretMlsGroup,
+    original: &arkret_wire::CommittedEventFullView,
+    genesis: &EventId,
+    participants: [&Member; 2],
+) -> Result<()> {
+    use arkret_models_collaboration::mls_roster_authority::MlsRosterRecord;
+
+    original.validate_shape()?;
+    ensure!(
+        original.event.kind == arkret_wire::EventKind::MlsCommit
+            && &original.event.scope_ref == group.scope()
+            && group.epoch() == 1,
+        "expected the installed Direct Add at epoch one"
+    );
+    let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
+        realm_id: original.event.realm_id.clone(),
+        effective_scope: original.event.scope_ref.clone(),
+        mls_group_id: group.group_id(),
+        target_commit_event_ref: original.event.event_id.clone(),
+        target_epoch: group.epoch(),
+        caller_actor_id: member.actor.clone(),
+        cursor: None,
+    };
+    let sdk = member.client.sdk();
+    let mut pages = Vec::new();
+    let mut next = request.clone();
+    loop {
+        let page = sdk
+            .self_mls_roster_authority(&next)
+            .await
+            .context("read the Direct member's signed roster")?;
+        next.cursor = page.roster.next_cursor.clone();
+        pages.push(page);
+        if next.cursor.is_none() {
+            break;
+        }
+        ensure!(
+            pages.len() < 2,
+            "Direct Genesis and Add roster did not terminate"
+        );
+    }
+    let peer = arkret::verify_mls_member_roster_authority_pages(&pages, &request)?;
+    let manifest = &pages[0].roster.manifest;
+    ensure!(
+        &manifest.genesis_event_ref == genesis,
+        "Direct roster names a different Genesis"
+    );
+    let records = pages
+        .iter()
+        .flat_map(|p| &p.roster.records)
+        .collect::<Vec<_>>();
+    ensure!(
+        matches!(records.as_slice(), [
+            MlsRosterRecord::Genesis { genesis_event_ref, .. },
+            MlsRosterRecord::Add { commit_event_ref, commit_stream_position, .. },
+        ] if genesis_event_ref == genesis && commit_event_ref == &original.event.event_id
+            && *commit_stream_position == original.commit.stream_position),
+        "signed Direct roster does not cover the original winning Add"
+    );
+    let material = sdk
+        .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
+            &peer, manifest,
+        ))
+        .await
+        .context("read the Direct roster's original Genesis material")?;
+    arkret::install_verified_mls_self_roster_bindings(group, &pages, &request, &material)
+        .map_err(anyhow::Error::msg)?;
+    let leaves = group.verified_leaf_bindings()?;
+    ensure!(
+        leaves.len() == participants.len()
+            && participants
+                .iter()
+                .all(
+                    |participant| leaves.iter().any(|leaf| leaf.actor_id == participant.actor
+                        && leaf.endpoint
+                            == arkret_models_crypto::MlsEndpointIdentity::human_device(
+                                participant.account.principal_id.clone(),
+                                participant.device.clone()
+                            )
+                        && leaf.device_authorize_event_id.as_ref()
+                            == Some(&participant.authorize_event_id))
+                ),
+        "the accepted Direct roster must bind both provisioned Human devices"
+    );
+    Ok(())
+}
+
+fn save_and_reopen_direct_group(
+    group: ArkretMlsGroup,
+) -> Result<(tempfile::NamedTempFile, ArkretMlsGroup)> {
+    let coordinates = (group.group_id(), group.epoch());
+    let mut file = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(file.as_file_mut(), &group.export_state_record()?)?;
+    file.as_file().sync_all()?;
+    drop(group);
+    let restored =
+        ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(file.reopen()?)?)?;
+    ensure!(
+        (restored.group_id(), restored.epoch()) == coordinates,
+        "reopened recipient state does not match its installed Direct group"
+    );
+    Ok((file, restored))
+}
+
 pub(crate) async fn consume_member_welcome(
     bob: &Member,
     request_id: &arkret_wire::Base64UrlString,
@@ -979,8 +1236,15 @@ pub(crate) async fn consume_member_welcome(
             let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
                 serde_json::from_slice(&response)?;
             ensure!(
-                result.consume_receipt.claim_id == consume.claim_id,
-                "consume receipt names another claim"
+                result.consume_receipt.claim_id == consume.claim_id
+                    && result.consume_receipt.request_digest.as_str()
+                        == arkret_models_crypto::keypackages_consume_request_digest(&consume)?
+                    && arkret_canonical::canonical_json_bytes(
+                        &result.consume_receipt.recipient_durable_receipt,
+                    )? == arkret_canonical::canonical_json_bytes(
+                        &consume.recipient_durable_receipt
+                    )?,
+                "consume receipt does not bind this signed command and exact recipient receipt"
             );
             break;
         }
@@ -1156,22 +1420,16 @@ pub(crate) async fn bind_recovery_direct(
     let (_, acknowledgement_token) = mls::wait_for_welcome(peer, &welcome).await?;
     let mut joined =
         ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &original)?;
-    crate::scenarios::message_mls_cross_station_live::install_bindings(
+    Box::pin(install_direct_pair_roster(
+        peer,
         &mut joined,
-        &[founder, peer],
-    )
+        &original,
+        genesis,
+        [founder, peer],
+    ))
     .await?;
-    let stored = joined.export_state_record()?;
-    let file = tempfile::NamedTempFile::new()?;
-    std::fs::write(file.path(), serde_json::to_vec(&stored)?)?;
-    file.as_file().sync_all()?;
-    ensure!(
-        ArkretMlsGroup::restore_from_state_record(&serde_json::from_slice(&std::fs::read(
-            file.path()
-        )?)?)?
-        .epoch()
-            == 1
-    );
+    let (_durable_welcome, restored) = save_and_reopen_direct_group(joined)?;
+    ensure!(restored.epoch() == 1);
     use crate::harness::CanonicalJsonBody as _;
     peer.client
         .post("/_arkret/self/device-messages/ack")
@@ -2162,18 +2420,23 @@ async fn run(
     let mut bob_group =
         ArkretMlsGroup::join_from_verified_welcome_delivery(bob_identity, &welcome, &accepted_add)?;
     ensure!(bob_group.epoch() == 1, "Bob did not join at epoch 1");
-    if observe_dm_receipt {
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut alice_group,
-            &[&alice, &bob],
-        )
-        .await?;
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut bob_group,
-            &[&alice, &bob],
-        )
-        .await?;
-    }
+    Box::pin(install_direct_pair_roster(
+        &alice,
+        &mut alice_group,
+        &accepted_add,
+        &genesis_ref,
+        [&alice, &bob],
+    ))
+    .await?;
+    Box::pin(install_direct_pair_roster(
+        &bob,
+        &mut bob_group,
+        &accepted_add,
+        &genesis_ref,
+        [&alice, &bob],
+    ))
+    .await?;
+    let (_durable_welcome, mut bob_group) = save_and_reopen_direct_group(bob_group)?;
     bob.client
         .post("/_arkret/self/device-messages/ack")
         .json(&DeviceMessagesAcknowledgementRequestBody {
@@ -2330,6 +2593,27 @@ async fn run(
         "resolver did not return the exact occupied leaf Durable cut"
     );
 
+    let signal_store = if !cross_station && observer.is_none() && !observe_binding_snapshot {
+        let database = coland_storage_postgres::Db::connect(
+            Some(&governance_database.connect_url),
+            coland_storage_postgres::PoolTuning::default(),
+        )
+        .await?;
+        let store = coland_storage_postgres::PgAuthorityCommitStore {
+            pool: database.pool.context("Direct governance database pool")?,
+        };
+        Box::pin(check_direct_signal_cut(
+            &store,
+            &accepted_add.commit,
+            [&alice, &bob],
+            None,
+        ))
+        .await?;
+        Some(store)
+    } else {
+        None
+    };
+
     // Completion accepts one exact binding. Naming another group state
     // fails binding integrity, and the provisional Message no longer passes.
     let wrong_state = authored(
@@ -2413,6 +2697,18 @@ async fn run(
             && send_blockers.is_empty(),
         "resolver did not return the accepted bound coordinates"
     );
+    if let Some(store) = &signal_store {
+        Box::pin(check_direct_signal_cut(
+            store,
+            original_commit,
+            [&alice, &bob],
+            Some(&add_ref),
+        ))
+        .await?;
+        eprintln!(
+            "[direct-human] restored_welcome=1 signed_consume_receipt=1 provisional_signal_denied=2 bound_signal_pair=2"
+        );
+    }
 
     if cross_station {
         Box::pin(reject_direct_station_change(
