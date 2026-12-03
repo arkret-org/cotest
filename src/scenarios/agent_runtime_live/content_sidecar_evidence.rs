@@ -2384,8 +2384,16 @@ async fn exercise_sidecar(
         for _ in 0..2 {
             controller_message(&controller, &mut group, &state, &strand).await?;
         }
-        return personal_history::verify(&controller, &agent, &realm, &sidecar, &create, &enroll)
-            .await;
+        return personal_history::verify(
+            &deployment.station,
+            &controller,
+            &agent,
+            &realm,
+            &sidecar,
+            &create,
+            &enroll,
+        )
+        .await;
     }
     if matches!(case, SidecarCase::AgentFirst) {
         return crate::harness::heap_future(move || {

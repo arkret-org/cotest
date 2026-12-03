@@ -43,6 +43,127 @@ async fn issued(
     Ok(window.clone())
 }
 
+/// Exercise physical delivery on a fresh authenticated WSS connection for this endpoint.
+async fn delivered(
+    station: &crate::harness::ArkretServer,
+    client: &TestActorClient,
+    http_cut: &RealmStateSnapshot,
+    requested: &RealmStreamWindow,
+    owner: bool,
+) -> Result<RealmStreamWindow> {
+    use arkret_models_collaboration::sync_frames::websocket::{
+        WebSocketAccountOpenParameters, WebSocketDataPayload, WebSocketOpenParameters,
+        WebSocketServerFrame,
+    };
+    use arkret_wire::websocket_binding::WebSocketOperationId;
+
+    use crate::scenarios::websocket_live as socket;
+
+    let realm = &http_cut.realm_id;
+    let target = &requested.stream_ref;
+    let (mut connection, _) = socket::authenticated(station, client).await?;
+    let channel = if owner {
+        "private-history-owner"
+    } else {
+        "private-history-agent"
+    };
+    let params = WebSocketAccountOpenParameters {
+        filter: Some(serde_json::from_value(
+            json!({"realm_ids":[realm],"stream_refs":[target],"max_window_event_count":1}),
+        )?),
+        ..Default::default()
+    };
+    socket::open(
+        &mut connection,
+        channel,
+        WebSocketOpenParameters::Account(params),
+        WebSocketOperationId::AccountStreamSubscribe,
+    )
+    .await?;
+    let frame = socket::until(&mut connection, |f| {
+        matches!(f,
+        WebSocketServerFrame::Data{channel_id,payload:WebSocketDataPayload::Account(frame)}
+            if channel_id==channel && frame.realms.as_ref().is_some_and(|r|!r.entries.is_empty()))
+    })
+    .await?;
+    let WebSocketServerFrame::Data {
+        payload: WebSocketDataPayload::Account(frame),
+        ..
+    } = frame
+    else {
+        bail!("expected an Account data delivery");
+    };
+    frame.validate()?;
+    ensure!(
+        frame.realms.as_ref().is_some_and(|r| r.entries.len() == 1),
+        "unrequested Realm detail on the private channel"
+    );
+    let entry = realm_detail(&frame, realm.as_str())?;
+    let [window] = entry.streams.as_deref().context("missing streams on WSS")? else {
+        bail!("unrequested stream on the private channel");
+    };
+    ensure!(
+        &window.stream_ref == target
+            && window.limited
+            && window.complete
+            && window.preview_only != Some(true)
+            && window.window_start_basis.is_some()
+            && window.max_window_event_count == 1
+            && window.next_position == requested.next_position
+            && window.head_commit_ref == requested.head_commit_ref,
+        "physical delivery does not contain the selected exact Sidecar window"
+    );
+    let rows = entry
+        .committed_events
+        .as_deref()
+        .context("private committed window rows")?;
+    let [tail] = rows else {
+        bail!("expected the one requested committed row");
+    };
+    ensure!(
+        &tail.commit().stream_ref == target && tail.commit().commit_id == window.head_commit_ref
+    );
+    ensure!(
+        entry.unavailable.is_none()
+            && entry.member_roster.is_none()
+            && entry.account_data.is_none()
+            && entry.summary.is_none(),
+        "unrelated projection in a selected private window"
+    );
+    let state = entry
+        .current
+        .as_ref()
+        .context("current selected by the private window")?;
+    let reference = &http_cut
+        .history_basis
+        .as_ref()
+        .context("verified source cut")?
+        .accepted_dependency_refs[0];
+    ensure!(state.realm_id==*realm && state.stream_heads.iter().any(|h|&h.stream_ref==target)
+            && state.stream_heads.iter().all(|h|&h.stream_ref==target || (owner && h.stream_ref==reference.stream_ref)),
+            "physical current advertised an unreadable stream head");
+    for current in &state.entries {
+        let arkret_wire::CurrentState::Value {
+            source_stream_ref,
+            selector,
+            revision,
+            ..
+        } = current;
+        if source_stream_ref != target {
+            ensure!(
+                *source_stream_ref == reference.stream_ref
+                    && revision.commit_id == reference.commit_id
+                    && revision.stream_position == reference.stream_position
+                    && matches!(selector,arkret_wire::CurrentSelector::Sidecar{sidecar_id}
+                    if matches!(target,CommitStreamRef::Sidecar{sidecar_id:id,..} if id==sidecar_id)),
+                "physical current disclosed an unrelated source row"
+            );
+        }
+    }
+    socket::finish(&mut connection).await?;
+    Ok(window.clone())
+}
+
 async fn verify_home_signature(
     client: &TestActorClient,
     snapshot: &RealmStateSnapshot,
@@ -280,6 +401,7 @@ async fn membership(
 }
 
 pub(super) async fn verify(
+    station: &crate::harness::ArkretServer,
     owner: &Member,
     agent: &AgentRuntimeSession,
     realm: &RealmId,
@@ -293,8 +415,12 @@ pub(super) async fn verify(
     };
     let h = &owner.client;
     let a = &agent.runtime;
-    let agent_window = issued(a, realm, &stream).await?;
-    let owner_window = issued(h, realm, &stream).await?;
+    let agent_http = issued(a, realm, &stream).await?;
+    let owner_http = issued(h, realm, &stream).await?;
+    let agent_source = verify_cut(a, realm, &agent_http, create, false).await?;
+    let owner_source = verify_cut(h, realm, &owner_http, create, true).await?;
+    let agent_window = delivered(station, a, &agent_source, &agent_http, false).await?;
+    let owner_window = delivered(station, h, &owner_source, &owner_http, true).await?;
     let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
     let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
     ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
@@ -371,7 +497,7 @@ pub(super) async fn verify(
         ensure!(FileStore::open(&db)?.load(scope.clone()).await?.as_ref() == Some(&checkpoint));
     }
     println!(
-        "[personal-sidecar-history] h_issued=2 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
+        "[personal-sidecar-history] http_windows=2 ws_owner=1 ws_agent=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
         create.event_id
     );
     Ok(())
