@@ -309,9 +309,8 @@ test.describe("notifications", () => {
       await bobDeviceA.clickWithPassivePromptRetry(
         bobDeviceA.page.locator(".save-notification-settings-button"),
       );
-      await expect(
-        dndCard.locator(":scope > .write-status"),
-      ).toContainText(/do not disturb|dnd/i, { timeout: 30_000 });
+      const dndStatus = dndCard.locator(".write-status");
+      await expect(dndStatus).toHaveText("Do not disturb enabled.", { timeout: 30_000 });
 
       const accountDataUrl = `${colandBaseUrl()}/_arkret/self/account-data/${encodeURIComponent("ak.dnd_schedule")}`;
       let storedDnd: Record<string, unknown> = {};
@@ -355,9 +354,7 @@ test.describe("notifications", () => {
       await bobDeviceA.clickWithPassivePromptRetry(
         bobDeviceA.page.locator(".save-notification-settings-button"),
       );
-      await expect(
-        dndCard.locator(":scope > .write-status"),
-      ).toContainText(/dnd disabled/i, { timeout: 30_000 });
+      await expect(dndStatus).toHaveText("DND disabled.", { timeout: 30_000 });
       resumedMsg = resumedSuffix;
       await sendMessageApi(request, aliceToken, realmId, resumedMsg, {
         mentions: [bob.id],
