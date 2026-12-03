@@ -494,6 +494,17 @@ pub(crate) async fn submit_mls_commit(
     commit_event: &arkret_wire::Event,
     welcomes: &[MlsWelcomeDelivery],
 ) -> Result<arkret_wire::RealmCommit> {
+    submit_mls_commit_with_group_state(member, commit_event, welcomes, false).await
+}
+
+/// An ordinary Realm member can refresh its signed governing snapshot when
+/// its home cannot yet disclose the forwarded outcome at a complete cut.
+pub(crate) async fn submit_mls_commit_with_group_state(
+    member: &Member,
+    commit_event: &arkret_wire::Event,
+    welcomes: &[MlsWelcomeDelivery],
+    refresh_member_snapshot: bool,
+) -> Result<arkret_wire::RealmCommit> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
         approval_signatures: None,
 
@@ -504,7 +515,24 @@ pub(crate) async fn submit_mls_commit(
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
-    let (status, outcome) = post_json(&member.client, &submission).await?;
+    let (mut status, mut outcome) = post_json(&member.client, &submission).await?;
+    if refresh_member_snapshot
+        && status == StatusCode::SERVICE_UNAVAILABLE
+        && outcome["type"] == "https://arkret.org/problems/temporarily_unavailable"
+        && outcome["detail"].as_str().is_some_and(|detail| {
+            detail.ends_with("complete accepted authorization cut unavailable")
+        })
+    {
+        member
+            .client
+            .sdk()
+            .realm_state_snapshot_head(&commit_event.realm_id)
+            .await
+            .context("refresh the submitting member's complete governing Realm snapshot")?;
+        // Recover the original request, including its idempotency key, without
+        // reauthoring the Event, changing the Welcome or allocating another claim.
+        (status, outcome) = post_json(&member.client, &submission).await?;
+    }
     ensure!(
         status == StatusCode::OK,
         "the MLS Commit was not admitted: {status} {outcome}"

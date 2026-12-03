@@ -229,8 +229,13 @@ pub(super) async fn run(
         return Ok(());
     }
     h.station.stop_external_process().await?;
-    let winner =
-        welcome::submit_mls_commit(&committer, &event, std::slice::from_ref(&delivery)).await?;
+    let winner = welcome::submit_mls_commit_with_group_state(
+        &committer,
+        &event,
+        std::slice::from_ref(&delivery),
+        true,
+    )
+    .await?;
     human::ensure_commit_signed_by(&winner, &g.station)?;
     ensure!(winner.committed_at < entry.claim_attestation.expires_at);
     human::wait_for_committed(&committer.client, &event.event_id).await?;
