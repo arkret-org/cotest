@@ -29,6 +29,8 @@ import {
   registeredEventVerificationMethod,
   retypeEventDerivedId,
   refreshEventEnvelopeProof,
+  signPreparedEventDraft,
+  type SignedEvent,
   signWithRegisteredEventSigner,
   signedEventEnvelope,
   sha256CanonicalJson,
@@ -84,22 +86,22 @@ function signContactDraft(
   prepared: ContactOperationResponseBody, operationId: string,
   resultKind: PreparedContact["operation_kind"], expectedKind: string,
   actor: ReturnType<typeof accountActorId>, peer: ContactPeer,
-): { prepared: PreparedContact; signedEvent: Record<string, unknown> } {
+): { prepared: PreparedContact; signedEvent: SignedEvent } {
   if (prepared.status !== "prepared" || prepared.operation_kind !== resultKind || prepared.operation_id !== operationId) {
     throw new Error(`Contact prepare did not return its exact operation and branch: ${JSON.stringify(prepared)}`);
   }
   expect(Date.parse(prepared.expires_at)).toBeGreaterThan(Date.now());
   const bytes = Buffer.from(prepared.event_draft.unsigned_event_base64url, "base64url").toString("utf8");
-  const signedEvent = JSON.parse(bytes) as Record<string, unknown>;
-  expect(canonicalJson(signedEvent)).toBe(bytes);
-  expect(`sha256:${sha256CanonicalJson(signedEvent)}`).toBe(prepared.event_draft.event_digest);
-  expect(signedEvent.kind).toBe(expectedKind);
-  expect(signedEvent.actor_id).toEqual(actor);
-  expect(signedEvent.realm_id).toBe(principalControlRealmForId(actor.account_id.principal_id));
-  expect(signedEvent.scope_ref).toEqual({ kind: "realm", realm_id: signedEvent.realm_id });
-  expect((signedEvent.payload as Record<string, unknown>).peer).toEqual(peer);
-  refreshEventEnvelopeProof(signedEvent);
-  expect((signedEvent.producer_proof as { event_digest: string }).event_digest).toBe(prepared.event_draft.event_digest);
+  const draft = JSON.parse(bytes) as Omit<SignedEvent, "event_id" | "producer_proof">;
+  expect(canonicalJson(draft)).toBe(bytes);
+  expect(`sha256:${sha256CanonicalJson(draft)}`).toBe(prepared.event_draft.event_digest);
+  expect(draft.kind).toBe(expectedKind);
+  expect(draft.actor_id).toEqual(actor);
+  expect(draft.realm_id).toBe(principalControlRealmForId(actor.account_id.principal_id));
+  expect(draft.scope_ref).toEqual({ kind: "realm", realm_id: draft.realm_id });
+  expect(draft.payload.peer).toEqual(peer);
+  const signedEvent = signPreparedEventDraft(draft);
+  expect(signedEvent.producer_proof.event_digest).toBe(prepared.event_draft.event_digest);
   return { prepared, signedEvent };
 }
 
@@ -585,7 +587,7 @@ function buildInviteCreateEvent(args: {
   evidence: IntroductionEvidence;
   inviteId?: string;
   expiresAt?: string;
-}): { event: Record<string, unknown>; inviteId: string } {
+}): { event: SignedEvent; inviteId: string } {
   const expiresAt =
     args.expiresAt ??
     canonicalTimestamp(new Date(Date.now() + 7 * 24 * 60 * 60 * 1000));

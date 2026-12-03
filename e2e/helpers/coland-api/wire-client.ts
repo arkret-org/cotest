@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { EventAdmissionSubmission } from "../generated/spec-wire-objects";
+
+export type SignedEvent = EventAdmissionSubmission["event"];
+
 type CotestWireCommand =
   | "canonical-json"
   | "sha256-canonical-json"
   | "did-document-digest"
+  | "event-envelope-parse"
   | "event-envelope-proof"
   | "signed-events"
   | "event-derived-id"
@@ -127,9 +132,9 @@ export function sdkSignedEvents(entries: Array<{
   verification_method: string;
   created_at: string;
   signing_seed_b64url?: string;
-}>): Record<string, unknown>[] {
+}>): SignedEvent[] {
   for (const entry of entries) assertJsonTransportable(entry.event, "$.event");
-  const events = cotestWire<Record<string, unknown>[]>("signed-events", entries);
+  const events = cotestWire<SignedEvent[]>("signed-events", entries);
   if (!Array.isArray(events) || events.length !== entries.length) {
     throw new Error("SDK returned a different number of signed Events than requested");
   }

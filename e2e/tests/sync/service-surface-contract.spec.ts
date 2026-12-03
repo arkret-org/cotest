@@ -34,13 +34,55 @@ import {
   authHeaders,
   canonicalJson,
   resolveDefaultStrandId,
+  cotestWire,
+  rawSignedEventEnvelope,
+  refreshEventEnvelopeProof,
   signedEventEnvelope,
+  signedEventEnvelopes,
   submitSignedEventApi,
   wireErrCode,
 } from "../../helpers/coland-api";
 import { ensureRegistered, issueUserSession, uniqueUser } from "../../helpers/users";
 
 test.describe.configure({ mode: "serial" });
+
+test("single, batch and refreshed Event proofs round-trip through the SDK", () => {
+  const method = "did:web:station.example#ak:device:01904100-0000-7000-8000-000000000006";
+  const draft = {
+    actorId: "ak:did_core:web:station.example",
+    stationId: "ak:did_core:web:station.example",
+    realmId: "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT",
+    kind: "ak.realm.profile" as const,
+    payload: { schema: "ak.schema.realm_profile.v1", title: "First" },
+    proofVerificationMethod: method,
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+  const single = signedEventEnvelope(draft);
+  const changed = { ...draft, payload: { ...draft.payload, title: "Second" } };
+  const [first, second] = signedEventEnvelopes([draft, changed]);
+  expect(first.event_id).toBe(single.event_id);
+  expect(second.event_id).not.toBe(first.event_id);
+  expect(() => signedEventEnvelopes([draft, {
+    ...changed, scopeRef: { kind: "unregistered" },
+  }])).toThrow();
+  const originalProof = single.producer_proof;
+  single.payload.title = "Second";
+  expect(() => refreshEventEnvelopeProof(single, "did:web:other.example#device")).toThrow();
+  expect(single.event_id).toBe(first.event_id);
+  expect(single.producer_proof).toEqual(originalProof);
+  refreshEventEnvelopeProof(single, method);
+  expect(single.event_id).toBe(second.event_id);
+  expect(single.producer_proof.event_digest).toBe(second.producer_proof.event_digest);
+  for (const event of [single, first, second]) {
+    expect(cotestWire("event-envelope-parse", event)).toEqual({ valid: true });
+  }
+  const conflicting = rawSignedEventEnvelope({ ...changed, eventId: first.event_id });
+  expect(conflicting.event_id).toBe(first.event_id);
+  expect(conflicting.payload).toEqual(second.payload);
+  expect(() => cotestWire("event-envelope-parse", {
+    ...conflicting, producer_proof: { kind: "unregistered" },
+  })).toThrow();
+});
 
 type ProblemDetails = {
   type?: string;
@@ -443,7 +485,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
       const eventsAfterDuplicate = await test.step("protocol stage: eventsAfterDuplicate", () => listRealmEventsViaApi(request, token, realmId), { box: true });
       expect(eventsAfterDuplicate.filter((event) => event.event_id === eventId)).toHaveLength(1);
 
-      const drift = signedEventEnvelope({
+      const drift = rawSignedEventEnvelope({
         actorId: alice.id,
         realmId,
         eventId,

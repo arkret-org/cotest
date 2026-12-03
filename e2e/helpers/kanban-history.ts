@@ -22,7 +22,7 @@ export async function seedKanbanHistory(
     const firstTimestamp = Math.max(previousTimestamp + 1, now - size + 1);
     const drafts = Array.from({ length: size }, (_, index) => {
       const createdAt = new Date(firstTimestamp + index).toISOString();
-      return { actorId: session.user.id, realmId, kind: "ak.strand.create", createdAt,
+      return { actorId: session.user.id, realmId, kind: "ak.strand.create" as const, createdAt,
         payload: { object: { schema: "ak.schema.strand.v1", realm_id: realmId,
           tracks: { discussion: { enabled: true, is_primary: true, profile: "discussion" } },
           created_by: accountActorId(session.user.id), created_at: createdAt } },

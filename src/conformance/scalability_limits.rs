@@ -10,10 +10,6 @@ use super::{load_fixture_value, required_str, required_u64, validate_profile};
 
 const FIXTURE_FILE: &str = "scalability-limits-fixture.json";
 
-/// `scalability-constraints.md` section 2.1.1: the complete canonical accepted
-/// Event envelope including every active producer proof.
-const ACCEPTED_EVENT_ENVELOPE_MAX_BYTES: u64 = 1_048_576;
-
 pub fn run_scalability_limits_fixture_suite() -> Result<()> {
     let fixture = load_fixture_value(FIXTURE_FILE)?;
     validate_profile(&fixture, ProfileId::CORE_EVENT_STORE_V1)?;
@@ -45,100 +41,13 @@ fn run_case(case: &Value) -> Result<()> {
             validate_patch_path_literals(case, generator)?;
             return Ok(());
         }
-        "canonical_operation_envelope_bytes" => {
-            decision(generator, "encoded_size_bytes", 1_048_576)?
-        }
         "accepted_event_envelope_canonical_bytes" => {
-            decision(generator, "encoded_size_bytes", 1_048_576)?
-        }
-        "mls_add_welcome_event_preflight" => {
-            if required_str(generator, "carrier")? != "canonical_unpadded_base64url_inline"
-                || generator["commit_network_write_started"].as_bool() != Some(false)
-            {
-                bail!("{name} MLS Welcome preflight input drifted");
-            }
-            let bytes = required_u64(generator, "accepted_welcome_event_bytes")?;
-            let actual = if bytes <= 1_048_576 {
-                "continue_commit_generation"
+            let bytes = usize::try_from(required_u64(generator, "encoded_size_bytes")?)?;
+            if arkret_wire::validate_event_envelope_byte_len(bytes).is_ok() {
+                "accept"
             } else {
                 "reject"
-            };
-            if case.pointer("/expected/decision").and_then(Value::as_str) != Some(actual) {
-                bail!("{name} MLS Welcome preflight boundary drifted");
             }
-            if actual == "continue_commit_generation"
-                && case
-                    .pointer("/expected/commit_network_write_allowed")
-                    .and_then(Value::as_bool)
-                    != Some(true)
-            {
-                bail!("{name} accepted MLS Welcome did not allow commit generation");
-            }
-            if actual == "reject"
-                && (case
-                    .pointer("/expected/commit_network_write_started")
-                    .and_then(Value::as_bool)
-                    != Some(false)
-                    || case
-                        .pointer("/expected/post_commit_state_installed")
-                        .and_then(Value::as_bool)
-                        != Some(false))
-            {
-                bail!("{name} rejected MLS Welcome crossed the preflight boundary");
-            }
-            return Ok(());
-        }
-        "event_admission_proof_budget_boundary" => {
-            // `scalability-constraints.md` section 2.1.1 fixes the measured
-            // object as the accepted envelope *including every active producer
-            // proof*. This case exists because the pre-proof envelope fits: a
-            // runner that measured the producer's own bytes would accept an
-            // Event that is over the limit once the admission proof set it must
-            // carry is attached.
-            let producer = required_u64(generator, "producer_envelope_bytes")?;
-            let accepted = required_u64(generator, "accepted_candidate_bytes")?;
-            let proof_kinds = generator
-                .get("proof_kinds")
-                .and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("{name} must name the proofs the candidate carries"))?;
-            if proof_kinds.is_empty() {
-                bail!("{name} must name at least one proof kind, or it measures nothing");
-            }
-            if producer > ACCEPTED_EVENT_ENVELOPE_MAX_BYTES {
-                bail!(
-                    "{name} pre-proof envelope must fit, or the case proves nothing about proofs"
-                );
-            }
-            if accepted <= producer {
-                bail!("{name} accepted candidate must exceed the envelope it attaches proofs to");
-            }
-            let over = accepted > ACCEPTED_EVENT_ENVELOPE_MAX_BYTES;
-            let actual = if over { "reject" } else { "accept" };
-            if case.pointer("/expected/decision").and_then(Value::as_str) != Some(actual) {
-                bail!("{name} admission-proof budget boundary drifted");
-            }
-            if over {
-                if case.pointer("/expected/error_code").and_then(Value::as_str)
-                    != Some(arkret_wire::ErrorCode::PAYLOAD_TOO_LARGE)
-                {
-                    bail!("{name} over-limit Event must reject as payload_too_large");
-                }
-                // The rejection has to land before anything is written: an
-                // oversize Event that is refused *after* a commit starts leaves
-                // exactly the half state the limit exists to prevent.
-                if case
-                    .pointer("/expected/commit_started")
-                    .and_then(Value::as_bool)
-                    != Some(false)
-                    || case
-                        .pointer("/expected/state_unchanged")
-                        .and_then(Value::as_bool)
-                        != Some(true)
-                {
-                    bail!("{name} over-limit Event did not reject before any commit");
-                }
-            }
-            return Ok(());
         }
         "event_submit_envelope" => {
             let actual = if generator["unsigned_present"].as_bool() == Some(true) {

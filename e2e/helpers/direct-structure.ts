@@ -9,7 +9,7 @@ import { selectProductOptionByLabel } from "./product-select";
 import type { JointUserPage } from "./users";
 import { expect, test, operationSelector, isDirectAdmissionOutcomeReason } from "./arkret-test";
 import type { Page, Response, Request, APIRequestContext } from "@playwright/test";
-import { assertAuthoritySubmitOutcome, authHeaders, canonicalJson, readCommitStreamHeadApi, readCommitStreamCutApi, scanRealmStreamApi, sdkEventDerivedIds, sha256CanonicalJson, signedEventEnvelope, wireErrCode } from "./coland-api";
+import { assertAuthoritySubmitOutcome, authHeaders, canonicalJson, readCommitStreamHeadApi, readCommitStreamCutApi, scanRealmStreamApi, sdkEventDerivedIds, sha256CanonicalJson, rawSignedEventEnvelope, wireErrCode } from "./coland-api";
 import { decodeEventIngressBody, ingressEvents, type IngressEvent } from "./event-ingress";
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -892,7 +892,7 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
   expect(beforeHead, "refusal must have a real observer's accepted head").toBeDefined();
   const beforeSnapshot = await snapshot();
   const before = beforeSnapshot.current_state_entries;
-  const event = signedEventEnvelope({
+  const event = rawSignedEventEnvelope({
     actorId: sender?.actor ?? template.actor_id as ActorId, realmId: realm, kind, payload,
     authorizationRef: template.authorization_ref as string,
     semanticRefs: template.semantic_refs as Array<Record<string, unknown>>,

@@ -33,6 +33,7 @@ import {
   rawSubmitSignedEventApi,
   retypeEventDerivedId,
   signedEventEnvelope,
+  type SignedEvent,
   submitSignedEventApi,
   wireErrCode,
   readCommitStreamHeadApi,
@@ -368,7 +369,7 @@ test.describe("core object invariants", () => {
     expect(acceptedMoves.map(event => event.event_id)).toEqual([
       initialMove.event_id, freshMove.event_id, freshReturn.event_id,
     ]);
-    expect(scan.events.some(event => [staleMoveEnvelope.event_id, staleReturn.event_id].includes(event.event_id))).toBe(false);
+    expect(scan.events.some(event => event.event_id === staleMoveEnvelope.event_id || event.event_id === staleReturn.event_id)).toBe(false);
   });
 
   // ── Phase C — Cascade / archive / delete.
@@ -386,7 +387,7 @@ test.describe("core object invariants", () => {
     });
     const accepted: Record<string, unknown>[] = [];
     const rejected: Record<string, unknown>[] = [];
-    const submit = async (kind: string, payload: Record<string, unknown>, createdAt?: string) => {
+    const submit = async (kind: SignedEvent["kind"], payload: Record<string, unknown>, createdAt?: string) => {
       const event = signedEventEnvelope({ actorId: alice.id, realmId, kind, payload, createdAt });
       await submitSignedEventApi(request, aliceToken, event);
       accepted.push(event);
@@ -414,7 +415,7 @@ test.describe("core object invariants", () => {
       const body = await response.json() as { spaces: Array<{ space_id: string; state: string }> };
       return [parentSpaceId, childSpaceId].map(id => body.spaces.find(row => row.space_id === id)?.state);
     };
-    const refuse = async (kind: string, spaceId: string, reason: string, extra: Record<string, unknown> = {}) => {
+    const refuse = async (kind: SignedEvent["kind"], spaceId: string, reason: string, extra: Record<string, unknown> = {}) => {
       const head = await fetchRealmCommitHead(request, aliceToken, realmId);
       const event = signedEventEnvelope({ actorId: alice.id, realmId, kind,
         payload: { space_id: spaceId, ...extra } });
@@ -465,7 +466,7 @@ test.describe("core object invariants", () => {
     const realmId = await createRealmApi(request, token, {
       title: `core-invariants C ${stamp}`, ownerId: alice.id,
     });
-    const envelope = (kind: string, payload: Record<string, unknown>) => signedEventEnvelope({
+    const envelope = (kind: SignedEvent["kind"], payload: Record<string, unknown>) => signedEventEnvelope({
       actorId: alice.id, realmId, kind, payload,
     });
     const submit = async (event: Record<string, unknown>, context: string) =>

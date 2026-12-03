@@ -2064,6 +2064,8 @@ pub fn signed_events(input: Value) -> Result<Value> {
         let proof = sign_event_proof(&entry, EventDigestMode::RawCanonicalJson)
             .with_context(|| format!("sign batch Event {index}"))?;
         entry.event["producer_proof"] = proof;
+        Event::deserialize(&entry.event)
+            .with_context(|| format!("decode signed batch Event {index}"))?;
         events.push(entry.event);
     }
     Ok(Value::Array(events))

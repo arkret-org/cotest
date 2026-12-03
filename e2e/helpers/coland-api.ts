@@ -68,6 +68,7 @@ import {
   sdkEventDerivedObjectId,
   sdkEventEnvelopeProof,
   sdkSignedEvents,
+  type SignedEvent,
   sdkMimiConsentProof,
   sdkMimiRequestConsentProof,
   sha256CanonicalJson,
@@ -94,13 +95,13 @@ export {
   sha256CanonicalJson,
   wireErrCode,
 };
+export type { SignedEvent };
 type SignedEventEnvelopeArgs = {
   actorId: string | ActorId;
   realmId: string;
-  kind: string;
-  payload: Record<string, unknown>;
+  kind: SignedEvent["kind"];
+  payload: SignedEvent["payload"];
   createdAt?: string;
-  eventId?: string;
   proofVerificationMethod?: string;
   semanticRefs?: Array<Record<string, unknown>>;
   scopeRef?: Record<string, unknown>;
@@ -112,6 +113,7 @@ type SignedEventEnvelopeArgs = {
   stationId?: string;
   server?: ColandKey;
 };
+type RawEventArgs = Omit<SignedEventEnvelopeArgs, "kind"> & { kind: string; eventId?: string };
 type EventProofMode = "dev-proof" | "detached-jws";
 
 type RegisteredEventSigner = {
@@ -673,7 +675,7 @@ export async function createRealmApi(
   // derived from the envelope, so the chain can only be built afterwards.
   const bootstrapDrafts: SignedEventEnvelopeArgs[] = [];
   const pushBootstrapEvent = (
-    kind: string,
+    kind: SignedEvent["kind"],
     payload: Record<string, unknown>,
   ): void => {
     bootstrapDrafts.push({
@@ -1080,7 +1082,7 @@ type CapabilityGrantEventArgs = {
 // envelope shape raw and assert the reducer rejection instead of the 200 the
 // happy-path helper pins.
 export function buildCapabilityGrantEnvelope(args: CapabilityGrantEventArgs): {
-  envelope: Record<string, unknown>;
+  envelope: SignedEvent;
   grantId: string;
   eventId: string;
 } {
@@ -1989,7 +1991,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
 }
 
 function eventDigestPayload(
-  args: SignedEventEnvelopeArgs,
+  args: RawEventArgs,
 ): Record<string, unknown> {
   const createdAt = canonicalEventTimestamp(
     args.createdAt === undefined ? undefined : new Date(args.createdAt),
@@ -2021,26 +2023,31 @@ function eventDigestPayload(
   }) as Record<string, unknown>;
 }
 
-export function signedEventEnvelopes(drafts: SignedEventEnvelopeArgs[]): Record<string, unknown>[] {
-  // Explicit IDs belong to negative cases. Keep their caller-selected identity
-  // and the existing dev-proof fixture behavior on the single-event path.
-  if (eventProofMode() === "dev-proof" || drafts.some(draft => draft.eventId !== undefined)) {
-    return drafts.map(signedEventEnvelope);
+function signingEntry(event: Record<string, unknown>, requestedMethod?: string) {
+  if (eventProofMode() !== "detached-jws") {
+    throw new Error("Positive Event fixtures require detached-jws");
   }
-  return sdkSignedEvents(drafts.map(draft => {
-    const event = eventDigestPayload(draft);
-    const signer = eventProofSigner(event, draft.proofVerificationMethod);
-    return {
-      event,
-      actor_did: signer.verificationMethod.split("#", 1)[0]!,
-      verification_method: signer.verificationMethod,
-      created_at: canonicalEventTimestamp(),
-      signing_seed_b64url: signer.signingSeedB64url,
-    };
-  }));
+  const signer = eventProofSigner(event, requestedMethod);
+  return {
+    event,
+    actor_did: signer.verificationMethod.split("#", 1)[0]!,
+    verification_method: signer.verificationMethod,
+    created_at: canonicalEventTimestamp(),
+    signing_seed_b64url: signer.signingSeedB64url,
+  };
 }
 
-export function signedEventEnvelope(args: SignedEventEnvelopeArgs): Record<string, unknown> {
+export function signedEventEnvelopes(drafts: SignedEventEnvelopeArgs[]): SignedEvent[] {
+  return sdkSignedEvents(drafts.map(draft =>
+    signingEntry(eventDigestPayload(draft), draft.proofVerificationMethod)));
+}
+
+export function signedEventEnvelope(args: SignedEventEnvelopeArgs): SignedEvent {
+  return signedEventEnvelopes([args])[0]!;
+}
+
+// Wire-negative fixtures can choose an inconsistent ID or a non-protocol proof.
+export function rawSignedEventEnvelope(args: RawEventArgs): Record<string, unknown> {
   const unidentified = eventDigestPayload(args);
   // `event_id` sits outside the digest preimage, so deriving it from the
   // finished envelope and adding it afterwards does not disturb the digest the
@@ -2066,7 +2073,7 @@ export function signedEventEnvelope(args: SignedEventEnvelopeArgs): Record<strin
 /// while its caller still has to learn the Realm id, so the pair is returned
 /// rather than smuggled through the envelope.
 export function signedRealmGenesisEnvelope(args: SignedEventEnvelopeArgs): {
-  envelope: Record<string, unknown>;
+  envelope: SignedEvent;
   realmId: string;
 } {
   const envelope = signedEventEnvelope(args);
@@ -2080,23 +2087,16 @@ export function signedRealmGenesisEnvelope(args: SignedEventEnvelopeArgs): {
   return { envelope, realmId: sdkEventDerivedIds(envelope).realm_id };
 }
 
-export function refreshEventEnvelopeProof(
-  envelope: Record<string, unknown>,
-  proofVerificationMethod?: string,
-): void {
-  const event = { ...envelope };
-  delete event.producer_proof;
-  // An Event id is a
-  // function of that digest, so re-signing without re-deriving would leave the
-  // envelope carrying the id of content it no longer has.
-  delete event.event_id;
-  const derived = sdkEventDerivedIds(event);
-  event.event_id = derived.event_id;
-  envelope.event_id = derived.event_id;
-  envelope.producer_proof = eventEnvelopeProof({
-    event,
-    verificationMethod: proofVerificationMethod,
-  });
+export function signPreparedEventDraft(
+  draft: Omit<SignedEvent, "event_id" | "producer_proof">,
+  verificationMethod?: string,
+): SignedEvent {
+  return sdkSignedEvents([signingEntry(draft, verificationMethod)])[0]!;
+}
+
+export function refreshEventEnvelopeProof(envelope: SignedEvent, verificationMethod?: string): void {
+  const { event_id: _id, producer_proof: _proof, ...draft } = envelope;
+  Object.assign(envelope, signPreparedEventDraft(draft, verificationMethod));
 }
 
 function eventProofSigner(event: Record<string, unknown>, requestedMethod?: string) {
@@ -2694,7 +2694,7 @@ export function makeFederationEvent(args: {
   payload: Record<string, unknown>;
   sealBasis?: Record<string, unknown>;
 }) {
-  return signedEventEnvelope({
+  return rawSignedEventEnvelope({
     eventId: args.eventId,
     actorId: args.actorId ?? "did:web:cotest-federation.example",
     realmId: args.realmId,

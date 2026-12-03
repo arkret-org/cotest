@@ -33,9 +33,9 @@ jobs:
           script: |
             const refs = {cotest: context.sha};
             const producerPins = {
-              'arkret-rust-sdk': 'd3dad57167e2ad9a731bcf0c8d6f5ca7067dd324',
-              'garth': 'ea14a9de7d9acffeb0476e63d817c2f9ef435925',
-              'arkret-spec': '47c64dbab15795a72c335a88235a5aed5a65a486',
+              'arkret-rust-sdk': '423b27e3d75acdad10c57d95760260029f18373d',
+              'garth': '43026f8d518bce338f1fbe87505c03a06762798c',
+              'arkret-spec': 'd32142be16eada59f46a06a0aaee8ddb675fbe66',
               'chime': '5296e2c3ba6fd0d483e121aa8467f2a62fead222',
               'flagon': '924385cb5f62fc55a5d902a13780b4fee23fd17f',
             };
@@ -531,13 +531,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d3dad57167e2ad9a731bcf0c8d6f5ca7067dd324
+          ref: 423b27e3d75acdad10c57d95760260029f18373d
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -618,7 +618,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -710,7 +710,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -734,13 +734,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d3dad57167e2ad9a731bcf0c8d6f5ca7067dd324
+          ref: 423b27e3d75acdad10c57d95760260029f18373d
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: ea14a9de7d9acffeb0476e63d817c2f9ef435925
+          ref: 43026f8d518bce338f1fbe87505c03a06762798c
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -790,7 +790,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -832,13 +832,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d3dad57167e2ad9a731bcf0c8d6f5ca7067dd324
+          ref: 423b27e3d75acdad10c57d95760260029f18373d
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: ea14a9de7d9acffeb0476e63d817c2f9ef435925
+          ref: 43026f8d518bce338f1fbe87505c03a06762798c
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: EmbarkStudios/cargo-deny-action@v2
         continue-on-error: true
@@ -858,19 +858,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d3dad57167e2ad9a731bcf0c8d6f5ca7067dd324
+          ref: 423b27e3d75acdad10c57d95760260029f18373d
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: ea14a9de7d9acffeb0476e63d817c2f9ef435925
+          ref: 43026f8d518bce338f1fbe87505c03a06762798c
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -942,7 +942,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-spec
           path: arkret-spec
-          ref: 47c64dbab15795a72c335a88235a5aed5a65a486
+          ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -984,13 +984,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d3dad57167e2ad9a731bcf0c8d6f5ca7067dd324
+          ref: 423b27e3d75acdad10c57d95760260029f18373d
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: ea14a9de7d9acffeb0476e63d817c2f9ef435925
+          ref: 43026f8d518bce338f1fbe87505c03a06762798c
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@master
         with:

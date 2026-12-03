@@ -545,27 +545,6 @@
       ]
     },
     {
-      "task": "2026-11-15-1805-test-code-value-cleanup.md",
-      "criteria_count": 4,
-      "criteria_sha256": "4577fbb695857120b82ad1fe80fb85c1debdd81cea1991c3c0da25345847b57c",
-      "spec_refs": [],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/2026-11-15-1805-test-code-value-cleanup.md",
-        "arkret-rust-sdk/crates/models-integration/src/artifacts_applet.rs",
-        "cotest/e2e/helpers/coland-api.ts"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Trace the retained SDK interfaces to their production callers and transfer the relevant assertions before removing a retired path."
-      ],
-      "remaining_scenarios": [
-        "核 Applet 整体快照、专用错误类型和导出；把仍有价值的断言迁到正式入口后删除孤立整链。保留裁决确认的 Sidecar 列表、公开查询、别名与部署预留。",
-        "逐项复核公共通知折叠归 Garth、本机已读／审批归 Inkson；邀请域名 63／64 边界、受管设备签名头、Gateway 广告、恢复公钥算法声明在真实消费者一致。两个 MLS 收尾路由由 2133 接线。",
-        "对旧矩阵仍开放或部分交付的候选按目前调用者决定去留，保护独立协议／事务／平台差异。每批验证实际成功与拒绝无部分写入，并在最终源码完成受影响 native、WASM 和 feature 回归。",
-        "将 Cotest 正向测试的单笔、批量签名及重签辅助接入生成的 Event 类型，核对直接修改 payload 的调用方；保留刻意构造非法 wire 的负例，并用正式解码验证合法输入。"
-      ]
-    },
-    {
       "task": "applet-installation-audit.md",
       "criteria_count": 4,
       "criteria_sha256": "2be2477bf337d23172cda962452621831dbda025b8f371923927c99af90765ec",

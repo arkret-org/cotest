@@ -9,6 +9,7 @@ import {
   grantCapabilityEventApi,
   retypeEventDerivedId,
   signedEventEnvelope,
+  type SignedEvent,
 } from "../../helpers/coland-api";
 import {
   assertJointStackNotRequired,
@@ -456,7 +457,7 @@ async function submitSignedEvent(
   actorId: string,
   serverUrl: string,
   realmId: string,
-  kind: string,
+  kind: SignedEvent["kind"],
   payload: Record<string, unknown>,
 ): Promise<string> {
   const url = `${serverUrl}/_arkret/self/events`;

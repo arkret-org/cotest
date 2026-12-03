@@ -7,7 +7,7 @@ import {
   accountActorId, authHeaders, canonicalJson, canonicalTimestamp, expectJsonOk,
   prepareSignedEventSubmissionApi, principalControlRealmForId,
   principalControlRootAuthorizationRefForId, registeredEventSigningSeedB64url,
-  registeredEventVerificationMethod, signedEventEnvelope, sdkMimiConsentProof,
+  registeredEventVerificationMethod, rawSignedEventEnvelope, signedEventEnvelope, sdkMimiConsentProof,
   sdkMimiRequestConsentProof, typedId,
 } from "../../helpers/coland-api";
 import {
@@ -386,7 +386,7 @@ test.describe("MIMI complete Consent", () => {
     expect(await expectJsonOk(historicalReplay, "MIMI historical exact replay")).toEqual(updateBody);
     expect((await readConsentCurrentApi(request, aliceToken, alice.id, peer)).current).toEqual(later.current);
 
-    const conflictingEvent = signedEventEnvelope({
+    const conflictingEvent = rawSignedEventEnvelope({
       actorId: alice.id, realmId: principalControlRealmForId(alice.id),
       eventId: String(grantEvent.event_id),
       authorizationRef: principalControlRootAuthorizationRefForId(alice.id),
