@@ -69,7 +69,16 @@ async function holderAttachments(page: Page) {
         if (!String(names[i]).startsWith("inkson.outbound.v1::") || !String(names[i]).endsWith(".standard")) continue;
         const entry = entries[i] as {iv: Uint8Array; ct: Uint8Array};
         const bytes = await crypto.subtle.decrypt({name: "AES-GCM", iv: Uint8Array.from(entry.iv).buffer}, key, Uint8Array.from(entry.ct).buffer);
-        const state = JSON.parse(new TextDecoder().decode(bytes));
+        const root = JSON.parse(new TextDecoder().decode(bytes));
+        let state = root;
+        if (Array.isArray(root.pages)) {
+          const index = names.indexOf(`${names[i]}.metadata`);
+          if (index < 0) throw new Error("committed attachment metadata missing");
+          const metadata = entries[index] as {iv: Uint8Array; ct: Uint8Array};
+          const packed = await crypto.subtle.decrypt({name: "AES-GCM", iv: Uint8Array.from(metadata.iv).buffer},
+            key, Uint8Array.from(metadata.ct).buffer);
+          state = JSON.parse(new TextDecoder().decode(packed));
+        }
         const canonical = (value: any): string => {
           if (value === null || typeof value !== "object") return JSON.stringify(value);
           if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
