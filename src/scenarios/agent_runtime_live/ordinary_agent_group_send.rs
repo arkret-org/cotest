@@ -45,8 +45,6 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
         ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
         ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
         "ak.event.read",
         "ak.message.create",
     ])?;
@@ -58,7 +56,7 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
     let mut agent = heap_future(|| {
         AgentRuntimeSession::establish_observed(
             station,
-            AgentSessionIssuer::Coauth {
+            AgentSessionIssuer::BusinessCoauth {
                 base: deployment.coauth.base_url(),
                 database_url: &deployment.coauth.pg.connect_url,
             },
@@ -128,20 +126,19 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
         )
         .await?;
     let (reader, _) =
-        heap_future(|| content_direct_evidence::issue(&deployment, &agent, &actions, &realm))
-            .await?;
+        heap_future(|| business_session(&deployment, &agent, &actions, &realm)).await?;
     agent.runtime = reader;
     let groups = heap_future(|| {
         direct_mls_evidence::enroll_ordinary_group(station, controller, &agent, &realm)
     })
     .await?;
     let (writer, claims) =
-        heap_future(|| content_direct_evidence::issue(&deployment, &agent, &actions, &realm))
-            .await?;
+        heap_future(|| business_session(&deployment, &agent, &actions, &realm)).await?;
     for required in [
+        "ak.event.read",
+        ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
         "ak.message.create",
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
     ] {
         ensure!(
             claims
@@ -151,8 +148,103 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
             "missing active sender authority for {required}"
         );
     }
+    ensure!(!claims.scopes.iter().any(
+        |granted| granted.as_str() == ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1
+    ));
     agent.runtime = writer;
     heap_future(|| send_and_read(controller, &agent, &realm, &strand, groups)).await
+}
+
+async fn business_session(
+    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    agent: &AgentRuntimeSession,
+    actions: &[&str],
+    realm: &RealmId,
+) -> Result<(
+    TestActorClient,
+    arkret_models_identity::SessionGrantMetadata,
+)> {
+    let base = deployment.coauth.base_url();
+    let request = coauth_session_evidence::build_runtime_session_request(
+        &deployment.station,
+        base,
+        &agent.agent_account.principal_id,
+        &agent.key_authorization,
+        &agent.verification_method,
+        &agent.runtime_key,
+        actions,
+        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+            realm_ids: vec![realm.clone()],
+            strand_ids: vec![],
+            track_names: vec![],
+        },
+    )?;
+    let outcome = coauth_session_evidence::issue_native_business_grant(
+        &deployment.station,
+        base,
+        &request,
+        &agent.runtime_key,
+    )
+    .await?;
+    let claims = content_session_evidence::observed_issued_metadata(
+        &deployment.coauth.pg.connect_url,
+        outcome.session_grant.as_str(),
+    )
+    .await?;
+    let runtime = deployment
+        .station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            RUNTIME_FRAGMENT,
+            agent.runtime_key.clone(),
+            base,
+            request,
+            outcome,
+        )
+        .await?;
+    Ok((runtime, claims))
+}
+
+/// Publish the first message using the controller's own admitted leaf, device and backup series.
+/// The opposite endpoint receives only the public Event identifier through this fixture.
+async fn publish_controller_message(
+    controller: &TestActorClient,
+    group: &mut arkret::ArkretMlsGroup,
+    reference: &EventId,
+    realm: &RealmId,
+    strand: &str,
+) -> Result<EventId> {
+    let content = arkret::ContentBlock::text("Project discussion is open");
+    let principal = controller
+        .principal
+        .as_ref()
+        .context("onboarded controller Device")?;
+    let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let station = arkret_wire::DidCoreId::new(controller.service_id().to_owned())?;
+    let event = crate::harness::event_envelope_with_signing_identity(
+        &controller.actor,
+        realm.as_str(),
+        arkret_wire::EventKind::MessageCreate.as_str(),
+        json!({"strand_id":strand,"track_name":"discussion","content":content}),
+        principal.device_signing_key.to_bytes(),
+        &method,
+        Some(&station),
+    );
+    let (event, _) =
+        crate::harness::content::seal_device_message(controller, group, reference, event).await?;
+    let account = event
+        .actor_id
+        .as_account_id()
+        .context("controller Device author")?;
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        controller,
+        account,
+        &controller.device_id,
+        &event,
+    )
+    .await?;
+    Ok(event.event_id)
 }
 
 async fn send_and_read(
@@ -178,15 +270,84 @@ async fn send_and_read(
             && groups.agent.verified_leaf_bindings()?.len() == 2
             && groups.controller.verified_leaf_bindings()?.len() == 2
     );
-    let (reply, _) = heap_future(|| {
-        crate::harness::content::seal_agent_message(
-            agent,
-            &mut groups.agent,
+    let first = heap_future(|| {
+        publish_controller_message(
+            controller,
+            &mut groups.controller,
             &groups.state_ref,
-            event,
+            realm,
+            strand,
         )
     })
+    .await
+    .context("controller publishes the first protected project message")?;
+    // content-history §§2–3 and 8.2: the Agent PCR's custody does not authorize
+    // publication of a project root. Only use signed public protection references
+    // from a group original that this Agent can independently read and decrypt.
+    let opened =
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(&agent.runtime, &first).await?;
+    ensure!(
+        opened.event.event_id == first
+            && opened.event.kind == arkret_wire::EventKind::MessageCreate
+            && opened.event.scope_ref == event.scope_ref
+            && opened.event.actual_signer() == &ActorId::account(agent.controller_account.clone())
+    );
+    let envelope: arkret::EncryptedEnvelope =
+        serde_json::from_value(opened.event.payload["encrypted_content"].clone())?;
+    ensure!(envelope.encryption_context.group_state_ref() == &groups.state_ref);
+    let original =
+        content_sidecar_evidence::open_message(&agent.runtime, &mut groups.agent, &opened.event)
+            .await?;
+    ensure!(
+        original
+            == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
+                "Project discussion is open"
+            ))?
+    );
+    let mut material = crate::harness::content::original_material(
+        &agent.runtime,
+        &groups.agent,
+        &opened.event,
+        &envelope,
+    )
     .await?;
+    let root = groups
+        .agent
+        .export_content_root(&material.content_context.root_context)?;
+    let reference = arkret_crypto::content_history::content_root_ref(
+        &root,
+        &material.content_context.root_context,
+    )?;
+    ensure!(
+        material.content_context.root_ref == reference
+            && material.protection.root_refs == [reference]
+            && !material.protection.backup_refs.is_empty()
+            && material.protection.blob_refs.is_empty()
+    );
+    material.content_context.producer = groups.agent.local_content_endpoint()?;
+    ensure!(
+        material.content_context.producer.actor_id == ActorId::account(agent.agent_account.clone())
+            && matches!(&material.content_context.producer.endpoint,
+            arkret::MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method } if verification_method == &agent.verification_method)
+    );
+    material.content_context.content_key_salt =
+        arkret_crypto::content_history::fresh_content_key_salt()?;
+    let key = arkret_crypto::content_history::derive_content_key(&root, &material.content_context)?;
+    material.key_commitment =
+        arkret_crypto::content_history::content_key_commitment(&material.content_context, &key)?;
+    material.outer_event = arkret_models_crypto::EventContentMaterial::outer_event_for(&event)?;
+    let mut reply = event;
+    crate::harness::content::seal_message(
+        &mut groups.agent,
+        &mut reply,
+        &groups.state_ref,
+        &plaintext,
+        material,
+    )?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut reply,
+        agent.runtime_key.to_bytes(),
+    )?;
     let (status, result) = crate::scenarios::mls_lifecycle_live::post_json_at(
         &agent.runtime,
         "/_arkret/self/events",
