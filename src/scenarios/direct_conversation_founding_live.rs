@@ -901,7 +901,7 @@ pub async fn station_channel_humans_bind_direct() -> Result<()> {
     let peer = Member::from_client(peer_client, peer_account)?;
     ensure!(founder.account != peer.account);
     let plan = Box::pin(found_recovery_direct(&founder, &deployment.station, &peer)).await?;
-    let (mut group, genesis, _, _) = Box::pin(
+    let (mut group, genesis, ..) = Box::pin(
         crate::conformance::recovery_transaction_faults::activate_recovery_group(
             &founder,
             &plan.realm_id,
