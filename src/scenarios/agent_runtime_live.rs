@@ -80,6 +80,9 @@ pub(crate) use content_sidecar_evidence::ensure_controller_sidecar;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
 mod direct_mls_evidence;
+mod ordinary_agent_group_send;
+pub use ordinary_agent_group_send::run_ordinary_agent_group_send;
+
 mod grant_ceiling_evidence;
 mod human_approval_evidence;
 mod lifecycle_conjunction;
