@@ -127,6 +127,8 @@ async fn delivered(
         entry.unavailable.is_none()
             && entry.member_roster.is_none()
             && entry.account_data.is_none()
+            && entry.state_at_window_start.is_none()
+            && entry.event_states.is_none()
             && entry.summary.is_none(),
         "unrelated projection in a selected private window"
     );
@@ -134,11 +136,15 @@ async fn delivered(
         .current
         .as_ref()
         .context("current selected by the private window")?;
-    let reference = &http_cut
+    let [reference] = http_cut
         .history_basis
         .as_ref()
         .context("verified source cut")?
-        .accepted_dependency_refs[0];
+        .accepted_dependency_refs
+        .as_slice()
+    else {
+        bail!("expected one verified creation dependency");
+    };
     ensure!(state.realm_id==*realm && state.stream_heads.iter().any(|h|&h.stream_ref==target)
             && state.stream_heads.iter().all(|h|&h.stream_ref==target || (owner && h.stream_ref==reference.stream_ref)),
             "physical current advertised an unreadable stream head");
