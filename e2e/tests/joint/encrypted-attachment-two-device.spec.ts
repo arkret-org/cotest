@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "../../helpers/arkret-test";
 import { canonicalJson } from "../../helpers/coland-api";
+import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { observeMessageSendAction } from "../../helpers/action-evidence";
 import { colandBaseUrl } from "../../helpers/env";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";
@@ -299,7 +300,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await bob.gotoHome();
     await assertAdvertisedKeysRetained();
     await bob.completeMlsAccountRecoveryIfPrompted(bobSession.recoveryKey!);
-    await bob.acceptInvite(realm);
+    await acceptPrivateRealmInvitation(alice, bob, realm);
+    await alice.gotoTimelineRealm(realm);
     await expect.poll(async () => {
       const current = await readScopeMlsGroupCurrentApi(request, aliceSession.grantJwt, realm);
       return current === undefined ? -1n : uint64Value(current.epoch);
@@ -640,7 +642,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await late.completeRecoveryKeySetupIfPrompted();
     await late.acknowledgeRecommendedEncryptionPromptIfVisible();
     await late.completeMlsAccountRecoveryIfPrompted(lateSession.recoveryKey!);
-    await late.acceptInvite(realm);
+    await acceptPrivateRealmInvitation(alice, late, realm);
+    await alice.gotoTimelineRealm(realm);
     await expect.poll(async () => {
       const current = await readScopeMlsGroupCurrentApi(request, aliceSession.grantJwt, realm);
       return current === undefined ? -1n : uint64Value(current.epoch);
