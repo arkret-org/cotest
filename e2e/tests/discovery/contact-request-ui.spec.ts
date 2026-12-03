@@ -193,3 +193,38 @@ test("Contacts page and sidebar share the shell's in-flight list and fresh resul
     await flow.page.close();
   }
 });
+
+test("NET-05 Contacts backs off after transport failures and resumes its foreground interval", async ({ browser, request }, testInfo) => {
+  test.setTimeout(360_000);
+  const flow = await openRegisteredUserPage(browser, request, "contacts-backoff");
+  const page = flow.page.page;
+  const contactList = (url: URL) => url.pathname === "/_arkret/self/contacts";
+  const starts: number[] = [];
+  try {
+    await page.route(contactList, async route => {
+      if (route.request().method() !== "GET") return route.continue();
+      starts.push(performance.now());
+      if (starts.length <= 3) return route.abort("connectionfailed");
+      return route.continue();
+    });
+    await page.bringToFront();
+    const recovered = page.waitForResponse(response => starts.length === 4 && contactList(new URL(response.url()))
+      && response.request().method() === "GET" && response.ok(), { timeout: 300_000 });
+    await Promise.all([
+      recovered,
+      page.goto("/contacts", { waitUntil: "domcontentloaded" }),
+    ]);
+    expect(starts).toHaveLength(4);
+    await expect.poll(() => starts.length, { timeout: 30_000 }).toBe(5);
+    const intervals = starts.slice(1).map((start, index) => start - starts[index]);
+    for (const [index, minimum] of [30_000, 60_000, 120_000, 15_000].entries()) {
+      expect(intervals[index]).toBeGreaterThanOrEqual(minimum - 100);
+      expect(intervals[index]).toBeLessThan(minimum + 15_000);
+    }
+  } finally {
+    await testInfo.attach("contact-list-backoff", { contentType: "application/json",
+      body: JSON.stringify({ attempt_count: starts.length,
+        intervals_ms: starts.slice(1).map((start, index) => Math.round(start - starts[index])) }) });
+    await flow.page.close();
+  }
+});
