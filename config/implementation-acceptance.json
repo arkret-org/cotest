@@ -319,31 +319,6 @@
       ]
     },
     {
-      "task": "2026-10-22-1920-inkson-attachment-demand-loading.md",
-      "criteria_count": 5,
-      "criteria_sha256": "6fbe8628c520bc888f8933c60dbbc443ca1652ccd533b458083c5fda9ea1f6f8",
-      "spec_refs": [
-        "arkret-spec/spec/v1/zh/crypto-media/media-and-blob.md",
-        "arkret-spec/spec/v1/zh/sync/client-sync.md"
-      ],
-      "source_refs": [
-        "inkson/src/views/chat/attachment_renderer.rs",
-        "inkson/src/attachments/artifact.rs",
-        "inkson/src/transport/blob.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Count body requests, bytes and memory on native and browser for offscreen, click, concurrent mount, cancellation and session replacement."
-      ],
-      "remaining_scenarios": [
-        "**ATT-01 需求门。** 渲染含文件/音视频附件的时间线但不点击下载/播放时，附件body Range为0；图片/预览仅进入明确视口/有界预取范围后加载，屏外附件body Range为0。LongText显示已认证前缀，首次需要完整正文时再加载，不能丢失原语义。取消、切换目标、组件卸载后不继续无需求下载；共享任务仍有其它合法消费者时继续，失败/取消有可重试UI而不陷入永久loading。",
-        "**ATT-02 跨实例复用。** 同一账户/设备/会话内两个合法展示实例同时请求同一个确切附件，只发一组等价Blob下载；已验证完成后卸载重挂载不重复传输完整密文。复用key绑定完整账户/Station、Device、认证source Event/scope、descriptor/内容承诺及所需MLS provenance；同blob ref不同授权来源不能共享授权结论，错账号/旧会话/撤权/withheld/redaction/current失效拒绝释放。只共享同cut已验证不可变材料，真正需要的新授权取材照常执行。密文缓存有容量、清理和回收边界，未验证/损坏数据不作为完整cache命中。",
-        "**ATT-03 Range效率与内存。** 不改AEAD段大小而合并相邻HTTP Range或使用现有流式响应，在固定默认256 KiB明文段、64 MiB明文对象上，完整正常下载最多64个Blob body请求（含重定向/额外HEAD应分别报告；故障重试另计），不再每段固定一次往返。Range偏移/长度按SDK实际密文段长度计算并包含每段AEAD tag，不能把四个256 KiB明文段误当恰好1 MiB密文；SUT合法容量须覆盖该对象的完整密文及段开销。同时保持缓冲/并发有界、不全文件常驻内存。206/Content-Range、字节数、段序、末段、AEAD及整体digest分别验证；同对象网络中断按明确阶段保留或丢弃临时字节，不能把未完整验证对象提交为完整缓存。恶意内容失败仍执行规范丢弃，不以复用保留其可展示字节。",
-        "**ATT-04 安全与artifact生命周期。** 正常Realm/Sidecar及合法历史epoch在当前读取授权下可用；撤权、Device/session替换、late join不可读历史、错source/descriptor/group-state、段篡改/重排/重复/缺末段/整体digest不符均无完整预览或可下载成品。若提供增量播放，逐段/整体状态明确分离，失败终止并回收临时明文/URL；持久成品只有完整验证后发布。原消息多附件可合并同cut公共取材，但每份descriptor/KDF与授权绑定独立，拒绝一项不扩大其它项权限。",
-        "**ATT-05 同源真实验证。** 为native与真实浏览器记录屏外/未点击、两个并发实例、同页重挂载、重进聊天、冷重启、显式清理、取消、中断恢复及换账号的请求数/密文字节/内存和首可见时间；包含小图片、64 MiB多段文件、音视频及LongText。运行真实双Device加密发送/接收、历史及篡改负例，复用0805原关键断言；浏览器使用正式供给和同源WASM，不把本地fixture或下载次数减少当作真实授权通过。确认没有把Blob迁到WebSocket、presign或未登记端点。"
-      ]
-    },
-    {
       "task": "2026-10-22-2129-local-ci-repair.md",
       "criteria_count": 3,
       "criteria_sha256": "549d9a9687ba435feba3e82a11eb1370b2a2d1d3c6b20d6fdd535d766f35f0a0",

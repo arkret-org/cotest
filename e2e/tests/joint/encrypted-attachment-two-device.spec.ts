@@ -403,6 +403,13 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(largeObject.descriptor).toMatchObject({
       scheme: "ak.blob.stream_aead.v1", segment_bytes: 262_144, size_bytes: large.length,
     });
+    const receivedRanges: string[] = [];
+    bob.page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === largeObject.blobRef) {
+        receivedRanges.push(request.headers()["range"] ?? "missing");
+      }
+    });
     const segmentedBody = `${marker} fresh and segmented`;
     await alice.page.getByRole("textbox", {name: "Message", exact: true}).fill(segmentedBody);
     await expect(alice.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
@@ -426,12 +433,33 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await expect(bob.page.getByRole("img", {name: "fresh-private-image.png", exact: true})).toBeVisible({timeout: 120_000});
     const largeLink = bob.page.getByRole("button", {name: "large-private.bin", exact: true});
     await expect(largeLink).toBeVisible({timeout: 120_000});
+    expect(receivedRanges, "mounting a file must not start a body read").toEqual([]);
     const largeDownloadPromise = bob.page.waitForEvent("download");
     await largeLink.click();
     const largeDownloadPath = await (await largeDownloadPromise).path();
     if (!largeDownloadPath) throw new Error("The verified attachment download has no local artifact");
     const downloaded = readFileSync(largeDownloadPath);
     expect(sha(Buffer.from(downloaded))).toBe(sha(large));
+    const cipherSegmentBytes = 262_144 + 16;
+    const expectedRanges = [];
+    for (let start = 0; start < largeObject.ciphertext.length; start += 4 * cipherSegmentBytes) {
+      expectedRanges.push(`bytes=${start}-${Math.min(largeObject.ciphertext.length, start + 4 * cipherSegmentBytes) - 1}`);
+    }
+    expect(receivedRanges).toEqual(expectedRanges);
+    // Traverse the live router. A document reload intentionally creates a cold cache.
+    const receiverDocument = await bob.page.evaluate(() => performance.timeOrigin);
+    await bob.page.locator('a[href="/"]:visible').filter({hasText: /^Home$/}).first().click();
+    await expect(bob.page).toHaveURL(url => url.pathname === "/");
+    await expect(largeLink).toHaveCount(0);
+    await bob.page.goBack();
+    await expect(largeLink).toBeVisible({timeout: 120_000});
+    expect(await bob.page.evaluate(() => performance.timeOrigin)).toBe(receiverDocument);
+    const repeatDownload = bob.page.waitForEvent("download");
+    await bob.page.getByRole("button", {name: "large-private.bin", exact: true}).click();
+    const repeatPath = await (await repeatDownload).path();
+    if (!repeatPath) throw new Error("The remounted attachment download has no local artifact");
+    expect(sha(readFileSync(repeatPath))).toBe(sha(large));
+    expect(receivedRanges).toEqual(expectedRanges);
 
     const longBody = `${marker} long text\n` + "segmented UTF-8 正文\n".repeat(20_000) + "long-text-final-验收";
     const longInput = alice.page.getByRole("textbox", { name: "Message", exact: true });
@@ -458,6 +486,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     }
     await expect(alice.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
     await alice.page.locator(".send-chat-button").click();
+    await alice.page.getByRole("button", {name: "Read full text", exact: true}).click();
+    await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await expect(alice.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
     await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
     const textReader = bob.page.locator(".verified-long-text");
@@ -595,6 +625,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await scrollTimeline(bob.page, "oldest");
     await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toBeVisible({timeout: 120_000});
     await scrollTimeline(bob.page, "latest");
+    await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await expect(bob.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});
     await bob.page.reload({waitUntil: "domcontentloaded"});
     await bob.gotoTimelineRealm(realm);
@@ -630,7 +661,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
         accepted_keypackage_response_lost: lostKeyPackageResponse, advertised_private_states_survive_failure_and_reload: advertisedPrivateStateNames.length,
         accepted_keypackage_refs: acceptedKeyPackageRefs,
         target_draft_aba_cancel_and_exact_recovery: true, fresh_object_salt_and_ciphertext: true,
-        bounded_browser_source_reads: sourceReads, large_segmented_file_sha256: sha(large), long_text_full_sha256: sha(Buffer.from(fullText)),
+        bounded_browser_source_reads: sourceReads, received_ranges_after_remount: receivedRanges, large_segmented_file_sha256: sha(large), long_text_full_sha256: sha(Buffer.from(fullText)),
         long_text_paging_keeps_artifact_url: true, long_text_viewport_height: firstPageHeight,
         historical_epoch_advanced_from: oldEpoch, since_join_historical_source_not_found: true, since_join_no_historical_preview: true,
         preview_url_revoked_on_target_navigation: true,
