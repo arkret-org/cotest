@@ -33,7 +33,10 @@ async fn observation(
     else {
         anyhow::bail!("issuer did not return current budget history")
     };
-    ensure!(&bound == operation, "issuer returned another operation");
+    ensure!(
+        bound.as_ref() == operation,
+        "issuer returned another operation"
+    );
     Ok((started_at, activity_at))
 }
 
