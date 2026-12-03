@@ -81,13 +81,13 @@ test("provider application sessions are paged, renamed and selectively revoked f
     await login(bob.handle, bob.password);
     const denied = page.waitForResponse(response => response.request().method() === "DELETE");
     await page.getByRole("button", { name: "End session", exact: true }).click();
-    expect((await denied).status()).toBe(401);
+    expect((await denied).status()).toBe(403);
     await expect(page.getByText("Sign in to the provider with the account you opened these settings for.")).toBeVisible();
     await expect(page).toHaveURL(selected);
     await page.goto(portal.href);
     await expect(page.getByText("Sign in to the provider with the account you opened these settings for.")).toBeVisible();
     await expect(rows).toHaveCount(0);
-    expect((await api.put(`${base}/_coauth/self/oauth-sessions/${encodeURIComponent(target.id)}/name`, { data: { human_name: "unauthorized" } })).status()).toBe(401);
+    expect((await api.put(`${base}/_coauth/self/oauth-sessions/${encodeURIComponent(target.id)}/name`, { data: { human_name: "unauthorized" } })).status()).toBe(403);
     await login(alice.user.name, "1amTester!");
     const userinfo = async (token: string) => (await api.get(discovery.userinfo_endpoint, {
       headers: { Authorization: `Bearer ${token}` },
