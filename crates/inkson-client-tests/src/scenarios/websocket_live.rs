@@ -221,17 +221,18 @@ async fn observe_follower(
         effect: effect.clone(),
     };
     let sdk = alice.sdk();
-    let runner = inkson::realm_events_engine::run_realm_events_engine_with_transport(
-        0,
-        ValueReader::new(|| 0),
-        realm.to_owned(),
-        ctx,
-        move |_| {
-            let sdk = sdk.clone();
-            async move { Ok(sdk) }
-        },
-    );
-    tokio::pin!(runner);
+    let mut runner = cotest::harness::heap_future(|| {
+        inkson::realm_events_engine::run_realm_events_engine_with_transport(
+            0,
+            ValueReader::new(|| 0),
+            realm.to_owned(),
+            ctx,
+            move |_| {
+                let sdk = sdk.clone();
+                async move { Ok(sdk) }
+            },
+        )
+    });
     let mode = if websocket { "websocket" } else { "http" };
     let observation = async {
         wait_head(&store, &expected).await?;
@@ -435,8 +436,12 @@ pub async fn run_follower_idle_and_reload() -> Result<()> {
         let path = folder
             .path()
             .join(if websocket { "ws.json" } else { "http.json" });
-        observe_follower(&server, &alice, &account, &realm, &path, websocket, true).await?;
-        observe_follower(&server, &alice, &account, &realm, &path, websocket, false).await?;
+        for idle in [true, false] {
+            cotest::harness::heap_future(|| {
+                observe_follower(&server, &alice, &account, &realm, &path, websocket, idle)
+            })
+            .await?;
+        }
     }
     Ok(())
 }
