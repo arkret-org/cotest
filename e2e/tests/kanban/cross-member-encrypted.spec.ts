@@ -1900,7 +1900,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           // Account recovery cannot recreate discarded endpoint MLS secrets
           // or give a newly admitted endpoint an earlier epoch (§10.2).
           await bobPage.gotoTimelineRealm(realmId);
-          await expect(bobPage.page.locator(".selected-strand-security-state"))
+          await expect(bobPage.page.locator(".realm-header .realm-encryption-indicator"))
             .toHaveClass(/security-state-badge--encrypted/);
           await bobPage.page.locator(".chat-input").fill("History checkpoint readiness");
           await expect(bobPage.page.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
@@ -2508,7 +2508,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           const delivered = await subscriptionCut!.waitForCut(accepted.at(-1)!, lastCommitId);
           await waitForDurableCurrentCut(alicePage.page, lifecycleHead!);
           const deliveredHttpCost = await subscriptionCut!.httpProof();
-          await openReaderBoard(alicePage, realmId, boardId, boardTitle);
+          await readyReaderBoard(alicePage, boardId, boardTitle);
           await assertCardDecrypts(alicePage, aliceCard, aliceDescription);
           const changes = await cost.snapshot(changedStart);
           expect(Object.values(changes.maximum_parallel_lists).every(value => value <= 1)).toBe(true);
