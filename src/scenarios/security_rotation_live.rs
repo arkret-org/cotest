@@ -635,10 +635,6 @@ pub fn rotation_station_env(coauth: &MockCoauthIntrospectionServer) -> Vec<(Stri
             "COLAND_DID_RESOLVER_ALLOW_METHODS".to_owned(),
             "web,webvh,key,uuid".to_owned(),
         ),
-        (
-            "COLAND_SESSION_GRANT_INTROSPECTION_URL".to_owned(),
-            coauth.url(),
-        ),
     ]
 }
 

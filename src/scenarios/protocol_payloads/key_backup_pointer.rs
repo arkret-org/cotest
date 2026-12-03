@@ -97,7 +97,7 @@ pub async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() 
     )
     .await?;
     let account_authority_origin = coauth.origin();
-    let introspection_url = coauth.url();
+
     let server = spawn_with_harness_account_authority(
         "protocol-key-backup-active-pointer",
         &[
@@ -106,10 +106,6 @@ pub async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() 
                 account_authority_origin.as_str(),
             ),
             ("COLAND_DID_RESOLVER_ALLOW_METHODS", "web,webvh,key,uuid"),
-            (
-                "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-                introspection_url.as_str(),
-            ),
         ],
     )
     .await?;

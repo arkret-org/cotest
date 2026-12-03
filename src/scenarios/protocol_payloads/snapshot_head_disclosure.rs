@@ -57,16 +57,12 @@ pub async fn snapshot_author(server_name: &str, actor: &str) -> Result<SnapshotA
     )
     .await?;
     let origin = coauth.origin();
-    let introspection = coauth.url();
+
     let server = spawn_with_harness_account_authority(
         server_name,
         &[
             ("COLAND_ACCOUNT_AUTHORITY_URL", origin.as_str()),
             ("COLAND_DID_RESOLVER_ALLOW_METHODS", "web,webvh,key,uuid"),
-            (
-                "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-                introspection.as_str(),
-            ),
         ],
     )
     .await?;
