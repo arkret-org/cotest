@@ -31,6 +31,14 @@ impl NativeBinding {
             std::env::var("COTEST_SAVFOX_BINDING_WORKER")
                 .context("real Savfox native binding worker required")?,
         );
+        Self::with_executable(worker, bootstrap, controller)
+    }
+
+    fn with_executable(
+        worker: PathBuf,
+        bootstrap: &AgentPairingBootstrap,
+        controller: &AccountId,
+    ) -> Result<Self> {
         ensure!(worker.is_file(), "native binding worker is absent");
         let home = tempfile::tempdir()?;
         let bootstrap_file = home.path().join("owned-bootstrap.json");

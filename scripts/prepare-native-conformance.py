@@ -40,6 +40,9 @@ def prepare(repo, output, *, sdk, binding, gateway=False, savfox_manifest=None):
     if gateway and not os.environ.get("COTEST_SAVFOX_GATEWAY"):
         targets.append(("COTEST_SAVFOX_GATEWAY", "gateway", "savfox", "bin",
                         ["-p", "savfox-cli", "--features", "savfox-gateway-server/arkret"]))
+    if gateway and not os.environ.get("COTEST_SAVFOX_MLS_GATEWAY_HOST"):
+        targets.append(("COTEST_SAVFOX_MLS_GATEWAY_HOST", "mls-gateway-host", "arkret_gateway_conformance", "example",
+                        ["-p", "savfox-gateway-server", "--features", "arkret"]))
     for variable, label, name, kind, arguments in targets:
         metadata = output / f"{label}-metadata.json"
         messages = output / f"{label}-build.jsonl"
@@ -58,7 +61,8 @@ def prepare(repo, output, *, sdk, binding, gateway=False, savfox_manifest=None):
         if not binary.is_relative_to(target) or not binary.is_file():
             raise ValueError(f"{name} is absent or outside its Cargo target directory")
         environment[variable] = str(binary)
-    for name in ("COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER", "COTEST_SAVFOX_GATEWAY"):
+    for name in ("COTEST_SDK_ARTIFACT_MANIFEST", "COTEST_SAVFOX_BINDING_WORKER",
+                 "COTEST_SAVFOX_GATEWAY", "COTEST_SAVFOX_MLS_GATEWAY_HOST"):
         value = environment.get(name, os.environ.get(name))
         if value and not Path(value).is_file():
             raise ValueError(f"{name} must name an existing artifact")

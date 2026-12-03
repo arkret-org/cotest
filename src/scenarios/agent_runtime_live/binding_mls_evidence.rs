@@ -14,8 +14,6 @@ struct Gateway {
 
 impl Gateway {
     fn start(native: &NativeBinding, station: &ArkretServer) -> Result<Self> {
-        let executable = std::env::var_os("COTEST_SAVFOX_GATEWAY")
-            .context("prepared Savfox gateway with the arkret feature is required")?;
         let mut port = reserve_port()?;
         let directory = std::env::var_os("COTEST_SERVICE_LOG_DIR")
             .map(PathBuf::from)
@@ -32,7 +30,7 @@ impl Gateway {
             }
         }
         let no_proxy = no_proxy.join(",");
-        let mut command = Command::new(executable);
+        let mut command = Command::new(&native.worker);
         command
             .args(["gateway", "--host", "127.0.0.1", "--port"])
             .arg(port.port().to_string())
@@ -107,9 +105,13 @@ fn consumed(observation: &Value, package: &str, claim: &str) -> bool {
 }
 
 pub async fn run_savfox_mls_recipient() -> Result<()> {
-    let worker = std::env::var_os("COTEST_SAVFOX_BINDING_WORKER")
-        .context("prepared native binding worker")?;
-    let profile = Command::new(worker).arg("--print-runtime-scope").output()?;
+    // All processes in this test open credentials created under the same
+    // executable identity. The gateway branch runs the product's run_main.
+    let host = PathBuf::from(
+        std::env::var_os("COTEST_SAVFOX_MLS_GATEWAY_HOST")
+            .context("prepared Savfox native gateway conformance host is required")?,
+    );
+    let profile = Command::new(&host).arg("--print-runtime-scope").output()?;
     ensure!(
         profile.status.success(),
         "native Savfox runtime scope unavailable"
@@ -150,7 +152,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         realm_id: founded.coordinates.realm_id.clone(),
     };
     let bootstrap = renew(station, controller, &agent).await?;
-    let native = NativeBinding::new(&bootstrap, owner)?;
+    let native = NativeBinding::with_executable(host, &bootstrap, owner)?;
     let runtime = native.request("create")?;
     let pending = candidate(station, &runtime).await?;
     let body = approval_body(
@@ -277,7 +279,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         && leaf.endpoint == recipient_endpoint
         && leaf.signature_key == runtime.public_key.key));
     println!(
-        "[savfox-mls-recipient] controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
+        "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_gateway_server::run_main controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
         claim, package, event
     );
     Ok(())
