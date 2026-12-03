@@ -595,6 +595,36 @@ pub(super) fn build_runtime_session_request(
     Ok(body)
 }
 
+/// Issue through the typed SDK with the requesting runtime's own DPoP key.
+pub(super) async fn issue_native_business_grant(
+    station: &ArkretServer,
+    base: &str,
+    request: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    key: &ed25519_dalek::SigningKey,
+) -> Result<arkret_models_collaboration::session_grants::SessionGrantResponseBody> {
+    use arkret_models_collaboration::session_grants::SessionGrantRequestBody;
+    let signer = key.clone();
+    let client = arkret_http_client::Client::builder(base.parse()?)
+        .allow_insecure_localhost()
+        .auth(arkret_http_client::Auth::Dpop(
+            arkret_http_client::DpopAuth::proof_only(move |http| {
+                garth::session::dpop::build_http_dpop_proof(http, &signer)
+            }),
+        ))
+        .build()?;
+    let outcome = client
+        .auth_issue_session_grant(&SessionGrantRequestBody::Agent(request.clone()))
+        .await?;
+    validate_agent_issued_receipt(
+        &outcome,
+        &arkret_wire::AccountId::new(request.principal_id.clone(), station.service_id().clone()),
+        &request.requested_scope,
+        &key.verifying_key(),
+        chrono::Utc::now(),
+    )?;
+    Ok(outcome)
+}
+
 /// Validate the public receipt independently of test-only issuer database observations.
 fn validate_agent_issued_receipt(
     outcome: &arkret_models_collaboration::session_grants::SessionGrantResponseBody,

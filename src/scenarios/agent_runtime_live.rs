@@ -316,6 +316,10 @@ enum AgentSessionIssuer<'a> {
         base: &'a str,
         database_url: &'a str,
     },
+    BusinessCoauth {
+        base: &'a str,
+        database_url: &'a str,
+    },
 }
 
 impl UnpairedAgent {
@@ -993,7 +997,7 @@ impl AgentRuntimeSession {
         }
         let pair_url = match issuer {
             AgentSessionIssuer::Fixture(_) => server.url("/_arkret/gate/account/agent-key-pair"),
-            AgentSessionIssuer::Coauth { base, .. } => {
+            AgentSessionIssuer::Coauth { base, .. } | AgentSessionIssuer::BusinessCoauth { base, .. } => {
                 format!("{base}/_arkret/gate/account/agent-key-pair")
             }
         };
@@ -1052,7 +1056,7 @@ impl AgentRuntimeSession {
         // Station activation and issuer delivery are separate durable outcomes.
         // Every caller receiving a ready paired principal may issue a session,
         // including negative approval probes which do not use Step 10 below.
-        if let AgentSessionIssuer::Coauth { database_url, .. } = issuer {
+        if let AgentSessionIssuer::Coauth { database_url, .. } | AgentSessionIssuer::BusinessCoauth { database_url, .. } = issuer {
             coauth_session_evidence::wait_for_issuer_authorization(
                 database_url,
                 &authorize.event_id,
@@ -1151,6 +1155,40 @@ impl AgentRuntimeSession {
                         )?,
                         None,
                     )
+                }
+                AgentSessionIssuer::BusinessCoauth { base, .. } => {
+                    let request = coauth_session_evidence::build_runtime_session_request(
+                        server,
+                        base,
+                        &agent_id,
+                        &key_authorization,
+                        &verification_method,
+                        &runtime_key,
+                        &operations,
+                        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+                            realm_ids: vec![],
+                            strand_ids: vec![],
+                            track_names: vec![],
+                        },
+                    )?;
+                    let outcome = coauth_session_evidence::issue_native_business_grant(
+                        server,
+                        base,
+                        &request,
+                        &runtime_key,
+                    )
+                    .await?;
+                    let client = server
+                        .client_with_issued_agent_session(
+                            agent_did.as_str(),
+                            RUNTIME_FRAGMENT,
+                            runtime_key.clone(),
+                            base,
+                            request.clone(),
+                            outcome,
+                        )
+                        .await?;
+                    (client, Some(request))
                 }
                 AgentSessionIssuer::Coauth { base, database_url } => {
                     let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
