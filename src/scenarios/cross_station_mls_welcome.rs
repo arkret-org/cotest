@@ -523,12 +523,31 @@ pub(crate) async fn submit_mls_commit_with_group_state(
             detail.ends_with("complete accepted authorization cut unavailable")
         })
     {
-        member
-            .client
-            .sdk()
-            .realm_state_snapshot_head(&commit_event.realm_id)
-            .await
-            .context("refresh the submitting member's complete governing Realm snapshot")?;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match member
+                .client
+                .sdk()
+                .realm_state_snapshot_head(&commit_event.realm_id)
+                .await
+            {
+                Ok(_) => break,
+                Err(error)
+                    if error.error_code()
+                        == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                        && Instant::now() < deadline =>
+                {
+                    // A freshly accepted MLS Commit invalidates the member's previous
+                    // cut. Let its ordinary signed bootstrap converge before the next read.
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                Err(error) => {
+                    return Err(error).context(
+                        "refresh the submitting member's complete governing Realm snapshot",
+                    );
+                }
+            }
+        }
         // Recover the original request, including its idempotency key, without
         // reauthoring the Event, changing the Welcome or allocating another claim.
         (status, outcome) = post_json(&member.client, &submission).await?;
