@@ -490,17 +490,11 @@ impl ArkretServer {
         extra_env: &[(&str, &str)],
     ) -> Result<Self> {
         let issuer = Self::harness_session_grant_issuer(extra_env).await?;
-        let issuer_env = issuer
-            .as_ref()
-            .map(|issuer| (issuer.origin(), issuer.url()));
-        let mut env = Vec::with_capacity(extra_env.len() + 3);
+        let issuer_origin = issuer.as_ref().map(|issuer| issuer.origin());
+        let mut env = Vec::with_capacity(extra_env.len() + 2);
         env.push(("DATABASE_URL", database_url));
-        if let Some((origin, introspection_url)) = issuer_env.as_ref() {
-            env.push(("COLAND_ACCOUNT_AUTHORITY_URL", origin.as_str()));
-            env.push((
-                "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-                introspection_url.as_str(),
-            ));
+        if let Some(origin) = issuer_origin.as_deref() {
+            env.push(("COLAND_ACCOUNT_AUTHORITY_URL", origin));
         }
         env.extend_from_slice(extra_env);
         let mut server = Self::spawn_with_network_and_env(name, None, &env).await?;
@@ -523,7 +517,6 @@ impl ArkretServer {
             matches!(
                 *key,
                 "COLAND_ACCOUNT_AUTHORITY_URL"
-                    | "COLAND_SESSION_GRANT_INTROSPECTION_URL"
                     | "COLAND_INTERNAL_AUTHORITY_SHARED_SECRET"
                     | "COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN"
             )

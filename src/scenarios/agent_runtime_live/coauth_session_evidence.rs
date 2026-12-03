@@ -126,20 +126,10 @@ pub(crate) async fn actual_agent_deployment_configured(
         .try_into()
         .map_err(|_| anyhow::anyhow!("Coauth issuer public key is not 32 bytes"))?;
     let public_key = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key_bytes);
-    let introspection_url = format!(
-        "{}/_coauth/internal/session-grants/introspect",
-        coauth.base_url().trim_end_matches('/')
-    );
-    let logout_url = format!(
-        "{}/_coauth/internal/auth-sessions/logout",
-        coauth.base_url().trim_end_matches('/')
-    );
     let mut environment: Vec<(&str, &str)> = vec![
         ("COLAND_SEED_DEMO_DATA", "0"),
         ("COLAND_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),
         ("COLAND_ACCOUNT_AUTHORITY_URL", coauth.base_url()),
-        ("COLAND_SESSION_GRANT_INTROSPECTION_URL", &introspection_url),
-        ("COLAND_AUTH_SESSION_LOGOUT_URL", &logout_url),
         ("COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE", &public_key),
         ("COLAND_INTERNAL_AUTHORITY_SHARED_SECRET", secret),
         ("COLAND_ACCOUNT_AUTHORITY_TRUST_DOMAIN", JOINT_TRUST_DOMAIN),

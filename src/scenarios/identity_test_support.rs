@@ -160,21 +160,15 @@ pub async fn spawn_with_standard_grant_authority(
         )
         .await?;
     let origin = coauth.origin();
-    let introspection = coauth.url();
+
     let mut env = vec![
         ("COLAND_ACCOUNT_AUTHORITY_URL", origin.as_str()),
         ("COLAND_DID_RESOLVER_ALLOW_METHODS", "web,webvh,key,uuid"),
-        (
-            "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-            introspection.as_str(),
-        ),
     ];
     env.extend(extra_env.iter().copied().filter(|(key, _)| {
         !matches!(
             *key,
-            "COLAND_ACCOUNT_AUTHORITY_URL"
-                | "COLAND_DID_RESOLVER_ALLOW_METHODS"
-                | "COLAND_SESSION_GRANT_INTROSPECTION_URL"
+            "COLAND_ACCOUNT_AUTHORITY_URL" | "COLAND_DID_RESOLVER_ALLOW_METHODS"
         )
     }));
     let server = spawn_with_harness_account_authority(name, &env).await?;

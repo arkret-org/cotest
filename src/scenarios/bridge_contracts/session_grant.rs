@@ -128,17 +128,11 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
     )
     .await?;
     let account_authority_origin = coauth.origin();
-    let introspection_url = coauth.url();
-    let extra_env = [
-        (
-            "COLAND_ACCOUNT_AUTHORITY_URL",
-            account_authority_origin.as_str(),
-        ),
-        (
-            "COLAND_SESSION_GRANT_INTROSPECTION_URL",
-            introspection_url.as_str(),
-        ),
-    ];
+
+    let extra_env = [(
+        "COLAND_ACCOUNT_AUTHORITY_URL",
+        account_authority_origin.as_str(),
+    )];
     let server =
         spawn_with_harness_account_authority("session-grant-presentation", &extra_env).await?;
 

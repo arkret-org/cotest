@@ -190,15 +190,13 @@ Start-Sleep -Seconds 60
         throw "Process identity bootstrap must emit the minimal internal authority peer binding"
     }
     # Filling the managed command must preserve the Account Authority origin and
-    # its bearer-protected operation URLs without restoring a runner-side key pin.
+    # omit the runner-side key pin.
     $CoauthCommand = "generated-managed-coauth-command"
     Build-ColandCommand @processArguments | Out-Null
     $generatedConfig = Get-Content -LiteralPath $configPath -Raw
     if ($generatedConfig -notmatch 'COLAND_ACCOUNT_AUTHORITY_URL="https://coauth.joint.example"' -or
-        $generatedConfig -notmatch 'COLAND_SESSION_GRANT_INTROSPECTION_URL="https://coauth.joint.example/_coauth/internal/session-grants/introspect"' -or
-        $generatedConfig -notmatch 'COLAND_AUTH_SESSION_LOGOUT_URL="https://coauth.joint.example/_coauth/internal/auth-sessions/logout"' -or
         $generatedConfig -match 'COLAND_ACCOUNT_AUTHORITY_PUBLIC_KEY_MULTIBASE=') {
-        throw "Generated CoauthCommand must preserve the bound Account Authority origin and operation URLs without a key pin"
+        throw "Generated CoauthCommand must preserve the bound Account Authority origin without a key pin"
     }
     $script:UseManagedCoauthAssertionKey = $false
     Build-ColandCommand @processArguments | Out-Null
@@ -222,10 +220,8 @@ Start-Sleep -Seconds 60
     $loopbackAuthority = "http://127.0.0.1:4455"
     $loopbackDocker = Build-ColandDockerEnvironment @dockerArguments -AccountAuthorityBaseUrl $loopbackAuthority
     $containerAuthority = "http://192.0.2.1:4455"
-    if ($loopbackDocker.COLAND_ACCOUNT_AUTHORITY_URL -ne $containerAuthority -or
-        $loopbackDocker.COLAND_SESSION_GRANT_INTROSPECTION_URL -ne "$containerAuthority/_coauth/internal/session-grants/introspect" -or
-        $loopbackDocker.COLAND_AUTH_SESSION_LOGOUT_URL -ne "$containerAuthority/_coauth/internal/auth-sessions/logout") {
-        throw "Docker internal bearer endpoints must share the container-reachable Account Authority origin"
+    if ($loopbackDocker.COLAND_ACCOUNT_AUTHORITY_URL -ne $containerAuthority) {
+        throw "Docker must use the container-reachable Account Authority origin"
     }
 
     $CoauthServiceId = "ak:did_core:web:station.joint.example"
