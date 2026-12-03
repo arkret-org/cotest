@@ -272,6 +272,62 @@ async fn fixed_station_footprint(
     }).await?
 }
 
+/// Exercise the serving Station's read-only Signal decision at the real Add
+/// and binding cuts of the same two provisioned Human devices.
+async fn check_direct_signal_cut(
+    store: &coland_storage_postgres::PgAuthorityCommitStore,
+    head: &arkret_wire::RealmCommit,
+    participants: [&Member; 2],
+    bound_group_state: Option<&EventId>,
+) -> Result<()> {
+    use coland_storage::{AuthorityCommitStore, SignalScopeAuthorityQuery};
+
+    let scope = ScopeRef::realm(head.realm_id.clone());
+    let before = store
+        .realm_state_snapshot_material_for_account(&head.realm_id, &participants[0].account)
+        .await?
+        .context("founder's accepted Direct snapshot")?;
+    for sender in participants {
+        let cut = store
+            .signal_scope_authority(SignalScopeAuthorityQuery {
+                scope: &scope,
+                authority_commit_id: &head.commit_id,
+                sender: &sender.actor,
+                signal_class: arkret_wire::SignalClass::Session,
+                sent_at: head.committed_at,
+                at: chrono::Utc::now(),
+                include_product_authority: false,
+                product_agent: None,
+            })
+            .await?;
+        if let Some(group_state) = bound_group_state {
+            let cut = cut.context("bound Human participant lacks a Session Signal cut")?;
+            ensure!(
+                cut.historical_mls_event_ref == *group_state
+                    && cut.current_mls.current_mls_commit_event_ref == *group_state
+                    && cut.recipient_actors.len() == participants.len()
+                    && participants
+                        .iter()
+                        .all(|m| cut.recipient_actors.contains(&m.actor)),
+                "Signal decision did not retain the winning Add and exact Human pair"
+            );
+        } else {
+            ensure!(
+                cut.is_none(),
+                "durable Welcome alone enabled a Session Signal"
+            );
+        }
+    }
+    let after = store
+        .realm_state_snapshot_material_for_account(&head.realm_id, &participants[0].account)
+        .await?;
+    ensure!(
+        after.as_ref() == Some(&before),
+        "Session Signal authority reads changed the committed Direct snapshot"
+    );
+    Ok(())
+}
+
 async fn fixed_station_bundle(
     alice: &Member,
     realm: &RealmId,
@@ -958,6 +1014,23 @@ pub(crate) fn signed_member_consume(
     )?)
 }
 
+fn save_and_reopen_direct_group(
+    group: ArkretMlsGroup,
+) -> Result<(tempfile::NamedTempFile, ArkretMlsGroup)> {
+    let coordinates = (group.group_id(), group.epoch());
+    let mut file = tempfile::NamedTempFile::new()?;
+    serde_json::to_writer(file.as_file_mut(), &group.export_state_record()?)?;
+    file.as_file().sync_all()?;
+    drop(group);
+    let restored =
+        ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(file.reopen()?)?)?;
+    ensure!(
+        (restored.group_id(), restored.epoch()) == coordinates,
+        "reopened recipient state does not match its installed Direct group"
+    );
+    Ok((file, restored))
+}
+
 pub(crate) async fn consume_member_welcome(
     bob: &Member,
     request_id: &arkret_wire::Base64UrlString,
@@ -979,8 +1052,15 @@ pub(crate) async fn consume_member_welcome(
             let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
                 serde_json::from_slice(&response)?;
             ensure!(
-                result.consume_receipt.claim_id == consume.claim_id,
-                "consume receipt names another claim"
+                result.consume_receipt.claim_id == consume.claim_id
+                    && result.consume_receipt.request_digest.as_str()
+                        == arkret_models_crypto::keypackages_consume_request_digest(&consume)?
+                    && arkret_canonical::canonical_json_bytes(
+                        &result.consume_receipt.recipient_durable_receipt,
+                    )? == arkret_canonical::canonical_json_bytes(
+                        &consume.recipient_durable_receipt
+                    )?,
+                "consume receipt does not bind this signed command and exact recipient receipt"
             );
             break;
         }
@@ -1161,17 +1241,8 @@ pub(crate) async fn bind_recovery_direct(
         &[founder, peer],
     )
     .await?;
-    let stored = joined.export_state_record()?;
-    let file = tempfile::NamedTempFile::new()?;
-    std::fs::write(file.path(), serde_json::to_vec(&stored)?)?;
-    file.as_file().sync_all()?;
-    ensure!(
-        ArkretMlsGroup::restore_from_state_record(&serde_json::from_slice(&std::fs::read(
-            file.path()
-        )?)?)?
-        .epoch()
-            == 1
-    );
+    let (_durable_welcome, restored) = save_and_reopen_direct_group(joined)?;
+    ensure!(restored.epoch() == 1);
     use crate::harness::CanonicalJsonBody as _;
     peer.client
         .post("/_arkret/self/device-messages/ack")
@@ -2174,6 +2245,7 @@ async fn run(
         )
         .await?;
     }
+    let (_durable_welcome, mut bob_group) = save_and_reopen_direct_group(bob_group)?;
     bob.client
         .post("/_arkret/self/device-messages/ack")
         .json(&DeviceMessagesAcknowledgementRequestBody {
@@ -2330,6 +2402,27 @@ async fn run(
         "resolver did not return the exact occupied leaf Durable cut"
     );
 
+    let signal_store = if !cross_station && observer.is_none() && !observe_binding_snapshot {
+        let database = coland_storage_postgres::Db::connect(
+            Some(&governance_database.connect_url),
+            coland_storage_postgres::PoolTuning::default(),
+        )
+        .await?;
+        let store = coland_storage_postgres::PgAuthorityCommitStore {
+            pool: database.pool.context("Direct governance database pool")?,
+        };
+        Box::pin(check_direct_signal_cut(
+            &store,
+            &accepted_add.commit,
+            [&alice, &bob],
+            None,
+        ))
+        .await?;
+        Some(store)
+    } else {
+        None
+    };
+
     // Completion accepts one exact binding. Naming another group state
     // fails binding integrity, and the provisional Message no longer passes.
     let wrong_state = authored(
@@ -2413,6 +2506,18 @@ async fn run(
             && send_blockers.is_empty(),
         "resolver did not return the accepted bound coordinates"
     );
+    if let Some(store) = &signal_store {
+        Box::pin(check_direct_signal_cut(
+            store,
+            original_commit,
+            [&alice, &bob],
+            Some(&add_ref),
+        ))
+        .await?;
+        eprintln!(
+            "[direct-human] restored_welcome=1 signed_consume_receipt=1 provisional_signal_denied=2 bound_signal_pair=2"
+        );
+    }
 
     if cross_station {
         Box::pin(reject_direct_station_change(
