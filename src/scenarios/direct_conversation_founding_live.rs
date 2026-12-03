@@ -881,6 +881,100 @@ pub async fn contact_round_founds_direct_conversation() -> Result<()> {
     run(false, false, false, false, false, None).await
 }
 
+/// Two normal Human device sessions on the same registered Station edge.
+pub async fn station_channel_humans_bind_direct() -> Result<()> {
+    use crate::scenarios::agent_runtime_live::coauth_session_evidence;
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("station-channel-direct").await?;
+    let founder = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
+    let peer_client =
+        coauth_session_evidence::additional_controller(&deployment, "bob", BOB_DEVICE).await?;
+    let peer_account = AccountId::new(
+        peer_client
+            .principal
+            .as_ref()
+            .context("onboarded peer")?
+            .core_id
+            .clone(),
+        deployment.station.service_id().clone(),
+    );
+    let peer = Member::from_client(peer_client, peer_account)?;
+    ensure!(founder.account != peer.account);
+    let plan = Box::pin(found_recovery_direct(&founder, &deployment.station, &peer)).await?;
+    let (mut group, genesis, _, _) = Box::pin(
+        crate::conformance::recovery_transaction_faults::activate_recovery_group(
+            &founder,
+            &plan.realm_id,
+        ),
+    )
+    .await?;
+    let add = Box::pin(bind_recovery_direct(
+        &founder,
+        &peer,
+        &deployment.station,
+        &deployment.station,
+        &plan,
+        &mut group,
+        &genesis.event_id,
+    ))
+    .await?;
+    let mut bindings = Vec::new();
+    for (reader, other) in [(&founder, &peer), (&peer, &founder)] {
+        let DirectConversationResolveResponseBody::Found {
+            coordinates,
+            group_state_ref,
+            send_blockers,
+        } = reader
+            .client
+            .sdk()
+            .direct_conversation_resolve(&DirectConversationResolveRequestBody {
+                peer: arkret::contact_operations::ContactPeer::Human {
+                    account_id: other.account.clone(),
+                },
+            })
+            .await?
+        else {
+            bail!("the two accepted Human devices must each resolve the bound Direct");
+        };
+        ensure!(
+            coordinates.realm_id == plan.realm_id
+                && coordinates.main_strand_id == plan.main_strand_id
+                && group_state_ref == add.event.event_id
+                && send_blockers.is_empty()
+        );
+        let binding = coordinates
+            .binding_event_ref
+            .context("accepted Direct binding reference")?;
+        let accepted = accepted_full_view(&reader.client, &binding).await?;
+        ensure!(
+            accepted.event.event_id == binding
+                && accepted.event.kind == arkret_wire::EventKind::DirectConversationBound
+        );
+        bindings.push(accepted);
+    }
+    ensure!(bindings[0] == bindings[1]);
+    let database = coland_storage_postgres::Db::connect(
+        deployment.station.owned_database_url(),
+        Default::default(),
+    )
+    .await?;
+    let store = coland_storage_postgres::PgAuthorityCommitStore {
+        pool: database.pool.context("Direct governance pool")?,
+    };
+    Box::pin(check_direct_signal_cut(
+        &store,
+        &bindings[0].commit,
+        [&founder, &peer],
+        Some(&add.event.event_id),
+    ))
+    .await?;
+    eprintln!(
+        "[station-channel-human] real_accounts=2 restored_welcome=1 signed_consume=1 bound_signal_pair=2 binding={}",
+        bindings[0].event.event_id
+    );
+    Ok(())
+}
+
 pub async fn cross_station_contact_round_founds_direct_conversation() -> Result<()> {
     run(true, false, false, false, false, None).await
 }
