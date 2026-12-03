@@ -2122,12 +2122,16 @@ async fn exercise_sidecar(
             json!({"kind":"realm","realm_id":principal.pcr_realm_id}),
         )?);
     }
+    let base = deployment.coauth.base_url();
+    let database_url = &deployment.coauth.pg.connect_url;
+    let issuer = if matches!(case, SidecarCase::PersonalHistory) {
+        AgentSessionIssuer::BusinessCoauth { base, database_url }
+    } else {
+        AgentSessionIssuer::Coauth { base, database_url }
+    };
     let mut agent = AgentRuntimeSession::establish_observed(
         &deployment.station,
-        AgentSessionIssuer::Coauth {
-            base: deployment.coauth.base_url(),
-            database_url: &deployment.coauth.pg.connect_url,
-        },
+        issuer,
         client,
         &deployment.account,
         "actual-sidecar-agent",
@@ -2317,8 +2321,12 @@ async fn exercise_sidecar(
         .copied()
         .filter(|v| *v != "ak.message.create")
         .collect::<Vec<_>>();
-    let (read, claims) =
-        content_direct_evidence::issue(&deployment, &agent, &read_actions, &realm).await?;
+    let (read, claims) = if matches!(case, SidecarCase::PersonalHistory) {
+        ordinary_agent_group_send::business_session(&deployment, &agent, &read_actions, &realm)
+            .await?
+    } else {
+        content_direct_evidence::issue(&deployment, &agent, &read_actions, &realm).await?
+    };
     ensure!(
         claims
             .scope_details

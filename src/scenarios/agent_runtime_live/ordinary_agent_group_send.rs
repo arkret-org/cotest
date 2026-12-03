@@ -155,7 +155,7 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
     heap_future(|| send_and_read(controller, &agent, &realm, &strand, groups)).await
 }
 
-async fn business_session(
+pub(super) async fn business_session(
     deployment: &coauth_session_evidence::ActualAgentDeployment,
     agent: &AgentRuntimeSession,
     actions: &[&str],
