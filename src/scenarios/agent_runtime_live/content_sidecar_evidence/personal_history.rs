@@ -12,6 +12,9 @@ use crate::scenarios::protocol_payloads::snapshot_head_disclosure::{
     account_detail_frame, by_ref_request, realm_detail,
 };
 
+mod readmission;
+pub(super) use readmission::verify_readmission;
+
 fn window_filter(realm: &RealmId, stream: &CommitStreamRef) -> serde_json::Value {
     json!({"realm_ids":[realm], "stream_refs":[stream], "max_window_event_count":1})
 }
@@ -586,6 +589,53 @@ impl ControllerMessages<'_> {
     }
 }
 
+struct RecipientWindows {
+    agent_window: RealmStreamWindow,
+    agent_after: String,
+    owner_window: RealmStreamWindow,
+    agent_cut: RealmStateSnapshot,
+    owner_cut: RealmStateSnapshot,
+}
+
+async fn recipient_windows(
+    station: &crate::harness::ArkretServer,
+    owner: &Member,
+    agent: &AgentRuntimeSession,
+    create: &Event,
+    stream: &CommitStreamRef,
+    messages: &mut ControllerMessages<'_>,
+) -> Result<RecipientWindows> {
+    let h = &owner.client;
+    let a = &agent.runtime;
+    let realm = &create.realm_id;
+    // Put a new, never requested predecessor above the enrollment floor.
+    messages.publish(owner).await?;
+    let first = messages.publish(owner).await?;
+    let agent_preview = issued(a, stream, &first, None, "agent").await?;
+    let owner_preview = issued(h, stream, &first, None, "owner").await?;
+    let second = messages.publish(owner).await?;
+    let agent_http = issued(a, stream, &second, Some(&agent_preview), "agent").await?;
+    let owner_http = issued(h, stream, &second, Some(&owner_preview), "owner").await?;
+    let agent_source = verify_cut(a, realm, &agent_http, create, false).await?;
+    let owner_source = verify_cut(h, realm, &owner_http, create, true).await?;
+    // The freshly published message makes a one-row WSS window above the separately issued HTTP
+    // cut.
+    let third = messages.publish(owner).await?;
+    let (agent_window, agent_after) =
+        delivered(station, a, &agent_source, &agent_http, &third, false).await?;
+    let (owner_window, _) = delivered(station, h, &owner_source, &owner_http, &third, true).await?;
+    let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
+    let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
+    ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
+    Ok(RecipientWindows {
+        agent_window,
+        agent_after,
+        owner_window,
+        agent_cut,
+        owner_cut,
+    })
+}
+
 pub(super) async fn verify(
     station: &crate::harness::ArkretServer,
     owner: &Member,
@@ -607,25 +657,21 @@ pub(super) async fn verify(
     };
     let h = &owner.client;
     let a = &agent.runtime;
-    // Put a new, never requested predecessor above the enrollment floor.
-    messages.publish(owner).await?;
-    let first = messages.publish(owner).await?;
-    let agent_preview = issued(a, &stream, &first, None, "agent").await?;
-    let owner_preview = issued(h, &stream, &first, None, "owner").await?;
-    let second = messages.publish(owner).await?;
-    let agent_http = issued(a, &stream, &second, Some(&agent_preview), "agent").await?;
-    let owner_http = issued(h, &stream, &second, Some(&owner_preview), "owner").await?;
-    let agent_source = verify_cut(a, realm, &agent_http, create, false).await?;
-    let owner_source = verify_cut(h, realm, &owner_http, create, true).await?;
-    // The freshly published message makes a one-row WSS window above the separately issued HTTP
-    // cut.
-    let third = messages.publish(owner).await?;
-    let (agent_window, agent_after) =
-        delivered(station, a, &agent_source, &agent_http, &third, false).await?;
-    let (owner_window, _) = delivered(station, h, &owner_source, &owner_http, &third, true).await?;
-    let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
-    let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
-    ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
+    let RecipientWindows {
+        agent_window,
+        agent_after,
+        owner_window,
+        agent_cut,
+        owner_cut,
+    } = Box::pin(recipient_windows(
+        station,
+        owner,
+        agent,
+        create,
+        &stream,
+        &mut messages,
+    ))
+    .await?;
     let directory = tempfile::tempdir()?;
     let db = directory.path().join("agent-stream.json");
     let checkpoint = persist_window(a, realm, &agent_window, &db).await?;
@@ -669,24 +715,7 @@ pub(super) async fn verify(
                 .contains(&agent.agent_account.principal_id)
                 == enabled
         );
-        let rejection = by_ref_request(a, &agent_cut.snapshot_id, realm.as_str())
-            .send()
-            .await?;
-        let status = rejection.status();
-        let problem: serde_json::Value = rejection.json().await?;
-        ensure!(
-            matches!(
-                (status, problem["type"].as_str()),
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Some("https://arkret.org/problems/realm_state_snapshot_unavailable")
-                ) | (
-                    StatusCode::FORBIDDEN,
-                    Some("https://arkret.org/problems/capability_denied")
-                )
-            ),
-            "unexpected old-generation by-ref problem {status}: {problem}"
-        );
+        require_unavailable_snapshot(a, &agent_cut.snapshot_id, realm).await?;
         // The owner's independently issued historic object is still available from H in the same
         // state.
         ensure!(
@@ -702,6 +731,32 @@ pub(super) async fn verify(
     println!(
         "[personal-sidecar-history] preview_recipients=2 http_exact_recipients=2 ws_owner=1 ws_agent=1 ws_agent_resume=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
         create.event_id
+    );
+    Ok(())
+}
+
+async fn require_unavailable_snapshot(
+    client: &TestActorClient,
+    snapshot: &arkret_wire::RealmSnapshotId,
+    realm: &RealmId,
+) -> Result<()> {
+    let rejection = by_ref_request(client, snapshot, realm.as_str())
+        .send()
+        .await?;
+    let status = rejection.status();
+    let problem: serde_json::Value = rejection.json().await?;
+    ensure!(
+        matches!(
+            (status, problem["type"].as_str()),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Some("https://arkret.org/problems/realm_state_snapshot_unavailable")
+            ) | (
+                StatusCode::FORBIDDEN,
+                Some("https://arkret.org/problems/capability_denied")
+            )
+        ),
+        "unexpected old-generation by-ref problem {status}: {problem}"
     );
     Ok(())
 }

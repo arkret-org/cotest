@@ -1,6 +1,7 @@
 //! A real runtime leaf admitted into an accepted Realm or native Sidecar group.
 
 use anyhow::{Context, Result, ensure};
+use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::ScopeRef;
 use base64::Engine as _;
 use ed25519_dalek::Signer as _;
@@ -67,10 +68,14 @@ pub(crate) async fn join_agent_and_consume(
         agent,
         group,
         genesis,
-        observer,
-        Some(check_local_snapshot),
+        JoinOptions {
+            observer,
+            check_local_snapshot: Some(check_local_snapshot),
+            ..Default::default()
+        },
     )
     .await
+    .map(|outcome| (outcome.state, outcome.receiver))
 }
 
 /// The private history scenario supplies its own post-consume reads, using the two actual sessions.
@@ -80,18 +85,63 @@ pub(crate) async fn join_agent_for_history(
     group: &mut arkret::ArkretMlsGroup,
     genesis: &arkret_wire::Event,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    admit_and_consume(controller, agent, group, genesis, None, None).await
+    admit_and_consume(controller, agent, group, genesis, JoinOptions::default())
+        .await
+        .map(|outcome| (outcome.state, outcome.receiver))
+}
+
+/// A normal repeated enrollment needs an independently claimed package and an acknowledged queue.
+pub(crate) async fn join_history_generation(
+    controller: &Member,
+    agent: &AgentRuntimeSession,
+    group: &mut arkret::ArkretMlsGroup,
+    predecessor: &arkret_wire::Event,
+    current: Option<&arkret_wire::MlsGroupValue>,
+) -> Result<ConsumedAdmission> {
+    admit_and_consume(
+        controller,
+        agent,
+        group,
+        predecessor,
+        JoinOptions {
+            current,
+            lifecycle: true,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+pub(crate) struct ConsumedAdmission {
+    pub(crate) state: arkret_wire::CommittedEventFullView,
+    pub(crate) receiver: arkret::ArkretMlsGroup,
+    pub(crate) claim: String,
+    pub(crate) keypackage: String,
+    pub(crate) welcome: arkret_wire::MlsWelcomeDeliveryId,
+}
+
+#[derive(Default)]
+struct JoinOptions<'a> {
+    observer: Option<&'a dyn JoinObserver>,
+    check_local_snapshot: Option<bool>,
+    current: Option<&'a arkret_wire::MlsGroupValue>,
+    lifecycle: bool,
 }
 
 async fn admit_and_consume(
     controller: &Member,
     agent: &AgentRuntimeSession,
     group: &mut arkret::ArkretMlsGroup,
-    genesis: &arkret_wire::Event,
-    observer: Option<&dyn JoinObserver>,
-    check_local_snapshot: Option<bool>,
-) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
-    let scope = &genesis.scope_ref;
+    predecessor: &arkret_wire::Event,
+    options: JoinOptions<'_>,
+) -> Result<ConsumedAdmission> {
+    let JoinOptions {
+        observer,
+        check_local_snapshot,
+        current,
+        lifecycle,
+    } = options;
+    let scope = &predecessor.scope_ref;
     let realm = scope.realm_id();
     let sidecar_id = match scope {
         ScopeRef::Sidecar { sidecar_id, .. } => Some(sidecar_id),
@@ -120,9 +170,14 @@ async fn admit_and_consume(
             == 1
     );
     let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let mut nonce = [47u8; 16];
+    if lifecycle {
+        getrandom::fill(&mut nonce)
+            .map_err(|error| anyhow::anyhow!("fresh admission claim ID: {error}"))?;
+    }
     let mut claim: arkret_models_crypto::KeyPackagesClaimRequestBody = serde_json::from_value(
         json!({
-            "claim_request_id":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([47u8;16]),
+            "claim_request_id":base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(nonce),
             "target_agent_id":agent.agent_account.principal_id,
             "target_agent_verification_method":agent.verification_method,
             "target_agent_key_authorize_event_id":agent.key_authorization,
@@ -168,21 +223,33 @@ async fn admit_and_consume(
     arkret::verify_keypackage_claim_outcome(&claimed, &resolution)?;
     let selected = &claimed.claims[0];
     ensure!(selected.agent_key_authorize_event_id.as_ref() == Some(&agent.key_authorization));
-    let genesis_payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
-        serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
-    ensure!(genesis_payload.governance_binding.effective_scope() == scope);
-    let revision = genesis_payload.governance_binding.key_access_revision();
-    genesis_payload.validate()?;
-    let base = arkret_wire::MlsGroupValue {
-        effective_scope: scope.clone(),
-        genesis_event_ref: genesis.event_id.clone(),
-        cipher_suite: genesis_payload.cipher_suite,
-        current_mls_commit_event_ref: genesis.event_id.clone(),
-        epoch: 0,
-        current_key_access_revision: revision,
-        covered_key_access_revision: revision,
-        public_tree_ref: genesis_payload.ratchet_tree_ref,
+    let base = if let Some(resolved) = current {
+        ensure!(
+            resolved.current_mls_commit_event_ref == predecessor.event_id
+                && &resolved.effective_scope == scope
+                && resolved.epoch == group.epoch(),
+            "accepted group current is not the local predecessor"
+        );
+        resolved.clone()
+    } else {
+        let genesis_payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
+            serde_json::from_value(serde_json::to_value(&predecessor.payload)?)?;
+        ensure!(genesis_payload.governance_binding.effective_scope() == scope);
+        let revision = genesis_payload.governance_binding.key_access_revision();
+        genesis_payload.validate()?;
+        arkret_wire::MlsGroupValue {
+            effective_scope: scope.clone(),
+            genesis_event_ref: predecessor.event_id.clone(),
+            cipher_suite: genesis_payload.cipher_suite,
+            current_mls_commit_event_ref: predecessor.event_id.clone(),
+            epoch: 0,
+            current_key_access_revision: revision,
+            covered_key_access_revision: revision,
+            public_tree_ref: genesis_payload.ratchet_tree_ref,
+        }
     };
+    let revision = base.current_key_access_revision;
+    let target_epoch = base.epoch.checked_add(1).context("MLS epoch exhausted")?;
     let binding = if let Some(sidecar_id) = sidecar_id {
         let view = controller
             .client
@@ -192,18 +259,18 @@ async fn admit_and_consume(
         arkret::MlsGovernanceBindingPayload::sidecar(
             realm.clone(),
             sidecar_id.clone(),
-            Some(genesis.event_id.clone()),
-            0,
-            1,
+            Some(predecessor.event_id.clone()),
+            base.epoch,
+            target_epoch,
             revision,
             view.mls_context.participant_authority_digest,
         )?
     } else {
         arkret::MlsGovernanceBindingPayload::new(
             scope.clone(),
-            Some(genesis.event_id.clone()),
-            0,
-            1,
+            Some(predecessor.event_id.clone()),
+            base.epoch,
+            target_epoch,
             revision,
         )?
     };
@@ -214,8 +281,8 @@ async fn admit_and_consume(
     let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
         &controller.client,
         group,
-        genesis.event_id.clone(),
-        0,
+        predecessor.event_id.clone(),
+        if current.is_some() { revision } else { 0 },
         &add.commit,
         binding,
     )
@@ -289,8 +356,8 @@ async fn admit_and_consume(
         "Sidecar Add refused: {status} {result}"
     );
     let accepted = accepted_full_view(&controller.client, &event.event_id).await?;
-    ensure!(group.install_accepted_commit(&accepted, &base)? == 1);
-    let (queued, _ack) = wait_for_recipient_welcome(&agent.runtime, &welcome)
+    ensure!(group.install_accepted_commit(&accepted, &base)? == target_epoch);
+    let (queued, acknowledgement_token) = wait_for_recipient_welcome(&agent.runtime, &welcome)
         .await
         .context("private runtime Welcome queue")?;
     ensure!(queued == vec![welcome.clone()]);
@@ -335,7 +402,7 @@ async fn admit_and_consume(
             effective_scope: scope.clone(),
             mls_group_id: scope.canonical_mls_group_id()?,
             target_commit_event_ref: event.event_id.clone(),
-            target_epoch: 1,
+            target_epoch,
             caller_actor_id: actor,
             cursor: None,
         };
@@ -393,7 +460,7 @@ async fn admit_and_consume(
         recipient_id: agent.agent_account.station_id.clone(),
         realm_id: realm.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
-        mls_epoch: 1,
+        mls_epoch: target_epoch,
         welcome_ref: welcome.welcome_id.clone(),
         welcome_digest: welcome.durable_receipt_digest()?,
         durable_at: chrono::Utc::now(),
@@ -439,8 +506,26 @@ async fn admit_and_consume(
         consumed.consume_receipt.request_digest.as_str() == signed_digest,
         "Sidecar consume receipt did not bind the complete signed command"
     );
+    if lifecycle {
+        agent
+            .runtime
+            .post("/_arkret/self/device-messages/ack")
+            .json(&DeviceMessagesAcknowledgementRequestBody {
+                acknowledgement_token,
+            })
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+    let outcome = |state, receiver| ConsumedAdmission {
+        state,
+        receiver,
+        claim: selected.claim_id.clone(),
+        keypackage: selected.keypackage_ref.clone(),
+        welcome: welcome.welcome_id.clone(),
+    };
     let Some(check_local_snapshot) = check_local_snapshot else {
-        return Ok((accepted, agent_group));
+        return Ok(outcome(accepted, agent_group));
     };
     let replay = agent.runtime.sdk().keypackages_consume(&consume).await?;
     ensure!(
@@ -505,5 +590,5 @@ async fn admit_and_consume(
             "[2133-effective-agent] actual_openmls_welcome=1 durable_restore=1 signed_consume=1 private_current=1 exact_by_ref=1 bidirectional_scan=1"
         );
     }
-    Ok((accepted, agent_group))
+    Ok(outcome(accepted, agent_group))
 }
