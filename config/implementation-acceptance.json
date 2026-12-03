@@ -538,28 +538,6 @@
         "Teams delete 双向 live 可观测：现有入站 messageDelete mapper 与出站 DELETE 逐项验认证、目标绑定、失败重试及用户结果（BR-002）。",
         "LINE loading indicator 在合法 encrypted Signal 解密与 typed dispatch 边界内调用真实 chat/loading/start；记录当前 adapter 是否具备此链，encrypted-only 外层不得读旧明文 kind/payload。"
       ]
-    },
-    {
-      "task": "settings-product.md",
-      "criteria_count": 3,
-      "criteria_sha256": "c1e9bdfe81ce1cfe84a0b0c8503b78b62cc4b3cee07ad9d5ae99278ac777aaaf",
-      "spec_refs": [],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/settings-product.md",
-        "coauth/Cargo.toml",
-        "inkson/Cargo.toml",
-        "coauth/crates/backend/src/server/routers.rs",
-        "coauth/crates/backend/src/handlers/account/sessions.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Verify self-service session pagination, selective revocation, renaming and isolation across accounts using the actual provider."
-      ],
-      "remaining_scenarios": [
-        "SS-C1：记录实际部署合同、本人 caller、认证来源、分页与权限边界；仅该部署可用时显示入口，缺 provider 能力时明确不可用，不伪造标准能力。",
-        "SS-C2：本人真实分页列表、重命名、选择性撤销以及当前／其它 session 的产品反馈接通现有服务，失败不假成功，不重新实现服务端 session 生命周期。",
-        "SS-C3：跨账号／越权拒绝；异步列表和写结果受现有账号／session fence 保护，切换账号后旧结果不能覆盖；刷新和重新登录读回准确状态，并验证撤销的实际失效效果。"
-      ]
     }
   ]
 }
