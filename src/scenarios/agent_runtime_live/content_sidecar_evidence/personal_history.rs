@@ -1,0 +1,378 @@
+//! Verify the home Station's immutable private history cut with each recipient's own session.
+use std::path::Path;
+
+use arkret_models_collaboration::agent_sidecar::SidecarHistorySnapshotExt;
+use arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow;
+use arkret_wire::{CommitStreamRef, CommittedEventView, RealmStateSnapshot, SidecarId};
+use garth::own_station_results::OwnStationReplica;
+use garth::{CursorScope, CursorStore, FileStore};
+
+use super::*;
+use crate::scenarios::protocol_payloads::snapshot_head_disclosure::{
+    account_detail_frame, by_ref_request, realm_detail,
+};
+
+async fn issued(
+    client: &TestActorClient,
+    realm: &RealmId,
+    stream: &CommitStreamRef,
+) -> Result<RealmStreamWindow> {
+    let frame = account_detail_frame(
+        client,
+        json!({
+            "realm_ids":[realm], "stream_refs":[stream], "max_window_event_count":1,
+        }),
+    )
+    .await?;
+    let entry = realm_detail(&frame, realm.as_str())?;
+    let [window] = entry
+        .streams
+        .as_deref()
+        .context("missing private stream windows")?
+    else {
+        bail!("H must return the single selected personal stream");
+    };
+    ensure!(
+        &window.stream_ref == stream
+            && window.limited
+            && window.complete
+            && window.preview_only != Some(true)
+            && window.window_start_basis.is_some(),
+        "H did not issue an exact history basis for the consumed Sidecar"
+    );
+    Ok(window.clone())
+}
+
+async fn verify_home_signature(
+    client: &TestActorClient,
+    snapshot: &RealmStateSnapshot,
+) -> Result<()> {
+    let signer_did =
+        arkret_identity::verification_method_did(snapshot.signature.verification_method.as_str())?;
+    ensure!(
+        signer_did.as_str().starts_with("did:webvh:"),
+        "the Station must sign with a method-native historical DID: {signer_did}"
+    );
+    let signer_id = arkret_wire::project_did_to_core_id(&signer_did)?;
+    ensure!(
+        signer_id.as_str() == client.service_id(),
+        "the Snapshot signer must be the governing Station"
+    );
+    let resolution = client
+        .sdk()
+        .open_service_resolution(&signer_id)
+        .await
+        .context("live Station service resolution")?;
+    let document = arkret_identity::authenticated_service_document_at(
+        &resolution,
+        &signer_id,
+        snapshot.signature.created_at,
+    )
+    .context("Station history at the Snapshot signing time")?;
+    arkret_identity::validate_verification_method_relationship(
+        &document,
+        &snapshot.signature.verification_method,
+        &signer_did,
+        arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )?;
+    let key = arkret_identity::resolve_verification_method_key_from_document(
+        &document,
+        snapshot.signature.verification_method.as_str(),
+    )?
+    .public_key;
+    let unsigned = arkret_canonical::unsigned_value(snapshot, &["signature"])?;
+    arkret_signatures::detached_object::verify_detached_object_signature(
+        &snapshot.signature,
+        &unsigned,
+        arkret_wire::DetachedSignatureContext::RealmSnapshot,
+        &key,
+    )
+    .context("Snapshot must verify under the historical Station key")?;
+    Ok(())
+}
+
+async fn verify_cut(
+    client: &TestActorClient,
+    realm: &RealmId,
+    window: &RealmStreamWindow,
+    create: &Event,
+    owner: bool,
+) -> Result<RealmStateSnapshot> {
+    let native = client
+        .sdk()
+        .own_station_result_client()?
+        .context("recipient's own Station session")?;
+    let basis = window
+        .window_start_basis
+        .as_ref()
+        .context("exact window basis")?;
+    let bound = native.snapshot_by_ref(realm, &basis.snapshot_ref).await?;
+    garth::own_station_results::consume_bound_snapshot(&bound, realm)?;
+    let snapshot = bound.value()?;
+    verify_home_signature(client, snapshot).await?;
+    let history = snapshot
+        .history_basis
+        .as_ref()
+        .context("signed recipient basis")?;
+    ensure!(
+        &history.account_id == native.session()?.account_id()
+            && history.stream_ref == window.stream_ref
+    );
+    let [reference] = history.accepted_dependency_refs.as_slice() else {
+        bail!("personal history must cite exactly the accepted creation");
+    };
+    let pcr = CommitStreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    ensure!(reference.stream_ref == pcr && reference.event_id == create.event_id);
+    let response = native.committed_event_get(&reference.event_id).await?;
+    let row = response.value()?;
+    let CommittedEventView::Full(original) = row else {
+        bail!("H withheld the authorized creation");
+    };
+    ensure!(
+        reference.matches(row)
+            && arkret_canonical::canonical_json_bytes(&original.event)?
+                == arkret_canonical::canonical_json_bytes(create)?
+    );
+    snapshot.validate_sidecar_history_create(original)?;
+    let heads = &snapshot.visible_stream_heads;
+    let floors = &snapshot.retention_and_history_floor.stream_floors;
+    let count = if owner { 2 } else { 1 };
+    ensure!(heads.len() == count && floors.len() == count);
+    for stream in std::iter::once(&window.stream_ref).chain(owner.then_some(&pcr)) {
+        let head = heads
+            .iter()
+            .find(|h| &h.stream_ref == stream)
+            .context("signed head of readable stream")?;
+        let floor = floors
+            .iter()
+            .find(|f| &f.stream_ref == stream)
+            .context("signed floor of readable stream")?;
+        ensure!(floor.oldest_position <= head.stream_position);
+        let scan = native
+            .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
+                realm_id: realm.clone(),
+                stream_ref: stream.clone(),
+                direction: arkret_wire::StreamScanDirection::After(
+                    head.stream_position.checked_sub(1),
+                ),
+                limit: 1,
+            })
+            .await?;
+        let scan = scan.value()?;
+        ensure!(
+            scan.readable_floor
+                .as_ref()
+                .context("real readable floor")?
+                .oldest_position
+                == floor.oldest_position
+        );
+        let [ending] = scan.committed_events.as_slice() else {
+            bail!("could not verify the signed stream head");
+        };
+        ensure!(
+            ending.commit().commit_id == head.commit_id
+                && ending.commit().stream_position == head.stream_position
+        );
+    }
+    Ok(snapshot.clone())
+}
+
+/// Run Garth's bound original, historical signer and window verifier before writing a stream
+/// checkpoint. Each endpoint has its own store. Reopening verifies that the result survived the
+/// live session.
+async fn persist_window(
+    client: &TestActorClient,
+    realm: &RealmId,
+    window: &RealmStreamWindow,
+    path: &Path,
+) -> Result<String> {
+    let native = client
+        .sdk()
+        .own_station_result_client()?
+        .context("live native session")?;
+    let mut replica = OwnStationReplica::new(realm.clone());
+    garth::history_recovery::window_pages(&native, realm, None, &mut replica, window)
+        .await?
+        .context("verified private window")?;
+    let head = replica
+        .head(&window.stream_ref)
+        .context("verified Sidecar head")?;
+    ensure!(
+        head.commit_id == window.head_commit_ref
+            && head.stream_position.checked_add(1) == Some(window.next_position)
+    );
+    let cursor = serde_json::to_string(head)?;
+    let scope = CursorScope::CommitStream {
+        service_id: Some(native.session()?.account_id().station_id.clone()),
+        stream_ref: window.stream_ref.clone(),
+    };
+    FileStore::open(path)?
+        .save(scope.clone(), cursor.clone())
+        .await?;
+    let stored = FileStore::open(path)?
+        .load(scope)
+        .await?
+        .context("persisted stream head")?;
+    ensure!(stored == cursor);
+    let mut reopened = OwnStationReplica::new(realm.clone());
+    reopened
+        .restore_checkpoint_head(&native, &serde_json::from_str(&stored)?)
+        .await?;
+    ensure!(reopened.head(&window.stream_ref) == Some(head));
+    Ok(cursor)
+}
+
+async fn advance_owner_pcr(owner: &Member) -> Result<EventId> {
+    let client = &owner.client;
+    let project = client
+        .create_realm_with(
+            json!({"title":"Independent private history source","public":false,
+        "join_rule":"public","plaintext_visible_services":[client.service_id()]}),
+        )
+        .await?;
+    let realm = RealmId::new(project["realm_id"].as_str().context("new project")?)?;
+    let strand = arkret_wire::StrandId::new(
+        project["default_strand_id"]
+            .as_str()
+            .context("new project Strand")?,
+    )?;
+    let (request, _accepted) =
+        ensure_controller_sidecar(client, &owner.account, &realm, &strand).await?;
+    let SidecarEnsureRequestBody::Commit(unit) = request else {
+        bail!("expected a new independent Sidecar");
+    };
+    Ok(unit.create_event.event_id)
+}
+
+async fn membership(
+    owner: &Member,
+    agent: &AgentRuntimeSession,
+    realm: &RealmId,
+    sidecar: &SidecarId,
+    predecessor: &EventId,
+    joined: bool,
+) -> Result<EventId> {
+    let mut payload = json!({"agent_account_id":agent.agent_account,"membership":if joined {"join"} else {"leave"},
+                           "predecessor_event_ref":predecessor});
+    if joined {
+        payload["private_reply_allowed"] = json!(true);
+    }
+    let mut change = owner
+        .client
+        .author_event(realm.as_str(), "ak.sidecar.member.state", payload)
+        .await?;
+    change.scope_ref = ScopeRef::Sidecar {
+        realm_id: realm.clone(),
+        sidecar_id: sidecar.clone(),
+    };
+    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut change, owner.key.to_bytes())?;
+    let accepted = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &owner.client,
+        &owner.account,
+        owner.device.as_str(),
+        &change,
+    )
+    .await?;
+    ensure!(accepted.event_ref == change.event_id);
+    Ok(change.event_id)
+}
+
+pub(super) async fn verify(
+    owner: &Member,
+    agent: &AgentRuntimeSession,
+    realm: &RealmId,
+    sidecar: &SidecarId,
+    create: &Event,
+    enroll: &Event,
+) -> Result<()> {
+    let stream = CommitStreamRef::Sidecar {
+        realm_id: realm.clone(),
+        sidecar_id: sidecar.clone(),
+    };
+    let h = &owner.client;
+    let a = &agent.runtime;
+    let agent_window = issued(a, realm, &stream).await?;
+    let owner_window = issued(h, realm, &stream).await?;
+    let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
+    let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
+    ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
+    let directory = tempfile::tempdir()?;
+    let db = directory.path().join("agent-stream.json");
+    let checkpoint = persist_window(a, realm, &agent_window, &db).await?;
+    persist_window(
+        h,
+        realm,
+        &owner_window,
+        &directory.path().join("owner-stream.json"),
+    )
+    .await?;
+    let independent = advance_owner_pcr(owner).await?;
+    let owner_native = h
+        .sdk()
+        .own_station_result_client()?
+        .context("owner session")?;
+    let update = owner_native.committed_event_get(&independent).await?;
+    let pcr_head = owner_cut
+        .visible_stream_heads
+        .iter()
+        .find(|v| matches!(v.stream_ref, CommitStreamRef::Realm { .. }))
+        .context("owner's original PCR head")?;
+    ensure!(
+        update.value()?.commit().stream_ref == pcr_head.stream_ref
+            && update.value()?.commit().stream_position > pcr_head.stream_position
+    );
+    ensure!(verify_cut(a, realm, &agent_window, create, false).await? == agent_cut);
+    ensure!(verify_cut(h, realm, &owner_window, create, true).await? == owner_cut);
+    let leave = membership(owner, agent, realm, sidecar, &enroll.event_id, false).await?;
+    let scope = CursorScope::CommitStream {
+        service_id: Some(agent.agent_account.station_id.clone()),
+        stream_ref: stream,
+    };
+    for enabled in [false, true] {
+        if enabled {
+            membership(owner, agent, realm, sidecar, &leave, true).await?;
+        }
+        let mode = h.sdk().agent_sidecar_get(sidecar).await?;
+        ensure!(
+            mode.desired_agent_ids
+                .contains(&agent.agent_account.principal_id)
+                == enabled
+        );
+        let rejection = by_ref_request(a, &agent_cut.snapshot_id, realm.as_str())
+            .send()
+            .await?;
+        let status = rejection.status();
+        let problem: serde_json::Value = rejection.json().await?;
+        ensure!(
+            matches!(
+                (status, problem["type"].as_str()),
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Some("https://arkret.org/problems/realm_state_snapshot_unavailable")
+                ) | (
+                    StatusCode::FORBIDDEN,
+                    Some("https://arkret.org/problems/capability_denied")
+                )
+            ),
+            "unexpected old-generation by-ref problem {status}: {problem}"
+        );
+        // The owner's independently issued historic object is still available from H in the same
+        // state.
+        ensure!(
+            owner_native
+                .snapshot_by_ref(realm, &owner_cut.snapshot_id)
+                .await?
+                .value()?
+                == &owner_cut
+        );
+        ensure!(persist_window(a, realm, &agent_window, &db).await.is_err());
+        ensure!(FileStore::open(&db)?.load(scope.clone()).await?.as_ref() == Some(&checkpoint));
+    }
+    println!(
+        "[personal-sidecar-history] h_issued=2 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
+        create.event_id
+    );
+    Ok(())
+}

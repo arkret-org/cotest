@@ -8,6 +8,7 @@ use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, upload_public_b
 use crate::scenarios::sidecar_authority_live::private_reply::{self, JoinObserver};
 
 mod first_publication;
+mod personal_history;
 pub use first_publication::agent_first_crypto_worker;
 
 pub const REVIEWED_SIDECAR_CONTENT_CASES: [&str; 18] = [
@@ -1789,7 +1790,17 @@ pub(super) async fn select_agent_backup_series(
     Ok(series)
 }
 
+pub async fn run_personal_history() -> Result<()> {
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("personal-history-1710").await?;
+    crate::harness::heap_future(move || {
+        exercise_sidecar(SidecarCase::PersonalHistory, deployment, None, None)
+    })
+    .await
+}
+
 enum SidecarCase {
+    PersonalHistory,
     AgentFirst,
     Content,
     LocalRead,
@@ -2086,6 +2097,12 @@ async fn exercise_sidecar(
         "ak.object.read",
         "ak.message.create",
     ];
+    if matches!(case, SidecarCase::PersonalHistory) {
+        requested.extend([
+            ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
+            ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
+        ]);
+    }
     if matches!(case, SidecarCase::AgentFirst) {
         requested.extend([
             ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
@@ -2353,6 +2370,23 @@ async fn exercise_sidecar(
         &genesis,
     )
     .await?;
+    if matches!(case, SidecarCase::PersonalHistory) {
+        let (state, _receiver) = Box::pin(private_reply::join_agent_for_history(
+            &controller,
+            &agent,
+            &mut group,
+            &genesis,
+        ))
+        .await?;
+        let mode = client.sdk().agent_sidecar_get(&sidecar).await?;
+        ensure!(mode.effective_agent_ids == vec![agent.agent_account.principal_id.clone()]);
+        // Give both endpoints a real bounded window above enrollment.
+        for _ in 0..2 {
+            controller_message(&controller, &mut group, &state, &strand).await?;
+        }
+        return personal_history::verify(&controller, &agent, &realm, &sidecar, &create, &enroll)
+            .await;
+    }
     if matches!(case, SidecarCase::AgentFirst) {
         return crate::harness::heap_future(move || {
             first_publication::join_and_publish(

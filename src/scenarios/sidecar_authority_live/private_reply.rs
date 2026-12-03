@@ -62,6 +62,35 @@ pub(crate) async fn join_agent_and_consume(
     observer: Option<&dyn JoinObserver>,
     check_local_snapshot: bool,
 ) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
+    admit_and_consume(
+        controller,
+        agent,
+        group,
+        genesis,
+        observer,
+        Some(check_local_snapshot),
+    )
+    .await
+}
+
+/// The private history scenario supplies its own post-consume reads, using the two actual sessions.
+pub(crate) async fn join_agent_for_history(
+    controller: &Member,
+    agent: &AgentRuntimeSession,
+    group: &mut arkret::ArkretMlsGroup,
+    genesis: &arkret_wire::Event,
+) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
+    admit_and_consume(controller, agent, group, genesis, None, None).await
+}
+
+async fn admit_and_consume(
+    controller: &Member,
+    agent: &AgentRuntimeSession,
+    group: &mut arkret::ArkretMlsGroup,
+    genesis: &arkret_wire::Event,
+    observer: Option<&dyn JoinObserver>,
+    check_local_snapshot: Option<bool>,
+) -> Result<(arkret_wire::CommittedEventFullView, arkret::ArkretMlsGroup)> {
     let scope = &genesis.scope_ref;
     let realm = scope.realm_id();
     let sidecar_id = match scope {
@@ -410,6 +439,9 @@ pub(crate) async fn join_agent_and_consume(
         consumed.consume_receipt.request_digest.as_str() == signed_digest,
         "Sidecar consume receipt did not bind the complete signed command"
     );
+    let Some(check_local_snapshot) = check_local_snapshot else {
+        return Ok((accepted, agent_group));
+    };
     let replay = agent.runtime.sdk().keypackages_consume(&consume).await?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&replay)?
