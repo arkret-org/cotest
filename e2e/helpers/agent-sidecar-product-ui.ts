@@ -1,7 +1,7 @@
 import { accountActorId, canonicalJson } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { boardSwitcher, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
-import { accountRow, actorRow } from "./product-locators";
+import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
 import { enterSecretText } from "./secret-input";
 // Shared product UI actions; no session or protocol outcome is injected.
 import { expect, test, type Page, type Route, type Request, type TestInfo, type Locator } from './arkret-test';
@@ -393,7 +393,7 @@ export async function confirmAgentStrandMessageGrant(page: Page, realm: string, 
   await expect(page.locator(".realm-members-panel")).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: "My agents", exact: true }).click();
   const row = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
-  const panel = row.locator(".event:has(> .event-head :text-is(\"明确授权自有 Agent\"))");
+  const panel = ownedAgentAuthorityCard(row);
   await expect(panel.locator(".owned-agent-scope")).toBeVisible({ timeout: 120_000 });
   await selectProductOptionByReference(panel.locator(".owned-agent-scope"), strand);
   // Membership supplies ordinary reads. Do not exceed the immutable provision

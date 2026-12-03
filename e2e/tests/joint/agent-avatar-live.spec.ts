@@ -45,7 +45,7 @@ test.setTimeout(720_000);
 
 async function openAgentSettings(user: JointUserPage) {
   await user.gotoSettings();
-  await user.page.getByRole("link", { name: "My Agents", exact: true }).click();
+  await user.page.locator(".rail-agents:visible").click();
   await expect(user.page).toHaveURL(url => url.pathname === "/agents");
   await expect(user.page.locator(".agent-admin")).toBeVisible();
 }

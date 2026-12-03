@@ -860,7 +860,7 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
 
 export async function setOwnedAgentLifecycleViaAdmin(page: Page, agentId: string, enabled: boolean) {
   if (new URL(page.url()).pathname !== "/agents") {
-    await page.getByRole("link", { name: "My Agents", exact: true }).click();
+    await page.locator(".rail-agents:visible").click();
   }
   await expect(page).toHaveURL(url => url.pathname === "/agents");
   const admin = page.locator(".agent-admin");

@@ -211,7 +211,7 @@ async function provisionPendingAgent(
   const url = `${colandBaseUrl()}/_arkret/self/agents`;
   const page = controllerPage.page;
   await controllerPage.gotoSettings();
-  await page.getByRole("link", { name: "My Agents", exact: true }).click();
+  await page.locator(".rail-agents:visible").click();
   await expect(page).toHaveURL(/\/agents(?:\?|$)/);
   await page.locator(".agent-admin-create-open-button").click();
   await expect(page.locator('.agent-admin-detail-pane:has(> .event-head :text-is("Create agent"))')).toBeVisible();

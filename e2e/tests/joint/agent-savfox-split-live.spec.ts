@@ -220,7 +220,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
 
       // ── Phase 1: provision the Agent and capture its first pairing handle ──
       await jointRealm.alicePage.gotoSettings();
-      await inkson.getByRole("link", { name: "My Agents", exact: true }).click();
+      await inkson.locator(".rail-agents:visible").click();
       await expect(inkson).toHaveURL(/\/agents(?:\?|$)/);
       await inkson.locator(".agent-admin-create-open-button").click();
       await inkson

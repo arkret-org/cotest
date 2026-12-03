@@ -25,6 +25,12 @@ export function actorRow(scope: Page | Locator, rowClass: string, actor: ActorId
   });
 }
 
+export function ownedAgentAuthorityCard(memberRow: Locator): Locator {
+  return memberRow.locator(".event.content-card").filter({
+    has: memberRow.page().locator(".owned-agent-authority-refresh"),
+  });
+}
+
 export function agentMemberRow(scope: Page | Locator, account: AccountId): Locator {
   return row(scope, ".card-detail-agent-row").filter({
     has: pageFor(scope).getByText(`Agent: ${account.principal_id} · Principal: ${account.principal_id} · Station: ${account.station_id}`, { exact: true }),

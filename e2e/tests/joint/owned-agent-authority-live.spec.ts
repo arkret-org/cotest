@@ -1,5 +1,5 @@
 import { accountActorId, authHeaders } from "../../helpers/coland-api";
-import { actorRow } from "../../helpers/product-locators";
+import { actorRow, ownedAgentAuthorityCard } from "../../helpers/product-locators";
 import { selectProductOptionByReference } from "../../helpers/product-select";
 import { selectProductOptionByLabel } from "../../helpers/product-select";
 import { enterSecretText } from "../../helpers/secret-input";
@@ -63,7 +63,7 @@ async function rejectedWithoutEffects(bridge: ProvisioningBridge, runtime: strin
 async function provisionOwnedAgent(user: JointUserPage): Promise<string> {
   const page = user.page;
   await user.gotoSettings();
-  await page.getByRole("link", { name: "My Agents", exact: true }).click();
+  await page.locator(".rail-agents:visible").click();
   await expect(page.locator(".agent-admin")).toBeVisible();
   await page.locator(".agent-admin-create-open-button").click();
   await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill(`owned-member-${Date.now().toString(36)}`);
@@ -166,7 +166,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
   await expect(available).toBeVisible({ timeout: 120_000 });
   await available.locator(".member-agent-add-to-realm").click();
   await expect(row).toBeVisible({ timeout: 180_000 });
-  const panel = row.locator(".event:has(> .event-head :text-is(\"明确授权自有 Agent\"))");
+  const panel = ownedAgentAuthorityCard(row);
   await expect(panel).toBeVisible({ timeout: 180_000 });
   // The roster row already existed before Add. Re-read the two accepted join
   // generations through the normal control before asserting confirmation UI.
@@ -213,7 +213,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     // Current pairing custody proves the private immutable ceiling, but is
     // neither a content grant nor the ordinary member's explicit confirmation.
     await rejectedWithoutEffects(bridge, runtime.runtimeId, realm, strand, session.accountId.station_id);
-    const qualifiedPanel = (await members(bob, realm, agentId)).locator(".event:has(> .event-head :text-is(\"明确授权自有 Agent\"))");
+    const qualifiedPanel = ownedAgentAuthorityCard(await members(bob, realm, agentId));
     const first = await confirm(bob, qualifiedPanel, realm, session.accountId, agentAccount, strand);
     await expect(grantRow(qualifiedPanel, first)).toContainText("当前权限/管理预检允许（运行时仍需验收）", { timeout: 120_000 });
     // Preflight is separately labelled. Only the real Agent-signed accepted
@@ -235,7 +235,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     await expect(retained).toContainText("Revoked", { timeout: 180_000 });
     await expect(retained.locator(".owned-agent-withdraw-retained")).toHaveCount(0);
     await rejectedWithoutEffects(bridge, runtime.runtimeId, realm, strand, session.accountId.station_id);
-    const currentPanel = (await members(bob, realm, agentId)).locator(".event:has(> .event-head :text-is(\"明确授权自有 Agent\"))");
+    const currentPanel = ownedAgentAuthorityCard(await members(bob, realm, agentId));
     await expect(currentPanel.locator(".owned-agent-confirm-authority")).toBeDisabled();
     const second = await confirm(bob, currentPanel, realm, jointRealm.bobSession.accountId, agentAccount, strand);
     expect(second).not.toBe(first);
@@ -312,7 +312,9 @@ const managementOperations = ["join", "authorize", "execute", "read", "deliver",
 
 async function policyEditor(user: JointUserPage, realm: string): Promise<Locator> {
   await user.gotoRealmAdminSection(realm, "access");
-  const editor = user.page.locator(".event:has(> .event-head :text-is(\"Agent management Policy\"))");
+  const editor = user.page.locator(".realm-settings-content .event.content-card").filter({
+    has: user.page.getByRole("heading", { name: "Agent management Policy", exact: true }),
+  });
   await expect(editor).toBeVisible({ timeout: 120_000 });
   return editor;
 }
