@@ -2,7 +2,10 @@
 use arkret_models_collaboration::mls_roster_authority::{
     MlsMemberRosterAuthorityReadRequestBody, MlsRosterRecord,
 };
-use arkret_models_crypto::{KeyPackageClaimRecord, MlsEndpointIdentity};
+use arkret_models_crypto::{
+    KeyPackageClaimRecord, MlsEndpointIdentity, PeerKeyPackagesClaimQueryRequestBody,
+    PeerKeyPackagesClaimQueryResponseBody, PeerKeyPackagesClaimQueryState,
+};
 
 use super::*;
 
@@ -357,6 +360,44 @@ pub(super) async fn run(
         ensure!(result.consume_receipt.claim_id == entry.claim_attestation.claim_id);
         if let Some(first) = &original {
             ensure!(first == &bytes, "consume replay changed the receipt");
+        } else if case == Case::ConsumeFirst {
+            // C reads H after the original deadline and before the recipient ACKs.
+            // The accepted batch and the first service-signed receipt are still owed.
+            let query = PeerKeyPackagesClaimQueryRequestBody {
+                claim_request_id: request.claim_request_id.clone(),
+                request_digest: batch.claim_receipt.request_digest.clone(),
+            };
+            let (status, bytes) = h
+                .station
+                .signed_peer_post(
+                    &c.station,
+                    "/_arkret/peer/keys/keypackages/claims/query",
+                    &arkret_canonical::canonical_json_bytes(&query)?,
+                    h.station.service_id(),
+                )
+                .await?;
+            ensure!(
+                status.is_success(),
+                "C's consumed-claim read at H returned {status}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            let view: PeerKeyPackagesClaimQueryResponseBody = serde_json::from_slice(&bytes)?;
+            view.validate_shape()
+                .map_err(|error| anyhow::anyhow!("consumed claim query: {error:?}"))?;
+            ensure!(
+                view.state == PeerKeyPackagesClaimQueryState::Consumed
+                    && view.claim_request_id == query.claim_request_id
+            );
+            ensure!(
+                arkret_canonical::canonical_json_bytes(&view.claim_outcome)?
+                    == arkret_canonical::canonical_json_bytes(&batch)?,
+                "H returned another claim batch"
+            );
+            ensure!(
+                arkret_canonical::canonical_json_bytes(&view.consume_receipt)?
+                    == arkret_canonical::canonical_json_bytes(&result.consume_receipt)?,
+                "H returned another consume receipt"
+            );
         }
         original = Some(bytes);
     }
