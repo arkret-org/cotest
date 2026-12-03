@@ -139,7 +139,7 @@ pub use content_sidecar_evidence::{
     REVIEWED_SIDECAR_CONTENT_CASES, agent_first_crypto_worker,
     run_agent_content_sidecar_production, run_agent_content_sidecar_read_production,
     run_agent_first_sidecar_publication, run_agent_membership_discovery,
-    run_cross_station_project_history, run_home_sidecar_offline,
+    run_cross_station_project_history, run_home_sidecar_offline, run_personal_readmission,
     run_personal_sidecar_history_window,
 };
 pub use cross_station_agent_join::{

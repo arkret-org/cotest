@@ -1142,6 +1142,10 @@ pub async fn run_agent_content_sidecar_production()
     })
 }
 
+pub async fn run_personal_readmission() -> Result<()> {
+    crate::harness::heap_future(|| run_sidecar_production(SidecarCase::Readmission)).await
+}
+
 pub async fn run_personal_sidecar_history_window() -> Result<()> {
     crate::harness::heap_future(|| run_sidecar_production(SidecarCase::HistoryWindow)).await
 }
@@ -1805,6 +1809,7 @@ enum SidecarCase {
     Content,
     LocalRead,
     HistoryWindow,
+    Readmission,
     ProjectHistory,
     OfflineHome,
 }
@@ -2098,7 +2103,7 @@ async fn exercise_sidecar(
         "ak.object.read",
         "ak.message.create",
     ];
-    if matches!(case, SidecarCase::HistoryWindow) {
+    if matches!(case, SidecarCase::HistoryWindow | SidecarCase::Readmission) {
         requested.extend([
             ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
             ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
@@ -2538,12 +2543,37 @@ async fn exercise_sidecar(
         read_positive_only,
         pending_message: Default::default(),
     };
+    if matches!(case, SidecarCase::Readmission) {
+        let first = Box::pin(private_reply::join_history_generation(
+            &controller,
+            &agent,
+            &mut group,
+            &genesis,
+            None,
+        ))
+        .await?;
+        return crate::harness::heap_future(|| {
+            history_window::verify(
+                &deployment.station,
+                &controller,
+                &read,
+                &agent.agent_account,
+                &mut group,
+                &first.state,
+                &strand,
+                &enroll,
+                Some((&agent, &first)),
+            )
+        })
+        .await;
+    }
     let (state, mut agent_group) = Box::pin(private_reply::join_agent_with_observer(
         &controller,
         &agent,
         &mut group,
         &genesis,
-        (!matches!(case, SidecarCase::HistoryWindow)).then_some(&observer as &dyn JoinObserver),
+        (!matches!(case, SidecarCase::HistoryWindow | SidecarCase::Readmission))
+            .then_some(&observer as &dyn JoinObserver),
     ))
     .await?;
     let (_, narrowed) =
@@ -2578,7 +2608,7 @@ async fn exercise_sidecar(
             .capability_grant_refs
             .is_empty()
     );
-    if matches!(case, SidecarCase::HistoryWindow) {
+    if matches!(case, SidecarCase::HistoryWindow | SidecarCase::Readmission) {
         crate::harness::heap_future(|| {
             history_window::verify(
                 &deployment.station,
@@ -2589,6 +2619,7 @@ async fn exercise_sidecar(
                 &state,
                 &strand,
                 &enroll,
+                None,
             )
         })
         .await?;

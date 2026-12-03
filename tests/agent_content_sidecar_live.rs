@@ -46,3 +46,9 @@ async fn effective_agent_first_sidecar_message_survives_restart_loss_and_revocat
 fn agent_first_crypto_worker() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::agent_first_crypto_worker()
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn effective_second_enrollment_requires_new_private_history_checkpoint() -> anyhow::Result<()>
+{
+    cotest::scenarios::agent_runtime_live::run_personal_readmission().await
+}

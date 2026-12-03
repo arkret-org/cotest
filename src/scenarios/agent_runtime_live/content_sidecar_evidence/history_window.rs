@@ -472,6 +472,62 @@ async fn assert_signer_withheld(
     Ok(())
 }
 
+async fn remove_agent_leaf(
+    owner: &Member,
+    agent: &AgentRuntimeSession,
+    group: &mut arkret::ArkretMlsGroup,
+    state: &CommittedEventFullView,
+    base: &arkret_wire::MlsGroupValue,
+    sidecar: &arkret_wire::SidecarId,
+) -> Result<arkret_wire::CommittedEventFullView> {
+    let scope = &state.event.scope_ref;
+    ensure!(
+        base.current_mls_commit_event_ref == state.event.event_id && base.epoch == group.epoch()
+    );
+    let withdrawn = owner.client.sdk().agent_sidecar_get(sidecar).await?;
+    ensure!(withdrawn.desired_agent_ids.is_empty() && withdrawn.effective_agent_ids.is_empty());
+    let epoch = base.epoch.checked_add(1).context("next Remove epoch")?;
+    let binding = arkret::MlsGovernanceBindingPayload::sidecar(
+        scope.realm_id().clone(),
+        sidecar.clone(),
+        Some(base.current_mls_commit_event_ref.clone()),
+        base.epoch,
+        epoch,
+        base.current_key_access_revision,
+        withdrawn.mls_context.participant_authority_digest,
+    )?;
+    let actor = ActorId::account(agent.agent_account.clone());
+    let removed = group
+        .remove_members_by_actor_with_governance_binding(std::slice::from_ref(&actor), &binding)?;
+    ensure!(removed.removed_actors == [actor] && removed.removed_leaves.len() == 1);
+    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+        &owner.client,
+        group,
+        base.current_mls_commit_event_ref.clone(),
+        base.current_key_access_revision,
+        &removed.commit,
+        binding,
+    )
+    .await?;
+    let mut event = owner
+        .client
+        .author_event(
+            scope.realm_id().as_str(),
+            "ak.mls.commit",
+            serde_json::to_value(payload)?,
+        )
+        .await?;
+    event.scope_ref = scope.clone();
+    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, owner.key.to_bytes())?;
+    crate::scenarios::cross_station_mls_welcome::submit_mls_commit(owner, &event, &[]).await?;
+    let accepted =
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(&owner.client, &event.event_id)
+            .await?;
+    ensure!(group.install_accepted_commit(&accepted, base)? == epoch);
+    install_roster(&owner.client, owner.actor.clone(), group, &accepted, 2).await?;
+    Ok(accepted)
+}
+
 pub(super) async fn verify(
     station: &crate::harness::ArkretServer,
     controller: &Member,
@@ -481,6 +537,7 @@ pub(super) async fn verify(
     add: &CommittedEventFullView,
     strand: &arkret_wire::StrandId,
     enrollment: &Event,
+    readmission: Option<(&AgentRuntimeSession, &private_reply::ConsumedAdmission)>,
 ) -> Result<()> {
     let stream = &add.commit.stream_ref;
     let pcr = stream.realm_id();
@@ -640,6 +697,7 @@ pub(super) async fn verify(
         .sdk()
         .own_station_result_client()?
         .context("missing Agent session")?;
+    let mut removed = None;
     let mut previous = enrollment.event_id.clone();
     for membership in ["leave", "join"] {
         let mut payload = json!({"agent_account_id":agent,"membership":membership,"predecessor_event_ref":previous});
@@ -661,6 +719,24 @@ pub(super) async fn verify(
             &revision,
         )
         .await?;
+        if membership == "leave"
+            && let Some((runtime, first)) = readmission
+        {
+            let arkret_wire::CommitStreamRef::Sidecar { sidecar_id, .. } = stream else {
+                bail!("expected Sidecar")
+            };
+            removed = Some(
+                remove_agent_leaf(
+                    controller,
+                    runtime,
+                    group,
+                    add,
+                    &first.installed,
+                    sidecar_id,
+                )
+                .await?,
+            );
+        }
         previous = revision.event_id;
         assert_prior_basis_refused(reader, &agent_original).await?;
         assert_signer_withheld(reader, agent, &agent_create).await?;
@@ -673,6 +749,81 @@ pub(super) async fn verify(
                 .is_err()
         );
         ensure!(reopened.head(stream).is_none());
+    }
+    if let Some((runtime, first)) = readmission {
+        let removed = removed.context("missing accepted Remove")?;
+        let current = private_reply::installed_group_value(&first.installed, &removed)?;
+        ensure!(
+            current.epoch == 2 && current.current_mls_commit_event_ref == removed.event.event_id
+        );
+        let second = Box::pin(private_reply::join_history_generation(
+            controller,
+            runtime,
+            group,
+            &removed.event,
+            Some(&current),
+        ))
+        .await?;
+        ensure!(
+            first.claim != second.claim
+                && first.keypackage != second.keypackage
+                && first.welcome != second.welcome
+                && second.receiver.epoch() == 3
+        );
+        let CommitStreamRef::Sidecar { sidecar_id, .. } = stream else {
+            bail!("expected Sidecar")
+        };
+        ensure!(
+            owner
+                .sdk()
+                .agent_sidecar_get(sidecar_id)
+                .await?
+                .effective_agent_ids
+                == [agent.principal_id.clone()]
+        );
+        // The create is shared across both generations and may become readable again.
+        let refused = reader
+            .get(&format!(
+                "/_arkret/self/realm-state-snapshot/{}",
+                agent_original.snapshot_id
+            ))
+            .query(&[("realm_id", pcr.as_str())])
+            .send()
+            .await?;
+        let status = refused.status();
+        let problem = refused.json::<arkret_wire::Problem>().await?;
+        ensure!(
+            (status == StatusCode::FORBIDDEN
+                && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
+                || (status == StatusCode::SERVICE_UNAVAILABLE
+                    && problem.code() == arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
+        );
+        window(reader, stream).await?;
+        controller_message(controller, group, &second.state, strand).await?;
+        let mut reopened = garth::own_station_results::OwnStationReplica::new(pcr.clone());
+        ensure!(
+            reopened
+                .restore_checkpoint_head(&native, &saved_head)
+                .await
+                .is_err()
+                && reopened.head(stream).is_none()
+        );
+        let (fresh, create, _) = original(
+            reader,
+            agent,
+            stream,
+            station,
+            &checkpoint_dir.path().join("agent.json"),
+        )
+        .await?;
+        ensure!(fresh.snapshot_id != agent_original.snapshot_id && create == agent_create);
+        let [floor] = fresh.retention_and_history_floor.stream_floors.as_slice() else {
+            bail!("unexpected second floor")
+        };
+        ensure!(
+            floor.oldest_position == second.state.commit.stream_position
+                && floor.oldest_position > saved_head.stream_position
+        );
     }
     Ok(())
 }
