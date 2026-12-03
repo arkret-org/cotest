@@ -16,15 +16,24 @@ async fn remove_agent_leaf(
     agent: &AgentRuntimeSession,
     messages: &mut ControllerMessages<'_>,
     sidecar: &SidecarId,
-) -> Result<arkret_wire::CommittedEventFullView> {
+    base: &arkret_wire::MlsGroupValue,
+) -> Result<(
+    arkret_wire::CommittedEventFullView,
+    arkret_wire::MlsGroupValue,
+)> {
     let scope = &messages.state.event.scope_ref;
-    let base = current_group(&owner.client, scope).await?;
+    ensure!(&base.effective_scope == scope);
     ensure!(
         base.current_mls_commit_event_ref == messages.state.event.event_id
             && base.epoch == messages.group.epoch()
     );
     let withdrawn = owner.client.sdk().agent_sidecar_get(sidecar).await?;
     ensure!(withdrawn.desired_agent_ids.is_empty() && withdrawn.effective_agent_ids.is_empty());
+    ensure!(
+        withdrawn.mls_context.epoch == Some(base.epoch)
+            && withdrawn.mls_context.genesis_event_ref.as_deref()
+                == Some(base.genesis_event_ref.as_str())
+    );
     let epoch = base.epoch.checked_add(1).context("next Remove epoch")?;
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
         scope.realm_id().clone(),
@@ -63,7 +72,8 @@ async fn remove_agent_leaf(
     let accepted =
         crate::scenarios::mls_lifecycle_live::accepted_full_view(&owner.client, &event.event_id)
             .await?;
-    ensure!(messages.group.install_accepted_commit(&accepted, &base)? == epoch);
+    let installed = private_reply::install_history_commit(messages.group, &accepted, base)?;
+    ensure!(installed.epoch == epoch);
     install_roster(
         &owner.client,
         owner.actor.clone(),
@@ -72,7 +82,7 @@ async fn remove_agent_leaf(
         1,
     )
     .await?;
-    Ok(accepted)
+    Ok((accepted, installed))
 }
 
 pub(in crate::scenarios::agent_runtime_live::content_sidecar_evidence) async fn verify_readmission(
@@ -129,12 +139,23 @@ pub(in crate::scenarios::agent_runtime_live::content_sidecar_evidence) async fn 
     drop(file);
 
     let leave = membership(owner, agent, realm, sidecar, &enroll.event_id, false).await?;
-    let removed = Box::pin(remove_agent_leaf(owner, agent, &mut messages, sidecar)).await?;
+    let (removed, current) = Box::pin(remove_agent_leaf(
+        owner,
+        agent,
+        &mut messages,
+        sidecar,
+        &first.installed,
+    ))
+    .await?;
     let rejoin = membership(owner, agent, realm, sidecar, &leave, true).await?;
     ensure!(rejoin != enroll.event_id);
     let pending = owner.client.sdk().agent_sidecar_get(sidecar).await?;
     ensure!(pending.desired_agent_ids == principal && pending.effective_agent_ids.is_empty());
-    let current = current_group(&owner.client, &enroll.scope_ref).await?;
+    ensure!(
+        pending.mls_context.epoch == Some(current.epoch)
+            && pending.mls_context.genesis_event_ref.as_deref()
+                == Some(current.genesis_event_ref.as_str())
+    );
     ensure!(current.epoch == 2 && current.current_mls_commit_event_ref == removed.event.event_id);
     let next = Box::pin(private_reply::join_history_generation(
         owner,

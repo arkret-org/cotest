@@ -112,7 +112,27 @@ pub(crate) async fn join_history_generation(
     .await
 }
 
+/// Keep the accepted Sidecar MLS state with the owner that installed its exact Commit.
+pub(crate) fn install_history_commit(
+    group: &mut arkret::ArkretMlsGroup,
+    accepted: &arkret_wire::CommittedEventFullView,
+    base: &arkret_wire::MlsGroupValue,
+) -> Result<arkret_wire::MlsGroupValue> {
+    let payload: arkret_models_collaboration::events_payloads::MlsCommitPayload =
+        serde_json::from_value(serde_json::to_value(&accepted.event.payload)?)?;
+    let epoch = group.install_accepted_commit(accepted, base)?;
+    ensure!(epoch == payload.next_epoch());
+    Ok(arkret_wire::MlsGroupValue {
+        current_mls_commit_event_ref: accepted.event.event_id.clone(),
+        epoch,
+        covered_key_access_revision: payload.covers_key_access_revision(),
+        public_tree_ref: payload.ratchet_tree_ref().clone(),
+        ..base.clone()
+    })
+}
+
 pub(crate) struct ConsumedAdmission {
+    pub(crate) installed: arkret_wire::MlsGroupValue,
     pub(crate) state: arkret_wire::CommittedEventFullView,
     pub(crate) receiver: arkret::ArkretMlsGroup,
     pub(crate) claim: String,
@@ -356,7 +376,8 @@ async fn admit_and_consume(
         "Sidecar Add refused: {status} {result}"
     );
     let accepted = accepted_full_view(&controller.client, &event.event_id).await?;
-    ensure!(group.install_accepted_commit(&accepted, &base)? == target_epoch);
+    let installed = install_history_commit(group, &accepted, &base)?;
+    ensure!(installed.epoch == target_epoch);
     let (queued, acknowledgement_token) = wait_for_recipient_welcome(&agent.runtime, &welcome)
         .await
         .context("private runtime Welcome queue")?;
@@ -518,6 +539,7 @@ async fn admit_and_consume(
             .error_for_status()?;
     }
     let outcome = |state, receiver| ConsumedAdmission {
+        installed,
         state,
         receiver,
         claim: selected.claim_id.clone(),
