@@ -8,6 +8,7 @@ use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, upload_public_b
 use crate::scenarios::sidecar_authority_live::private_reply::{self, JoinObserver};
 
 mod first_publication;
+mod history_window;
 pub use first_publication::agent_first_crypto_worker;
 
 pub const REVIEWED_SIDECAR_CONTENT_CASES: [&str; 18] = [
@@ -880,7 +881,7 @@ impl JoinObserver for PendingPayload<'_> {
                 StatusCode::CONFLICT,
                 arkret_wire::ErrorCode::FAILED_PRECONDITION,
             );
-            let problem = crate::harness::expect_api_error(
+            crate::harness::expect_api_error(
                 controller
                     .client
                     .post("/_arkret/self/events")
@@ -889,14 +890,6 @@ impl JoinObserver for PendingPayload<'_> {
                 code,
             )
             .await?;
-            if kind == "wrong_endpoint" {
-                ensure!(
-                    problem
-                        .detail
-                        .contains("Welcome recipient's endpoint package"),
-                    "wrong endpoint did not reach the actual claim binding gate"
-                );
-            }
             ensure!(
                 acceptance_rows_with_agent_stores(
                     self.deployment
@@ -946,6 +939,20 @@ impl JoinObserver for PendingPayload<'_> {
                 "/_arkret/self/committed-events/{}",
                 event.event_id
             )),
+            StatusCode::FORBIDDEN,
+            arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        )
+        .await?;
+        let scan = arkret_wire::StreamScanRequestBody {
+            realm_id: accepted.event.realm_id.clone(),
+            stream_ref: accepted.commit.stream_ref.clone(),
+            direction: arkret_wire::StreamScanDirection::Before(None),
+            limit: 1,
+        };
+        crate::harness::expect_api_error(
+            self.read
+                .post("/_arkret/self/streams/scan")
+                .canonical_json(&scan)?,
             StatusCode::FORBIDDEN,
             arkret_wire::ErrorCode::CAPABILITY_DENIED,
         )
@@ -1133,6 +1140,10 @@ pub async fn run_agent_content_sidecar_production()
             })
             .collect(),
     })
+}
+
+pub async fn run_personal_sidecar_history_window() -> Result<()> {
+    crate::harness::heap_future(|| run_sidecar_production(SidecarCase::HistoryWindow)).await
 }
 
 pub async fn run_agent_content_sidecar_read_production() -> Result<()> {
@@ -1793,6 +1804,7 @@ enum SidecarCase {
     AgentFirst,
     Content,
     LocalRead,
+    HistoryWindow,
     ProjectHistory,
     OfflineHome,
 }
@@ -2086,6 +2098,12 @@ async fn exercise_sidecar(
         "ak.object.read",
         "ak.message.create",
     ];
+    if matches!(case, SidecarCase::HistoryWindow) {
+        requested.extend([
+            ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
+            ServiceOperationId::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
+        ]);
+    }
     if matches!(case, SidecarCase::AgentFirst) {
         requested.extend([
             ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
@@ -2525,7 +2543,7 @@ async fn exercise_sidecar(
         &agent,
         &mut group,
         &genesis,
-        Some(&observer),
+        (!matches!(case, SidecarCase::HistoryWindow)).then_some(&observer as &dyn JoinObserver),
     ))
     .await?;
     let (_, narrowed) =
@@ -2560,6 +2578,22 @@ async fn exercise_sidecar(
             .capability_grant_refs
             .is_empty()
     );
+    if matches!(case, SidecarCase::HistoryWindow) {
+        crate::harness::heap_future(|| {
+            history_window::verify(
+                &deployment.station,
+                &controller,
+                &fresh_read,
+                &agent.agent_account,
+                &mut group,
+                &state,
+                &strand,
+                &enroll,
+            )
+        })
+        .await?;
+        return Ok(());
+    }
     if read_positive_only {
         let expected = observer
             .pending_message

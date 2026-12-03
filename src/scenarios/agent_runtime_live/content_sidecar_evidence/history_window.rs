@@ -1,0 +1,627 @@
+use std::path::Path;
+
+use arkret_models_collaboration::agent_sidecar::SidecarHistorySnapshotExt as _;
+use arkret_models_collaboration::sync_frames::account_subscribe::{
+    AccountFilter, AccountSubscribeParameters,
+};
+use arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow;
+use arkret_wire::{
+    CommitStreamRef, CommittedEventFullView, CommittedEventView, RealmStateSnapshot,
+};
+use garth::{CursorScope, CursorStore, FileStore};
+
+use super::*;
+
+async fn window(reader: &TestActorClient, stream: &CommitStreamRef) -> Result<RealmStreamWindow> {
+    let realm = stream.realm_id();
+    let request = AccountSubscribeParameters {
+        filter: Some(window_filter(stream)),
+        ..Default::default()
+    };
+    let batch = reader
+        .sdk()
+        .account_subscribe_batch(&request)
+        .await
+        .context("subscribe to the selected personal Sidecar")?;
+    let detail = batch
+        .frames
+        .iter()
+        .filter_map(|f| f.realms.as_ref())
+        .find_map(|r| r.entries.get(realm.as_str()))
+        .context("missing selected personal history window")?;
+    let [window] = detail
+        .streams
+        .as_deref()
+        .context("missing private stream")?
+    else {
+        bail!("private history included another stream")
+    };
+    ensure!(&window.stream_ref == stream);
+    Ok(window.clone())
+}
+
+fn window_filter(stream: &CommitStreamRef) -> AccountFilter {
+    AccountFilter {
+        realm_ids: Some(vec![stream.realm_id().clone()]),
+        stream_refs: Some(vec![stream.clone()]),
+        max_window_event_count: Some(1),
+        ..Default::default()
+    }
+}
+
+async fn websocket_window(
+    station: &crate::harness::ArkretServer,
+    reader: &TestActorClient,
+    expected: &RealmStreamWindow,
+    agent: bool,
+) -> Result<()> {
+    use arkret_models_collaboration::sync_frames::websocket::{
+        WebSocketAccountOpenParameters, WebSocketDataPayload, WebSocketOpenParameters,
+        WebSocketServerFrame,
+    };
+    use arkret_wire::websocket_binding::WebSocketOperationId;
+
+    use crate::scenarios::websocket_live as ws;
+
+    let mut socket = ws::authenticated(station, reader).await?.0;
+    let channel = "sidecar-history";
+    ws::open(
+        &mut socket,
+        channel,
+        WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
+            filter: Some(window_filter(&expected.stream_ref)),
+            ..Default::default()
+        }),
+        WebSocketOperationId::AccountStreamSubscribe,
+    )
+    .await?;
+    let next = ws::until(&mut socket, |frame| {
+        matches!(frame, WebSocketServerFrame::Data {
+        channel_id, payload: WebSocketDataPayload::Account(frame)
+    } if channel_id == channel && frame.realms.as_ref().is_some_and(|r| !r.entries.is_empty()))
+    })
+    .await?;
+    let WebSocketServerFrame::Data {
+        payload: WebSocketDataPayload::Account(frame),
+        ..
+    } = next
+    else {
+        bail!("missing private WebSocket window");
+    };
+    frame.validate()?;
+    let realms = frame.realms.as_ref().context("missing private Realm")?;
+    ensure!(realms.entries.len() == 1);
+    let detail = realms
+        .entries
+        .get(expected.stream_ref.realm_id().as_str())
+        .context("wrong private Realm")?;
+    if agent {
+        ensure!(detail.current.is_none() && detail.baseline.is_none());
+    }
+    let [actual] = detail
+        .streams
+        .as_deref()
+        .context("missing private stream")?
+    else {
+        bail!("unexpected private WebSocket streams");
+    };
+    ensure!(
+        actual.stream_ref == expected.stream_ref
+            && actual.head_commit_ref == expected.head_commit_ref
+            && actual.preview_only != Some(true)
+    );
+    let delivered = actual
+        .window_start_basis
+        .as_ref()
+        .context("missing signed WebSocket start")?;
+    let prior = expected
+        .window_start_basis
+        .as_ref()
+        .context("missing signed HTTP start")?;
+    ensure!(
+        delivered.accepted_dependency_refs == prior.accepted_dependency_refs
+            && delivered.governance_generation == prior.governance_generation
+    );
+    let signed = reader
+        .sdk()
+        .realm_state_snapshot_by_ref(actual.stream_ref.realm_id(), &delivered.snapshot_ref)
+        .await?;
+    signed.validate_purpose()?;
+    let basis = signed
+        .history_basis
+        .as_ref()
+        .context("missing signed WebSocket history basis")?;
+    ensure!(
+        signed.snapshot_id == delivered.snapshot_ref
+            && basis.stream_ref == actual.stream_ref
+            && basis.anchor_commit_ref == delivered.anchor_commit_ref
+            && basis.anchor_position == delivered.anchor_position
+            && Some(basis.accepted_dependency_refs.as_slice())
+                == delivered.accepted_dependency_refs.as_deref()
+    );
+    let rows = detail.committed_events.as_deref().unwrap_or_default();
+    let mut previous = &delivered.anchor_commit_ref;
+    let mut position = delivered.anchor_position;
+    for row in rows {
+        let commit = row.commit();
+        position = position
+            .checked_add(1)
+            .context("stream position overflow")?;
+        ensure!(
+            commit.stream_ref == actual.stream_ref
+                && commit.stream_position == position
+                && commit.previous_commit_ref.as_ref() == Some(previous)
+        );
+        previous = &commit.commit_id;
+    }
+    ensure!(
+        previous == &actual.head_commit_ref
+            && position.checked_add(1) == Some(actual.next_position)
+    );
+    let native = reader
+        .sdk()
+        .own_station_result_client()?
+        .context("missing WebSocket recipient session")?;
+    ensure!(&basis.account_id == native.session()?.account_id());
+    let realm = actual.stream_ref.realm_id();
+    let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
+    crate::harness::heap_future(|| {
+        garth::history_recovery::window_pages(&native, realm, None, &mut replica, actual)
+    })
+    .await?
+    .context("could not replay the WebSocket window from its own signed start")?;
+    ensure!(
+        replica
+            .head(&actual.stream_ref)
+            .is_some_and(|h| h.commit_id == actual.head_commit_ref)
+    );
+    ws::finish(&mut socket).await
+}
+
+async fn original(
+    reader: &TestActorClient,
+    account: &AccountId,
+    stream: &CommitStreamRef,
+    station: &crate::harness::ArkretServer,
+    checkpoint_file: &Path,
+) -> Result<(RealmStateSnapshot, CommittedEventFullView)> {
+    let window = window(reader, stream).await?;
+    let basis = window
+        .window_start_basis
+        .as_ref()
+        .context("private history is preview only")?;
+    let snapshot = reader
+        .sdk()
+        .realm_state_snapshot_by_ref(stream.realm_id(), &basis.snapshot_ref)
+        .await?;
+    snapshot.validate_purpose()?;
+    ensure!(
+        snapshot.snapshot_id == basis.snapshot_ref
+            && snapshot.governance_generation == basis.governance_generation
+    );
+    let signed = snapshot
+        .history_basis
+        .as_ref()
+        .context("missing signed history basis")?;
+    ensure!(
+        signed.stream_ref == *stream
+            && signed.account_id == *account
+            && signed.anchor_position == basis.anchor_position
+            && signed.anchor_commit_ref == basis.anchor_commit_ref
+            && basis.accepted_dependency_refs.as_deref()
+                == Some(&signed.accepted_dependency_refs[..])
+    );
+    let [dependency] = &signed.accepted_dependency_refs[..] else {
+        bail!("expected the single accepted create")
+    };
+    let CommittedEventView::Full(full) = reader
+        .sdk()
+        .committed_event_get(&dependency.event_id)
+        .await?
+    else {
+        bail!("the cited create was withheld")
+    };
+    let notary = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: station
+            .federation_signing_key()?
+            .verifying_key()
+            .to_bytes()
+            .to_vec(),
+    };
+    for (signature, unsigned, context) in [
+        (
+            &snapshot.signature,
+            arkret_canonical::unsigned_value(&snapshot, &["signature"])?,
+            arkret_wire::DetachedSignatureContext::RealmSnapshot,
+        ),
+        (
+            &full.commit.signature,
+            arkret_canonical::unsigned_value(&full.commit, &["signature"])?,
+            arkret_wire::DetachedSignatureContext::RealmCommit,
+        ),
+    ] {
+        ensure!(
+            &arkret_identity::verification_method_did(signature.verification_method.as_str())?
+                == station.service_did()
+        );
+        arkret_signatures::detached_object::verify_detached_object_signature(
+            signature, &unsigned, context, &notary,
+        )?;
+    }
+    snapshot.validate_sidecar_history_create(&full)?;
+    websocket_window(
+        station,
+        reader,
+        &window,
+        full.event.actor_id.as_account_id() != Some(account),
+    )
+    .await
+    .context("deliver the signed private window over WebSocket")?;
+    let native = reader
+        .sdk()
+        .own_station_result_client()?
+        .context("missing bound recipient session")?;
+    let mut replica = garth::own_station_results::OwnStationReplica::new(stream.realm_id().clone());
+    let pages = crate::harness::heap_future(|| {
+        garth::history_recovery::window_pages(
+            &native,
+            stream.realm_id(),
+            None,
+            &mut replica,
+            &window,
+        )
+    })
+    .await?
+    .context("signed personal window did not replay")?;
+    ensure!(
+        !pages.is_empty()
+            && replica
+                .head(stream)
+                .is_some_and(|h| h.commit_id == window.head_commit_ref)
+    );
+    ensure!(
+        replica.head(&dependency.stream_ref).is_none(),
+        "exact create advanced the PCR checkpoint"
+    );
+    let head = replica
+        .head(stream)
+        .context("missing verified Sidecar head")?;
+    let scope = |stream: &CommitStreamRef| CursorScope::CommitStream {
+        service_id: Some(account.station_id.clone()),
+        stream_ref: stream.clone(),
+    };
+    FileStore::open(checkpoint_file)?
+        .save(scope(stream), serde_json::to_string(head)?)
+        .await?;
+    let disk = FileStore::open(checkpoint_file)?;
+    let saved = disk
+        .load(scope(stream))
+        .await?
+        .context("missing saved Sidecar head")?;
+    ensure!(disk.load(scope(&dependency.stream_ref)).await?.is_none());
+    let mut reopened =
+        garth::own_station_results::OwnStationReplica::new(stream.realm_id().clone());
+    reopened
+        .restore_checkpoint_head(&native, &serde_json::from_str(&saved)?)
+        .await?;
+    ensure!(reopened.head(stream) == Some(head) && reopened.head(&dependency.stream_ref).is_none());
+
+    let proof = full
+        .event
+        .producer_proof
+        .as_ref()
+        .context("unsigned create")?;
+    let keys = signer_query(account, &full)?;
+    let result = reader.sdk().signer_keys_query(&keys).await?;
+    let [arkret::SignerKeyResolution::HistoricalResolved { key, .. }] =
+        result.resolutions.as_slice()
+    else {
+        bail!("historical create signer was unavailable")
+    };
+    ensure!(
+        key.authorization_ref.stream_ref == dependency.stream_ref && key.governance_generation == 0
+    );
+    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        proof,
+        &arkret_signatures::EventProofBuilder::new().envelope_bytes(&full.event)?,
+        &full.event.actor_id,
+        &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: arkret::base64url_decode(key.public_key_base64url.as_str().as_bytes())?,
+        },
+        full.event.event_id.digest_suite_code().digest_suite(),
+    )?;
+    Ok((snapshot, full))
+}
+
+fn signer_query(
+    account: &AccountId,
+    full: &CommittedEventFullView,
+) -> Result<arkret::SignerKeysQueryRequestBody> {
+    let proof = full
+        .event
+        .producer_proof
+        .as_ref()
+        .context("unsigned private create")?;
+    let device = full
+        .event
+        .account_device_producer()?
+        .context("missing controller device")?;
+    Ok(arkret::SignerKeysQueryRequestBody {
+        request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
+        realm_id: full.event.realm_id.clone(),
+        recipient_account_id: Some(account.clone()),
+        recipient_actor_id: None,
+        queries: vec![arkret::SignerKeyQuerySelector::HistoricalEvent {
+            sender: arkret::HistoricalSignerKeyQuerySender::AccountDevice {
+                actor: full.event.actor_id.clone(),
+                device_id: device.device_id,
+                verification_method: proof.verification_method.clone(),
+                committed_event_ref: arkret::CommittedEventRef {
+                    event_id: full.event.event_id.clone(),
+                    commit_id: full.commit.commit_id.clone(),
+                    stream_ref: full.commit.stream_ref.clone(),
+                    stream_position: full.commit.stream_position,
+                },
+            },
+        }],
+    })
+}
+
+async fn assert_signer_withheld(
+    reader: &TestActorClient,
+    account: &AccountId,
+    full: &CommittedEventFullView,
+) -> Result<()> {
+    let request = signer_query(account, full)?;
+    let result = reader.sdk().signer_keys_query(&request).await?;
+    result.validate_for_request(&request)?;
+    ensure!(
+        matches!(
+            result.resolutions.as_slice(),
+            [arkret::SignerKeyResolution::Unavailable { .. }]
+        ),
+        "unexpected historical signer disclosure"
+    );
+    Ok(())
+}
+
+pub(super) async fn verify(
+    station: &crate::harness::ArkretServer,
+    controller: &Member,
+    reader: &TestActorClient,
+    agent: &AccountId,
+    group: &mut arkret::ArkretMlsGroup,
+    add: &CommittedEventFullView,
+    strand: &arkret_wire::StrandId,
+    enrollment: &Event,
+) -> Result<()> {
+    let stream = &add.commit.stream_ref;
+    let pcr = stream.realm_id();
+    let parent = CommitStreamRef::Realm {
+        realm_id: pcr.clone(),
+    };
+    let owner = &controller.client;
+    // Reserve the first cuts, advance the private stream once, then recover its one-row tail.
+    window(reader, stream).await?;
+    window(owner, stream).await?;
+    let (message, _) = controller_message(controller, group, add, strand).await?;
+    let CommittedEventView::Full(message_original) =
+        owner.sdk().committed_event_get(&message.event_id).await?
+    else {
+        bail!("owner could not read the original private message");
+    };
+    ensure!(message_original.event == message && message_original.commit.stream_ref == *stream);
+    ensure!(
+        message_original
+            .commit
+            .producer_signer_fact_digest
+            .is_some(),
+        "original private message omitted its device signer fact digest"
+    );
+    let checkpoint_dir = tempfile::tempdir()?;
+    let (agent_original, agent_create) = original(
+        reader,
+        agent,
+        stream,
+        station,
+        &checkpoint_dir.path().join("agent.json"),
+    )
+    .await
+    .context("consume Agent's exact private window")?;
+    let [only] = &agent_original.visible_stream_heads[..] else {
+        bail!("Agent saw the PCR head")
+    };
+    ensure!(&only.stream_ref == stream);
+    let [floor] = &agent_original.retention_and_history_floor.stream_floors[..] else {
+        bail!("Agent saw a PCR floor")
+    };
+    ensure!(&floor.stream_ref == stream && floor.oldest_position == add.commit.stream_position);
+
+    // Advance the same PCR with an unrelated private creation.
+    let project = owner
+        .create_realm_with(
+            json!({"title":"Other Sidecar history","public":false,"join_rule":"invite"}),
+        )
+        .await?;
+    let project_id = RealmId::new(project["realm_id"].as_str().context("other Realm")?)?;
+    let context = arkret_wire::StrandId::new(
+        project["default_strand_id"]
+            .as_str()
+            .context("other Strand")?,
+    )?;
+    let (other, _) =
+        ensure_controller_sidecar(owner, &controller.account, &project_id, &context).await?;
+    let SidecarEnsureRequestBody::Commit(other) = other else {
+        bail!("missing second create")
+    };
+    let sibling = owner
+        .sdk()
+        .committed_event_get(&other.create_event.event_id)
+        .await?;
+    ensure!(sibling.commit().stream_ref == parent);
+    let CommittedEventView::Full(ref sibling_create) = sibling else {
+        bail!("owner cannot read sibling original");
+    };
+    assert_signer_withheld(reader, agent, sibling_create)
+        .await
+        .context("sibling PCR create signer visibility")?;
+    let mut mixed = window_filter(stream);
+    mixed.stream_refs = Some(vec![stream.clone(), parent.clone()]);
+    let filter = String::from_utf8(arkret_canonical::canonical_json_bytes(&mixed)?)?;
+    crate::harness::expect_api_error(
+        reader
+            .get("/_arkret/self/account/subscribe")
+            .query(&[("filter", filter)]),
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    let scan = arkret_wire::StreamScanRequestBody {
+        realm_id: pcr.clone(),
+        stream_ref: parent.clone(),
+        direction: arkret_wire::StreamScanDirection::Before(None),
+        limit: 1,
+    };
+    crate::harness::expect_api_error(
+        reader
+            .post("/_arkret/self/streams/scan")
+            .canonical_json(&scan)?,
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    crate::harness::expect_api_error(
+        reader.get(&format!(
+            "/_arkret/self/committed-events/{}",
+            other.create_event.event_id
+        )),
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
+    )
+    .await?;
+    ensure!(
+        reader
+            .sdk()
+            .realm_state_snapshot_by_ref(pcr, &agent_original.snapshot_id)
+            .await?
+            == agent_original
+    );
+
+    // Give the post-update cut a unique Sidecar head before reserving its successor.
+    controller_message(controller, group, add, strand).await?;
+    window(owner, stream).await?;
+    controller_message(controller, group, add, strand).await?;
+    let (owner_original, _) = original(
+        owner,
+        &controller.account,
+        stream,
+        station,
+        &checkpoint_dir.path().join("owner.json"),
+    )
+    .await
+    .context("consume controller's exact private window")?;
+    let parent_head = owner_original
+        .visible_stream_heads
+        .iter()
+        .find(|h| h.stream_ref == parent)
+        .context("missing owner's own PCR head")?;
+    ensure!(
+        parent_head.stream_position == sibling.commit().stream_position
+            && parent_head.commit_id == sibling.commit().commit_id
+    );
+    ensure!(
+        owner_original
+            .retention_and_history_floor
+            .stream_floors
+            .iter()
+            .any(|f| f.stream_ref == parent && f.oldest_position == 0)
+    );
+
+    let agent_checkpoint = FileStore::open(checkpoint_dir.path().join("agent.json"))?
+        .load(CursorScope::CommitStream {
+            service_id: Some(agent.station_id.clone()),
+            stream_ref: stream.clone(),
+        })
+        .await?
+        .context("missing durable Agent checkpoint")?;
+    let saved_head = serde_json::from_str(&agent_checkpoint)?;
+    let native = reader
+        .sdk()
+        .own_station_result_client()?
+        .context("missing Agent session")?;
+    let mut previous = enrollment.event_id.clone();
+    for membership in ["leave", "join"] {
+        let mut payload = json!({"agent_account_id":agent,"membership":membership,"predecessor_event_ref":previous});
+        if membership == "join" {
+            payload["private_reply_allowed"] = true.into();
+        }
+        let mut revision = owner
+            .author_event(pcr.as_str(), "ak.sidecar.member.state", payload)
+            .await?;
+        revision.scope_ref = enrollment.scope_ref.clone();
+        crate::harness::refresh_typed_event_proof_with_signing_seed(
+            &mut revision,
+            controller.key.to_bytes(),
+        )?;
+        crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+            owner,
+            &controller.account,
+            &owner.device_id,
+            &revision,
+        )
+        .await?;
+        previous = revision.event_id;
+        assert_prior_basis_refused(reader, &agent_original).await?;
+        assert_signer_withheld(reader, agent, &agent_create).await?;
+        assert_signer_withheld(reader, agent, &message_original).await?;
+        let mut reopened = garth::own_station_results::OwnStationReplica::new(pcr.clone());
+        ensure!(
+            reopened
+                .restore_checkpoint_head(&native, &saved_head)
+                .await
+                .is_err()
+        );
+        ensure!(reopened.head(stream).is_none());
+    }
+    Ok(())
+}
+
+async fn assert_prior_basis_refused(
+    reader: &TestActorClient,
+    agent_original: &RealmStateSnapshot,
+) -> Result<()> {
+    let pcr = &agent_original.realm_id;
+    let response = reader
+        .get(&format!(
+            "/_arkret/self/realm-state-snapshot/{}",
+            agent_original.snapshot_id
+        ))
+        .query(&[("realm_id", pcr.as_str())])
+        .send()
+        .await?;
+    let status = response.status();
+    let problem = response.json::<arkret_wire::Problem>().await?;
+    ensure!(
+        (status == StatusCode::FORBIDDEN
+            && problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED)
+            || (status == StatusCode::SERVICE_UNAVAILABLE
+                && problem.code() == arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE),
+        "revoked Agent by-ref returned {status} {}",
+        problem.code()
+    );
+    let create = &agent_original
+        .history_basis
+        .as_ref()
+        .unwrap()
+        .accepted_dependency_refs[0];
+    crate::harness::expect_api_error(
+        reader.get(&format!(
+            "/_arkret/self/committed-events/{}",
+            create.event_id
+        )),
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
+    )
+    .await?;
+    Ok(())
+}

@@ -21,6 +21,11 @@ async fn actual_coauth_effective_sidecar_read_uses_consumed_endpoint() -> anyhow
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn personal_sidecar_history_discloses_only_the_accepted_creation() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_personal_sidecar_history_window().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn cross_station_project_history_withdrawal_and_rejoin() -> anyhow::Result<()> {
     cotest::scenarios::agent_runtime_live::run_cross_station_project_history().await
 }
