@@ -297,7 +297,7 @@
     {
       "task": "2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
       "criteria_count": 4,
-      "criteria_sha256": "0d31aedaa9a5b31b83aa4eae395daed817220e3c1172db61bab0e763fec5b885",
+      "criteria_sha256": "56ff63ad4ab8053d7cad7ab983eb9b85730ac2d330fab076d22e3dec3ce0f4c4",
       "spec_refs": [
         "arkret-spec/spec/v1/zh/authz/constraint-schema.md",
         "arkret-spec/spec/v1/zh/authz/capabilities.md"
@@ -329,6 +329,18 @@
           "symbol": "session_budget_tracks_only_first_confirmed_business_outcome",
           "kind": "product",
           "covers": "Concurrent receipt deduplication, rollback and late confirmation after logout."
+        },
+        {
+          "path": "cotest/src/scenarios/agent_runtime_live/content_mls_evidence.rs",
+          "symbol": "committed_ciphertext_obeys_the_actual_message_encryption_condition",
+          "kind": "live",
+          "covers": "A member and an Agent read the same committed MLS original under opposite encryption conditions."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "unproved_parent_session_budget_cannot_authorize_an_unbounded_child",
+          "kind": "product",
+          "covers": "An unproved parent session budget cannot issue an unrestricted child grant."
         },
         {
           "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
@@ -371,8 +383,8 @@
         "Bind issuer-supplied temporal facts and constraint decisions to real consumers and verify redaction, hashing or omission at the plaintext output."
       ],
       "remaining_scenarios": [
-        "CP-C1 部分验收。本人设备在本地 Realm 发消息已有跨服务正向、局部到期、独立 grant、重复、故障补投和刷新／重启证据。Coauth 已验证注销后的迟到确认被拒。Coauth 已验证重复并发确认和时钟回退；Agent 首次拒绝、独立授权成功、主人会话隔离及新拒绝不续期已验证。剩余为已验证无会话的服务级正向、祖先预算和其它 issuer 终态。读取交付等待单独复审。[跨服务范围](../../reports/engineering/2026-12-03-2223-cross-service-session-budgets.md)",
-        "CP-C2：补真实加密原件的服务侧验收，核定 responsible、guardian 与 actor container 的权威事实。DID 路径等待规范裁决。",
+        "CP-C1 部分验收。本人设备在本地 Realm 发消息已有跨服务正向、局部到期、独立 grant、重复、故障补投和刷新／重启证据。Coauth 已验证注销后的迟到确认、凭据到期瞬间的查询与确认、并发重复确认和时钟回退。Agent 首次拒绝、独立授权成功、主人会话隔离及新拒绝不续期已验证。父授权会话依据缺失时，签发无时限子授权已验证拒绝且无写入。剩余为已验证无会话的服务操作、父预算下合规子授权的成功消费和其它签发方终态（如设备撤权后的联测）。读取交付等待单独复审。[跨服务范围](../../reports/engineering/2026-12-03-2223-cross-service-session-budgets.md)",
+        "CP-C2：成员设备和 Agent 对同一加密原件的条件读取已通过双服务验收。responsible、guardian 与 actor container 仍缺已绑定到目标的权威依据。DID 路径等待规范裁决。",
         "CP-C3：Coland 的 Strand 列表已验证标题打码、摘要删除及 hash 配置缺失时删除标题。Inkson 原生搜索也验证了先处理字段再匹配。Chrome 已验证真实 MLS 解密后的搜索，打码词命中同一事件，原词零命中。剩余为其它声明支持的明文入口。",
         "CP-C4：将真实正向／拒绝／unknown证据与声明绑定，复核跨平台依赖及必要资源成本；未知部署使用如实保留，不虚构全量core、HTTP／浏览器或joint通过。"
       ]

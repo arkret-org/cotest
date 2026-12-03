@@ -80,21 +80,88 @@ pub(crate) async fn install_roster(
     Ok(())
 }
 
-pub async fn run_agent_content_mls_production() -> Result<crate::conformance::SuiteExecutionResult>
-{
-    let fixture = crate::conformance::load_fixture_value("agent-vectors-fixture.json")?;
-    let rows = fixture["session_content_authority_contract"]["cases"]
-        .as_array()
-        .context("canonical payload MLS cases")?
-        .iter()
-        .filter(|row| row["name"] == "mls_not_ready_for_payload")
-        .collect::<Vec<_>>();
+#[cfg(test)]
+async fn assert_encrypted_original_read(
+    scene: &GrantFixture,
+    original: &Event,
+    reader: &TestActorClient,
+    subject: &arkret_wire::AccountId,
+) -> Result<()> {
+    let event_id = &original.event_id;
+    let initial = reader
+        .sdk()
+        .committed_event_get(event_id)
+        .await
+        .context("baseline ciphertext read before this subject receives field constraints")?;
+    ensure!(initial.reducer_input() == Some(original));
     ensure!(
-        rows.len() == 1
-            && rows[0]["input"] == json!({"phase":"payload","mls_ready":false})
-            && rows[0]["expected"] == "deny",
-        "review changed payload MLS contract"
+        original.payload.contains_key("encrypted_content")
+            && !original.payload.contains_key("content")
     );
+    let message = arkret_wire::MessageId::from_event_id(event_id);
+    let controller = &scene.deployment.controller;
+    for (condition, visible) in [
+        ("object_is_unencrypted", true),
+        ("object_is_encrypted", false),
+    ] {
+        let event = controller.author_event(
+            scene.realm.as_str(), "ak.capability.grant",
+            json!({"grant":{
+                "schema":"ak.schema.capability.v1", "realm_id":scene.realm,
+                "issuer_id":ActorId::account(scene.deployment.account.clone()),
+                "subject":ActorId::account(subject.clone()),
+                "actions":["ak.event.read"],
+                "resources":[{"kind":"message","realm_id":scene.realm,"message_id":message}],
+                "constraints":[{"constraint_kind":"field_access","effect":"deny",
+                    "denied_read_fields":["content.body"],"condition":{"kind":condition}}],
+                "issuer_authority_refs":[arkret::IssuerAuthorityRef::RealmRoot { realm_id: scene.realm.clone(),
+                    authority_event_ref: scene.realm.event_id(), authority_generation: 0 }],
+                "issued_at":arkret_canonical::format_timestamp_canonical(Utc::now())
+            }})
+        ).await?;
+        crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+            controller,
+            &scene.deployment.account,
+            &controller.device_id,
+            &event,
+        )
+        .await?;
+        if !visible && subject == &scene.agent.agent_account {
+            crate::harness::expect_api_error(
+                reader.get(&format!("/_arkret/self/committed-events/{event_id}")),
+                StatusCode::FORBIDDEN,
+                arkret_wire::ErrorCode::CAPABILITY_DENIED,
+            )
+            .await
+            .context("Agent read under object_is_encrypted")?;
+            continue;
+        }
+        let view = reader
+            .sdk()
+            .committed_event_get(event_id)
+            .await
+            .with_context(|| format!("committed member read under {condition}"))?;
+        ensure!(
+            view.commit() == initial.commit(),
+            "conditional read changed the covering Commit"
+        );
+        ensure!(
+            view.reducer_input() == visible.then_some(original),
+            "{condition} returned the wrong disclosure"
+        );
+    }
+    Ok(())
+}
+
+struct RealmMlsGenesis {
+    scene: GrantFixture,
+    controller: Member,
+    group: arkret::ArkretMlsGroup,
+    genesis: arkret_wire::CommittedEventFullView,
+    journal: tempfile::TempDir,
+}
+
+async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
     let mut scene = GrantFixture::establish_with_mls().await?;
     let client = scene.deployment.controller.clone();
     let principal = client
@@ -180,6 +247,75 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
         1,
     )
     .await?;
+    Ok(RealmMlsGenesis {
+        scene,
+        controller,
+        group,
+        genesis: genesis_full,
+        journal,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires independent Coland, Coauth and an accepted MLS genesis"]
+async fn committed_ciphertext_obeys_the_actual_message_encryption_condition() -> Result<()> {
+    let RealmMlsGenesis {
+        scene,
+        controller,
+        mut group,
+        genesis,
+        journal: _journal,
+    } = realm_mls_genesis().await?;
+    let (message, _) = super::content_sidecar_evidence::controller_message(
+        &controller,
+        &mut group,
+        &genesis,
+        &scene.a,
+    )
+    .await?;
+    // The controller is also the Agent visibility ceiling. Constrain it last.
+    assert_encrypted_original_read(
+        &scene,
+        &message,
+        &scene.agent.runtime,
+        &scene.agent.agent_account,
+    )
+    .await?;
+    assert_encrypted_original_read(
+        &scene,
+        &message,
+        &scene.deployment.controller,
+        &scene.deployment.account,
+    )
+    .await
+}
+
+pub async fn run_agent_content_mls_production() -> Result<crate::conformance::SuiteExecutionResult>
+{
+    let fixture = crate::conformance::load_fixture_value("agent-vectors-fixture.json")?;
+    let rows = fixture["session_content_authority_contract"]["cases"]
+        .as_array()
+        .context("canonical payload MLS cases")?
+        .iter()
+        .filter(|row| row["name"] == "mls_not_ready_for_payload")
+        .collect::<Vec<_>>();
+    ensure!(
+        rows.len() == 1
+            && rows[0]["input"] == json!({"phase":"payload","mls_ready":false})
+            && rows[0]["expected"] == "deny",
+        "review changed payload MLS contract"
+    );
+    let RealmMlsGenesis {
+        scene,
+        controller,
+        mut group,
+        genesis,
+        journal,
+    } = realm_mls_genesis().await?;
+    let client = scene.deployment.controller.clone();
+    let read = scene.agent.runtime.clone();
+    let scope = genesis.event.scope_ref.clone();
+    let genesis = genesis.event;
     let (joined, mut recipient) = Box::pin(private_reply::join_agent(
         &controller,
         &scene.agent,
