@@ -690,6 +690,35 @@
       ]
     },
     {
+      "scenario_key": "identity/provider-application-sessions",
+      "suite_kind": "joint-e2e",
+      "realism_level": "fixture-only",
+      "evidence_class": "fixture-only",
+      "real_services": [
+        "coauth",
+        "coland",
+        "inkson"
+      ],
+      "mocks": [
+        "email"
+      ],
+      "identity_establishment": [
+        "coauth_registration_ui",
+        "inkson_identity_onboarding_ui",
+        "oauth_authorization_ui"
+      ],
+      "protocol_object_producers": [
+        "inkson_product_client",
+        "raw_http_fixture"
+      ],
+      "declared_test_bypasses": [
+        "raw_http_fixture_or_oracle"
+      ],
+      "claims_excluded": [
+        "ui_driven_business_flow_for_raw_http_steps"
+      ]
+    },
+    {
       "scenario_key": "identity/recovery-key-to-encrypted-realm",
       "suite_kind": "joint-e2e",
       "realism_level": "live-product",

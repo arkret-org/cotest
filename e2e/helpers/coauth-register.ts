@@ -251,7 +251,7 @@ export async function registerUnboundCoauthPasswordAccount(
   return { handle: args.handle, email, password, displayName };
 }
 
-async function authorizeWithCurrentAccount(
+export async function authorizeWithCurrentAccount(
   request: APIRequestContext,
   coauthBase: string,
 ): Promise<OidcAuthorization> {
