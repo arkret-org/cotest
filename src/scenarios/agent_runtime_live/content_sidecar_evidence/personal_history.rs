@@ -16,29 +16,93 @@ fn window_filter(realm: &RealmId, stream: &CommitStreamRef) -> serde_json::Value
     json!({"realm_ids":[realm], "stream_refs":[stream], "max_window_event_count":1})
 }
 
-async fn issued(
-    client: &TestActorClient,
-    realm: &RealmId,
+/// The first limited window can only preview a cut whose predecessor H has never issued.
+fn check_window(
+    entry: &arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry,
     stream: &CommitStreamRef,
+    event: &EventId,
+    preceding: Option<&RealmStreamWindow>,
+    recipient: &str,
+    transport: &str,
 ) -> Result<RealmStreamWindow> {
-    let frame = account_detail_frame(client, window_filter(realm, stream)).await?;
-    let entry = realm_detail(&frame, realm.as_str())?;
     let [window] = entry
         .streams
         .as_deref()
         .context("missing private stream windows")?
     else {
-        bail!("H must return the single selected personal stream");
+        bail!("{recipient} {transport}: expected only the selected personal stream");
     };
+    let rows = entry
+        .committed_events
+        .as_deref()
+        .context("missing private window rows")?;
+    eprintln!(
+        "[personal-sidecar-window] recipient={recipient} transport={transport} selected={} limited={} complete={} preview={:?} basis={} rows={} next={} head={} first_event={:?} anchor={:?} target={}",
+        &window.stream_ref == stream,
+        window.limited,
+        window.complete,
+        window.preview_only,
+        window.window_start_basis.is_some(),
+        rows.len(),
+        window.next_position,
+        window.head_commit_ref,
+        rows.first().map(|row| row.commit().event_ref.as_str()),
+        window
+            .window_start_basis
+            .as_ref()
+            .map(|basis| (basis.anchor_position, basis.anchor_commit_ref.as_str())),
+        serde_json::to_string(&window.stream_ref)?
+    );
     ensure!(
         &window.stream_ref == stream
             && window.limited
             && window.complete
-            && window.preview_only != Some(true)
-            && window.window_start_basis.is_some(),
-        "H did not issue an exact history basis for the consumed Sidecar"
+            && window.max_window_event_count == 1,
+        "{recipient} {transport}: selected a different or incomplete window"
     );
+    let [tail] = rows else {
+        bail!("{recipient} {transport}: expected the newly accepted message");
+    };
+    let commit = tail.commit();
+    ensure!(
+        &commit.stream_ref == stream
+            && &commit.event_ref == event
+            && commit.commit_id == window.head_commit_ref
+            && commit.stream_position.checked_add(1) == Some(window.next_position),
+        "{recipient} {transport}: window did not end at the new message"
+    );
+    if let Some(prior) = preceding {
+        let basis = window.window_start_basis.as_ref().with_context(|| {
+            format!("{recipient} {transport}: missing previously issued anchor")
+        })?;
+        ensure!(
+            window.preview_only != Some(true)
+                && commit.previous_commit_ref.as_ref() == Some(&prior.head_commit_ref)
+                && commit.stream_position == prior.next_position
+                && basis.anchor_commit_ref == prior.head_commit_ref
+                && basis.anchor_position.checked_add(1) == Some(prior.next_position),
+            "{recipient} {transport}: basis is not the observed predecessor"
+        );
+    } else {
+        ensure!(
+            window.preview_only == Some(true) && window.window_start_basis.is_none(),
+            "{recipient} {transport}: the initial limited window must not advertise an unissued anchor"
+        );
+    }
     Ok(window.clone())
+}
+
+async fn issued(
+    client: &TestActorClient,
+    stream: &CommitStreamRef,
+    event: &EventId,
+    prior: Option<&RealmStreamWindow>,
+    recipient: &str,
+) -> Result<RealmStreamWindow> {
+    let realm = stream.realm_id();
+    let frame = account_detail_frame(client, window_filter(realm, stream)).await?;
+    let entry = realm_detail(&frame, realm.as_str())?;
+    check_window(&entry, stream, event, prior, recipient, "http")
 }
 
 /// Exercise physical delivery on a fresh authenticated WSS connection for this endpoint.
@@ -47,6 +111,7 @@ async fn delivered(
     client: &TestActorClient,
     http_cut: &RealmStateSnapshot,
     requested: &RealmStreamWindow,
+    event: &EventId,
     owner: bool,
 ) -> Result<(RealmStreamWindow, String)> {
     use arkret_models_collaboration::sync_frames::websocket::{
@@ -95,41 +160,31 @@ async fn delivered(
         "unrequested Realm detail on the private channel"
     );
     let entry = realm_detail(&frame, realm.as_str())?;
-    let [window] = entry.streams.as_deref().context("missing streams on WSS")? else {
-        bail!("unrequested stream on the private channel");
-    };
-    ensure!(
-        &window.stream_ref == target
-            && window.limited
-            && window.complete
-            && window.preview_only != Some(true)
-            && window.window_start_basis.is_some()
-            && window.max_window_event_count == 1
-            && window.next_position == requested.next_position
-            && window.head_commit_ref == requested.head_commit_ref,
-        "physical delivery does not contain the selected exact Sidecar window"
-    );
-    let rows = entry
-        .committed_events
-        .as_deref()
-        .context("private committed window rows")?;
-    let [tail] = rows else {
-        bail!("expected the one requested committed row");
-    };
-    ensure!(
-        &tail.commit().stream_ref == target && tail.commit().commit_id == window.head_commit_ref
-    );
+    let window = check_window(
+        &entry,
+        target,
+        event,
+        Some(requested),
+        if owner { "owner" } else { "agent" },
+        "wss",
+    )?;
     check_selected_detail(&entry, http_cut, target, owner)?;
-    ensure!(
-        entry
-            .current
-            .as_ref()
-            .is_some_and(|state| state.stream_heads.iter().any(|h| &h.stream_ref == target)),
-        "missing selected private head"
-    );
+    if owner {
+        ensure!(
+            entry
+                .current
+                .as_ref()
+                .is_some_and(|state| state.stream_heads.iter().any(|h| &h.stream_ref == target)),
+            "missing owner's selected private head"
+        );
+    }
     let after = frame.cursor.context("original Account window cursor")?;
+    eprintln!(
+        "[personal-sidecar-window] channel={channel} account_cursor_sha256={}",
+        arkret_canonical::sha256_hex(after.as_bytes())
+    );
     socket::finish(&mut connection).await?;
-    Ok((window.clone(), after))
+    Ok((window, after))
 }
 
 fn check_selected_detail(
@@ -161,6 +216,12 @@ fn check_selected_detail(
                 .all(|row| &row.commit().stream_ref == target),
         "private window returned an unselected stream or committed event"
     );
+    if !owner {
+        ensure!(
+            entry.current.is_none() && entry.baseline.is_none(),
+            "Agent private delivery contains a PCR state projection"
+        );
+    }
     let Some(state) = &entry.current else {
         return Ok(());
     };
@@ -512,28 +573,56 @@ async fn membership(
     Ok(change.event_id)
 }
 
+pub(super) struct ControllerMessages<'a> {
+    pub group: &'a mut arkret::ArkretMlsGroup,
+    pub state: &'a arkret_wire::CommittedEventFullView,
+    pub strand: &'a arkret_wire::StrandId,
+}
+
+impl ControllerMessages<'_> {
+    async fn publish(&mut self, owner: &Member) -> Result<EventId> {
+        let (accepted, _) = controller_message(owner, self.group, self.state, self.strand).await?;
+        Ok(accepted.event_id)
+    }
+}
+
 pub(super) async fn verify(
     station: &crate::harness::ArkretServer,
     owner: &Member,
     agent: &AgentRuntimeSession,
-    realm: &RealmId,
-    sidecar: &SidecarId,
     create: &Event,
     enroll: &Event,
+    mut messages: ControllerMessages<'_>,
 ) -> Result<()> {
+    let ScopeRef::Sidecar {
+        realm_id: realm,
+        sidecar_id: sidecar,
+    } = &enroll.scope_ref
+    else {
+        bail!("expected the accepted Sidecar enrollment");
+    };
     let stream = CommitStreamRef::Sidecar {
         realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     let h = &owner.client;
     let a = &agent.runtime;
-    let agent_http = issued(a, realm, &stream).await?;
-    let owner_http = issued(h, realm, &stream).await?;
+    // Put a new, never requested predecessor above the enrollment floor.
+    messages.publish(owner).await?;
+    let first = messages.publish(owner).await?;
+    let agent_preview = issued(a, &stream, &first, None, "agent").await?;
+    let owner_preview = issued(h, &stream, &first, None, "owner").await?;
+    let second = messages.publish(owner).await?;
+    let agent_http = issued(a, &stream, &second, Some(&agent_preview), "agent").await?;
+    let owner_http = issued(h, &stream, &second, Some(&owner_preview), "owner").await?;
     let agent_source = verify_cut(a, realm, &agent_http, create, false).await?;
     let owner_source = verify_cut(h, realm, &owner_http, create, true).await?;
+    // The freshly published message makes a one-row WSS window above the separately issued HTTP
+    // cut.
+    let third = messages.publish(owner).await?;
     let (agent_window, agent_after) =
-        delivered(station, a, &agent_source, &agent_http, false).await?;
-    let (owner_window, _) = delivered(station, h, &owner_source, &owner_http, true).await?;
+        delivered(station, a, &agent_source, &agent_http, &third, false).await?;
+    let (owner_window, _) = delivered(station, h, &owner_source, &owner_http, &third, true).await?;
     let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
     let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
     ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
@@ -611,7 +700,7 @@ pub(super) async fn verify(
         ensure!(FileStore::open(&db)?.load(scope.clone()).await?.as_ref() == Some(&checkpoint));
     }
     println!(
-        "[personal-sidecar-history] http_windows=2 ws_owner=1 ws_agent=1 ws_agent_resume=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
+        "[personal-sidecar-history] preview_recipients=2 http_exact_recipients=2 ws_owner=1 ws_agent=1 ws_agent_resume=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
         create.event_id
     );
     Ok(())

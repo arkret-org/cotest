@@ -2380,18 +2380,17 @@ async fn exercise_sidecar(
         .await?;
         let mode = client.sdk().agent_sidecar_get(&sidecar).await?;
         ensure!(mode.effective_agent_ids == vec![agent.agent_account.principal_id.clone()]);
-        // Give both endpoints a real bounded window above enrollment.
-        for _ in 0..2 {
-            controller_message(&controller, &mut group, &state, &strand).await?;
-        }
         return personal_history::verify(
             &deployment.station,
             &controller,
             &agent,
-            &realm,
-            &sidecar,
             &create,
             &enroll,
+            personal_history::ControllerMessages {
+                group: &mut group,
+                state: &state,
+                strand: &strand,
+            },
         )
         .await;
     }
