@@ -5,7 +5,7 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 
 | Journey | Implemented | Promised | Coverage | Blocking fixme |
 |---|---:|---:|---:|---:|
-| UJ-A - First login and multi-device recovery | 33 | 33 | 100.0% | 0 |
+| UJ-A - First login and multi-device recovery | 34 | 34 | 100.0% | 0 |
 | UJ-B - Workspace creation, invites, and archive visibility | 5 | 5 | 100.0% | 0 |
 | UJ-C - Daily messaging, edits, reactions, receipts, and mentions | 26 | 26 | 100.0% | 0 |
 | UJ-D - Encrypted realm lifecycle and cross-device decrypt | 8 | 8 | 100.0% | 0 |
@@ -31,7 +31,7 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 | identity/recovery-key-to-encrypted-realm | domain-fallback | 1 | 1 | 0 |
 | identity/registration-contact-validation | domain-fallback | 1 | 1 | 0 |
 | identity/registration-continuation | domain-fallback | 0 | 0 | 0 |
-| identity/saved-account-session-switch | domain-fallback | 1 | 1 | 0 |
+| identity/saved-account-session-switch | domain-fallback | 2 | 2 | 0 |
 
 ## UJ-B - Workspace creation, invites, and archive visibility
 
