@@ -54,7 +54,7 @@ async fn websocket_window(
     reader: &TestActorClient,
     expected: &RealmStreamWindow,
     agent: bool,
-) -> Result<()> {
+) -> Result<String> {
     use arkret_models_collaboration::sync_frames::websocket::{
         WebSocketAccountOpenParameters, WebSocketDataPayload, WebSocketOpenParameters,
         WebSocketServerFrame,
@@ -175,6 +175,93 @@ async fn websocket_window(
             .head(&actual.stream_ref)
             .is_some_and(|h| h.commit_id == actual.head_commit_ref)
     );
+    let cursor = frame.cursor.clone().context("private WebSocket cursor")?;
+    ws::finish(&mut socket).await?;
+    Ok(cursor)
+}
+
+async fn resume_after_pcr_change(
+    station: &crate::harness::ArkretServer,
+    reader: &TestActorClient,
+    target: &CommitStreamRef,
+    cursor: String,
+) -> Result<()> {
+    use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrameKind;
+    use arkret_models_collaboration::sync_frames::websocket::{
+        WebSocketAccountOpenParameters, WebSocketChannelControlPayload, WebSocketDataPayload,
+        WebSocketOpenParameters, WebSocketServerFrame,
+    };
+    use arkret_wire::websocket_binding::WebSocketOperationId;
+
+    use crate::scenarios::websocket_live as ws;
+
+    let channel = "resume-private-sidecar";
+    let mut socket = ws::authenticated(station, reader).await?.0;
+    ws::open(
+        &mut socket,
+        channel,
+        WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
+            after: Some(cursor),
+            catchup: Some(true),
+            filter: Some(window_filter(target)),
+            ..Default::default()
+        }),
+        WebSocketOperationId::AccountStreamSubscribe,
+    )
+    .await?;
+    tokio::time::timeout(ws::WAIT, async {
+        loop {
+            match ws::next(&mut socket).await? {
+                WebSocketServerFrame::Data {
+                    channel_id,
+                    payload: WebSocketDataPayload::Account(frame),
+                } if channel_id == channel => {
+                    frame.validate()?;
+                    for (realm, entry) in frame.realms.iter().flat_map(|r| &r.entries) {
+                        ensure!(
+                            realm == target.realm_id().as_str()
+                                && entry.current.is_none()
+                                && entry.baseline.is_none()
+                                && entry.unavailable.is_none()
+                        );
+                        ensure!(
+                            entry
+                                .streams
+                                .iter()
+                                .flatten()
+                                .all(|w| &w.stream_ref == target)
+                                && entry
+                                    .committed_events
+                                    .iter()
+                                    .flatten()
+                                    .all(|e| &e.commit().stream_ref == target)
+                        );
+                    }
+                }
+                WebSocketServerFrame::ChannelControl {
+                    channel_id,
+                    payload: WebSocketChannelControlPayload::Account(frame),
+                    ..
+                } if channel_id == channel => {
+                    frame.validate()?;
+                    ensure!(frame.interrupt()?.is_none());
+                    if frame.kind == AccountSubscribeFrameKind::CatchupComplete {
+                        return Ok::<_, anyhow::Error>(());
+                    }
+                }
+                WebSocketServerFrame::ChannelControl {
+                    channel_id,
+                    payload: WebSocketChannelControlPayload::Heartbeat(_),
+                    ..
+                } if channel_id == channel => {}
+                WebSocketServerFrame::ChannelError { error, .. } => {
+                    bail!("Agent continuation refused: {}", error.code)
+                }
+                _ => bail!("unexpected frame on the Agent continuation"),
+            }
+        }
+    })
+    .await??;
     ws::finish(&mut socket).await
 }
 
@@ -184,7 +271,7 @@ async fn original(
     stream: &CommitStreamRef,
     station: &crate::harness::ArkretServer,
     checkpoint_file: &Path,
-) -> Result<(RealmStateSnapshot, CommittedEventFullView)> {
+) -> Result<(RealmStateSnapshot, CommittedEventFullView, String)> {
     let window = window(reader, stream).await?;
     let basis = window
         .window_start_basis
@@ -249,7 +336,7 @@ async fn original(
         )?;
     }
     snapshot.validate_sidecar_history_create(&full)?;
-    websocket_window(
+    let cursor = websocket_window(
         station,
         reader,
         &window,
@@ -330,7 +417,7 @@ async fn original(
         },
         full.event.event_id.digest_suite_code().digest_suite(),
     )?;
-    Ok((snapshot, full))
+    Ok((snapshot, full, cursor))
 }
 
 fn signer_query(
@@ -419,7 +506,7 @@ pub(super) async fn verify(
         "original private message omitted its device signer fact digest"
     );
     let checkpoint_dir = tempfile::tempdir()?;
-    let (agent_original, agent_create) = original(
+    let (agent_original, agent_create, cursor) = original(
         reader,
         agent,
         stream,
@@ -507,11 +594,15 @@ pub(super) async fn verify(
             == agent_original
     );
 
+    resume_after_pcr_change(station, reader, stream, cursor)
+        .await
+        .context("resume the original Agent WebSocket cursor after unrelated PCR progress")?;
+
     // Give the post-update cut a unique Sidecar head before reserving its successor.
     controller_message(controller, group, add, strand).await?;
     window(owner, stream).await?;
     controller_message(controller, group, add, strand).await?;
-    let (owner_original, _) = original(
+    let (owner_original, ..) = original(
         owner,
         &controller.account,
         stream,
