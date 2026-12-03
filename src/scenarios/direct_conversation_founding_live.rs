@@ -1108,6 +1108,96 @@ pub(crate) fn signed_member_consume(
     )?)
 }
 
+/// The Human Direct at epoch one has one Genesis leaf and one accepted Add.
+async fn install_direct_pair_roster(
+    member: &Member,
+    group: &mut ArkretMlsGroup,
+    original: &arkret_wire::CommittedEventFullView,
+    genesis: &EventId,
+    participants: [&Member; 2],
+) -> Result<()> {
+    use arkret_models_collaboration::mls_roster_authority::MlsRosterRecord;
+
+    original.validate_shape()?;
+    ensure!(
+        original.event.kind == arkret_wire::EventKind::MlsCommit
+            && &original.event.scope_ref == group.scope()
+            && group.epoch() == 1,
+        "expected the installed Direct Add at epoch one"
+    );
+    let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
+        realm_id: original.event.realm_id.clone(),
+        effective_scope: original.event.scope_ref.clone(),
+        mls_group_id: group.group_id(),
+        target_commit_event_ref: original.event.event_id.clone(),
+        target_epoch: group.epoch(),
+        caller_actor_id: member.actor.clone(),
+        cursor: None,
+    };
+    let sdk = member.client.sdk();
+    let mut pages = Vec::new();
+    let mut next = request.clone();
+    loop {
+        let page = sdk
+            .self_mls_roster_authority(&next)
+            .await
+            .context("read the Direct member's signed roster")?;
+        next.cursor = page.roster.next_cursor.clone();
+        pages.push(page);
+        if next.cursor.is_none() {
+            break;
+        }
+        ensure!(
+            pages.len() < 2,
+            "Direct Genesis and Add roster did not terminate"
+        );
+    }
+    let peer = arkret::verify_mls_member_roster_authority_pages(&pages, &request)?;
+    let manifest = &pages[0].roster.manifest;
+    ensure!(
+        &manifest.genesis_event_ref == genesis,
+        "Direct roster names a different Genesis"
+    );
+    let records = pages
+        .iter()
+        .flat_map(|p| &p.roster.records)
+        .collect::<Vec<_>>();
+    ensure!(
+        matches!(records.as_slice(), [
+            MlsRosterRecord::Genesis { genesis_event_ref, .. },
+            MlsRosterRecord::Add { commit_event_ref, commit_stream_position, .. },
+        ] if genesis_event_ref == genesis && commit_event_ref == &original.event.event_id
+            && *commit_stream_position == original.commit.stream_position),
+        "signed Direct roster does not cover the original winning Add"
+    );
+    let material = sdk
+        .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
+            &peer, manifest,
+        ))
+        .await
+        .context("read the Direct roster's original Genesis material")?;
+    arkret::install_verified_mls_self_roster_bindings(group, &pages, &request, &material)
+        .map_err(anyhow::Error::msg)?;
+    let leaves = group.verified_leaf_bindings()?;
+    ensure!(
+        leaves.len() == participants.len()
+            && participants
+                .iter()
+                .all(
+                    |participant| leaves.iter().any(|leaf| leaf.actor_id == participant.actor
+                        && leaf.endpoint
+                            == arkret_models_crypto::MlsEndpointIdentity::human_device(
+                                participant.account.principal_id.clone(),
+                                participant.device.clone()
+                            )
+                        && leaf.device_authorize_event_id.as_ref()
+                            == Some(&participant.authorize_event_id))
+                ),
+        "the accepted Direct roster must bind both provisioned Human devices"
+    );
+    Ok(())
+}
+
 fn save_and_reopen_direct_group(
     group: ArkretMlsGroup,
 ) -> Result<(tempfile::NamedTempFile, ArkretMlsGroup)> {
@@ -1330,10 +1420,13 @@ pub(crate) async fn bind_recovery_direct(
     let (_, acknowledgement_token) = mls::wait_for_welcome(peer, &welcome).await?;
     let mut joined =
         ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &original)?;
-    crate::scenarios::message_mls_cross_station_live::install_bindings(
+    Box::pin(install_direct_pair_roster(
+        peer,
         &mut joined,
-        &[founder, peer],
-    )
+        &original,
+        genesis,
+        [founder, peer],
+    ))
     .await?;
     let (_durable_welcome, restored) = save_and_reopen_direct_group(joined)?;
     ensure!(restored.epoch() == 1);
@@ -2327,18 +2420,22 @@ async fn run(
     let mut bob_group =
         ArkretMlsGroup::join_from_verified_welcome_delivery(bob_identity, &welcome, &accepted_add)?;
     ensure!(bob_group.epoch() == 1, "Bob did not join at epoch 1");
-    if observe_dm_receipt {
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut alice_group,
-            &[&alice, &bob],
-        )
-        .await?;
-        crate::scenarios::message_mls_cross_station_live::install_bindings(
-            &mut bob_group,
-            &[&alice, &bob],
-        )
-        .await?;
-    }
+    Box::pin(install_direct_pair_roster(
+        &alice,
+        &mut alice_group,
+        &accepted_add,
+        &genesis_ref,
+        [&alice, &bob],
+    ))
+    .await?;
+    Box::pin(install_direct_pair_roster(
+        &bob,
+        &mut bob_group,
+        &accepted_add,
+        &genesis_ref,
+        [&alice, &bob],
+    ))
+    .await?;
     let (_durable_welcome, mut bob_group) = save_and_reopen_direct_group(bob_group)?;
     bob.client
         .post("/_arkret/self/device-messages/ack")
