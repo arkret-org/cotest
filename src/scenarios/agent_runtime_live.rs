@@ -278,6 +278,18 @@ pub struct AgentRuntimeSession {
         Option<arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody>,
 }
 
+/// The first Station-issued pairing handle, before any runtime key exists.
+struct UnpairedAgent {
+    local_id: String,
+    agent_did: Did,
+    agent_account: AccountId,
+    agent_pcr: RealmId,
+    delegation: DidUrl,
+    history_custody: arkret_models_crypto::AgentHistoryCustody,
+    custody_authorization: EventId,
+    bootstrap: AgentPairingBootstrap,
+}
+
 /// A real provision, PCR genesis and controller-approved runtime key. No
 /// SessionGrant has been issued; controller-only checks consume this phase.
 struct AgentPairedPrincipal {
@@ -301,6 +313,113 @@ enum AgentSessionIssuer<'a> {
         base: &'a str,
         database_url: &'a str,
     },
+}
+
+impl UnpairedAgent {
+    fn initial_approval(
+        &self,
+        controller: &TestActorClient,
+        controller_account: &AccountId,
+        scope: &AgentKeyScope,
+        key_scope: AgentKeyScope,
+        runtime: &arkret_models_collaboration::agent_scope::AgentRuntimeApprovalRequestBody,
+        approval: &AgentRuntimeApprovalResponseBody,
+    ) -> Result<(
+        AgentKeyAuthorizePayload,
+        Event,
+        AgentRequestedScopeDisclosure,
+    )> {
+        let principal = controller
+            .principal
+            .as_ref()
+            .context("onboarded controller")?;
+        let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+            .map_err(anyhow::Error::msg)?;
+        let device_seed = principal.device_signing_key.to_bytes();
+        let bootstrap = &self.bootstrap;
+        let agent_id = &self.agent_account.principal_id;
+        let station = &self.agent_account.station_id;
+        let verification_method = &runtime.verification_method;
+        let expected = bootstrap
+            .validated_runtime_identity()
+            .map_err(anyhow::Error::msg)?;
+        ensure!(
+            &runtime.agent_id == agent_id
+                && runtime.pairing_request_id == bootstrap.pairing_request_id
+                && expected.controller_account_id == *controller_account
+                && expected.verification_method == *verification_method,
+            "runtime candidate differs from the initial pairing"
+        );
+        let runtime_key_binding_digest =
+            arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest(
+                agent_id,
+                &bootstrap.pairing_request_id,
+                verification_method,
+                &runtime.public_key,
+                runtime.runtime_attestation.as_ref(),
+            )?;
+        ensure!(
+            runtime.proof_of_possession.runtime_key_binding_digest == runtime_key_binding_digest,
+            "runtime possession proof differs from the first pairing candidate"
+        );
+        let request_digest = agent_key_pairing_request_binding_digest(
+            ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+            &controller_account.principal_id,
+            agent_id,
+            &bootstrap.pairing_request_id,
+            &approval.approval_request_id,
+            bootstrap.pairing_expires_at,
+            station,
+            &runtime_key_binding_digest,
+        )?;
+        let key_id =
+            NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?;
+        let authorization = AgentKeyAuthorizePayload {
+            agent_id: agent_id.clone(),
+            key_id,
+            verification_method: verification_method.clone(),
+            public_key: runtime.public_key.clone(),
+            accountable_principal_id: controller_account.principal_id.clone(),
+            agent_key_scope: key_scope,
+            audience: vec![station.to_string()],
+            issued_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+            expires_at: None,
+            approval_evidence: AgentKeyApprovalEvidence {
+                kind: AgentKeyApprovalEvidenceKind::PairingRequest,
+                evidence_ref: None,
+                request_canonical_digest: Some(request_digest),
+                pairing_request_id: Some(bootstrap.pairing_request_id.clone()),
+                approved_by: Some(controller_account.principal_id.clone()),
+            },
+            supersedes: Vec::new(),
+            revocation_check_ref: None,
+            runtime_attestation: runtime.runtime_attestation.clone(),
+        };
+        let authorize = sign(
+            arkret_event_draft::build_agent_key_authorize_intent(
+                &authorization,
+                ScopeRef::Realm {
+                    realm_id: self.agent_pcr.clone(),
+                },
+                ActorId::account(self.agent_account.clone()),
+                ActorId::account(controller_account.clone()),
+                self.delegation.clone(),
+                Utc::now(),
+            )?
+            .author_with_digest_suite(arkret::canonical::DigestSuite::Sha256)?,
+            &device_method,
+            device_seed,
+        )?;
+        let disclosure = requested_scope_disclosure(
+            controller_account,
+            (device_method, device_seed),
+            agent_id,
+            station,
+            &bootstrap.pairing_request_id,
+            scope,
+        )?;
+        Ok((authorization, authorize, disclosure))
+    }
 }
 
 impl AgentRuntimeSession {
@@ -442,15 +561,14 @@ impl AgentRuntimeSession {
         .await
     }
 
-    async fn establish_with_bootstrap(
+    async fn provision_for_initial_pairing(
         server: &ArkretServer,
-        issuer: &AgentSessionIssuer<'_>,
         (controller, controller_account): (&TestActorClient, &AccountId),
         label: &str,
-        scope: AgentKeyScope,
+        scope: &AgentKeyScope,
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
         bootstrap: Option<&mut Option<pcr_backup::InitialBackup>>,
-    ) -> Result<AgentPairedPrincipal> {
+    ) -> Result<UnpairedAgent> {
         let principal = controller
             .principal
             .as_ref()
@@ -558,7 +676,7 @@ impl AgentRuntimeSession {
         let requested_scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
             &agent_id,
             &controller_account.principal_id,
-            &scope,
+            scope,
         )?;
 
         // 3. The controller freezes the Agent PCR genesis locally.
@@ -749,7 +867,7 @@ impl AgentRuntimeSession {
             );
         }
 
-        // 7. The runtime resolves its pairing handle and submits its key.
+        // 7. Resolve the pairing handle before the receiving runtime chooses its key.
         let pairing_token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
             "r": complete.pairing_request_id,
             "c": pairing_code,
@@ -770,13 +888,50 @@ impl AgentRuntimeSession {
         )?;
         let runtime_identity = bootstrap
             .validated_runtime_identity()
-            .map_err(anyhow::Error::msg)?
-            .clone();
+            .map_err(anyhow::Error::msg)?;
         ensure!(
             runtime_identity.controller_account_id == *controller_account,
             "the pairing runtime identity names another controller"
         );
-        let verification_method = runtime_identity.verification_method.clone();
+        ensure!(bootstrap.pairing_expires_at == complete.expires_at);
+        Ok(UnpairedAgent {
+            local_id,
+            agent_did,
+            agent_account,
+            agent_pcr,
+            delegation,
+            history_custody,
+            custody_authorization: provision_event.event_id,
+            bootstrap,
+        })
+    }
+
+    async fn establish_with_bootstrap(
+        server: &ArkretServer,
+        issuer: &AgentSessionIssuer<'_>,
+        (controller, controller_account): (&TestActorClient, &AccountId),
+        label: &str,
+        scope: AgentKeyScope,
+        mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
+        bootstrap: Option<&mut Option<pcr_backup::InitialBackup>>,
+    ) -> Result<AgentPairedPrincipal> {
+        let agent = Box::pin(Self::provision_for_initial_pairing(
+            server,
+            (controller, controller_account),
+            label,
+            &scope,
+            evidence.as_deref_mut(),
+            bootstrap,
+        ))
+        .await?;
+        let bootstrap = &agent.bootstrap;
+        let agent_id = &agent.agent_account.principal_id;
+        let local_id = &agent.local_id;
+        let verification_method = bootstrap
+            .validated_runtime_identity()
+            .map_err(anyhow::Error::msg)?
+            .verification_method
+            .clone();
         let runtime_seed: [u8; 32] =
             arkret_canonical::sha256_bytes(format!("{local_id}:{RUNTIME_FRAGMENT}").as_bytes());
         let runtime_key = SigningKey::from_bytes(&runtime_seed);
@@ -798,73 +953,17 @@ impl AgentRuntimeSession {
             .await?,
         )?;
 
-        // 8. The controller approves the exact candidate.
-        let runtime_key_binding_digest =
-            arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest(
-                &agent_id,
-                &bootstrap.pairing_request_id,
-                &verification_method,
-                &approval_request.body.public_key,
-                None,
-            )?;
-        let request_digest = agent_key_pairing_request_binding_digest(
-            ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
-            &controller_account.principal_id,
-            &agent_id,
-            &bootstrap.pairing_request_id,
-            &approval.approval_request_id,
-            complete.expires_at,
-            &station,
-            &runtime_key_binding_digest,
-        )?;
-        let key_id =
-            NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?;
-        let authorization = AgentKeyAuthorizePayload {
-            agent_id: agent_id.clone(),
-            key_id,
-            verification_method: verification_method.clone(),
-            public_key: approval_request.body.public_key.clone(),
-            accountable_principal_id: controller_account.principal_id.clone(),
-            agent_key_scope: evidence
-                .as_deref()
-                .map(|evidence| evidence.key_scope(&scope))
-                .unwrap_or_else(|| scope.clone()),
-            audience: vec![station.to_string()],
-            issued_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
-            expires_at: None,
-            approval_evidence: AgentKeyApprovalEvidence {
-                kind: AgentKeyApprovalEvidenceKind::PairingRequest,
-                evidence_ref: None,
-                request_canonical_digest: Some(request_digest),
-                pairing_request_id: Some(bootstrap.pairing_request_id.clone()),
-                approved_by: Some(controller_account.principal_id.clone()),
-            },
-            supersedes: Vec::new(),
-            revocation_check_ref: None,
-            runtime_attestation: None,
-        };
-        let authorize = sign(
-            arkret_event_draft::build_agent_key_authorize_intent(
-                &authorization,
-                ScopeRef::Realm {
-                    realm_id: agent_pcr.clone(),
-                },
-                ActorId::account(agent_account.clone()),
-                ActorId::account(controller_account.clone()),
-                delegation.clone(),
-                Utc::now(),
-            )?
-            .author_with_digest_suite(arkret::canonical::DigestSuite::Sha256)?,
-            &device_method,
-            device_seed,
-        )?;
-        let disclosure = requested_scope_disclosure(
+        let key_scope = evidence
+            .as_deref()
+            .map(|evidence| evidence.key_scope(&scope))
+            .unwrap_or_else(|| scope.clone());
+        let (authorization, authorize, disclosure) = agent.initial_approval(
+            controller,
             controller_account,
-            (device_method.clone(), device_seed),
-            &agent_id,
-            &station,
-            &bootstrap.pairing_request_id,
             &scope,
+            key_scope,
+            &approval_request.body,
+            &approval,
         )?;
         let pair_request = builder.build_key_pair_request(
             approval.approval_request_id.clone(),
@@ -872,6 +971,13 @@ impl AgentRuntimeSession {
             authorize.clone(),
         )?;
         if let Some(evidence) = evidence.as_deref_mut() {
+            let principal = controller
+                .principal
+                .as_ref()
+                .context("onboarded controller")?;
+            let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+                .map_err(anyhow::Error::msg)?;
+            let device_seed = principal.device_signing_key.to_bytes();
             evidence
                 .reject_key_scope_expansion(
                     controller,
@@ -906,9 +1012,9 @@ impl AgentRuntimeSession {
         // 9. Activation follows the accepted Commit.
         wait_for_activation(
             server,
-            &bootstrap,
-            &pairing_code,
-            &agent_id,
+            bootstrap,
+            &bootstrap.pairing_code,
+            agent_id,
             &authorize.event_id,
         )
         .await?;
@@ -952,16 +1058,16 @@ impl AgentRuntimeSession {
         }
 
         let history_recipient_public =
-            approved_recipient(controller, controller_account, &history_custody).await?;
+            approved_recipient(controller, controller_account, &agent.history_custody).await?;
         Ok(AgentPairedPrincipal {
-            history_custody,
-            custody_authorization: provision_event.event_id.clone(),
+            history_custody: agent.history_custody,
+            custody_authorization: agent.custody_authorization,
             history_recipient_public,
             controller_account: controller_account.clone(),
-            agent_did,
-            agent_account,
-            agent_pcr,
-            delegation,
+            agent_did: agent.agent_did,
+            agent_account: agent.agent_account,
+            agent_pcr: agent.agent_pcr,
+            delegation: agent.delegation,
             runtime_key,
             verification_method,
             key_authorization: authorize.event_id,

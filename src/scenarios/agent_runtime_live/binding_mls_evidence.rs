@@ -132,38 +132,34 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let controller = &deployment.controller;
     let owner = &deployment.account;
     let agent = crate::harness::heap_future(|| {
-        AgentRuntimeSession::establish_observed(
+        AgentRuntimeSession::provision_for_initial_pairing(
             station,
-            AgentSessionIssuer::Coauth {
-                base: deployment.coauth.base_url(),
-                database_url: &deployment.coauth.pg.connect_url,
-            },
-            controller,
-            owner,
+            (controller, owner),
             "savfox-receiving-agent",
-            scope,
+            &scope,
+            None,
             None,
         )
     })
     .await?;
-    let founded =
-        crate::harness::heap_future(|| direct_evidence::found(controller, &agent, station)).await?;
-    let realm_scope = ScopeRef::Realm {
-        realm_id: founded.coordinates.realm_id.clone(),
-    };
-    let bootstrap = renew(station, controller, &agent).await?;
-    let native = NativeBinding::with_executable(host, &bootstrap, owner)?;
+    let bootstrap = &agent.bootstrap;
+    let native = NativeBinding::with_executable(host, bootstrap, owner)?;
     let runtime = native.request("create")?;
     let pending = candidate(station, &runtime).await?;
-    let body = approval_body(
-        station, controller, owner, &agent, &bootstrap, &runtime, &pending,
-    )
-    .await?;
+    let (authorization, authorize, disclosure) =
+        agent.initial_approval(controller, owner, &scope, scope.clone(), &runtime, &pending)?;
+    ensure!(authorization.supersedes.is_empty());
+    let body = AgentKeyPairRequestBody {
+        pairing_request_id: bootstrap.pairing_request_id.clone(),
+        approval_request_id: pending.approval_request_id,
+        requested_scope_disclosure: disclosure,
+        authorize_event: arkret_wire::EventAdmissionSubmission::new(authorize),
+    };
     let pair = submit_controller_approval(&deployment, &body).await?;
     ensure!(pair.authorize_event_ref == body.authorize_event.event.event_id);
     let activation = wait_for_activation(
         station,
-        &bootstrap,
+        bootstrap,
         &bootstrap.pairing_code,
         &agent.agent_account.principal_id,
         &pair.authorize_event_ref,
@@ -177,6 +173,14 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     ensure!(
         activation.authorized_verification_method.as_ref() == Some(&runtime.verification_method)
     );
+
+    let founded = crate::harness::heap_future(|| {
+        direct_evidence::found_for_accounts(controller, owner, &agent.agent_account, station)
+    })
+    .await?;
+    let realm_scope = ScopeRef::Realm {
+        realm_id: founded.coordinates.realm_id.clone(),
+    };
 
     // Onboarding saves these three Station-issued fields with the existing
     // local keyRef. Startup validates the signed evidence against that key.
@@ -279,7 +283,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         && leaf.endpoint == recipient_endpoint
         && leaf.signature_key == runtime.public_key.key));
     println!(
-        "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_gateway_server::run_main controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
+        "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_gateway_server::run_main first_native_pairing=1 controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
         claim, package, event
     );
     Ok(())

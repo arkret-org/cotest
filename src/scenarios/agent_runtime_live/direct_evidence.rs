@@ -25,10 +25,25 @@ pub(super) async fn found(
     agent: &AgentRuntimeSession,
     station: &ArkretServer,
 ) -> Result<Founded> {
+    found_for_accounts(
+        controller,
+        &agent.controller_account,
+        &agent.agent_account,
+        station,
+    )
+    .await
+}
+
+pub(super) async fn found_for_accounts(
+    controller: &TestActorClient,
+    controller_account: &AccountId,
+    agent_account: &AccountId,
+    station: &ArkretServer,
+) -> Result<Founded> {
     let request = DirectConversationResolveRequestBody {
         peer: arkret_models_collaboration::contact_operations::ContactPeer::Agent {
-            actor_id: ActorId::account(agent.agent_account.clone()),
-            controller_account_id: agent.controller_account.clone(),
+            actor_id: ActorId::account(agent_account.clone()),
+            controller_account_id: controller_account.clone(),
         },
     };
     let resolved = controller
@@ -68,8 +83,8 @@ pub(super) async fn found(
         let mut event = arkret_wire::test_support::raw_event_at(
             kind,
             scope,
-            agent.controller_account.principal_id.clone(),
-            agent.controller_account.station_id.clone(),
+            controller_account.principal_id.clone(),
+            controller_account.station_id.clone(),
             payload,
             at,
         )?;
@@ -104,20 +119,17 @@ pub(super) async fn found(
         scope.clone(),
         serde_json::to_value(direct_conversation_member_join_payload(
             realm.clone(),
-            agent.controller_account.clone(),
+            controller_account.clone(),
         ))?,
         Vec::new(),
     )?;
     let mut peer_membership = direct_conversation_peer_membership_bootstrap(
         realm.clone(),
-        &agent.controller_account,
-        [
-            agent.controller_account.clone(),
-            agent.agent_account.clone(),
-        ],
+        controller_account,
+        [controller_account.clone(), agent_account.clone()],
     )?;
     peer_membership.agent_controller_binding = Some(AgentControllerMembershipBinding {
-        controller_account_id: agent.controller_account.clone(),
+        controller_account_id: controller_account.clone(),
         controller_membership_generation_ref: join.event_id.clone(),
         controller_terminal_event_ref: None,
     });
@@ -132,7 +144,7 @@ pub(super) async fn found(
         scope,
         serde_json::to_value(direct_conversation_main_strand_create_payload(
             realm.clone(),
-            ActorId::account(agent.controller_account.clone()),
+            ActorId::account(controller_account.clone()),
             at,
         ))?,
         Vec::new(),
@@ -193,12 +205,12 @@ pub(super) async fn found(
     );
     let presence = garth::presence::PresenceProjection::new();
     ensure!(
-        presence.aggregated(&ActorId::account(agent.agent_account.clone()), Utc::now())
+        presence.aggregated(&ActorId::account(agent_account.clone()), Utc::now())
             == arkret_models_discovery::PresenceStatus::Offline
     );
     let view = controller
         .sdk()
-        .agent_get(agent.agent_account.principal_id.as_str())
+        .agent_get(agent_account.principal_id.as_str())
         .await?;
     ensure!(
         view.agent.lifecycle
