@@ -172,6 +172,15 @@ export async function provisionAgent(
   };
 }
 
+export async function reviewAgentApproval(controller: Page, requestId?: string): Promise<void> {
+  const list = controller.locator(".agent-approval-list");
+  const notice = requestId
+    ? list.getByRole("button", { name: requestId, exact: true })
+    : list.locator(".agent-approval-request");
+  await expect(notice).toHaveCount(1, { timeout: 120_000 });
+  await notice.click();
+  await expect(controller.locator(".agent-runtime-approval-dialog")).toBeVisible({ timeout: 120_000 });
+}
 
 export async function pairManagedSavfoxAgent(
   inkson: Page,
@@ -180,7 +189,7 @@ export async function pairManagedSavfoxAgent(
 ): Promise<void> {
   const approvalModal = inkson.locator(".agent-runtime-approval-dialog");
   await startSavfoxPairing(savfox, pairing.pairingLink);
-  await expect(approvalModal).toBeVisible({ timeout: 120_000 });
+  await reviewAgentApproval(inkson);
   await expect(inkson.locator(".device-pair-approval-code")).toHaveText(
     displayPairingCode(pairing.pairingCode),
   );
