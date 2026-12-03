@@ -147,6 +147,86 @@ async function scrollTimeline(page: Page, edge: "oldest" | "latest") {
   }, edge === "latest");
 }
 
+function recordBlobRanges(page: Page, reference: string): string[] {
+  const ranges: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === reference) {
+      ranges.push(request.headers()["range"] ?? "missing");
+    }
+  });
+  return ranges;
+}
+
+async function verifyDemandAndRemount(page: Page, filename: string, plain: Buffer, ciphertextSize: number, receivedRanges: string[]) {
+  const largeLink = page.getByRole("button", {name: filename, exact: true});
+  await expect(largeLink).toBeVisible({timeout: 120_000});
+  expect(receivedRanges, "mounting a file must not start a body read").toEqual([]);
+  const largeDownloadPromise = page.waitForEvent("download");
+  await largeLink.click();
+  const largeDownloadPath = await (await largeDownloadPromise).path();
+  if (!largeDownloadPath) throw new Error("The verified attachment download has no local artifact");
+  const downloaded = readFileSync(largeDownloadPath);
+  expect(sha(downloaded)).toBe(sha(plain));
+  const cipherSegmentBytes = 262_144 + 16;
+  const expectedRanges = [];
+  for (let start = 0; start < ciphertextSize; start += 4 * cipherSegmentBytes) {
+    expectedRanges.push(`bytes=${start}-${Math.min(ciphertextSize, start + 4 * cipherSegmentBytes) - 1}`);
+  }
+  expect(receivedRanges).toEqual(expectedRanges);
+  // Traverse the live router. A document reload intentionally creates a cold cache.
+  const receiverDocument = await page.evaluate(() => performance.timeOrigin);
+  await page.locator(".rail-brand:visible").click();
+  await expect(page).toHaveURL(url => url.pathname === "/");
+  await expect(largeLink).toHaveCount(0);
+  await page.goBack();
+  await expect(largeLink).toBeVisible({timeout: 120_000});
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(receiverDocument);
+  const repeatDownload = page.waitForEvent("download");
+  await page.getByRole("button", {name: filename, exact: true}).click();
+  const repeatPath = await (await repeatDownload).path();
+  if (!repeatPath) throw new Error("The remounted attachment download has no local artifact");
+  expect(sha(readFileSync(repeatPath))).toBe(sha(plain));
+  expect(receivedRanges).toEqual(expectedRanges);
+}
+
+test("encrypted attachment demand on reopening a committed file @fully-implemented", async ({browser, request}, testInfo) => {
+  test.setTimeout(480_000);
+  const session = await createDpopUserSession(request, "attachment-reader");
+  if (!session) throw new Error("attachment reader requires a live account");
+  const reader = (await openDpopUserPageFromSession(browser, session))?.page;
+  if (!reader) throw new Error("attachment reader did not open");
+  try {
+    await reader.completeRecoveryKeySetupIfPrompted();
+    await reader.acknowledgeRecommendedEncryptionPromptIfVisible();
+    await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
+    const marker = `attachment readback ${Date.now()}`;
+    const realm = await reader.createRealm({title: marker, discoverability: "listed", joinRule: "invite", historyAccess: "since_join", mlsActivated: true});
+    await reader.completeMlsAccountRecoveryIfPrompted(session.recoveryKey!);
+    await reader.gotoTimelineRealm(realm);
+    const filename = "demand-readback.bin";
+    const bytes = Buffer.alloc(3 * 1024 * 1024 + 11, 0xa5);
+    const file = testInfo.outputPath(filename);
+    writeFileSync(file, bytes);
+    const upload = reader.page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/blob/upload" && response.status() === 200, {timeout: 90_000});
+    await reader.page.locator(".attachment-menu-button").click();
+    const chooser = reader.page.waitForEvent("filechooser");
+    await reader.page.locator("button.attachment-file-picker").click();
+    await (await chooser).setFiles(file);
+    const stored = await (await upload).json();
+    const encryptedSize = bytes.length + Math.ceil(bytes.length / 262_144) * 16;
+    expect(Number(stored.size_bytes)).toBe(encryptedSize);
+    const ranges = recordBlobRanges(reader.page, stored.blob_ref);
+    await reader.sendTimelineMessage(realm, marker);
+    // Reopen the committed source with an empty receiver cache.
+    await reader.gotoTimelineRealm(realm);
+    await verifyDemandAndRemount(reader.page, filename, bytes, encryptedSize, ranges);
+    await testInfo.attach("attachment-readback-ranges", {body: JSON.stringify({size: bytes.length, encryptedSize, ranges, sha256: sha(bytes)}), contentType: "application/json"});
+  } finally {
+    await reader.page.context().close();
+  }
+});
+
 test("encrypted attachment two-device upload/send/history/render and exact restart recovery @fully-implemented @community-collaboration-gate", async ({browser, request}, testInfo) => {
   test.setTimeout(1_800_000);
   const [aliceSession, bobSession] = await Promise.all([
@@ -403,13 +483,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(largeObject.descriptor).toMatchObject({
       scheme: "ak.blob.stream_aead.v1", segment_bytes: 262_144, size_bytes: large.length,
     });
-    const receivedRanges: string[] = [];
-    bob.page.on("request", request => {
-      const url = new URL(request.url());
-      if (url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === largeObject.blobRef) {
-        receivedRanges.push(request.headers()["range"] ?? "missing");
-      }
-    });
+    const receivedRanges = recordBlobRanges(bob.page, largeObject.blobRef);
     const segmentedBody = `${marker} fresh and segmented`;
     await alice.page.getByRole("textbox", {name: "Message", exact: true}).fill(segmentedBody);
     await expect(alice.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
@@ -431,35 +505,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       });
     }
     await expect(bob.page.getByRole("img", {name: "fresh-private-image.png", exact: true})).toBeVisible({timeout: 120_000});
-    const largeLink = bob.page.getByRole("button", {name: "large-private.bin", exact: true});
-    await expect(largeLink).toBeVisible({timeout: 120_000});
-    expect(receivedRanges, "mounting a file must not start a body read").toEqual([]);
-    const largeDownloadPromise = bob.page.waitForEvent("download");
-    await largeLink.click();
-    const largeDownloadPath = await (await largeDownloadPromise).path();
-    if (!largeDownloadPath) throw new Error("The verified attachment download has no local artifact");
-    const downloaded = readFileSync(largeDownloadPath);
-    expect(sha(Buffer.from(downloaded))).toBe(sha(large));
-    const cipherSegmentBytes = 262_144 + 16;
-    const expectedRanges = [];
-    for (let start = 0; start < largeObject.ciphertext.length; start += 4 * cipherSegmentBytes) {
-      expectedRanges.push(`bytes=${start}-${Math.min(largeObject.ciphertext.length, start + 4 * cipherSegmentBytes) - 1}`);
-    }
-    expect(receivedRanges).toEqual(expectedRanges);
-    // Traverse the live router. A document reload intentionally creates a cold cache.
-    const receiverDocument = await bob.page.evaluate(() => performance.timeOrigin);
-    await bob.page.locator('a[href="/"]:visible').filter({hasText: /^Home$/}).first().click();
-    await expect(bob.page).toHaveURL(url => url.pathname === "/");
-    await expect(largeLink).toHaveCount(0);
-    await bob.page.goBack();
-    await expect(largeLink).toBeVisible({timeout: 120_000});
-    expect(await bob.page.evaluate(() => performance.timeOrigin)).toBe(receiverDocument);
-    const repeatDownload = bob.page.waitForEvent("download");
-    await bob.page.getByRole("button", {name: "large-private.bin", exact: true}).click();
-    const repeatPath = await (await repeatDownload).path();
-    if (!repeatPath) throw new Error("The remounted attachment download has no local artifact");
-    expect(sha(readFileSync(repeatPath))).toBe(sha(large));
-    expect(receivedRanges).toEqual(expectedRanges);
+    await verifyDemandAndRemount(bob.page, "large-private.bin", large, largeObject.ciphertext.length, receivedRanges);
 
     const longBody = `${marker} long text\n` + "segmented UTF-8 正文\n".repeat(20_000) + "long-text-final-验收";
     const longInput = alice.page.getByRole("textbox", { name: "Message", exact: true });
