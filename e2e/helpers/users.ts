@@ -485,7 +485,7 @@ export class JointUserPage {
     }
   }
 
-  private async navigateWithinApp(path: string) {
+  async navigateWithinApp(path: string) {
     if (this.page.url().startsWith("about:")) {
       await this.gotoHome();
     }

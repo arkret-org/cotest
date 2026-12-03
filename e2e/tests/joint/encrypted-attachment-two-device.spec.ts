@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "../../helpers/arkret-test";
-import { canonicalJson } from "../../helpers/coland-api";
+import { canonicalJson, createDiscussionStrandApi } from "../../helpers/coland-api";
 import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { observeMessageSendAction } from "../../helpers/action-evidence";
 import { colandBaseUrl } from "../../helpers/env";
@@ -405,19 +405,13 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
 
     // Switching conversations away and back cancels the old continuation.
     // The server accepted its bytes, but no stale result may mark it ready.
-    const expandDiscussions = alice.page.locator(".expand-discussion-list");
-    if (await expandDiscussions.isVisible()) await expandDiscussions.click();
-    const originalChannelName = (await alice.page.locator(".channel-item.active .discussion-track-name").innerText()).trim();
-    const alternateChannelName = `Attachment target B ${Date.now()}`;
-    await alice.page.locator(".open-channel-dialog").click();
-    await expect(alice.page.getByRole("dialog", { name: "New Strand", exact: true })).toBeVisible();
-    await alice.page.locator(".new-channel-name").fill(alternateChannelName);
-    await alice.page.locator(".create-channel-button").click();
-    const alternateChannel = alice.page.locator(".channel-item").filter({hasText: alternateChannelName});
-    const originalChannel = alice.page.locator(".channel-item").filter({hasText: originalChannelName}).first();
-    await expect(alternateChannel).toBeVisible({timeout: 120_000});
-    await originalChannel.click();
-    await expect(originalChannel).toHaveClass(/\bactive\b/);
+    const alternateStrand = await createDiscussionStrandApi(request, aliceSession.grantJwt, realm, aliceSession.user.id, {
+      authorityRootController: aliceSession.user.id,
+    });
+    expect(alternateStrand).not.toBe(before.strand);
+    const chatRoute = (strand: string) => `/chat/${encodeURIComponent(realm)}/${encodeURIComponent(strand)}`;
+    const sentImage = alice.page.getByRole("img", {name: "private-image.png", exact: true});
+    await expect(sentImage).toBeVisible();
     let abaAccepted = false;
     let abaDiscarded = false;
     const observeAbaDiscard = (message: import("@playwright/test").ConsoleMessage) => {
@@ -437,10 +431,11 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     writeFileSync(targetAbaPath, png);
     await drop(alice.page, targetAbaPath);
     await expect.poll(() => abaAccepted, {timeout: 60_000}).toBe(true);
-    await alternateChannel.click();
-    await expect(alternateChannel).toHaveClass(/\bactive\b/);
-    await originalChannel.click();
-    await expect(originalChannel).toHaveClass(/\bactive\b/);
+    await alice.navigateWithinApp(chatRoute(alternateStrand));
+    await expect(alice.page.locator(".chat-panel.initial-sync-complete")).toBeVisible();
+    await expect(sentImage).toHaveCount(0);
+    await alice.navigateWithinApp(chatRoute(before.strand));
+    await expect(sentImage).toBeVisible();
     await expect.poll(() => abaDiscarded, {timeout: 30_000}).toBe(true);
     releaseAba();
     alice.page.off("console", observeAbaDiscard);

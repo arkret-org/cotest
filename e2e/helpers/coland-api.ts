@@ -2480,6 +2480,80 @@ async function readCommitStreamCut(
   }
 }
 
+export async function createDiscussionStrandApi(
+  request: APIRequestContext,
+  token: string,
+  realmId: string,
+  actorId: string,
+  opts: { server?: ColandKey; authorityRootController?: string } = {},
+): Promise<string> {
+  const strandsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
+  if (opts.authorityRootController !== undefined) {
+    expect(
+      requireDidCoreId(opts.authorityRootController),
+      "default Strand fixture authority-root controller must match the authenticated actor",
+    ).toBe(requireDidCoreId(actorId));
+    // UI-authored Realm bootstrap is outside this API helper's in-memory
+    // registry. The fixture supplies the genesis actor it just observed so
+    // applyRegisteredCbsPlane can stamp the explicit authority-root claim;
+    // Coland still validates that claim against the accepted Seal state.
+    realmAuthorityControllers.set(
+      realmAuthorityControllerKey(opts.server, realmId),
+      accountActorId(actorId, opts.server),
+    );
+  }
+  const createdAt = canonicalTimestamp();
+  const envelope = signedEventEnvelope({
+    actorId,
+    realmId,
+    kind: "ak.strand.create",
+    server: opts.server,
+    createdAt,
+    payload: {
+      object: {
+        schema: "ak.schema.strand.v1",
+        realm_id: realmId,
+        tracks: {
+          discussion: {
+            enabled: true,
+            is_primary: true,
+            profile: "discussion",
+          },
+        },
+        created_by: accountActorId(actorId, opts.server),
+        created_at: createdAt,
+      },
+    },
+  });
+  await submitSignedEventApi(request, token, envelope, {
+    server: opts.server,
+    context: `create discussion Strand for ${realmId}`,
+  });
+  const strandId = retypeEventDerivedId(String(envelope.event_id), "strand");
+  await expect
+    .poll(
+      async () => {
+        const response = await request.get(strandsUrl, {
+          headers: authHeaders(token, "GET", strandsUrl),
+        });
+        if (!response.ok()) return false;
+        const body = (await response.json()) as {
+          strands?: Array<{ strand_id?: string }>;
+        };
+        return (body.strands ?? []).some(
+          (strand) => strand.strand_id === strandId,
+        );
+      },
+      {
+        message: `discussion Strand ${strandId} reaches the accepted projection`,
+        timeout: 30_000,
+        intervals: [100, 250, 500, 1_000],
+      },
+    )
+    .toBe(true);
+  return strandId;
+}
+
 // COT-06-004: discover a Realm's default discussion Strand via the projection face.
 // Realm and Strand identities are independent Event-derived tokens; neither can
 // be retyped from the other's token. The spec-faithful source of truth
@@ -2566,69 +2640,7 @@ export async function resolveDefaultStrandId(
   if (def?.strand_id) {
     return def.strand_id;
   }
-  if (opts.authorityRootController !== undefined) {
-    expect(
-      requireDidCoreId(opts.authorityRootController),
-      "default Strand fixture authority-root controller must match the authenticated actor",
-    ).toBe(requireDidCoreId(actorId));
-    // UI-authored Realm bootstrap is outside this API helper's in-memory
-    // registry. The fixture supplies the genesis actor it just observed so
-    // applyRegisteredCbsPlane can stamp the explicit authority-root claim;
-    // Coland still validates that claim against the accepted Seal state.
-    realmAuthorityControllers.set(
-      realmAuthorityControllerKey(opts.server, realmId),
-      accountActorId(actorId, opts.server),
-    );
-  }
-  const createdAt = canonicalTimestamp();
-  const envelope = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.strand.create",
-    server: opts.server,
-    createdAt,
-    payload: {
-      object: {
-        schema: "ak.schema.strand.v1",
-        realm_id: realmId,
-        tracks: {
-          discussion: {
-            enabled: true,
-            is_primary: true,
-            profile: "discussion",
-          },
-        },
-        created_by: accountActorId(actorId, opts.server),
-        created_at: createdAt,
-      },
-    },
-  });
-  await submitSignedEventApi(request, token, envelope, {
-    server: opts.server,
-    context: `create discussion Strand for ${realmId}`,
-  });
-  const strandId = retypeEventDerivedId(String(envelope.event_id), "strand");
-  await expect
-    .poll(
-      async () => {
-        const response = await request.get(strandsUrl, {
-          headers: authHeaders(token, "GET", strandsUrl),
-        });
-        if (!response.ok()) return false;
-        const body = (await response.json()) as {
-          strands?: Array<{ strand_id?: string }>;
-        };
-        return (body.strands ?? []).some(
-          (strand) => strand.strand_id === strandId,
-        );
-      },
-      {
-        message: `discussion Strand ${strandId} reaches the accepted projection`,
-        timeout: 30_000,
-        intervals: [100, 250, 500, 1_000],
-      },
-    )
-    .toBe(true);
+  const strandId = await createDiscussionStrandApi(request, token, realmId, actorId, opts);
   const setDefault = signedEventEnvelope({
     actorId,
     realmId,
