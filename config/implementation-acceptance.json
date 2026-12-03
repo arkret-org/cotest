@@ -375,9 +375,9 @@
         },
         {
           "path": "cotest/src/scenarios/agent_runtime_live/content_grant_evidence.rs",
-          "symbol": "agent_message_advances_only_its_own_session_budget",
+          "symbol": "agent_first_issuance_preserves_original_session_deadline",
           "kind": "live",
-          "covers": "Agent message refusal, durable commit and independent Agent and controller session activity."
+          "covers": "Agent first issue, reserved start, successful commit, refresh, hard expiry, and independent Agent and controller deadlines."
         },
         {
           "path": "coauth/crates/backend/src/handlers/arkret/tests.rs",

@@ -222,6 +222,19 @@ impl GrantFixture {
         TestActorClient,
         arkret_models_identity::SessionGrantMetadata,
     )> {
+        let (client, claims, _) = self.issue_for_refresh(operations, selectors).await?;
+        Ok((client, claims))
+    }
+
+    async fn issue_for_refresh(
+        &self,
+        operations: &[&str],
+        selectors: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    ) -> Result<(
+        TestActorClient,
+        arkret_models_identity::SessionGrantMetadata,
+        String,
+    )> {
         let (credential, _) = coauth_session_evidence::issue_runtime_session_with_scope(
             &self.deployment.station,
             self.deployment.coauth.base_url(),
@@ -242,10 +255,10 @@ impl GrantFixture {
         let client = self.deployment.station.client_with_agent_runtime_grant(
             self.agent.agent_did.as_str(),
             "grant-content-runtime",
-            credential,
+            credential.clone(),
             self.agent.runtime_key.clone(),
         )?;
-        Ok((client, claims))
+        Ok((client, claims, credential))
     }
 
     pub(super) async fn read_exact(&self, client: &TestActorClient) -> Result<()> {
@@ -653,15 +666,19 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires independent Coland and Coauth processes and a paired Agent"]
-async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
+async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()> {
     use arkret_models_collaboration::session_grants::SessionBudgetOperation;
 
     use crate::scenarios::session_budget_live::observation;
     let scene = GrantFixture::establish().await?;
     let limit = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
-        "evaluation_class":"external","max_session_duration":"PT2H","inactivity_timeout":"PT30M"}))?;
-    let bounded = scene
-        .grant_with_constraints(&scene.a, &["ak.message.create"], vec![limit])
+        "evaluation_class":"external","max_session_duration":"PT60S"}))?;
+    let zero = vec![serde_json::from_value(
+        json!({"constraint_kind":"temporal","effect":"allow",
+        "evaluation_class":"external","max_session_duration":"PT0S"}),
+    )?];
+    let expired = scene
+        .grant_with_constraints(&scene.a, &["ak.message.create"], zero.clone())
         .await?;
     // The independent read lets the refusal check confirm the same member can still read.
     scene.grant(&scene.a, &["ak.event.read"]).await?;
@@ -673,7 +690,11 @@ async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
             .any(|action| action == "ak.message.create"),
         "unproved fresh-session budget was advertised as message authority"
     );
-    let denied = scene.message(&scene.a, &bounded, "No write in the initial ceiling")?;
+    let denied = scene.message(
+        &scene.a,
+        &expired,
+        "Zero-duration source cannot authorize a message",
+    )?;
     let http = &scene.deployment.http;
     let issuer = scene.deployment.coauth.base_url();
     let denied_op = SessionBudgetOperation {
@@ -693,15 +714,62 @@ async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
     )
     .await?;
     ensure!(
-        observation(http, issuer, &denied_op).await? == initial_budget,
+        observation(http, issuer, &denied_op).await?.0 == initial_budget.0,
         "the missing-scope refusal advanced the initial Agent session"
     );
-    let grant = scene.grant(&scene.a, &["ak.message.create"]).await?;
-    let (runtime, claims) = scene.issue().await?;
+    scene.revoke(&expired).await?;
+    let grant = scene
+        .grant_with_constraints(&scene.a, &["ak.message.create"], vec![limit])
+        .await?;
+    let ops = scene
+        .operations
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    // Hold only the final grant insert. Authentication and Station reads can run normally.
+    let issuer_db = scene.deployment.coauth.pg.connect_url.clone();
+    let (ready, locked) = tokio::sync::oneshot::channel();
+    let pending = tokio::task::spawn_blocking(move || -> Result<(String, i64)> {
+        let mut issuer = postgres::Client::connect(&issuer_db, postgres::NoTls)?;
+        let mut fence = issuer.transaction()?;
+        fence.batch_execute(
+            "SET LOCAL lock_timeout='10s'; LOCK TABLE oauth_session_grants IN SHARE MODE",
+        )?;
+        ready
+            .send(())
+            .map_err(|_| anyhow::anyhow!("fixture ended before reservation"))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some(row) = fence.query_opt(
+                "SELECT reserved_grant_id::text, floor(extract(epoch FROM grant_not_before) * 1000)::bigint,
+                    EXISTS(SELECT 1 FROM oauth_session_grants g WHERE g.grant_id=o.reserved_grant_id)
+                 FROM oauth_session_grant_operations o WHERE proof_kind='agent_key_proof' AND state='reserved'",
+                &[])? {
+                ensure!(!row.get::<_,bool>(2), "the pending Agent credential was already issued");
+                fence.commit()?;
+                return Ok((row.get(0),row.get(1)));
+            }
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "issuer failed to persist a reservation before grant insertion"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    locked.await?;
+    let (issued, observed) =
+        tokio::join!(scene.issue_for_refresh(&ops, scene.selectors()), pending);
+    let (reserved_id, reserved_start) = observed??;
+    let (runtime, claims, credential) = issued?;
+    ensure!(
+        reserved_id == claims.id.uuid().to_string()
+            && reserved_start == claims.not_before.timestamp_millis(),
+        "issuance changed the durable reservation's identity or start"
+    );
     ensure!(
         claims.account_id == scene.agent.agent_account
             && claims.scopes.iter().any(|s| s == "ak.message.create"),
-        "issuer did not include the independent Agent message source"
+        "issuer did not include the sole bounded Agent message source"
     );
     let event = scene.message(&scene.a, &grant, "Activity on the Agent session")?;
     let operation = SessionBudgetOperation {
@@ -725,6 +793,10 @@ async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
         ..operation.clone()
     };
     let before = observation(http, issuer, &operation).await?;
+    ensure!(
+        before.0 == claims.not_before,
+        "first Agent lineage did not retain the original issuance reservation"
+    );
     let owner_before = observation(http, issuer, &controller_op).await?;
     let id = committed(
         expect_json(
@@ -744,28 +816,92 @@ async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
                 .reducer_input()
                 == Some(&event)
     );
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        loop {
-            let after = observation(http, issuer, &operation).await?;
-            ensure!(
-                after.0 == before.0,
-                "Agent lineage changed during the write"
-            );
-            if after.1 > before.1 {
-                return anyhow::Ok(());
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
-    })
-    .await??;
+    ensure!(observation(http, issuer, &operation).await?.0 == before.0);
+    ensure!(observation(http, issuer, &controller_op).await?.0 == owner_before.0);
+    let station = &scene.deployment.station;
+    let refresh = super::content_session_evidence::content_refresh_request(
+        station,
+        &scene.agent,
+        &credential,
+    )?;
+    let url = format!("{issuer}/_arkret/gate/account/session-grants/refresh");
+    let rotated: arkret_models_collaboration::session_grants::SessionGrantResponseBody = runtime
+        .authorize(station.http().post(url))
+        .canonical_json(&refresh)?
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let metadata = super::content_session_evidence::observed_issued_metadata(
+        &scene.deployment.coauth.pg.connect_url,
+        rotated.session_grant.as_str(),
+    )
+    .await?;
+    ensure!(metadata.scopes == claims.scopes && metadata.scope_details == claims.scope_details);
+    let operation = SessionBudgetOperation {
+        grant: metadata.grant_ref(),
+        ..operation
+    };
     ensure!(
-        observation(http, issuer, &controller_op).await? == owner_before,
-        "Agent write advanced its controller's session"
+        observation(http, issuer, &operation).await?.0 == before.0,
+        "refresh reset Agent anchors"
     );
-    let after_write = observation(http, issuer, &operation).await?;
+    let runtime = station.client_with_agent_runtime_grant(
+        scene.agent.agent_did.as_str(),
+        "refreshed-budget",
+        rotated.session_grant.as_str().to_owned(),
+        scene.agent.runtime_key.clone(),
+    )?;
+    let deadline = before.0 + chrono::Duration::seconds(60);
+    if let Ok(remaining) = (deadline - chrono::Utc::now()).to_std() {
+        tokio::time::sleep(remaining).await;
+    }
+    let late = scene.message(
+        &scene.a,
+        &grant,
+        "Credential still carries the action after its source expires",
+    )?;
+    super::content_limit_evidence::refused_message(
+        &scene,
+        &runtime,
+        &late,
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    ensure!(observation(http, issuer, &operation).await?.0 == before.0);
+    scene.revoke(&grant).await?;
+    scene
+        .grant_with_constraints(&scene.a, &["ak.message.create"], zero)
+        .await?;
+    let grant = scene.grant(&scene.a, &["ak.message.create"]).await?;
+    let (runtime, alternative) = scene.issue().await?;
+    ensure!(alternative.scopes.iter().any(|s| s == "ak.message.create"));
+    let operation = SessionBudgetOperation {
+        grant: alternative.grant_ref(),
+        ..operation
+    };
+    let allowed = scene.message(&scene.a, &grant, "An independent source allows this write")?;
+    let operation = SessionBudgetOperation {
+        event_id: allowed.event_id.clone(),
+        ..operation
+    };
+    let before_alternative = observation(http, issuer, &operation).await?;
+    let id = committed(
+        expect_json(
+            runtime
+                .post("/_arkret/self/events")
+                .canonical_json(&arkret_wire::EventAdmissionSubmission::new(allowed.clone()))?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure!(id == allowed.event_id);
+    ensure!(observation(http, issuer, &operation).await?.0 == before_alternative.0);
     let deny = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"deny",
         "evaluation_class":"external","max_session_duration":"PT2H"}))?;
-    scene
+    let deny_grant = scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], vec![deny])
         .await?;
     let refused = scene.message(
@@ -781,9 +917,18 @@ async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
     .await?;
-    ensure!(
-        observation(http, issuer, &operation).await? == after_write,
-        "a refused Agent message advanced activity"
-    );
+    scene.revoke(&deny_grant).await?;
+    scene.revoke(&grant).await?;
+    let revoked = scene.message(&scene.a, &grant, "Previously usable source was revoked")?;
+    super::content_limit_evidence::refused_message(
+        &scene,
+        &runtime,
+        &revoked,
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    ensure!(observation(http, issuer, &operation).await?.0 == before_alternative.0);
+    ensure!(observation(http, issuer, &controller_op).await?.0 == owner_before.0);
     Ok(())
 }
