@@ -431,7 +431,9 @@ async fn admit_and_consume(
             .self_mls_roster_authority(&request)
             .await
             .context("read the Sidecar roster at the accepted Add")?;
-        ensure!(page.roster.records.len() == 2 && page.roster.next_cursor.is_none());
+        // One genesis plus every accepted Add through this target, including the former leaf.
+        let expected_records = if current.is_some() { 3 } else { 2 };
+        ensure!(page.roster.records.len() == expected_records && page.roster.next_cursor.is_none());
         let peer = arkret::verify_mls_member_roster_authority_pages(
             std::slice::from_ref(&page),
             &request,
@@ -450,6 +452,15 @@ async fn admit_and_consume(
             &material,
         )
         .map_err(anyhow::Error::msg)?;
+        let active = participant_group.verified_leaf_bindings()?;
+        ensure!(
+            active.len() == 2
+                && active
+                    .iter()
+                    .any(|binding| binding.actor_id == controller.actor)
+                && active.iter().any(|binding| binding.actor_id
+                    == arkret_wire::ActorId::account(agent.agent_account.clone()))
+        );
     }
     // The original group and exact accepted transition are durably saved before
     // the runtime submits its endpoint's consume receipt.

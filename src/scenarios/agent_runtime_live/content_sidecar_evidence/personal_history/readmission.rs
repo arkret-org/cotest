@@ -79,9 +79,11 @@ async fn remove_agent_leaf(
         owner.actor.clone(),
         messages.group,
         &accepted,
-        1,
+        2, // Genesis and the historical Add remain in the authenticated roster.
     )
     .await?;
+    let active = messages.group.verified_leaf_bindings()?;
+    ensure!(active.len() == 1 && active[0].actor_id == owner.actor);
     Ok((accepted, installed))
 }
 
