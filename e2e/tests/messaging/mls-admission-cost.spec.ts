@@ -62,9 +62,14 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
     await page.waitForTimeout(30_000);
     const sample = await cost.snapshot(sampleStart);
     const viewer = sample.http.filter(row => row.path === "/_arkret/self/account/viewer");
-    const claims = sample.http.filter(row => row.path === "/_arkret/self/keys/keypackages/claim");
+    const claims = sample.http.filter(row => row.path === "/_arkret/self/keys/keypackages/claim"
+      || row.path === "/_arkret/self/keys/keypackages/claims/query"
+      || row.path === "/_arkret/self/mls/join-receipts/issue");
+    const idleReads = sample.http.filter(({ public_scan: scan }) =>
+      scan && realms.has(scan.realm) && scan.realm !== last);
     expect(viewer.length, "an unrelated change must not reread the device list once per Realm").toBeLessThan(10);
     expect(claims).toHaveLength(0);
+    expect(idleReads, "the other nine complete Realm streams require no new history").toHaveLength(0);
   } finally {
     try {
       const sample = await cost.snapshot(sampleStart);

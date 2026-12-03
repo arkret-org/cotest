@@ -650,3 +650,140 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
             .collect(),
     })
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires independent Coland and Coauth processes and a paired Agent"]
+async fn agent_message_advances_only_its_own_session_budget() -> Result<()> {
+    use arkret_models_collaboration::session_grants::SessionBudgetOperation;
+
+    use crate::scenarios::session_budget_live::observation;
+    let scene = GrantFixture::establish().await?;
+    let limit = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
+        "evaluation_class":"external","max_session_duration":"PT2H","inactivity_timeout":"PT30M"}))?;
+    let bounded = scene
+        .grant_with_constraints(&scene.a, &["ak.message.create"], vec![limit])
+        .await?;
+    // The independent read lets the refusal check confirm the same member can still read.
+    scene.grant(&scene.a, &["ak.event.read"]).await?;
+    let (initial, ceiling) = scene.issue().await?;
+    ensure!(
+        !ceiling
+            .scopes
+            .iter()
+            .any(|action| action == "ak.message.create"),
+        "unproved fresh-session budget was advertised as message authority"
+    );
+    let denied = scene.message(&scene.a, &bounded, "No write in the initial ceiling")?;
+    let http = &scene.deployment.http;
+    let issuer = scene.deployment.coauth.base_url();
+    let denied_op = SessionBudgetOperation {
+        grant: ceiling.grant_ref(),
+        audience_id: ceiling.audience_id.clone(),
+        account_id: ceiling.account_id.clone(),
+        event_id: denied.event_id.clone(),
+        event_kind: denied.kind.clone(),
+    };
+    let initial_budget = observation(http, issuer, &denied_op).await?;
+    super::content_limit_evidence::refused_message(
+        &scene,
+        &initial,
+        &denied,
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    ensure!(
+        observation(http, issuer, &denied_op).await? == initial_budget,
+        "the missing-scope refusal advanced the initial Agent session"
+    );
+    let grant = scene.grant(&scene.a, &["ak.message.create"]).await?;
+    let (runtime, claims) = scene.issue().await?;
+    ensure!(
+        claims.account_id == scene.agent.agent_account
+            && claims.scopes.iter().any(|s| s == "ak.message.create"),
+        "issuer did not include the independent Agent message source"
+    );
+    let event = scene.message(&scene.a, &grant, "Activity on the Agent session")?;
+    let operation = SessionBudgetOperation {
+        grant: claims.grant_ref(),
+        audience_id: claims.audience_id.clone(),
+        account_id: claims.account_id.clone(),
+        event_id: event.event_id.clone(),
+        event_kind: event.kind.clone(),
+    };
+    let controller = &scene.deployment.controller;
+    let controller_ref = controller
+        .sdk()
+        .own_station_result_client()?
+        .context("controller holder")?
+        .session()?
+        .grant_ref()
+        .clone();
+    let controller_op = SessionBudgetOperation {
+        grant: controller_ref,
+        account_id: scene.deployment.account.clone(),
+        ..operation.clone()
+    };
+    let before = observation(http, issuer, &operation).await?;
+    let owner_before = observation(http, issuer, &controller_op).await?;
+    let id = committed(
+        expect_json(
+            runtime
+                .post("/_arkret/self/events")
+                .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event.clone()))?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure!(
+        id == event.event_id
+            && controller
+                .sdk()
+                .committed_event_get(&id)
+                .await?
+                .reducer_input()
+                == Some(&event)
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let after = observation(http, issuer, &operation).await?;
+            ensure!(
+                after.0 == before.0,
+                "Agent lineage changed during the write"
+            );
+            if after.1 > before.1 {
+                return anyhow::Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    ensure!(
+        observation(http, issuer, &controller_op).await? == owner_before,
+        "Agent write advanced its controller's session"
+    );
+    let after_write = observation(http, issuer, &operation).await?;
+    let deny = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"deny",
+        "evaluation_class":"external","max_session_duration":"PT2H"}))?;
+    scene
+        .grant_with_constraints(&scene.a, &["ak.message.create"], vec![deny])
+        .await?;
+    let refused = scene.message(
+        &scene.a,
+        &grant,
+        "Current refusal on the active Agent session",
+    )?;
+    super::content_limit_evidence::refused_message(
+        &scene,
+        &runtime,
+        &refused,
+        StatusCode::FORBIDDEN,
+        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+    )
+    .await?;
+    ensure!(
+        observation(http, issuer, &operation).await? == after_write,
+        "a refused Agent message advanced activity"
+    );
+    Ok(())
+}

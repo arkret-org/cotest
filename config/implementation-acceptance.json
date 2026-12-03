@@ -3,7 +3,7 @@
     {
       "task": "2026-09-06-1725-joint-e2e-inkson-decoupling-and-provisioning-convergence.md",
       "criteria_count": 13,
-      "criteria_sha256": "203d39ef7bbec358ee37ce6c7c8aa7fed6464bbea96b715cc44a73e514422b06",
+      "criteria_sha256": "fc746583fd99be5f403ff64c47c836caff15ceac924a9e8ebb53aee68f0d9b2f",
       "spec_refs": [
         "arkret-spec/spec/v1/zh/sync/websocket-binding.md",
         "arkret-spec/spec/v1/zh/sync/client-sync.md"
@@ -11,9 +11,64 @@
       "source_refs": [
         "inkson/src/transport/websocket_rail.rs",
         "inkson/src/realm_events_engine/own_live.rs",
-        "inkson/src/websocket_rail_engine.rs"
+        "inkson/src/websocket_rail_engine.rs",
+        "coland/crates/http/src/routing/session_budget.rs",
+        "coauth/crates/backend/src/handlers/arkret/session_grant/budget.rs",
+        "inkson/src/app/shell_effects.rs",
+        "inkson/src/station_connection.rs",
+        "inkson/src/presentation/realm_navigation.rs",
+        "inkson/src/views/chat/effects.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "cotest/e2e/tests/messaging/timeline-history.spec.ts",
+          "symbol": "AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reachable",
+          "kind": "product",
+          "covers": "256 条可变高度普通消息冷启动、可达性、DOM 峰值与 60 秒静默订阅成本"
+        },
+        {
+          "path": "cotest/e2e/tests/kanban/cross-member-encrypted.spec.ts",
+          "symbol": "bob joins an MLS-encrypted realm and decrypts alice's encrypted card content; survives reload; bob's own card projects back to alice",
+          "kind": "product",
+          "covers": "真实成员加入与跨成员解密；具名变体覆盖 501 条前后历史及两种订阅传输的读取成本"
+        },
+        {
+          "path": "cotest/e2e/tests/joint/direct-conversation-live.spec.ts",
+          "symbol": "cross-station Direct Conversation preserves encrypted Chat and Topic state across participants and reload",
+          "kind": "product",
+          "covers": "真实跨站 Direct 创建、双向加密 Chat、Topic 与重载"
+        },
+        {
+          "path": "cotest/e2e/tests/messaging/mls-admission-cost.spec.ts",
+          "symbol": "NET-04 ten stable encrypted Realms share device reads after an ordinary message and Account Data update",
+          "kind": "product",
+          "covers": "十个加密 Realm 的普通消息、无关偏好更新和后续读取次数"
+        },
+        {
+          "path": "cotest/e2e/tests/discovery/contact-request-ui.spec.ts",
+          "symbol": "Contacts page and sidebar share the shell's in-flight list and fresh result @fully-implemented",
+          "kind": "product",
+          "covers": "首次并发、重开与显式刷新联系人列表"
+        },
+        {
+          "path": "cotest/e2e/tests/discovery/contact-request-ui.spec.ts",
+          "symbol": "NET-05 Contacts backs off after transport failures and resumes its foreground interval",
+          "kind": "product",
+          "covers": "三次受控传输失败后的退避、真实读取恢复和下一次正常前台轮询"
+        },
+        {
+          "path": "inkson/src/realm_events_engine/own_live/sidecar_tests.rs",
+          "symbol": "same_host_discovery_catches_busy_sixty_fifth_and_new_private_streams",
+          "kind": "live",
+          "covers": "真实回环传输上持续活跃、第 65 条以及随后新增流的共享快照与定向扫描"
+        },
+        {
+          "path": "inkson/src/realm_events_engine.rs",
+          "symbol": "five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_outage",
+          "kind": "live",
+          "covers": "五个 Agent 中一个目标失败，随后共享快照不可用；恢复时只重读失败目标"
+        }
+      ],
       "engineering_checks": [
         "Measure user-visible updates, concurrent subscription ownership, backfill, retries and cancellation on the same browser and native builds."
       ],
@@ -21,7 +76,7 @@
         "AV-UI-BOUND：冻结构建、设备和普通/Sidecar混合大历史规模；实际WASM消息DOM保持实现上限（当前窗口最多120条），输入、滚动、取消、定位旧消息/回最新持续响应；覆盖可变正文、图片晚到与生成预览增长的阅读锚点，留主线程长任务/交互延迟证据。独立浏览器presentation夹具与native测试不能代替真实账号完整历史验收。",
         "AV-UI-INVALIDATION：UI重绘、opaque cursor/presence等bookkeeping不得重复fold/decrypt/merge或唤醒creator；accepted完整Event无需改变cursor即可更新，revision/redaction/Poll与exact current变化自动安装；账号、scope、head、历史签名、MLS及权限变化仍重验和撤权拒显。含大历史首次重建的分批响应预算，不能只以DOM窗口证明验证/持久化有界。",
         "AV-UI-LIVE：原卡片普通消息无需刷新自动可见，分别留accepted、执行完成、客户端安装/验证和可见证据，并验双用户无私密披露；`encryption_policy_pending`或不完整current cut保持失败关闭，独立恢复，不能默认策略或用历史合成current。",
-        "AV-MODE/ROSTER/ROUTE/EXEC/OBS：补齐跨站受权 mode current、远端 PCR 及 runtime 第三方完整 participation 观察；保持 controller-only exact CAS、群路由、Sidecar 自动派生成员和失败关闭，验转换在途、附件/编辑 scope、private 强提及无触发和 owner Direct/Sidecar 私有。",
+        "AV-MODE/ROSTER/ROUTE/EXEC/OBS：补齐跨站 Realm 的受权 interaction mode current、远端 PCR 和第三方运行时观察。对于 controller 的私有 participation selection，本站以当前选择与目标治理状态共同约束动作；独立治理站缺少可验证的 selection 时应拒绝并验证零写入。v1 未登记跨站获取该 selection 的操作，见[规范约束](../../../arkret-spec/spec/v1/zh/conformance/conformance-profiles.md)；保持 controller-only exact CAS、群路由、Sidecar 自动派生成员和失败关闭，验转换在途、附件/编辑 scope、private 强提及无触发和 owner Direct/Sidecar 私有。",
         "保留上游逐CommitStream后台维护、Sidecar草稿current路由与task生命周期恢复；和本地Bound current发布、持久会话fence共同验证，大历史预算与完整跨站矩阵仍未验收。",
         "**NET-01 WebSocket优先与单owner。** 合法完整descriptor+bundle且健康ready时，三类订阅均选WebSocket，稳定阶段同selector的HTTP订阅请求为0；慢握手可有界临时HTTP保活，ready后先释放HTTP consumer再打开对应socket channel。缺广告/不合法descriptor、代理或Upgrade失败、channel拒绝/配额耗尽时在其合法范围降级；连接错误按§8.1精确执行1002/1009立即HTTP并等descriptor变化或显式重试、1008至多一次fresh grant+fresh socket、1001/1012遵守drain及三次无welcome预算。HTTP恢复与WebSocket恢复都不产生双consumer、不重置其它channel cursor、不补发离线Signal；native和浏览器均证明实际路径。",
         "**NET-02 失效与发现公平性剩余矩阵。** 跨批次20提示只追赶1轮已闭合；仍须在当前实际传输中验证相同position冲突、治理/披露/成员变化、resync/unauthorized/quarantine/control不被内容去重跳过。超过64条可见stream的第65条及后续新增流，在既有30秒发现周期加必要网络/处理时间内可被发现和追赶；健康WebSocket仍保唯一发现兜底，busy流不得饿死其它流。周期发现、控制处理与按需取材分开计数。",
@@ -297,24 +352,95 @@
     {
       "task": "2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
       "criteria_count": 4,
-      "criteria_sha256": "b3e0c953ed38f7caf077b78700baf31007dd8a16985bae7ad46ae33a7d67a359",
-      "spec_refs": [],
+      "criteria_sha256": "56ff63ad4ab8053d7cad7ab983eb9b85730ac2d330fab076d22e3dec3ce0f4c4",
+      "spec_refs": [
+        "arkret-spec/spec/v1/zh/authz/constraint-schema.md",
+        "arkret-spec/spec/v1/zh/authz/capabilities.md"
+      ],
       "source_refs": [
         "arkret-work/tasks/impl-active/2026-10-18-2223-core-constraint-positive-consumer-evidence.md",
-        "coland/Cargo.toml",
-        "garth/Cargo.toml",
-        "inkson/Cargo.toml",
         "arkret-rust-sdk/crates/policy/src/grant_evaluation.rs",
-        "coland/crates/storage/src/grant_evaluation.rs"
+        "arkret-rust-sdk/crates/policy/src/grant_authority.rs",
+        "coauth/crates/backend/src/handlers/arkret/session_grant/budget.rs",
+        "coland/crates/storage-postgres/src/committed_disclosure.rs",
+        "coland/crates/storage-postgres/src/object_projection_reads.rs",
+        "inkson/src/views/global_search.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "cotest/src/scenarios/session_budget_live.rs",
+          "symbol": "session_budget_survives_live_issuer_refresh_and_station_restart",
+          "kind": "live",
+          "covers": "Device issuer anchors and a committed message across refresh and restart."
+        },
+        {
+          "path": "cotest/src/scenarios/agent_runtime_live/content_grant_evidence.rs",
+          "symbol": "agent_message_advances_only_its_own_session_budget",
+          "kind": "live",
+          "covers": "Agent message refusal, durable commit and independent Agent and controller session activity."
+        },
+        {
+          "path": "coauth/crates/backend/src/handlers/arkret/tests.rs",
+          "symbol": "session_budget_tracks_only_first_confirmed_business_outcome",
+          "kind": "product",
+          "covers": "Concurrent receipt deduplication, rollback and late confirmation after logout."
+        },
+        {
+          "path": "cotest/src/scenarios/agent_runtime_live/content_mls_evidence.rs",
+          "symbol": "committed_ciphertext_obeys_the_actual_message_encryption_condition",
+          "kind": "live",
+          "covers": "A member and an Agent read the same committed MLS original under opposite encryption conditions."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "unproved_parent_session_budget_cannot_authorize_an_unbounded_child",
+          "kind": "product",
+          "covers": "An unproved parent session budget cannot issue an unrestricted child grant."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "assigned_strand_field_rule_tracks_committed_relations",
+          "kind": "product",
+          "covers": "Committed Strand assignment gates the same write before and after assignment."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "realm_projection_resolves_the_actual_controller_from_the_accepted_root",
+          "kind": "product",
+          "covers": "Current root controller and ordinary reader on the Realm projection."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "committed_plain_message_proves_the_encryption_condition_on_its_own_selector",
+          "kind": "product",
+          "covers": "Read the canonical accepted plaintext under opposite encryption conditions."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "strand_projection_masks_signed_source_fields_at_the_read_cut",
+          "kind": "product",
+          "covers": "Redact and omit plaintext list fields, including the fallback for unconfigured hash."
+        },
+        {
+          "path": "inkson/src/views/global_search/session_tests.rs",
+          "symbol": "native_search_applies_sensitive_body_rules_before_query_matching",
+          "kind": "product",
+          "covers": "Native search matches only permitted rendered plaintext."
+        },
+        {
+          "path": "coland/crates/storage-postgres/tests/capability_constraint_admission.rs",
+          "symbol": "same_scope_child_preserves_parent_selector_at_admission",
+          "kind": "product",
+          "covers": "Exact scope at regrant admission and omitted terminal permission."
+        }
+      ],
       "engineering_checks": [
         "Bind issuer-supplied temporal facts and constraint decisions to real consumers and verify redaction, hashing or omission at the plaintext output."
       ],
       "remaining_scenarios": [
-        "CP-C1：按0173修正Temporal evaluation_class与缓存依赖，在唯一SDK与实际consumer接入原授权接受、issuer原会话起点及单调活动事实；复用issuer ledger和既有认证部署内路径，不建立Station本地session authority或客户端heartbeat授权。区分明确无活动与事实缺失、sessionless与缺session、局部grant失败与issuer终态；覆盖UTC月末／零时长／准点到期、四种effect、跨grant与父级上限、刷新／重连／真实重启、迟到／并发／重放／时钟回退、跨完整Account／Device／Agent holder与撤销。源码中的Unknown不能当正向支持；静态规范fixture不能替代真实签发、耐久恢复与业务消费，缺事实继续unknown且拒绝类不消失。",
-        "CP-C2：沿实际目标核10个condition及authority scope／path的现行生产判据、当前来源、收窄／终端child与作用范围；确认缺口后在唯一SDK／实际事务consumer修复，不能以字段搜索无caller判死代码。",
-        "CP-C3：对真实明文输出方核sensitive_fields／handling，分别证明redact／hash／omit不泄漏原值、不可执行处理时omit及E2EE成员侧责任；共享matcher允许和普通对象redaction不算实现证据。",
+        "CP-C1 部分验收。本人设备在本地 Realm 发消息已有跨服务正向、局部到期、独立 grant、重复、故障补投和刷新／重启证据。Coauth 已验证注销后的迟到确认、凭据到期瞬间的查询与确认、并发重复确认和时钟回退。Agent 首次拒绝、独立授权成功、主人会话隔离及新拒绝不续期已验证。父授权会话依据缺失时，签发无时限子授权已验证拒绝且无写入。剩余为已验证无会话的服务操作、父预算下合规子授权的成功消费和其它签发方终态（如设备撤权后的联测）。读取交付等待单独复审。[跨服务范围](../../reports/engineering/2026-12-03-2223-cross-service-session-budgets.md)",
+        "CP-C2：成员设备和 Agent 对同一加密原件的条件读取已通过双服务验收。responsible、guardian 与 actor container 仍缺已绑定到目标的权威依据。DID 路径等待规范裁决。",
+        "CP-C3：Coland 的 Strand 列表已验证标题打码、摘要删除及 hash 配置缺失时删除标题。Inkson 原生搜索也验证了先处理字段再匹配。Chrome 已验证真实 MLS 解密后的搜索，打码词命中同一事件，原词零命中。剩余为其它声明支持的明文入口。",
         "CP-C4：将真实正向／拒绝／unknown证据与声明绑定，复核跨平台依赖及必要资源成本；未知部署使用如实保留，不虚构全量core、HTTP／浏览器或joint通过。"
       ]
     },
