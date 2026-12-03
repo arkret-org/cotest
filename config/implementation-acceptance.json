@@ -1,97 +1,6 @@
 {
   "tasks": [
     {
-      "task": "2026-08-29-2134-retained-http-product-sdk-wiring.md",
-      "criteria_count": 5,
-      "criteria_sha256": "7869e791d1f4569d98e805777ab37a2b600d924ade44714f7127b5d60590b3eb",
-      "spec_refs": [
-        "arkret-spec/spec/v1/artifacts/registry/operation-registry.json"
-      ],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/2026-08-29-2134-retained-http-product-sdk-wiring.md",
-        "arkret-rust-sdk/Cargo.toml",
-        "coland/Cargo.toml",
-        "garth/Cargo.toml",
-        "inkson/Cargo.toml",
-        "coauth/Cargo.toml",
-        "codmin/Cargo.toml",
-        "flagon/Cargo.toml"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Compare registered operations with SDK callers and product entry points."
-      ],
-      "remaining_scenarios": [
-        "按当前 registry 为上述历史候选逐行列出 operation、responder、SDK 方法、生产 caller、产品入口、验证来源与实际剩项；已存在的方法复用，已退役项移除，不能仅凭原始 fetch 或方法定义声称产品接通。",
-        "Gate/Self/Contact/Realm 的实际缺口按领域接通 Garth/Inkson/Codmin 或合适共享客户端；wire DTO 来自 SDK，不在产品拼 canonical URL。公开 Realm Directory 读取只在发现具体缺口后纳入本工作包。",
-        "按现行Contact current-state／scope_update／current_refresh合同核真实双边caller差集及grant实例／closure；不得恢复连续checkpoint、same-sequence永久fork或旧mirror前置。已由[CC0712](../impl-done/2026-10-21-0819-contact-current-state-production.md)交付的SDK／产品／耐久幂等不重复持有；无新差集则以引用关闭该子项，完整joint仍0900。",
-        "peer account-status/MLS material 有实际 federation 发起端和签名/失败恢复；organization registration 部署运维产品入口按实际需求继续核对（五方法SDK与授权子边界已由OR交付）；open/provider 不强行加入 Inkson UI。",
-        "产品/SDK 成功路径有当前源码真实证据，原始 HTTP 保留负向 contract；仅运行受影响目标的有效门禁，最后保存 SHA/features/SUT 与具名验收结果。"
-      ]
-    },
-    {
-      "task": "2026-09-06-0915-protocol-fixtures-mock-and-api-test-convergence.md",
-      "criteria_count": 4,
-      "criteria_sha256": "e976a04b163069c2d23a7d8d600e6a15377e7470477ef4eff9f780369dea8ccf",
-      "spec_refs": [
-        "arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json",
-        "arkret-spec/spec/v1/zh/extensions/realm-actors.md",
-        "arkret-spec/spec/v1/zh/identity/contact-and-direct-conversation.md",
-        "arkret-spec/spec/v1/zh/identity/consent-model.md",
-        "arkret-spec/spec/v1/zh/sync/authority-commit-log.md"
-      ],
-      "source_refs": [
-        "arkret-rust-sdk/crates/wire/src/authority_commit.rs",
-        "arkret-rust-sdk/tools/spec-codegen/src/runtime_contracts.rs",
-        "coland/crates/http/src/state/authority_handoff.rs",
-        "garth/src/call_invitation.rs",
-        "inkson/src/event_submit/message_authoring.rs",
-        "cotest/src/conformance/applet_install.rs",
-        "cotest/scripts/run-joint-e2e.ps1",
-        "arkret-work/reports/acceptance/2026-11-27-circle-removal-and-protocol-simplification.md",
-        "cotest/api-only-migration.json",
-        "cotest/scripts/run-api-only-native-migrations.py",
-        "cotest/e2e/helpers/coland-api.ts",
-        "cotest/e2e/tests/identity/oidc-login-flow.spec.ts",
-        "cotest/e2e/tests/identity/consent-grant.spec.ts"
-      ],
-      "tests": [
-        {
-          "path": "arkret-rust-sdk/crates/schema/tests/capability_registry_contract.rs",
-          "symbol": "only_registered_creation_approvals_use_an_explicit_administrator_grant",
-          "kind": "contract",
-          "covers": "正式 descriptor 的 RealmActor 单创建、审批 carrier 和 RealmAdmin 资格，不替代真实创建事务。"
-        },
-        {
-          "path": "cotest/tests/direct_conversation_founding_live.rs",
-          "symbol": "cross_station_contact_round_founds_direct_conversation",
-          "kind": "live",
-          "covers": "真实两站 Direct 创建、原 binding 与全阶段治理搬迁拒绝，须用最终同源 SUT 复验。"
-        },
-        {
-          "path": "cotest/crates/inkson-client-tests/tests/message_send_production.rs",
-          "symbol": "ordinary_local_authoring_recovers_real_accepted_unknown_after_cold_reopen",
-          "kind": "live",
-          "covers": "真实产品发送、私有 MLS、unknown 冷恢复原 Event/Commit 与收件人解密，不从登记认定已执行。"
-        },
-        {
-          "path": "cotest/crates/inkson-client-tests/tests/consent_current_production.rs",
-          "symbol": "actual_pcr_authority_live_verdicts",
-          "kind": "live",
-          "covers": "真实独立 PCR 锚和已签 current 的生产 Consent 消费，不能借旧组合追认最终来源。"
-        }
-      ],
-      "engineering_checks": [
-        "Trace each current manifest entry and supporting test through the unfiltered migration runner and the release selection. Keep retired entries identifiable in the historical comparison."
-      ],
-      "remaining_scenarios": [
-        "按现行规范检查生产消费者、fixture、mock 与拒绝路径；移除退役正例，确认合法分支、原件来源和持久效果。同步生成物并在受影响的 native／WASM 目标复验。",
-        "对照旧 11／13 与现行具名入口并记录变化依据，保留原选择记录与适用覆盖下限。无筛选 joint／release 须实际强制执行全部现行入口且零空选／跳过；三站结果与最终跨仓发布组合复用[第五阶段](../impl-tailin/05-release-and-deployment.md#joint)。",
-        "将 Cotest 的 signedEventEnvelope、批量返回值、更新签名和直接修改 payload 的调用点接入生成类型。按现行 schema 对账订阅帧／设备消息的两份旧 Inkson fixture；合法往返及错误 kind／字段均走正式解码。[现行签名辅助](../../../cotest/e2e/helpers/coland-api.ts)",
-        "按现行测试名逐项核回访登录原七组、account-data 正例、跨站 Contact 配额、邀请接收的设备 fixture 及 Consent F18 的时钟证据。核 F18 的原签窗口、接纳及首次读取时刻和有效权限变化；保留到期后的原许可记录。只补实际缺少的执行入口。对账第十五轮 SDK 生成门首次失败，记录涉及的来源与修正，供第一至三阶段复验。"
-      ]
-    },
-    {
       "task": "2026-09-06-1725-joint-e2e-inkson-decoupling-and-provisioning-convergence.md",
       "criteria_count": 13,
       "criteria_sha256": "203d39ef7bbec358ee37ce6c7c8aa7fed6464bbea96b715cc44a73e514422b06",
@@ -637,12 +546,13 @@
     },
     {
       "task": "2026-11-15-1805-test-code-value-cleanup.md",
-      "criteria_count": 3,
-      "criteria_sha256": "a56ed979dba9ce33ec40b1c55a399a983f972d1d7393e32e65d878512ba55d7f",
+      "criteria_count": 4,
+      "criteria_sha256": "4577fbb695857120b82ad1fe80fb85c1debdd81cea1991c3c0da25345847b57c",
       "spec_refs": [],
       "source_refs": [
         "arkret-work/tasks/impl-active/2026-11-15-1805-test-code-value-cleanup.md",
-        "arkret-rust-sdk/crates/models-integration/src/artifacts_applet.rs"
+        "arkret-rust-sdk/crates/models-integration/src/artifacts_applet.rs",
+        "cotest/e2e/helpers/coland-api.ts"
       ],
       "tests": [],
       "engineering_checks": [
@@ -651,7 +561,8 @@
       "remaining_scenarios": [
         "核 Applet 整体快照、专用错误类型和导出；把仍有价值的断言迁到正式入口后删除孤立整链。保留裁决确认的 Sidecar 列表、公开查询、别名与部署预留。",
         "逐项复核公共通知折叠归 Garth、本机已读／审批归 Inkson；邀请域名 63／64 边界、受管设备签名头、Gateway 广告、恢复公钥算法声明在真实消费者一致。两个 MLS 收尾路由由 2133 接线。",
-        "对旧矩阵仍开放或部分交付的候选按目前调用者决定去留，保护独立协议／事务／平台差异。每批验证实际成功与拒绝无部分写入，并在最终源码完成受影响 native、WASM 和 feature 回归。"
+        "对旧矩阵仍开放或部分交付的候选按目前调用者决定去留，保护独立协议／事务／平台差异。每批验证实际成功与拒绝无部分写入，并在最终源码完成受影响 native、WASM 和 feature 回归。",
+        "将 Cotest 正向测试的单笔、批量签名及重签辅助接入生成的 Event 类型，核对直接修改 payload 的调用方；保留刻意构造非法 wire 的负例，并用正式解码验证合法输入。"
       ]
     },
     {
