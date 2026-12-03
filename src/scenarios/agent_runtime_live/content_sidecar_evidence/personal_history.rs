@@ -12,18 +12,16 @@ use crate::scenarios::protocol_payloads::snapshot_head_disclosure::{
     account_detail_frame, by_ref_request, realm_detail,
 };
 
+fn window_filter(realm: &RealmId, stream: &CommitStreamRef) -> serde_json::Value {
+    json!({"realm_ids":[realm], "stream_refs":[stream], "max_window_event_count":1})
+}
+
 async fn issued(
     client: &TestActorClient,
     realm: &RealmId,
     stream: &CommitStreamRef,
 ) -> Result<RealmStreamWindow> {
-    let frame = account_detail_frame(
-        client,
-        json!({
-            "realm_ids":[realm], "stream_refs":[stream], "max_window_event_count":1,
-        }),
-    )
-    .await?;
+    let frame = account_detail_frame(client, window_filter(realm, stream)).await?;
     let entry = realm_detail(&frame, realm.as_str())?;
     let [window] = entry
         .streams
@@ -50,7 +48,7 @@ async fn delivered(
     http_cut: &RealmStateSnapshot,
     requested: &RealmStreamWindow,
     owner: bool,
-) -> Result<RealmStreamWindow> {
+) -> Result<(RealmStreamWindow, String)> {
     use arkret_models_collaboration::sync_frames::websocket::{
         WebSocketAccountOpenParameters, WebSocketDataPayload, WebSocketOpenParameters,
         WebSocketServerFrame,
@@ -68,9 +66,7 @@ async fn delivered(
         "private-history-agent"
     };
     let params = WebSocketAccountOpenParameters {
-        filter: Some(serde_json::from_value(
-            json!({"realm_ids":[realm],"stream_refs":[target],"max_window_event_count":1}),
-        )?),
+        filter: Some(serde_json::from_value(window_filter(realm, target))?),
         ..Default::default()
     };
     socket::open(
@@ -123,19 +119,51 @@ async fn delivered(
     ensure!(
         &tail.commit().stream_ref == target && tail.commit().commit_id == window.head_commit_ref
     );
+    check_selected_detail(&entry, http_cut, target, owner)?;
+    ensure!(
+        entry
+            .current
+            .as_ref()
+            .is_some_and(|state| state.stream_heads.iter().any(|h| &h.stream_ref == target)),
+        "missing selected private head"
+    );
+    let after = frame.cursor.context("original Account window cursor")?;
+    socket::finish(&mut connection).await?;
+    Ok((window.clone(), after))
+}
+
+fn check_selected_detail(
+    entry: &arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry,
+    http_cut: &RealmStateSnapshot,
+    target: &CommitStreamRef,
+    owner: bool,
+) -> Result<()> {
     ensure!(
         entry.unavailable.is_none()
             && entry.member_roster.is_none()
             && entry.account_data.is_none()
             && entry.state_at_window_start.is_none()
             && entry.event_states.is_none()
-            && entry.summary.is_none(),
-        "unrelated projection in a selected private window"
+            && entry.summary.is_none()
+            && entry.unread_notifications.is_none(),
+        "unrelated or unavailable projection in a selected private window"
     );
-    let state = entry
-        .current
-        .as_ref()
-        .context("current selected by the private window")?;
+    ensure!(
+        entry
+            .streams
+            .iter()
+            .flatten()
+            .all(|window| &window.stream_ref == target)
+            && entry
+                .committed_events
+                .iter()
+                .flatten()
+                .all(|row| &row.commit().stream_ref == target),
+        "private window returned an unselected stream or committed event"
+    );
+    let Some(state) = &entry.current else {
+        return Ok(());
+    };
     let [reference] = http_cut
         .history_basis
         .as_ref()
@@ -145,8 +173,7 @@ async fn delivered(
     else {
         bail!("expected one verified creation dependency");
     };
-    ensure!(state.realm_id==*realm && state.stream_heads.iter().any(|h|&h.stream_ref==target)
-            && state.stream_heads.iter().all(|h|&h.stream_ref==target || (owner && h.stream_ref==reference.stream_ref)),
+    ensure!(state.realm_id==http_cut.realm_id && state.stream_heads.iter().all(|h|&h.stream_ref==target || (owner && h.stream_ref==reference.stream_ref)),
             "physical current advertised an unreadable stream head");
     for current in &state.entries {
         let arkret_wire::CurrentState::Value {
@@ -166,8 +193,87 @@ async fn delivered(
             );
         }
     }
-    socket::finish(&mut connection).await?;
-    Ok(window.clone())
+    Ok(())
+}
+
+/// Resume the original Account cursor on the same endpoint after a different Sidecar was created.
+async fn resume_agent_window(
+    station: &crate::harness::ArkretServer,
+    client: &TestActorClient,
+    cut: &RealmStateSnapshot,
+    target: &CommitStreamRef,
+    after: String,
+) -> Result<()> {
+    use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrameKind;
+    use arkret_models_collaboration::sync_frames::websocket::{
+        WebSocketAccountOpenParameters, WebSocketChannelControlPayload, WebSocketDataPayload,
+        WebSocketOpenParameters, WebSocketServerFrame,
+    };
+    use arkret_wire::websocket_binding::WebSocketOperationId;
+
+    use crate::scenarios::websocket_live as socket;
+
+    let (mut connection, _) = socket::authenticated(station, client).await?;
+    let channel = "private-history-agent-resume";
+    socket::open(
+        &mut connection,
+        channel,
+        WebSocketOpenParameters::Account(WebSocketAccountOpenParameters {
+            after: Some(after),
+            catchup: Some(true),
+            filter: Some(serde_json::from_value(window_filter(
+                &cut.realm_id,
+                target,
+            ))?),
+            ..Default::default()
+        }),
+        WebSocketOperationId::AccountStreamSubscribe,
+    )
+    .await?;
+    tokio::time::timeout(socket::WAIT, async {
+        loop {
+            match socket::next(&mut connection).await? {
+                WebSocketServerFrame::Data {
+                    channel_id,
+                    payload: WebSocketDataPayload::Account(frame),
+                } if channel_id == channel => {
+                    frame.validate()?;
+                    if let Some(details) = &frame.realms {
+                        for (realm_id, entry) in &details.entries {
+                            ensure!(
+                                realm_id == cut.realm_id.as_str(),
+                                "unselected Realm in Agent continuation"
+                            );
+                            check_selected_detail(entry, cut, target, false)?;
+                        }
+                    }
+                }
+                WebSocketServerFrame::ChannelControl {
+                    channel_id,
+                    payload: WebSocketChannelControlPayload::Account(frame),
+                    ..
+                } if channel_id == channel => {
+                    frame.validate()?;
+                    ensure!(
+                        frame.interrupt()?.is_none(),
+                        "Agent continuation interrupted: {:?}",
+                        frame.kind
+                    );
+                    if frame.kind == AccountSubscribeFrameKind::CatchupComplete {
+                        return Ok::<(), anyhow::Error>(());
+                    }
+                }
+                WebSocketServerFrame::ChannelControl {
+                    channel_id,
+                    payload: WebSocketChannelControlPayload::Heartbeat(_),
+                    ..
+                } if channel_id == channel => {}
+                _ => bail!("unexpected frame on the Agent Account continuation"),
+            }
+        }
+    })
+    .await??;
+    socket::finish(&mut connection).await
 }
 
 async fn verify_home_signature(
@@ -425,8 +531,9 @@ pub(super) async fn verify(
     let owner_http = issued(h, realm, &stream).await?;
     let agent_source = verify_cut(a, realm, &agent_http, create, false).await?;
     let owner_source = verify_cut(h, realm, &owner_http, create, true).await?;
-    let agent_window = delivered(station, a, &agent_source, &agent_http, false).await?;
-    let owner_window = delivered(station, h, &owner_source, &owner_http, true).await?;
+    let (agent_window, agent_after) =
+        delivered(station, a, &agent_source, &agent_http, false).await?;
+    let (owner_window, _) = delivered(station, h, &owner_source, &owner_http, true).await?;
     let agent_cut = verify_cut(a, realm, &agent_window, create, false).await?;
     let owner_cut = verify_cut(h, realm, &owner_window, create, true).await?;
     ensure!(agent_cut.snapshot_id != owner_cut.snapshot_id);
@@ -457,6 +564,7 @@ pub(super) async fn verify(
     );
     ensure!(verify_cut(a, realm, &agent_window, create, false).await? == agent_cut);
     ensure!(verify_cut(h, realm, &owner_window, create, true).await? == owner_cut);
+    resume_agent_window(station, a, &agent_cut, &stream, agent_after).await?;
     let leave = membership(owner, agent, realm, sidecar, &enroll.event_id, false).await?;
     let scope = CursorScope::CommitStream {
         service_id: Some(agent.agent_account.station_id.clone()),
@@ -503,7 +611,7 @@ pub(super) async fn verify(
         ensure!(FileStore::open(&db)?.load(scope.clone()).await?.as_ref() == Some(&checkpoint));
     }
     println!(
-        "[personal-sidecar-history] http_windows=2 ws_owner=1 ws_agent=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
+        "[personal-sidecar-history] http_windows=2 ws_owner=1 ws_agent=1 ws_agent_resume=1 agent_source=1 owner_ranges=2 independent_pcr=1 durable_checkpoint=1 old_refs_denied=2 create={}",
         create.event_id
     );
     Ok(())
