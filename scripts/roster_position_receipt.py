@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import unquote, urlsplit
 
 
 QUERY = """
@@ -59,7 +60,12 @@ def read(role):
     args = ['psql', '-XqAt', '-v', 'ON_ERROR_STOP=1']
     for name in ('realm', 'controller', 'agent'):
         args.extend(['-v', name + '=' + os.environ['ROSTER_' + name.upper()]])
-    env = dict(os.environ, PGDATABASE=os.environ['ROSTER_' + role + '_DB'],
+    database = urlsplit(os.environ['ROSTER_' + role + '_DB'])
+    if database.scheme not in ('postgres', 'postgresql') or not database.hostname:
+        raise RuntimeError(role + ' inventory: database URI unavailable')
+    env = dict(os.environ, PGHOST=database.hostname, PGPORT=str(database.port or 5432),
+               PGUSER=unquote(database.username or ''), PGPASSWORD=unquote(database.password or ''),
+               PGDATABASE=unquote(database.path.lstrip('/')), PGCONNECT_TIMEOUT='5',
                PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=10000')
     proc = subprocess.run(args, input=QUERY, text=True, capture_output=True, env=env)
     if proc.returncode:
@@ -118,4 +124,9 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception as error:
+        classification = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+        Path(sys.argv[1]).write_text(json.dumps({'diagnostic_error': classification}) + '\n')
+        raise SystemExit(1)
