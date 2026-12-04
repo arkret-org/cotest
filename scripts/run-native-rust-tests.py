@@ -139,6 +139,11 @@ def native_child(command: list[str], *, artifact_root: Path = EVIDENCE_ROOT) -> 
 
 
 def isolated_native_child(command: list[str], environment: dict[str, str], artifact_root: Path) -> int:
+    # Cargo supplies its own path to test executables even when the caller
+    # selected a different launcher for nested builds.
+    nested_cargo = environment.pop("COTEST_NATIVE_INHERITED_CARGO", None)
+    if nested_cargo:
+        environment["CARGO"] = nested_cargo
     inherited = environment.get(CLIENT_CONFIG_SCOPE)
     if inherited is not None:
         root = Path(inherited)
@@ -271,6 +276,8 @@ def run(command: list[str], *, cargo_messages: Path | None = None,
         for private_key in (key, ca_key):
             private_key.chmod(0o600)
         environment = os.environ.copy()
+        if environment.get("CARGO") and Path(command[0]).stem.lower() == "cargo":
+            environment["COTEST_NATIVE_INHERITED_CARGO"] = environment["CARGO"]
         environment.setdefault("COTEST_PYTHON_BIN", sys.executable)
         environment.update({
             "COLAND_TLS_CERT_PATH": str(chain),
