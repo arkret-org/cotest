@@ -87,6 +87,11 @@ impl ManagedService {
                 ..Default::default()
             },
         );
+        // The registered Ghost provisioning action belongs to the Bridge profile.
+        // Include it in the package before deriving the epoch and publisher proof.
+        package
+            .claimed_profiles
+            .push(arkret_wire::ProfileId::APPLET_BRIDGE_V1.to_owned());
         package.requested_scopes = vec![
             arkret_wire::CapabilityActionId::APPLET_BOT_PROVISION.into(),
             arkret_wire::CapabilityActionId::APPLET_GHOST_PROVISION.into(),
