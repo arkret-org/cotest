@@ -124,12 +124,21 @@ impl Realm {
                 grant,
             )
             .await?;
-        let (mut group, genesis, ..) =
+        let (mut group, genesis, _, accepted_genesis) =
             crate::conformance::recovery_transaction_faults::activate_recovery_group(
                 &member,
                 &self.realm,
             )
             .await?;
+        human::wait_for_signed_member_cut(
+            &home.controller,
+            &governor.controller,
+            governor.station.service_id(),
+            self.realm.as_str(),
+            &accepted_genesis.commit,
+        )
+        .await
+        .context("home member verifies the governing MLS Genesis before receiving its Welcome")?;
         let (add, _) =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
                 &member, agent, &mut group, &genesis, None, false,
