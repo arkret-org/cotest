@@ -96,7 +96,7 @@ async fn seed(
             .account_data()
             .compare_and_set(
                 &AccountDataRecord {
-                    actor: account.principal_id.to_string(),
+                    actor: ActorId::account(account.clone()).canonical_key()?,
                     account_data_key: DATA_KEY.into(),
                     revision: 1,
                     payload: json!({"station": station}),
@@ -129,7 +129,7 @@ async fn seed(
         .sync_cursors()
         .upsert(&SyncCursorRecord {
             handle: cursor.clone(),
-            binding_subject: Some(account.principal_id.to_string()),
+            binding_subject: Some(account.canonical_key()?),
             device_id: Some(DEVICE.into()),
             session_id: None,
             service_id: account.station_id.clone(),
@@ -223,11 +223,12 @@ async fn verify_isolation(
         (left, right, a, b, "station-a"),
         (right, left, b, a, "station-b"),
     ] {
+        let actor = ActorId::account(fixture.account.clone()).canonical_key()?;
         ensure!(own.accounts().get(&fixture.account).await?.is_some());
         ensure!(own.accounts().get(&other.account).await?.is_none());
         ensure!(
             own.account_data()
-                .get(principal, DATA_KEY)
+                .get(&actor, DATA_KEY)
                 .await?
                 .context("account data")?
                 .payload["station"]
@@ -291,14 +292,13 @@ async fn verify_isolation(
                 == fixture.account.station_id
         );
         ensure!(peer.sessions().get(&fixture.token).await?.is_none());
-        ensure!(
-            own.sync_cursors()
-                .get(&fixture.cursor)
-                .await?
-                .context("own cursor")?
-                .service_id
-                == fixture.account.station_id
-        );
+        let cursor = own
+            .sync_cursors()
+            .get(&fixture.cursor)
+            .await?
+            .context("own cursor")?;
+        ensure!(cursor.service_id == fixture.account.station_id);
+        ensure!(cursor.binding_subject == Some(fixture.account.canonical_key()?));
         ensure!(peer.sync_cursors().get(&fixture.cursor).await?.is_none());
         ensure!(
             peer.device_messages()
@@ -405,6 +405,10 @@ async fn connect(url: &str) -> Result<PgPersistenceStore> {
 async fn same_core_two_station_accounts_never_merge_state_postgres_reopen() -> Result<()> {
     let left_database = TestDatabase::lease().await;
     let right_database = TestDatabase::lease().await;
+    ensure!(
+        left_database.url() != right_database.url(),
+        "independent Station leases must identify different databases"
+    );
     let left = connect(left_database.url()).await?;
     let right = connect(right_database.url()).await?;
     let a = seed(&left, left_database.url(), "station-a").await?;
