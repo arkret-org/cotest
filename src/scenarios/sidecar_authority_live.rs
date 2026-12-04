@@ -571,7 +571,7 @@ async fn exercise(
         CommitStreamRef::Sidecar { sidecar_id, .. } => sidecar_id.clone(),
         _ => unreachable!(),
     };
-    if let Some(agent) = &agent {
+    let (genesis_parent, genesis_position) = if let Some(agent) = &agent {
         let mut payload = json!({"agent_account_id":agent.agent_account, "membership":"join"});
         if sync_observer.is_some_and(|probe| probe.requires_private_agent_reply()) {
             payload["private_reply_allowed"] = json!(true);
@@ -592,14 +592,22 @@ async fn exercise(
             &mut enroll,
             controller.key.to_bytes(),
         )?;
-        submit_and_expect_commit(
+        let enrolled = submit_and_expect_commit(
             &controller.client,
             &controller.account,
             controller.device.as_str(),
             &enroll,
         )
         .await?;
-    }
+        ensure!(
+            enrolled.stream_ref == stream
+                && enrolled.previous_commit_ref.as_ref() == Some(&owner_head.head_commit_ref)
+                && enrolled.stream_position == owner_head.next_position
+        );
+        (enrolled.commit_id, enrolled.stream_position + 1)
+    } else {
+        (owner_head.head_commit_ref.clone(), owner_head.next_position)
+    };
     let view = controller.client.sdk().agent_sidecar_get(&sidecar).await?;
     let scope = arkret_wire::ScopeRef::Sidecar {
         realm_id: realm.clone(),
@@ -657,7 +665,9 @@ async fn exercise(
         probe.after_restart(&controller).await?;
     }
     ensure!(
-        accepted_genesis.stream_ref == stream && accepted_genesis.stream_position == 1,
+        accepted_genesis.stream_ref == stream
+            && accepted_genesis.stream_position == genesis_position
+            && accepted_genesis.previous_commit_ref.as_ref() == Some(&genesis_parent),
         "Sidecar MLS Genesis reused parent coordinates"
     );
     let ready = controller.client.sdk().agent_sidecar_get(&sidecar).await?;
