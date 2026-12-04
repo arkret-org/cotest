@@ -280,6 +280,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
       const savfoxContext = await browser.newContext();
       const savfox = await savfoxContext.newPage();
       const approvalDetailStatuses: number[] = [];
+      const custodyTraffic: string[] = [];
       inkson.on("response", (response) => {
         const path = new URL(response.url()).pathname;
         if (
@@ -510,6 +511,22 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           ).trim(),
         ).toBe(displayPairingCode(replacementPairing.pairingCode));
 
+
+        inkson.on("response", response => {
+          const path = new URL(response.url()).pathname;
+          const operation = path.includes("/content-recoveries/")
+            ? (path.endsWith("/manifest") ? "manifest" : "preparation")
+            : path.endsWith("/keys/backups") ? "backups"
+            : path.endsWith("/streams/scan") ? "scan"
+            : path.endsWith("/events/submit") ? "submit"
+            : path.includes("/blobs/") ? "blob"
+            : path.includes("/committed-events/") ? "original"
+            : undefined;
+          if (operation) custodyTraffic.push(operation + ":" + response.status());
+        });
+        inkson.on("framenavigated", frame => {
+          if (frame === inkson.mainFrame()) custodyTraffic.push("navigation");
+        });
         // ── Phase 6: approving the replacement supersedes the old binding ──
         await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
         await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
@@ -1381,6 +1398,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         }
       } finally {
         await unaddressedRuntimeContext?.close();
+        await testInfo.attach("replacement-custody-operations", { body: JSON.stringify(custodyTraffic), contentType: "application/json" });
         await secondController?.close();
         await savfoxContext.close();
       }

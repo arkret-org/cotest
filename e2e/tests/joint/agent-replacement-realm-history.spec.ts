@@ -35,7 +35,8 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     expect(oldMessage.payload).toHaveProperty("encrypted_content");
     const sourceId = String(oldMessage.event_id);
     await openSavfoxArkretChannel(oldGateway, oldBase!, oldToken!);
-    const first = await provisionAgent(controller, "history-" + randomUUID().slice(0, 8));
+    const slug = "history-" + randomUUID().slice(0, 8);
+    const first = await provisionAgent(controller, slug);
     await pairManagedSavfoxAgent(controller, oldGateway, first);
     await oldGateway.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(async () => {
@@ -43,6 +44,8 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
       return (await oldGateway.locator("body").innerText()).match(/Runtime_phase:\s*(\w+)/)?.[1]?.toLowerCase();
     }, { timeout: 90_000 }).toMatch(/^(stopped|disabled|idle|offline|disconnected)$/);
     await info.attach("old-listener-offline", { body: JSON.stringify({ realm, sourceId }), contentType: "application/json" });
+    await controller.goto("/agents", { waitUntil: "domcontentloaded" });
+    await controller.locator(".agent-admin-row").filter({ hasText: slug }).click();
     const renewed = controller.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/renew-pairing"));
     await controller.locator(".agent-admin-replace-runtime-button").click();
     await controller.locator(".agent-admin-replace-runtime-confirm-button").click();
