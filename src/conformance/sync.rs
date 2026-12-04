@@ -119,7 +119,7 @@ fn run_sidecar_checkpoint_consumers(fixture: &Value) -> Result<()> {
             test,
             "--",
             "--exact",
-            "--nocapture",
+            "--show-output",
         ])
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_MAKEFLAGS")
