@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { test } from "../../helpers/joint-fixture";
-import { addAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/agent-sidecar-product-ui";
+import { joinAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/agent-sidecar-product-ui";
 import { scanRealmStreamApi } from "../../helpers/coland-api";
 
 // Only a fresh gateway seeing the old plaintext counts as a successful read.
@@ -59,7 +59,10 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
       agentId: first.agentId, pairingRequestId: pair.pairing_request_id, pairingCode: pair.pairing_code,
       pairingLink: await controller.locator(".agent-admin-pairing-url").inputValue(),
     });
-    await addAgentToRealm(controller, realm, first.agentId);
+    await joinAgentToRealm(controller, realm, first.agentId);
+    const mode = controller.locator(".member-self-agent-row").filter({ hasText: slug })
+      .locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ });
+    await mode.click();
     const probe = "请读取本 Realm 之前的加密消息 " + sourceId;
     await jointUsers.alicePage.sendTimelineMentionMessage(realm, first.agentId, jointUsers.aliceSession.accountId.station_id, probe);
     let observedRequest = false;

@@ -228,7 +228,7 @@ export async function pairManagedSavfoxAgent(
 }
 
 
-export async function addAgentToRealm(
+export async function joinAgentToRealm(
   page: Page,
   realmId: string,
   agentId: string,
@@ -269,6 +269,10 @@ export async function addAgentToRealm(
       { timeout: 180_000 },
     );
   }
+}
+
+export async function addAgentToRealm(page: Page, realmId: string, agentId: string): Promise<void> {
+  await joinAgentToRealm(page, realmId, agentId);
   const agentRow = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
   await expect(agentRow).toBeVisible({ timeout: 120_000 });
   const reply = agentRow.getByRole("checkbox", { name: "Reply as agent", exact: true });
