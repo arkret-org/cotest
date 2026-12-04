@@ -425,15 +425,9 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let status = rejected.status().as_u16();
     let problem = rejected.json::<arkret_wire::Problem>().await?;
     ensure!(
-        matches!(status, 401 | 403 | 409)
-            && matches!(
-                problem.code(),
-                "device_revoked"
-                    | "device_revocation_pending"
-                    | "device_generation_fenced"
-                    | "unauthenticated"
-                    | "session_revoked"
-            ),
+        status == 401
+            && problem.code() == "auth_expired"
+            && problem.detail == "session device generation is no longer current",
         "revoked Device write returned {status} {}: {:?}",
         problem.code(),
         problem.detail
