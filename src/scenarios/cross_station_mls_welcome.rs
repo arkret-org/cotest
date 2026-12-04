@@ -714,6 +714,7 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
     while Utc::now() <= request.expires_at {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+    let mut first_query = None;
     let mut first_terminal = None;
     for cold in [false, true] {
         if cold {
@@ -753,32 +754,49 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
                 view.claim_request_id == request.claim_request_id,
                 "destination returned another claim ID (cold={cold})"
             );
+            // Passing the request deadline stops new allocations. This reserved
+            // claim has no consumption, revocation or governance closure.
             ensure!(
-                view.state == PeerKeyPackagesClaimQueryState::Revoked,
+                view.state == PeerKeyPackagesClaimQueryState::Claimed,
                 "destination claim state {:?} (cold={cold})",
                 view.state
             );
+            let original_value = serde_json::to_value(&original)?;
             ensure!(
-                serde_json::to_value(&view.claim_outcome)?
-                    == serde_json::to_value(Some(&original))?,
+                serde_json::to_value(&view.claim_outcome)? == original_value,
                 "destination claim original differs (cold={cold})"
             );
-            let terminal = serde_json::to_value(
-                view.terminal_receipt
-                    .context("missing destination terminal receipt")?,
-            )?;
-            if let Some(first) = &first_terminal {
+            let ledger =
+                super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?;
+            let rows = ledger["peer_keypackage_claims"]
+                .as_array()
+                .context("destination claim ledger")?;
+            let mut matching = rows.iter().filter(|row| {
+                row["source_id"] == source.station.service_id().as_str()
+                    && row["claim_request_id"] == request.claim_request_id.as_str()
+            });
+            let record = matching
+                .next()
+                .context("missing destination ledger entry")?;
+            ensure!(
+                matching.next().is_none()
+                    && record["request_digest"] == query.request_digest.as_str()
+                    && record["state"] == "claimed"
+                    && record["outcome"] == original_value
+                    && record["consume_receipt"].is_null()
+                    && record["terminal_receipt"].is_null(),
+                "destination ledger differs from the signed original (cold={cold})"
+            );
+            let complete_view = serde_json::to_value(&view)?;
+            if let Some(first) = &first_query {
                 ensure!(
-                    *first == terminal,
-                    "cold read changed the destination terminal receipt"
+                    *first == complete_view,
+                    "cold read changed the destination query"
                 );
             } else {
-                first_terminal = Some(terminal);
+                first_query = Some(complete_view);
             }
-            eprintln!(
-                "recovered reserved claim {} from source and destination cold={cold}",
-                request.claim_request_id
-            );
+            eprintln!("recovered the outstanding claim from source and destination cold={cold}");
             continue;
         }
         let (status, bytes) = peer_post(
