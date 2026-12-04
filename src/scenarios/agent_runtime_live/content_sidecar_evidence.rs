@@ -2119,9 +2119,7 @@ async fn exercise_sidecar(
     ];
     if matches!(
         case,
-        SidecarCase::RecipientWelcome
-            | SidecarCase::PersonalHistory
-            | SidecarCase::PersonalReadmission
+        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
     ) {
         requested.extend([
             ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
@@ -2136,24 +2134,30 @@ async fn exercise_sidecar(
     }
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(requested)?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
-    let mut provision_scope = requested_scope(&actions)?;
-    if !matches!(case, SidecarCase::OfflineHome) {
-        provision_scope.resources.push(serde_json::from_value(
-            json!({"kind":"realm","realm_id":realm}),
-        )?);
-    }
-    if !matches!(case, SidecarCase::ProjectHistory) {
-        provision_scope.resources.push(serde_json::from_value(
-            json!({"kind":"realm","realm_id":principal.pcr_realm_id}),
-        )?);
-    }
+    let provision_scope = if matches!(case, SidecarCase::RecipientWelcome) {
+        crate::scenarios::sidecar_authority_live::pending_agent_scope(
+            &principal.pcr_realm_id,
+            false,
+        )?
+    } else {
+        let mut provision_scope = requested_scope(&actions)?;
+        if !matches!(case, SidecarCase::OfflineHome) {
+            provision_scope.resources.push(serde_json::from_value(
+                json!({"kind":"realm","realm_id":realm}),
+            )?);
+        }
+        if !matches!(case, SidecarCase::ProjectHistory) {
+            provision_scope.resources.push(serde_json::from_value(
+                json!({"kind":"realm","realm_id":principal.pcr_realm_id}),
+            )?);
+        }
+        provision_scope
+    };
     let base = deployment.coauth.base_url();
     let database_url = &deployment.coauth.pg.connect_url;
     let issuer = if matches!(
         case,
-        SidecarCase::RecipientWelcome
-            | SidecarCase::PersonalHistory
-            | SidecarCase::PersonalReadmission
+        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
     ) {
         AgentSessionIssuer::BusinessCoauth { base, database_url }
     } else {
@@ -2314,12 +2318,12 @@ async fn exercise_sidecar(
             && view.sidecar.controller_account_id == deployment.account
     );
     ensure!(view.sidecar.source_realm_id == source_realm && view.desired_agent_ids.is_empty());
+    let mut membership = json!({"agent_account_id":agent.agent_account,"membership":"join"});
+    if !matches!(case, SidecarCase::RecipientWelcome) {
+        membership["private_reply_allowed"] = json!(true);
+    }
     let mut enroll = client
-        .author_event(
-            realm.as_str(),
-            "ak.sidecar.member.state",
-            json!({"agent_account_id":agent.agent_account,"membership":"join","private_reply_allowed":true}),
-        )
+        .author_event(realm.as_str(), "ak.sidecar.member.state", membership)
         .await?;
     enroll.scope_ref = ScopeRef::Sidecar {
         realm_id: realm.clone(),
@@ -2351,11 +2355,20 @@ async fn exercise_sidecar(
         .copied()
         .filter(|v| *v != "ak.message.create")
         .collect::<Vec<_>>();
-    let (read, claims) = if matches!(
+    let (read, claims) = if matches!(case, SidecarCase::RecipientWelcome) {
+        // The pending reader uses the initial Coauth session and its original
+        // read-only scope, from the same pairing as the disclosure fixture.
+        (
+            agent.runtime.clone(),
+            super::content_session_evidence::observed_issued_metadata(
+                database_url,
+                agent.runtime.session().credential(),
+            )
+            .await?,
+        )
+    } else if matches!(
         case,
-        SidecarCase::RecipientWelcome
-            | SidecarCase::PersonalHistory
-            | SidecarCase::PersonalReadmission
+        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
     ) {
         ordinary_agent_group_send::business_session(&deployment, &agent, &read_actions, &realm)
             .await?

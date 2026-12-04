@@ -261,7 +261,7 @@ struct SidecarStations<'a> {
     recovery_database: Option<&'a str>,
 }
 
-fn pending_agent_scope(
+pub(crate) fn pending_agent_scope(
     home_realm: &RealmId,
     include_private_reply: bool,
 ) -> Result<arkret_models_collaboration::events_payloads::agent::AgentKeyScope> {
