@@ -1,5 +1,5 @@
 //! Executable semantics for
-//! `ak.vector.federation.authority_forward_genesis_material.v1`
+//! `ak.vector.federation.authority_forward_mls_material.v1`
 //! (`encryption-and-audit.md` §5.1.1 and §5.1.2, decisions 0119 and 0123).
 //!
 //! The creator is the human-device producer of the shared forwarding world:
@@ -48,11 +48,11 @@ use super::{
 };
 
 pub const VECTOR_ID_AUTHORITY_FORWARD_GENESIS_MATERIAL: &str =
-    "ak.vector.federation.authority_forward_genesis_material.v1";
+    "ak.vector.federation.authority_forward_mls_material.v1";
 pub const AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT: &str =
-    "ak.suite.federation.authority_forward_genesis_material.v1";
+    "ak.suite.federation.authority_forward_mls_material.v1";
 
-const FIXTURE: &str = "federation-authority-forward-genesis-material-fixture.json";
+const FIXTURE: &str = "federation-authority-forward-mls-material-fixture.json";
 const PEER_REQUEST: &str =
     "schemas/authority-commit-operations.schema.json#/$defs/peer_submit_request_body";
 const MATERIAL_SCHEMA: &str =
@@ -131,9 +131,10 @@ pub fn run_authority_forward_genesis_material_suite() -> Result<SuiteExecutionRe
     let fixture = load_fixture_value(FIXTURE)?;
     verify_fixture_identity(&fixture)?;
     verify_decision_point_evidence(&fixture, &DECISION_POINTS)?;
+    let scripts = scripted_cases(&fixture, &EXECUTED_CASES)?;
     let world = World::load(&fixture)?;
     let mut results = Vec::new();
-    for (name, variants) in scripted_cases(&fixture, &EXECUTED_CASES)? {
+    for (name, variants) in scripts {
         let mut run = CaseRun::new(&world);
         for variant in variants {
             let variant_name = required_str(variant, "name")?;
