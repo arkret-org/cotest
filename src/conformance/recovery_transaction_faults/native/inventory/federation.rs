@@ -1,5 +1,6 @@
 //! Reconcile a real remote Add that reaches the home after its recovery fence.
 pub(in crate::conformance::recovery_transaction_faults::native) mod availability;
+pub use succession_rekey::{forwarded_member_post_state, forwarded_recovery_post_state};
 mod rekey;
 mod replacement;
 mod root_confirmation;
