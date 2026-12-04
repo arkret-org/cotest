@@ -236,25 +236,16 @@ async fn refused(
 
 pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     registry_bindings()?;
-    let name = "agent-controller-lifecycle-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("actual Station required")?;
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &coauth, "lifecycle-controller", CONTROLLER_DEVICE).await?;
-    let agent =
-        AgentRuntimeSession::establish(station, &coauth, &controller, &account, "lifecycle-agent")
-            .await?;
-    let initial = view(&controller, &agent).await?;
+    let deployment = actual_agent_deployment("agent-controller-lifecycle-production").await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let agent = deployment
+        .paired_agent("lifecycle-agent", &runtime_operations())
+        .await?;
+    let initial = view(controller, &agent).await?;
     ensure!(
         initial.agent.lifecycle == AgentLifecycleState::Active
             && initial.agent.readiness.state == AgentReadinessState::Ready
@@ -263,17 +254,17 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     let key_before = initial.key_state.context("accepted current key")?;
     let pause_request = accepted(
         station,
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         "pause",
         AgentLifecycleState::Paused,
     )
     .await?;
     replay_lifecycle(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         &pause_request,
         AgentLifecycleState::Paused,
         "pause",
@@ -281,14 +272,14 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     )
     .await?;
     refused(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         "pause",
         arkret_wire::ReasonCode::AGENT_PAUSED,
     )
     .await?;
-    let paused = view(&controller, &agent).await?;
+    let paused = view(controller, &agent).await?;
     ensure!(
         paused.agent.readiness.state == AgentReadinessState::Ready
             && serde_json::to_value(
@@ -302,28 +293,28 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     );
     accepted(
         station,
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         "resume",
         AgentLifecycleState::Active,
     )
     .await?;
     replay_lifecycle(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         &pause_request,
         AgentLifecycleState::Active,
         "pause",
         AgentLifecycleState::Paused,
     )
     .await?;
-    let (_, bytes) = request(&controller, &agent, "deactivate")?;
+    let (_, bytes) = request(controller, &agent, "deactivate")?;
     let mut bundle: serde_json::Value = serde_json::from_slice(&bytes)?;
     bundle["key_revocations"] = json!([]);
     bundle["grant_revocations"] = json!([]);
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let before = acceptance_rows_with_agent_stores(database_url, true).await?;
     let response = controller
         .post(&format!(
             "/_arkret/self/agents/{}/deactivate",
@@ -339,21 +330,21 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(problem.code() == arkret_wire::ErrorCode::SCHEMA_VIOLATION);
-    ensure!(acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before);
+    ensure!(acceptance_rows_with_agent_stores(database_url, true).await? == before);
     let terminal_started = Instant::now();
     let deactivate_request = accepted(
         station,
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         "deactivate",
         AgentLifecycleState::Deactivated,
     )
     .await?;
     replay_lifecycle(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         &pause_request,
         AgentLifecycleState::Deactivated,
         "pause",
@@ -361,9 +352,9 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     )
     .await?;
     replay_lifecycle(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         &deactivate_request,
         AgentLifecycleState::Deactivated,
         "deactivate",
@@ -382,7 +373,7 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         + 1;
     bytes[position] = if bytes[position] == b'A' { b'B' } else { b'A' };
     *proof = json!(String::from_utf8(bytes)?);
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let before = acceptance_rows_with_agent_stores(database_url, true).await?;
     let response = controller
         .post(&format!(
             "/_arkret/self/agents/{}/pause",
@@ -397,12 +388,12 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         "changed original proof bypassed exact replay identity"
     );
     let _: arkret_wire::Problem = response.json().await?;
-    ensure!(acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before);
+    ensure!(acceptance_rows_with_agent_stores(database_url, true).await? == before);
     println!("[agent-lifecycle] changed_original_proof_conflict=1 full_footprint_unchanged=1");
     refused(
-        &controller,
+        controller,
         &agent,
-        &database.connect_url,
+        database_url,
         "resume",
         arkret_wire::ReasonCode::AGENT_DEACTIVATED,
     )

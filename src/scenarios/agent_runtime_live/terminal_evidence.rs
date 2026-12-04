@@ -7,7 +7,7 @@ pub(super) struct Materials<'a> {
     pub station: &'a ArkretServer,
     pub controller: &'a TestActorClient,
     pub agent: &'a AgentRuntimeSession,
-    pub issuer: &'a MockCoauthIntrospectionServer,
+    pub issuer_base: &'a str,
     pub database_url: &'a str,
     pub realm: &'a RealmId,
     pub strand: &'a str,
@@ -130,22 +130,39 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             .reducer_input()
             .context("original key authorization")?,
     )?;
-    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-        material.agent.agent_account.principal_id.as_str(),
-        material.station.service_id().as_str(),
+    let original = material
+        .agent
+        .issuer_request
+        .as_ref()
+        .context("original issued session")?;
+    ensure!(original.requested_scope == payload.agent_key_scope.actions);
+    let url = format!(
+        "{}/_arkret/gate/account/session-grants",
+        material.issuer_base
     );
-    material.issuer.bind_agent_runtime_grant(
-        &grant,
-        &material.agent.key_authorization,
-        &payload,
-        &material.agent.runtime_key.verifying_key(),
+    let request = coauth_session_evidence::fresh_session_request(
+        original,
+        &url,
+        &material.agent.runtime_key,
     )?;
-    let runtime = material.station.client_with_agent_runtime_grant(
-        material.agent.agent_did.as_str(),
-        "terminal-runtime",
-        grant,
-        material.agent.runtime_key.clone(),
-    )?;
+    let outcome = coauth_session_evidence::issue_native_business_grant(
+        material.station,
+        material.issuer_base,
+        &request,
+        &material.agent.runtime_key,
+    )
+    .await?;
+    let runtime = material
+        .station
+        .client_with_issued_agent_session(
+            material.agent.agent_did.as_str(),
+            "terminal-runtime",
+            material.agent.runtime_key.clone(),
+            material.issuer_base,
+            request,
+            outcome,
+        )
+        .await?;
     ensure!(
         runtime
             .get("/_arkret/self/device-messages")

@@ -40,6 +40,40 @@ pub struct ActualAgentDeployment {
     _email: SpawnedExternalProcess,
 }
 
+impl ActualAgentDeployment {
+    pub(super) fn pair_request(&self) -> reqwest::RequestBuilder {
+        let url = format!(
+            "{}/_arkret/gate/account/agent-key-pair",
+            self.coauth.base_url()
+        );
+        self.controller.authorize(self.station.http().post(url))
+    }
+
+    pub(super) fn issuer(&self) -> super::AgentSessionIssuer<'_> {
+        super::AgentSessionIssuer::Coauth {
+            base: self.coauth.base_url(),
+            database_url: &self.coauth.pg.connect_url,
+        }
+    }
+
+    pub(super) async fn paired_agent(
+        &self,
+        label: &str,
+        operations: &[&str],
+    ) -> Result<super::AgentRuntimeSession> {
+        super::AgentRuntimeSession::establish_observed(
+            &self.station,
+            self.issuer(),
+            &self.controller,
+            &self.account,
+            label,
+            super::requested_scope(operations)?,
+            None,
+        )
+        .await
+    }
+}
+
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {

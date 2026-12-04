@@ -236,30 +236,17 @@ async fn refusal(
 
 pub async fn run_agent_pairing_expiry_production()
 -> Result<crate::conformance::SuiteExecutionResult> {
-    let name = "agent-pairing-classification-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("actual Station process required")?;
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &coauth, "pairing-controller", CONTROLLER_DEVICE).await?;
-    let agent = AgentRuntimeSession::establish(
-        station,
-        &coauth,
-        &controller,
-        &account,
-        "pairing-reason-agent",
-    )
-    .await?;
-    let (body, expires) = replacement(station, &controller, &account, &agent).await?;
+    let deployment = actual_agent_deployment("agent-pairing-classification-production").await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let account = &deployment.account;
+    let agent = deployment
+        .paired_agent("pairing-reason-agent", &runtime_operations())
+        .await?;
+    let (body, expires) = replacement(station, controller, account, &agent).await?;
     ensure!(
         ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1
             == "ak.gate.account.command.pair_agent_key.v1"
@@ -274,15 +261,7 @@ pub async fn run_agent_pairing_expiry_production()
         .context("controller producer proof")?;
     let prefix = proof.jws.rsplit_once('.').context("detached JWS shape")?.0;
     proof.jws = format!("{prefix}.{}", arkret_canonical::base64url_encode([0u8; 64]));
-    observations.push(
-        refusal(
-            &controller,
-            &database.connect_url,
-            &invalid,
-            "proof_invalid",
-        )
-        .await?,
-    );
+    observations.push(refusal(controller, database_url, &invalid, "proof_invalid").await?);
     let principal = controller
         .principal
         .as_ref()
@@ -320,8 +299,8 @@ pub async fn run_agent_pairing_expiry_production()
     )?);
     observations.push(
         refusal(
-            &controller,
-            &database.connect_url,
+            controller,
+            database_url,
             &mismatch,
             "verification_method_principal_mismatch",
         )
@@ -340,15 +319,7 @@ pub async fn run_agent_pairing_expiry_production()
         StatusCode::OK,
     )
     .await?;
-    observations.push(
-        refusal(
-            &controller,
-            &database.connect_url,
-            &body,
-            "pairing_request_expired",
-        )
-        .await?,
-    );
+    observations.push(refusal(controller, database_url, &body, "pairing_request_expired").await?);
     let event = sign(
         arkret_event_draft::build_agent_deactivate_intent(
             ActorId::account(agent.agent_account.clone()),
@@ -380,15 +351,7 @@ pub async fn run_agent_pairing_expiry_production()
         StatusCode::OK,
     )
     .await?;
-    observations.push(
-        refusal(
-            &controller,
-            &database.connect_url,
-            &body,
-            "agent_deactivated",
-        )
-        .await?,
-    );
+    observations.push(refusal(controller, database_url, &body, "agent_deactivated").await?);
     let missing = observations
         .iter()
         .filter(|(_, passed)| !passed)
