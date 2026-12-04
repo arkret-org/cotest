@@ -74,16 +74,51 @@ pub(super) async fn add_other(
         base.epoch == 1 && base.current_key_access_revision == base.covered_key_access_revision,
         "both holders joined before the original MLS activation"
     );
-    let (claim, ..) = match join {
-        Some(join) => {
-            crate::scenarios::cross_station_mls_welcome::claim_first_leaf(
-                sender, governance, hosting, other, &base, join,
-            )
-            .await?
+    let owned_join;
+    let join = match join {
+        Some(original) => original,
+        None => {
+            ensure!(
+                sender.account == other.account,
+                "the additional endpoint needs its own Account's current join"
+            );
+            let snapshot = sender.client.sdk().realm_state_snapshot_head(realm).await?;
+            let revision = snapshot
+                .active_realm_member_revision(&other.actor)
+                .context("the current member has no signed opening revision")?;
+            let realm = realm.to_string();
+            let url = database_url.to_owned();
+            owned_join =
+                tokio::task::spawn_blocking(move || -> Result<arkret_wire::RealmCommit> {
+                    let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+                    let row = db.query_one(
+                        "SELECT commit_json FROM realm_commits WHERE realm_id=$1 AND commit_id=$2",
+                        &[&realm, &revision.commit_id.as_str()],
+                    )?;
+                    let original: arkret_wire::RealmCommit = serde_json::from_value(row.get(0))?;
+                    ensure!(
+                        original.commit_id == revision.commit_id
+                            && original.stream_position == revision.stream_position,
+                        "the signed membership source differs from the snapshot revision"
+                    );
+                    Ok(original)
+                })
+                .await??;
+            ensure_commit_signed_by(&owned_join, governance)?;
+            &owned_join
         }
-        None => claim_for(sender, governance, hosting, other, &scope, 0x82).await?,
     };
-    ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == other.actor);
+    let (claim, ..) = crate::scenarios::cross_station_mls_welcome::claim_first_leaf(
+        sender, governance, hosting, other, &base, join,
+    )
+    .await?;
+    ensure!(
+        claim.claims.len() == 1
+            && claim.claims[0].actor_id == other.actor
+            && claim.claims[0].device_authorize_event_id.as_ref()
+                == Some(&other.authorize_event_id),
+        "first-leaf claim must select the paired target device's accepted authorization"
+    );
     let binding = MlsGovernanceBindingPayload::new(
         scope,
         Some(base.current_mls_commit_event_ref.clone()),
