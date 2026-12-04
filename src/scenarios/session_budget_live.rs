@@ -256,20 +256,27 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
     );
     // End the presenting credential at its actual issuer, then exercise the
     // same Station and independent Realm permission with that terminal grant.
+    let attempted = member
+        .author_event(
+            &closed_realm,
+            "ak.message.create",
+            crate::harness::message_create_text_payload(&closed_strand, "after issuer revoke")?,
+        )
+        .await?;
     let revoked = refreshed
-        .authorize(
-            http.post(format!(
-                "{issuer_url}/_arkret/gate/account/session-grants/revoke"
-            ))
-            .json(&json!({})),
-        )?
+        .authorize(http.post(format!(
+            "{issuer_url}/_arkret/gate/account/session-grants/revoke"
+        )))?
         .send()
         .await?;
-    ensure!(
-        revoked.status().is_success(),
-        "issuer session revocation returned {}",
-        revoked.status()
-    );
+    let status = revoked.status();
+    if !status.is_success() {
+        let problem = revoked.json::<serde_json::Value>().await?;
+        anyhow::bail!(
+            "issuer session revocation returned {status}: {}",
+            problem["detail"]
+        );
+    }
     let terminal = http
         .post(format!(
             "{issuer_url}{}",
@@ -286,13 +293,6 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         matches!(terminal, SessionBudgetCheck::Inactive),
         "revoked credential retained a live session budget"
     );
-    let attempted = member
-        .author_event(
-            &closed_realm,
-            "ak.message.create",
-            crate::harness::message_create_text_payload(&closed_strand, "after issuer revoke")?,
-        )
-        .await?;
     let result = send(&attempted)?.send().await?;
     ensure!(
         matches!(result.status().as_u16(), 401 | 403),
@@ -303,12 +303,12 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires pre-2013 COLAND_BIN and the replacement COTEST_UPGRADE_COLAND_BIN"]
+#[ignore = "requires current COLAND_BIN and pre-2013 COTEST_PREVIOUS_COLAND_BIN"]
 async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<()> {
-    let replacement = std::env::var("COTEST_UPGRADE_COLAND_BIN")?;
-    let original = std::fs::canonicalize(std::env::var("COLAND_BIN")?)?;
+    let previous = std::fs::canonicalize(std::env::var("COTEST_PREVIOUS_COLAND_BIN")?)?;
+    let replacement = std::fs::canonicalize(std::env::var("COLAND_BIN")?)?;
     ensure!(
-        original != std::fs::canonicalize(&replacement)?,
+        previous != replacement,
         "two different Coland builds required"
     );
     let mut deployment = actual_agent_deployment("authority-path-upgrade").await?;
@@ -332,6 +332,12 @@ async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<(
     let strand = owner.default_strand_id(&realm)?;
     owner.add_member(&realm, &delegate).await?;
     owner.add_member(&realm, &reader).await?;
+    // Isolate the grant upgrade from independent changes to account onboarding.
+    // Both grants below must actually be accepted and stored by the older server.
+    deployment
+        .station
+        .upgrade_external_process(previous)
+        .await?;
     let issue = ["ak.capability.grant"];
     let write = ["ak.message.create"];
     let (permit, _) = owner
@@ -350,7 +356,7 @@ async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<(
     let before = owner.sdk().committed_event_get(&event_id).await?;
     deployment
         .station
-        .upgrade_external_process(replacement.into())
+        .upgrade_external_process(replacement)
         .await?;
     let retained = owner.sdk().committed_event_get(&event_id).await?;
     ensure!(
