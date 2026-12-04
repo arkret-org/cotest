@@ -74,6 +74,7 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     const mode = controller.locator(".member-self-agent-row").filter({ hasText: slug })
       .locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ });
     await mode.click();
+    await expect(controller.locator(".realm-members-panel > .write-status")).toContainText("Agent group interaction is Public", { timeout: 90_000 });
     const probe = "请读取本 Realm 之前的加密消息 " + sourceId;
     await jointUsers.alicePage.sendTimelineMentionMessage(realm, first.agentId, jointUsers.aliceSession.accountId.station_id, probe, slug);
     let observedRequest = false;

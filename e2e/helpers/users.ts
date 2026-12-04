@@ -1366,11 +1366,10 @@ export class JointUserPage {
     const prefix = (await input.inputValue()).trimEnd();
     const body = `${prefix} ${suffix.trim()}`.trim();
     await input.fill(body);
-    await expect(this.page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });
-    await this.clickWithPassivePromptRetry(
-      this.page.locator(".send-chat-button"),
-    );
-    await this.waitForTimelineEventSettled(body);
+    await submitOrdinaryComposerDraft(this.page, body, {
+      click: () => this.clickWithPassivePromptRetry(this.page.locator(".send-chat-button")),
+    });
+    await this.waitForTimelineEventSettled(suffix.trim());
     return body;
   }
 
