@@ -15,6 +15,8 @@ use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use crate::scenarios::mls_lifecycle_live::Member;
 mod directory;
 mod key_material;
+mod native_groups;
+pub use native_groups::verify_native_group_bindings;
 mod provider_client;
 
 const GROUP: &str = "mimi-facade-live";
@@ -369,31 +371,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let scope = arkret_wire::ScopeRef::Realm {
         realm_id: arkret_wire::RealmId::new(realm.clone())?,
     };
-    let governance = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
-    let mut mls = member
-        .mls_identity()?
-        .create_group_with_governance_binding(&scope, &governance)?;
-    let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
-        &mut mls, &member,
-    )?;
-    let (info, tree) = mls.public_group_state_bytes()?;
-    let info_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &member.client,
-        scope.realm_id(),
-        &info,
-    )
-    .await?;
-    let tree_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &member.client,
-        scope.realm_id(),
-        &tree,
-    )
-    .await?;
-    let genesis=member.client.author_event(&realm,EventKind::MlsGenesis.as_str(),json!({
-        "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
-        "governance_binding":governance,"creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
-    })).await?;
-    submit_and_expect_commit(&member.client, &member.account, DEVICE, &genesis).await?;
+    let (governance, genesis, _) = native_groups::accept_genesis(&member, &scope).await?;
     let group_id = scope.canonical_mls_group_id()?;
     let mut native_binding = json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
         "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":server.service_id(),
