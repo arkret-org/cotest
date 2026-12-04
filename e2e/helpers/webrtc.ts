@@ -248,7 +248,7 @@ export async function postPreparedSignalEnvelopeRaw(
  * envelopes. Product-level assertions must decrypt/filter the returned
  * envelopes on the receiver side; the service only sees the outer class/scope.
  */
-async function captureSignalEnvelopes<T>(
+export async function captureSignalEnvelopes<T>(
   token: string,
   realmId: string,
   action: () => Promise<T>,

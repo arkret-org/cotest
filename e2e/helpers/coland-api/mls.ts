@@ -361,7 +361,7 @@ export async function addRealmMlsMemberApi(
   request: APIRequestContext,
   realmId: string,
   member: MlsDevice,
-  opts: { server?: ColandKey; scopeRef?: Record<string, unknown> } = {},
+  opts: { server?: ColandKey; scopeRef?: Record<string, unknown>; membershipCommitId?: string } = {},
 ): Promise<{ commitEventId: string; welcome: Record<string, unknown> }> {
   const creator = realmMlsCreators.get(realmKey(opts.server, realmId, opts.scopeRef));
   if (!creator) {
@@ -390,6 +390,12 @@ export async function addRealmMlsMemberApi(
   expect(uploaded.rejections ?? []).toEqual([]);
 
   const ownerAccount = accountActorId(owner.id, owner.server).account_id;
+  const allocationBase = opts.membershipCommitId
+    ? await readScopeMlsGroupCurrentApi(request, owner.token, realmId, opts.scopeRef, owner.server)
+    : undefined;
+  if (opts.membershipCommitId && !allocationBase) {
+    throw new Error(`Realm ${realmId} has no accepted Genesis for first-leaf authorization`);
+  }
   const claimBody = cotestWire<{ claim_request_id: string }>(
     "mls-keypackage-claim-request",
     {
@@ -408,6 +414,19 @@ export async function addRealmMlsMemberApi(
       destination_id: colandServiceId(member.server),
       claim_request_id: randomBytes(16).toString("base64url"),
       lifetime_seconds: CLAIM_LIFETIME_SECONDS,
+      ...(opts.membershipCommitId ? {
+        leaf_allocation: {
+          genesis_event_ref: allocationBase!.genesis_event_ref,
+          target_membership_commit_id: opts.membershipCommitId,
+          target: {
+            account_id: accountActorId(member.id, member.server).account_id,
+            device_id: member.deviceId,
+            verification_method: memberSigner.verificationMethod,
+            device_authorize_event_id: await deviceAuthorizeEventId(request, member),
+            signing_seed_b64url: memberSigner.signingSeedB64url,
+          },
+        },
+      } : {}),
     },
   );
   const claimUrl = `${colandBaseUrl(owner.server)}/_arkret/self/keys/keypackages/claim`;
