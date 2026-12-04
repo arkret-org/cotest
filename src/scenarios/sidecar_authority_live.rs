@@ -687,14 +687,6 @@ async fn exercise(
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
         group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
     };
-    if let (Some(agent), Some(issuer)) = (&mut agent, business_issuer) {
-        let (reader, _) =
-            crate::scenarios::agent_runtime_live::coauth_session_evidence::pending_sidecar_reader(
-                station, issuer, agent, &realm,
-            )
-            .await?;
-        agent.runtime = reader;
-    }
     if let Some(agent) = &agent {
         verify_desired_agent_without_add(agent, &realm, &stream).await?;
     }
@@ -742,6 +734,14 @@ async fn exercise(
             && roster_response.next_cursor.is_none(),
         "native Sidecar Genesis roster is partial"
     );
+    if let (Some(agent), Some(issuer)) = (&mut agent, business_issuer) {
+        let (reader, _) =
+            crate::scenarios::agent_runtime_live::coauth_session_evidence::pending_sidecar_reader(
+                station, issuer, agent, &realm,
+            )
+            .await?;
+        agent.runtime = reader;
+    }
     if let Some(agent) = &agent {
         let pending = PendingAgentDisclosure {
             create: &create,
