@@ -7,6 +7,7 @@ use arkret_wire::{
 
 use super::_helpers::bridge::MockCoauthIntrospectionServer;
 use super::_helpers::coauth_bootstrap::EphemeralPg;
+use super::agent_runtime_live::{current_group, install_roster};
 use super::cross_station_mls_welcome::{
     claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
     wait_for_welcome,
@@ -298,18 +299,15 @@ impl ConsentCallContext {
             &genesis,
         )
         .await?;
-        let mut base = arkret_wire::MlsGroupValue {
-            effective_scope: scope.clone(),
-            genesis_event_ref: genesis.event_id.clone(),
-            cipher_suite: arkret_wire::NonEmptyString::new(ACTIVE_SUITE)
-                .map_err(anyhow::Error::msg)?,
-            current_mls_commit_event_ref: genesis.event_id.clone(),
-            epoch: 0,
-            current_key_access_revision: 0,
-            covered_key_access_revision: 0,
-            public_tree_ref: tree_ref,
-        };
-        let mut joined = Vec::new();
+        let mut base = current_group(&caller.client, &scope).await?;
+        ensure!(
+            base.epoch == 0
+                && base.genesis_event_ref == genesis.event_id
+                && base.current_mls_commit_event_ref == genesis.event_id
+                && base.public_tree_ref == tree_ref,
+            "the governance snapshot must name the accepted MLS Genesis"
+        );
+        let mut joined: Vec<(&Member, ArkretMlsGroup)> = Vec::new();
         for (index, (member, join)) in member_joins.into_iter().enumerate() {
             let identity = publish_one(member).await?;
             let (claim, ..) = claim_first_leaf(&caller, a, b, member, &base, &join).await?;
@@ -366,34 +364,56 @@ commit_event:event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret
             ));
             let accepted = accepted_full_view(&caller.client, &event.event_id).await?;
             caller_group.install_accepted_commit(&accepted, &base)?;
-            for group in &mut joined {
-                ArkretMlsGroup::install_accepted_commit(group, &accepted, &base)?;
-            }
+            let expected_records = index + 2;
+            install_roster(
+                &caller.client,
+                caller.actor.clone(),
+                &mut caller_group,
+                &accepted,
+                expected_records,
+            )
+            .await
+            .with_context(|| format!("install caller roster for accepted Add {index}"))?;
             wait_for_welcome(member, &welcome).await?;
             let remote = accepted_full_view(&member.client, &event.event_id).await?;
             ensure!(
                 accepted == remote,
                 "member Station changed the accepting Commit"
             );
-            joined.push(ArkretMlsGroup::join_from_verified_welcome_delivery(
-                identity, &welcome, &remote,
-            )?);
-            let next = super::agent_runtime_live::current_group(&caller.client, &scope).await?;
+            for (owner, group) in &mut joined {
+                group.install_accepted_commit(&remote, &base)?;
+                install_roster(
+                    &owner.client,
+                    owner.actor.clone(),
+                    group,
+                    &remote,
+                    expected_records,
+                )
+                .await
+                .with_context(|| format!("advance joined member roster for Add {index}"))?;
+            }
+            let mut member_group =
+                ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &remote)?;
+            install_roster(
+                &member.client,
+                member.actor.clone(),
+                &mut member_group,
+                &remote,
+                expected_records,
+            )
+            .await
+            .with_context(|| format!("install Welcome recipient roster for Add {index}"))?;
+            joined.push((member, member_group));
+            let next = current_group(&caller.client, &scope).await?;
             ensure!(
                 next.current_mls_commit_event_ref == event.event_id && next.epoch == base.epoch + 1,
                 "the governance snapshot must name the accepted MLS Add"
             );
             base = next;
         }
-        let mut holder_group = joined.remove(0);
-        let mut denied_group = joined.remove(0);
-        for group in [&mut caller_group, &mut holder_group, &mut denied_group] {
-            super::message_mls_cross_station_live::install_bindings(
-                group,
-                &[&caller, &holder, &denied_holder],
-            )
-            .await?;
-        }
+        let [(_, holder_group), (_, denied_group)]: [(&Member, ArkretMlsGroup); 2] = joined
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Consent setup requires two joined member groups"))?;
         Ok(Self {
             stations,
             issuer,
