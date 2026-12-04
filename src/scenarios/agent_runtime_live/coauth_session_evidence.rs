@@ -41,6 +41,14 @@ pub struct ActualAgentDeployment {
 }
 
 impl ActualAgentDeployment {
+    pub(super) fn pair_request(&self) -> reqwest::RequestBuilder {
+        let url = format!(
+            "{}/_arkret/gate/account/agent-key-pair",
+            self.coauth.base_url()
+        );
+        self.controller.authorize(self.station.http().post(url))
+    }
+
     pub(super) fn issuer(&self) -> super::AgentSessionIssuer<'_> {
         super::AgentSessionIssuer::Coauth {
             base: self.coauth.base_url(),
