@@ -690,7 +690,7 @@ mod tests {
         let mut principal = NotifyServicePrincipalConfig::default();
         principal.signature_verification_method = Some(format!("{}#push", source.as_str()));
         principal.signature_public_key_hex = Some(hex::encode(signing.verifying_key().to_bytes()));
-        principal.service_kind = Some("principal".to_owned());
+        principal.service_kind = Some(arkret_wire::ServiceKind::Station.as_str().to_owned());
         let mut auth = NotifyAuthConfig::default();
         auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
         auth.require_message_signatures = true;
