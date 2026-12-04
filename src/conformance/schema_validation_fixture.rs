@@ -324,7 +324,7 @@ fn run_schema_validation_fixture_file_with_identity(
     Ok(())
 }
 
-fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> {
+pub(crate) fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> {
     let cases = fixture
         .get_mut("schema_validation_cases")
         .and_then(Value::as_array_mut)

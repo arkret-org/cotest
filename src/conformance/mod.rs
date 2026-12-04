@@ -8,7 +8,13 @@ mod account_status_issuer_ledger;
 mod actor_private_events_submit;
 mod aead_nonce_replay;
 mod agent_action_approve_expiry;
+mod agent_draft_pending_intent;
 mod agent_draft_pending_intent_account_subscribe;
+pub use agent_draft_pending_intent::{
+    AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT, REVIEWED_DRAFT_PENDING_INTENT_CASES,
+    run_agent_draft_pending_intent_suite,
+};
+pub use named_suite_audit::run_registered_production_suite;
 mod agent_membership_cascade;
 mod agent_mls_keypackage_authorization;
 mod agent_pairing_coordination;

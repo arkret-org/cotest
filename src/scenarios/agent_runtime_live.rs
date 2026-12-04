@@ -80,6 +80,12 @@ pub(crate) use content_sidecar_evidence::ensure_controller_sidecar;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
 mod direct_mls_evidence;
+mod draft_pending_intent;
+pub use draft_pending_intent::{
+    ENTRYPOINT as AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
+    REVIEWED_CASES as REVIEWED_DRAFT_PENDING_INTENT_CASES,
+    run as run_agent_draft_pending_intent_production,
+};
 mod grant_ceiling_evidence;
 mod human_approval_evidence;
 mod lifecycle_conjunction;

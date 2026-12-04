@@ -93,8 +93,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 35] = [
-    "ak.suite.agent.draft_pending_intent.v1",
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 34] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
@@ -173,6 +172,17 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
 ];
 
 const RUNNERS: &[(&str, Runner)] = &[
+    (
+        super::AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
+        Runner::ProductionCases {
+            run: super::run_agent_draft_pending_intent_suite,
+            reviewed_cases: &[
+                &super::REVIEWED_DRAFT_PENDING_INTENT_CASES,
+                &super::agent_draft_pending_intent::REVIEWED_SCHEMA_CASES,
+            ],
+            pointers: &["/cases", "/schema_validation_cases"],
+        },
+    ),
     (
         "ak.suite.realm_invite_link.proofs.v1",
         Runner::Cases(super::run_realm_invite_link_proof_suite),
@@ -529,6 +539,36 @@ pub fn run_named_suite_audit() -> Result<NamedSuiteAuditReport> {
 }
 
 pub type ClientNamedSuiteRunner = (&'static str, fn() -> Result<SuiteExecutionResult>);
+
+/// Execute one reviewed producer through the same registration used by the
+/// aggregate audit. Scoped execution never certifies the remaining inventory.
+pub fn run_registered_production_suite(entrypoint: &str) -> Result<Vec<SuiteExecutionResult>> {
+    let runner = RUNNERS
+        .iter()
+        .find(|(name, _)| *name == entrypoint)
+        .map(|(_, runner)| *runner)
+        .ok_or_else(|| anyhow!("unregistered production suite {entrypoint}"))?;
+    let Runner::ProductionCases { pointers, .. } = runner else {
+        return Err(anyhow!("{entrypoint} has no reviewed production executor"));
+    };
+    let (_, inventory) = load_named_fixture_inventory()?;
+    let fixtures = inventory
+        .get(entrypoint)
+        .ok_or_else(|| anyhow!("{entrypoint} has no canonical fixture"))?;
+    fixtures
+        .iter()
+        .map(|(file_name, fixture)| {
+            let execution = execute_runner(entrypoint, runner, fixture)?
+                .ok_or_else(|| anyhow!("{entrypoint} produced no case results"))?;
+            ensure!(
+                execution.fixture == file_name.as_str(),
+                "registered execution names another canonical fixture"
+            );
+            execution.assert_complete_against_cases(&case_sections(fixture, pointers)?)?;
+            Ok(execution)
+        })
+        .collect()
+}
 
 pub fn run_named_suite_audit_with_clients(
     client_runners: &[ClientNamedSuiteRunner],
