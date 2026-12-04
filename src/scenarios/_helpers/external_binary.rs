@@ -615,7 +615,8 @@ mod tests {
     fn checked_out_service_uses_its_configured_target_before_packaged_binaries() {
         let candidates = external_binary_candidates(&COLAND_SPEC);
         let root = workspace_root().unwrap().join("coland");
-        let output = Command::new("cargo")
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let output = Command::new(cargo)
             .current_dir(root)
             .args(["metadata", "--no-deps", "--locked", "--format-version", "1"])
             .output()
