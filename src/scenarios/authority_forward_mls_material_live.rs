@@ -29,6 +29,7 @@ use crate::scenarios::mls_lifecycle_live::{Member, upload_public_blob};
 mod bounds;
 mod commits;
 mod ingress;
+mod reader_recovery;
 
 pub const ENTRYPOINT: &str = "ak.suite.federation.authority_forward_mls_material.v1";
 pub const FIXTURE: &str = "federation-authority-forward-mls-material-fixture.json";
@@ -497,6 +498,7 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     // completion before taking the replay baseline, so the original delivery
     // cannot be mistaken for a second acceptance or fanout caused by replay.
     wait_for_initial_fanout(gov_url, &commit, scene.forwarding.station.service_id()).await?;
+    crate::harness::heap_future(|| reader_recovery::verify(&scene, &publication, &commit)).await?;
     let before_gov = publication_footprint(gov_url).await?;
     let before_member = publication_footprint(member_url).await?;
     let response = scene
@@ -599,9 +601,6 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
 
 /// Every result must complete its own native consumers before receiving credit.
 pub async fn run_reviewed_cases() -> Result<SuiteExecutionResult> {
-    // Keep the failing Commit group's setup before the independent worlds,
-    // while retaining canonical case order in the returned evidence.
-    let commits = crate::harness::heap_future(commits::execute).await?;
     let mut result = crate::harness::heap_future(run_genesis_baseline).await?;
     let bounds = crate::harness::heap_future(bounds::execute).await?;
     for index in [2, 3, 5] {
@@ -610,7 +609,9 @@ pub async fn run_reviewed_cases() -> Result<SuiteExecutionResult> {
             .push(crate::harness::heap_future(|| ingress::execute_ingress_case(index)).await?);
     }
     result.cases.insert(4, bounds);
-    result.cases.push(commits);
+    result
+        .cases
+        .push(crate::harness::heap_future(commits::execute).await?);
     Ok(result)
 }
 
