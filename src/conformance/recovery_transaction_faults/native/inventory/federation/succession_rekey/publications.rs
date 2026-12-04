@@ -233,6 +233,14 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
         expected_epoch: source.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(&inventory)?,
     };
+    human::wait_for_signed_member_cut(
+        &member.client,
+        &governor.controller,
+        governor.station.service_id(),
+        base.group.effective_scope.realm_id().as_str(),
+        &base.original.commit,
+    )
+    .await?;
     let selected = material_request(&member, &base.group, &base.original)?;
     let public = member
         .client
