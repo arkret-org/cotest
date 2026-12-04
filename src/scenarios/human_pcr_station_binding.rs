@@ -273,7 +273,21 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     else {
         anyhow::bail!("refresh used a development bearer");
     };
-    fixture.client = fixture.server.actor_client(
+    // Rebind the exact issuer response to the native host before using its
+    // authenticated refresh rail again after the PCR generation changes.
+    let state = garth::SessionGrantState {
+        account_id: refreshed.account_id.clone(),
+        device_id: refreshed.device_id.clone(),
+        grant_ref: refreshed.grant_ref(),
+        session_grant: refreshed.session_grant.clone(),
+        expires_at: refreshed.expires_at,
+        audience_id: refreshed.audience_id.clone(),
+        granted_scope: refreshed.granted_scope.clone(),
+        session_public_key: Some(refreshed.session_public_key.as_str().to_owned()),
+        dpop_jkt: Some(refreshed.session_public_key.thumbprint_sha256()?),
+        pending_refresh: None,
+    };
+    let client = fixture.server.actor_client(
         principal.did.as_str(),
         principal.device_id.as_str(),
         crate::harness::ClientSession::Canonical {
@@ -282,6 +296,10 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         },
         Some(principal.clone()),
     )?;
+    fixture.client = fixture
+        .server
+        .bind_issued_device_session(client, state, &coauth_url)
+        .await?;
     fixture.client.remember_grant(&realm, &permission, &actions);
     let message = |body| crate::harness::message_create_text_payload(&strand, body);
     let first = fixture
