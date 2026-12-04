@@ -1546,16 +1546,31 @@ impl ArkretServer {
     /// its ports, durable database, service identity inputs, blob root, or
     /// upstream participant wiring.
     #[cfg(test)]
-    pub(crate) async fn upgrade_external_process(&mut self, binary: PathBuf) -> Result<()> {
+    pub(crate) async fn upgrade_external_process(
+        &mut self,
+        binary: PathBuf,
+        version_environment: &[(&str, String)],
+    ) -> Result<()> {
         let binary = binary
             .canonicalize()
             .context("replacement Coland executable")?;
         self.stop_external_process().await?;
-        self.external_restart
+        let config = self
+            .external_restart
             .as_mut()
-            .context("retained Coland config")?
-            .bin_path = binary;
-        self.start_external_process().await
+            .context("retained Coland config")?;
+        config.bin_path = binary;
+        let prior_len = config.extra_env.len();
+        config.extra_env.extend(
+            version_environment
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.clone())),
+        );
+        let result = self.start_external_process().await;
+        if let Some(config) = self.external_restart.as_mut() {
+            config.extra_env.truncate(prior_len);
+        }
+        result
     }
 
     pub async fn restart_external_process(&mut self) -> Result<()> {

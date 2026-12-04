@@ -264,9 +264,16 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         )
         .await?;
     let revoked = refreshed
-        .authorize(http.post(format!(
-            "{issuer_url}/_arkret/gate/account/session-grants/revoke"
-        )))?
+        .authorize(
+            http.post(format!(
+                "{issuer_url}/_arkret/gate/account/session-grants/revoke"
+            ))
+            .header(
+                "Arkret-Operation",
+                "ak.gate.account.command.revoke_session.v1",
+            )
+            .json(&json!({})),
+        )?
         .send()
         .await?;
     let status = revoked.status();
@@ -336,7 +343,16 @@ async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<(
     // Both grants below must actually be accepted and stored by the older server.
     deployment
         .station
-        .upgrade_external_process(previous)
+        .upgrade_external_process(
+            previous,
+            &[(
+                "COLAND_SESSION_GRANT_INTROSPECTION_URL",
+                format!(
+                    "{}/_coauth/internal/session-grants/introspect",
+                    deployment.coauth.base_url()
+                ),
+            )],
+        )
         .await?;
     let issue = ["ak.capability.grant"];
     let write = ["ak.message.create"];
@@ -356,7 +372,7 @@ async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<(
     let before = owner.sdk().committed_event_get(&event_id).await?;
     deployment
         .station
-        .upgrade_external_process(replacement)
+        .upgrade_external_process(replacement, &[])
         .await?;
     let retained = owner.sdk().committed_event_get(&event_id).await?;
     ensure!(
