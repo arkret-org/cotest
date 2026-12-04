@@ -1226,6 +1226,14 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     .context("MLS Add roster live requires a prebuilt real Coland binary")?;
     let x = group.server(0);
     let y = group.server(1);
+    let governor_db = x
+        .configured_database_url()
+        .context("configured governor database")?;
+    ensure!(
+        governor_db == governance_database.connect_url
+            && y.configured_database_url() == Some(member_database.connect_url.as_str()),
+        "the roster Stations must use their assigned isolated PostgreSQL databases"
+    );
     let alice = Member::provision(x, &coauth, "xroster-alice", ALICE_DEVICE).await?;
     let carol = Member::provision(y, &coauth, "xroster-carol", CAROL_DEVICE).await?;
     create_human_actor_profile(&carol.client, "Carol Roster").await?;
@@ -1304,10 +1312,7 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     wait_for_welcome(&carol, &welcome).await?;
     let claim_id = claim.claims[0].claim_id.clone();
     let event_id = commit_event.event_id.to_string();
-    let db = x
-        .owned_database_url()
-        .context("governor database")?
-        .to_owned();
+    let db = governor_db.to_owned();
     let proof =
         tokio::task::spawn_blocking(move || -> Result<arkret_wire::KeyPackageClaimAttestation> {
             let mut db = postgres::Client::connect(&db, postgres::NoTls)?;
