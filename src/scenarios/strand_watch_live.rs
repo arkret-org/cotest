@@ -56,12 +56,22 @@ pub async fn signed_snapshot(
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let http = client.sdk();
     let snapshot = http.realm_state_snapshot_head(realm).await?;
+    let described = http.describe().await?;
+    verify_governing_snapshot(client, &described.service_id, &snapshot).await?;
+    Ok(snapshot)
+}
+
+pub(crate) async fn verify_governing_snapshot(
+    client: &TestActorClient,
+    governor: &arkret_wire::DidCoreId,
+    snapshot: &arkret_wire::RealmStateSnapshot,
+) -> Result<()> {
+    let http = client.sdk();
     let signer =
         arkret_identity::verification_method_did(snapshot.signature.verification_method.as_str())?;
     let service = arkret_wire::project_did_to_core_id(&signer)?;
-    let described = http.describe().await?;
     ensure!(
-        service == described.service_id,
+        &service == governor,
         "snapshot signer differs from the serving governing Station"
     );
     let resolution = http.open_service_resolution(&service).await?;
@@ -81,14 +91,14 @@ pub async fn signed_snapshot(
         snapshot.signature.verification_method.as_str(),
     )?
     .public_key;
-    let unsigned = arkret_canonical::unsigned_value(&snapshot, &["signature"])?;
+    let unsigned = arkret_canonical::unsigned_value(snapshot, &["signature"])?;
     arkret_signatures::detached_object::verify_detached_object_signature(
         &snapshot.signature,
         &unsigned,
         arkret_wire::DetachedSignatureContext::RealmSnapshot,
         &key,
     )?;
-    Ok(snapshot)
+    Ok(())
 }
 
 fn current(
