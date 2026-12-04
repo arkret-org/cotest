@@ -74,7 +74,10 @@ pub(crate) async fn verify_owned_originals(
     };
     let http = member.client.sdk();
     let bundle = http.realm_authority_bundle(&request).await?;
-    let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
+    let commits: Vec<_> = originals.iter().map(|full| &full.commit).collect();
+    let keys = garth::fetch_historical_station_keys_for_commits(&http, &bundle, &commits)
+        .await
+        .context("resolve the original Station receipts at their signing coordinates")?;
     let authority = arkret_identity::verify_realm_authority_bundle(
         &bundle,
         &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
