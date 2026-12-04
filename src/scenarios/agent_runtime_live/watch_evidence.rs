@@ -15,7 +15,7 @@ struct RegisteredWatch {
     deployment: coauth_session_evidence::ActualAgentDeployment,
     agent: AgentRuntimeSession,
     realm: RealmId,
-    created: Value,
+    created: serde_json::Value,
     key_state: arkret_models_collaboration::agent_operations::KeyState,
 }
 
