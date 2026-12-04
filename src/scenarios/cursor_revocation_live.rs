@@ -4,10 +4,9 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeParameters;
 use arkret_models_identity::account::{AccountCursorRevokeRequestBody, CursorRevokeScope};
 use arkret_wire::{ErrorCode, ReasonCode};
-use base64::Engine;
 use serde_json::Value;
 
-use crate::harness::{TestActorClient, TestServerGroup};
+use crate::harness::{ArkretServer, TestActorClient, TestServerGroup};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::human_device_producer_live::{database, standard_client, station_env};
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
@@ -93,20 +92,10 @@ pub async fn same_device_distinct_session_cursor_revocation_live() -> Result<()>
         .principal
         .as_ref()
         .context("accepted founding device required")?;
-    let template = crate::scenarios::bridge_contracts::session_grant::mock_session_grant(
+    let second_grant = crate::scenarios::bridge_contracts::session_grant::mock_session_grant(
         principal.core_id.as_str(),
         principal.device_id.as_str(),
         group.server(0).service_id().as_str(),
-    );
-    // Distinct opaque credentials are registered as exact Standard issuances
-    // in the explicit mock AA; no client decodes claims for authorization.
-    let prefix = template
-        .rsplit_once('.')
-        .context("fixture credential shape")?
-        .0;
-    let second_grant = format!(
-        "{prefix}.{}",
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([0x45; 64])
     );
     issuer.bind_founding_device_grant(
         &second_grant,
@@ -460,51 +449,27 @@ pub async fn queued_websocket_cursor_revocation_live() -> Result<()> {
 }
 
 pub async fn shared_database_two_process_cursor_revocation_live() -> Result<()> {
-    let database = database("cursor-shared-processes")?.context("real PostgreSQL required")?;
     let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
     .await?;
-    let root =
-        std::env::var_os("COTEST_SERVICE_LOG_DIR").context("owned keystore directory required")?;
-    let keystore = tempfile::Builder::new()
-        .prefix("cursor-shared-keystore-")
-        .tempdir_in(root)?;
-    let mut env = station_env(&database.connect_url, &issuer);
-    let (seed, _) = crate::harness::test_service_signing_key("cursor-shared-station");
-    env.extend([
-        ("COLAND_NOTARY_SIGNING_KEY".to_owned(), seed),
-        (
-            "COLAND_KEYSTORE_BACKEND".to_owned(),
-            "encrypted_file".to_owned(),
-        ),
-        (
-            "COLAND_KEYSTORE_PATH".to_owned(),
-            keystore
-                .path()
-                .join("keystore.v1")
-                .to_string_lossy()
-                .into_owned(),
-        ),
-        (
-            "COLAND_KEYSTORE_MASTER_KEY".to_owned(),
-            base64::engine::general_purpose::STANDARD.encode([0x77; 32]),
-        ),
-    ]);
-    let mut group = TestServerGroup::try_multi_external_with_node_envs(
-        "cursor-shared-processes",
-        &[env.clone(), env],
-    )
-    .await?
-    .context("two actual Coland processes required")?;
-    ensure!(
-        group.server(0).service_id() == group.server(1).service_id(),
-        "shared durable issuer loaded as different Station identities"
-    );
-    // A Station has one accepted public base, even when two processes serve it.
-    let relay = group.server_mut(0).install_service_route_relay().await?;
+    let env = super::security_rotation_live::rotation_station_env(&issuer);
+    let borrowed = env
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let mut station = ArkretServer::spawn_with_env("cursor-shared-processes", &borrowed).await?;
+    let database_url = station
+        .owned_database_url()
+        .context("owned cursor database")?
+        .to_owned();
+    let relay = station.install_service_route_relay().await?;
+    let mut sibling = station
+        .spawn_service_route_sibling(&relay, "cursor-shared-reader")
+        .await?;
+    relay.select_backend(&station)?;
     let (writer, _) = standard_client(
-        group.server(0),
+        &station,
         &issuer,
         "cursor-shared",
         "ak:device:01904100-0000-7000-8000-000000004505",
@@ -517,26 +482,23 @@ pub async fn shared_database_two_process_cursor_revocation_live() -> Result<()> 
     let crate::harness::ClientSession::Canonical { grant, .. } = writer.session() else {
         anyhow::bail!("actual standard session required")
     };
-    group.server_mut(1).join_service_route_relay(&relay).await?;
-    let reader = group
-        .server(1)
+    relay.select_backend(&sibling)?;
+    let reader = sibling
         .bind_native_host_session(
-            group
-                .server(1)
-                .client_with_founding_device_grant(principal, grant.clone())?,
+            sibling.client_with_founding_device_grant(principal, grant.clone())?,
             &issuer,
         )
         .await?;
     let subscribe = "/_arkret/self/account/subscribe";
     let revoke = "/_arkret/self/account/cursor/revoke";
-    let writer_reads = relay.forwarded_requests(group.server(0), subscribe)?;
-    let reader_reads = relay.forwarded_requests(group.server(1), subscribe)?;
-    let writer_revokes = relay.forwarded_requests(group.server(0), revoke)?;
-    relay.select_backend(group.server(0))?;
+    let writer_reads = relay.forwarded_requests(&station, subscribe)?;
+    let reader_reads = relay.forwarded_requests(&sibling, subscribe)?;
+    let writer_revokes = relay.forwarded_requests(&station, revoke)?;
+    relay.select_backend(&station)?;
     let writer_cursor = cursor(&writer).await?;
-    relay.select_backend(group.server(1))?;
+    relay.select_backend(&sibling)?;
     let reader_cursor = cursor(&reader).await?;
-    relay.select_backend(group.server(0))?;
+    relay.select_backend(&station)?;
     writer
         .sdk()
         .account_cursor_revoke(&AccountCursorRevokeRequestBody {
@@ -545,19 +507,19 @@ pub async fn shared_database_two_process_cursor_revocation_live() -> Result<()> 
             revoke_scope: CursorRevokeScope::SameDevice,
         })
         .await?;
-    relay.select_backend(group.server(1))?;
-    revoked(&reader, &writer_cursor, &database.connect_url).await?;
-    revoked(&reader, &reader_cursor, &database.connect_url).await?;
+    relay.select_backend(&sibling)?;
+    revoked(&reader, &writer_cursor, &database_url).await?;
+    revoked(&reader, &reader_cursor, &database_url).await?;
     let fresh_reader_cursor = cursor(&reader).await?;
-    relay.select_backend(group.server(0))?;
-    revoked(&writer, &fresh_reader_cursor, &database.connect_url).await?;
-    relay.select_backend(group.server(1))?;
-    group.server_mut(1).restart_external_process().await?;
-    revoked(&reader, &writer_cursor, &database.connect_url).await?;
+    relay.select_backend(&station)?;
+    revoked(&writer, &fresh_reader_cursor, &database_url).await?;
+    relay.select_backend(&sibling)?;
+    sibling.restart_external_process().await?;
+    revoked(&reader, &writer_cursor, &database_url).await?;
     ensure!(
-        relay.forwarded_requests(group.server(0), subscribe)? == writer_reads + 2
-            && relay.forwarded_requests(group.server(1), subscribe)? == reader_reads + 5
-            && relay.forwarded_requests(group.server(0), revoke)? == writer_revokes + 1,
+        relay.forwarded_requests(&station, subscribe)? == writer_reads + 2
+            && relay.forwarded_requests(&sibling, subscribe)? == reader_reads + 5
+            && relay.forwarded_requests(&station, revoke)? == writer_revokes + 1,
         "canonical frontend did not deliver exact cursor operations to both real processes"
     );
     println!(
