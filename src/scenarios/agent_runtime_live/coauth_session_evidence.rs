@@ -40,6 +40,28 @@ pub struct ActualAgentDeployment {
     _email: SpawnedExternalProcess,
 }
 
+impl ActualAgentDeployment {
+    pub(super) async fn paired_agent(
+        &self,
+        label: &str,
+        operations: &[&str],
+    ) -> Result<super::AgentRuntimeSession> {
+        super::AgentRuntimeSession::establish_observed(
+            &self.station,
+            super::AgentSessionIssuer::Coauth {
+                base: self.coauth.base_url(),
+                database_url: &self.coauth.pg.connect_url,
+            },
+            &self.controller,
+            &self.account,
+            label,
+            super::requested_scope(operations)?,
+            None,
+        )
+        .await
+    }
+}
+
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {

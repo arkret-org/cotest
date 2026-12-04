@@ -1416,36 +1416,15 @@ async fn wait_for_activation(
 /// A provisioned Agent and a Service receive the same indefinite grants at
 /// every risk tier, without fetching either subject's display profile.
 pub async fn run_agent_capability_longevity_live() -> Result<()> {
-    let scenario = "agent-capability-longevity";
-    let Some(database) = database(scenario)? else {
-        return Ok(());
-    };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        scenario,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    else {
-        return skip_or_fail(scenario, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, controller_account) =
-        standard_client(station, &coauth, CONTROLLER_LABEL, CONTROLLER_DEVICE).await?;
+    let deployment = actual_agent_deployment("agent-capability-longevity").await?;
+    let station = &deployment.station;
+    let controller = &deployment.controller;
+    let controller_account = &deployment.account;
     let mut operations = runtime_operations().to_vec();
     operations.extend(["ak.event.read", "ak.message.create", "ak.realm.admin"]);
-    let agent = AgentRuntimeSession::establish_with_operations(
-        station,
-        &coauth,
-        &controller,
-        &controller_account,
-        "longevity-agent",
-        &operations,
-    )
-    .await?;
+    let agent = deployment
+        .paired_agent("longevity-agent", &operations)
+        .await?;
     let created = controller.create_realm_with(json!({
         "title": "Grant Longevity Realm", "summary": "Indefinite grants at every risk tier",
         "public": false, "join_rule": "public", "plaintext_visible_services": [station.service_id()]
@@ -1792,24 +1771,13 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     } else {
         "agent-keypackage-upload"
     };
-    let Some(database) = database(group_name)? else {
-        return Ok(());
-    };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        group_name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    else {
-        return skip_or_fail(group_name, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, controller_account) =
-        standard_client(station, &coauth, "mls-agent-controller", CONTROLLER_DEVICE).await?;
+    let deployment = actual_agent_deployment(&format!("{group_name}-0")).await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let controller_account = &deployment.account;
     let operations = [
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
@@ -1838,15 +1806,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let agent = AgentRuntimeSession::establish_with_operations(
-        station,
-        &coauth,
-        &controller,
-        &controller_account,
-        "mls-agent",
-        &operations,
-    )
-    .await?;
+    let agent = deployment.paired_agent("mls-agent", &operations).await?;
     let actor = ActorId::account(agent.agent_account.clone());
     let identity = ArkretMlsIdentity::new_agent(
         actor.clone(),
@@ -1875,7 +1835,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         &agent.runtime,
         &upload,
         &agent.runtime_key,
-        &database.connect_url,
+        database_url,
     )
     .await?;
     let outcome: KeyPackagesUploadResponseBody = serde_json::from_value(
@@ -1905,7 +1865,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .context("typed upload is an object")?;
     object.remove("agent_verification_method");
     object.remove("agent_key_authorize_event_id");
-    object.insert("device_id".to_owned(), json!(CONTROLLER_DEVICE));
+    object.insert("device_id".to_owned(), json!(controller.device_id));
     let rejected = agent
         .runtime
         .post("/_arkret/self/keys/keypackages/upload")
@@ -1993,8 +1953,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         URL_SAFE_NO_PAD.encode(agent.runtime_key.sign(&signing_input).to_bytes()),
     )
     .map_err(anyhow::Error::msg)?;
-    let before_unjoined_claim =
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+    let before_unjoined_claim = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
     let (rejected_status, rejected_bytes) =
         super::mls_lifecycle_live::post_claim(&agent.runtime, &claim).await?;
     let rejected_body = String::from_utf8(rejected_bytes)?;
@@ -2011,8 +1970,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             && problem.extensions.is_empty(),
         "unjoined-Realm claim returned a noncanonical refusal: {rejected_status} {rejected_body}",
     );
-    let after_unjoined_claim =
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+    let after_unjoined_claim = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
     // The opaque failure ledger may be written; no package or delivery may
     // advance as though the denied claim had succeeded.
     for table in [
@@ -2240,7 +2198,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         ),
         ("zero_timeout", "timeout_ms", json!(0)),
     ] {
-        let before = super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+        let before = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
         let mut invalid = serde_json::to_value(&controller_claim)?;
         invalid[field] = value;
         let response = controller
@@ -2262,12 +2220,12 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             String::from_utf8_lossy(&refused)
         );
         ensure!(
-            super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await? == before,
+            super::mls_lifecycle_live::upload_durable_cut(database_url).await? == before,
             "{name} self claim changed inventory, claim or Welcome state"
         );
     }
     let (status, response) =
-        crate::scenarios::mls_lifecycle_live::post_claim(&controller, &controller_claim).await?;
+        crate::scenarios::mls_lifecycle_live::post_claim(controller, &controller_claim).await?;
     ensure!(
         status == StatusCode::OK,
         "joined controller could not claim Agent KeyPackage: {status} {}",
@@ -2331,13 +2289,13 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     creator_leaf_authority.validate()?;
     let (group_info, tree) = controller_group.public_group_state_bytes()?;
     let group_info_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &controller,
+        controller,
         &joined_realm,
         &group_info,
     )
     .await?;
     let tree_ref =
-        crate::scenarios::mls_lifecycle_live::upload_public_blob(&controller, &joined_realm, &tree)
+        crate::scenarios::mls_lifecycle_live::upload_public_blob(controller, &joined_realm, &tree)
             .await?;
     let genesis = controller
         .author_event(
@@ -2354,9 +2312,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         )
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-        &controller,
-        &controller_account,
-        CONTROLLER_DEVICE,
+        controller,
+        controller_account,
+        &controller.device_id,
         &genesis,
     )
     .await?;
@@ -2371,7 +2329,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let add_record = arkret::mls_key_package_record_from_claim(&add_claim)?;
     let add = controller_group.add_member_with_governance_binding(&add_record, &add_binding)?;
     let commit_payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &controller,
+        controller,
         &controller_group,
         genesis.event_id.clone(),
         0,
@@ -2438,7 +2396,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         );
     submission.validate()?;
     let (status, result) =
-        crate::scenarios::mls_lifecycle_live::post_json(&controller, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_json(controller, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "Agent Add Commit refused: {status} {result}"
@@ -2449,7 +2407,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "Agent Add Commit was not committed"
     );
     let accepted = crate::scenarios::mls_lifecycle_live::accepted_full_view(
-        &controller,
+        controller,
         &commit_event.event_id,
     )
     .await?;
@@ -2507,8 +2465,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     );
     let private_store = tempfile::tempdir()?;
     let journal_path = private_store.path().join("welcome");
-    let before_refusals =
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+    let before_refusals = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
     // Re-sign adversarial outcomes with the actual harness Station key to
     // exercise the binding checks independently of signature corruption.
     let (_, station_seed) = crate::harness::test_service_signing_key(&format!("{group_name}-0"));
@@ -2574,8 +2531,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             "{name} mismatch installed partial durable group"
         );
         ensure!(
-            super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?
-                == before_refusals,
+            super::mls_lifecycle_live::upload_durable_cut(database_url).await? == before_refusals,
             "{name} mismatch consumed a claim or acknowledged a Welcome"
         );
     }
@@ -2635,8 +2591,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     );
     let blocked_parent = private_store.path().join("blocked");
     std::fs::write(&blocked_parent, b"not a directory")?;
-    let before_save_failure =
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+    let before_save_failure = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
     ensure!(
         persist_and_reopen_agent_welcome(
             &agent_group,
@@ -2652,8 +2607,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "failed save installed a partial durable group"
     );
     ensure!(
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?
-            == before_save_failure,
+        super::mls_lifecycle_live::upload_durable_cut(database_url).await? == before_save_failure,
         "failed save consumed a claim or acknowledged a Welcome"
     );
     let reopened =
@@ -2720,8 +2674,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         receipt,
     )?;
     let consume_path = private_store.path().join("consume");
-    let before_intent_failure =
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?;
+    let before_intent_failure = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
     ensure!(
         persist_and_reopen_agent_consume(&consume, &blocked_parent.join("consume")).is_err(),
         "Agent consume intent unexpectedly persisted under a file"
@@ -2731,8 +2684,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "failed save installed a partial intent"
     );
     ensure!(
-        super::mls_lifecycle_live::upload_durable_cut(&database.connect_url).await?
-            == before_intent_failure,
+        super::mls_lifecycle_live::upload_durable_cut(database_url).await? == before_intent_failure,
         "failed intent save consumed a claim or acknowledged a Welcome"
     );
     let consume = persist_and_reopen_agent_consume(&consume, &consume_path)?;
@@ -2749,7 +2701,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .await?
         .error_for_status()?;
     let (status, result) = crate::scenarios::mls_lifecycle_live::post_json_at(
-        &controller,
+        controller,
         "/_arkret/self/keys/keypackages/consume",
         &consume,
     )
@@ -2948,7 +2900,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "ordinary Agent reply refused: {status} {result}"
     );
     let accepted =
-        crate::scenarios::mls_lifecycle_live::accepted_full_view(&controller, &reply.event_id)
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(controller, &reply.event_id)
             .await?;
     ensure!(
         accepted.event == reply,
@@ -3021,7 +2973,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         std::str::from_utf8(&sender)?,
         None,
         crate::harness::content::original_material(
-            &controller,
+            controller,
             &controller_group,
             &accepted.event,
             &received,
@@ -3054,7 +3006,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "historical Agent lookup accepted a substituted target coordinate"
     );
     agent
-        .transition(&controller, &controller_account, AgentTransition::Pause)
+        .transition(controller, controller_account, AgentTransition::Pause)
         .await?;
     let historical = controller.sdk().signer_keys_query(&query).await?;
     historical.validate_for_request(&query)?;
@@ -3068,14 +3020,13 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "historical Agent signer query used the later PCR state"
     );
     if terminal {
-        tokio::spawn(async move {
-            let station = group.server(0);
+        crate::harness::heap_future(|| {
             terminal_evidence::exercise(terminal_evidence::Materials {
                 station,
-                controller: &controller,
+                controller,
                 agent: &agent,
-                issuer: &coauth,
-                database_url: &database.connect_url,
+                issuer_base: deployment.coauth.base_url(),
+                database_url,
                 realm: &joined_realm,
                 strand: &strand_id,
                 group: &mut agent_group,
@@ -3083,9 +3034,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
                 consume: &consume,
                 state_ref: &commit_event.event_id,
             })
-            .await
         })
-        .await??;
+        .await?;
     }
     Ok(())
 }

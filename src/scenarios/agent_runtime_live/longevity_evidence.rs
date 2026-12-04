@@ -268,28 +268,15 @@ pub(super) async fn renew_with_real_issuer(
 }
 
 pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
-    let name = "agent-same-key-renewal";
-    let Some(database) = database(name)? else {
-        return Ok(());
-    };
-    let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(servers) = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &issuer)],
-    )
-    .await?
-    else {
-        return skip_or_fail(name, "prebuilt Station unavailable");
-    };
-    let station = servers.server(0);
-    let (controller, account) =
-        standard_client(station, &issuer, "same-key-controller", CONTROLLER_DEVICE).await?;
-    let agent =
-        AgentRuntimeSession::establish(station, &issuer, &controller, &account, "same-key-agent")
-            .await?;
+    let deployment = actual_agent_deployment("agent-same-key-renewal").await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let agent = deployment
+        .paired_agent("same-key-agent", &runtime_operations())
+        .await?;
     let original = controller
         .sdk()
         .committed_event_get(&agent.key_authorization)
@@ -320,9 +307,9 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let mut empty_basis = next.clone();
     empty_basis.supersedes.clear();
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &empty_basis)?,
-        &database.connect_url,
+        controller,
+        renewal(controller, &agent, &empty_basis)?,
+        database_url,
     )
     .await?;
     let mut changed_key = next.clone();
@@ -331,9 +318,9 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         .try_into()
         .map_err(anyhow::Error::msg)?;
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &changed_key)?,
-        &database.connect_url,
+        controller,
+        renewal(controller, &agent, &changed_key)?,
+        database_url,
     )
     .await?;
     let mut enlarged_scope = next.clone();
@@ -344,9 +331,9 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     enlarged_scope.agent_key_scope.actions.sort();
     enlarged_scope.agent_key_scope.actions.dedup();
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &enlarged_scope)?,
-        &database.connect_url,
+        controller,
+        renewal(controller, &agent, &enlarged_scope)?,
+        database_url,
     )
     .await?;
     let mut changed_material = next.clone();
@@ -358,19 +345,19 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             .map_err(anyhow::Error::msg)?;
     }
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &changed_material)?,
-        &database.connect_url,
+        controller,
+        renewal(controller, &agent, &changed_material)?,
+        database_url,
     )
     .await?;
-    let winner = renewal(&controller, &agent, &next)?;
+    let winner = renewal(controller, &agent, &next)?;
     let mut competing = next.clone();
     competing.expires_at = Some(arkret_canonical::normalize_timestamp_canonical(
         Utc::now() + chrono::Duration::days(1),
     ));
-    let loser = renewal(&controller, &agent, &competing)?;
+    let loser = renewal(controller, &agent, &competing)?;
     ensure!(winner.event_id != loser.event_id);
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let before = acceptance_rows_with_agent_stores(database_url, true).await?;
     let result: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -393,7 +380,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     commit.validate_content_address()?;
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     ensure!(commit.event_ref == winner.event_id);
-    let after = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let after = acceptance_rows_with_agent_stores(database_url, true).await?;
     for table in ["canonical_events", "realm_commits"] {
         ensure!(
             after[table].as_array().context("accepted rows")?.len()
@@ -446,7 +433,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         ensure!(response.status().is_client_error());
         let _: arkret_wire::Problem = response.json().await?;
     }
-    ensure!(acceptance_rows_with_agent_stores(&database.connect_url, true).await? == after);
+    ensure!(acceptance_rows_with_agent_stores(database_url, true).await? == after);
     let view = controller
         .sdk()
         .agent_get(agent.agent_account.principal_id.as_str())
@@ -461,7 +448,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         AccountabilityGrantPayload, AccountabilityGrantStatus,
     };
     let accountability = coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Active,
@@ -550,15 +537,15 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         station,
     )?;
     coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Revoked,
     )
     .await?;
-    refuse_without_effects(&controller, author_profile()?, &database.connect_url).await?;
+    refuse_without_effects(controller, author_profile()?, database_url).await?;
     coauth_session_evidence::set_accountability_with_source(
-        &controller,
+        controller,
         &agent.agent_account.principal_id,
         &agent.controller_account,
         AccountabilityGrantStatus::Active,
@@ -623,9 +610,9 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     resurrect.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     resurrect.supersedes.clear();
     refuse_without_effects(
-        &controller,
-        renewal(&controller, &agent, &resurrect)?,
-        &database.connect_url,
+        controller,
+        renewal(controller, &agent, &resurrect)?,
+        database_url,
     )
     .await?;
     println!(
