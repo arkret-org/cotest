@@ -11,27 +11,19 @@ use super::*;
 use crate::harness::CanonicalJsonBody;
 use crate::scenarios::human_device_producer_live::grant_realm_actions;
 
-pub async fn run_registered_agent_watch_live() -> Result<()> {
-    let name = "registered-agent-watch-live";
-    let Some(db) = database(name)? else {
-        return Ok(());
-    };
-    let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let mut env = station_env(&db.connect_url, &issuer);
-    env.push((
-        "RUST_LOG".to_owned(),
-        "coland_storage_postgres=debug,coland_http=debug".to_owned(),
-    ));
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(name, &[env]).await?
-    else {
-        return skip_or_fail(name, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &issuer, "watch-controller", CONTROLLER_DEVICE).await?;
+struct RegisteredWatch {
+    deployment: coauth_session_evidence::ActualAgentDeployment,
+    agent: AgentRuntimeSession,
+    realm: RealmId,
+    created: Value,
+    key_state: arkret_models_collaboration::agent_operations::KeyState,
+}
+
+async fn register_watch_agent() -> Result<RegisteredWatch> {
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("registered-agent-watch-live").await?;
+    let station = &deployment.station;
+    let controller = &deployment.controller;
     let mut operations = runtime_operations().to_vec();
     operations.extend([
         "ak.self.events.command.submit.v1",
@@ -62,16 +54,9 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         json!({"kind":"strand","realm_id":realm,
         "resource_ref":controller.default_strand_id(realm.as_str())?}),
     )?);
-    let agent = AgentRuntimeSession::establish_observed(
-        station,
-        AgentSessionIssuer::Fixture(&issuer),
-        &controller,
-        &account,
-        "watch-agent",
-        scope,
-        None,
-    )
-    .await?;
+    let agent = deployment
+        .paired_agent_with_scope("watch-agent", scope)
+        .await?;
     let view = controller
         .sdk()
         .agent_get(agent.agent_account.principal_id.as_str())
@@ -88,6 +73,42 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
             && source.event.event_id == agent.key_authorization,
         "controller view did not bind the actual paired Agent authorization"
     );
+    crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&source.commit, station)?;
+    eprintln!(
+        "[registered-watch-source] {}",
+        json!({"agent":agent.agent_account,
+        "authorization_event":source.event.event_id,"authorization_commit":source.commit.commit_id,
+        "controller":deployment.account,"watch_realm":realm})
+    );
+    Ok(RegisteredWatch {
+        deployment,
+        agent,
+        realm,
+        created,
+        key_state,
+    })
+}
+
+/// Verify the original current Agent key through the enrolled controller's ordinary read.
+pub async fn run_registered_watch_authorization_source() -> Result<()> {
+    crate::harness::heap_future(register_watch_agent).await?;
+    Ok(())
+}
+
+pub async fn run_registered_agent_watch_live() -> Result<()> {
+    let RegisteredWatch {
+        deployment,
+        agent,
+        realm,
+        created,
+        key_state,
+    } = crate::harness::heap_future(register_watch_agent).await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("native Watch Station database")?;
+    let controller = deployment.controller.clone();
+    let account = deployment.account.clone();
     let mut missing_source = key_state.clone();
     missing_source.current_key_authorization = None;
     ensure!(
@@ -314,7 +335,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     .await?;
     let before_private_pair =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
+            database_url,
             true,
         )
         .await?;
@@ -344,7 +365,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     );
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
+            database_url,
             true
         )
         .await?
@@ -385,7 +406,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     .await?;
     let before =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
+            database_url,
             true,
         )
         .await?;
@@ -401,7 +422,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     );
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
+            database_url,
             true
         )
         .await?

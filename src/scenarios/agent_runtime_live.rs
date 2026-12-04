@@ -56,7 +56,7 @@ use crate::scenarios::human_device_producer_live::{database, standard_client, st
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 
 mod watch_evidence;
-pub use watch_evidence::run_registered_agent_watch_live;
+pub use watch_evidence::{run_registered_agent_watch_live, run_registered_watch_authorization_source};
 mod act_on_behalf_conjunction;
 mod act_on_behalf_evidence;
 mod binding_evidence;
