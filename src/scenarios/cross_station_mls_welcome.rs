@@ -650,32 +650,28 @@ enum ClaimRecoveryChecks {
 }
 
 async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
-    let source_database = database(GROUP)?.context("claim recovery requires source PostgreSQL")?;
-    let destination_database =
-        database(GROUP)?.context("claim recovery requires destination PostgreSQL")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
+    let (mut source, mut target) = crate::harness::heap_future(|| {
+        super::agent_runtime_live::cross_station_agent_join::independent_stations(None)
+    })
     .await?;
-    let mut group = TestServerGroup::try_multi_external_with_node_envs(
-        GROUP,
-        &[
-            station_env(&source_database.connect_url, &coauth),
-            station_env(&destination_database.connect_url, &coauth),
-        ],
-    )
-    .await?
-    .context("claim recovery requires a prebuilt real Coland")?;
-    let alice =
-        Member::provision(group.server(0), &coauth, "recovery-source", ALICE_DEVICE).await?;
-    let bob = Member::provision(group.server(1), &coauth, "recovery-target", BOB_DEVICE).await?;
-    create_human_actor_profile(&bob.client, "Recovery Target").await?;
+    let source_database = source
+        .station
+        .owned_database_url()
+        .context("claim source PostgreSQL")?
+        .to_owned();
+    let destination_database = target
+        .station
+        .owned_database_url()
+        .context("claim destination PostgreSQL")?
+        .to_owned();
+    let alice = Member::from_client(source.controller.clone(), source.account.clone())?;
+    let bob = Member::from_client(target.controller.clone(), target.account.clone())?;
     let realm = RealmId::new(
         create_realm_with_join_rule(
             &alice.client,
             "Claim recovery",
             "public",
-            &[group.server(0), group.server(1)],
+            &[&source.station, &target.station],
         )
         .await?,
     )?;
@@ -686,8 +682,8 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
     ensure!(base.epoch == 0);
     publish_one(&bob).await?;
     let reservation = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
-        group.server(0),
-        group.server(1),
+        &source.station,
+        &target.station,
         &alice,
         &bob,
         &base,
@@ -721,8 +717,8 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
     let mut first_terminal = None;
     for cold in [false, true] {
         if cold {
-            group.server_mut(0).restart_external_process().await?;
-            group.server_mut(1).restart_external_process().await?;
+            source.station.restart_external_process().await?;
+            target.station.restart_external_process().await?;
         }
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         ensure!(
@@ -738,10 +734,10 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
                     &request,
                 )?)?,
             };
-            let destination = group.server(1);
+            let destination = &target.station;
             let (status, raw) = destination
                 .signed_peer_post(
-                    group.server(0),
+                    &source.station,
                     PEER_CLAIM_QUERY,
                     &arkret_canonical::canonical_json_bytes(&query)?,
                     destination.service_id(),
@@ -778,8 +774,8 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
             continue;
         }
         let (status, bytes) = peer_post(
-            group.server(1),
-            group.server(0),
+            &target.station,
+            &source.station,
             PEER_CLAIM,
             &request,
             request.claim_request_id.as_str(),
@@ -807,10 +803,7 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
         } else {
             first_terminal = Some(terminal);
         }
-        for database_url in [
-            &source_database.connect_url,
-            &destination_database.connect_url,
-        ] {
+        for database_url in [&source_database, &destination_database] {
             let before = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
             let (status, bytes) = post_claim(&alice.client, &request).await?;
             ensure!(
@@ -819,8 +812,8 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
                 String::from_utf8_lossy(&bytes)
             );
             let (status, bytes) = peer_post(
-                group.server(1),
-                group.server(0),
+                &target.station,
+                &source.station,
                 PEER_CLAIM,
                 &request,
                 request.claim_request_id.as_str(),
@@ -841,14 +834,13 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
         super::mls_lifecycle_live::resign_claim(&alice, &mut conflict)?;
         for peer in [false, true] {
             let source_before =
-                super::mls_lifecycle_live::upload_durable_cut(&source_database.connect_url).await?;
+                super::mls_lifecycle_live::upload_durable_cut(&source_database).await?;
             let target_before =
-                super::mls_lifecycle_live::upload_durable_cut(&destination_database.connect_url)
-                    .await?;
+                super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?;
             let (status, bytes) = if peer {
                 peer_post(
-                    group.server(1),
-                    group.server(0),
+                    &target.station,
+                    &source.station,
                     PEER_CLAIM,
                     &conflict,
                     conflict.claim_request_id.as_str(),
@@ -863,12 +855,9 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
                 String::from_utf8_lossy(&bytes)
             );
             ensure!(
-                super::mls_lifecycle_live::upload_durable_cut(&source_database.connect_url).await?
+                super::mls_lifecycle_live::upload_durable_cut(&source_database).await?
                     == source_before
-                    && super::mls_lifecycle_live::upload_durable_cut(
-                        &destination_database.connect_url
-                    )
-                    .await?
+                    && super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?
                         == target_before,
                 "remote digest conflict wrote durable state"
             );
