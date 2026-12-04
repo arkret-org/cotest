@@ -68,7 +68,7 @@ async fn refused_without_effects(
     let before = footprint(database, realm).await?;
     let response = client
         .post("/_arkret/self/events")
-        .json(&cotest::publication::initial_submission(event.clone(), "")?)
+        .canonical_json(&cotest::publication::initial_submission(event.clone(), "")?)?
         .send()
         .await?;
     let status = response.status();
