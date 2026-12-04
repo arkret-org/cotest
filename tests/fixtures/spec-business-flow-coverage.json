@@ -1073,10 +1073,10 @@
         },
         {
           "kind": "conformance_fixture",
-          "path": "src/conformance/authority_forward_genesis_material.rs",
+          "path": "src/conformance/authority_forward_mls_material.rs",
           "markers": [
-            "ak.vector.federation.authority_forward_mls_material.v1",
-            "fn run_authority_forward_genesis_material_suite"
+            "REVIEWED_CASES",
+            "fn run_authority_forward_mls_material_suite"
           ]
         }
       ]

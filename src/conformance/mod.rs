@@ -30,7 +30,7 @@ mod arkret_private_kdf_and_durability;
 mod auth_session_proof;
 mod authority_commit;
 mod authority_event_submit_carriers;
-mod authority_forward_genesis_material;
+mod authority_forward_mls_material;
 mod authority_forward_producer_device_evidence;
 mod blind_payload;
 mod blob_stream_aead;
@@ -212,10 +212,7 @@ pub use authority_commit::{
 pub use authority_event_submit_carriers::{
     AuthorityEventSubmitCarrierCoverage, run_authority_event_submit_carrier_conformance,
 };
-pub use authority_forward_genesis_material::{
-    AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT, VECTOR_ID_AUTHORITY_FORWARD_GENESIS_MATERIAL,
-    run_authority_forward_genesis_material_suite, run_authority_forward_genesis_material_vector,
-};
+pub use authority_forward_mls_material::run_authority_forward_mls_material_suite;
 pub use authority_forward_producer_device_evidence::{
     VECTOR_ID_AUTHORITY_FORWARD_PRODUCER_DEVICE_EVIDENCE,
     run_authority_forward_producer_device_evidence_vector,
@@ -384,8 +381,9 @@ pub use mls_governance_binding::{
 };
 pub use named_suite_audit::{
     ClientNamedSuiteRunner, NamedSuiteAuditReport, SYNC_CLIENT_ENTRYPOINT,
-    inspect_named_suite_execution_with_clients, missing_sync_production_cases,
-    run_named_suite_audit, run_named_suite_audit_with_clients,
+    inspect_named_suite_execution_with_clients, inspect_registered_production_suite,
+    missing_sync_production_cases, run_named_suite_audit, run_named_suite_audit_with_clients,
+    run_registered_production_suite,
 };
 pub use non_governance_receiver::{
     VECTOR_ID_NON_GOVERNANCE_RECEIVER_TRUSTS_GOVERNANCE_COMMIT,

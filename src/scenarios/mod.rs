@@ -2,6 +2,7 @@ pub mod _helpers;
 pub mod account_subscribe_long_poll;
 pub mod agent_runtime_live;
 pub mod api_contracts_auth;
+pub mod authority_forward_mls_material_live;
 pub mod authz_policy_presence;
 pub mod bridge_contracts;
 pub mod call_recording_live;
