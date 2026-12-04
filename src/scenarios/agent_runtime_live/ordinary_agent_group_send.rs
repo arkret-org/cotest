@@ -207,12 +207,13 @@ pub(super) async fn business_session(
 
 /// Publish the first message using the controller's own admitted leaf, device and backup series.
 /// The opposite endpoint receives only the public Event identifier through this fixture.
-async fn publish_controller_message(
+pub(super) async fn publish_controller_message(
     controller: &TestActorClient,
     group: &mut arkret::ArkretMlsGroup,
     reference: &EventId,
     realm: &RealmId,
     strand: &str,
+    direct_binding: Option<&EventId>,
 ) -> Result<EventId> {
     let content = arkret::ContentBlock::text("Project discussion is open");
     let principal = controller
@@ -222,7 +223,7 @@ async fn publish_controller_message(
     let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let station = arkret_wire::DidCoreId::new(controller.service_id().to_owned())?;
-    let event = crate::harness::event_envelope_with_signing_identity(
+    let mut event = crate::harness::event_envelope_with_signing_identity(
         &controller.actor,
         realm.as_str(),
         arkret_wire::EventKind::MessageCreate.as_str(),
@@ -231,6 +232,22 @@ async fn publish_controller_message(
         &method,
         Some(&station),
     );
+    if let Some(binding) = direct_binding {
+        event.authorization_ref = Some(
+            arkret::AuthorizationRef::new(
+                "ak.authority.direct_conversation_participant.v1".to_owned(),
+            )
+            .map_err(anyhow::Error::msg)?,
+        );
+        event.semantic_refs.push(arkret::SemanticRef::new(
+            binding.to_string(),
+            "direct_conversation_binding",
+        ));
+        crate::harness::refresh_typed_event_proof_with_signing_seed(
+            &mut event,
+            principal.device_signing_key.to_bytes(),
+        )?;
+    }
     let (event, _) =
         crate::harness::content::seal_device_message(controller, group, reference, event).await?;
     let account = event
@@ -245,6 +262,71 @@ async fn publish_controller_message(
     )
     .await?;
     Ok(event.event_id)
+}
+
+pub(super) async fn seal_agent_reply(
+    agent: &AgentRuntimeSession,
+    group: &mut arkret::ArkretMlsGroup,
+    state_ref: &EventId,
+    first: &EventId,
+    event: Event,
+    plaintext: &[u8],
+) -> Result<Event> {
+    // content-history §§2–3 and 8.2: the Agent PCR's custody does not authorize
+    // publication of a business root. Only use signed public protection references
+    // from a group original that this Agent can independently read and decrypt.
+    let opened =
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(&agent.runtime, first).await?;
+    ensure!(
+        &opened.event.event_id == first
+            && opened.event.kind == arkret_wire::EventKind::MessageCreate
+            && opened.event.scope_ref == event.scope_ref
+            && opened.event.actual_signer() == &ActorId::account(agent.controller_account.clone())
+    );
+    let envelope: arkret::EncryptedEnvelope =
+        serde_json::from_value(opened.event.payload["encrypted_content"].clone())?;
+    ensure!(envelope.encryption_context.group_state_ref() == state_ref);
+    let original =
+        content_sidecar_evidence::open_message(&agent.runtime, group, &opened.event).await?;
+    ensure!(
+        original
+            == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
+                "Project discussion is open"
+            ))?
+    );
+    let mut material =
+        crate::harness::content::original_material(&agent.runtime, group, &opened.event, &envelope)
+            .await?;
+    let root = group.export_content_root(&material.content_context.root_context)?;
+    let reference = arkret_crypto::content_history::content_root_ref(
+        &root,
+        &material.content_context.root_context,
+    )?;
+    ensure!(
+        material.content_context.root_ref == reference
+            && material.protection.root_refs == [reference]
+            && !material.protection.backup_refs.is_empty()
+            && material.protection.blob_refs.is_empty()
+    );
+    material.content_context.producer = group.local_content_endpoint()?;
+    ensure!(
+        material.content_context.producer.actor_id == ActorId::account(agent.agent_account.clone())
+            && matches!(&material.content_context.producer.endpoint,
+            arkret::MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method } if verification_method == &agent.verification_method)
+    );
+    material.content_context.content_key_salt =
+        arkret_crypto::content_history::fresh_content_key_salt()?;
+    let key = arkret_crypto::content_history::derive_content_key(&root, &material.content_context)?;
+    material.key_commitment =
+        arkret_crypto::content_history::content_key_commitment(&material.content_context, &key)?;
+    material.outer_event = arkret_models_crypto::EventContentMaterial::outer_event_for(&event)?;
+    let mut reply = event;
+    crate::harness::content::seal_message(group, &mut reply, state_ref, plaintext, material)?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut reply,
+        agent.runtime_key.to_bytes(),
+    )?;
+    Ok(reply)
 }
 
 async fn send_and_read(
@@ -277,77 +359,22 @@ async fn send_and_read(
             &groups.state_ref,
             realm,
             strand,
+            None,
         )
     })
     .await
     .context("controller publishes the first protected project message")?;
-    // content-history §§2–3 and 8.2: the Agent PCR's custody does not authorize
-    // publication of a project root. Only use signed public protection references
-    // from a group original that this Agent can independently read and decrypt.
-    let opened =
-        crate::scenarios::mls_lifecycle_live::accepted_full_view(&agent.runtime, &first).await?;
-    ensure!(
-        opened.event.event_id == first
-            && opened.event.kind == arkret_wire::EventKind::MessageCreate
-            && opened.event.scope_ref == event.scope_ref
-            && opened.event.actual_signer() == &ActorId::account(agent.controller_account.clone())
-    );
-    let envelope: arkret::EncryptedEnvelope =
-        serde_json::from_value(opened.event.payload["encrypted_content"].clone())?;
-    ensure!(envelope.encryption_context.group_state_ref() == &groups.state_ref);
-    let original =
-        content_sidecar_evidence::open_message(&agent.runtime, &mut groups.agent, &opened.event)
-            .await?;
-    ensure!(
-        original
-            == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
-                "Project discussion is open"
-            ))?
-    );
-    let mut material = crate::harness::content::original_material(
-        &agent.runtime,
-        &groups.agent,
-        &opened.event,
-        &envelope,
-    )
+    let reply = heap_future(|| {
+        seal_agent_reply(
+            agent,
+            &mut groups.agent,
+            &groups.state_ref,
+            &first,
+            event,
+            &plaintext,
+        )
+    })
     .await?;
-    let root = groups
-        .agent
-        .export_content_root(&material.content_context.root_context)?;
-    let reference = arkret_crypto::content_history::content_root_ref(
-        &root,
-        &material.content_context.root_context,
-    )?;
-    ensure!(
-        material.content_context.root_ref == reference
-            && material.protection.root_refs == [reference]
-            && !material.protection.backup_refs.is_empty()
-            && material.protection.blob_refs.is_empty()
-    );
-    material.content_context.producer = groups.agent.local_content_endpoint()?;
-    ensure!(
-        material.content_context.producer.actor_id == ActorId::account(agent.agent_account.clone())
-            && matches!(&material.content_context.producer.endpoint,
-            arkret::MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method } if verification_method == &agent.verification_method)
-    );
-    material.content_context.content_key_salt =
-        arkret_crypto::content_history::fresh_content_key_salt()?;
-    let key = arkret_crypto::content_history::derive_content_key(&root, &material.content_context)?;
-    material.key_commitment =
-        arkret_crypto::content_history::content_key_commitment(&material.content_context, &key)?;
-    material.outer_event = arkret_models_crypto::EventContentMaterial::outer_event_for(&event)?;
-    let mut reply = event;
-    crate::harness::content::seal_message(
-        &mut groups.agent,
-        &mut reply,
-        &groups.state_ref,
-        &plaintext,
-        material,
-    )?;
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut reply,
-        agent.runtime_key.to_bytes(),
-    )?;
     let (status, result) = crate::scenarios::mls_lifecycle_live::post_json_at(
         &agent.runtime,
         "/_arkret/self/events",
