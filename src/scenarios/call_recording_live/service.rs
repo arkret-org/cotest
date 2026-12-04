@@ -539,7 +539,7 @@ pub(crate) async fn installation_request_for_package(
         )
         .await?;
     let basis: AppletInstallAuthoringRequestBasis = serde_json::from_value(json!({
-        "schema":AppletInstallAuthoringRequestBasis::SCHEMA,"purpose":"install_service","target_station_id":station.service_id(),
+        "schema":AppletInstallAuthoringRequestBasis::SCHEMA,"purpose":"install_applet","target_station_id":station.service_id(),
         "install_actor_id":member.actor,"applet_id":package.applet_id,"service_id":package.service_id,"package_digest":package.package_digest,
         "effective_scope":{"kind":"realm","realm_id":realm},"approval_request":{"approve_actions":package.requested_scopes,
             "ghost_actor_mode":"policy_declared","delegated_native_actors_allowed":false,"e2ee_join_allowed":false,"widget_allowed":false},
