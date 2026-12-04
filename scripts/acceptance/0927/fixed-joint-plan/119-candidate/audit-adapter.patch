@@ -1,0 +1,21 @@
+--- a/final-family-1710-integrated/audit.py
++++ b/final-family-1710-integrated/audit.py
+@@ -132,6 +132,18 @@
+                 verified = checked(r["details"]["formal_workspace"])
+                 must = verified["sources"]
+                 raw_ok = r == verified
++            elif name in {"cotest-clippy","coland-clippy","coland-full"} and "native119" in r.get("details", {}):
++                sys.path.insert(0, str(PLAN / "119-candidate"))
++                import native119
++                verified = native119.checked(name, r["details"]["native119"])
++                must = verified["sources"]
++                raw_ok = r == verified
++            elif name == "coland-media" and "native119_media" in r.get("details", {}):
++                sys.path.insert(0, str(PLAN / "119-candidate"))
++                import native119
++                verified = native119.check_media_result(r["details"]["full_attempt"], r["details"]["native119_media"])
++                must = verified["sources"]
++                raw_ok = r == verified
+             elif name in inkson_119.STAGES:
+                 must = inkson_119.fixed(actual)
+                 raw_ok = r == inkson_119.checked(name, r['details']['fixed_inkson_evidence'], actual)
