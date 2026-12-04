@@ -164,6 +164,7 @@ async fn run_with_options(
                 servers: &mut servers,
                 database_url: &database_url,
                 fixture_issuer: None,
+                business_issuer: Some(&deployment.coauth),
                 native_agent,
                 recovery_database: None,
             },
@@ -241,6 +242,7 @@ async fn run_with_options(
             servers: &mut servers,
             database_url: &database.connect_url,
             fixture_issuer: Some(&coauth),
+            business_issuer: None,
             native_agent: None,
             recovery_database: recovery_database.as_ref().map(|db| db.connect_url.as_str()),
         },
@@ -257,6 +259,7 @@ struct SidecarStations<'a> {
     servers: &'a mut TestServerGroup,
     database_url: &'a str,
     fixture_issuer: Option<&'a MockCoauthIntrospectionServer>,
+    business_issuer: Option<&'a crate::scenarios::_helpers::coauth_bootstrap::SpawnedCoauth>,
     native_agent: Option<crate::scenarios::agent_runtime_live::AgentRuntimeSession>,
     recovery_database: Option<&'a str>,
 }
@@ -314,6 +317,7 @@ async fn exercise(
         servers,
         database_url,
         fixture_issuer,
+        business_issuer,
         native_agent,
         recovery_database,
     } = hosts;
@@ -342,7 +346,7 @@ async fn exercise(
         .context("controller Human PCR")?
         .pcr_realm_id
         .clone();
-    let agent = if let Some(agent) = native_agent {
+    let mut agent = if let Some(agent) = native_agent {
         Some(agent)
     } else if pending_agent {
         let coauth = fixture_issuer.context("pending Agent fixture issuer")?;
@@ -683,6 +687,14 @@ async fn exercise(
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
         group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
     };
+    if let (Some(agent), Some(issuer)) = (&mut agent, business_issuer) {
+        let (reader, _) =
+            crate::scenarios::agent_runtime_live::coauth_session_evidence::pending_sidecar_reader(
+                station, issuer, agent, &realm,
+            )
+            .await?;
+        agent.runtime = reader;
+    }
     if let Some(agent) = &agent {
         verify_desired_agent_without_add(agent, &realm, &stream).await?;
     }

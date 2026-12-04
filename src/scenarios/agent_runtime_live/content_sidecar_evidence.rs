@@ -2356,22 +2356,25 @@ async fn exercise_sidecar(
         .filter(|v| *v != "ak.message.create")
         .collect::<Vec<_>>();
     let (read, claims) = if matches!(case, SidecarCase::RecipientWelcome) {
-        // The pending reader uses the initial Coauth session and its original
-        // read-only scope, from the same pairing as the disclosure fixture.
-        (
-            agent.runtime.clone(),
-            super::content_session_evidence::observed_issued_metadata(
-                database_url,
-                agent.runtime.session().credential(),
-            )
-            .await?,
+        coauth_session_evidence::pending_sidecar_reader(
+            &deployment.station,
+            &deployment.coauth,
+            &agent,
+            &realm,
         )
+        .await?
     } else if matches!(
         case,
         SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
     ) {
-        ordinary_agent_group_send::business_session(&deployment, &agent, &read_actions, &realm)
-            .await?
+        ordinary_agent_group_send::business_session(
+            &deployment.station,
+            &deployment.coauth,
+            &agent,
+            &read_actions,
+            &realm,
+        )
+        .await?
     } else {
         content_direct_evidence::issue(&deployment, &agent, &read_actions, &realm).await?
     };

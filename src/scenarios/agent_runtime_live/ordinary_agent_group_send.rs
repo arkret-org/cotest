@@ -126,14 +126,16 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
         )
         .await?;
     let (reader, _) =
-        heap_future(|| business_session(&deployment, &agent, &actions, &realm)).await?;
+        heap_future(|| business_session(station, &deployment.coauth, &agent, &actions, &realm))
+            .await?;
     agent.runtime = reader;
     let groups = heap_future(|| {
         direct_mls_evidence::enroll_ordinary_group(station, controller, &agent, &realm)
     })
     .await?;
     let (writer, claims) =
-        heap_future(|| business_session(&deployment, &agent, &actions, &realm)).await?;
+        heap_future(|| business_session(station, &deployment.coauth, &agent, &actions, &realm))
+            .await?;
     for required in [
         "ak.event.read",
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
@@ -156,7 +158,8 @@ pub async fn run_ordinary_agent_group_send() -> Result<()> {
 }
 
 pub(super) async fn business_session(
-    deployment: &coauth_session_evidence::ActualAgentDeployment,
+    station: &ArkretServer,
+    issuer: &crate::scenarios::_helpers::coauth_bootstrap::SpawnedCoauth,
     agent: &AgentRuntimeSession,
     actions: &[&str],
     realm: &RealmId,
@@ -164,9 +167,9 @@ pub(super) async fn business_session(
     TestActorClient,
     arkret_models_identity::SessionGrantMetadata,
 )> {
-    let base = deployment.coauth.base_url();
+    let base = issuer.base_url();
     let request = coauth_session_evidence::build_runtime_session_request(
-        &deployment.station,
+        station,
         base,
         &agent.agent_account.principal_id,
         &agent.key_authorization,
@@ -180,19 +183,18 @@ pub(super) async fn business_session(
         },
     )?;
     let outcome = coauth_session_evidence::issue_native_business_grant(
-        &deployment.station,
+        station,
         base,
         &request,
         &agent.runtime_key,
     )
     .await?;
     let claims = content_session_evidence::observed_issued_metadata(
-        &deployment.coauth.pg.connect_url,
+        &issuer.pg.connect_url,
         outcome.session_grant.as_str(),
     )
     .await?;
-    let runtime = deployment
-        .station
+    let runtime = station
         .client_with_issued_agent_session(
             agent.agent_did.as_str(),
             RUNTIME_FRAGMENT,

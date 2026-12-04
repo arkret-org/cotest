@@ -83,6 +83,50 @@ impl ActualAgentDeployment {
     }
 }
 
+/// Refresh the same paired key after the owner has enrolled it in a Sidecar.
+/// The initial pre-enrollment session covers service endpoints only.
+pub(crate) async fn pending_sidecar_reader(
+    station: &ArkretServer,
+    issuer: &crate::scenarios::_helpers::coauth_bootstrap::SpawnedCoauth,
+    agent: &super::AgentRuntimeSession,
+    realm: &arkret_wire::RealmId,
+) -> Result<(
+    crate::harness::TestActorClient,
+    arkret_models_identity::SessionGrantMetadata,
+)> {
+    let original = agent
+        .issuer_request
+        .as_ref()
+        .context("initial Agent session request")?;
+    let actions = original
+        .requested_scope
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let (reader, claims) =
+        super::ordinary_agent_group_send::business_session(station, issuer, agent, &actions, realm)
+            .await?;
+    let scope = claims
+        .scope_details
+        .as_ref()
+        .context("enrolled Sidecar reader scope")?;
+    ensure!(
+        scope.realm_ids.as_slice() == std::slice::from_ref(realm)
+            && scope.capability_grant_refs.is_empty()
+            && claims.scopes.iter().any(|scope| scope == "ak.event.read")
+            && claims
+                .scopes
+                .iter()
+                .all(|scope| original.requested_scope.contains(scope))
+            && !claims
+                .scopes
+                .iter()
+                .any(|scope| scope == "ak.message.create"),
+        "the enrolled Agent needs a read-only session for its exact Sidecar home"
+    );
+    Ok((reader, claims))
+}
+
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
