@@ -1285,6 +1285,30 @@ fn scan_source_file(
             if !literal.contains("_arkret") {
                 continue;
             }
+            // A request-line prefix ending in a slash consumes one resource identifier.
+            // Keep both its verb and its dynamic final segment in the registry check.
+            if rust_source
+                && let Some((verb, path)) = literal.split_once(' ')
+                && HTTP_METHODS
+                    .iter()
+                    .any(|known| verb.eq_ignore_ascii_case(known))
+                && path.starts_with("/_arkret/")
+                && path.ends_with('/')
+                && !path.chars().any(char::is_whitespace)
+                && line[..occurrence.start]
+                    .trim_end()
+                    .ends_with(".starts_with(")
+            {
+                push_observed(
+                    source,
+                    relative,
+                    index + 1,
+                    Some(verb.to_ascii_uppercase()),
+                    format!("{path}{{id}}"),
+                    out,
+                );
+                continue;
+            }
             if is_path_prefix_predicate(line, literal) || (rust_source && is_sql_literal(literal)) {
                 continue;
             }

@@ -151,9 +151,10 @@ export function observeRequestCost(page: Page) {
     boardReadsIdleFor(ms: number) {
       const cutoff = elapsed() - ms;
       return [...requests.values()].every(row => {
-        const relevant = collection(row.path) || row.path === "/_arkret/self/streams/scan"
+        const relevant = collection(row.path)
+          || row.method === "POST" && row.path === "/_arkret/self/streams/scan"
           || row.path.startsWith("/_arkret/self/committed-events/") && row.method === "GET"
-          || row.path === "/_arkret/self/signer-keys/query";
+          || row.method === "POST" && row.path === "/_arkret/self/signer-keys/query";
         return !relevant || row.elapsed_ms !== null && row.started_ms + row.elapsed_ms <= cutoff;
       });
     },
