@@ -366,7 +366,9 @@ impl ManagedService {
             chrono::Utc::now().timestamp(),
             &self.identity.signing_key,
         )?;
-        let mut request = governor.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &governor.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -432,7 +434,9 @@ impl ManagedService {
             chrono::Utc::now().timestamp(),
             &governor.federation_signing_key()?,
         )?;
-        let mut request = governor.http().post(url).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &governor.http();
+        let mut request = raw.post(url).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }

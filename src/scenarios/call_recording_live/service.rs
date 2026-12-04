@@ -369,7 +369,9 @@ impl RecorderService {
             "signature".into(),
             format!("sig1=:{}:", sign_message(&base, &self.signing_key)),
         ));
-        let mut request = station.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &station.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -434,7 +436,9 @@ impl RecorderService {
             chrono::Utc::now().timestamp(),
             &self.signing_key,
         )?;
-        let mut request = station.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &station.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
