@@ -216,6 +216,10 @@
       "native_case": "account_erasure_status"
     },
     {
+      "operation_id": "ak.peer.call.media.exchange.issue_token.v1",
+      "native_case": null
+    },
+    {
       "operation_id": "ak.peer.contacts.command.submit.v1",
       "native_case": "peer_contacts"
     },
