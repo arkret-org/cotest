@@ -406,16 +406,22 @@ async fn admit_and_consume(
     )?;
     let mut agent_group =
         arkret::ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &accepted)?;
-    for (http, participant_group, actor) in [
+    let track_recovery = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT").is_some();
+    if track_recovery {
+        eprintln!("authorized_roster_stage=original_welcome_opened");
+    }
+    for (http, participant_group, actor, role) in [
         (
             controller.client.sdk(),
             &mut *group,
             controller.actor.clone(),
+            "founder",
         ),
         (
             agent.runtime.sdk(),
             &mut agent_group,
             arkret_wire::ActorId::account(agent.agent_account.clone()),
+            "joining_agent",
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
@@ -430,7 +436,10 @@ async fn admit_and_consume(
         let page = http
             .self_mls_roster_authority(&request)
             .await
-            .context("read the Sidecar roster at the accepted Add")?;
+            .with_context(|| format!("read the {role} roster at the accepted Add"))?;
+        if track_recovery {
+            eprintln!("authorized_roster_stage={role}_roster_received");
+        }
         // One genesis plus every accepted Add through this target, including the former leaf.
         let expected_records = if current.is_some() { 3 } else { 2 };
         ensure!(page.roster.records.len() == expected_records && page.roster.next_cursor.is_none());
@@ -444,7 +453,7 @@ async fn admit_and_consume(
                 &page.roster.manifest,
             ))
             .await
-            .context("read the Sidecar genesis material for the accepted roster")?;
+            .with_context(|| format!("read the {role} genesis material for the accepted roster"))?;
         arkret::install_verified_mls_self_roster_bindings(
             participant_group,
             &[page],
