@@ -851,7 +851,30 @@ mod tests {
         let fixture = load_fixture()?;
         let execution = run_realm_join_candidate_suite()?;
         assert_eq!(execution.entrypoint, REALM_JOIN_CANDIDATE_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 36);
+        let fixture = load_fixture().unwrap();
+        let declared = fixture
+            .rejected_additional_members
+            .iter()
+            .chain(
+                fixture
+                    .rejected_locator_arrays
+                    .iter()
+                    .map(|case| &case.name),
+            )
+            .chain(
+                fixture
+                    .authority_assertion_cases
+                    .iter()
+                    .map(|case| &case.name),
+            )
+            .chain(fixture.authority_chain_cases.iter().map(|case| &case.name));
+        assert!(
+            execution
+                .cases
+                .iter()
+                .map(|case| &case.case_id)
+                .eq(declared)
+        );
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         let declared = fixture
             .rejected_additional_members

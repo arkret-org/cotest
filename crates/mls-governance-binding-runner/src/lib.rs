@@ -239,19 +239,41 @@ fn check_decoder_limits(case: &Value) -> Result<usize> {
 fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
     let mut effects = EffectSink::default();
     let mut assertions = check_member_sets(case)? + check_decoder_limits(case)?;
-    ensure!(
-        case["accepted"]
+    let names = |field: &str| -> Result<Vec<&str>> {
+        case[field]
             .as_array()
-            .context("accepted[] missing")?
-            .len()
-            == 4
+            .context("wire samples missing")?
+            .iter()
+            .map(|s| s["name"].as_str().context("wire sample name"))
+            .collect()
+    };
+    ensure!(
+        names("accepted")?
+            == [
+                "realm_scope_commit",
+                "sidecar_scope_commit",
+                "realm_scope_genesis"
+            ]
     );
     ensure!(
-        case["rejection_samples"]
-            .as_array()
-            .context("rejection_samples[] missing")?
-            .len()
-            == 15
+        names("rejection_samples")?
+            == [
+                "unknown_member",
+                "missing_member",
+                "sidecar_member_missing",
+                "non_sidecar_carries_sidecar_member",
+                "authority_stream_head_forbidden",
+                "indefinite_length_map",
+                "non_minimal_integer",
+                "duplicate_map_key",
+                "out_of_order_map_key",
+                "trailing_bytes",
+                "unsupported_major_type",
+                "non_text_map_key",
+                "unsigned_integer_overflow",
+                "truncated",
+                "resource_limit_exceeded"
+            ]
     );
     assertions += 2;
     for sample in case["accepted"].as_array().context("accepted[] missing")? {
