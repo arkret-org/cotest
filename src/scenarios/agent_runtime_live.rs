@@ -3126,8 +3126,6 @@ impl AgentRuntimeSession {
     }
 }
 
-const CONTROLLER_FOUNDING_HPKE_KEY: &str = "z6LSCotestFederationHpkeKey";
-
 /// One actor-private Event of `kind` by `actor`, signed under `method`.
 fn actor_private_event(
     kind: arkret_wire::EventKind,
@@ -3308,10 +3306,18 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
             runtime_seed,
         )
     };
+    let founding = crate::scenarios::mls_lifecycle_live::accepted_full_view(
+        controller,
+        &principal.founding_authorize_event_id,
+    )
+    .await?;
+    let recipient: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+        serde_json::from_value(json!(founding.event.payload))?;
+    ensure!(recipient.device_id == principal.device_id);
     let proposed = submit_actor_private(
         &agent.runtime,
         &draft(arkret_canonical::sha256_digest(
-            CONTROLLER_FOUNDING_HPKE_KEY.as_bytes(),
+            recipient.hpke_key.as_str().as_bytes(),
         ))?,
     )
     .await?;
