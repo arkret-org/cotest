@@ -164,7 +164,8 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
         "{push_operation} is expected to declare no durable Event effect"
     );
     let before = realm_event_kinds(&alice, &realm_id).await?;
-    let response = alice
+    let browser = station.browser_grant_client(&alice, "01ARZ3NDEKTSV4RRFFQ69G5FAW")?;
+    let response = browser
         .post("/_arkret/edge/push/register-device")
         .canonical_json(&arkret_models_integration::PushRegisterDeviceRequestBody {
             device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,

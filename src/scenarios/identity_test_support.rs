@@ -129,6 +129,22 @@ impl StandardGrantStation {
     /// Bind the founding device of `client`'s provisioned principal to one
     /// exact issuer-ledger grant and return a DPoP client presenting it.
     pub fn standard_grant_client(&self, client: &TestActorClient) -> Result<TestActorClient> {
+        self.device_grant_client(client, None)
+    }
+
+    pub(crate) fn browser_grant_client(
+        &self,
+        client: &TestActorClient,
+        session_id: &str,
+    ) -> Result<TestActorClient> {
+        self.device_grant_client(client, Some(session_id))
+    }
+
+    fn device_grant_client(
+        &self,
+        client: &TestActorClient,
+        browser_session_id: Option<&str>,
+    ) -> Result<TestActorClient> {
         let principal = client
             .principal
             .as_ref()
@@ -138,13 +154,24 @@ impl StandardGrantStation {
             principal.device_id.as_str(),
             self.server.service_id().as_str(),
         );
-        self.coauth.bind_founding_device_grant(
-            &grant,
-            principal.core_id.as_str(),
-            principal.device_id.as_str(),
-            principal.founding_authorize_event_id.as_str(),
-            &principal.device_signing_key.verifying_key(),
-        )?;
+        if let Some(session) = browser_session_id {
+            self.coauth.bind_browser_device_grant(
+                &grant,
+                principal.core_id.as_str(),
+                principal.device_id.as_str(),
+                principal.founding_authorize_event_id.as_str(),
+                &principal.device_signing_key.verifying_key(),
+                session,
+            )?;
+        } else {
+            self.coauth.bind_founding_device_grant(
+                &grant,
+                principal.core_id.as_str(),
+                principal.device_id.as_str(),
+                principal.founding_authorize_event_id.as_str(),
+                &principal.device_signing_key.verifying_key(),
+            )?;
+        }
         self.server
             .client_with_founding_device_grant(principal, grant)
     }
