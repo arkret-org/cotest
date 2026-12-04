@@ -2559,9 +2559,11 @@ async fn exercise_sidecar(
                 &read,
                 &agent.agent_account,
                 &mut group,
-                &first.state,
-                &strand,
-                &enroll,
+                history_window::AcceptedHistory {
+                    add: &first.state,
+                    strand: &strand,
+                    enrollment: &enroll,
+                },
                 Some((&agent, &first)),
             )
         })
@@ -2616,9 +2618,11 @@ async fn exercise_sidecar(
                 &fresh_read,
                 &agent.agent_account,
                 &mut group,
-                &state,
-                &strand,
-                &enroll,
+                history_window::AcceptedHistory {
+                    add: &state,
+                    strand: &strand,
+                    enrollment: &enroll,
+                },
                 None,
             )
         })
