@@ -4,7 +4,7 @@ use arkret_models_collaboration::mimi_operations::{
 };
 use arkret_models_collaboration::objects::blob::{BlobPresignEnvelope, BlobUploadResponseBody};
 use arkret_models_collaboration::objects::interop::ProviderDirectory;
-use arkret_wire::{BlobRef, CommittedEventFullView, EventKind, RealmId};
+use arkret_wire::{BlobRef, CommittedEventFullView, EventKind, RealmId, ServiceOperationId};
 
 use super::*;
 use crate::harness::{ArkretServer, TestActorClient, expect_json};
@@ -176,7 +176,12 @@ async fn download(
         "proxy returned an unowned URL or object-store redirect"
     );
     let client = anonymous_client(station)?;
-    let get_request = client.get(url.clone()).build()?;
+    let get = ServiceOperationId::SelfBlobResourceGetV1.as_str();
+    let head_op = ServiceOperationId::SelfBlobResourceHeadV1.as_str();
+    let get_request = client
+        .get(url.clone())
+        .header("Arkret-Operation", get)
+        .build()?;
     ensure!(
         !get_request.headers().contains_key("authorization")
             && !get_request.headers().contains_key("cookie"),
@@ -189,20 +194,43 @@ async fn download(
         .collect::<Result<std::collections::BTreeMap<String, String>>>()?;
     let response = client.execute(get_request).await?;
     let get_status = response.status();
+    ensure!(
+        response
+            .headers()
+            .get("Arkret-Operation")
+            .and_then(|v| v.to_str().ok())
+            == Some(get),
+        "public GET did not echo its operation ({get_status})"
+    );
     let fetched = response.bytes().await?;
     ensure!(
         get_status == reqwest::StatusCode::OK && fetched.as_ref() == content,
         "native proxy URL did not return its actual public bytes"
     );
-    let repeated = client.get(url.clone()).send().await?;
+    let repeated = client
+        .get(url.clone())
+        .header("Arkret-Operation", get)
+        .send()
+        .await?;
     let repeated_status = repeated.status();
     let repeated = repeated.bytes().await?;
     ensure!(
         repeated_status == reqwest::StatusCode::OK && repeated.as_ref() == content,
         "ordinary public asset URL became a single-use permission"
     );
-    let head = client.head(url.clone()).send().await?;
+    let head = client
+        .head(url.clone())
+        .header("Arkret-Operation", head_op)
+        .send()
+        .await?;
     let head_status = head.status();
+    ensure!(
+        head.headers()
+            .get("Arkret-Operation")
+            .and_then(|v| v.to_str().ok())
+            == Some(head_op),
+        "public HEAD did not echo its operation ({head_status})"
+    );
     let length = head
         .headers()
         .get("content-length")
@@ -234,6 +262,93 @@ async fn download(
         "head_status":head_status.as_u16(),"head_length":length,"anonymous_request_headers":anonymous_headers,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),
         "repeated_base64url":arkret_canonical::base64url_encode(&repeated),"envelope":envelope}),
     )
+}
+
+/// A registered unauthenticated reader follows a legitimately issued public download.
+pub(super) async fn download_public_object() -> Result<()> {
+    let mut deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "mimi-registered-public-reader",
+        )
+        .await?;
+    let station = &mut deployment.station;
+    let actor = &deployment.controller;
+    let realm: RealmId = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
+        actor,
+        "MIMI registered public reader",
+        "closed",
+        &[station],
+    )
+    .await?
+    .parse()?;
+    let strand = actor.default_strand_id(realm.as_str())?;
+    let content =
+        arkret_canonical::canonical_json_bytes(&json!({"realm":realm,"asset":"public reader"}))?;
+    let reference = BlobRef::from_bytes(&content);
+    station
+        .restart_with_public_blob_refs(std::slice::from_ref(&reference))
+        .await?;
+    let http = station.sdk()?;
+    let binding = arkret_models_discovery::StationConnectionBinding::from_description(
+        &station.base_url(),
+        &http.describe().await?,
+        true,
+    )?;
+    ensure!(
+        &binding.service_id == station.service_id(),
+        "download directory belongs to another Station"
+    );
+    let directory = http
+        .mimi_provider_directory_from_own_station(
+            &binding,
+            None,
+            &["proxy_download".into()],
+            chrono::Duration::minutes(5),
+            arkret_http_client::mimi_directory::OutboundPolicy::local_development(),
+        )
+        .await?;
+    let provider = directory.directory().mimi.provider_id.as_str();
+    let endpoint = directory
+        .endpoint("proxy_download")
+        .context("signed public download endpoint")?;
+    let room = format!("{provider}/rooms/{strand}");
+    let cut = policy(actor, &realm, "direct", true).await?;
+    let receipt = upload(actor, &content, None).await?;
+    let message = accept(actor, &realm, EventKind::MessageCreate, json!({
+        "strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("Public asset"),
+        "blob_refs":[reference]
+    })).await?;
+    let room_binding = accept(actor, &realm, EventKind::MimiRoomBinding, json!({
+        "profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
+        "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":station.service_id(),
+        "local_provider_role":"hub","status":"accepted"
+    })).await?;
+    let request: MimiProxyDownloadRequestBody = serde_json::from_value(json!({
+        "asset_ref":receipt.blob_ref,"requester_id":station.service_id(),"strand_id":strand
+    }))?;
+    let database = station
+        .owned_database_url()
+        .context("owned MIMI asset database")?;
+    let refs = std::slice::from_ref(&reference);
+    let before = effects::snapshot(database, &realm, refs).await?;
+    let (status, body) = proxy(station, provider, &room, endpoint.path(), &request).await?;
+    ensure!(
+        status == reqwest::StatusCode::OK,
+        "public download issuance returned {status}: {body}"
+    );
+    let issued: MimiProxyDownloadResponseBody = serde_json::from_value(body)?;
+    let received = download(station, &issued, &content).await?;
+    let after = effects::snapshot(database, &realm, refs).await?;
+    effects::verify_issuance(&before, &after, station.service_id())?;
+    eprintln!(
+        "[mimi-public-download] {}",
+        json!({"object":reference,
+        "policy_commit":cut.commit.commit_id,"binding_commit":room_binding.commit.commit_id,
+        "message_commit":message.commit.commit_id,"get":received["get_status"],
+        "repeat_get":received["repeated_status"],"head":received["head_status"],
+        "bytes":received["head_length"],"anonymous_request_headers":received["anonymous_request_headers"]})
+    );
+    Ok(())
 }
 
 pub(super) async fn run() -> Result<()> {
@@ -366,7 +481,7 @@ pub(super) async fn run() -> Result<()> {
         let withdrawn_at = chrono::Utc::now();
         ensure!(issued.expires_at.is_some_and(|expires|withdrawn_at < expires),
             "withdrawal check must precede the original presign expiry");
-        let denied = anonymous_client(station)?.get(issued.download_ref.as_str()).send().await?;
+        let denied = anonymous_client(station)?.get(issued.download_ref.as_str()).header("Arkret-Operation", ServiceOperationId::SelfBlobResourceGetV1.as_str()).send().await?;
         let denied_status = denied.status();
         let denied_body: Value = denied.json().await?;
         let denied_problem: arkret_wire::Problem = serde_json::from_value(denied_body.clone())?;

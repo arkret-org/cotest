@@ -903,3 +903,8 @@ pub async fn mimi_proxy_download() -> Result<()> {
     validate_registered_schema_bindings()?;
     crate::harness::heap_future(mimi_proxy_download::run).await
 }
+
+pub async fn mimi_public_object_download() -> Result<()> {
+    validate_registered_schema_bindings()?;
+    crate::harness::heap_future(mimi_proxy_download::download_public_object).await
+}
