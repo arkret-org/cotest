@@ -137,7 +137,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         crate::harness::expect_api_error(request, StatusCode::NOT_FOUND, "unrecognized_endpoint")
             .await?;
     }
-    let created = expect_json(actor.put(&path).json(&body), StatusCode::CREATED)
+    let created = expect_json(actor.put(&path).json(&body), StatusCode::OK)
         .await
         .context("account data create")?;
     assert_eq!(created["revision"], 1, "{created}");
