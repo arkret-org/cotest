@@ -737,7 +737,10 @@ async fn exercise(
     if let (Some(agent), Some(issuer)) = (&mut agent, business_issuer) {
         let (reader, _) =
             crate::scenarios::agent_runtime_live::coauth_session_evidence::pending_sidecar_reader(
-                station, issuer, agent, &realm,
+                servers.server(0),
+                issuer,
+                agent,
+                &realm,
             )
             .await?;
         agent.runtime = reader;
