@@ -8,7 +8,8 @@ use arkret_wire::{
 use super::_helpers::bridge::MockCoauthIntrospectionServer;
 use super::_helpers::coauth_bootstrap::EphemeralPg;
 use super::cross_station_mls_welcome::{
-    claim_for, genesis_creator_leaf_authority, join_through_invite, publish_one, wait_for_welcome,
+    claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
+    wait_for_welcome,
 };
 use super::human_device_producer_live::{
     create_realm_with_join_rule, database, grant_realm_actions, station_env,
@@ -217,6 +218,7 @@ impl ConsentCallContext {
             create_realm_with_join_rule(&caller.client, "Consent call current", "invite", &[a, b])
                 .await?,
         )?;
+        let mut member_joins = Vec::new();
         for (member, request, seed) in [
             (
                 &holder,
@@ -229,7 +231,9 @@ impl ConsentCallContext {
                 'f',
             ),
         ] {
-            join_through_invite(&caller, a, member, realm.as_str(), request, seed).await?;
+            let join =
+                join_through_invite(&caller, a, member, realm.as_str(), request, seed).await?;
+            member_joins.push((member, join));
             grant_realm_actions(
                 &caller.client,
                 a,
@@ -306,16 +310,22 @@ impl ConsentCallContext {
             public_tree_ref: tree_ref,
         };
         let mut joined = Vec::new();
-        for (index, member) in [&holder, &denied_holder].into_iter().enumerate() {
+        for (index, (member, join)) in member_joins.into_iter().enumerate() {
             let identity = publish_one(member).await?;
-            let (claim, ..) = claim_for(&caller, a, b, member, &scope, 0x91 + index as u8).await?;
-            ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == member.actor);
+            let (claim, ..) = claim_first_leaf(&caller, a, b, member, &base, &join).await?;
+            ensure!(
+                claim.claims.len() == 1
+                    && claim.claims[0].actor_id == member.actor
+                    && claim.claims[0].device_authorize_event_id.as_ref()
+                        == Some(&member.authorize_event_id),
+                "first-leaf claim selected a different device"
+            );
             let binding = MlsGovernanceBindingPayload::new(
                 scope.clone(),
                 Some(base.current_mls_commit_event_ref.clone()),
                 base.epoch,
                 base.epoch + 1,
-                0,
+                base.current_key_access_revision,
             )?;
             let add = caller_group.add_member_with_governance_binding(
                 &claimed_keypackage_record(&claim.claims[0], member)?,
@@ -368,8 +378,12 @@ commit_event:event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret
             joined.push(ArkretMlsGroup::join_from_verified_welcome_delivery(
                 identity, &welcome, &remote,
             )?);
-            base.current_mls_commit_event_ref = event.event_id;
-            base.epoch += 1;
+            let next = super::agent_runtime_live::current_group(&caller.client, &scope).await?;
+            ensure!(
+                next.current_mls_commit_event_ref == event.event_id && next.epoch == base.epoch + 1,
+                "the governance snapshot must name the accepted MLS Add"
+            );
+            base = next;
         }
         let mut holder_group = joined.remove(0);
         let mut denied_group = joined.remove(0);
