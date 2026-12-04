@@ -362,7 +362,13 @@ fn evaluate_applet_transaction(
     let idempotency_key = required_str(transaction, "idempotency_key")?;
     let body_digest = required_str(transaction, "body_digest")?;
     let record = derive_delivery_authentication_record(active_install, transaction)?;
-    let record_bytes = arkret_canonical::canonical_json_bytes(&record)?;
+    let mut binding = record
+        .as_object()
+        .context("receiver authentication record")?
+        .clone();
+    binding.remove("created").context("record creation time")?;
+    binding.remove("expires").context("record expiry time")?;
+    let record_bytes = arkret_canonical::canonical_json_bytes(&binding)?;
     let delivery_authentication_record_digest = delivery_authentication_record_digest(&record)?;
     let delivery_authentication_record_digest = delivery_authentication_record_digest.as_str();
     let replay_identity = applet_transaction_replay_identity(
@@ -415,9 +421,6 @@ fn assert_required_assertions(case: &Value, required: &[&str]) -> Result<()> {
     Ok(())
 }
 
-const DELIVERY_AUTHENTICATION_RECORD_DOMAIN: &[u8] =
-    b"ak.applet.delivery_authentication_record.v1\n";
-
 /// Receiver-derived closed `delivery_authentication_record`
 /// (`applet-integration.md` 投递认证记录): taken from the verified message,
 /// the effective registration and the actual verification key, never from a
@@ -449,11 +452,12 @@ fn derive_delivery_authentication_record(
 }
 
 fn delivery_authentication_record_digest(record: &Value) -> Result<String> {
-    use sha2::{Digest as _, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(DELIVERY_AUTHENTICATION_RECORD_DOMAIN);
-    hasher.update(arkret_canonical::canonical_json_bytes(record)?);
-    Ok(format!("sha256:{}", hex::encode(hasher.finalize())))
+    let typed: arkret_models_integration::AppletDeliveryAuthenticationRecord =
+        serde_json::from_value(record.clone()).context("typed delivery authentication record")?;
+    Ok(typed
+        .stable_digest()
+        .map_err(anyhow::Error::msg)?
+        .to_string())
 }
 
 fn applet_transaction_replay_identity(

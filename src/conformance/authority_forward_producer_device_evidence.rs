@@ -252,13 +252,46 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
                 .as_array()
                 .context("authority_forward branch has no required members")?;
             if required.iter().any(|name| name == "atomic_submission") {
-                ensure!(
-                    forbids_evidence
-                        && required
-                            .iter()
-                            .any(|name| name == "atomic_producer_evidence"),
-                    "atomic forward must use its own producer evidence and forbid Device evidence"
-                );
+                let variants = branch["oneOf"]
+                    .as_array()
+                    .context("atomic forward variants")?;
+                ensure!(variants.len() == 2, "unexpected atomic forward variants");
+                for (unit, audit) in [
+                    ("audit_paired_event_unit_submission", true),
+                    ("membership_compensation_unit_submission", false),
+                ] {
+                    let reference = format!("#/$defs/{unit}");
+                    let variant = variants
+                        .iter()
+                        .find(|item| {
+                            item.pointer("/properties/atomic_submission/$ref")
+                                .and_then(Value::as_str)
+                                == Some(reference.as_str())
+                        })
+                        .with_context(|| format!("missing atomic forward type {unit}"))?;
+                    if audit {
+                        ensure!(
+                            variant["required"] == json!(["atomic_producer_evidence"])
+                                && variant["not"] == json!({"required":[EVIDENCE_MEMBER]}),
+                            "audit pair must use atomic producer evidence exclusively"
+                        );
+                    } else {
+                        let excluded = variant
+                            .pointer("/not/anyOf")
+                            .and_then(Value::as_array)
+                            .context("compensation forward exclusions")?;
+                        ensure!(
+                            !forbids_evidence
+                                && !required_somewhere(variant)
+                                && !excluded.contains(&json!({"required":[EVIDENCE_MEMBER]}))
+                                && excluded
+                                    .contains(&json!({"required":["atomic_producer_evidence"]}))
+                                && excluded
+                                    .contains(&json!({"required":["content_backup_sources"]})),
+                            "compensation forward must retain its registered evidence shape"
+                        );
+                    }
+                }
                 atomic_forward_branches += 1;
             } else {
                 ensure!(
