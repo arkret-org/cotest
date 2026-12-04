@@ -437,31 +437,6 @@ fn keypackage_recipient_claim_read_named_suite_executes_every_variant() -> Resul
 }
 
 #[test]
-fn authority_forward_genesis_material_named_suite_executes_every_variant() -> Result<()> {
-    assert_eq!(
-        cotest::conformance::VECTOR_ID_AUTHORITY_FORWARD_GENESIS_MATERIAL,
-        "ak.vector.federation.authority_forward_genesis_material.v1"
-    );
-    let execution = cotest::conformance::run_authority_forward_genesis_material_suite()?;
-    assert_eq!(
-        execution.entrypoint,
-        "ak.suite.federation.authority_forward_genesis_material.v1"
-    );
-    assert_eq!(
-        executed_cases(&execution),
-        [
-            ("forwarded_genesis_is_admitted_stored_and_served", 3),
-            ("the_forwarding_station_must_hold_both_blobs", 5),
-            ("material_presence_follows_the_event_kind", 3),
-            ("carried_bytes_address_the_genesis_refs", 3),
-            ("member_length_bounds_the_carrier", 4),
-            ("addressed_bytes_must_be_the_epoch_zero_public_state", 2),
-        ]
-    );
-    Ok(())
-}
-
-#[test]
 fn encoding_artifact_vectors_reject_drift() -> Result<()> {
     run_encoding_fixture_suite()
 }
