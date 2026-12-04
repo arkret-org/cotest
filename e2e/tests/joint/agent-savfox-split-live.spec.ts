@@ -329,9 +329,17 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
 
         // ── Phase 3: approve and record the first authorized binding ──
         await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
-        await expect(approvalModal).toHaveCount(0, {
-          timeout: 180_000,
-        });
+        try {
+          await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
+        } catch (error) {
+          // The detailed error node contains the product diagnostic only.
+          // Retain short diagnostic words, never the surrounding approval form.
+          const detail = await approvalModal.locator(".agent-approval-details").filter({ has: inkson.getByRole("button", { name: /error details|错误详情/i }) }).locator(".mono")
+            .textContent({ timeout: 1000 }).catch(() => "");
+          const diagnostic = (detail ?? "").split(/[^A-Za-z_ -]+/).map(s => s.trim())
+            .filter(s => s.length > 0 && s.length <= 160 && s.split(/ +/).every(w => w.length < 32));
+          throw new Error("initial approval did not complete: " + diagnostic.join(" ").slice(-400), { cause: error });
+        }
         await expect(
           savfox.locator(".arkret-pairing"),
         ).toContainText("Agent paired and channel saved", { timeout: 180_000 });

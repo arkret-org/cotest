@@ -20,7 +20,7 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
   const context = await browser.newContext();
   const controller = jointUsers.alicePage.page;
   const oldGateway = await context.newPage();
-  const newGateway = await context.newPage();
+
   const realm = await jointUsers.alicePage.createRealm({
     title: "Replacement history " + randomUUID(), discoverability: "public",
     joinRule: "invite", historyAccess: "all_history_for_current_members", mlsActivated: true,
@@ -50,6 +50,7 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     expect(result.ok()).toBe(true);
     const pair = await result.json();
     expect(pair.agent_id).toBe(first.agentId);
+    const newGateway = await context.newPage();
     await openSavfoxArkretChannel(newGateway, newBase!, newToken!);
     await pairManagedSavfoxAgent(controller, newGateway, {
       agentId: first.agentId, pairingRequestId: pair.pairing_request_id, pairingCode: pair.pairing_code,
