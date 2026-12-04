@@ -39,3 +39,21 @@ async fn actual_presence_and_media_current_cuts() {
         cotest_inkson_client_tests::conformance::consent_cache::run_presence_and_media_cuts_live,
     )).await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial_test::serial]
+async fn consent_members_install_their_own_first_device_welcomes() -> anyhow::Result<()> {
+    let context = cotest::harness::heap_future(|| {
+        cotest::scenarios::consent_call_context::ConsentCallContext::create(
+            "consent-first-device-welcomes",
+            &[],
+        )
+    })
+    .await?;
+    let leaves = context.caller_group.active_author_leaves();
+    anyhow::ensure!(leaves.len() == 3 && context.caller_group.epoch() == 2);
+    for group in [&context.holder_group, &context.denied_group] {
+        anyhow::ensure!(group.epoch() == 2 && group.active_author_leaves() == leaves);
+    }
+    Ok(())
+}
