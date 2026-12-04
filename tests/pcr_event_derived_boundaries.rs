@@ -12,7 +12,7 @@ fn realm_genesis_baseline() -> serde_json::Value {
         "governance_station_id": "ak:did_core:webvh:z6mkfixturestationexample",
         "initial_join_rule": "closed",
         "initial_history_access": "since_join",
-        "initial_encryption_backup_strategy": "epoch_content_roots",
+        "initial_encryption_backup_strategy": arkret_wire::EncryptionBackupStrategy::EpochContentRoots,
         "initial_discoverability": "secret"
     })
 }
