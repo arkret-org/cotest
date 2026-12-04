@@ -21,13 +21,12 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsGovernanceBindingPayload};
 use arkret_wire::{EventId, RealmCommit, RealmId, ScopeRef};
+use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::harness::{TestActorClient, actor_core_id, eventually, expect_json, submitted_event_id};
 use crate::scenarios::identity_test_support::actor_did_for_service_did;
-
-use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 
 const BOB_LOCAL: &str = "cotest-rsvp-bob";
 /// The Strand id of a create the server has accepted.

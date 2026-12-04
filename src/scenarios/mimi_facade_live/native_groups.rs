@@ -1,9 +1,10 @@
 //! Each enrolled account exercises its own accepted MLS group and MIMI room.
+use arkret_wire::{CurrentSelector, CurrentState, Event, MlsGroupValue, RealmCommit, ScopeRef};
+
 use super::*;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
 use crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
 use crate::scenarios::human_device_producer_live::ensure_commit_signed_by;
-use arkret_wire::{CurrentSelector, CurrentState, Event, MlsGroupValue, RealmCommit, ScopeRef};
 
 pub(super) async fn accept_genesis(
     member: &Member,

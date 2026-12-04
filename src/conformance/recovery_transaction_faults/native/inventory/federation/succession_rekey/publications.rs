@@ -1,9 +1,10 @@
 //! Two independent, successful forwards from an Account Station to the Realm governor.
-use super::*;
 use arkret_event_draft::EventPayloadExt as _;
 use arkret_mls::{
     MlsGovernanceBindingPublicState, MlsPublicGroupTracker, MlsPublicHandshakeTransition,
 };
+
+use super::*;
 
 const FIXTURE: &str = "federation-authority-forward-mls-material-fixture.json";
 

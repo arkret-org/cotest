@@ -2,7 +2,9 @@
 //! Coauth, process custody and independent PostgreSQL databases.
 mod inventory;
 pub(crate) use inventory::activate as activate_recovery_group;
-pub(crate) use inventory::federation::availability::{reserved_directed_claim, reserved_remote_claim};
+pub(crate) use inventory::federation::availability::{
+    reserved_directed_claim, reserved_remote_claim,
+};
 pub use inventory::federation::{forwarded_member_post_state, forwarded_recovery_post_state};
 mod process;
 mod sql;
