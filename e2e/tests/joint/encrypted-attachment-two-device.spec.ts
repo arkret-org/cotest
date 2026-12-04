@@ -111,11 +111,12 @@ async function holderAttachments(page: Page) {
 }
 
 async function drop(page: Page, filePath: string) {
-  const zone = page.locator(".compose-drop-zone");
+  const composer = page.locator(".chat-composer .composer-input-surface");
+  const zone = composer.locator(".compose-drop-zone");
   await expect(zone).toBeEnabled({timeout: 120_000});
-  await zone.scrollIntoViewIfNeeded();
-  const bounds = await zone.boundingBox();
-  if (!bounds) throw new Error("The real attachment drop zone has no visible bounds");
+  await composer.scrollIntoViewIfNeeded();
+  const entry = await composer.boundingBox();
+  if (!entry) throw new Error("The attachment composer has no visible bounds");
   await page.evaluate(({x, y}) => {
     const zone = document.querySelector(".compose-drop-zone");
     const initialHit = Boolean(zone?.contains(document.elementFromPoint(x, y)));
@@ -132,11 +133,17 @@ async function drop(page: Page, filePath: string) {
       delete (window as any).__cotestAttachmentDrop;
       return {events, initial_hit_inside_zone: initialHit};
     };
-  }, {x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2});
+  }, {x: entry.x + entry.width / 2, y: entry.y + entry.height / 2});
   const session = await page.context().newCDPSession(page);
   try {
     const data = {items: [], files: [filePath], dragOperationsMask: 1};
-    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+    await session.send("Input.dispatchDragEvent", {
+      type: "dragEnter", x: entry.x + entry.width / 2, y: entry.y + entry.height / 2, data,
+    });
+    await expect(zone).toBeVisible();
+    const bounds = await zone.boundingBox();
+    if (!bounds) throw new Error("The file drag did not reveal the drop target");
+    for (const type of ["dragOver", "drop"] as const) {
       await session.send("Input.dispatchDragEvent", {
         type, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, data,
       });
