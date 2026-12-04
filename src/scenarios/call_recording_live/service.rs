@@ -7,8 +7,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_integration::*;
 use arkret_wire::{
-    ActorId, AppletId, Did, DidCoreId, DidUrl, Event, EventId, EventKind, GrantId, RealmId,
-    ScopeRef,
+    ActorId, AppletId, Did, DidCoreId, DidUrl, Event, EventId, EventKind, GrantId,
+    PayloadSigner as _, RealmId, ScopeRef,
 };
 use ed25519_dalek::SigningKey;
 use rand_chacha::rand_core::SeedableRng as _;
@@ -18,6 +18,9 @@ use salvo::prelude::*;
 use serde_json::{Value, json};
 
 use crate::harness::{ArkretServer, expect_json, reserve_port};
+use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
+    ActualAgentDeployment, additional_controller,
+};
 
 #[derive(Clone)]
 struct MethodArtifacts {
@@ -62,8 +65,36 @@ impl Drop for RecorderService {
     }
 }
 
+pub(crate) async fn registered_package_signer(
+    deployment: &ActualAgentDeployment,
+) -> Result<arkret_signatures::Ed25519PayloadSigner> {
+    let publisher = additional_controller(
+        deployment,
+        "applet-publisher",
+        "ak:device:01904100-0000-7000-8000-0000000000a5",
+    )
+    .await?;
+    let principal = publisher
+        .principal
+        .as_ref()
+        .context("registered Applet publisher")?;
+    let custody = principal
+        .native_root_rotation
+        .as_ref()
+        .context("publisher registration")?;
+    let inception =
+        arkret_signatures::webvh::validate_principal_inception_operation(&custody.registration)?;
+    ensure!(inception.principal_id == principal.core_id);
+    Ok(arkret_signatures::Ed25519PayloadSigner::new(
+        SigningKey::from_bytes(&principal.root_key_seed),
+        principal.did.clone(),
+        inception.root_verification_method,
+    ))
+}
+
 impl RecorderService {
-    pub async fn start(station: &ArkretServer) -> Result<Self> {
+    pub async fn start(deployment: &ActualAgentDeployment) -> Result<Self> {
+        let station = &deployment.station;
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut port = reserve_port()?;
         let base: url::Url = format!("https://127.0.0.1:{}/", port.port()).parse()?;
@@ -114,22 +145,14 @@ impl RecorderService {
                 None,
             )?,
         )?;
-        let mut controller_seed = [0; 32];
-        getrandom::fill(&mut controller_seed)?;
-        let controller_key = SigningKey::from_bytes(&controller_seed);
-        let controller_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            controller_key.verifying_key().as_bytes(),
-        );
-        let controller = Did::new(format!("did:key:{controller_multibase}"))?;
-        let controller_method = DidUrl::new(format!("{controller}#{controller_multibase}"))
-            .map_err(anyhow::Error::msg)?;
+        let publisher = registered_package_signer(deployment).await?;
         let applet = AppletId::new(arkret_identifiers::new_prefixed_uuid7("ak:applet:"))?;
         let mut package = AppletPackage::new(
             "rtc-recorder",
             applet,
             service_id,
             did.clone(),
-            arkret_wire::project_did_to_core_id(&controller)?,
+            arkret_wire::project_did_to_core_id(publisher.signer_did())?,
             base.as_str().trim_end_matches('/'),
             vec!["arkret.portal".into()],
             AppletWireNamespaces {
@@ -157,14 +180,7 @@ impl RecorderService {
         };
         package.stamp_registration_epoch(&epoch_evidence)?;
         package.stamp_package_digest()?;
-        package.sign(
-            &arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-                controller_seed,
-                controller,
-                controller_method.clone(),
-            ),
-            &controller_method,
-        )?;
+        package.sign(&publisher, publisher.verification_method_id())?;
         let mut log = arkret_canonical::canonical_json_bytes(&inception.log_entry)?;
         log.push(b'\n');
         let artifacts = MethodArtifacts {

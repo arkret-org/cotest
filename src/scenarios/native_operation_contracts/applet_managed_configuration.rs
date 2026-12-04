@@ -292,7 +292,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         .await?;
         permissions.push(accepted_full_view(&owner.client, &grant.event_ref).await?);
     }
-    let mut service = ManagedService::start(&governor.station).await?;
+    let mut service = ManagedService::start(&governor).await?;
     let (installed, registration_event, grant_event) =
         service.install(&governor.station, &owner, &realm).await?;
     let registration = accepted_full_view(&owner.client, &registration_event.event_id).await?;

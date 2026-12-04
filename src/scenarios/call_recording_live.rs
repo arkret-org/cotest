@@ -289,7 +289,7 @@ pub async fn run() -> Result<Value> {
         )
         .await?;
     let member = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
-    let recorder = service::RecorderService::start(&deployment.station).await?;
+    let recorder = service::RecorderService::start(&deployment).await?;
     let realm: RealmId = create_realm_with_join_rule(
         &member.client,
         "Native RTC recording codec",
