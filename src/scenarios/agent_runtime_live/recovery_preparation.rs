@@ -45,13 +45,14 @@ async fn exercise(
         base: deployment.coauth.base_url(),
         database_url: &deployment.coauth.pg.connect_url,
     };
-    let mut ops = vec![
+    let private_operations = [
         ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_HEAD_V1,
         ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
         ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
     ];
+    let mut ops = private_operations.to_vec();
     if remote.is_some() {
         ops.extend(recovery_roster::operations());
     } else {
@@ -143,38 +144,62 @@ async fn exercise(
     )
     .await
     .context("issuer observed the replacement authorization through the native handoff")?;
-    let (grant, request) = coauth_session_evidence::issue_runtime_session_outcome(
-        station,
-        deployment.coauth.base_url(),
-        &deployment.coauth.pg.connect_url,
-        &first.agent_account.principal_id,
-        &response.authorize_event_ref,
-        &payload.verification_method,
-        &material.key,
-        &ops,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
-            realm_ids: remote.iter().map(|g| g.realm.realm.clone()).collect(),
-            strand_ids: Vec::new(),
-            track_names: Vec::new(),
-        },
-    )
-    .await?;
     let fragment = payload
         .verification_method
         .as_str()
         .split_once('#')
         .context("runtime key fragment")?
         .1;
-    let replacement = station
-        .client_with_issued_agent_session(
-            first.agent_did.as_str(),
-            fragment,
-            material.key.clone(),
+    let issue = async |operations: &[&str], realm_ids: Vec<arkret_wire::RealmId>| {
+        let (grant, request) = coauth_session_evidence::issue_runtime_session_outcome(
+            station,
             deployment.coauth.base_url(),
-            request,
-            grant,
+            &deployment.coauth.pg.connect_url,
+            &first.agent_account.principal_id,
+            &response.authorize_event_ref,
+            &payload.verification_method,
+            &material.key,
+            operations,
+            arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+                realm_ids,
+                strand_ids: Vec::new(),
+                track_names: Vec::new(),
+            },
         )
         .await?;
+        station
+            .client_with_issued_agent_session(
+                first.agent_did.as_str(),
+                fragment,
+                material.key.clone(),
+                deployment.coauth.base_url(),
+                request,
+                grant,
+            )
+            .await
+    };
+    // H verifies the private episode against this replacement's exact PCR
+    // authorization. G independently authorizes access to the collaboration Realm.
+    let (replacement, group_reader) = if let Some(group) = &remote {
+        let own_scope = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(
+            if current_endpoints_only {
+                &private_operations[..2]
+            } else {
+                &private_operations
+            },
+        )?;
+        let own_operations = own_scope.iter().map(String::as_str).collect::<Vec<_>>();
+        let own = issue(&own_operations, Vec::new())
+            .await
+            .context("issue replacement session for its own recovery episode")?;
+        let project = issue(&ops, vec![group.realm.realm.clone()])
+            .await
+            .context("issue replacement session for the joined project Realm")?;
+        (own, project)
+    } else {
+        let own = issue(&ops, Vec::new()).await?;
+        (own.clone(), own)
+    };
     let url = path(&event.event_id);
     let database = station
         .owned_database_url()
@@ -247,7 +272,7 @@ async fn exercise(
         let successor = AgentRuntimeSession {
             verification_method: payload.verification_method,
             key_authorization: event.event_id.clone(),
-            runtime: replacement,
+            runtime: group_reader,
             runtime_key: material.key,
             issuer_request: None,
             ..first
@@ -489,7 +514,7 @@ async fn exercise(
     let successor = AgentRuntimeSession {
         verification_method: payload.verification_method,
         key_authorization: event.event_id.clone(),
-        runtime: replacement,
+        runtime: group_reader,
         runtime_key: material.key,
         issuer_request: None,
         ..first
