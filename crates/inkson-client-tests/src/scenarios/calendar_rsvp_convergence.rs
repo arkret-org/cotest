@@ -24,12 +24,11 @@ use arkret_wire::{EventId, RealmCommit, RealmId, ScopeRef};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::harness::{
-    ArkretServer, TestActorClient, actor_core_id, eventually, expect_json, submitted_event_id,
-};
+use crate::harness::{TestActorClient, actor_core_id, eventually, expect_json, submitted_event_id};
 use crate::scenarios::identity_test_support::actor_did_for_service_did;
 
-const ALICE_LOCAL: &str = "cotest-rsvp-alice";
+use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
+
 const BOB_LOCAL: &str = "cotest-rsvp-bob";
 /// The Strand id of a create the server has accepted.
 ///
@@ -500,28 +499,18 @@ async fn create_calendar_strand(
 }
 
 pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()> {
-    let server = ArkretServer::spawn("calendar-rsvp-convergence").await?;
-    let alice_did = actor_did_for_service_did(server.service_did(), ALICE_LOCAL)?;
-    let bob_did = actor_did_for_service_did(server.service_did(), BOB_LOCAL)?;
-    let alice_did = alice_did.as_str();
-    let bob_did = bob_did.as_str();
-    let alice = server
-        .standard_register_client(
-            alice_did,
-            "@cotest-rsvp-alice",
-            "ak:device:01904100-0000-7000-8000-0000000000c1",
-        )
-        .await?;
-    // Two views author before either RSVP is submitted. Their Commit positions,
-    // not any producer-side causal edge, select the current response.
+    let deployment = actual_agent_deployment("calendar-rsvp-convergence").await?;
+    let alice = deployment.controller.clone();
+    let bob = additional_controller(
+        &deployment,
+        "bob-calendar-convergence",
+        "ak:device:01904100-0000-7000-8000-0000000000b1",
+    )
+    .await?;
+    let alice_did = alice.actor.as_str();
+    let bob_did = bob.actor.as_str();
+    // Two views author before either RSVP is submitted.
     let alice_second_device = alice.clone();
-    let bob = server
-        .standard_register_client(
-            bob_did,
-            "@cotest-rsvp-bob",
-            "ak:device:01904100-0000-7000-8000-0000000000b1",
-        )
-        .await?;
     let created = alice
         .create_realm_with(json!({
             "title": "RSVP convergence",
@@ -738,8 +727,6 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
 /// while the same Station process is killed and restarted with its retained
 /// database, public identity, keystore, and authenticated clients.
 pub async fn calendar_rsvp_persists_across_restart_and_replay() -> Result<()> {
-    use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
-
     let mut deployment = actual_agent_deployment("calendar-rsvp-restart").await?;
     let alice = deployment.controller.clone();
     let bob = additional_controller(
@@ -897,18 +884,11 @@ pub async fn calendar_rsvp_persists_across_restart_and_replay() -> Result<()> {
 /// A signed RSVP with no schedule basis must be rejected before it can write
 /// the current result. A valid response for the same subject remains current.
 pub async fn calendar_rsvp_malformed_basis_is_rejected() -> Result<()> {
-    let server = ArkretServer::spawn("calendar-rsvp-malformed-basis").await?;
-    let alice_did = actor_did_for_service_did(server.service_did(), ALICE_LOCAL)?;
-    let bob_did = actor_did_for_service_did(server.service_did(), BOB_LOCAL)?;
-    let alice_did = alice_did.as_str();
+    let deployment = actual_agent_deployment("calendar-rsvp-malformed-basis").await?;
+    let alice = deployment.controller.clone();
+    let alice_did = alice.actor.as_str();
+    let bob_did = actor_did_for_service_did(deployment.station.service_did(), BOB_LOCAL)?;
     let bob_did = bob_did.as_str();
-    let alice = server
-        .standard_register_client(
-            alice_did,
-            "@cotest-rsvp-alice",
-            "ak:device:01904100-0000-7000-8000-0000000000c3",
-        )
-        .await?;
     let created = alice
         .create_realm_with(json!({
             "title": "RSVP basis contract",
