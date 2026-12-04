@@ -1808,7 +1808,17 @@ pub async fn run_personal_readmission() -> Result<()> {
     .await
 }
 
+pub async fn run_recipient_welcome() -> Result<()> {
+    let deployment =
+        coauth_session_evidence::actual_agent_deployment("sidecar-recipient-welcome").await?;
+    crate::harness::heap_future(move || {
+        exercise_sidecar(SidecarCase::RecipientWelcome, deployment, None, None)
+    })
+    .await
+}
+
 enum SidecarCase {
+    RecipientWelcome,
     PersonalHistory,
     PersonalReadmission,
     AgentFirst,
@@ -2109,7 +2119,9 @@ async fn exercise_sidecar(
     ];
     if matches!(
         case,
-        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
+        SidecarCase::RecipientWelcome
+            | SidecarCase::PersonalHistory
+            | SidecarCase::PersonalReadmission
     ) {
         requested.extend([
             ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
@@ -2139,7 +2151,9 @@ async fn exercise_sidecar(
     let database_url = &deployment.coauth.pg.connect_url;
     let issuer = if matches!(
         case,
-        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
+        SidecarCase::RecipientWelcome
+            | SidecarCase::PersonalHistory
+            | SidecarCase::PersonalReadmission
     ) {
         AgentSessionIssuer::BusinessCoauth { base, database_url }
     } else {
@@ -2339,7 +2353,9 @@ async fn exercise_sidecar(
         .collect::<Vec<_>>();
     let (read, claims) = if matches!(
         case,
-        SidecarCase::PersonalHistory | SidecarCase::PersonalReadmission
+        SidecarCase::RecipientWelcome
+            | SidecarCase::PersonalHistory
+            | SidecarCase::PersonalReadmission
     ) {
         ordinary_agent_group_send::business_session(&deployment, &agent, &read_actions, &realm)
             .await?
@@ -2397,6 +2413,19 @@ async fn exercise_sidecar(
         &genesis,
     )
     .await?;
+    if matches!(case, SidecarCase::RecipientWelcome) {
+        let (accepted, recipient) = Box::pin(private_reply::join_agent_for_history(
+            &controller,
+            &agent,
+            &mut group,
+            &genesis,
+        ))
+        .await?;
+        let current = client.sdk().agent_sidecar_get(&sidecar).await?;
+        ensure!(accepted.event.scope_ref == scope && recipient.epoch() == 1);
+        ensure!(current.effective_agent_ids == vec![agent.agent_account.principal_id.clone()]);
+        return Ok(());
+    }
     if matches!(case, SidecarCase::PersonalReadmission) {
         let first = Box::pin(private_reply::join_history_generation(
             &controller,

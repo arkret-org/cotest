@@ -33,3 +33,9 @@ async fn home_rejects_an_expired_runtime_before_cross_station_admission() -> Res
     )
     .await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn enrolled_sidecar_recipient_consumes_its_signed_welcome() -> Result<()> {
+    cotest::scenarios::agent_runtime_live::run_recipient_welcome().await
+}
