@@ -150,11 +150,11 @@ fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {
         "runner entrypoint drifted"
     );
     ensure!(
-        fixture
-            .covers_vectors
-            .iter()
-            .map(String::as_str)
-            .eq(["ak.vector.relation.structural_realm.v1"]),
+        fixture.covers_vectors.iter().map(String::as_str).eq([
+            "ak.vector.relation.structural_realm.v1",
+            "ak.vector.relation.effective_scope_reducer_managed.v1",
+            "ak.vector.relation.primary_domain_cas.v1",
+        ]),
         "fixture vector closure drifted"
     );
     ensure!(
