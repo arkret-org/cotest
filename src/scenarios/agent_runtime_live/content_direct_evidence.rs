@@ -237,8 +237,6 @@ pub async fn run_agent_content_direct_production()
         "ak.message.create",
     ])?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
-    let mut write_actions = actions.clone();
-    write_actions.push(ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1);
     let mut agent = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Coauth {
@@ -248,7 +246,7 @@ pub async fn run_agent_content_direct_production()
         controller,
         &deployment.account,
         "actual-direct-agent",
-        requested_scope(&write_actions)?,
+        requested_scope(&actions)?,
         None,
     )
     .await?;
@@ -425,14 +423,8 @@ pub async fn run_agent_content_direct_production()
                 && entry.selection == selection.selection
                 && entry.version == 1)
     );
-    let (write_runtime, claims) = issue(&deployment, &agent, &write_actions, &joined.realm).await?;
+    let (write_runtime, claims) = issue(&deployment, &agent, &actions, &joined.realm).await?;
     ensure!(claims.scopes.iter().any(|v| v == "ak.message.create"));
-    ensure!(
-        claims
-            .scopes
-            .iter()
-            .any(|v| v == ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1)
-    );
     ensure!(
         claims
             .scope_details
@@ -470,13 +462,30 @@ pub async fn run_agent_content_direct_production()
         &agent.verification_method,
         agent.runtime_key.to_bytes(),
     )?;
-    let (message, _) = crate::harness::content::seal_agent_message(
-        &agent,
-        &mut joined.agent,
-        &joined.state_ref,
-        original,
-    )
-    .await?;
+    let first = crate::harness::heap_future(|| {
+        ordinary_agent_group_send::publish_controller_message(
+            controller,
+            &mut joined.controller,
+            &joined.state_ref,
+            &joined.realm,
+            joined.strand.as_str(),
+            Some(&joined.binding),
+        )
+    })
+    .await
+    .context("Direct participant publishes protected content at the joined epoch")?;
+    let message = crate::harness::heap_future(|| {
+        ordinary_agent_group_send::seal_agent_reply(
+            &agent,
+            &mut joined.agent,
+            &joined.state_ref,
+            &first,
+            original,
+            &plaintext,
+        )
+    })
+    .await
+    .context("Agent reads the signed Direct original and seals its reply")?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             agent
