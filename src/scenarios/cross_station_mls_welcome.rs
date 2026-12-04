@@ -1082,6 +1082,20 @@ async fn cross_station_mls_welcome_original_run(checks: WelcomeChecks) -> Result
         &first_accepted,
     )?;
     ensure!(carol_group.epoch() == 1, "Carol did not join at epoch 1");
+    super::agent_runtime_live::install_roster(
+        &carol.client,
+        carol.actor.clone(),
+        &mut carol_group,
+        &first_accepted,
+        2,
+    )
+    .await
+    .context("install Carol's signed Genesis and first Add roster")?;
+    let private_state = tempfile::tempdir()?;
+    super::agent_runtime_live::durable_group(
+        &mut carol_group,
+        &private_state.path().join("carol.json"),
+    )?;
     carol
         .client
         .post("/_arkret/self/device-messages/ack")
@@ -1156,12 +1170,21 @@ async fn cross_station_mls_welcome_original_run(checks: WelcomeChecks) -> Result
         accepted_full_view(&dave.client, &second_event.event_id).await? == second_accepted,
         "Dave does not read the exact bytes of Carol's forwarded Commit on Y"
     );
-    let dave_group = ArkretMlsGroup::join_from_verified_welcome_delivery(
+    let mut dave_group = ArkretMlsGroup::join_from_verified_welcome_delivery(
         dave_identity,
         &dave_welcome,
         &second_accepted,
     )?;
     ensure!(dave_group.epoch() == 2, "Dave did not join at epoch 2");
+    super::agent_runtime_live::install_roster(
+        &dave.client,
+        dave.actor.clone(),
+        &mut dave_group,
+        &second_accepted,
+        3,
+    )
+    .await
+    .context("install Dave's signed Genesis and both Add records")?;
 
     if matches!(checks, WelcomeChecks::MemberWelcomes) {
         return Ok(());
