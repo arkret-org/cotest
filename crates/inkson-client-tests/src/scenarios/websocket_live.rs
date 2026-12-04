@@ -522,7 +522,15 @@ async fn follower_observations(initial: Observation) -> Result<()> {
             .join(if websocket { "ws.json" } else { "http.json" });
         for observation in [initial, Observation::Reload] {
             cotest::harness::heap_future(|| {
-                observe_follower(&server, &alice, &account, &realm, &path, websocket, observation)
+                observe_follower(
+                    &server,
+                    &alice,
+                    &account,
+                    &realm,
+                    &path,
+                    websocket,
+                    observation,
+                )
             })
             .await?;
         }
