@@ -5,23 +5,23 @@ use arkret_wire::{
     AuthoritySubmitResponseBody, EventId, EventKind, MlsCommitSubmission, RealmId, ScopeRef,
 };
 
-use super::_helpers::bridge::MockCoauthIntrospectionServer;
-use super::_helpers::coauth_bootstrap::EphemeralPg;
+use super::_helpers::native_account::NativeAccountProvisioner;
+use super::agent_runtime_live::coauth_session_evidence::{
+    ActualAgentDeployment, actual_agent_deployment_configured,
+};
 use super::agent_runtime_live::{current_group, install_roster};
 use super::cross_station_mls_welcome::{
     claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
     wait_for_welcome,
 };
 use super::human_device_producer_live::{
-    create_realm_with_join_rule, database, grant_realm_actions, station_env,
-    submit_and_expect_commit,
+    create_realm_with_join_rule, grant_realm_actions, submit_and_expect_commit,
 };
-use super::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
     post_json, signed_welcome, upload_public_blob,
 };
-use crate::harness::TestServerGroup;
+use crate::harness::ArkretServer;
 
 /// Read the complete exact peer cut through the authenticated Human holder path.
 /// The signature, nonce, PCR and fixed native authority are verified before edit.
@@ -147,10 +147,26 @@ pub async fn replace_peer_permissions(
     Ok((view, event))
 }
 
+pub struct ConsentStations(Vec<ActualAgentDeployment>);
+
+impl ConsentStations {
+    pub fn server(&self, index: usize) -> &ArkretServer {
+        &self.0[index].station
+    }
+
+    pub fn server_mut(&mut self, index: usize) -> &mut ArkretServer {
+        &mut self.0[index].station
+    }
+
+    pub fn database_url(&self, index: usize) -> Result<&str> {
+        self.server(index)
+            .owned_database_url()
+            .context("Consent Station database")
+    }
+}
+
 pub struct ConsentCallContext {
-    pub stations: TestServerGroup,
-    pub issuer: MockCoauthIntrospectionServer,
-    pub databases: Vec<EphemeralPg>,
+    pub stations: ConsentStations,
     pub caller: Member,
     pub holder: Member,
     pub denied_holder: Member,
@@ -170,51 +186,51 @@ impl ConsentCallContext {
         namespace: &str,
         node_envs: &[Vec<(String, String)>; 3],
     ) -> Result<Self> {
-        let mut databases = Vec::new();
-        for _ in 0..3 {
-            databases
-                .push(database(namespace)?.context("Consent suite requires actual PostgreSQL")?);
+        let mut deployments = Vec::with_capacity(node_envs.len());
+        for (index, options) in node_envs.iter().enumerate() {
+            let label = format!("{namespace}-{index}");
+            let deployment = crate::harness::heap_future(|| {
+                actual_agent_deployment_configured(&label, false, None, options)
+            })
+            .await?;
+            deployments.push(deployment);
         }
-        let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-            HARNESS_INTERNAL_AUTHORITY_SECRET,
-        )
-        .await?;
-        let mut environments: Vec<_> = databases
-            .iter()
-            .map(|db| station_env(&db.connect_url, &issuer))
-            .collect();
-        for (environment, extra) in environments.iter_mut().zip(node_envs) {
-            environment.extend_from_slice(extra);
+        let endpoints: Vec<_> = deployments.iter().map(|d| d.station.url("")).collect();
+        for (index, deployment) in deployments.iter_mut().enumerate() {
+            let peers = endpoints
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, endpoint)| endpoint.clone())
+                .collect::<Vec<_>>();
+            deployment
+                .station
+                .restart_with_federation_mesh(&peers)
+                .await?;
         }
-        let stations = crate::harness::heap_future(|| {
-            TestServerGroup::try_multi_external_with_node_envs(namespace, &environments)
-        })
-        .await?
-        .context("Consent suite requires the frozen production Coland binary")?;
-        eprintln!("[2141-live] actual three Station processes ready");
+        let stations = ConsentStations(deployments);
         let a = stations.server(0);
         let b = stations.server(1);
-        let caller = Member::provision(
-            a,
-            &issuer,
-            "consent-call-caller",
-            "ak:device:01904100-0000-7000-8000-000000002d01",
-        )
-        .await?;
-        let holder = Member::provision(
+        let caller = Member::from_client(
+            stations.0[0].controller.clone(),
+            stations.0[0].account.clone(),
+        )?;
+        let members = NativeAccountProvisioner::new(&stations.0[1]);
+        let holder = Member::provision_native(
             b,
-            &issuer,
+            &members,
             "consent-call-holder",
             "ak:device:01904100-0000-7000-8000-000000002d02",
         )
         .await?;
-        let denied_holder = Member::provision(
+        let denied_holder = Member::provision_native(
             b,
-            &issuer,
+            &members,
             "consent-call-denied",
             "ak:device:01904100-0000-7000-8000-000000002d03",
         )
         .await?;
+        eprintln!("[2141-live] actual three Station processes ready");
         let realm = RealmId::new(
             create_realm_with_join_rule(&caller.client, "Consent call current", "invite", &[a, b])
                 .await?,
@@ -416,8 +432,6 @@ commit_event:event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret
             .map_err(|_| anyhow::anyhow!("Consent setup requires two joined member groups"))?;
         Ok(Self {
             stations,
-            issuer,
-            databases,
             caller,
             holder,
             denied_holder,

@@ -25,7 +25,7 @@ pub async fn assert_station_binding(
         .context("accepted holder inception")?
         .pcr_realm_id;
     let source = Db::connect(
-        Some(&context.databases[from].connect_url),
+        Some(context.stations.database_url(from)?),
         PoolTuning::default(),
     )
     .await?;
