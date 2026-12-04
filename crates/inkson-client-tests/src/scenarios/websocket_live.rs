@@ -63,49 +63,6 @@ fn requests(
     snapshot.sum("coland_request_total", &[("op", op)]) as u64
 }
 
-struct StartupFrames {
-    expected: arkret_wire::CommitStreamHead,
-    saw_expected: bool,
-    checkpoint: Option<tokio::sync::oneshot::Sender<String>>,
-}
-
-impl StartupFrames {
-    fn observe(&mut self, active: Option<&str>, frame: &WebSocketServerFrame) {
-        use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
-
-        let Some(channel) = active else { return };
-        if frame.channel_id() != Some(channel) {
-            return;
-        }
-        match frame {
-            WebSocketServerFrame::Data {
-                payload: WebSocketDataPayload::Events(frame),
-                ..
-            } => {
-                if let Some(view) = frame.committed_event() {
-                    let commit = view.commit();
-                    self.saw_expected |= commit.stream_ref == self.expected.stream_ref
-                        && commit.stream_position == self.expected.stream_position
-                        && commit.commit_id == self.expected.commit_id;
-                }
-            }
-            WebSocketServerFrame::ChannelControl {
-                payload: WebSocketChannelControlPayload::Events(frame),
-                ..
-            } => {
-                if self.saw_expected
-                    && frame.kind == Kind::Checkpoint
-                    && let Some(cursor) = &frame.cursor
-                    && let Some(signal) = self.checkpoint.take()
-                {
-                    let _ = signal.send(cursor.clone());
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 async fn follower_socket_pump(
     mut socket: Socket,
     mut connection: inkson::realm_events_engine::SharedConnection,
@@ -113,7 +70,7 @@ async fn follower_socket_pump(
     server: &ArkretServer,
     client: &TestActorClient,
     recovery: Arc<std::sync::atomic::AtomicU8>,
-    mut startup: StartupFrames,
+    mut checkpoint: Option<tokio::sync::oneshot::Sender<String>>,
 ) -> Result<()> {
     use std::sync::atomic::Ordering;
     let mut active_events = None;
@@ -177,12 +134,30 @@ async fn follower_socket_pump(
                         if recovery.load(Ordering::SeqCst) == 5 && control.cursor.is_some() => recovery.store(6, Ordering::SeqCst),
                     _ => {}
                 }
-                startup.observe(active_events.as_deref(), &frame);
+                // A new subscription starts at the authorized head. Its first
+                // checkpoint covers that baseline without replaying old events.
+                if let WebSocketServerFrame::ChannelControl {
+                    channel_id, payload: WebSocketChannelControlPayload::Events(control), ..
+                } = &frame
+                    && active_events.as_ref() == Some(channel_id)
+                    && control.kind == arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind::Checkpoint
+                    && let Some(cursor) = &control.cursor
+                    && let Some(signal) = checkpoint.take()
+                {
+                    let _ = signal.send(cursor.clone());
+                }
                 connection.publish(frame).map_err(|error| anyhow::anyhow!(error.to_string()))?;
             },
             _ = tokio::time::sleep(Duration::from_millis(25)) => {}
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Observation {
+    IdleAndTail,
+    IdleTailAndCursorReset,
+    Reload,
 }
 
 async fn observe_follower(
@@ -192,7 +167,7 @@ async fn observe_follower(
     realm: &str,
     path: &std::path::Path,
     websocket: bool,
-    idle: bool,
+    observation: Observation,
 ) -> Result<()> {
     use inkson::realm_events_engine::{
         EffectKey, EffectOwner, EffectRegistry, LocalStateStore, SharedConnection,
@@ -206,6 +181,7 @@ async fn observe_follower(
         move |read| read(&local_read.lock().unwrap()),
         move |write| write(&mut local.lock().unwrap()),
     );
+    let idle = observation != Observation::Reload;
     let expected = realm_head(alice, realm).await?;
     let before_head = stored_head(&store, &expected.stream_ref);
     let metrics = server
@@ -236,11 +212,7 @@ async fn observe_follower(
                 server,
                 alice,
                 recovery.clone(),
-                StartupFrames {
-                    expected: expected.clone(),
-                    saw_expected: false,
-                    checkpoint: Some(checkpoint_tx),
-                },
+                Some(checkpoint_tx),
             ))
         } else {
             Box::pin(std::future::pending())
@@ -306,7 +278,7 @@ async fn observe_follower(
             let applied_heartbeats = tokio::time::timeout(WAIT, async {
                 let cursor = checkpoint_rx
                     .await
-                    .context("checkpoint following the known historical Commit")?;
+                    .context("first checkpoint on the live committed channel")?;
                 loop {
                     let (applied, heartbeats) = rail.applied_event_controls();
                     if applied.as_deref() == Some(cursor.as_str()) {
@@ -316,7 +288,7 @@ async fn observe_follower(
                 }
             })
             .await
-            .context("follower applies the known historical checkpoint")??;
+            .context("follower applies the initial WebSocket checkpoint")??;
             let checkpoint = metrics.snapshot().await?;
             tokio::time::timeout(WAIT, async {
                 while rail.applied_event_controls().1 == applied_heartbeats {
@@ -436,7 +408,7 @@ async fn observe_follower(
             eprintln!(
                 "[follower-live] mode={mode} missing_tail_scans={tail_scan_count} missing_tail_bytes={tail_bytes} cursor_advanced=true signed_commit_identity_matched=true"
             );
-            if websocket {
+            if websocket && observation == Observation::IdleTailAndCursorReset {
                 let recovery_start = metrics.snapshot().await?;
                 recovery.store(1, std::sync::atomic::Ordering::SeqCst);
                 tokio::time::timeout(WAIT, async {
@@ -480,6 +452,14 @@ async fn observe_follower(
 /// Runs the production Inkson follower and durable projection against a frozen TLS SUT.
 /// Both modes retain the original baseline, 120-second idle, tail and reload observations.
 pub async fn run_follower_idle_and_reload() -> Result<()> {
+    follower_observations(Observation::IdleTailAndCursorReset).await
+}
+
+pub async fn run_normal_follower_idle_and_reload() -> Result<()> {
+    follower_observations(Observation::IdleAndTail).await
+}
+
+async fn follower_observations(initial: Observation) -> Result<()> {
     let Some(database) = database("follower-live")? else {
         return Ok(());
     };
@@ -540,9 +520,9 @@ pub async fn run_follower_idle_and_reload() -> Result<()> {
         let path = folder
             .path()
             .join(if websocket { "ws.json" } else { "http.json" });
-        for idle in [true, false] {
+        for observation in [initial, Observation::Reload] {
             cotest::harness::heap_future(|| {
-                observe_follower(&server, &alice, &account, &realm, &path, websocket, idle)
+                observe_follower(&server, &alice, &account, &realm, &path, websocket, observation)
             })
             .await?;
         }
