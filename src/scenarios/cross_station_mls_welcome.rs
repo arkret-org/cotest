@@ -685,7 +685,7 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
     let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
     ensure!(base.epoch == 0);
     publish_one(&bob).await?;
-    let request = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
+    let reservation = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
         group.server(0),
         group.server(1),
         &alice,
@@ -694,6 +694,7 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
         ChronoDuration::seconds(30),
     )
     .await?;
+    let request = reservation.request;
     let original = loop {
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         if status == StatusCode::OK {
