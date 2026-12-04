@@ -425,6 +425,12 @@ async fn publish_join(
     })
 }
 
+/// Keep the private executor original available for the lifetime of the claim.
+pub(crate) struct ReservedRemoteClaim {
+    pub request: KeyPackagesClaimRequestBody,
+    _executor_custody: ExecutorCustody,
+}
+
 /// Obtain a registered winning admission on both Stations before the requester
 /// signs its first claim. No claim command is sent while arranging the receipt.
 pub(crate) async fn reserved_remote_claim(
@@ -434,7 +440,7 @@ pub(crate) async fn reserved_remote_claim(
     target: &Member,
     base: &MlsGroupValue,
     lifetime: Duration,
-) -> Result<KeyPackagesClaimRequestBody> {
+) -> Result<ReservedRemoteClaim> {
     let admission = join(
         (origin, origin),
         owner,
@@ -445,7 +451,7 @@ pub(crate) async fn reserved_remote_claim(
         None,
     )
     .await?;
-    signed_claim_request(
+    let request = signed_claim_request(
         owner,
         origin,
         target,
@@ -453,7 +459,11 @@ pub(crate) async fn reserved_remote_claim(
         &admission,
         &admission.join.commit_id,
         lifetime,
-    )
+    )?;
+    Ok(ReservedRemoteClaim {
+        request,
+        _executor_custody: admission.executor_custody,
+    })
 }
 
 fn signed_claim_request(
