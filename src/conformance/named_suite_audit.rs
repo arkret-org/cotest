@@ -1005,7 +1005,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_preflight_mls_material_partial_registration_retains_canonical_gaps() -> Result<()> {
+    fn named_preflight_mls_material_complete_registration_rejects_partial_evidence() -> Result<()> {
         let fixture = super::super::load_fixture_value(
             "federation-authority-forward-mls-material-fixture.json",
         )?;
@@ -1023,14 +1023,18 @@ mod tests {
                 .collect(),
         };
         validate_reviewed_production_cases(&result, &[reviewed], &declared)?;
-        ensure!(
-            result.missing_against_cases(&declared)?
-                == [
-                    "member_length_bounds_the_carrier",
-                    "every_commit_publishes_exact_post_state",
-                ]
-        );
-        ensure!(result.assert_complete_against_cases(&declared).is_err());
+        ensure!(result.missing_against_cases(&declared)?.is_empty());
+        result.assert_complete_against_cases(&declared)?;
+        let mut partial = result.clone();
+        partial.cases.retain(|case| {
+            ![
+                "member_length_bounds_the_carrier",
+                "every_commit_publishes_exact_post_state",
+            ]
+            .contains(&case.case_id.as_str())
+        });
+        ensure!(validate_reviewed_production_cases(&partial, &[reviewed], &declared).is_err());
+        ensure!(partial.assert_complete_against_cases(&declared).is_err());
         ensure!(
             !RUNNERS
                 .iter()
@@ -1038,7 +1042,7 @@ mod tests {
                     == "ak.suite.federation.authority_forward_genesis_material.v1")
         );
         println!(
-            "[named-mls-partial-preflight] missing_cases=2 complete_rejected=1 retired_registered=0 runtime_credit=0"
+            "[named-mls-complete-preflight] reviewed_cases=7 partial_rejected=1 retired_registered=0 runtime_credit=0"
         );
         Ok(())
     }

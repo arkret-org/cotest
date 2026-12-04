@@ -208,6 +208,16 @@ fn accepted_client(
         Some(principal.clone()),
     )
 }
+
+pub(crate) async fn replacement_client(
+    fixture: &CanonicalApiFixture,
+    http: &reqwest::Client,
+    issuer: &str,
+    completed: &CompletedCandidate,
+) -> Result<TestActorClient> {
+    let outcome = issue(http, issuer, completed).await?;
+    accepted_client(fixture, completed, &outcome)
+}
 async fn assert_public_originals(
     client: &TestActorClient,
     completed: &RecoveryTransactionCompletion,
