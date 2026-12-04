@@ -19,7 +19,7 @@ use super::{
     BLOB_STREAM_AEAD_ENTRYPOINT, CALL_CURRENT_ENTRYPOINT, CALL_MEDIA_LIFECYCLE_ENTRYPOINT,
     CALL_STATE_CORE_ENTRYPOINT, CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT,
     CONTENT_BACKUP_SOURCE_ENTRYPOINT, CRYPTO_HPKE_ENTRYPOINT, CURSOR_NEGATIVE_ENTRYPOINT,
-    DETACHED_OBJECT_SIGNATURE_ENTRYPOINT, KEY_BACKUP_HARDENING_ENTRYPOINT,
+    CorpusExecutionResult, DETACHED_OBJECT_SIGNATURE_ENTRYPOINT, KEY_BACKUP_HARDENING_ENTRYPOINT,
     KEYPACKAGE_LIFECYCLE_ENTRYPOINT, KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT,
     KEYPACKAGE_WRITE_TRANSCRIPTS_ENTRYPOINT, MEDIA_BINDING_ENTRYPOINT,
     MLS_CROSS_STATION_WELCOME_REPLICATION_ENTRYPOINT, MLS_GOVERNANCE_BINDING_ENTRYPOINT,
@@ -92,7 +92,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 33] = [
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 32] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
@@ -113,7 +113,6 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 33] = [
     "ak.suite.events.redaction.v1",
     "ak.suite.identity.independent_admission.v1",
     "ak.suite.identity.pcr_genesis.v1",
-    "ak.suite.mls.rfc9420_kat.v1",
     "ak.suite.mls.roster_authority.v1",
     "ak.suite.mls.roster_client_roles.v1",
     "ak.suite.mls.welcome_recipient_delivery_queue.v1",
@@ -131,6 +130,7 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 33] = [
 #[derive(Clone, Copy)]
 enum Runner {
     Cases(fn() -> Result<SuiteExecutionResult>),
+    ProductionCorpus(fn() -> Result<CorpusExecutionResult>),
     // Each returned case has completed production-consumer review. A partial
     // result credits only those cases and retains every absent obligation.
     ProductionCases {
@@ -147,6 +147,13 @@ enum Runner {
         pointers: &'static [&'static str],
     },
     EvidenceMapped(fn() -> Result<()>),
+}
+
+#[derive(Debug)]
+enum RunnerExecution {
+    Cases(SuiteExecutionResult),
+    Corpus(CorpusExecutionResult),
+    Diagnostic,
 }
 
 // These cases exercise the production SDK decoder and exact pair matcher.
@@ -170,6 +177,10 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
 ];
 
 const RUNNERS: &[(&str, Runner)] = &[
+    (
+        super::RFC9420_KAT_ENTRYPOINT,
+        Runner::ProductionCorpus(super::run_rfc9420_kat_suite),
+    ),
     (
         super::AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
         Runner::ProductionCases {
@@ -484,6 +495,7 @@ pub struct NamedSuiteAuditReport {
     pub fixture_count: usize,
     pub executed_entrypoints: Vec<String>,
     pub production_executions: Vec<SuiteExecutionResult>,
+    pub production_corpus_executions: Vec<CorpusExecutionResult>,
     pub unwired_entrypoints: Vec<String>,
     pub orphaned_entrypoints: Vec<String>,
     pub deferred_client_entrypoints: Vec<String>,
@@ -573,8 +585,10 @@ fn execute_registered_production_suite(
     fixtures
         .iter()
         .map(|(file_name, fixture)| {
-            let execution = execute_runner(entrypoint, runner, fixture)?
-                .ok_or_else(|| anyhow!("{entrypoint} produced no case results"))?;
+            let RunnerExecution::Cases(execution) = execute_runner(entrypoint, runner, fixture)?
+            else {
+                return Err(anyhow!("{entrypoint} produced no case results"));
+            };
             ensure!(
                 execution.fixture == file_name.as_str(),
                 "registered execution names another canonical fixture"
@@ -582,6 +596,37 @@ fn execute_registered_production_suite(
             if require_complete {
                 execution.assert_complete_against_cases(&case_sections(fixture, pointers)?)?;
             }
+            Ok(execution)
+        })
+        .collect()
+}
+
+/// Execute a reviewed checksum-pinned corpus through the aggregate registry.
+/// Its file/index obligations remain distinct from named fixture case IDs.
+pub fn run_registered_production_corpus(entrypoint: &str) -> Result<Vec<CorpusExecutionResult>> {
+    let runner = RUNNERS
+        .iter()
+        .find(|(name, _)| *name == entrypoint)
+        .map(|(_, runner)| *runner)
+        .ok_or_else(|| anyhow!("unregistered corpus suite {entrypoint}"))?;
+    ensure!(
+        matches!(runner, Runner::ProductionCorpus(_)),
+        "{entrypoint} has no reviewed corpus executor"
+    );
+    let (_, inventory) = load_named_fixture_inventory()?;
+    inventory
+        .get(entrypoint)
+        .ok_or_else(|| anyhow!("{entrypoint} has no canonical fixture"))?
+        .iter()
+        .map(|(file_name, fixture)| {
+            let RunnerExecution::Corpus(execution) = execute_runner(entrypoint, runner, fixture)?
+            else {
+                return Err(anyhow!("{entrypoint} produced no corpus result"));
+            };
+            ensure!(
+                execution.fixture == *file_name,
+                "corpus executor names another fixture"
+            );
             Ok(execution)
         })
         .collect()
@@ -746,6 +791,7 @@ pub fn inspect_named_suite_execution_with_clients(
     let mut executed = Vec::new();
     let mut executed_cases = BTreeSet::new();
     let mut production_executions = Vec::new();
+    let mut production_corpus_executions = Vec::new();
     let mut unproved = Vec::new();
     let mut failed_executions = Vec::new();
     let mut missing_production_cases = Vec::new();
@@ -763,7 +809,10 @@ pub fn inspect_named_suite_execution_with_clients(
         // runners and native consumers credit only successfully executed cases;
         // incomplete production suites remain unproved with their exact gaps.
         let production_proved = client_runners.iter().any(|(name, _)| *name == entrypoint)
-            || matches!(runner, Runner::ProductionCases { .. });
+            || matches!(
+                runner,
+                Runner::ProductionCases { .. } | Runner::ProductionCorpus(_)
+            );
         if !production_proved {
             unproved.push(entrypoint.to_owned());
         }
@@ -784,7 +833,7 @@ pub fn inspect_named_suite_execution_with_clients(
                                 }
                             }));
                         }
-                        Ok(Some(execution))
+                        Ok(RunnerExecution::Cases(execution))
                     }),
                     _ => Err(anyhow!("Sync requires a production case runner")),
                 }
@@ -792,7 +841,13 @@ pub fn inspect_named_suite_execution_with_clients(
                 execute_runner(entrypoint, runner, fixture)
             })
             .and_then(|result| {
-                if let Some(result) = &result {
+                if let RunnerExecution::Corpus(execution) = &result {
+                    ensure!(
+                        execution.fixture == *file_name,
+                        "corpus executor names another fixture"
+                    );
+                }
+                if let RunnerExecution::Cases(result) = &result {
                     ensure!(
                         result.fixture == file_name.as_str(),
                         "{entrypoint}: runner fixture {} differs from canonical {file_name}",
@@ -831,14 +886,18 @@ pub fn inspect_named_suite_execution_with_clients(
                     continue;
                 }
             };
-            if let Some(result) = result
-                && production_proved
-            {
-                production_executions.push(result.clone());
-                executed_cases.extend(result.cases.into_iter().map(|case| CaseRef {
-                    fixture_ref: format!("fixtures/{file_name}"),
-                    case_id: case.case_id,
-                }));
+            match result {
+                RunnerExecution::Cases(result) if production_proved => {
+                    production_executions.push(result.clone());
+                    executed_cases.extend(result.cases.into_iter().map(|case| CaseRef {
+                        fixture_ref: format!("fixtures/{file_name}"),
+                        case_id: case.case_id,
+                    }));
+                }
+                RunnerExecution::Corpus(result) => {
+                    production_corpus_executions.push(result);
+                }
+                _ => {}
             }
         }
         if runner_passed {
@@ -856,6 +915,7 @@ pub fn inspect_named_suite_execution_with_clients(
         fixture_count: fixtures.values().map(Vec::len).sum(),
         executed_entrypoints: executed,
         production_executions,
+        production_corpus_executions,
         unproved_entrypoints: unproved,
         failed_executions,
         decision_point_gaps,
@@ -870,11 +930,7 @@ pub fn inspect_named_suite_execution_with_clients(
     })
 }
 
-fn execute_runner(
-    entrypoint: &str,
-    runner: Runner,
-    fixture: &Value,
-) -> Result<Option<SuiteExecutionResult>> {
+fn execute_runner(entrypoint: &str, runner: Runner, fixture: &Value) -> Result<RunnerExecution> {
     match runner {
         Runner::ProductionCases {
             run,
@@ -891,7 +947,16 @@ fn execute_runner(
                 reviewed_cases,
                 &case_sections(fixture, pointers)?,
             )?;
-            Ok(Some(result))
+            Ok(RunnerExecution::Cases(result))
+        }
+        Runner::ProductionCorpus(run) => {
+            let result = run()?;
+            ensure!(
+                result.entrypoint == entrypoint,
+                "corpus executor returned another entrypoint"
+            );
+            result.assert_complete_against(fixture)?;
+            Ok(RunnerExecution::Corpus(result))
         }
         Runner::Cases(run) => {
             let result = run()?;
@@ -900,7 +965,7 @@ fn execute_runner(
                 "runner returned the wrong entrypoint"
             );
             result.assert_complete_against(fixture)?;
-            Ok(Some(result))
+            Ok(RunnerExecution::Cases(result))
         }
         Runner::CasesAt { run, pointer } => {
             let result = run()?;
@@ -913,7 +978,7 @@ fn execute_runner(
                 .and_then(Value::as_array)
                 .ok_or_else(|| anyhow!("{} has no cases at {pointer}", result.fixture))?;
             result.assert_complete_against_cases(cases)?;
-            Ok(Some(result))
+            Ok(RunnerExecution::Cases(result))
         }
         Runner::CasesAcross { run, pointers } => {
             let result = run()?;
@@ -931,7 +996,7 @@ fn execute_runner(
                 );
             }
             result.assert_complete_against_cases(&cases)?;
-            Ok(Some(result))
+            Ok(RunnerExecution::Cases(result))
         }
         Runner::EvidenceMapped(run) => {
             ensure!(
@@ -942,7 +1007,7 @@ fn execute_runner(
                 "{entrypoint} declares cases[] but its registered runner returns no per-case execution results"
             );
             run()?;
-            Ok(None)
+            Ok(RunnerExecution::Diagnostic)
         }
     }
 }
@@ -1005,6 +1070,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_preflight_rfc9420_uses_a_reviewed_corpus_executor() -> Result<()> {
+        let fixture = super::super::load_fixture_value("mls-rfc9420-kat-fixture.json")?;
+        let runner = RUNNERS
+            .iter()
+            .find(|(name, _)| *name == super::super::RFC9420_KAT_ENTRYPOINT)
+            .ok_or_else(|| anyhow!("RFC corpus registration missing"))?;
+        ensure!(matches!(runner.1, Runner::ProductionCorpus(_)));
+        ensure!(run_registered_production_suite(super::super::RFC9420_KAT_ENTRYPOINT).is_err());
+        ensure!(
+            run_registered_production_corpus(
+                super::super::authority_forward_mls_material::ENTRYPOINT
+            )
+            .is_err()
+        );
+        ensure!(!KNOWN_UNWIRED_ENTRYPOINTS.contains(&super::super::RFC9420_KAT_ENTRYPOINT));
+        ensure!(
+            fixture.get("cases").is_none()
+                && fixture["corpus"]["files"].as_array().unwrap().len() == 5
+        );
+        println!(
+            "[named-rfc9420-preflight] reviewed_corpus_files=5 invented_named_cases=0 runtime_credit=0"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn named_preflight_mls_material_complete_registration_rejects_partial_evidence() -> Result<()> {
         let fixture = super::super::load_fixture_value(
             "federation-authority-forward-mls-material-fixture.json",
@@ -1057,6 +1148,7 @@ mod tests {
             fixture_count: 1,
             executed_entrypoints: vec!["ak.suite.current.v1".to_owned()],
             production_executions: Vec::new(),
+            production_corpus_executions: Vec::new(),
             unwired_entrypoints: Vec::new(),
             orphaned_entrypoints: orphaned,
             deferred_client_entrypoints: Vec::new(),
@@ -1188,8 +1280,9 @@ mod tests {
             .context("registered SDK Device pair runner")?;
         ensure!(matches!(runner, Runner::ProductionCases { .. }));
         let fixture = super::super::load_fixture_value("applet-device-scope-fixture.json")?;
-        let result = execute_runner(entrypoint, runner, &fixture)?
-            .context("registered SDK matcher omitted evidence")?;
+        let RunnerExecution::Cases(result) = execute_runner(entrypoint, runner, &fixture)? else {
+            return Err(anyhow!("registered SDK matcher omitted evidence"));
+        };
         result.assert_complete_against(&fixture)?;
         ensure!(result.cases.len() == REVIEWED_APPLET_DEVICE_SCOPE_CASES.len());
         println!("[named-sdk-device-pairs] {result:#?}");
@@ -1208,8 +1301,10 @@ mod tests {
             .map(|(_, runner)| *runner)
             .ok_or_else(|| anyhow!("Agent production runner is not registered"))?;
         let fixture = super::super::load_fixture_value("agent-vectors-fixture.json")?;
-        let execution = execute_runner(entrypoint, runner, &fixture)?
-            .ok_or_else(|| anyhow!("Agent runner omitted production results"))?;
+        let RunnerExecution::Cases(execution) = execute_runner(entrypoint, runner, &fixture)?
+        else {
+            return Err(anyhow!("Agent runner omitted production results"));
+        };
         let declared = case_sections(
             &fixture,
             &[
@@ -1343,8 +1438,11 @@ mod tests {
             .iter()
             .find(|(entrypoint, _)| *entrypoint == STRAND_WATCH_CURRENT_ENTRYPOINT)
             .context("Strand Watch has no registered executor")?;
-        let execution = execute_runner(STRAND_WATCH_CURRENT_ENTRYPOINT, runner.1, &fixture)?
-            .context("Strand Watch returned no per-case results")?;
+        let RunnerExecution::Cases(execution) =
+            execute_runner(STRAND_WATCH_CURRENT_ENTRYPOINT, runner.1, &fixture)?
+        else {
+            return Err(anyhow!("Strand Watch returned no per-case results"));
+        };
         ensure!(execution.cases.len() == 58);
         println!("[named-watch] {execution:#?}");
         Ok(())

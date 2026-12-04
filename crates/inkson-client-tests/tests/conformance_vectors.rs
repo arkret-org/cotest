@@ -44,6 +44,7 @@ fn named_suite_audit_executes_registered_runners_and_exposes_every_gap() -> Resu
         "decision_point_gaps":report.decision_point_gaps.iter().map(|gap|serde_json::json!({"decision_point":gap.decision_point,"missing_cases":gap.missing_cases.iter().map(|case|serde_json::json!({"fixture_ref":case.fixture_ref,"case_id":case.case_id})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "missing_production_cases":report.missing_production_cases.iter().map(|case|serde_json::json!({"fixture_ref":case.fixture_ref,"case_id":case.case_id})).collect::<Vec<_>>(),
         "production_executions":production_results,
+        "production_corpus_executions":report.production_corpus_executions,
         "complete_suite_claim":report.assert_complete().is_ok()
     });
     println!(
