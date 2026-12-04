@@ -1,11 +1,12 @@
 //! Ordinary holder consent and invitation consumption with the original product readers.
 
-use super::*;
 use arkret_models_collaboration::consent_operations::ConsentCurrentReadState;
 use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
 use arkret_wire::ActorId;
 use cotest::harness::TestActorClient;
 use cotest::scenarios::consent_call_context::{read_peer_current, replace_peer_permissions};
+
+use super::*;
 
 async fn grant_and_read_voice(holder: &TestActorClient, caller: &ActorId) -> Result<()> {
     let peer = ConsentPeer::Actor {
