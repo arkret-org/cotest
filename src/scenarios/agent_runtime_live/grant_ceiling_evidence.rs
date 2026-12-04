@@ -13,26 +13,13 @@ async fn execute_owned_sql(url: &str, sql: &'static str) -> Result<()> {
 }
 
 pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
-    let name = "agent-provision-grant-ceiling-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("current real Station process required")?;
-    let station = group.server(0);
-    let (controller, account) = standard_client(
-        station,
-        &coauth,
-        "grant-ceiling-controller",
-        CONTROLLER_DEVICE,
-    )
-    .await?;
+    let deployment = actual_agent_deployment("agent-provision-grant-ceiling-production").await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let account = &deployment.account;
     let created = controller
         .create_realm_with(json!({
             "title": "Agent grant ceiling", "public": false, "join_rule": "public",
@@ -64,9 +51,9 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
     scope.constraints.push(mandatory.clone());
     let agent = AgentRuntimeSession::establish_paired_observed(
         station,
-        &AgentSessionIssuer::Fixture(&coauth),
-        &controller,
-        &account,
+        &deployment.issuer(),
+        controller,
+        account,
         "grant-ceiling-agent",
         scope,
         None,
@@ -172,7 +159,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                         station.federation_signing_key()?.to_bytes(),
                     )?;
                 }
-                let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+                let before = acceptance_rows_with_agent_stores(database_url, true).await?;
                 let response = controller
                     .post("/_arkret/self/events")
                     .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -195,17 +182,16 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                     problem.detail
                 );
                 ensure!(
-                    acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+                    acceptance_rows_with_agent_stores(database_url, true).await? == before,
                     "ordinary grant proof substitute changed full accepted/Agent state"
                 );
                 println!(
                     "[agent-provision-grant] rejected={label} code={expected} full_footprint_unchanged=1"
                 );
             }
-            execute_owned_sql(&database.connect_url,
+            execute_owned_sql(database_url,
                 "CREATE FUNCTION agent_grant_projection_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned Agent grant projection fault'; END $$; CREATE TRIGGER agent_grant_projection_fault BEFORE INSERT OR UPDATE ON capability_grant_current_states FOR EACH ROW EXECUTE FUNCTION agent_grant_projection_fault()").await?;
-            let before_fault =
-                acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+            let before_fault = acceptance_rows_with_agent_stores(database_url, true).await?;
             let failed = controller
                 .post("/_arkret/self/events")
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -219,14 +205,13 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 failed.text().await?
             );
             ensure!(
-                acceptance_rows_with_agent_stores(&database.connect_url, true).await?
-                    == before_fault,
+                acceptance_rows_with_agent_stores(database_url, true).await? == before_fault,
                 "late grant write fault changed accepted/Agent state"
             );
-            execute_owned_sql(&database.connect_url,
+            execute_owned_sql(database_url,
                 "DROP TRIGGER agent_grant_projection_fault ON capability_grant_current_states; DROP FUNCTION agent_grant_projection_fault()").await?;
         }
-        let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+        let before = acceptance_rows_with_agent_stores(database_url, true).await?;
         let response = controller
             .post("/_arkret/self/events")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -256,7 +241,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 stored.reducer_input() == Some(&event),
                 "grant envelope bytes changed during admission"
             );
-            let after = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+            let after = acceptance_rows_with_agent_stores(database_url, true).await?;
             let replay: AuthoritySubmitResponseBody = controller
                 .post("/_arkret/self/events")
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -272,14 +257,14 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 "exact grant replay changed its Commit"
             );
             ensure!(
-                acceptance_rows_with_agent_stores(&database.connect_url, true).await? == after,
+                acceptance_rows_with_agent_stores(database_url, true).await? == after,
                 "exact grant replay wrote new state"
             );
             // Revoke through the real controller PCR writer. A fresh Event
             // probes the current gate; the already accepted exact replay must
             // retain its historical outcome independently of this new cut.
             coauth_session_evidence::set_accountability_for_agent(
-                &controller, &agent.agent_account.principal_id, &account,
+                controller, &agent.agent_account.principal_id, account,
                 arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Revoked,
             ).await?;
             let fresh = controller
@@ -296,7 +281,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
             let fresh_bytes = arkret_canonical::canonical_json_bytes(
                 &arkret_wire::EventAdmissionSubmission::new(fresh.clone()),
             )?;
-            let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+            let before = acceptance_rows_with_agent_stores(database_url, true).await?;
             let problem = crate::harness::expect_api_error(
                 controller
                     .post("/_arkret/self/events")
@@ -316,11 +301,11 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 problem.code()
             );
             ensure!(
-                acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+                acceptance_rows_with_agent_stores(database_url, true).await? == before,
                 "fresh grant without accountability changed accepted/Agent state"
             );
             coauth_session_evidence::set_accountability_for_agent(
-                &controller, &agent.agent_account.principal_id, &account,
+                controller, &agent.agent_account.principal_id, account,
                 arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Active,
             ).await?;
             println!(
@@ -338,7 +323,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 "wrong grant ceiling refusal: {problem:?}"
             );
             ensure!(
-                acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+                acceptance_rows_with_agent_stores(database_url, true).await? == before,
                 "refused grant changed complete accepted/Agent state"
             );
         }

@@ -41,6 +41,13 @@ pub struct ActualAgentDeployment {
 }
 
 impl ActualAgentDeployment {
+    pub(super) fn issuer(&self) -> super::AgentSessionIssuer<'_> {
+        super::AgentSessionIssuer::Coauth {
+            base: self.coauth.base_url(),
+            database_url: &self.coauth.pg.connect_url,
+        }
+    }
+
     pub(super) async fn paired_agent(
         &self,
         label: &str,
@@ -48,10 +55,7 @@ impl ActualAgentDeployment {
     ) -> Result<super::AgentRuntimeSession> {
         super::AgentRuntimeSession::establish_observed(
             &self.station,
-            super::AgentSessionIssuer::Coauth {
-                base: self.coauth.base_url(),
-                database_url: &self.coauth.pg.connect_url,
-            },
+            self.issuer(),
             &self.controller,
             &self.account,
             label,

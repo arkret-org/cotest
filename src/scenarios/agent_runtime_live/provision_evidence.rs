@@ -1005,45 +1005,36 @@ async fn run_agent_provision_cases(
     } else {
         "agent-genesis-production"
     };
-    let database = database(name)?.context("Agent named production cases require PostgreSQL")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
+    let environment = [
+        (
+            "COLAND_EGRESS_ALLOW_PRIVATE_NETWORKS".to_owned(),
+            "true".to_owned(),
+        ),
+        (
+            "COLAND_EGRESS_ALLOWED_HOSTS".to_owned(),
+            "127.0.0.1".to_owned(),
+        ),
+        ("COLAND_DEVELOPMENT_MODE".to_owned(), "true".to_owned()),
+    ];
+    let mut deployment = coauth_session_evidence::actual_agent_deployment_configured(
+        name,
+        false,
+        None,
+        &environment,
     )
     .await?;
-    let mut env = station_env(&database.connect_url, &coauth);
-    // The local issuer fixture is an explicitly allowed loopback participant;
-    // production mode still enforces the normal Event proof/admission path.
-    env.push((
-        "COLAND_EGRESS_ALLOW_PRIVATE_NETWORKS".to_owned(),
-        "true".to_owned(),
-    ));
-    env.push((
-        "COLAND_EGRESS_ALLOWED_HOSTS".to_owned(),
-        "127.0.0.1".to_owned(),
-    ));
-    env.push(("COLAND_DEVELOPMENT_MODE".to_owned(), "true".to_owned()));
-    let mut group = TestServerGroup::try_multi_external_with_node_envs(name, &[env])
-        .await?
-        .context("Agent named production cases require the current Coland binary")?;
-    let (controller, account) = standard_client(
-        group.server(0),
-        &coauth,
-        "genesis-controller",
-        CONTROLLER_DEVICE,
-    )
-    .await?;
-    // The existing controller fixture obtains its founding session through a
-    // development seam. Switch the owned process before any Agent ceremony
-    // and keep that bootstrap explicitly outside the provision observations.
     if !development {
-        group
-            .server_mut(0)
+        deployment
+            .station
             .restart_external_process_with_development_mode(false)
             .await?;
     }
-    let station = group.server(0);
+    let station = &deployment.station;
     let mut evidence = ProvisionEvidence {
-        database_url: database.connect_url.clone(),
+        database_url: station
+            .owned_database_url()
+            .context("real Station database")?
+            .to_owned(),
         forward_assertions: 0,
         negative_assertions: 0,
         collision_assertions: 0,
@@ -1065,9 +1056,9 @@ async fn run_agent_provision_cases(
     }
     AgentRuntimeSession::establish_paired_observed(
         station,
-        &AgentSessionIssuer::Fixture(&coauth),
-        &controller,
-        &account,
+        &deployment.issuer(),
+        &deployment.controller,
+        &deployment.account,
         "genesis-agent",
         scope,
         Some(&mut evidence),
