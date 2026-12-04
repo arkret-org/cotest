@@ -111,6 +111,13 @@ def run_native_command(command: list[str], environment: dict[str, str]):
     # diagnostics. Its JSON stdout format still requires a nightly compiler.
     child_environment = environment.copy()
     child_environment.pop(LIBTEST_REPORT_ROOT)
+    # Cargo also sends rustdoc's temporary executable through the target
+    # runner. Rustdoc owns its arguments and reports its tests to Cargo.
+    executable = Path(command[0]).resolve()
+    if (executable.name in {"rust_out", "rust_out.exe"}
+            and executable.parent.name.startswith("rustdoctest")
+            and executable.parent.parent == Path(tempfile.gettempdir()).resolve()):
+        return subprocess.run(command, env=child_environment, check=False)
     result = subprocess.run([*command, "--logfile", str(ledger)], env=child_environment, check=False)
     tests = []
     for line in ledger.read_text(encoding="utf-8").splitlines():

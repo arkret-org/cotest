@@ -221,6 +221,17 @@ class NativeChildTests(unittest.TestCase):
             {"name": "ignored_case", "status": "ignored", "reason": "recorded native reason"},
         ])
 
+    def test_rustdoc_dispatch_preserves_its_exit_without_a_native_ledger(self):
+        reports = self.root / "libtest"
+        reports.mkdir()
+        with tempfile.TemporaryDirectory(prefix="rustdoctest") as directory:
+            command = [str(Path(directory) / "rust_out")]
+            environment = {runner.LIBTEST_REPORT_ROOT: str(reports)}
+            with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(command, 101)) as child:
+                self.assertEqual(runner.run_native_command(command, environment).returncode, 101)
+                child.assert_called_once_with(command, env={}, check=False)
+        self.assertEqual(list(reports.iterdir()), [])
+
     def test_libtest_channel_rejects_caller_logfile_before_launch(self):
         reports = self.root / "libtest"
         reports.mkdir()
