@@ -61,13 +61,22 @@ impl ActualAgentDeployment {
         label: &str,
         operations: &[&str],
     ) -> Result<super::AgentRuntimeSession> {
+        self.paired_agent_with_scope(label, super::requested_scope(operations)?)
+            .await
+    }
+
+    pub(crate) async fn paired_agent_with_scope(
+        &self,
+        label: &str,
+        scope: super::AgentKeyScope,
+    ) -> Result<super::AgentRuntimeSession> {
         super::AgentRuntimeSession::establish_observed(
             &self.station,
             self.issuer(),
             &self.controller,
             &self.account,
             label,
-            super::requested_scope(operations)?,
+            scope,
             None,
         )
         .await

@@ -122,18 +122,34 @@ async fn run_with_options(
     sync_observer: Option<&dyn SidecarSyncObserver>,
     pending_agent: bool,
 ) -> Result<()> {
-    if let Some(probe) = observer {
-        let deployment = crate::scenarios::agent_runtime_live::actual_agent_deployment(
-            "sidecar-genesis-timestamp",
-        )
-        .await?;
+    if sync_observer.is_none() {
+        let deployment =
+            crate::scenarios::agent_runtime_live::actual_agent_deployment(GROUP).await?;
         let provisioner =
             crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(&deployment);
+        let native_agent = if pending_agent {
+            let home = &deployment
+                .controller
+                .principal
+                .as_ref()
+                .context("registered controller Human PCR")?
+                .pcr_realm_id;
+            Some(
+                deployment
+                    .paired_agent_with_scope(
+                        "sidecar-pending-reader",
+                        pending_agent_scope(home, false)?,
+                    )
+                    .await?,
+            )
+        } else {
+            None
+        };
         let controller = Member::from_client(deployment.controller, deployment.account)?;
         let outsider = Member::provision_native(
             &deployment.station,
             &provisioner,
-            "timestamp-outsider",
+            "sidecar-outsider",
             "ak:device:01904100-0000-7000-8000-000000002872",
         )
         .await?;
@@ -148,13 +164,14 @@ async fn run_with_options(
                 servers: &mut servers,
                 database_url: &database_url,
                 fixture_issuer: None,
+                native_agent,
                 recovery_database: None,
             },
             controller,
             outsider,
-            Some(probe),
+            observer,
             None,
-            false,
+            pending_agent,
         )
         .await;
     }
@@ -224,6 +241,7 @@ async fn run_with_options(
             servers: &mut servers,
             database_url: &database.connect_url,
             fixture_issuer: Some(&coauth),
+            native_agent: None,
             recovery_database: recovery_database.as_ref().map(|db| db.connect_url.as_str()),
         },
         controller,
@@ -239,7 +257,49 @@ struct SidecarStations<'a> {
     servers: &'a mut TestServerGroup,
     database_url: &'a str,
     fixture_issuer: Option<&'a MockCoauthIntrospectionServer>,
+    native_agent: Option<crate::scenarios::agent_runtime_live::AgentRuntimeSession>,
     recovery_database: Option<&'a str>,
+}
+
+fn pending_agent_scope(
+    home_realm: &RealmId,
+    include_private_reply: bool,
+) -> Result<arkret_models_collaboration::events_payloads::agent::AgentKeyScope> {
+    use arkret_wire::ServiceOperationId as Op;
+    let mut requested = vec![
+        Op::SELF_COMMITTED_EVENT_READ_SCAN_V1,
+        Op::SELF_REALM_READ_STREAMS_V1,
+        Op::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
+        Op::SELF_REALM_STATE_SNAPSHOT_READ_BY_REF_V1,
+        Op::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+        Op::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        Op::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
+        Op::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
+        Op::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
+        Op::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
+        Op::SELF_CURRENT_STATE_READ_EXACT_V1,
+        Op::SELF_DEVICE_MESSAGES_READ_LIST_V1,
+        Op::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
+        "ak.event.read",
+        "ak.object.read",
+        "ak.strand.read",
+    ];
+    if include_private_reply {
+        requested.extend([
+            Op::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
+            Op::SELF_EVENTS_COMMAND_SUBMIT_V1,
+            "ak.message.create",
+        ]);
+    }
+    let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(requested)?;
+    let operations = operations.iter().map(String::as_str).collect::<Vec<_>>();
+    Ok(serde_json::from_value(serde_json::json!({
+        "actions":operations,
+        "resources":operations.iter().filter(|action| Op::from_wire(action).is_some())
+            .map(|action| serde_json::json!({"kind":"operation","operation":action}))
+            .chain(std::iter::once(serde_json::json!({"kind":"realm","realm_id":home_realm})))
+            .collect::<Vec<_>>()
+    }))?)
 }
 
 async fn exercise(
@@ -254,6 +314,7 @@ async fn exercise(
         servers,
         database_url,
         fixture_issuer,
+        native_agent,
         recovery_database,
     } = hosts;
     let station = servers.server(0);
@@ -281,44 +342,14 @@ async fn exercise(
         .context("controller Human PCR")?
         .pcr_realm_id
         .clone();
-    let agent = if pending_agent {
+    let agent = if let Some(agent) = native_agent {
+        Some(agent)
+    } else if pending_agent {
         let coauth = fixture_issuer.context("pending Agent fixture issuer")?;
-        use arkret_wire::ServiceOperationId as Op;
-        let mut requested = vec![
-            Op::SELF_COMMITTED_EVENT_READ_SCAN_V1,
-            Op::SELF_REALM_READ_STREAMS_V1,
-            Op::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-            Op::SELF_REALM_STATE_SNAPSHOT_READ_BY_REF_V1,
-            Op::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
-            Op::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
-            Op::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-            Op::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
-            Op::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-            Op::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
-            Op::SELF_CURRENT_STATE_READ_EXACT_V1,
-            Op::SELF_DEVICE_MESSAGES_READ_LIST_V1,
-            Op::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
-            "ak.event.read",
-            "ak.object.read",
-            "ak.strand.read",
-        ];
-        if sync_observer.is_some_and(|probe| probe.requires_private_agent_reply()) {
-            requested.extend([
-                Op::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
-                Op::SELF_EVENTS_COMMAND_SUBMIT_V1,
-                "ak.message.create",
-            ]);
-        }
-        let operations =
-            arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(requested)?;
-        let operations = operations.iter().map(String::as_str).collect::<Vec<_>>();
-        let scope = serde_json::from_value(serde_json::json!({
-            "actions":operations,
-            "resources":operations.iter().filter(|action| Op::from_wire(action).is_some())
-                .map(|action| serde_json::json!({"kind":"operation","operation":action}))
-                .chain(std::iter::once(serde_json::json!({"kind":"realm","realm_id":home_realm})))
-                .collect::<Vec<_>>()
-        }))?;
+        let scope = pending_agent_scope(
+            &home_realm,
+            sync_observer.is_some_and(|probe| probe.requires_private_agent_reply()),
+        )?;
         let mut agent =
             crate::scenarios::agent_runtime_live::AgentRuntimeSession::establish_with_scope(
                 station,
@@ -360,7 +391,8 @@ async fn exercise(
         .client
         .sdk()
         .agent_sidecar_ensure(&controller.client.verify_publication(prepare)?)
-        .await?;
+        .await
+        .context("preparing the owner Sidecar")?;
     let SidecarEnsureResponseBody::PreparedNew(prepared) = prepared else {
         bail!("fresh Sidecar did not prepare a new atomic unit");
     };
@@ -385,7 +417,8 @@ async fn exercise(
         .client
         .sdk()
         .agent_sidecar_ensure(&controller.client.verify_publication(request.clone())?)
-        .await?;
+        .await
+        .context("accepting the owner Sidecar")?;
     let SidecarEnsureResponseBody::Accepted(accepted) = accepted else {
         bail!("signed Sidecar unit was not accepted");
     };
@@ -413,7 +446,8 @@ async fn exercise(
         .client
         .sdk()
         .agent_sidecar_ensure(&controller.client.verify_publication(request.clone())?)
-        .await?;
+        .await
+        .context("reading the original accepted owner Sidecar")?;
     ensure!(
         replay.sidecar_id() == Some(&accepted.sidecar_id),
         "exact replay changed Sidecar identity"
