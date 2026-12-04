@@ -5,7 +5,7 @@ use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBod
 use arkret_wire::{AuthoritySubmitResponseBody, MlsCommitSubmission, MlsGroupValue};
 
 use super::*;
-use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
+use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
 use crate::scenarios::cross_station_mls_welcome::{
     claim_for, join_through_invite, publish_one, wait_for_welcome,
 };
@@ -204,14 +204,14 @@ pub(crate) async fn exercise(
     strand: &str,
     x: &ArkretServer,
     y: &ArkretServer,
-    coauth: &MockCoauthIntrospectionServer,
+    provisioner: &NativeAccountProvisioner,
     urls: &[&str; 2],
     pause_file: &Path,
     boundary: Boundary,
 ) -> Result<()> {
-    let carol = Member::provision(
+    let carol = Member::provision_native(
         y,
-        coauth,
+        provisioner,
         "signal-remaining-carol",
         "ak:device:01904100-0000-7000-8000-000000002804",
     )

@@ -477,7 +477,7 @@ async fn run_at_two_stations_inner(
     }
     let native_welcome =
         !include_signal && observer.is_none() && std::env::var_os("COAUTH_BIN").is_some();
-    let mut group = if same_actor_signal || native_welcome || observer.is_some() {
+    let mut group = if include_signal || native_welcome || observer.is_some() {
         use super::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
         let mut left = actual_agent_deployment("signal-native-left").await?;
         let mut right = crate::harness::heap_future(|| {
@@ -530,12 +530,17 @@ async fn run_at_two_stations_inner(
                 deployments[0].controller.clone(),
                 deployments[0].account.clone(),
             )?,
-            if observer.is_some() {
+            if observer.is_some() || (include_signal && !same_actor_signal) {
                 let issuer =
                     crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(
                         &deployments[1],
                     );
-                Member::provision_native(y, &issuer, "call-recipient", BOB_DEVICE).await?
+                let label = if observer.is_some() {
+                    "call-recipient"
+                } else {
+                    "signal-recipient"
+                };
+                Member::provision_native(y, &issuer, label, BOB_DEVICE).await?
             } else {
                 Member::from_client(
                     deployments[1].controller.clone(),
@@ -838,6 +843,13 @@ async fn run_at_two_stations_inner(
             super::signal_live::emission::Boundary::LeaveWithRemainingMember
                 | super::signal_live::emission::Boundary::BanWithRemainingMember
         ) {
+            let SignalStations::Native(deployments) = &group else {
+                anyhow::bail!("Signal membership requires the owning Account Authorities");
+            };
+            let provisioner =
+                crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(
+                    &deployments[1],
+                );
             return super::signal_live::emission::exercise_remaining_member(
                 &alice,
                 &bob,
@@ -847,7 +859,7 @@ async fn run_at_two_stations_inner(
                 &strand,
                 x,
                 y,
-                &coauth,
+                &provisioner,
                 &[&x_database_url, &y_database_url],
                 &pause_file,
                 boundary,
