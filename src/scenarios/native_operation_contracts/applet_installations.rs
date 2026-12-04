@@ -163,7 +163,7 @@ async fn scenario() -> Result<Value> {
     )
     .await?
     .parse()?;
-    let service = RecorderService::start(&deployment.station).await?;
+    let service = RecorderService::start(&deployment).await?;
     let resolution = service.current_resolution(&deployment.station).await?;
     ensure!(
         service.service_id() != deployment.station.service_id(),
