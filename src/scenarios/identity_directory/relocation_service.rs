@@ -85,6 +85,38 @@ async fn current_native(server: &ArkretServer) -> Result<arkret_identity::Resolv
     Ok(resolver.resolve_did(&did)?)
 }
 
+async fn install_member_cut(
+    member: &crate::harness::TestActorClient,
+    owner: &crate::harness::TestActorClient,
+    governor: &arkret_wire::DidCoreId,
+    realm: &str,
+    owner_result: serde_json::Value,
+) -> Result<()> {
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
+        serde_json::from_value(owner_result)?
+    else {
+        anyhow::bail!("the owner message has no accepted governance Commit");
+    };
+    let realm = arkret_wire::RealmId::new(realm)?;
+    let snapshot =
+        crate::scenarios::human_device_producer_live::wait_for_member_snapshot(member, &realm)
+            .await?;
+    snapshot.require_full_recovery()?;
+    crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
+        .await?;
+    ensure!(
+        snapshot.realm_id == realm
+            && snapshot
+                .visible_stream_heads
+                .iter()
+                .any(|head| head.stream_ref == commit.stream_ref
+                    && head.stream_position == commit.stream_position
+                    && head.commit_id == commit.commit_id),
+        "the member's signed snapshot does not cover the owner's last committed message"
+    );
+    Ok(())
+}
+
 pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> Result<()> {
     let bundle_root = std::env::var_os("COTEST_ARTIFACT_DIR")
         .map(std::path::PathBuf::from)
@@ -149,9 +181,17 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
     owner
         .grant_realm_actions_to_client(&realm, &member, &["ak.message.create"])
         .await?;
-    owner
+    let initial_message = owner
         .send_message(&realm, &strand, "before explicit service migration")
         .await?;
+    install_member_cut(
+        &member,
+        &owner,
+        station.service_id(),
+        &realm,
+        initial_message,
+    )
+    .await?;
     member
         .send_message(&realm, &strand, "peer before service migration")
         .await?;
@@ -341,7 +381,7 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
         "migration changed the frozen original Event or its accepted Commit"
     );
     drop(historical_host);
-    owner
+    let relocated_message = owner
         .send_message(&realm, &strand, "same owner and Realm after migration")
         .await?;
     peer.restart_with_federation_mesh(&[format!(
@@ -350,6 +390,14 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
         original_core,
         station.trust_domain()
     )])
+    .await?;
+    install_member_cut(
+        &member,
+        &owner,
+        station.service_id(),
+        &realm,
+        relocated_message,
+    )
     .await?;
     member
         .send_message(&realm, &strand, "peer refresh after service migration")
