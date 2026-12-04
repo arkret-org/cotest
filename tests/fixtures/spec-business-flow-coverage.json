@@ -1075,7 +1075,7 @@
           "kind": "conformance_fixture",
           "path": "src/conformance/authority_forward_genesis_material.rs",
           "markers": [
-            "ak.vector.federation.authority_forward_genesis_material.v1",
+            "ak.vector.federation.authority_forward_mls_material.v1",
             "fn run_authority_forward_genesis_material_suite"
           ]
         }
