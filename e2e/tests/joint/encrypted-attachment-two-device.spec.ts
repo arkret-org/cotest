@@ -111,8 +111,8 @@ async function holderAttachments(page: Page) {
 }
 
 async function drop(page: Page, filePath: string) {
-  await expect(page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
   const zone = page.locator(".compose-drop-zone");
+  await expect(zone).toBeEnabled({timeout: 120_000});
   await zone.scrollIntoViewIfNeeded();
   const bounds = await zone.boundingBox();
   if (!bounds) throw new Error("The real attachment drop zone has no visible bounds");
