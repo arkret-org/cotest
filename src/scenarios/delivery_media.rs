@@ -438,6 +438,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         .await?,
         "plaintext-classification"
     );
+    let realm_id = alice.create_realm("Blob storage classification").await?;
     let mut encrypted_refs = Vec::new();
     for (index, scheme) in [
         BlobStorageEncryptionScheme::WholeFileV1,
@@ -461,13 +462,14 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         .await?;
         let ciphertext = format!("opaque ciphertext {index}");
         let outcome = expect_json(
-            alice
-                .post(upload_path)
-                .multipart(blob_upload_classified_form(
+            alice.post(upload_path).multipart(
+                blob_upload_classified_form(
                     ciphertext.as_bytes(),
                     "application/octet-stream",
                     encryption,
-                )?),
+                )?
+                .text("realm_id", realm_id.clone()),
+            ),
             StatusCode::OK,
         )
         .await?;
@@ -492,10 +494,10 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
             );
             assert_eq!(response.body, ciphertext.as_bytes());
             expect_api_error(
-                alice.post(upload_path).multipart(blob_upload_form(
-                    ciphertext.as_bytes(),
-                    "application/octet-stream",
-                )?),
+                alice.post(upload_path).multipart(
+                    blob_upload_form(ciphertext.as_bytes(), "application/octet-stream")?
+                        .text("realm_id", realm_id.clone()),
+                ),
                 StatusCode::CONFLICT,
                 "failed_precondition",
             )
@@ -504,7 +506,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
                 alice.post("/_arkret/self/blob/presign").json(
                     &arkret_models_collaboration::objects::blob::BlobPresignRequestBody {
                         blob_ref: blob_ref.parse()?,
-                        realm_id: None,
+                        realm_id: Some(realm_id.parse()?),
                         max_age_seconds: None,
                         purpose: Some("download".to_owned()),
                     },
