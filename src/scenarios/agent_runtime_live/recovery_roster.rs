@@ -203,7 +203,9 @@ impl Joined {
         ensure!(
             old.endpoint.actor_id == actor && entry.base_group_state_ref == self.add.event.event_id
         );
-        let base = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
+        let base = super::content_mls_evidence::current_group(&governor.controller, &scope)
+            .await
+            .context("governing member reads the current group before replacement")?;
         let public = agent
             .runtime
             .sdk()
@@ -212,7 +214,8 @@ impl Joined {
                     &actor, &base, &self.add,
                 )?,
             )
-            .await?;
+            .await
+            .context("current replacement reads the accepted public group material")?;
         let recovery = ContentRecoveryBinding {
             replacement: inventory.replacement.clone(),
             authorization_event_ref: agent.key_authorization.clone(),
@@ -238,7 +241,8 @@ impl Joined {
             recovery.clone(),
             candidate.public_group_state_bytes()?,
         )
-        .await?;
+        .await
+        .context("current replacement publishes the recovery external Commit")?;
         human::ensure_commit_signed_by(&external.commit, &governor.station)?;
         eprintln!("authorized_roster_stage=external_commit");
         let mut bindings = self.established.verified_leaf_bindings()?;
@@ -292,7 +296,8 @@ impl Joined {
             },
             material,
         )
-        .await?;
+        .await
+        .context("current replacement publishes the old leaf removal")?;
         human::ensure_commit_signed_by(&removed.commit, &governor.station)?;
         eprintln!("authorized_roster_stage=remove_old_leaf");
         group.install_accepted_commit(&removed, &middle)?;
@@ -315,7 +320,11 @@ impl Joined {
                 caller_actor_id: caller,
                 cursor: None,
             };
-            let page = client.sdk().self_mls_roster_authority(&req).await?;
+            let page = client
+                .sdk()
+                .self_mls_roster_authority(&req)
+                .await
+                .context("current member reads the replacement roster")?;
             let [
                 arkret::MlsRosterRecord::Genesis { .. },
                 arkret::MlsRosterRecord::Add { .. },
