@@ -324,9 +324,8 @@ async fn run_lifecycle(
         None if genesis_observer.is_some() => Some("mls-genesis-timestamp"),
         None if private_join.is_some() => Some("native-private-join"),
         None if !station_options.is_empty() => Some("native-call-consent"),
-        None if observer.is_none()
-            && genesis_observer.is_none()
-            && std::env::var_os("COAUTH_BIN").is_some()
+        None if observer.is_some() => Some("native-mls-client-observer"),
+        None if std::env::var_os("COAUTH_BIN").is_some()
             && std::env::var_os("COTEST_COLAND_DATABASE_URL").is_some() =>
         {
             Some("mls-claim-lifecycle")
