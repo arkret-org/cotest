@@ -7,9 +7,9 @@ use arkret_wire::{AuthoritySubmitResponseBody, MlsCommitSubmission, MlsGroupValu
 use super::*;
 use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
 use crate::scenarios::cross_station_mls_welcome::{
-    claim_for, join_through_invite, publish_one, wait_for_welcome,
+    prepare_directed_accept, publish_one, wait_for_welcome,
 };
-use crate::scenarios::human_device_producer_live::{ensure_commit_signed_by, grant_message_create};
+use crate::scenarios::human_device_producer_live::ensure_commit_signed_by;
 use crate::scenarios::message_mls_cross_station_live::install_bindings;
 use crate::scenarios::mls_lifecycle_live::{
     accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7, post_json,
@@ -223,7 +223,7 @@ pub(crate) async fn exercise(
             && carol.key.verifying_key() != bob.key.verifying_key()
     );
     ensure!(carol.account.station_id == bob.account.station_id);
-    join_through_invite(
+    let invite_accept = prepare_directed_accept(
         alice,
         x,
         &carol,
@@ -232,12 +232,45 @@ pub(crate) async fn exercise(
         'd',
     )
     .await?;
-    grant_message_create(&alice.client, x, realm.as_str(), &carol.account).await?;
     let identity = publish_one(&carol).await?;
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
-    let (claim, ..) = claim_for(alice, x, y, &carol, &scope, 0x82).await?;
+    let base = crate::scenarios::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    let reservation = crate::conformance::recovery_transaction_faults::reserved_directed_claim(
+        x,
+        y,
+        alice,
+        &carol,
+        &base,
+        invite_accept,
+        chrono::Duration::minutes(5),
+    )
+    .await?;
+    let request = &reservation.request;
+    let claim = loop {
+        let (status, bytes) =
+            crate::scenarios::mls_lifecycle_live::post_claim(&alice.client, request).await?;
+        if status == reqwest::StatusCode::OK {
+            let result: arkret_models_crypto::KeyPackagesClaimResponseBody =
+                serde_json::from_slice(&bytes)?;
+            result.validate_shape()?;
+            ensure!(
+                result.claim_request_id == request.claim_request_id
+                    && result.claim_receipt.request == request.unsigned_request(),
+                "the signed outcome must match the recipient's original admission"
+            );
+            break result;
+        }
+        ensure!(
+            Utc::now() < request.expires_at
+                && crate::scenarios::mls_lifecycle_live::problem_type(&bytes)?
+                    == "failed_precondition",
+            "the admitted Signal recipient's exact claim returned {status}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
     ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == carol.actor);
     ensure!(claim.claims[0].device_authorize_event_id.as_ref() == Some(&carol.authorize_event_id));
     let dirty = current(urls[0], realm).await?;

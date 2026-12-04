@@ -16,7 +16,7 @@ use crate::harness::TestServerGroup;
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::cross_station_mls_welcome::{
-    claim_for, genesis_creator_leaf_authority, join_through_invite, publish_one, wait_for_welcome,
+    genesis_creator_leaf_authority, join_through_invite, publish_one, wait_for_welcome,
 };
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, database, ensure_commit_signed_by, station_env,

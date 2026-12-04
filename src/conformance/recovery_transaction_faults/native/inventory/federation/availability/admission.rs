@@ -451,6 +451,38 @@ pub(crate) async fn reserved_remote_claim(
         None,
     )
     .await?;
+    claim_from_admission(origin, destination, owner, target, admission, lifetime)
+}
+
+/// Reserve the exact directed Invite acceptance authored by the target device.
+pub(crate) async fn reserved_directed_claim(
+    origin: &ArkretServer,
+    destination: &ArkretServer,
+    owner: &Member,
+    target: &Member,
+    base: &MlsGroupValue,
+    event: Event,
+    lifetime: Duration,
+) -> Result<ReservedRemoteClaim> {
+    ensure!(
+        event.kind == EventKind::InviteAccept
+            && event.actor_id == target.actor
+            && &event.realm_id == base.effective_scope.realm_id()
+    );
+    let prepared =
+        reserve_for(origin, origin, owner, target, target, base, event, lifetime).await?;
+    let admission = admit(origin, owner, owner, target, target, prepared, None).await?;
+    claim_from_admission(origin, destination, owner, target, admission, lifetime)
+}
+
+fn claim_from_admission(
+    origin: &ArkretServer,
+    destination: &ArkretServer,
+    owner: &Member,
+    target: &Member,
+    admission: Admission,
+    lifetime: Duration,
+) -> Result<ReservedRemoteClaim> {
     let request = signed_claim_request(
         owner,
         origin,
