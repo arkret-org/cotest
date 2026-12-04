@@ -157,10 +157,21 @@ pub async fn forwarded_member_post_state() -> Result<()> {
     let (base, mut group) = crate::harness::heap_future(|| setup(&governor, &home)).await?;
     let member = Member::from_client(home.controller.clone(), home.account.clone())?;
     let realm = base.group.effective_scope.realm_id();
-    governor
+    let grant = governor
         .controller
         .grant_realm_actions_to_client(realm.as_str(), &member.client, &["ak.mls.commit"])
         .await?;
+    let grant_event =
+        arkret_wire::EventId::from_token_bytes(arkret_wire::GrantId::new(grant)?.token_bytes())?;
+    let accepted_grant = accepted_full_view(&governor.controller, &grant_event).await?;
+    human::wait_for_signed_member_cut(
+        &member.client,
+        &governor.controller,
+        governor.station.service_id(),
+        realm.as_str(),
+        &accepted_grant.commit,
+    )
+    .await?;
     let binding = arkret::MlsGovernanceBindingPayload::new(
         base.group.effective_scope.clone(),
         Some(base.original.event.event_id.clone()),
