@@ -187,7 +187,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
     };
     crate::harness::expect_api_error(
         actor
-            .delete(&retired_path)
+            .delete(&format!("/_arkret/self/account_data/{key}"))
             .header(
                 arkret_http_client::HEADER_OPERATION,
                 "ak.self.account_data.resource.delete.v1",
