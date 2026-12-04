@@ -167,7 +167,6 @@ pub use repairing_evidence::run_agent_repairing_production;
 pub use session_content_direct_evidence::run_agent_direct_content_session_boundary;
 
 const GROUP: &str = "agent-runtime-session";
-const CONTROLLER_LABEL: &str = "agent-controller";
 const CONTROLLER_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002301";
 const RUNTIME_FRAGMENT: &str = "agent-runtime-1";
 
@@ -1507,32 +1506,12 @@ pub async fn run_agent_capability_longevity_live() -> Result<()> {
 }
 
 pub async fn run_agent_runtime_session_live() -> Result<()> {
-    let Some(database) = database(GROUP)? else {
-        return Ok(());
-    };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        GROUP,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    else {
-        return skip_or_fail(GROUP, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, controller_account) =
-        standard_client(station, &coauth, CONTROLLER_LABEL, CONTROLLER_DEVICE).await?;
-    let agent = AgentRuntimeSession::establish(
-        station,
-        &coauth,
-        &controller,
-        &controller_account,
-        "runtime-agent",
-    )
-    .await?;
+    let deployment = actual_agent_deployment(GROUP).await?;
+    let controller = &deployment.controller;
+    let controller_account = &deployment.account;
+    let mut agent = deployment
+        .paired_agent("runtime-agent", &runtime_operations())
+        .await?;
     ensure!(
         agent.agent_account.station_id == controller_account.station_id,
         "the Agent account lives on its controller's Station"
@@ -1552,7 +1531,7 @@ pub async fn run_agent_runtime_session_live() -> Result<()> {
     // The controller pauses the Agent through the lifecycle unit; the paused
     // runtime's session no longer authenticates until it is resumed.
     let paused = agent
-        .transition(&controller, &controller_account, AgentTransition::Pause)
+        .transition(controller, controller_account, AgentTransition::Pause)
         .await?;
     ensure!(
         paused == arkret_models_collaboration::agent_operations::AgentLifecycleState::Paused,
@@ -1569,12 +1548,18 @@ pub async fn run_agent_runtime_session_live() -> Result<()> {
         refused.status()
     );
     let resumed = agent
-        .transition(&controller, &controller_account, AgentTransition::Resume)
+        .transition(controller, controller_account, AgentTransition::Resume)
         .await?;
     ensure!(
         resumed == arkret_models_collaboration::agent_operations::AgentLifecycleState::Active,
         "resume did not commit the active status"
     );
+    agent.runtime = coauth_session_evidence::resumed_runtime(
+        &deployment.station,
+        deployment.coauth.base_url(),
+        &agent,
+    )
+    .await?;
     expect_json(
         agent.runtime.get("/_arkret/self/device-messages"),
         StatusCode::OK,
@@ -1627,7 +1612,7 @@ pub async fn run_agent_runtime_session_live() -> Result<()> {
     );
 
     // The controller revokes the runtime key; the session ends with it.
-    revoke_runtime_key(&controller, &agent).await?;
+    revoke_runtime_key(controller, &agent).await?;
     let ended = agent
         .runtime
         .get("/_arkret/self/device-messages")
@@ -3204,33 +3189,16 @@ async fn expect_code(response: reqwest::Response, status: StatusCode, code: &str
 /// is `param_invalid`, and a request already past its expiry is
 /// `failed_precondition`.
 pub async fn run_agent_actor_private_events_live() -> Result<()> {
-    let group_name = "agent-actor-private-events";
-    let Some(database) = database(group_name)? else {
-        return Ok(());
-    };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        group_name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    else {
-        return skip_or_fail(group_name, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (controller, controller_account) =
-        standard_client(station, &coauth, "private-controller", CONTROLLER_DEVICE).await?;
-    let agent = AgentRuntimeSession::establish(
-        station,
-        &coauth,
-        &controller,
-        &controller_account,
-        "private-agent",
-    )
-    .await?;
+    let deployment = actual_agent_deployment("agent-actor-private-events").await?;
+    let database_url = deployment
+        .station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let controller_account = &deployment.account;
+    let agent = deployment
+        .paired_agent("private-agent", &runtime_operations())
+        .await?;
     let principal = controller
         .principal
         .as_ref()
@@ -3277,7 +3245,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         replay.json::<serde_json::Value>().await? == accepted_outcome,
         "actor-private exact replay changed the original outcome"
     );
-    let private_url = database.connect_url.clone();
+    let private_url = database_url.to_owned();
     let private_event_id = request.event_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut connection = postgres::Client::connect(&private_url, postgres::NoTls)?;
@@ -3291,7 +3259,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     let request_id = request.payload["request_id"].clone();
     let reject = actor_private_event(
         arkret_wire::EventKind::AgentActionReject,
-        &controller_account,
+        controller_account,
         &principal.pcr_realm_id,
         json!({
             "rejection_id": format!("rejection-{}", unique_uuid7()),
@@ -3302,7 +3270,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         &device_method,
         principal.device_signing_key.to_bytes(),
     )?;
-    let rejected = submit_actor_private(&controller, &reject).await?;
+    let rejected = submit_actor_private(controller, &reject).await?;
     ensure!(
         rejected.status() == StatusCode::OK,
         "the controller's rejection was not admitted: {} {}",
@@ -3357,7 +3325,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     // A recipient digest that is not the device's current HPKE key.
     let before_refusal =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            database_url,
             true,
         )
         .await?;
@@ -3373,7 +3341,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     .await?;
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            database_url,
             true
         )
         .await?
@@ -3407,7 +3375,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     .await?;
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            database_url,
             true
         )
         .await?

@@ -136,33 +136,12 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         .as_ref()
         .context("original issued session")?;
     ensure!(original.requested_scope == payload.agent_key_scope.actions);
-    let url = format!(
-        "{}/_arkret/gate/account/session-grants",
-        material.issuer_base
-    );
-    let request = coauth_session_evidence::fresh_session_request(
-        original,
-        &url,
-        &material.agent.runtime_key,
-    )?;
-    let outcome = coauth_session_evidence::issue_native_business_grant(
+    let runtime = coauth_session_evidence::resumed_runtime(
         material.station,
         material.issuer_base,
-        &request,
-        &material.agent.runtime_key,
+        material.agent,
     )
     .await?;
-    let runtime = material
-        .station
-        .client_with_issued_agent_session(
-            material.agent.agent_did.as_str(),
-            "terminal-runtime",
-            material.agent.runtime_key.clone(),
-            material.issuer_base,
-            request,
-            outcome,
-        )
-        .await?;
     ensure!(
         runtime
             .get("/_arkret/self/device-messages")
