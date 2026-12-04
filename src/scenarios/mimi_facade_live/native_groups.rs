@@ -141,7 +141,25 @@ pub async fn verify_native_group_bindings() -> Result<()> {
         "ak:device:01904100-0000-7000-8000-000000002882",
     )
     .await?;
-    let directory = directory::read(&deployment.station).await?;
+    let public = deployment.station.sdk()?;
+    let station = arkret_models_discovery::StationConnectionBinding::from_description(
+        &deployment.station.base_url(),
+        &public.describe().await?,
+        true,
+    )?;
+    ensure!(
+        &station.service_id == deployment.station.service_id(),
+        "local Station identity differs from its description"
+    );
+    let directory = public
+        .mimi_provider_directory_from_own_station(
+            &station,
+            None,
+            &[],
+            chrono::Duration::minutes(5),
+            arkret_http_client::mimi_directory::OutboundPolicy::local_development(),
+        )
+        .await?;
     let provider = directory.directory().mimi.provider_id.as_str();
     let first_scope = verify_room(
         &deployment.station,
