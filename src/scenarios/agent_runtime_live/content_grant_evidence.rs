@@ -222,29 +222,36 @@ impl GrantFixture {
         TestActorClient,
         arkret_models_identity::SessionGrantMetadata,
     )> {
-        let (credential, _) = coauth_session_evidence::issue_runtime_session_with_scope(
-            &self.deployment.station,
-            self.deployment.coauth.base_url(),
-            &self.deployment.coauth.pg.connect_url,
-            &self.agent.agent_account.principal_id,
-            &self.agent.key_authorization,
-            &self.agent.verification_method,
-            &self.agent.runtime_key,
-            operations,
-            selectors,
-        )
+        let (outcome, request) = crate::harness::heap_future(|| {
+            coauth_session_evidence::issue_runtime_session_outcome(
+                &self.deployment.station,
+                self.deployment.coauth.base_url(),
+                &self.deployment.coauth.pg.connect_url,
+                &self.agent.agent_account.principal_id,
+                &self.agent.key_authorization,
+                &self.agent.verification_method,
+                &self.agent.runtime_key,
+                operations,
+                selectors,
+            )
+        })
         .await?;
         let claims = super::content_session_evidence::observed_issued_metadata(
             &self.deployment.coauth.pg.connect_url,
-            &credential,
+            outcome.session_grant.as_str(),
         )
         .await?;
-        let client = self.deployment.station.client_with_agent_runtime_grant(
-            self.agent.agent_did.as_str(),
-            "grant-content-runtime",
-            credential,
-            self.agent.runtime_key.clone(),
-        )?;
+        let client = crate::harness::heap_future(|| {
+            self.deployment.station.client_with_issued_agent_session(
+                self.agent.agent_did.as_str(),
+                "grant-content-runtime",
+                self.agent.runtime_key.clone(),
+                self.deployment.coauth.base_url(),
+                request,
+                outcome,
+            )
+        })
+        .await?;
         Ok((client, claims))
     }
 
