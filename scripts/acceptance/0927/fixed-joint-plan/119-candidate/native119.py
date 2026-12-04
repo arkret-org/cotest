@@ -116,7 +116,7 @@ def activate(folder):
     suffix=plan.name.removeprefix("formal-")
     owners=[
         ("111-formal-full-"+suffix,plan/"queue-entry.json"),
-        ("110-formal-products-"+suffix,plan/("110-formal-products-"+suffix+".proposal")),
+        ("110-0aa-formal-products-"+suffix,plan/("110-0aa-formal-products-"+suffix+".proposal")),
     ]
     matches=[queue/(name+".running") for name,entry in owners
              if (queue/(name+".running")).is_file() and entry.is_file()
