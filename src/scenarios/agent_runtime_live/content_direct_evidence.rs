@@ -237,6 +237,8 @@ pub async fn run_agent_content_direct_production()
         "ak.message.create",
     ])?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
+    let mut write_actions = actions.clone();
+    write_actions.push(ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1);
     let mut agent = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Coauth {
@@ -246,7 +248,7 @@ pub async fn run_agent_content_direct_production()
         controller,
         &deployment.account,
         "actual-direct-agent",
-        requested_scope(&actions)?,
+        requested_scope(&write_actions)?,
         None,
     )
     .await?;
@@ -423,8 +425,14 @@ pub async fn run_agent_content_direct_production()
                 && entry.selection == selection.selection
                 && entry.version == 1)
     );
-    let (write_runtime, claims) = issue(&deployment, &agent, &actions, &joined.realm).await?;
+    let (write_runtime, claims) = issue(&deployment, &agent, &write_actions, &joined.realm).await?;
     ensure!(claims.scopes.iter().any(|v| v == "ak.message.create"));
+    ensure!(
+        claims
+            .scopes
+            .iter()
+            .any(|v| v == ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1)
+    );
     ensure!(
         claims
             .scope_details
