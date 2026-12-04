@@ -1346,7 +1346,9 @@ export class JointUserPage {
     }
     const input = this.page.locator(".chat-input");
     await input.fill("");
-    await this.page.locator(".mention-trigger-button").click();
+    const mentionButton = this.page.locator(".mention-trigger-button");
+    if (!await mentionButton.isVisible()) await this.page.locator(".attachment-menu-button").click();
+    await mentionButton.click();
     const account = canonicalJson({ principal_id: principalId, station_id: stationId });
     const label = new RegExp(" — " + account.replace(/[^\w-]/g, "\\$&") + "$");
     const suggestion = this.page.getByRole("button", { name: label });
