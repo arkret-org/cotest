@@ -147,14 +147,14 @@
       "source": "cotest",
       "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
       "method": "GET",
-      "path": "/_arkret/self/account_data/{}",
+      "path": "/_arkret/self/account_data/{key}",
       "reason": "The account-data scenario requires 404/unrecognized_endpoint from this retired underscore spelling before exercising the registered hyphenated account-data operation."
     },
     {
       "source": "cotest",
       "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
       "method": "PUT",
-      "path": "/_arkret/self/account_data/{}",
+      "path": "/_arkret/self/account_data/{key}",
       "reason": "The account-data scenario requires 404/unrecognized_endpoint from this retired underscore spelling before exercising the registered hyphenated account-data operation."
     }
   ]
