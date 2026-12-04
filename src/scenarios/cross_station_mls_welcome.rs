@@ -750,10 +750,18 @@ async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
             );
             let view = peer_view(&raw)?;
             ensure!(
-                view.claim_request_id == request.claim_request_id
-                    && view.state == PeerKeyPackagesClaimQueryState::Revoked
-                    && serde_json::to_value(&view.claim_outcome)?
-                        == serde_json::to_value(Some(&original))?
+                view.claim_request_id == request.claim_request_id,
+                "destination returned another claim ID (cold={cold})"
+            );
+            ensure!(
+                view.state == PeerKeyPackagesClaimQueryState::Revoked,
+                "destination claim state {:?} (cold={cold})",
+                view.state
+            );
+            ensure!(
+                serde_json::to_value(&view.claim_outcome)?
+                    == serde_json::to_value(Some(&original))?,
+                "destination claim original differs (cold={cold})"
             );
             let terminal = serde_json::to_value(
                 view.terminal_receipt
