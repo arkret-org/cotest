@@ -266,6 +266,57 @@ fn production_call_after_test_item() {
 }
 
 #[test]
+fn request_line_prefixes_keep_their_registered_method_and_resource() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let artifacts = temp.path().join("artifacts");
+    let classifications = temp.path().join("operation-product-private-paths.json");
+    let source = temp.path().join("source");
+    let file = "src/reader.rs";
+    let route = "/_arkret/self/committed-events/{event_id}";
+    let id = "ak.self.events.resource.get.v1";
+    write_minimal_artifacts(
+        &artifacts,
+        &[(
+            id,
+            "GET /_arkret/self/committed-events/{event_id}",
+            "typed_response",
+            None,
+            None,
+        )],
+        &[("GET", route, id)],
+    )?;
+    write_json(&classifications, &json!({"allowed": []}))?;
+    for (line, registered) in [
+        (
+            r#"assert!(headers.starts_with("get /_arkret/self/committed-events/"));"#,
+            true,
+        ),
+        (
+            r#"assert!(headers.starts_with("put /_arkret/self/committed-events/"));"#,
+            false,
+        ),
+        (
+            r#"assert!(headers.starts_with("get /_arkret/self/invented/"));"#,
+            false,
+        ),
+    ] {
+        write_source(&source, file, line)?;
+        let report = build_operation_registry_gate_report_from_paths(paths(
+            &artifacts,
+            &classifications,
+            source_root("inkson", &source, file),
+        ))?;
+        assert_eq!(report.entries.len(), 1, "{line}");
+        assert_eq!(
+            report.entries[0].operation_id.as_deref(),
+            registered.then_some(id)
+        );
+        assert_eq!(report.failed_entries().count(), usize::from(!registered));
+    }
+    Ok(())
+}
+
+#[test]
 fn current_workspace_operation_registry_gate_passes() -> Result<()> {
     let report = build_operation_registry_gate_report()?;
     assert!(
