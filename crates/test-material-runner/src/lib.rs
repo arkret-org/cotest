@@ -968,7 +968,7 @@ pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMateri
                 &test,
                 "--",
                 "--exact",
-                "--nocapture",
+                "--show-output",
             ])
             .env("DATABASE_URL", &database_url)
             .env_remove("COAUTH_SKIP_POSTGRES_TESTS")
@@ -1021,7 +1021,7 @@ pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMateri
         let output = std::process::Command::new("cargo")
             .args(["test", "--locked", "--manifest-path"])
             .arg(&coland_manifest)
-            .args(["-p", package, "--lib", test, "--", "--exact", "--nocapture"])
+            .args(["-p", package, "--lib", test, "--", "--exact", "--show-output"])
             .env_remove("CARGO_MAKEFLAGS")
             .env_remove("MAKEFLAGS")
             .env_remove("MFLAGS")
