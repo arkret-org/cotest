@@ -663,12 +663,17 @@ fn latency_diff(values: &[u64]) -> u64 {
     max.saturating_sub(min)
 }
 
-/// Typed results whose change moves the MLS key-access revision: they change
-/// which leaves may hold the group's keys. Ordinary governance, message
-/// metadata, grants and roster display never do.
-/// Only a membership change on the scope's own stream advances the
-/// key-access revision; endpoint key revocations are refused at the send gate.
-const KEY_ACCESS_BEARING_RESULTS: &[&str] = &["member_key_access"];
+#[derive(Default)]
+struct KeyAccessChange {
+    revision_advanced: bool,
+    stale_leaf_exclusion: bool,
+}
+
+impl KeyAccessChange {
+    fn needs_commit(&self) -> bool {
+        self.revision_advanced || self.stale_leaf_exclusion
+    }
+}
 
 /// Send-gate refusal of a revoked endpoint's own encrypted send, per
 /// revoked key kind (encryption-and-audit.md §2.5.2).
@@ -686,16 +691,33 @@ fn revoked_endpoint_send_code(scenario: &Value) -> Result<&'static str> {
     }
 }
 
-fn key_access_revision_changed(scenario: &Value) -> Result<bool> {
-    let changed = scenario
-        .get("changed_results")
-        .map(|_| required_array(scenario, "changed_results"))
-        .transpose()?
-        .unwrap_or_default();
-    Ok(changed
-        .iter()
-        .filter_map(Value::as_str)
-        .any(|result| KEY_ACCESS_BEARING_RESULTS.contains(&result)))
+fn key_access_change(scenario: &Value) -> Result<KeyAccessChange> {
+    let mut change = KeyAccessChange::default();
+    if scenario.get("changed_results").is_none() {
+        return Ok(change);
+    }
+    for result in required_array(scenario, "changed_results")? {
+        match result
+            .as_str()
+            .context("key-access result must be a string")?
+        {
+            // An accepted Add offers the current key even before Welcome acknowledgment.
+            "membership_ends_current_key_holder_access"
+            | "membership_ends_after_accepted_add_before_ack" => change.revision_advanced = true,
+            // Scope exclusion can leave a stale leaf without changing the membership revision.
+            "old_device_leaf_present_after_scope_exclusion" => change.stale_leaf_exclusion = true,
+            "message_metadata"
+            | "capability_grant"
+            | "realm_membership_display_order"
+            | "device_key"
+            | "agent_key"
+            | "joined_no_current_epoch_key"
+            | "never_current_leaf_and_old_admissions_fenced"
+            | "winning_remove_verified_and_old_admissions_fenced" => {}
+            other => bail!("unknown MLS key-access result {other}"),
+        }
+    }
+    Ok(change)
 }
 
 fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -> Result<()> {
@@ -716,7 +738,8 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
         for scenario in scenarios {
             let name = required_str(scenario, "name")?;
             seen.insert(name.to_owned());
-            let changed = key_access_revision_changed(scenario)?;
+            let change = key_access_change(scenario)?;
+            let changed = change.revision_advanced;
             let observed = match name {
                 "valid_key_access_revision_commit" => {
                     let current = scenario
@@ -754,6 +777,15 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
                     "revoked_endpoint_send_code": revoked_endpoint_send_code(scenario)?,
                     "self_heal_commit_required": changed,
                 }),
+                "pure_join_before_welcome_preserves_existing_member_send"
+                | "leave_before_receiving_or_being_offered_a_key"
+                | "accepted_welcome_unacknowledged_still_exposes_current_epoch"
+                | "scope_fenced_after_safe_remove_personal_backup_still_pending"
+                | "accepted_scope_device_exclusion_with_old_leaf" => json!({
+                    "key_access_revision_changed": changed,
+                    "other_member_send_decision": if change.needs_commit() { "reject" } else { "accept" },
+                    "self_heal_commit_required": change.needs_commit(),
+                }),
                 // Authorization is decided by current membership, never by the
                 // key-access revision, and a membership rejection is not an
                 // MLS reason.
@@ -788,6 +820,11 @@ fn run_mls_key_access_revision_cases(fixture: &FinalConformanceClosureFixture) -
         "membership_change_without_key_access_effect",
         "current_revision_does_not_authorize_a_non_member_producer",
         "advanced_revision_admits_nobody_by_itself",
+        "pure_join_before_welcome_preserves_existing_member_send",
+        "leave_before_receiving_or_being_offered_a_key",
+        "accepted_welcome_unacknowledged_still_exposes_current_epoch",
+        "scope_fenced_after_safe_remove_personal_backup_still_pending",
+        "accepted_scope_device_exclusion_with_old_leaf",
     ] {
         if !seen.contains(required) {
             bail!("MLS key-access revision closure vector missing case {required}");
