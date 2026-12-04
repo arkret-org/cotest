@@ -1545,6 +1545,19 @@ impl ArkretServer {
     /// Kill and restart an externally spawned Coland process without changing
     /// its ports, durable database, service identity inputs, blob root, or
     /// upstream participant wiring.
+    #[cfg(test)]
+    pub(crate) async fn upgrade_external_process(&mut self, binary: PathBuf) -> Result<()> {
+        let binary = binary
+            .canonicalize()
+            .context("replacement Coland executable")?;
+        self.stop_external_process().await?;
+        self.external_restart
+            .as_mut()
+            .context("retained Coland config")?
+            .bin_path = binary;
+        self.start_external_process().await
+    }
+
     pub async fn restart_external_process(&mut self) -> Result<()> {
         self.stop_external_process().await?;
         self.start_external_process().await

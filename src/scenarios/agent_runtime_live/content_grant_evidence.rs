@@ -714,7 +714,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     )
     .await?;
     ensure!(
-        observation(http, issuer, &denied_op).await?.0 == initial_budget.0,
+        observation(http, issuer, &denied_op).await? == initial_budget,
         "the missing-scope refusal advanced the initial Agent session"
     );
     scene.revoke(&expired).await?;
@@ -794,7 +794,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     };
     let before = observation(http, issuer, &operation).await?;
     ensure!(
-        before.0 == claims.not_before,
+        before == claims.not_before,
         "first Agent lineage did not retain the original issuance reservation"
     );
     let owner_before = observation(http, issuer, &controller_op).await?;
@@ -816,8 +816,8 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
                 .reducer_input()
                 == Some(&event)
     );
-    ensure!(observation(http, issuer, &operation).await?.0 == before.0);
-    ensure!(observation(http, issuer, &controller_op).await?.0 == owner_before.0);
+    ensure!(observation(http, issuer, &operation).await? == before);
+    ensure!(observation(http, issuer, &controller_op).await? == owner_before);
     let station = &scene.deployment.station;
     let refresh = super::content_session_evidence::content_refresh_request(
         station,
@@ -844,7 +844,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         ..operation
     };
     ensure!(
-        observation(http, issuer, &operation).await?.0 == before.0,
+        observation(http, issuer, &operation).await? == before,
         "refresh reset Agent anchors"
     );
     let runtime = station.client_with_agent_runtime_grant(
@@ -853,7 +853,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         rotated.session_grant.as_str().to_owned(),
         scene.agent.runtime_key.clone(),
     )?;
-    let deadline = before.0 + chrono::Duration::seconds(60);
+    let deadline = before + chrono::Duration::seconds(60);
     if let Ok(remaining) = (deadline - chrono::Utc::now()).to_std() {
         tokio::time::sleep(remaining).await;
     }
@@ -870,7 +870,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
     .await?;
-    ensure!(observation(http, issuer, &operation).await?.0 == before.0);
+    ensure!(observation(http, issuer, &operation).await? == before);
     scene.revoke(&grant).await?;
     scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], zero)
@@ -898,7 +898,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         .await?,
     )?;
     ensure!(id == allowed.event_id);
-    ensure!(observation(http, issuer, &operation).await?.0 == before_alternative.0);
+    ensure!(observation(http, issuer, &operation).await? == before_alternative);
     let deny = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"deny",
         "evaluation_class":"external","max_session_duration":"PT2H"}))?;
     let deny_grant = scene
@@ -928,7 +928,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
     .await?;
-    ensure!(observation(http, issuer, &operation).await?.0 == before_alternative.0);
-    ensure!(observation(http, issuer, &controller_op).await?.0 == owner_before.0);
+    ensure!(observation(http, issuer, &operation).await? == before_alternative);
+    ensure!(observation(http, issuer, &controller_op).await? == owner_before);
     Ok(())
 }

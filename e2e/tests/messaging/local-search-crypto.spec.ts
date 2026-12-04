@@ -138,6 +138,9 @@ test("2223 encrypted member search matches the masked body after a field grant",
     await query(original);
     await expect(panel.locator(".global-search-results-no-results")).toBeVisible();
     await expect(panel.locator(".global-search-result-item")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(open.page.timelineEvent("[redacted]")).toBeVisible();
+    await expect(page.locator(".chat-message").filter({ hasText: original })).toHaveCount(0);
   } finally {
     await open.page.close();
   }

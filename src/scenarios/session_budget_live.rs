@@ -14,7 +14,7 @@ pub(super) async fn observation(
     http: &reqwest::Client,
     issuer: &str,
     operation: &SessionBudgetOperation,
-) -> Result<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> {
+) -> Result<chrono::DateTime<chrono::Utc>> {
     let check = http
         .post(format!("{issuer}{}", SessionBudgetOperation::CHECK_PATH))
         .bearer_auth("cotest-real-agent-session")
@@ -26,7 +26,6 @@ pub(super) async fn observation(
         .await?;
     let SessionBudgetCheck::Current {
         started_at,
-        activity_at,
         operation: bound,
         ..
     } = check
@@ -34,7 +33,7 @@ pub(super) async fn observation(
         anyhow::bail!("issuer did not return current budget history")
     };
     ensure!(&bound == operation, "issuer returned another operation");
-    Ok((started_at, activity_at))
+    Ok(started_at)
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -67,7 +66,6 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         "constraint_kind": "temporal",
         "effect": "allow",
         "max_session_duration": "PT2H",
-        "inactivity_timeout": "PT30M",
         "evaluation_class": "external",
     }))?;
     let (grant, _) = owner
@@ -90,6 +88,12 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         )
         .await?;
     member.remember_grant(&closed_realm, &zero, &actions);
+    let timed_realm = fixture
+        .client
+        .create_realm("Original grant deadline")
+        .await?;
+    let timed_strand = fixture.client.default_strand_id(&timed_realm)?;
+    fixture.client.add_member(&timed_realm, &member).await?;
     let payload = |body| crate::harness::message_create_text_payload(&strand, body);
     let event = member
         .author_event(&realm, "ak.message.create", payload("first")?)
@@ -108,57 +112,9 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         event_id: event.event_id.clone(),
         event_kind: event.kind.clone(),
     };
-    let (start, before) = observation(&http, &issuer_url, &operation)
-        .await
-        .context("read issuer anchors")?;
-    // Block only the issuer receipt insert; a read-only budget check and the
-    // independent Station commit can still finish. Both services will restart
-    // before any receipt is allowed to commit.
-    let issuer_database = issuer.pg.connect_url.clone();
-    let event_id = event.event_id.to_string();
-    let (ready, locked) = tokio::sync::oneshot::channel();
-    let (release, wait) = std::sync::mpsc::channel::<()>();
-    let fence = tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut db = postgres::Client::connect(&issuer_database, postgres::NoTls)?;
-        let mut transaction = db.transaction()?;
-        transaction.batch_execute("SET LOCAL lock_timeout='10s'; LOCK TABLE oauth_session_budget_confirmations IN SHARE MODE")?;
-        ready
-            .send(())
-            .map_err(|_| anyhow::anyhow!("receipt test ended"))?;
-        wait.recv_timeout(Duration::from_secs(120))?;
-        let recorded: bool = transaction.query_one(
-            "SELECT EXISTS (SELECT 1 FROM oauth_session_budget_confirmations WHERE event_id=$1)",
-            &[&event_id],
-        )?.get(0);
-        ensure!(!recorded, "issuer confirmed the fenced message");
-        transaction.commit()?;
-        Ok(())
-    });
-    locked.await?;
+    let start = observation(&http, &issuer_url, &operation).await?;
     member.submit_authored_event(&event).await?;
-    fixture.server.stop_external_process().await?;
-    issuer.kill_immediately()?;
-    release.send(())?;
-    fence.await??;
-    issuer.restart_same_config().await?;
-    fixture.server.start_external_process().await?;
-    issuer
-        .wait_for_owning_station(Duration::from_secs(60))
-        .await?;
-    eprintln!("session-budget: message committed before issuer receipt; both services restarted");
-    let first = tokio::time::timeout(Duration::from_secs(30), async {
-        loop {
-            let (same, activity) = observation(&http, &issuer_url, &operation)
-                .await
-                .context("read issuer anchors")?;
-            ensure!(same == start, "session restarted during publication");
-            if activity > before {
-                return anyhow::Ok(activity);
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await??;
+    ensure!(observation(&http, &issuer_url, &operation).await? == start);
     member.submit_authored_event(&event).await?;
     issuer.kill_immediately()?;
     issuer.restart_same_config().await?;
@@ -167,7 +123,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .wait_for_owning_station(Duration::from_secs(60))
         .await?;
     ensure!(
-        observation(&http, &issuer_url, &operation).await? == (start, first),
+        observation(&http, &issuer_url, &operation).await? == start,
         "restart or replay reset anchors"
     );
     let fresh = fixture
@@ -176,7 +132,7 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         .context("refresh the presenting device session")?;
     operation.grant.id = fresh.session_grant_id.clone();
     ensure!(
-        observation(&http, &issuer_url, &operation).await? == (start, first),
+        observation(&http, &issuer_url, &operation).await? == start,
         "refresh reset anchors"
     );
     let ClientSession::Canonical { signing_key, .. } = member.session() else {
@@ -237,5 +193,197 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         "independent grant returned {}",
         accepted.status()
     );
+    let duration = serde_json::from_value(json!({"constraint_kind":"temporal","effect":"allow",
+        "max_duration":"PT30S"}))?;
+    let (timed, _) = fixture
+        .client
+        .grant_realm_actions_with_constraints_to(
+            &timed_realm,
+            &member.actor,
+            &actions,
+            vec![duration],
+        )
+        .await?;
+    member.remember_grant(&timed_realm, &timed, &actions);
+    let grant_id = arkret_wire::GrantId::new(timed)?;
+    let grant_event = arkret_wire::EventId::from_token_bytes(grant_id.token_bytes())?;
+    let accepted_at = fixture
+        .client
+        .sdk()
+        .committed_event_get(&grant_event)
+        .await?
+        .commit()
+        .committed_at;
+    let timed_message = member
+        .author_event(
+            &timed_realm,
+            "ak.message.create",
+            crate::harness::message_create_text_payload(
+                &timed_strand,
+                "inside original grant window",
+            )?,
+        )
+        .await?;
+    ensure!(
+        send(&timed_message)?.send().await?.status().is_success(),
+        "live grant refused inside its original window"
+    );
+    ensure!(
+        send(&timed_message)?.send().await?.status().is_success(),
+        "replay of accepted message failed"
+    );
+    if let Ok(wait) = (accepted_at + chrono::Duration::seconds(30) - chrono::Utc::now()).to_std() {
+        tokio::time::sleep(wait).await;
+    }
+    let at_end = member
+        .author_event(
+            &timed_realm,
+            "ak.message.create",
+            crate::harness::message_create_text_payload(
+                &timed_strand,
+                "after original grant deadline",
+            )?,
+        )
+        .await?;
+    let denied = send(&at_end)?.send().await?;
+    ensure!(
+        !denied.status().is_success() && denied.text().await?.contains("capability_denied"),
+        "activity extended the original grant"
+    );
+    ensure!(
+        observation(&http, &issuer_url, &operation).await? == start,
+        "grant expiry changed the independent issuer session"
+    );
+    // End the presenting credential at its actual issuer, then exercise the
+    // same Station and independent Realm permission with that terminal grant.
+    let revoked = refreshed
+        .authorize(
+            http.post(format!(
+                "{issuer_url}/_arkret/gate/account/session-grants/revoke"
+            ))
+            .json(&json!({})),
+        )?
+        .send()
+        .await?;
+    ensure!(
+        revoked.status().is_success(),
+        "issuer session revocation returned {}",
+        revoked.status()
+    );
+    let terminal = http
+        .post(format!(
+            "{issuer_url}{}",
+            SessionBudgetOperation::CHECK_PATH
+        ))
+        .bearer_auth("cotest-real-agent-session")
+        .json(&operation)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<SessionBudgetCheck>()
+        .await?;
+    ensure!(
+        matches!(terminal, SessionBudgetCheck::Inactive),
+        "revoked credential retained a live session budget"
+    );
+    let attempted = member
+        .author_event(
+            &closed_realm,
+            "ak.message.create",
+            crate::harness::message_create_text_payload(&closed_strand, "after issuer revoke")?,
+        )
+        .await?;
+    let result = send(&attempted)?.send().await?;
+    ensure!(
+        matches!(result.status().as_u16(), 401 | 403),
+        "revoked credential still authenticated: {}",
+        result.status()
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires pre-2013 COLAND_BIN and the replacement COTEST_UPGRADE_COLAND_BIN"]
+async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<()> {
+    let replacement = std::env::var("COTEST_UPGRADE_COLAND_BIN")?;
+    let original = std::fs::canonicalize(std::env::var("COLAND_BIN")?)?;
+    ensure!(
+        original != std::fs::canonicalize(&replacement)?,
+        "two different Coland builds required"
+    );
+    let mut deployment = actual_agent_deployment("authority-path-upgrade").await?;
+    let provisioner = NativeAccountProvisioner::new(&deployment);
+    let (delegate, delegate_id) = provisioner
+        .provision(
+            &deployment.station,
+            "upgrade-issuer",
+            "ak:device:01904100-0000-7000-8000-00000000aad1",
+        )
+        .await?;
+    let (reader, reader_id) = provisioner
+        .provision(
+            &deployment.station,
+            "upgrade-reader",
+            "ak:device:01904100-0000-7000-8000-00000000aad2",
+        )
+        .await?;
+    let owner = &deployment.controller;
+    let realm = owner.create_realm("Retained delegation route").await?;
+    let strand = owner.default_strand_id(&realm)?;
+    owner.add_member(&realm, &delegate).await?;
+    owner.add_member(&realm, &reader).await?;
+    let issue = ["ak.capability.grant"];
+    let write = ["ak.message.create"];
+    let (permit, _) = owner
+        .grant_realm_actions_to(&realm, &delegate.actor, &issue)
+        .await?;
+    delegate.remember_grant(&realm, &permit, &issue);
+    let rule = serde_json::from_value(
+        json!({"constraint_kind":"authority_control","effect":"allow",
+        "max_authority_depth":1,"authority_path_ids":[deployment.account.principal_id, delegate_id.principal_id]}),
+    )?;
+    let (parent, _) = owner
+        .grant_realm_actions_with_constraints_to(&realm, &delegate.actor, &write, vec![rule])
+        .await?;
+    let parent_id = arkret_wire::GrantId::new(parent)?;
+    let event_id = arkret_wire::EventId::from_token_bytes(parent_id.token_bytes())?;
+    let before = owner.sdk().committed_event_get(&event_id).await?;
+    deployment
+        .station
+        .upgrade_external_process(replacement.into())
+        .await?;
+    let retained = owner.sdk().committed_event_get(&event_id).await?;
+    ensure!(
+        before == retained,
+        "signed parent changed across process upgrade"
+    );
+    let arkret_wire::CommittedEventView::Full(full) = retained else {
+        anyhow::bail!("retained parent not disclosed")
+    };
+    let mut child = full.event.payload["grant"].clone();
+    child["issuer_id"] = json!(arkret_wire::ActorId::account(delegate_id));
+    child["subject"] = json!(arkret_wire::ActorId::account(reader_id));
+    child["issued_at"] = json!(arkret_canonical::format_timestamp_canonical(
+        chrono::Utc::now()
+    ));
+    child["issuer_authority_refs"] = json!([{"kind":"grant","grant_id":parent_id}]);
+    child["constraints"] =
+        json!([{"constraint_kind":"authority_control","effect":"allow","max_authority_depth":0}]);
+    let event = delegate
+        .author_event(&realm, "ak.capability.grant", json!({"grant":child}))
+        .await?;
+    delegate.submit_authored_event(&event).await?;
+    reader.remember_grant(
+        &realm,
+        arkret_wire::GrantId::from_event_id(&event.event_id).as_str(),
+        &write,
+    );
+    reader
+        .send_message(
+            &realm,
+            &strand,
+            "post-upgrade child of the retained signed grant",
+        )
+        .await?;
     Ok(())
 }

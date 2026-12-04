@@ -1441,7 +1441,6 @@ export type AppletAuthorityMaterialResponseBody = {
           };
           "max_duration"?: string;
           "max_session_duration"?: string;
-          "inactivity_timeout"?: string;
           "expires_after"?: string;
           "message_edit_window"?: string;
           "message_redact_window"?: string;
@@ -5722,7 +5721,6 @@ export type CapabilityGrantObject = {
     };
     "max_duration"?: string;
     "max_session_duration"?: string;
-    "inactivity_timeout"?: string;
     "expires_after"?: string;
     "message_edit_window"?: string;
     "message_redact_window"?: string;
@@ -5984,7 +5982,6 @@ export type CapabilityGrantPayload = {
       };
       "max_duration"?: string;
       "max_session_duration"?: string;
-      "inactivity_timeout"?: string;
       "expires_after"?: string;
       "message_edit_window"?: string;
       "message_redact_window"?: string;

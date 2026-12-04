@@ -207,6 +207,35 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     )
     .await?;
     let coauth_url = deployment.coauth.base_url().to_owned();
+    let (room_owner, _) =
+        super::_helpers::native_account::NativeAccountProvisioner::new(&deployment)
+            .provision(
+                &deployment.station,
+                "revocation-room-owner",
+                "ak:device:01904100-0000-7000-8000-00000000aacd",
+            )
+            .await?;
+    let realm = room_owner
+        .create_realm("Budgeted device revocation")
+        .await?;
+    let strand = room_owner.default_strand_id(&realm)?;
+    room_owner
+        .add_member(&realm, &deployment.controller)
+        .await?;
+    let actions = ["ak.message.create"];
+    let limit = serde_json::from_value(
+        serde_json::json!({"constraint_kind":"temporal","effect":"allow",
+        "max_session_duration":"PT2H","evaluation_class":"external"}),
+    )?;
+    let (permission, _) = room_owner
+        .grant_realm_actions_with_constraints_to(
+            &realm,
+            &deployment.controller.actor,
+            &actions,
+            vec![limit],
+        )
+        .await?;
+    let budget_http = deployment.http.clone();
     let account = deployment.account.clone();
     let mut fixture = super::_helpers::canonical_api::CanonicalApiFixture::from_owned(
         deployment.station,
@@ -253,6 +282,54 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         },
         Some(principal.clone()),
     )?;
+    fixture.client.remember_grant(&realm, &permission, &actions);
+    let message = |body| crate::harness::message_create_text_payload(&strand, body);
+    let first = fixture
+        .client
+        .author_event(
+            &realm,
+            "ak.message.create",
+            message("before device revocation")?,
+        )
+        .await?;
+    fixture.client.submit_authored_event(&first).await?;
+    let attempted = fixture
+        .client
+        .author_event(
+            &realm,
+            "ak.message.create",
+            message("after device revocation")?,
+        )
+        .await?;
+    let budget_operation = arkret_models_collaboration::session_grants::SessionBudgetOperation {
+        grant: arkret_wire::SessionGrantRef::new(
+            refreshed.issuer_id.clone(),
+            refreshed.session_grant_id.clone(),
+        ),
+        account_id: account.clone(),
+        audience_id: account.station_id.clone(),
+        event_id: attempted.event_id.clone(),
+        event_kind: attempted.kind.clone(),
+    };
+    use arkret_models_collaboration::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
+    let check_budget = || async {
+        budget_http
+            .post(format!(
+                "{coauth_url}{}",
+                SessionBudgetOperation::CHECK_PATH
+            ))
+            .bearer_auth("cotest-real-agent-session")
+            .json(&budget_operation)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<SessionBudgetCheck>()
+            .await
+    };
+    ensure!(
+        matches!(check_budget().await?, SessionBudgetCheck::Current { operation, .. } if operation == budget_operation),
+        "accepted device lacked a current session budget"
+    );
     let recovery_authority = recovery::prepare_recovery_authority(&fixture.client)
         .await
         .context("founding Device publishes the native recovery policy before revocation")?;
@@ -332,6 +409,44 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
             Some(arkret_models_crypto::SecurityTransactionTerminalOutcome::Completed { .. })
         ),
         "actual revoke did not reach the local commit: {transaction:?}"
+    );
+    // Issuer time and current PCR admission have independent owners. Even a
+    // still-live issuer credential must not let this frozen Device write.
+    let rejected = fixture
+        .client
+        .post("/_arkret/self/events")
+        .json(&crate::publication::initial_submission(
+            attempted.clone(),
+            "",
+        )?)
+        .send()
+        .await?;
+    let status = rejected.status().as_u16();
+    let problem = rejected.json::<arkret_wire::Problem>().await?;
+    ensure!(
+        matches!(status, 401 | 403 | 409)
+            && matches!(
+                problem.code(),
+                "device_revoked"
+                    | "device_revocation_pending"
+                    | "device_generation_fenced"
+                    | "unauthenticated"
+                    | "session_revoked"
+            ),
+        "revoked Device write returned {status} {}",
+        problem.code()
+    );
+    let lookup = room_owner
+        .get(&format!(
+            "/_arkret/self/committed-events/{}",
+            attempted.event_id
+        ))
+        .send()
+        .await?;
+    ensure!(
+        lookup.status() == reqwest::StatusCode::NOT_FOUND,
+        "refused Device Event was observable: {}",
+        lookup.status()
     );
     let issue_denial =
         require_device_denial(fixture.issue_for_device(&fixture.client).await, "issue")?;
