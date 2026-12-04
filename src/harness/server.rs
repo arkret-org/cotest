@@ -2257,11 +2257,15 @@ impl Drop for ArkretServer {
 }
 
 impl TestServerGroup {
-    pub async fn single(name: &str) -> Result<Self> {
-        Ok(Self {
-            servers: vec![ArkretServer::spawn(name).await?],
+    pub(crate) fn from_owned_station(station: ArkretServer) -> Self {
+        Self {
+            servers: vec![station],
             docker_network: None,
-        })
+        }
+    }
+
+    pub async fn single(name: &str) -> Result<Self> {
+        Ok(Self::from_owned_station(ArkretServer::spawn(name).await?))
     }
 
     /// Spawn a mutually wired pre-built Coland mesh while giving every node

@@ -158,35 +158,56 @@ impl Probe {
             original.created_at == payload.created_at,
             "mismatched winner was accepted"
         );
-        let snapshot = member
-            .client
-            .sdk()
-            .realm_state_snapshot_head(&event.realm_id)
-            .await?;
-        let current = snapshot
-            .current_state_entries
-            .iter()
-            .find_map(|row| match row {
-                arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::MlsGroup { scope_ref },
-                    value,
-                    ..
-                } if scope_ref == &event.scope_ref => Some(value),
-                _ => None,
-            })
-            .context("accepted winner has no current MLS group")?;
-        let current: arkret_wire::MlsGroupValue = serde_json::from_value(current.clone())?;
+        let selected_genesis = match &event.scope_ref {
+            ScopeRef::Realm { .. } => {
+                let snapshot = member
+                    .client
+                    .sdk()
+                    .realm_state_snapshot_head(&event.realm_id)
+                    .await?;
+                let current = snapshot
+                    .current_state_entries
+                    .iter()
+                    .find_map(|row| match row {
+                        arkret_wire::CurrentState::Value {
+                            selector: arkret_wire::CurrentSelector::MlsGroup { scope_ref },
+                            value,
+                            ..
+                        } if scope_ref == &event.scope_ref => Some(value),
+                        _ => None,
+                    })
+                    .context("accepted winner has no current MLS group")?;
+                let current: arkret_wire::MlsGroupValue = serde_json::from_value(current.clone())?;
+                ensure!(current.effective_scope == event.scope_ref);
+                current.genesis_event_ref
+            }
+            ScopeRef::Sidecar {
+                realm_id,
+                sidecar_id,
+            } => {
+                let view = member.client.sdk().agent_sidecar_get(sidecar_id).await?;
+                ensure!(
+                    view.sidecar.realm_id == *realm_id
+                        && view.sidecar.id == *sidecar_id
+                        && view.sidecar.controller_account_id == member.account
+                        && view.mls_context.mls_group_id.as_deref()
+                            == Some(event.scope_ref.canonical_mls_group_id()?.as_str())
+                );
+                arkret_wire::EventId::new(
+                    view.mls_context
+                        .genesis_event_ref
+                        .context("owner Sidecar has no accepted Genesis")?,
+                )?
+            }
+            _ => anyhow::bail!("unsupported Genesis winner scope"),
+        };
         ensure!(
-            current.genesis_event_ref == event.event_id
-                && current.effective_scope == event.scope_ref,
+            selected_genesis == event.event_id,
             "current selects another Genesis winner"
         );
         let rejected = self.rejected.lock().unwrap().clone();
         for reference in rejected {
-            ensure!(
-                reference != current.genesis_event_ref,
-                "mismatch became winner"
-            );
+            ensure!(reference != selected_genesis, "mismatch became winner");
             let error = member
                 .client
                 .sdk()
