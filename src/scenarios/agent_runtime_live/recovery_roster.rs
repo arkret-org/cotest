@@ -139,12 +139,40 @@ impl Realm {
         )
         .await
         .context("home member verifies the governing MLS Genesis before receiving its Welcome")?;
-        let (add, _) =
+        let add_result =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
                 &member, agent, &mut group, &genesis, None, false,
             )
-            .await
-            .context("governor adds the original runtime with H's signed claim")?;
+            .await;
+        if let Some(output) = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT") {
+            let status = std::process::Command::new("python3")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/scripts/roster_position_receipt.py"
+                ))
+                .arg(output)
+                .env(
+                    "ROSTER_HOME_DB",
+                    home.station
+                        .configured_database_url()
+                        .context("home test database")?,
+                )
+                .env(
+                    "ROSTER_GOVERNOR_DB",
+                    governor
+                        .station
+                        .configured_database_url()
+                        .context("governor test database")?,
+                )
+                .env("ROSTER_REALM", self.realm.as_str())
+                .env("ROSTER_CONTROLLER", serde_json::to_string(&home.account)?)
+                .env("ROSTER_AGENT", serde_json::to_string(&agent.agent_account)?)
+                .status()
+                .context("read roster position inventory")?;
+            ensure!(status.success(), "roster position inventory unavailable");
+        }
+        let (add, _) =
+            add_result.context("governor adds the original runtime with H's signed claim")?;
         Ok(Joined {
             realm: self,
             add,
