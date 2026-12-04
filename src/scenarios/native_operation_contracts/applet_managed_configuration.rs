@@ -357,7 +357,7 @@ async fn scenario() -> Result<(Value, NativeOperationObservations)> {
     let bot_request = AppletBotPreviewRequestBody {
         service_id: service.package.service_id.clone(),
         effective_scope: effective_scope.clone(),
-        request_id: uuid::Uuid::now_v7().simple().to_string(),
+        request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:"),
         display_name: Some("Preview only Bot".into()),
     };
     let bot: AppletBotPreviewResponseBody = serde_json::from_value(
