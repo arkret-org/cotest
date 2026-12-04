@@ -84,6 +84,11 @@ pub async fn applet_managed_configuration() -> Result<()> {
     crate::harness::heap_future(applet_managed_configuration::run).await
 }
 
+pub async fn applet_managed_signed_previews() -> Result<()> {
+    validate_registered_schema_bindings()?;
+    crate::harness::heap_future(applet_managed_configuration::signed_previews).await
+}
+
 pub async fn applet_installations() -> Result<()> {
     validate_registered_schema_bindings()?;
     crate::harness::heap_future(applet_installations::run).await

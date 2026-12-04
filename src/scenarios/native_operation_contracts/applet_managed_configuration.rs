@@ -213,7 +213,13 @@ async fn configure(
     .await
 }
 
-async fn scenario() -> Result<(Value, NativeOperationObservations)> {
+#[derive(Clone, Copy)]
+enum Checks {
+    SignedPreviews,
+    Full,
+}
+
+async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)> {
     let mut governor = crate::harness::heap_future(|| {
         crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
             "native-managed-governor",
@@ -399,6 +405,19 @@ async fn scenario() -> Result<(Value, NativeOperationObservations)> {
         ghost_replay == ghost_event && before_previews == after_previews,
         "preview/author accepted business history or changed the frozen Service Event"
     );
+
+    if matches!(checks, Checks::SignedPreviews) {
+        for original in [&registration, &grant] {
+            effects::verify_commit(&service.governor_resolution, original)?;
+        }
+        return Ok((
+            json!({
+                "installed": installed, "registration": registration, "grant": grant,
+                "ghost_preview": ghost, "bot_preview": bot, "source_event": ghost_event,
+            }),
+            NativeOperationObservations::default(),
+        ));
+    }
 
     let policy_id = format!("ak:policy:{}", uuid::Uuid::now_v7());
     let target = AppletPolicyTarget::Installation {
@@ -719,8 +738,26 @@ async fn scenario() -> Result<(Value, NativeOperationObservations)> {
     Ok((artifact, additional))
 }
 
+pub(super) async fn signed_previews() -> Result<()> {
+    let (result, observations) = observe(crate::harness::heap_future(|| {
+        scenario(Checks::SignedPreviews)
+    }))
+    .await;
+    retain_attempt("applet-managed-signed-previews", &observations)?;
+    let (artifact, _) = result?;
+    validate_exchange_schemas(&observations, &SCOPE[..3])?;
+    if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
+        std::fs::write(
+            std::path::PathBuf::from(directory).join("applet-managed-signed-previews.json"),
+            serde_json::to_vec_pretty(&artifact)?,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) async fn run() -> Result<()> {
-    let (result, mut observations) = observe(crate::harness::heap_future(scenario)).await;
+    let (result, mut observations) =
+        observe(crate::harness::heap_future(|| scenario(Checks::Full))).await;
     let (mut artifact, additional) = match result {
         Ok(value) => value,
         Err(error) => {
