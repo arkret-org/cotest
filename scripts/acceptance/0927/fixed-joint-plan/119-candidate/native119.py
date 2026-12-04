@@ -102,19 +102,46 @@ def prepare(plan,product):
     path=folder/"freeze.json"
     if path.exists(): c.need(c.read(path)==data,"refusing to replace a frozen 119 plan")
     else: c.save(path,data)
-    for stage in ("cotest-clippy","coland-clippy","coland-full"):
+    for stage in SEQ:
         path=folder/(label(stage)+".proposal")
         value=proposal(folder,data,stage)
         if path.exists(): c.need(c.read(path)==value,"previous proposal differs")
         else: c.save(path,value)
     return folder
 
+def activate(folder):
+    data=load(folder)
+    queue=c.STAGE/"current-queue"
+    # The 111 task retains the serial slot throughout its workspace run.
+    owner="111-formal-full-"+Path(data["plan"]).name.removeprefix("formal-")
+    running=queue/(owner+".running")
+    c.need(running.is_file() and c.read(running)==c.read(Path(data["plan"])/"queue-entry.json"),
+           "activate while this candidate owns the serial queue")
+    for stage in SEQ:
+        queued=queue/(label(stage)+".json")
+        original=ORIGINAL/queued.name
+        proposal_file=folder/(label(stage)+".proposal")
+        expected=proposal(folder,data,stage)
+        c.need(c.read(proposal_file)==expected and c.sha(original)==data["old_specs"][stage],"proposal mismatch")
+        if queued.is_file() and c.read(queued)==expected:
+            continue
+        archive=folder/(queued.name+".original")
+        if not archive.exists():
+            c.need(queued.is_file() and c.sha(queued)==c.sha(original),"unrecognized pending job")
+            os.link(queued,archive)
+        c.need(c.sha(archive)==c.sha(original) and queued.is_file() and c.sha(queued)==c.sha(original),
+               "original queue receipt changed")
+        pending=folder/(queued.name+".new")
+        if not pending.exists(): os.link(proposal_file,pending)
+        c.need(c.read(pending)==expected and running.is_file(),"serial ownership changed")
+        os.replace(pending,queued)
+
 def area_for(folder):
     return c.OUT/("native119-"+folder.name)
 
 def execute(folder,stage):
     data=load(folder);root=Path(data["root"])
-    c.need(stage in ("cotest-clippy","coland-clippy","coland-full"),"stage has a separate readback")
+    c.need(stage in SEQ,"unregistered stage")
     entry=proposal(folder,data,stage)
     c.need(c.read(c.STAGE/"current-queue"/(entry["label"]+".running"))==entry,"serial ownership missing")
     area=area_for(folder);area.mkdir(exist_ok=True)
@@ -123,19 +150,26 @@ def execute(folder,stage):
     c.station_channel.ROOT=root
     env=c.station_channel.environment();env.update(data["programs"])
     rtc=c.STAGE/"linux-media";exports=dict(line.split("=",1) for line in (rtc/"exports").read_text().splitlines())
-    env.update(COLAND_TEST_SFU_PYTHON=str(rtc/"probe.py"),COLAND_TEST_LIVEKIT_BIN=exports["COLAND_TEST_LIVEKIT_BIN"],
+    env.update(COTEST_SUT_MODE="process", COTEST_SUT_MANIFEST=str(root/"coland/Cargo.toml"), CARGO_TERM_COLOR="never",
+               COLAND_TEST_SFU_PYTHON=str(rtc/"probe.py"),COLAND_TEST_LIVEKIT_BIN=exports["COLAND_TEST_LIVEKIT_BIN"],
                COTEST_ARTIFACT_DIR=str(attempt),COTEST_SERVICE_LOG_DIR=str(attempt/"services"))
     (attempt/"services").mkdir(mode=0o700)
     selection=data["registry"][stage];cwd=root/selection["repo"]
     c.save(attempt/"inputs.json",dict(freeze=str(folder/"freeze.json"),freeze_sha256=c.sha(folder/"freeze.json"),
-        stage=stage,cwd=str(cwd),selection=selection,programs=data["programs"],rtc_exports_sha256=c.sha(rtc/"exports")))
-    if stage == "coland-full":
+        stage=stage,cwd=str(cwd),sources=data["pins"],selection=selection,programs=data["programs"],rtc_exports_sha256=c.sha(rtc/"exports")))
+    if stage in ("coland-full","coland-media"):
+        if stage == "coland-media":
+            full_attempt=Path(c.read(area/"coland-full-receipt.json")["libtest"]).parent
+            admit("coland-full",full_attempt,checked("coland-full",full_attempt))
         cf.COLAND=cwd;cf.RUNNER=runner;cf.gate.revisions=lambda:c.heads(root)
         with c.full_suite.databases(root/"cotest",attempt,env) as pg:
             check=urlsplit(pg["DATABASE_URL"]);admin=urlsplit(pg["SUITE_ADMIN"])
             c.need(check.hostname==admin.hostname=="127.0.0.1" and check.port==admin.port and Path(pg["SUITE_PG_DATA"])==attempt/"pgdata","new PG missing")
             c.save(attempt/"postgres.json",dict(host=check.hostname,port=check.port,data=pg["SUITE_PG_DATA"]))
             actual={k:v for k,v in pg.items() if not k.startswith("SUITE_")}
+            if stage == "coland-media":
+                cf.run_media(area,attempt,actual,data["pins"])
+                return
             c.full_suite.check_media(c.STAGE,attempt,actual)
             cf.run_full(area,attempt,actual,data["pins"])
         independent.OUT=area
@@ -228,9 +262,11 @@ def check_media_result(full_attempt,media):
            Path(inp["cwd"]).resolve()==Path(data["paths"]["coland"]) and
            c.read(media/"command.json")["argv"][1]==str(Path(data["root"])/"cotest/scripts/run-native-rust-tests.py"),
            "media source, runner or product mismatch")
+    pg=c.read(media/"postgres.json")
+    c.need(pg["data"]==str(media/"pgdata") and pg["host"]=="127.0.0.1" and pg["port"]>0 and (media/"pg-stop.log").is_file(),"media database receipt missing")
     ref=c.STAGE/"current-queue"/(label("coland-media")+".done")
     entry=c.read(ref);exit_path=c.STAGE/(label("coland-media")+"-exit.json");wrapper=c.read(exit_path)
-    c.need(entry["label"]==label("coland-media") and wrapper["exit_code"]==0 and wrapper["command"]==entry["args"] and
+    c.need(entry==proposal(folder,data,"coland-media") and entry["label"]==label("coland-media") and wrapper["exit_code"]==0 and wrapper["command"]==entry["args"] and
            wrapper["source_unchanged"] and wrapper["inputs_before"]==wrapper["inputs_after"] and
            {path:row["head"] for path,row in wrapper["inputs_before"].items()}==
            {v:data["pins"][k] for k,v in data["paths"].items()} and
@@ -265,6 +301,7 @@ if __name__=="__main__":
     mode,*args=sys.argv[1:]
     if mode=="preview":print(json.dumps(preview(),indent=2))
     elif mode=="prepare":print(prepare(*[Path(a).resolve() for a in args]))
+    elif mode=="activate":activate(Path(args[0]).resolve())
     elif mode=="execute":execute(Path(args[0]).resolve(),args[1])
     elif mode=="audit":print(json.dumps(checked(args[0],args[1]),indent=2))
     elif mode=="admit":admit(args[0],args[1],checked(args[0],args[1]))
