@@ -1446,7 +1446,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "message_redact_window"?: string;
           "redact_after_window_allowed"?: boolean;
           "condition"?: {
-            "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_responsible" | "actor_is_guardian" | "actor_is_controller" | "object_in_actor_container" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
+            "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
             [key: string]: unknown;
           };
           "allowed_write_fields"?: string[];
@@ -5726,7 +5726,7 @@ export type CapabilityGrantObject = {
     "message_redact_window"?: string;
     "redact_after_window_allowed"?: boolean;
     "condition"?: {
-      "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_responsible" | "actor_is_guardian" | "actor_is_controller" | "object_in_actor_container" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
+      "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
       [key: string]: unknown;
     };
     "allowed_write_fields"?: string[];
@@ -5987,7 +5987,7 @@ export type CapabilityGrantPayload = {
       "message_redact_window"?: string;
       "redact_after_window_allowed"?: boolean;
       "condition"?: {
-        "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_responsible" | "actor_is_guardian" | "actor_is_controller" | "object_in_actor_container" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
+        "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
         [key: string]: unknown;
       };
       "allowed_write_fields"?: string[];
