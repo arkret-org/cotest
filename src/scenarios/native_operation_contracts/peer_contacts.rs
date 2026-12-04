@@ -8,7 +8,7 @@ use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::Member;
 
-const OP: &str = "ak.peer.contacts.command.submit.v1";
+const OP: &str = arkret_wire::ServiceOperationId::PEER_CONTACTS_COMMAND_SUBMIT_V1;
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(crate::harness::heap_future(|| async {
@@ -73,24 +73,33 @@ pub(super) async fn run() -> Result<()> {
 
 async fn control_original(
     station: &ArkretServer,
-    alice: &Member,
+    source: &ArkretServer,
     request: &PeerContactSubmitRequestBody,
 ) -> Result<Value> {
     let database = station
         .owned_database_url()
         .context("owned Contact control database")?
         .to_owned();
-    let actor = json!(alice.actor);
     let PeerContactSubmitRequestBody::CurrentRefresh {
-        idempotency_key, ..
+        idempotency_key,
+        requester,
+        ..
     } = request
     else {
         anyhow::bail!("not actual Contact current recovery")
     };
-    let key = idempotency_key.to_string();
+    ensure!(
+        requester.delivery_station_id() == source.service_id(),
+        "Contact control requester does not belong to the authenticated source Station"
+    );
+    let actor = json!(arkret_wire::ActorId::service(source.service_id().clone()));
+    let key = arkret_canonical::canonical_json_string(&(
+        requester.contact_actor_id(),
+        idempotency_key.as_str(),
+    ))?;
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT to_jsonb(i) FROM idempotency_keys i WHERE authenticated_actor=$1 AND operation_id=$2 AND idempotency_key=$3", &[&actor, &OP, &key])?;
+        let row = db.query_one("SELECT to_jsonb(i) FROM idempotency_keys i WHERE authenticated_actor=$1 AND operation_id=$2 AND idempotency_key=$3", &[&actor, &OP, &key]).context("read exact control result from the recipient, keyed by authenticated source Station, requester and wire key")?;
         Ok(row.get(0))
     }).await?
 }
@@ -236,9 +245,10 @@ pub(super) async fn exercise(
     };
     let response = send(target, source, &request).await?;
     let after = original(target, alice, bob).await?;
-    let control = control_original(target, alice, &request).await?;
+    let control = control_original(target, source, &request).await?;
     ensure!(
-        control["response_body"] == response
+        control["response_status"] == 200
+            && control["response_body"] == response
             && control["request_hash"] == arkret_canonical::canonical_sha256(&request)?,
         "native Contact control has no exact durable result"
     );
@@ -248,7 +258,7 @@ pub(super) async fn exercise(
         "peer Contact exact replay changed its frozen native original"
     );
     let after_replay = original(target, alice, bob).await?;
-    let control_replay = control_original(target, alice, &request).await?;
+    let control_replay = control_original(target, source, &request).await?;
     ensure!(
         after == after_replay && control == control_replay,
         "native Contact retry changed its stored source or frozen control original"
