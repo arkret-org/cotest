@@ -243,13 +243,12 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[serial_test::serial]
-async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result<()> {
-    let deployment = actual_agent_deployment("grant-current-moderation").await?;
+async fn check_moderated_writer(
+    deployment: &cotest::scenarios::agent_runtime_live::ActualAgentDeployment,
+) -> Result<(TestActorClient, String, String)> {
     let alice = &deployment.controller;
     let bob = additional_controller(
-        &deployment,
+        deployment,
         "moderated-writer",
         "ak:device:01904100-0000-7000-8000-000000005102",
     )
@@ -311,6 +310,26 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
         deny["decision"] != "allow",
         "old diagnostic allow survived the current member ban: {deny}"
     );
+    Ok((bob, realm, strand))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn message_create_diagnostic_tracks_current_membership_with_an_active_grant() -> Result<()> {
+    let deployment = actual_agent_deployment("message-diagnostic-membership").await?;
+    check_moderated_writer(&deployment).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result<()> {
+    let deployment = actual_agent_deployment("grant-current-moderation").await?;
+    let (bob, realm, strand) = check_moderated_writer(&deployment).await?;
+    let database = deployment
+        .station
+        .owned_database_url()
+        .context("native PG")?;
     let after = bob
         .author_event(
             &realm,
@@ -324,5 +343,36 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
     refused_without_effects(&bob, database, &realm, &after).await?;
     // The accepting implementation re-reads the locked current cut per Event;
     // it has no cross-Event allow cache or producer-controlled dependency hint.
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn controller_resets_current_authority_generation_through_self_events() -> Result<()> {
+    let deployment = actual_agent_deployment("current-root-reset").await?;
+    let owner = &deployment.controller;
+    let realm: arkret::RealmId = owner
+        .create_realm("Current authority root")
+        .await?
+        .parse()?;
+    let root = |snapshot: arkret_wire::RealmStateSnapshot| -> Result<arkret_wire::RealmAuthorityRootValue> {
+        let value = snapshot.current_state_entries.into_iter().find_map(|entry| match entry {
+            arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::RealmAuthorityRoot, value, .. } => Some(value),
+            _ => None,
+        }).context("signed authority root")?;
+        Ok(serde_json::from_value(value)?)
+    };
+    let before = root(owner.sdk().realm_state_snapshot_head(&realm).await?)?;
+    let reset = owner.author_event(realm.as_str(), "ak.realm.authority.reset", json!({
+        "realm_id":realm,"expected_state_digest":arkret_canonical::canonical_sha256(&before)?
+    })).await?;
+    accepted(owner, realm.as_str(), &reset).await?;
+    let after = root(owner.sdk().realm_state_snapshot_head(&realm).await?)?;
+    ensure!(after.authority_generation == before.authority_generation + 1);
+    ensure!(
+        after.controller_actor_id == before.controller_actor_id
+            && after.controller_epoch == before.controller_epoch
+    );
+    ensure!(after.authority_event_ref == reset.event_id);
     Ok(())
 }
