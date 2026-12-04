@@ -55,10 +55,21 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     expect(pair.agent_id).toBe(first.agentId);
     const newGateway = await context.newPage();
     await openSavfoxArkretChannel(newGateway, newBase!, newToken!);
+    const approvalRequest = controller.waitForRequest(outgoing =>
+      outgoing.method() === "POST" && new URL(outgoing.url()).pathname.endsWith("/account/agent-key-pair"));
     await pairManagedSavfoxAgent(controller, newGateway, {
       agentId: first.agentId, pairingRequestId: pair.pairing_request_id, pairingCode: pair.pairing_code,
       pairingLink: await controller.locator(".agent-admin-pairing-url").inputValue(),
     });
+    const authorization = (await approvalRequest).postDataJSON().authorize_event.event;
+    await expect.poll(async () => {
+      const history = await scanRealmStreamApi(request, jointUsers.aliceToken, authorization.realm_id, { waitForJoinedCut: false });
+      return history.events.some(e => {
+        const progress = e.payload as { state?: string; replacement?: { authorization_event_ref?: string } };
+        return e.kind === "ak.mls.history_recovery" && progress.state === "ready"
+          && progress.replacement?.authorization_event_ref === authorization.event_id;
+      });
+    }, { timeout: 150_000, intervals: [1500, 3000], message: "owner observes this runtime's signed completion before the independent Realm read" }).toBe(true);
     await addAgentToRealm(controller, realm, first.agentId);
     const mode = controller.locator(".member-self-agent-row").filter({ hasText: slug })
       .locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ });
