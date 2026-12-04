@@ -1,4 +1,6 @@
 //! The Consent fixture consumes actual Station cuts and the Native product path.
+pub mod authorized;
+
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
