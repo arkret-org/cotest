@@ -37,6 +37,7 @@ fn named_suite_audit_executes_registered_runners_and_exposes_every_gap() -> Resu
         "fixture_count":report.fixture_count,
         "executed_entrypoints":report.executed_entrypoints,
         "unwired_entrypoints":report.unwired_entrypoints,
+        "orphaned_entrypoints":report.orphaned_entrypoints,
         "deferred_client_entrypoints":report.deferred_client_entrypoints,
         "unproved_entrypoints":report.unproved_entrypoints,
         "failed_entrypoints":report.failed_executions.iter().map(|(id,_,_)|id).collect::<Vec<_>>(),

@@ -473,6 +473,7 @@ pub struct NamedSuiteAuditReport {
     pub executed_entrypoints: Vec<String>,
     pub production_executions: Vec<SuiteExecutionResult>,
     pub unwired_entrypoints: Vec<String>,
+    pub orphaned_entrypoints: Vec<String>,
     pub deferred_client_entrypoints: Vec<String>,
     pub unproved_entrypoints: Vec<String>,
     pub failed_executions: Vec<(String, String, String)>,
@@ -483,6 +484,11 @@ pub struct NamedSuiteAuditReport {
 impl NamedSuiteAuditReport {
     /// A diagnostic audit may finish while evidence is missing. A full claim may not.
     pub fn assert_complete(&self) -> Result<()> {
+        ensure!(
+            self.orphaned_entrypoints.is_empty(),
+            "registered named suites have no canonical fixture: {:?}",
+            self.orphaned_entrypoints
+        );
         ensure!(
             self.missing_production_cases.is_empty(),
             "production cases were not executed: {:?}",
@@ -615,6 +621,17 @@ fn assert_named_gap_inventory(
     Ok(unwired)
 }
 
+fn orphaned_entrypoints(
+    fixtures: &NamedFixtureInventory,
+    registered: &BTreeSet<&str>,
+) -> Vec<String> {
+    registered
+        .iter()
+        .filter(|entrypoint| !fixtures.contains_key(**entrypoint))
+        .map(|entrypoint| (*entrypoint).to_owned())
+        .collect()
+}
+
 fn write_named_suite_progress(entrypoint: &str, fixture: &str, completed: Option<(u128, bool)>) {
     use std::io::Write;
 
@@ -668,6 +685,7 @@ pub fn inspect_named_suite_execution_with_clients(
         "explicit named-suite registry contains a duplicate"
     );
     let unwired = assert_named_gap_inventory(&fixtures, &registered)?;
+    let orphaned = orphaned_entrypoints(&fixtures, &registered);
     let mut executed = Vec::new();
     let mut executed_cases = BTreeSet::new();
     let mut production_executions = Vec::new();
@@ -679,6 +697,11 @@ pub fn inspect_named_suite_execution_with_clients(
             .iter()
             .map(|(name, run)| (*name, Runner::Cases(*run))),
     ) {
+        let Some(originals) = fixtures.get(entrypoint) else {
+            // Retired registrations must not prevent later canonical suites
+            // from executing or disappear from the complete-claim gate.
+            continue;
+        };
         // Diagnostic model results are not production evidence. Reviewed root
         // runners and native consumers credit only successfully executed cases;
         // incomplete production suites remain unproved with their exact gaps.
@@ -688,10 +711,7 @@ pub fn inspect_named_suite_execution_with_clients(
             unproved.push(entrypoint.to_owned());
         }
         let mut runner_passed = true;
-        for (file_name, fixture) in fixtures
-            .get(entrypoint)
-            .ok_or_else(|| anyhow!("registered runner {entrypoint} has no canonical fixture"))?
-        {
+        for (file_name, fixture) in originals {
             let invocation_started = std::time::Instant::now();
             write_named_suite_progress(entrypoint, file_name, None);
             let result = (if entrypoint == SYNC_CLIENT_ENTRYPOINT {
@@ -784,6 +804,7 @@ pub fn inspect_named_suite_execution_with_clients(
         decision_point_gaps,
         missing_production_cases,
         unwired_entrypoints: unwired,
+        orphaned_entrypoints: orphaned,
         deferred_client_entrypoints: CLIENT_ENTRYPOINTS
             .iter()
             .filter(|name| !declared_clients.contains(**name))
@@ -927,6 +948,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn named_preflight_orphaned_registration_cannot_produce_complete_claim() {
+        let fixtures = BTreeMap::from([("ak.suite.current.v1".to_owned(), Vec::new())]);
+        let registered = BTreeSet::from(["ak.suite.current.v1", "ak.suite.retired.v1"]);
+        let orphaned = orphaned_entrypoints(&fixtures, &registered);
+        assert_eq!(orphaned, ["ak.suite.retired.v1"]);
+        let report = NamedSuiteAuditReport {
+            fixture_count: 1,
+            executed_entrypoints: vec!["ak.suite.current.v1".to_owned()],
+            production_executions: Vec::new(),
+            unwired_entrypoints: Vec::new(),
+            orphaned_entrypoints: orphaned,
+            deferred_client_entrypoints: Vec::new(),
+            unproved_entrypoints: Vec::new(),
+            failed_executions: Vec::new(),
+            decision_point_gaps: Vec::new(),
+            missing_production_cases: Vec::new(),
+        };
+        assert!(
+            report
+                .assert_complete()
+                .unwrap_err()
+                .to_string()
+                .contains("retired")
+        );
+        let registered = BTreeSet::from(["ak.suite.current.v1"]);
+        assert!(orphaned_entrypoints(&fixtures, &registered).is_empty());
+    }
+
+    #[test]
     fn reviewed_case_bijection_preserves_producer_order_and_rejects_invalid_evidence() {
         let declared = vec![json!({"name":"first"}), json!({"name":"second"})];
         let reviewed: &[&[&str]] = &[&["first", "second"]];
@@ -1009,16 +1059,21 @@ mod tests {
             .collect::<BTreeSet<_>>();
         ensure!(registered.len() == RUNNERS.len() + CLIENT_ENTRYPOINTS.len());
         let unwired = assert_named_gap_inventory(&fixtures, &registered)?;
+        let orphaned = orphaned_entrypoints(&fixtures, &registered);
         ensure!(unwired.len() == KNOWN_UNWIRED_ENTRYPOINTS.len());
         let mut added = fixtures.clone();
         added.insert("unregistered_test_entrypoint".to_owned(), Vec::new());
         ensure!(assert_named_gap_inventory(&added, &registered).is_err());
-        let mut removed = fixtures;
+        let mut removed = fixtures.clone();
         ensure!(removed.remove(KNOWN_UNWIRED_ENTRYPOINTS[0]).is_some());
         ensure!(assert_named_gap_inventory(&removed, &registered).is_err());
         println!(
-            "[named-preflight] acknowledged_unwired={} added_rejected=1 removed_rejected=1 runtime_credit=0",
-            unwired.len()
+            "[named-preflight] canonical_fixtures={} canonical_entrypoints={} root_registered={} client_registered={} acknowledged_unwired={} orphaned_registered={orphaned:?} added_rejected=1 removed_rejected=1 runtime_credit=0",
+            fixtures.values().map(Vec::len).sum::<usize>(),
+            fixtures.len(),
+            RUNNERS.len(),
+            CLIENT_ENTRYPOINTS.len(),
+            unwired.len(),
         );
         Ok(())
     }
