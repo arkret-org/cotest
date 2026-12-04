@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use arkret_identifiers::{GrantId, RelationId};
 use arkret_wire::{AccountId, ActorId, Event, RealmCommit};
-use cotest::harness::{TestActorClient, expect_json};
+use cotest::harness::{CanonicalJsonBody, TestActorClient, expect_json};
 use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
