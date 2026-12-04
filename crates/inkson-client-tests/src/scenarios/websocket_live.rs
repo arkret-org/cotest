@@ -63,6 +63,49 @@ fn requests(
     snapshot.sum("coland_request_total", &[("op", op)]) as u64
 }
 
+struct StartupFrames {
+    expected: arkret_wire::CommitStreamHead,
+    saw_expected: bool,
+    checkpoint: Option<tokio::sync::oneshot::Sender<String>>,
+}
+
+impl StartupFrames {
+    fn observe(&mut self, active: Option<&str>, frame: &WebSocketServerFrame) {
+        use arkret_models_collaboration::sync_frames::committed_event_subscribe::CommittedEventSubscribeFrameKind as Kind;
+
+        let Some(channel) = active else { return };
+        if frame.channel_id() != Some(channel) {
+            return;
+        }
+        match frame {
+            WebSocketServerFrame::Data {
+                payload: WebSocketDataPayload::Events(frame),
+                ..
+            } => {
+                if let Some(view) = frame.committed_event() {
+                    let commit = view.commit();
+                    self.saw_expected |= commit.stream_ref == self.expected.stream_ref
+                        && commit.stream_position == self.expected.stream_position
+                        && commit.commit_id == self.expected.commit_id;
+                }
+            }
+            WebSocketServerFrame::ChannelControl {
+                payload: WebSocketChannelControlPayload::Events(frame),
+                ..
+            } => {
+                if self.saw_expected
+                    && frame.kind == Kind::Checkpoint
+                    && let Some(cursor) = &frame.cursor
+                    && let Some(signal) = self.checkpoint.take()
+                {
+                    let _ = signal.send(cursor.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 async fn follower_socket_pump(
     mut socket: Socket,
     mut connection: inkson::realm_events_engine::SharedConnection,
@@ -70,6 +113,7 @@ async fn follower_socket_pump(
     server: &ArkretServer,
     client: &TestActorClient,
     recovery: Arc<std::sync::atomic::AtomicU8>,
+    mut startup: StartupFrames,
 ) -> Result<()> {
     use std::sync::atomic::Ordering;
     let mut active_events = None;
@@ -133,6 +177,7 @@ async fn follower_socket_pump(
                         if recovery.load(Ordering::SeqCst) == 5 && control.cursor.is_some() => recovery.store(6, Ordering::SeqCst),
                     _ => {}
                 }
+                startup.observe(active_events.as_deref(), &frame);
                 connection.publish(frame).map_err(|error| anyhow::anyhow!(error.to_string()))?;
             },
             _ = tokio::time::sleep(Duration::from_millis(25)) => {}
@@ -169,6 +214,7 @@ async fn observe_follower(
     let before = metrics.snapshot().await?;
     let rail = WebSocketRail::default();
     let recovery = Arc::new(std::sync::atomic::AtomicU8::new(0));
+    let (checkpoint_tx, checkpoint_rx) = tokio::sync::oneshot::channel();
     let mut pump: std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + '_>> =
         if websocket {
             let description = advertised_websocket(server).await?;
@@ -190,6 +236,11 @@ async fn observe_follower(
                 server,
                 alice,
                 recovery.clone(),
+                StartupFrames {
+                    expected: expected.clone(),
+                    saw_expected: false,
+                    checkpoint: Some(checkpoint_tx),
+                },
             ))
         } else {
             Box::pin(std::future::pending())
@@ -250,8 +301,49 @@ async fn observe_follower(
             .await
             .context("reload freshly verifies and scans after signed anchor")??;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        let baseline = metrics.snapshot().await?;
+        let baseline = if websocket {
+            let applied_heartbeats = tokio::time::timeout(WAIT, async {
+                let cursor = checkpoint_rx
+                    .await
+                    .context("checkpoint following the known historical Commit")?;
+                loop {
+                    let (applied, heartbeats) = rail.applied_event_controls();
+                    if applied.as_deref() == Some(cursor.as_str()) {
+                        return Ok::<_, anyhow::Error>(heartbeats);
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .context("follower applies the known historical checkpoint")??;
+            let checkpoint = metrics.snapshot().await?;
+            tokio::time::timeout(WAIT, async {
+                while rail.applied_event_controls().1 == applied_heartbeats {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .context("follower applies the first subsequent idle heartbeat")?;
+            let heartbeat = metrics.snapshot().await?;
+            let startup_scans = requests(&checkpoint, SCAN_OP) - requests(&before, SCAN_OP);
+            let startup_bundles = requests(&checkpoint, BUNDLE_OP) - requests(&before, BUNDLE_OP);
+            let startup_bytes = checkpoint.sum(SCAN_BYTES, &[]) - before.sum(SCAN_BYTES, &[]);
+            let scans = requests(&heartbeat, SCAN_OP) - requests(&checkpoint, SCAN_OP);
+            let bundles = requests(&heartbeat, BUNDLE_OP) - requests(&checkpoint, BUNDLE_OP);
+            let bytes = heartbeat.sum(SCAN_BYTES, &[]) - checkpoint.sum(SCAN_BYTES, &[]);
+            eprintln!(
+                "[follower-live] websocket startup_commit={} startup_position={} startup_scans={startup_scans} startup_bundles={startup_bundles} startup_bytes={startup_bytes} checkpoint_to_heartbeat_scans={scans} checkpoint_to_heartbeat_bundles={bundles} checkpoint_to_heartbeat_bytes={bytes}",
+                expected.commit_id, expected.stream_position
+            );
+            ensure!(
+                scans == 0 && bundles == 0 && bytes == 0.0,
+                "follower rescanned between consumed startup checkpoint and first heartbeat"
+            );
+            heartbeat
+        } else {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            metrics.snapshot().await?
+        };
         ensure!(
             baseline.has_metric(SCAN_BYTES),
             "frozen server exports actual scan bytes"
