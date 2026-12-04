@@ -48,7 +48,7 @@ def main():
             path = root / "cotest/tests" / (target + ".rs")
             shared.require(path.is_file(), "missing registered test target " + target)
         extra = ["--reviewed-station-cases"]
-        label = "110-0dzx-reviewed-station-" + args.seal_sha256[:12]
+        label = "110-0dzy-reviewed-station-" + args.seal_sha256[:12]
     else:
         before = formal.index(c.read(formal.ORIGINAL / "libtest.json"))
         for target, name in cases:

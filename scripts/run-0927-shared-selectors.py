@@ -3,7 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 import re
 import subprocess
 import sys
@@ -101,7 +101,7 @@ def environment(c, root, runtime, products):
 
 
 def exact(c, source, row, out, env, cargo):
-    dest = out / row["selector"]
+    dest = out / quote(row["selector"], safe="")
     dest.mkdir()
     services = dest / "services"
     services.mkdir(mode=0o700)
