@@ -181,14 +181,29 @@ async fn exercise(
     // H verifies the private episode against this replacement's exact PCR
     // authorization. G independently authorizes access to the collaboration Realm.
     let (replacement, group_reader) = if let Some(group) = &remote {
-        let own_scope = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(
-            if current_endpoints_only {
-                &private_operations[..2]
-            } else {
-                &private_operations
-            },
-        )?;
-        let own_operations = own_scope.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut private: std::collections::BTreeSet<&str> = if current_endpoints_only {
+            [
+                ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
+                ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
+            ]
+            .into_iter()
+            .collect()
+        } else {
+            private_operations.into_iter().collect()
+        };
+        // Every session of this endpoint retains the mandatory operations
+        // selected by its original provision, including for PCR-only work.
+        for capability in
+            arkret_schema::agent_runtime_scope::selected_agent_runtime_capabilities(&complete)?
+        {
+            private.extend(
+                arkret_schema::agent_runtime_capability_descriptor(capability)
+                    .mandatory_operations
+                    .iter()
+                    .map(|operation| operation.as_str()),
+            );
+        }
+        let own_operations = private.into_iter().collect::<Vec<_>>();
         let own = issue(&own_operations, Vec::new())
             .await
             .context("issue replacement session for its own recovery episode")?;
