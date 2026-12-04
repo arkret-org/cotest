@@ -10,18 +10,27 @@ mod checkpoint;
 pub async fn run_agent_recovery_preparation() -> Result<()> {
     let deployment =
         coauth_session_evidence::actual_agent_deployment("agent-recovery-preparation").await?;
-    crate::harness::heap_future(move || exercise(deployment, None)).await
+    crate::harness::heap_future(move || exercise(deployment, None, false)).await
 }
 
 pub async fn run_agent_recovery_roster() -> Result<()> {
+    remote_roster(false).await
+}
+
+pub async fn run_current_endpoint_recovery_roster() -> Result<()> {
+    remote_roster(true).await
+}
+
+async fn remote_roster(current_endpoints_only: bool) -> Result<()> {
     let (home, governor) = cross_station_agent_join::independent_stations(None).await?;
     let realm = recovery_roster::Realm::create(&home, governor).await?;
-    crate::harness::heap_future(move || exercise(home, Some(realm))).await
+    crate::harness::heap_future(move || exercise(home, Some(realm), current_endpoints_only)).await
 }
 
 async fn exercise(
     deployment: ActualAgentDeployment,
     remote: Option<recovery_roster::Realm>,
+    current_endpoints_only: bool,
 ) -> Result<()> {
     let station = &deployment.station;
     crate::harness::heap_future(|| {
@@ -81,16 +90,18 @@ async fn exercise(
         None => None,
     };
     let path = |id: &EventId| format!("/_arkret/self/mls/content-recoveries/{id}");
-    ensure!(
-        first
-            .runtime
-            .get(&path(&first.key_authorization))
-            .send()
-            .await?
-            .status()
-            == StatusCode::NOT_FOUND,
-        "initial pairing exposed a recovery episode"
-    );
+    if !current_endpoints_only {
+        ensure!(
+            first
+                .runtime
+                .get(&path(&first.key_authorization))
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND,
+            "initial pairing exposed a recovery episode"
+        );
+    }
     let material = pairing_expiry_evidence::replacement_material_with_scope(
         station,
         &deployment.controller,
@@ -220,6 +231,31 @@ async fn exercise(
         reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes)),
         "replacement runtime received bytes outside its prepared inventory"
     );
+    if current_endpoints_only {
+        let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
+        ensure!(
+            inventory.actor_id == observed.replacement.actor_id
+                && inventory.replacement == observed.replacement
+                && inventory.pcr_cut == observed.pcr_cut
+                && inventory.authorization_event_ref == event.event_id
+                && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
+        );
+        let custodian: ContentRecoveryPreparation = serde_json::from_value(
+            expect_json(deployment.controller.get(&url), StatusCode::OK).await?,
+        )?;
+        ensure!(custodian == observed);
+        let successor = AgentRuntimeSession {
+            verification_method: payload.verification_method,
+            key_authorization: event.event_id.clone(),
+            runtime: replacement,
+            runtime_key: material.key,
+            issuer_request: None,
+            ..first
+        };
+        eprintln!("authorized_roster_stage=replacement_inventory");
+        let remote = remote.context("the current endpoint roster requires a remote Realm")?;
+        return crate::harness::heap_future(|| remote.recover(&successor, &inventory, false)).await;
+    }
     for response in [
         first.runtime.get(&url).send().await?,
         first
@@ -459,7 +495,7 @@ async fn exercise(
         ..first
     };
     if let Some(remote) = remote {
-        crate::harness::heap_future(|| remote.recover(&successor, &inventory)).await?;
+        crate::harness::heap_future(|| remote.recover(&successor, &inventory, true)).await?;
     } else {
         let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
         let pending = crate::harness::heap_future(|| {
