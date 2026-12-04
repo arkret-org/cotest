@@ -243,13 +243,12 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[serial_test::serial]
-async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result<()> {
-    let deployment = actual_agent_deployment("grant-current-moderation").await?;
+async fn check_moderated_writer(
+    deployment: &cotest::scenarios::agent_runtime_live::ActualAgentDeployment,
+) -> Result<(TestActorClient, String, String)> {
     let alice = &deployment.controller;
     let bob = additional_controller(
-        &deployment,
+        deployment,
         "moderated-writer",
         "ak:device:01904100-0000-7000-8000-000000005102",
     )
@@ -311,6 +310,26 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
         deny["decision"] != "allow",
         "old diagnostic allow survived the current member ban: {deny}"
     );
+    Ok((bob, realm, strand))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn message_create_diagnostic_tracks_current_membership_with_an_active_grant() -> Result<()> {
+    let deployment = actual_agent_deployment("message-diagnostic-membership").await?;
+    check_moderated_writer(&deployment).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result<()> {
+    let deployment = actual_agent_deployment("grant-current-moderation").await?;
+    let (bob, realm, strand) = check_moderated_writer(&deployment).await?;
+    let database = deployment
+        .station
+        .owned_database_url()
+        .context("native PG")?;
     let after = bob
         .author_event(
             &realm,
