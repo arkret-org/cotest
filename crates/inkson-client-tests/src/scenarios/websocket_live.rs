@@ -342,7 +342,19 @@ async fn observe_follower(
             );
             heartbeat
         } else {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // A durable Realm head can precede delivery of startup hints. The
+            // server emits its idle heartbeat after reaching the checkpoint.
+            tokio::time::timeout(WAIT, async {
+                loop {
+                    let (checkpoint, heartbeats) = rail.applied_event_controls();
+                    if checkpoint.is_some() && heartbeats > 0 {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .context("HTTP follower applies its initial checkpoint and idle heartbeat")?;
             metrics.snapshot().await?
         };
         ensure!(
