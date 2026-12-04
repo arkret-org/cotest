@@ -1,6 +1,6 @@
 //! Canonical names, scoped identifiers and producer signatures share one contract.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
@@ -452,8 +452,7 @@ fn scoped_nodes(node: &Value, pointer: &str, out: &mut Vec<(String, String, usiz
 #[test]
 fn every_scoped_identifier_carrier_preserves_literals_and_code_point_bounds() {
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
-    let mut seen = BTreeSet::new();
-    let mut carrier_count = 0;
+    let mut counts = BTreeMap::new();
     let mut uuid_carrier_count = 0;
     for entry in std::fs::read_dir(artifacts().join("schemas")).unwrap() {
         let path = entry.unwrap().path();
@@ -464,8 +463,7 @@ fn every_scoped_identifier_carrier_preserves_literals_and_code_point_bounds() {
         let mut nodes = Vec::new();
         scoped_nodes(&document, "", &mut nodes);
         for (pointer, profile, maximum) in nodes {
-            seen.insert(profile);
-            carrier_count += 1;
+            *counts.entry(profile).or_insert(0usize) += 1;
             let file = path.file_name().unwrap().to_str().unwrap();
             let key = fragment(&mut registry, file, &pointer);
             if document.pointer(&pointer).unwrap()["format"] == "uuid" {
@@ -511,13 +509,22 @@ fn every_scoped_identifier_carrier_preserves_literals_and_code_point_bounds() {
             }
         }
     }
+    let expected = [
+        ("agent_confirmation_handle", 2),
+        ("agent_draft_handle", 8),
+        ("agent_rejection_handle", 1),
+        ("applet_install_handle", 1),
+        ("media_focus_handle", 7),
+        ("membership_admission_handle", 5),
+        ("organization_statement_handle", 6),
+        ("realm_action_name", 2),
+    ];
     assert_eq!(
-        seen.len(),
-        8,
-        "scoped-profile test unexpectedly lost its declaration surface"
+        counts,
+        BTreeMap::from(expected.map(|(profile, count)| (profile.to_owned(), count))),
+        "scoped carrier inventory drifted"
     );
-    assert_eq!(carrier_count, 30, "scoped carrier inventory drifted");
-    assert_eq!(uuid_carrier_count, 3, "UUID owner inventory drifted");
+    assert_eq!(uuid_carrier_count, 4, "UUID owner inventory drifted");
 }
 
 #[test]
