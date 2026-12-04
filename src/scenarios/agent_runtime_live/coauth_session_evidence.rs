@@ -1124,6 +1124,31 @@ fn random_session_challenge() -> Result<String> {
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
 }
 
+pub(super) async fn resumed_runtime(
+    station: &ArkretServer,
+    issuer: &str,
+    agent: &super::AgentRuntimeSession,
+) -> Result<crate::harness::TestActorClient> {
+    let original = agent
+        .issuer_request
+        .as_ref()
+        .context("original issued session")?;
+    let url = format!("{issuer}/_arkret/gate/account/session-grants");
+    let request = fresh_session_request(original, &url, &agent.runtime_key)?;
+    let outcome =
+        issue_native_business_grant(station, issuer, &request, &agent.runtime_key).await?;
+    station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            "resumed-runtime",
+            agent.runtime_key.clone(),
+            issuer,
+            request,
+            outcome,
+        )
+        .await
+}
+
 pub(super) fn fresh_session_request(
     original: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
     url: &str,
