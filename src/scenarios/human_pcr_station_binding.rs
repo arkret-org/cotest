@@ -301,6 +301,9 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
             message("after device revocation")?,
         )
         .await?;
+    let frozen_submission = arkret_canonical::canonical_json_bytes(
+        &crate::publication::initial_submission(attempted.clone(), "")?,
+    )?;
     let budget_operation = arkret_models_collaboration::session_grants::SessionBudgetOperation {
         grant: arkret_wire::SessionGrantRef::new(
             refreshed.issuer_id.clone(),
@@ -415,10 +418,8 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let rejected = fixture
         .client
         .post("/_arkret/self/events")
-        .json(&crate::publication::initial_submission(
-            attempted.clone(),
-            "",
-        )?)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(frozen_submission)
         .send()
         .await?;
     let status = rejected.status().as_u16();
@@ -433,8 +434,9 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
                     | "unauthenticated"
                     | "session_revoked"
             ),
-        "revoked Device write returned {status} {}",
-        problem.code()
+        "revoked Device write returned {status} {}: {:?}",
+        problem.code(),
+        problem.detail
     );
     let lookup = room_owner
         .get(&format!(
