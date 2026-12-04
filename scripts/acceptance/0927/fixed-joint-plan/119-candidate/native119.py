@@ -112,11 +112,17 @@ def prepare(plan,product):
 def activate(folder):
     data=load(folder)
     queue=c.STAGE/"current-queue"
-    # The 111 task retains the serial slot throughout its workspace run.
-    owner="111-formal-full-"+Path(data["plan"]).name.removeprefix("formal-")
-    running=queue/(owner+".running")
-    c.need(running.is_file() and c.read(running)==c.read(Path(data["plan"])/"queue-entry.json"),
-           "activate while this candidate owns the serial queue")
+    plan=Path(data["plan"])
+    suffix=plan.name.removeprefix("formal-")
+    owners=[
+        ("111-formal-full-"+suffix,plan/"queue-entry.json"),
+        ("110-formal-products-"+suffix,plan/("110-formal-products-"+suffix+".proposal")),
+    ]
+    matches=[queue/(name+".running") for name,entry in owners
+             if (queue/(name+".running")).is_file() and entry.is_file()
+             and c.read(queue/(name+".running"))==c.read(entry)]
+    c.need(len(matches)==1,"candidate workspace or product job must own the serial slot")
+    running=matches[0]
     for stage in SEQ:
         queued=queue/(label(stage)+".json")
         original=ORIGINAL/queued.name
