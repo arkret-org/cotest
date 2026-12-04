@@ -117,6 +117,12 @@ async fn applet_managed_configuration_retains_review_originals_and_native_route(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn applet_managed_service_verifies_installed_sources_and_signed_previews()
+-> anyhow::Result<()> {
+    cotest::scenarios::native_operation_contracts::applet_managed_signed_previews().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn account_erasure_retains_native_terminal_intent_and_physical_receipt() -> anyhow::Result<()>
 {
     cotest::scenarios::native_operation_contracts::account_erasure_status().await
