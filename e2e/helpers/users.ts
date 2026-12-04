@@ -1340,6 +1340,7 @@ export class JointUserPage {
     principalId: string,
     stationId: string,
     suffix: string,
+    agentSlug?: string,
   ): Promise<string> {
     if (!matchesRealmChatRoute(new URL(this.page.url()), realmId)) {
       await this.gotoTimelineRealm(realmId);
@@ -1351,10 +1352,17 @@ export class JointUserPage {
     await mentionButton.click();
     const account = canonicalJson({ principal_id: principalId, station_id: stationId });
     const label = new RegExp(" — " + account.replace(/[^\w-]/g, "\\$&") + "$");
-    const suggestion = this.page.getByRole("button", { name: label });
+    const suggestion = agentSlug
+      ? this.page.locator(".mention-suggestion").filter({ hasText: agentSlug })
+      : this.page.getByRole("button", { name: label });
     await expect(suggestion).toHaveCount(1);
     await expect(suggestion).toBeVisible({ timeout: 30_000 });
     await suggestion.click();
+    if (agentSlug) {
+      const chip = this.page.locator(".mention-chip");
+      await expect(chip).toContainText(principalId);
+      await expect(chip).toContainText(stationId);
+    }
     const prefix = (await input.inputValue()).trimEnd();
     const body = `${prefix} ${suffix.trim()}`.trim();
     await input.fill(body);

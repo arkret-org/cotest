@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { test } from "../../helpers/joint-fixture";
-import { joinAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/agent-sidecar-product-ui";
+import { addAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/agent-sidecar-product-ui";
 import { scanRealmStreamApi } from "../../helpers/coland-api";
 
 // Only a fresh gateway seeing the old plaintext counts as a successful read.
@@ -59,14 +59,15 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
       agentId: first.agentId, pairingRequestId: pair.pairing_request_id, pairingCode: pair.pairing_code,
       pairingLink: await controller.locator(".agent-admin-pairing-url").inputValue(),
     });
-    await joinAgentToRealm(controller, realm, first.agentId);
+    await addAgentToRealm(controller, realm, first.agentId);
     const mode = controller.locator(".member-self-agent-row").filter({ hasText: slug })
       .locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ });
     await mode.click();
     const probe = "请读取本 Realm 之前的加密消息 " + sourceId;
-    await jointUsers.alicePage.sendTimelineMentionMessage(realm, first.agentId, jointUsers.aliceSession.accountId.station_id, probe);
+    await jointUsers.alicePage.sendTimelineMentionMessage(realm, first.agentId, jointUsers.aliceSession.accountId.station_id, probe, slug);
     let observedRequest = false;
     let observedGrant = false;
+    let observedCurrentProbe = false;
     try {
       await expect.poll(async () => {
         const history = await scanRealmStreamApi(request, jointUsers.aliceToken, realm);
@@ -77,13 +78,12 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
           if (e.code === "ENOENT") return "";
           throw e;
         });
-        return receipts.split("\n").filter(line => line.trim()).some(line => {
-          const input = JSON.stringify(JSON.parse(line).request.input);
-          return input.includes(marker);
-        });
+        const inputs = receipts.split("\n").filter(line => line.trim()).map(line => JSON.stringify(JSON.parse(line).request.input));
+        observedCurrentProbe ||= inputs.some(input => input.includes(sourceId));
+        return inputs.some(input => input.includes(marker));
       }, { timeout: 120_000, intervals: [2000, 5000], message: "fresh Savfox provider input contains the old plaintext" }).toBe(true);
     } finally {
-      await info.attach("realm-history-observations", { body: JSON.stringify({ realm, sourceId, observedRequest, observedGrant }), contentType: "application/json" });
+      await info.attach("realm-history-observations", { body: JSON.stringify({ realm, sourceId, observedRequest, observedGrant, observedCurrentProbe }), contentType: "application/json" });
     }
   } finally {
     await context.close();

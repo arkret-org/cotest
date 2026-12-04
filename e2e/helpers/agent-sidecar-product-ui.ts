@@ -275,14 +275,12 @@ export async function addAgentToRealm(page: Page, realmId: string, agentId: stri
   await joinAgentToRealm(page, realmId, agentId);
   const agentRow = actorRow(page, ".member-self-agent-row", accountActorId(agentId));
   await expect(agentRow).toBeVisible({ timeout: 120_000 });
-  const reply = agentRow.getByRole("checkbox", { name: "Reply as agent", exact: true });
-  const mention = agentRow.getByRole("checkbox", { name: "Accept @mentions", exact: true });
-  // This controlled value changes after the real server acknowledgement.
-  // Send one normal activation, then wait for the accepted value to render.
-  if (!await reply.isChecked()) await reply.click();
-  await expect(reply).toBeChecked({ timeout: 120_000 });
-  if (!await mention.isChecked()) await mention.click();
-  await expect(mention).toBeChecked({ timeout: 120_000 });
+  for (const name of ["Reply as agent", "Accept @mentions"]) {
+    const toggle = agentRow.getByRole("switch", { name, exact: true });
+    await expect(toggle).toBeVisible();
+    if (await toggle.getAttribute("aria-checked") !== "true") await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-checked", "true", { timeout: 120_000 });
+  }
 }
 
 
