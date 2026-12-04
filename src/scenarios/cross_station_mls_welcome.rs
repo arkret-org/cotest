@@ -885,7 +885,17 @@ pub async fn cross_station_mls_welcome_run() -> Result<()> {
 }
 
 pub async fn cross_station_native_add_roster_run() -> Result<()> {
-    cross_station_native_add_roster_direct_run().await
+    cross_station_native_add_roster_direct_run(RosterChecks::Full).await
+}
+
+pub async fn native_add_roster_signed_member_and_peer_reads() -> Result<()> {
+    cross_station_native_add_roster_direct_run(RosterChecks::SignedReads).await
+}
+
+#[derive(Clone, Copy)]
+enum RosterChecks {
+    SignedReads,
+    Full,
 }
 
 pub async fn two_member_welcomes() -> Result<()> {
@@ -1200,7 +1210,7 @@ async fn cross_station_mls_welcome_original_run(checks: WelcomeChecks) -> Result
 /// Governance X's founder adds a real member on Y. The requester's existing
 /// Realm root authority avoids the separate 2161 cross-Station Grant witness
 /// gap while every recipient claim, remote Welcome and peer proof stays live.
-async fn cross_station_native_add_roster_direct_run() -> Result<()> {
+async fn cross_station_native_add_roster_direct_run(checks: RosterChecks) -> Result<()> {
     let Some(governance_database) = database(GROUP)? else {
         bail!("MLS Add roster live requires an isolated governance PostgreSQL database");
     };
@@ -1336,7 +1346,16 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         proof == claim.claims[0].claim_attestation,
         "G did not freeze H's exact native signature"
     );
-    roster_authority_http_round_trip(x, y, &scope, &genesis.event_id, &commit_event, &carol).await
+    roster_authority_http_round_trip(
+        x,
+        y,
+        &scope,
+        &genesis.event_id,
+        &commit_event,
+        &carol,
+        checks,
+    )
+    .await
 }
 
 async fn roster_authority_http_round_trip(
@@ -1346,6 +1365,7 @@ async fn roster_authority_http_round_trip(
     genesis_ref: &arkret_wire::EventId,
     commit_event: &arkret_wire::Event,
     recipient: &Member,
+    checks: RosterChecks,
 ) -> Result<()> {
     let request = MlsMemberRosterAuthorityReadRequestBody {
         realm_id: scope
@@ -1452,6 +1472,9 @@ async fn roster_authority_http_round_trip(
             && proposal.leaf_signature_key == attestation.leaf_signature_key_base64url
     );
 
+    if matches!(checks, RosterChecks::SignedReads) {
+        return Ok(());
+    }
     let mut wrong_caller = request.clone();
     wrong_caller.caller_actor_id = arkret_wire::ActorId::service(governance.service_id().clone());
     let (status, _) = post_json_at(
