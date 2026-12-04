@@ -183,7 +183,7 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
     ensure!(
         blob["sha256"] == arkret_canonical::sha256_hex(&cipher)
             && blob["size_bytes"] == json!(artifact.size_bytes)
-            && blob["encryption"] == json!({"scheme":"ak.blob.stream_aead.v1"}),
+            && blob["payload"]["encryption"] == json!({"scheme":"ak.blob.stream_aead.v1"}),
         "native durable Blob classification or raw digest differs"
     );
     let capture = evidence["originals"]["capture"]
