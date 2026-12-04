@@ -16,6 +16,7 @@ CASES = (
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("mode", choices=["verify", "run"])
+    options.add_argument("--reviewed-station-cases", action="store_true")
     options.add_argument("--plan", type=Path, required=True)
     options.add_argument("--products", type=Path, required=True)
     options.add_argument("--plan-sha256", required=True)
@@ -31,22 +32,39 @@ def main():
     import formal110 as formal
     c = formal.c
     root, pin, runtime, products = shared.validate_product(c, formal, args)
-    before = formal.index(c.read(formal.ORIGINAL / "libtest.json"))
-    for target, name in CASES:
-        shared.require(before[target, name, "failed"] == 1, "unrecognized original failure " + name)
+    cases = CASES
+    extra = []
     label = "110-supplemental-sync-relocation-" + args.seal_sha256[:12]
-    command = [sys.executable, "-B", str(Path(__file__).resolve()), "run", "--plan", str(args.plan),
+    if args.reviewed_station_cases:
+        manifest = Path(__file__).with_name("0927-station-case-registration.json")
+        registered = json.loads(manifest.read_text())
+        cases = []
+        for name, digest in registered.items():
+            original = args.plan.parent / name
+            shared.require(c.sha(original) == digest, "reviewed Station selection changed")
+            cases.extend(tuple(case) for case in c.read(original)["cases"])
+        shared.require(len(cases) == len(set(cases)) == 13, "reviewed Station case count")
+        for target, selector in cases:
+            path = root / "cotest/tests" / (target + ".rs")
+            shared.require(path.is_file(), "missing registered test target " + target)
+        extra = ["--reviewed-station-cases"]
+        label = "110-0dzx-reviewed-station-" + args.seal_sha256[:12]
+    else:
+        before = formal.index(c.read(formal.ORIGINAL / "libtest.json"))
+        for target, name in cases:
+            shared.require(before[target, name, "failed"] == 1, "unrecognized original failure " + name)
+    command = [sys.executable, "-B", str(Path(__file__).resolve()), "run", *extra, "--plan", str(args.plan),
                "--products", str(args.products), "--plan-sha256", args.plan_sha256, "--seal-sha256", args.seal_sha256]
     entry = dict(label=label, repo=str(root / "cotest"), sources=list(pin["paths"].values()), native=False, args=command)
     if args.mode == "verify":
         print(json.dumps(entry, indent=2))
         return
     shared.require(c.read(c.STAGE / "current-queue" / (label + ".running")) == entry, "serial ownership changed")
-    out = Path(tempfile.mkdtemp(prefix="sync-and-relocation-", dir=c.OUT))
+    out = Path(tempfile.mkdtemp(prefix=label+"-", dir=c.OUT))
     print(out, flush=True)
     env, cargo = shared.environment(c, root, runtime, products)
     results = {}
-    for target, selector in CASES:
+    for target, selector in cases:
         row = dict(package="cotest", target=target, selector=selector)
         results[selector] = shared.exact(c, root / "cotest", row, out, env, cargo)
     shared.validate_product(c, formal, args)
