@@ -2,5 +2,6 @@
 //! Reference phases and cryptographic projections live in the resilience runner.
 mod native;
 pub(crate) use native::activate_recovery_group;
-pub use native::run_native_recovery_fault_case;
-pub use native::{forwarded_member_post_state, forwarded_recovery_post_state};
+pub use native::{
+    forwarded_member_post_state, forwarded_recovery_post_state, run_native_recovery_fault_case,
+};

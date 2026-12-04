@@ -1,12 +1,11 @@
 //! Two native recoveries of one Human, with an unsubmitted Remove in each Realm.
 mod publications;
 mod refusals;
-pub use publications::{forwarded_member_post_state, forwarded_recovery_post_state};
-
 use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
 use arkret_models_collaboration::content_history::ContentRecoverySource;
 use arkret_models_collaboration::mls_group_state_material::MlsGroupStateMaterialResponseBody;
 use arkret_wire::{Event, MlsCommitSubmission, MlsGroupValue};
+pub use publications::{forwarded_member_post_state, forwarded_recovery_post_state};
 
 use super::super::rekey::check_current;
 use super::*;
