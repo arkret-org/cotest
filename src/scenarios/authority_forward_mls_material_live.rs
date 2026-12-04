@@ -343,13 +343,40 @@ impl Scene {
     }
 
     async fn submit(&self, publication: &Publication) -> Result<RealmCommit> {
-        let commit = submit_and_expect_commit(
+        let directory = std::env::var_os("COTEST_ARTIFACT_DIR");
+        let before = if directory.is_some() {
+            Some(self.submission_diagnostic(publication).await?)
+        } else {
+            None
+        };
+        let result = submit_and_expect_commit(
             &self.publisher.client,
             &self.publisher.account,
             self.publisher.device.as_str(),
             &publication.event,
         )
-        .await?;
+        .await;
+        if let Some(directory) = directory {
+            let after = self.submission_diagnostic(publication).await?;
+            let name = hex::encode(arkret_canonical::sha256_bytes(
+                publication.event.event_id.as_str().as_bytes(),
+            ));
+            let path =
+                std::path::PathBuf::from(directory).join(format!("genesis-submission-{name}.json"));
+            let bytes = serde_json::to_vec_pretty(&json!({
+                "event": publication.event,
+                "submission_error": result.as_ref().err().map(|error| format!("{error:#}")),
+                "before": before, "after": after, "runtime_evidence_credit": 0,
+            }))?;
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)?
+                .write_all(&bytes)?;
+            println!("[native-mls-genesis-diagnostic] {}", path.display());
+        }
+        let commit = result?;
         ensure_commit_signed_by(&commit, &self.governor.station)?;
         ensure_same_commit(
             &commit,
@@ -361,6 +388,28 @@ impl Scene {
         )?;
         ensure!(self.committed_and_blobs(publication).await? == (1, 2));
         Ok(commit)
+    }
+
+    async fn submission_diagnostic(&self, publication: &Publication) -> Result<Value> {
+        let governor = self
+            .governor
+            .station
+            .owned_database_url()
+            .context("governor DB")?;
+        let origin = self
+            .forwarding
+            .station
+            .owned_database_url()
+            .context("origin DB")?;
+        let governor_rows = publication_footprint(governor).await?;
+        let origin_rows = publication_footprint(origin).await?;
+        let url = origin.to_owned();
+        let event = publication.event.event_id.to_string();
+        let attempts: Value = tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+            Ok(db.query_one("SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.event_pk),'[]'::jsonb) FROM authority_forward_attempts a JOIN canonical_events e ON e.pk=a.event_pk WHERE e.envelope->>'event_id'=$1", &[&event])?.get(0))
+        }).await??;
+        Ok(json!({"governor":governor_rows,"origin":origin_rows,"forward_attempts":attempts}))
     }
 }
 
@@ -550,10 +599,10 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
 
 /// Every result must complete its own native consumers before receiving credit.
 pub async fn run_reviewed_cases() -> Result<SuiteExecutionResult> {
-    // Exercise the first failing boundary before the independent remaining
-    // worlds. Return results in canonical case order.
-    let mut result = crate::harness::heap_future(run_genesis_baseline).await?;
+    // Keep the failing Commit group's setup before the independent worlds,
+    // while retaining canonical case order in the returned evidence.
     let commits = crate::harness::heap_future(commits::execute).await?;
+    let mut result = crate::harness::heap_future(run_genesis_baseline).await?;
     let bounds = crate::harness::heap_future(bounds::execute).await?;
     for index in [2, 3, 5] {
         result
