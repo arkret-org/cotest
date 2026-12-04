@@ -40,6 +40,40 @@ pub struct ActualAgentDeployment {
     _email: SpawnedExternalProcess,
 }
 
+impl ActualAgentDeployment {
+    pub(super) fn pair_request(&self) -> reqwest::RequestBuilder {
+        let url = format!(
+            "{}/_arkret/gate/account/agent-key-pair",
+            self.coauth.base_url()
+        );
+        self.controller.authorize(self.station.http().post(url))
+    }
+
+    pub(super) fn issuer(&self) -> super::AgentSessionIssuer<'_> {
+        super::AgentSessionIssuer::Coauth {
+            base: self.coauth.base_url(),
+            database_url: &self.coauth.pg.connect_url,
+        }
+    }
+
+    pub(super) async fn paired_agent(
+        &self,
+        label: &str,
+        operations: &[&str],
+    ) -> Result<super::AgentRuntimeSession> {
+        super::AgentRuntimeSession::establish_observed(
+            &self.station,
+            self.issuer(),
+            &self.controller,
+            &self.account,
+            label,
+            super::requested_scope(operations)?,
+            None,
+        )
+        .await
+    }
+}
+
 pub fn actual_agent_deployment(
     label: &str,
 ) -> impl std::future::Future<Output = Result<ActualAgentDeployment>> + '_ {
@@ -1088,6 +1122,31 @@ fn random_session_challenge() -> Result<String> {
     getrandom::fill(&mut bytes)
         .map_err(|error| anyhow::anyhow!("OS Agent challenge generation failed: {error}"))?;
     Ok(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes))
+}
+
+pub(super) async fn resumed_runtime(
+    station: &ArkretServer,
+    issuer: &str,
+    agent: &super::AgentRuntimeSession,
+) -> Result<crate::harness::TestActorClient> {
+    let original = agent
+        .issuer_request
+        .as_ref()
+        .context("original issued session")?;
+    let url = format!("{issuer}/_arkret/gate/account/session-grants");
+    let request = fresh_session_request(original, &url, &agent.runtime_key)?;
+    let outcome =
+        issue_native_business_grant(station, issuer, &request, &agent.runtime_key).await?;
+    station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            "resumed-runtime",
+            agent.runtime_key.clone(),
+            issuer,
+            request,
+            outcome,
+        )
+        .await
 }
 
 pub(super) fn fresh_session_request(

@@ -1,5 +1,7 @@
 //! Two native recoveries of one Human, with an unsubmitted Remove in each Realm.
+mod publications;
 mod refusals;
+pub use publications::{forwarded_member_post_state, forwarded_recovery_post_state};
 
 use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
 use arkret_models_collaboration::content_history::ContentRecoverySource;
@@ -19,14 +21,17 @@ struct Baseline {
     leaves: Vec<arkret::MlsVerifiedLeafBinding>,
 }
 
-async fn setup(owner: &ActualAgentDeployment, peer: &ActualAgentDeployment) -> Result<Baseline> {
+async fn setup(
+    owner: &ActualAgentDeployment,
+    peer: &ActualAgentDeployment,
+) -> Result<(Baseline, arkret::ArkretMlsGroup)> {
     let a = Member::from_client(owner.controller.clone(), owner.account.clone())?;
     let b = Member::from_client(peer.controller.clone(), peer.account.clone())?;
     let (realm, _) =
         availability::create_visible(owner, &[peer], "Overlapping personal recoveries").await?;
     let join = availability::join(peer, owner, &realm).await?;
     let (mut group, ..) = activate(&a, &realm).await?;
-    let (_, original, _) = availability::add_with_join(
+    let (joined, original, _) = availability::add_with_join(
         &a,
         &owner.station,
         &b,
@@ -44,12 +49,15 @@ async fn setup(owner: &ActualAgentDeployment, peer: &ActualAgentDeployment) -> R
         .self_mls_group_state_material(&material_request(&a, &base, &original)?)
         .await?;
     ensure!(base.current_mls_commit_event_ref == original.event.event_id && base.epoch == 1);
-    Ok(Baseline {
-        group: base,
-        original,
-        material,
-        leaves: group.verified_leaf_bindings()?,
-    })
+    Ok((
+        Baseline {
+            group: base,
+            original,
+            material,
+            leaves: group.verified_leaf_bindings()?,
+        },
+        joined,
+    ))
 }
 
 async fn recover(
@@ -218,10 +226,10 @@ pub(super) async fn run(
     home: ActualAgentDeployment,
     governor: ActualAgentDeployment,
 ) -> Result<()> {
-    let local = setup(&home, &governor)
+    let (local, _) = setup(&home, &governor)
         .await
         .context("establish locally governed Realm")?;
-    let remote = setup(&governor, &home)
+    let (remote, _) = setup(&governor, &home)
         .await
         .context("establish remotely governed Realm")?;
     let db = home

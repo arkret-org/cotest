@@ -91,8 +91,8 @@
       "payload_def_ref": "agent_action_approve_payload",
       "reducer_input": true,
       "payload": {
-        "approval_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c004",
-        "request_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c002",
+        "approval_id": "approval-1",
+        "request_id": "request-1",
         "agent_id": "ak:did_core:web:agent.example",
         "proposed_action": "ak.message.create",
         "target": {

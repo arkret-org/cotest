@@ -122,6 +122,14 @@ pub fn unissued_session_grant(subject: &str, device_id: &str, audience: &str) ->
 }
 
 pub async fn session_grant_presentation_uses_configured_coauth_introspection() -> Result<()> {
+    check_grant_presentation(false).await
+}
+
+pub async fn issued_session_grant_uses_configured_coauth_introspection() -> Result<()> {
+    check_grant_presentation(true).await
+}
+
+async fn check_grant_presentation(issued_only: bool) -> Result<()> {
     // The mock must exist before the SUT boots so its URL lands in the SUT env.
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
@@ -193,12 +201,13 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
         "temporarily_unavailable",
     )
     .await?;
-    coauth.bind_founding_device_grant(
+    coauth.bind_browser_device_grant(
         &session_grant,
         &principal_core_id,
         &device_id,
         principal.founding_authorize_event_id.as_str(),
         &holder_key.verifying_key(),
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
     )?;
 
     // §3.3 presentation: `Authorization: DPoP <opaque credential>` plus a
@@ -257,6 +266,10 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
             }),
         "internal introspection must present the configured channel credential and no self-reported identity header: {observations:?}"
     );
+
+    if issued_only {
+        return Ok(());
+    }
 
     // An unrecorded canonical secret has no issuer authority, even when the
     // presenter holds a valid DPoP key or knows an issuer signing key.

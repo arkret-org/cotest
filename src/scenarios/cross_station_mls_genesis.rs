@@ -1,7 +1,7 @@
 //! A Station Y member activates MLS in a Station X Realm: the forwarded
 //! `ak.mls.genesis` carries its two public Blobs
 //! (`zh/crypto-media/encryption-and-audit.md` §5.1.2, `zh/sync/federation.md`
-//! §4.1, `ak.vector.federation.authority_forward_genesis_material.v1`).
+//! §4.1, `ak.vector.federation.authority_forward_mls_material.v1`).
 //!
 //! Against two live Colands with separate PostgreSQL databases:
 //!

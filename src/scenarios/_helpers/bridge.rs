@@ -55,6 +55,7 @@ enum CoauthGrantHolder {
     HumanDevice {
         device_id: String,
         authorization_event_id: String,
+        browser_session_id: Option<String>,
     },
     AgentRuntime {
         agent_key_authorization_ref: String,
@@ -250,6 +251,29 @@ impl MockCoauthIntrospectionServer {
             CoauthGrantHolder::HumanDevice {
                 device_id: device_id.to_owned(),
                 authorization_event_id: authorization_event_id.to_owned(),
+                browser_session_id: None,
+            },
+            holder_key,
+        )
+    }
+
+    /// Bind a human grant to the particular browser session recorded by this fixture issuer.
+    pub(crate) fn bind_browser_device_grant(
+        &self,
+        session_grant: &str,
+        subject: &str,
+        device_id: &str,
+        authorization_event_id: &str,
+        holder_key: &ed25519_dalek::VerifyingKey,
+        browser_session_id: &str,
+    ) -> Result<()> {
+        self.record(
+            session_grant,
+            subject,
+            CoauthGrantHolder::HumanDevice {
+                device_id: device_id.to_owned(),
+                authorization_event_id: authorization_event_id.to_owned(),
+                browser_session_id: Some(browser_session_id.to_owned()),
             },
             holder_key,
         )
@@ -272,6 +296,7 @@ impl MockCoauthIntrospectionServer {
             CoauthGrantHolder::HumanDevice {
                 device_id: device_id.to_owned(),
                 authorization_event_id: authorization_event_id.to_owned(),
+                browser_session_id: None,
             },
             holder_key,
             Some(expires_at),
@@ -855,10 +880,16 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
         grant: Some(SessionGrantValidationMetadata {
             metadata: binding.metadata.clone(),
             revoked_at: None,
-            revocation_ref: format!(
-                "cotest-mock:{}:{}",
-                binding.grant_ref.issuer_id, binding.grant_ref.id
-            ),
+            revocation_ref: match &binding.holder {
+                CoauthGrantHolder::HumanDevice {
+                    browser_session_id: Some(id),
+                    ..
+                } => format!("org.arkret.coauth.browser_session:{id}"),
+                _ => format!(
+                    "cotest-mock:{}:{}",
+                    binding.grant_ref.issuer_id, binding.grant_ref.id
+                ),
+            },
         }),
     };
     if response.validate().is_err() {
@@ -894,6 +925,7 @@ fn fixture_grant_metadata(
             CoauthGrantHolder::HumanDevice {
                 device_id,
                 authorization_event_id,
+                ..
             } => {
                 let device_id = DeviceId::new(device_id)?;
                 (

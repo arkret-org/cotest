@@ -286,7 +286,7 @@ fn render(outcome: &Outcome, station: &Station) -> Result<Value> {
 /// can only use members the current schema admits.
 fn approval_payload(expires_at: DateTime<Utc>) -> Result<AgentActionApprovePayload> {
     let payload = json!({
-        "approval_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c104",
+        "approval_id": "approval-expiry-1",
         "agent_id": "ak:did_core:web:agent.example",
         "proposed_action": "ak.message.create",
         "target": {

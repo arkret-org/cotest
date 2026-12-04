@@ -26,6 +26,7 @@ struct FixtureRoot {
     covers_vectors: Vec<String>,
     authority: String,
     cases: Vec<FixtureCase>,
+    schema_cases: Vec<SchemaCase>,
     non_authoritative_precheck_rule: String,
 }
 
@@ -46,6 +47,26 @@ struct FixtureCase {
     resolved_from_realm: String,
     resolved_to_realm: String,
     expected: Expected,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SchemaCase {
+    name: String,
+    definition: String,
+    valid_payload: serde_json::Value,
+    invalid_payload: serde_json::Value,
+}
+
+fn check_schema_pair<T: serde::de::DeserializeOwned>(case: &SchemaCase) -> Result<()> {
+    serde_json::from_value::<T>(case.valid_payload.clone())
+        .with_context(|| format!("{} valid control", case.name))?;
+    ensure!(
+        serde_json::from_value::<T>(case.invalid_payload.clone()).is_err(),
+        "{} invalid payload was admitted",
+        case.name
+    );
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -233,10 +254,22 @@ pub fn run_relation_structural_realm_suite() -> Result<RelationStructuralRealmEx
     for case in &fixture.cases {
         cases.push(run_case(case, &mut sink)?);
     }
-    ensure!(
-        cases.len() == 3,
-        "expected all three structural-Realm cases"
-    );
+    for case in &fixture.schema_cases {
+        use arkret_models_collaboration::events_payloads::{
+            RelationCreatePayload, RelationUpdatePayload,
+        };
+        match case.definition.as_str() {
+            "relation_create_payload" => check_schema_pair::<RelationCreatePayload>(case)?,
+            "relation_update_payload" => check_schema_pair::<RelationUpdatePayload>(case)?,
+            unknown => anyhow::bail!("unregistered Relation payload definition {unknown}"),
+        }
+        cases.push(CaseExecutionResult {
+            case_id: case.name.clone(),
+            assertions: 2,
+            committed_effects: 0,
+            rejected_state_unchanged: true,
+        });
+    }
     let rejected_cases = cases
         .iter()
         .filter(|case| case.rejected_state_unchanged)
@@ -259,10 +292,18 @@ mod tests {
     fn executes_all_cases_through_the_production_predicate() {
         let execution = run_relation_structural_realm_suite().unwrap();
         assert_eq!(execution.entrypoint, RELATION_STRUCTURAL_REALM_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 3);
+        let fixture = load_fixture().unwrap();
+        let schema_results = &execution.cases[fixture.cases.len()..];
+        assert_eq!(schema_results.len(), fixture.schema_cases.len());
+        for (result, declared) in schema_results.iter().zip(&fixture.schema_cases) {
+            assert_eq!(result.case_id, declared.name);
+            assert_eq!(result.assertions, 2);
+            assert_eq!(result.committed_effects, 0);
+            assert!(result.rejected_state_unchanged);
+        }
         assert_eq!(execution.committed_effects, 1);
         assert_eq!(execution.authorization_continuations, 1);
-        assert_eq!(execution.rejected_cases, 1);
+        assert_eq!(execution.rejected_cases, 5);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         assert!(execution.cases[1].rejected_state_unchanged);
     }

@@ -19,3 +19,23 @@ async fn remote_claim_expired_commands_recover_at_source_and_destination_after_r
 -> Result<()> {
     cotest::scenarios::cross_station_mls_welcome::cross_station_expired_claim_recovery_run().await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn forwarded_welcomes_are_read_and_joined_by_two_members() -> Result<()> {
+    let _guard = init_transcript_writer(
+        "forwarded_welcomes_are_read_and_joined_by_two_members",
+        None,
+    )?;
+    cotest::scenarios::cross_station_mls_welcome::two_member_welcomes().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn reserved_remote_claim_originals_survive_expiry_and_both_restarts() -> Result<()> {
+    let _guard = init_transcript_writer(
+        "reserved_remote_claim_originals_survive_expiry_and_both_restarts",
+        None,
+    )?;
+    cotest::scenarios::cross_station_mls_welcome::reserved_claim_cold_reads().await
+}

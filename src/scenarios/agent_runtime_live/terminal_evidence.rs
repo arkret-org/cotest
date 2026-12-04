@@ -7,7 +7,7 @@ pub(super) struct Materials<'a> {
     pub station: &'a ArkretServer,
     pub controller: &'a TestActorClient,
     pub agent: &'a AgentRuntimeSession,
-    pub issuer: &'a MockCoauthIntrospectionServer,
+    pub issuer_base: &'a str,
     pub database_url: &'a str,
     pub realm: &'a RealmId,
     pub strand: &'a str,
@@ -130,22 +130,18 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             .reducer_input()
             .context("original key authorization")?,
     )?;
-    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-        material.agent.agent_account.principal_id.as_str(),
-        material.station.service_id().as_str(),
-    );
-    material.issuer.bind_agent_runtime_grant(
-        &grant,
-        &material.agent.key_authorization,
-        &payload,
-        &material.agent.runtime_key.verifying_key(),
-    )?;
-    let runtime = material.station.client_with_agent_runtime_grant(
-        material.agent.agent_did.as_str(),
-        "terminal-runtime",
-        grant,
-        material.agent.runtime_key.clone(),
-    )?;
+    let original = material
+        .agent
+        .issuer_request
+        .as_ref()
+        .context("original issued session")?;
+    ensure!(original.requested_scope == payload.agent_key_scope.actions);
+    let runtime = coauth_session_evidence::resumed_runtime(
+        material.station,
+        material.issuer_base,
+        material.agent,
+    )
+    .await?;
     ensure!(
         runtime
             .get("/_arkret/self/device-messages")

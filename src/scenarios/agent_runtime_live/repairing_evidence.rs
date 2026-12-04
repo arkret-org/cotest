@@ -79,14 +79,14 @@ fn supersedes_request(
 }
 
 async fn refused_supersedes(
-    controller: &TestActorClient,
+    deployment: &ActualAgentDeployment,
     url: &str,
     body: &arkret_models_collaboration::agent_scope::AgentKeyPairRequestBody,
     label: &str,
 ) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
-    let response = controller
-        .post("/_arkret/gate/account/agent-key-pair")
+    let response = deployment
+        .pair_request()
         .header(
             "Idempotency-Key",
             body.authorize_event.event.event_id.as_str(),
@@ -202,31 +202,22 @@ pub(super) async fn lifecycle(
 }
 
 pub async fn run_agent_repairing_production() -> Result<crate::conformance::SuiteExecutionResult> {
-    let name = "agent-repairing-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("actual Station required")?;
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &coauth, "repairing-controller", CONTROLLER_DEVICE).await?;
-    let agent =
-        AgentRuntimeSession::establish(station, &coauth, &controller, &account, "repairing-agent")
-            .await?;
-    lifecycle(&controller, &agent, "pause").await?;
-    let paused = authority_facts(&database.connect_url).await?;
+    let deployment = actual_agent_deployment("agent-repairing-production").await?;
+    let station = &deployment.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real Station database")?;
+    let controller = &deployment.controller;
+    let account = &deployment.account;
+    let agent = deployment
+        .paired_agent("repairing-agent", &runtime_operations())
+        .await?;
+    lifecycle(controller, &agent, "pause").await?;
+    let paused = authority_facts(database_url).await?;
     let first =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        pairing_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     ensure!(
-        authority_facts(&database.connect_url).await? == paused,
+        authority_facts(database_url).await? == paused,
         "paused renewal changed lifecycle, keys, grants or accepted Events"
     );
     let first_token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(
@@ -258,11 +249,10 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         code_only_response.status().is_client_error(),
         "the pairing code alone resolved a request"
     );
-    lifecycle(&controller, &agent, "resume").await?;
-    let active = authority_facts(&database.connect_url).await?;
+    lifecycle(controller, &agent, "resume").await?;
+    let active = authority_facts(database_url).await?;
     let pending =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        pairing_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     ensure!(
         pending.bootstrap.pairing_request_id != first.bootstrap.pairing_request_id
             && pending.bootstrap.pairing_code.len() == 8
@@ -274,7 +264,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "renewal reused its handle or returned an invalid code"
     );
     ensure!(
-        authority_facts(&database.connect_url).await? == active,
+        authority_facts(database_url).await? == active,
         "active renewal changed authority before pairing"
     );
     for _ in 0..2 {
@@ -305,7 +295,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "unexpected long pairing TTL"
     );
     tokio::time::sleep(wait + Duration::from_millis(50)).await;
-    let after_expiry = view(&controller, &agent).await?;
+    let after_expiry = view(controller, &agent).await?;
     ensure!(
         after_expiry.agent.lifecycle
             == arkret_models_collaboration::agent_operations::AgentLifecycleState::Active
@@ -320,7 +310,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "replacement expiry removed a current key or yielded a readiness blocker"
     );
     ensure!(
-        authority_facts(&database.connect_url).await? == active,
+        authority_facts(database_url).await? == active,
         "unused replacement expiry changed accepted authority"
     );
     ensure!(
@@ -335,8 +325,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     );
 
     let replacement =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
+        pairing_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
     let original =
         AgentKeyAuthorizePayload::try_from(&replacement.body.authorize_event.event)?.supersedes;
     let wrong_ref = controller
@@ -357,13 +346,13 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         ("extra", extra),
         ("wrong_authorized_event_ref", wrong),
     ] {
-        let invalid = supersedes_request(&replacement, &controller, &agent, set)?;
-        refused_supersedes(&controller, &database.connect_url, &invalid, label).await?;
+        let invalid = supersedes_request(&replacement, controller, &agent, set)?;
+        refused_supersedes(&deployment, database_url, &invalid, label).await?;
     }
     let paired: AgentKeyPairResponseBody = serde_json::from_value(
         expect_json(
-            controller
-                .post("/_arkret/gate/account/agent-key-pair")
+            deployment
+                .pair_request()
                 .header(
                     "Idempotency-Key",
                     replacement.body.authorize_event.event.event_id.as_str(),
@@ -384,8 +373,8 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     .await?;
     let replay: AgentKeyPairResponseBody = serde_json::from_value(
         expect_json(
-            controller
-                .post("/_arkret/gate/account/agent-key-pair")
+            deployment
+                .pair_request()
                 .header(
                     "Idempotency-Key",
                     replacement.body.authorize_event.event.event_id.as_str(),
@@ -401,7 +390,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
             && replay.activation_state == arkret_models_collaboration::agent_operations::AgentKeyPairActivationState::Active,
         "exact pairing retry did not recover the same activated command"
     );
-    let replaced = view(&controller, &agent).await?;
+    let replaced = view(controller, &agent).await?;
     let dots = &replaced
         .key_state
         .as_ref()
@@ -418,7 +407,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
                     .verification_method,
         "replacement did not atomically replace the exact old dot"
     );
-    let conn_url = database.connect_url.clone();
+    let conn_url = database_url.to_owned();
     let superseded = serde_json::to_value(&original)?;
     let replacement_ref = paired.authorize_event_ref.to_string();
     let expected_agent = agent.agent_account.principal_id.to_string();
@@ -454,22 +443,43 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         .validated_runtime_identity()
         .map_err(anyhow::Error::msg)?;
     let payload = AgentKeyAuthorizePayload::try_from(&replacement.body.authorize_event.event)?;
-    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-        agent.agent_account.principal_id.as_str(),
-        station.service_id().as_str(),
-    );
-    coauth.bind_agent_runtime_grant(
-        &grant,
+    coauth_session_evidence::wait_for_issuer_authorization(
+        &deployment.coauth.pg.connect_url,
         &paired.authorize_event_ref,
-        &payload,
-        &replacement.key.verifying_key(),
-    )?;
-    let current = station.client_with_agent_runtime_grant(
-        agent.agent_did.as_str(),
-        "replacement-runtime",
-        grant,
-        replacement.key.clone(),
-    )?;
+    )
+    .await?;
+    let operations = payload
+        .agent_key_scope
+        .actions
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
+        station,
+        deployment.coauth.base_url(),
+        &deployment.coauth.pg.connect_url,
+        &agent.agent_account.principal_id,
+        &paired.authorize_event_ref,
+        &payload.verification_method,
+        &replacement.key,
+        &operations,
+        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+            realm_ids: Vec::new(),
+            strand_ids: Vec::new(),
+            track_names: Vec::new(),
+        },
+    )
+    .await?;
+    let current = station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            "replacement-runtime",
+            replacement.key.clone(),
+            deployment.coauth.base_url(),
+            request,
+            outcome,
+        )
+        .await?;
     ensure!(
         current
             .get("/_arkret/self/device-messages")
@@ -510,11 +520,10 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let stale =
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?;
-    refused_supersedes(&controller, &database.connect_url, &stale.body, "stale").await?;
-    lifecycle(&controller, &agent, "deactivate").await?;
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+        pairing_expiry_evidence::replacement_material(station, controller, account, &agent).await?;
+    refused_supersedes(&deployment, database_url, &stale.body, "stale").await?;
+    lifecycle(controller, &agent, "deactivate").await?;
+    let before = acceptance_rows_with_agent_stores(database_url, true).await?;
     let response = controller
         .post(&format!(
             "/_arkret/self/agents/{}/renew-pairing",
@@ -542,7 +551,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "deactivated renewal omitted its formal reason: {problem:?}"
     );
     ensure!(
-        acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+        acceptance_rows_with_agent_stores(database_url, true).await? == before,
         "deactivated renewal changed full state"
     );
     Ok(crate::conformance::SuiteExecutionResult {

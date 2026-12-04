@@ -237,7 +237,7 @@ pub async fn run_agent_content_direct_production()
         "ak.message.create",
     ])?;
     let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
-    let agent = AgentRuntimeSession::establish_observed(
+    let mut agent = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Coauth {
             base: deployment.coauth.base_url(),
@@ -433,6 +433,7 @@ pub async fn run_agent_content_direct_production()
             .capability_grant_refs
             .is_empty()
     );
+    agent.runtime = write_runtime;
     let plaintext = arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
         "Direct participant content without literal grant",
     ))?;
@@ -470,7 +471,8 @@ pub async fn run_agent_content_direct_production()
     .await?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            write_runtime
+            agent
+                .runtime
                 .post("/_arkret/self/events")
                 .canonical_json(&arkret_wire::EventAdmissionSubmission::new(message.clone()))?,
             StatusCode::OK,

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use arkret_event_draft::EventPayloadExt;
 use cotest::conformance::{
     ALL_AGENT_VECTOR_IDS, ALL_CALL_SIGNAL_VECTOR_IDS, ALL_CALL_STATE_MEDIA_LIFECYCLE_VECTOR_IDS,
@@ -255,7 +255,26 @@ fn relation_structural_realm_named_suite_executes_all_current_cases() -> Result<
         execution.entrypoint,
         "ak.suite.relation.structural_realm.v1"
     );
-    assert_eq!(execution.cases.len(), 3);
+    let fixture = cotest::conformance::load_fixture_value(execution.fixture)?;
+    let declared = fixture["cases"]
+        .as_array()
+        .context("cases")?
+        .iter()
+        .map(|row| &row["case"])
+        .chain(
+            fixture["schema_cases"]
+                .as_array()
+                .context("schema_cases")?
+                .iter()
+                .map(|row| &row["name"]),
+        );
+    assert!(
+        execution
+            .cases
+            .iter()
+            .map(|case| Some(case.case_id.as_str()))
+            .eq(declared.map(Value::as_str))
+    );
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -267,7 +286,33 @@ fn realm_join_candidate_named_suite_executes_all_current_cases() -> Result<()> {
         execution.entrypoint,
         "ak.suite.realm_join_candidate.untrusted_locator.v1"
     );
-    assert_eq!(execution.cases.len(), 36);
+    let fixture = cotest::conformance::load_fixture_value(execution.fixture)?;
+    let mut declared = Vec::new();
+    for field in [
+        "rejected_additional_members",
+        "rejected_locator_arrays",
+        "authority_assertion_cases",
+        "authority_chain_cases",
+    ] {
+        for row in fixture[field].as_array().context("declared join cases")? {
+            declared.push(
+                if field == "rejected_additional_members" {
+                    row
+                } else {
+                    &row["name"]
+                }
+                .as_str()
+                .context("join case name")?,
+            );
+        }
+    }
+    assert!(
+        execution
+            .cases
+            .iter()
+            .map(|case| case.case_id.as_str())
+            .eq(declared)
+    );
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -279,7 +324,17 @@ fn mls_governance_binding_named_suite_executes_all_top_cases() -> Result<()> {
         execution.entrypoint,
         "ak.suite.mls.governance_binding_closure.v1"
     );
-    assert_eq!(execution.cases.len(), 5);
+    let fixture = cotest::conformance::load_fixture_value(execution.fixture)?;
+    let declared = fixture["cases"]
+        .as_array()
+        .context("MLS governance cases")?;
+    assert!(
+        execution
+            .cases
+            .iter()
+            .map(|case| Some(case.case_id.as_str()))
+            .eq(declared.iter().map(|case| case["name"].as_str()))
+    );
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     Ok(())
 }
@@ -440,12 +495,12 @@ fn keypackage_recipient_claim_read_named_suite_executes_every_variant() -> Resul
 fn authority_forward_genesis_material_named_suite_executes_every_variant() -> Result<()> {
     assert_eq!(
         cotest::conformance::VECTOR_ID_AUTHORITY_FORWARD_GENESIS_MATERIAL,
-        "ak.vector.federation.authority_forward_genesis_material.v1"
+        "ak.vector.federation.authority_forward_mls_material.v1"
     );
     let execution = cotest::conformance::run_authority_forward_genesis_material_suite()?;
     assert_eq!(
         execution.entrypoint,
-        "ak.suite.federation.authority_forward_genesis_material.v1"
+        "ak.suite.federation.authority_forward_mls_material.v1"
     );
     assert_eq!(
         executed_cases(&execution),
@@ -456,6 +511,7 @@ fn authority_forward_genesis_material_named_suite_executes_every_variant() -> Re
             ("carried_bytes_address_the_genesis_refs", 3),
             ("member_length_bounds_the_carrier", 4),
             ("addressed_bytes_must_be_the_epoch_zero_public_state", 2),
+            ("every_commit_publishes_exact_post_state", 10),
         ]
     );
     Ok(())

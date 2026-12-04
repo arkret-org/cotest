@@ -18,4 +18,7 @@ pub mod session_grant;
 
 pub use discovery::principal_bridge_contracts_are_discoverable;
 pub use external_webvh_provider::external_webvh_provider_is_discoverable;
-pub use session_grant::session_grant_presentation_uses_configured_coauth_introspection;
+pub use session_grant::{
+    issued_session_grant_uses_configured_coauth_introspection,
+    session_grant_presentation_uses_configured_coauth_introspection,
+};
