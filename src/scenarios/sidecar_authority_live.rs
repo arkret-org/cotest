@@ -122,6 +122,42 @@ async fn run_with_options(
     sync_observer: Option<&dyn SidecarSyncObserver>,
     pending_agent: bool,
 ) -> Result<()> {
+    if let Some(probe) = observer {
+        let deployment = crate::scenarios::agent_runtime_live::actual_agent_deployment(
+            "sidecar-genesis-timestamp",
+        )
+        .await?;
+        let provisioner =
+            crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(&deployment);
+        let controller = Member::from_client(deployment.controller, deployment.account)?;
+        let outsider = Member::provision_native(
+            &deployment.station,
+            &provisioner,
+            "timestamp-outsider",
+            "ak:device:01904100-0000-7000-8000-000000002872",
+        )
+        .await?;
+        let database_url = deployment
+            .station
+            .owned_database_url()
+            .context("real Station database")?
+            .to_owned();
+        let mut servers = TestServerGroup::from_owned_station(deployment.station);
+        return exercise(
+            SidecarStations {
+                servers: &mut servers,
+                database_url: &database_url,
+                fixture_issuer: None,
+                recovery_database: None,
+            },
+            controller,
+            outsider,
+            Some(probe),
+            None,
+            false,
+        )
+        .await;
+    }
     let Some(database) = database(GROUP)? else {
         ensure!(
             observer.is_none() && sync_observer.is_none(),
@@ -183,6 +219,44 @@ async fn run_with_options(
         "ak:device:01904100-0000-7000-8000-000000002872",
     )
     .await?;
+    exercise(
+        SidecarStations {
+            servers: &mut servers,
+            database_url: &database.connect_url,
+            fixture_issuer: Some(&coauth),
+            recovery_database: recovery_database.as_ref().map(|db| db.connect_url.as_str()),
+        },
+        controller,
+        outsider,
+        None,
+        sync_observer,
+        pending_agent,
+    )
+    .await
+}
+
+struct SidecarStations<'a> {
+    servers: &'a mut TestServerGroup,
+    database_url: &'a str,
+    fixture_issuer: Option<&'a MockCoauthIntrospectionServer>,
+    recovery_database: Option<&'a str>,
+}
+
+async fn exercise(
+    hosts: SidecarStations<'_>,
+    controller: Member,
+    outsider: Member,
+    observer: Option<&dyn crate::scenarios::mls_lifecycle_live::MlsGenesisObserver>,
+    sync_observer: Option<&dyn SidecarSyncObserver>,
+    pending_agent: bool,
+) -> Result<()> {
+    let SidecarStations {
+        servers,
+        database_url,
+        fixture_issuer,
+        recovery_database,
+    } = hosts;
+    let station = servers.server(0);
     let realm = RealmId::new(
         create_realm_with_join_rule(&controller.client, "Private Sidecar", "public", &[station])
             .await?,
@@ -208,6 +282,7 @@ async fn run_with_options(
         .pcr_realm_id
         .clone();
     let agent = if pending_agent {
+        let coauth = fixture_issuer.context("pending Agent fixture issuer")?;
         use arkret_wire::ServiceOperationId as Op;
         let mut requested = vec![
             Op::SELF_COMMITTED_EVENT_READ_SCAN_V1,
@@ -247,7 +322,7 @@ async fn run_with_options(
         let mut agent =
             crate::scenarios::agent_runtime_live::AgentRuntimeSession::establish_with_scope(
                 station,
-                &coauth,
+                coauth,
                 &controller.client,
                 &controller.account,
                 "sidecar-pending-reader",
@@ -255,7 +330,7 @@ async fn run_with_options(
             )
             .await?;
         agent.runtime = station
-            .bind_native_host_session(agent.runtime.clone(), &coauth)
+            .bind_native_host_session(agent.runtime.clone(), coauth)
             .await?;
         Some(agent)
     } else {
@@ -349,18 +424,24 @@ async fn run_with_options(
         realm_id: realm.clone(),
         sidecar_id: accepted.sidecar_id,
     };
-    let owner_snapshot = controller
-        .client
-        .sdk()
-        .realm_state_snapshot_head(&realm)
+    let frame =
+        crate::scenarios::protocol_payloads::snapshot_head_disclosure::account_detail_frame(
+            &controller.client,
+            json!({"realm_ids":[realm],"stream_refs":[stream],"max_window_event_count":1}),
+        )
         .await?;
-    ensure!(
-        owner_snapshot
-            .visible_stream_heads
-            .iter()
-            .any(|head| head.stream_ref == stream),
-        "controller snapshot omitted its private native head"
-    );
+    let detail = crate::scenarios::protocol_payloads::snapshot_head_disclosure::realm_detail(
+        &frame,
+        realm.as_str(),
+    )?;
+    let [owner_head] = detail
+        .streams
+        .as_deref()
+        .context("owner private stream windows")?
+    else {
+        bail!("owner's selected private stream head is missing");
+    };
+    ensure!(owner_head.stream_ref == stream);
     let outsider_snapshot = outsider
         .client
         .sdk()
@@ -432,7 +513,9 @@ async fn run_with_options(
                 .is_some_and(|event| event.event_id == attach.event_id)
         );
         ensure!(
-            committed.commit().stream_ref == stream && committed.commit().stream_position == 0,
+            committed.commit().stream_ref == stream
+                && committed.commit().stream_position == 0
+                && committed.commit().commit_id == owner_head.head_commit_ref,
             "Sidecar used parent Realm positions"
         );
         let denial = expect_json(
@@ -510,10 +593,13 @@ async fn run_with_options(
         "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     }))?).await?;
     genesis.scope_ref = scope.clone();
-    crate::harness::refresh_typed_event_proof(&mut genesis)?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut genesis,
+        controller.key.to_bytes(),
+    )?;
     if let Some(probe) = observer {
         probe
-            .before(&controller, &mut genesis, &database.connect_url)
+            .before(&controller, &mut genesis, database_url)
             .await?;
     }
     if let Some(probe) = sync_observer {
@@ -528,19 +614,11 @@ async fn run_with_options(
     .await?;
     if let Some(probe) = sync_observer {
         probe
-            .after_genesis(
-                &controller,
-                &outsider,
-                &genesis,
-                &group,
-                &database.connect_url,
-            )
+            .after_genesis(&controller, &outsider, &genesis, &group, database_url)
             .await?;
     }
     if let Some(probe) = observer {
-        probe
-            .after(&controller, &genesis, &database.connect_url)
-            .await?;
+        probe.after(&controller, &genesis, database_url).await?;
         servers.server_mut(0).restart_external_process().await?;
         probe.after_restart(&controller).await?;
     }
@@ -631,8 +709,8 @@ async fn run_with_options(
                     &mut agent_group,
                     &accepted,
                     PrivateAgentReadyContext {
-                        coauth: &coauth,
-                        database_url: &database.connect_url,
+                        coauth: fixture_issuer.context("sync observer fixture issuer")?,
+                        database_url,
                     },
                 )
                 .await?;
@@ -643,12 +721,10 @@ async fn run_with_options(
             .after_station_checks(
                 &controller,
                 &genesis,
-                &coauth,
-                &database.connect_url,
-                recovery_database
-                    .as_ref()
-                    .map(|database| database.connect_url.as_str()),
-                &mut servers,
+                fixture_issuer.context("sync observer fixture issuer")?,
+                database_url,
+                recovery_database,
+                servers,
             )
             .await?;
     }

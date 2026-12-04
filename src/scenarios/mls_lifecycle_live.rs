@@ -321,6 +321,7 @@ async fn run_lifecycle(
         Some(MlsApiCase::MarkerPrivacy) => Some("api-mls-marker-privacy"),
         Some(MlsApiCase::Discussion) => Some("api-mls-discussion"),
         Some(MlsApiCase::ReceiptSignals) => Some("api-mls-receipt-signals"),
+        None if genesis_observer.is_some() => Some("mls-genesis-timestamp"),
         None if private_join.is_some() => Some("native-private-join"),
         None if !station_options.is_empty() => Some("native-call-consent"),
         None if observer.is_none()
