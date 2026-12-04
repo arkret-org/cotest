@@ -24,6 +24,7 @@ async fn rejected_locally(
     scope: &garth::CursorScope,
     event: &Value,
     positive: &garth::CommittedDelta,
+    accepted: &garth::RealmProjectionState,
 ) -> Result<usize> {
     let before = std::fs::read(path)?;
     let queued = json!({"request": {"event": event}, "event_id": event["event_id"],
@@ -34,9 +35,7 @@ async fn rejected_locally(
     );
     let mut assertions = 2;
     if let Ok(event) = serde_json::from_value::<arkret_wire::Event>(event.clone()) {
-        let mut projection = garth::RealmProjectionState::default();
-        projection.apply(positive)?;
-        let previous = projection.clone();
+        let mut projection = accepted.clone();
         let mut delta = positive.clone();
         if let arkret_wire::CommittedEventView::Full(full) = &mut delta.view {
             full.event = event.clone();
@@ -49,7 +48,7 @@ async fn rejected_locally(
             "wrong reducer refusal: {error}"
         );
         ensure!(
-            projection == previous,
+            &projection == accepted,
             "refused Event changed the real client projection"
         );
         ensure!(
@@ -183,15 +182,33 @@ pub async fn run_sdk_precheck_production() -> Result<SuiteExecutionResult> {
     base.payload.get_mut("object").unwrap()["created_at"] = json!(at);
     crate::harness::refresh_typed_event_proof(&mut base)?;
     arkret_event_draft::validate_event_for_submit(&base)?;
+    let snapshot = super::strand_watch_live::signed_snapshot(&client, &base.realm_id).await?;
+    let mut accepted = garth::RealmProjectionState::default();
+    accepted.install_snapshot(snapshot)?;
     let positive = submit_and_expect_commit(&client, &account, DEVICE, &base).await?;
+    let head = accepted
+        .tail(&positive.stream_ref)
+        .context("signed member snapshot omitted the positive event stream")?;
+    let page = client
+        .sdk()
+        .scan_commit_stream(&StreamScanRequestBody {
+            realm_id: base.realm_id.clone(),
+            stream_ref: positive.stream_ref.clone(),
+            direction: StreamScanDirection::After(Some(head)),
+            limit: 1,
+        })
+        .await?;
+    let [view] = page.committed_events.as_slice() else {
+        anyhow::bail!("missing first committed view following the member's signed snapshot");
+    };
+    let delta =
+        garth::CommittedDelta::from_committed_event_view(base.realm_id.clone(), view.clone())?;
+    ensure!(
+        delta.commit() == &positive && delta.event() == Some(&base),
+        "backfill differs from the accepted positive Event and Commit"
+    );
+    accepted.apply(&delta)?;
     let live_base = serde_json::to_value(&base)?;
-    let delta = garth::CommittedDelta::from_committed_event_view(
-        base.realm_id.clone(),
-        arkret_wire::CommittedEventView::Full(arkret_wire::CommittedEventFullView {
-            event: base.clone(),
-            commit: positive.clone(),
-        }),
-    )?;
     let native = tempfile::tempdir()?;
     let path = native.path().join("sdk-admission.json");
     let store = garth::FileStore::open(&path)?;
@@ -238,12 +255,13 @@ pub async fn run_sdk_precheck_production() -> Result<SuiteExecutionResult> {
         }
         rejected(&client, &base, &live, &database.connect_url, &realm).await?;
         let mut assertions = 7
-            + rejected_locally(&store, &path, &scope, &raw, &delta).await?
-            + rejected_locally(&store, &path, &scope, &live, &delta).await?;
+            + rejected_locally(&store, &path, &scope, &raw, &delta, &accepted).await?
+            + rejected_locally(&store, &path, &scope, &live, &delta, &accepted).await?;
         if id == NO_REPAIR {
-            assertions += rejected_locally(&store, &path, &scope, &live, &delta).await?;
+            assertions += rejected_locally(&store, &path, &scope, &live, &delta, &accepted).await?;
             let reopened = garth::FileStore::open(&path)?;
-            assertions += rejected_locally(&reopened, &path, &scope, &live, &delta).await?;
+            assertions +=
+                rejected_locally(&reopened, &path, &scope, &live, &delta, &accepted).await?;
             rejected(&client, &base, &live, &database.connect_url, &realm).await?;
             group.server_mut(0).restart_external_process().await?;
             rejected(&client, &base, &live, &database.connect_url, &realm).await?;
