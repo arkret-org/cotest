@@ -193,12 +193,13 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
         "temporarily_unavailable",
     )
     .await?;
-    coauth.bind_founding_device_grant(
+    coauth.bind_browser_device_grant(
         &session_grant,
         &principal_core_id,
         &device_id,
         principal.founding_authorize_event_id.as_str(),
         &holder_key.verifying_key(),
+        "01ARZ3NDEKTSV4RRFFQ69G5FAV",
     )?;
 
     // §3.3 presentation: `Authorization: DPoP <opaque credential>` plus a
