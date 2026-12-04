@@ -85,7 +85,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         bob.put(path).json(&AccountDataReplaceRequestBody {
             set_event: arkret_wire::EventAdmissionSubmission::new(rules_written),
         }),
-        StatusCode::CREATED,
+        StatusCode::OK,
     )
     .await?;
     assert_eq!(written["revision"], 1);
