@@ -20,6 +20,20 @@ async fn wait_for_fresh_transport_signature() {
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
 }
 
+// Keep only transfer counts in a failure message; provider observations contain credentials.
+fn notify_failure(stage: &str, gateway: &NativeFloria) -> String {
+    let Ok(observed) = gateway.observations() else {
+        return format!("{stage}: Gateway observations unavailable");
+    };
+    let count = |rows: &Value| rows.as_array().map(Vec::len);
+    format!(
+        "{stage}: completed Gateway exchanges {:?}, provider connections {:?}, provider requests {:?}",
+        count(&observed["forwarded"]),
+        count(&observed["provider"]["connect_observations"]),
+        count(&observed["provider"]["provider_received"]),
+    )
+}
+
 async fn footprint(station: &ArkretServer, gateway: &NativeFloria) -> Result<Value> {
     let station = station
         .owned_database_url()
@@ -291,7 +305,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(changed_exchange.len()==1 && changed_exchange[0]["status"]==409 && changed_exchange[0]["response"]["type"]=="https://arkret.org/problems/duplicate_conflict" && installed==after_changed,"changed registration did not fail with exact conflict and zero writes");
         let notify: PushNotifyRequestBody = serde_json::from_value(json!({"notification":{"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"device_id":registration.device_id}]}}))?;
         let notify_key = format!("native-notify-{}",uuid::Uuid::new_v4().simple());
-        let notified:PushNotifyResponseBody = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
+        let notified:PushNotifyResponseBody = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await.with_context(|| notify_failure("first notification for the active registration",&gateway))?;
         let notify_exchange = record_forwarded(&gateway,&mut cursor)?;
         ensure!(notified.push_target_id==registered.push_target_id && notified.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::accepted(registration.device_id.clone())],"native notify did not accept the actual installed Device");
         let after_notify = footprint(&source.station,&gateway).await?;
@@ -299,7 +313,7 @@ pub(super) async fn run() -> Result<()> {
         let received = provider_after_notify["provider_received"].as_array().context("actual provider boundary")?;
         ensure!(received.len()==1 && received[0]["uri"].as_str().context("provider route")?.ends_with(&push_key) && received[0]["body"]["push_target_id"]==json!(registered.push_target_id) && received[0]["body"]["wakeup_kind"]=="message" && received[0]["body"].get("actor_id").is_none() && received[0]["body"].get("account_id").is_none() && received[0]["body"].get("realm_id").is_none(),"provider did not receive the exact opaque installed route and blind wakeup");
         wait_for_fresh_transport_signature().await;
-        let duplicate = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
+        let duplicate = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await.with_context(|| notify_failure("notification retry for the active registration",&gateway))?;
         let duplicate_exchange = record_forwarded(&gateway,&mut cursor)?;
         let provider_after_duplicate = gateway.observations()?["provider"].clone();
         ensure!(duplicate==notified && provider_after_duplicate["provider_received"]==provider_after_notify["provider_received"] && footprint(&source.station,&gateway).await?==after_notify,"exact notify retry changed the cached outcome, durable footprint or dispatched twice");
@@ -318,7 +332,7 @@ pub(super) async fn run() -> Result<()> {
         let revive_exchange = record_forwarded(&gateway,&mut cursor)?;
         let after_revive = footprint(&source.station,&gateway).await?;
         ensure!(revive_exchange.len()==1 && revive_exchange[0]["status"]==409 && revive_exchange[0]["response"]["type"]=="https://arkret.org/problems/duplicate_conflict" && after_revoke==after_revive,"terminal revoke did not preserve its zero-write active replay refusal");
-        let revoked_notify = source_client.push_notify(&notify,&format!("revoked-{notify_key}"),source.station.service_id(),&gateway.identity.service_id).await?;
+        let revoked_notify = source_client.push_notify(&notify,&format!("revoked-{notify_key}"),source.station.service_id(),&gateway.identity.service_id).await.with_context(|| notify_failure("notification following revocation",&gateway))?;
         let revoked_notify_exchange = record_forwarded(&gateway,&mut cursor)?;
         ensure!(revoked_notify.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::rejected(registration.device_id.clone(),arkret_models_integration::PushNotifyReasonCode::PushTargetUnknown,None)] && gateway.observations()?["provider"]["provider_received"]==provider_after_notify["provider_received"] && after_revoke==footprint(&source.station,&gateway).await?,"revoked target was dispatched or mutated durable facts");
         ensure!(initial["canonical_events"]==after_revive["canonical_events"] && initial["realm_commits"]==after_revive["realm_commits"],"service-local push effects changed canonical governance originals");
