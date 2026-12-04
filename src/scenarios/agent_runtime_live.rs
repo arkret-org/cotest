@@ -55,7 +55,9 @@ use crate::scenarios::human_device_producer_live::{database, standard_client, st
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 
 mod watch_evidence;
-pub use watch_evidence::{run_registered_agent_watch_live, run_registered_watch_authorization_source};
+pub use watch_evidence::{
+    run_registered_agent_watch_live, run_registered_watch_authorization_source,
+};
 mod act_on_behalf_conjunction;
 mod act_on_behalf_evidence;
 mod binding_evidence;
@@ -94,7 +96,9 @@ mod pcr_evidence;
 pub use pcr_backup::run_agent_pcr_backup;
 mod recovery_preparation;
 mod recovery_roster;
-pub use recovery_preparation::{run_agent_recovery_preparation, run_agent_recovery_roster};
+pub use recovery_preparation::{
+    run_agent_recovery_preparation, run_agent_recovery_roster, run_current_endpoint_recovery_roster,
+};
 mod presence_evidence;
 mod privacy_evidence;
 mod provision_conjunction;

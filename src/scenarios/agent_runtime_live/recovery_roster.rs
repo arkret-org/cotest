@@ -173,6 +173,7 @@ impl Realm {
         }
         let (add, _) =
             add_result.context("governor adds the original runtime with H's signed claim")?;
+        eprintln!("authorized_roster_stage=original_welcome_consumed");
         Ok(Joined {
             realm: self,
             add,
@@ -186,6 +187,7 @@ impl Joined {
         mut self,
         agent: &AgentRuntimeSession,
         inventory: &ContentRecoveryInventory,
+        check_incomplete_material: bool,
     ) -> Result<()> {
         let governor = &self.realm.governor;
         let scope = self.add.event.scope_ref.clone();
@@ -238,6 +240,7 @@ impl Joined {
         )
         .await?;
         human::ensure_commit_signed_by(&external.commit, &governor.station)?;
+        eprintln!("authorized_roster_stage=external_commit");
         let mut bindings = self.established.verified_leaf_bindings()?;
         let (info, tree) = candidate.public_group_state_bytes()?;
         let new_leaf = arkret::MlsPublicGroupTracker::from_external(
@@ -291,6 +294,7 @@ impl Joined {
         )
         .await?;
         human::ensure_commit_signed_by(&removed.commit, &governor.station)?;
+        eprintln!("authorized_roster_stage=remove_old_leaf");
         group.install_accepted_commit(&removed, &middle)?;
         self.established
             .install_accepted_commit(&removed, &middle)?;
@@ -382,34 +386,36 @@ impl Joined {
             arkret::verify_mls_recovery_roster_path(record, &base_material)?;
             let materials =
                 std::collections::BTreeMap::from([(commit_event.event_id.clone(), base_material)]);
-            ensure!(
-                arkret::install_verified_mls_self_roster_bindings_with_recovery(
-                    verifier,
-                    std::slice::from_ref(&page),
-                    &req,
-                    &first,
-                    &Default::default()
-                )
-                .is_err()
-            );
-            let mut wrong = page.clone();
-            wrong
-                .recovery_signing_keys
-                .as_mut()
-                .context("projected keys")?[0]
-                .public_key_base64url =
-                arkret_wire::Base64UrlString::new(old.endpoint.signature_key_base64url.clone())
-                    .map_err(anyhow::Error::msg)?;
-            ensure!(
-                arkret::install_verified_mls_self_roster_bindings_with_recovery(
-                    verifier,
-                    &[wrong],
-                    &req,
-                    &first,
-                    &materials
-                )
-                .is_err()
-            );
+            if check_incomplete_material {
+                ensure!(
+                    arkret::install_verified_mls_self_roster_bindings_with_recovery(
+                        verifier,
+                        std::slice::from_ref(&page),
+                        &req,
+                        &first,
+                        &Default::default()
+                    )
+                    .is_err()
+                );
+                let mut wrong = page.clone();
+                wrong
+                    .recovery_signing_keys
+                    .as_mut()
+                    .context("projected keys")?[0]
+                    .public_key_base64url =
+                    arkret_wire::Base64UrlString::new(old.endpoint.signature_key_base64url.clone())
+                        .map_err(anyhow::Error::msg)?;
+                ensure!(
+                    arkret::install_verified_mls_self_roster_bindings_with_recovery(
+                        verifier,
+                        &[wrong],
+                        &req,
+                        &first,
+                        &materials
+                    )
+                    .is_err()
+                );
+            }
             arkret::install_verified_mls_self_roster_bindings_with_recovery(
                 verifier,
                 &[page],
@@ -427,6 +433,7 @@ impl Joined {
                     && leaves.iter().all(|l| l.leaf_index != old.leaf_index)
             );
         }
+        eprintln!("authorized_roster_stage=both_verified_rosters");
         Ok(())
     }
 }
