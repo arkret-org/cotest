@@ -443,8 +443,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await expect(sentImage).toHaveCount(0);
     await alice.navigateWithinApp(chatRoute(before.strand));
     await expect(sentImage).toBeVisible();
-    await expect.poll(() => abaDiscarded, {timeout: 30_000}).toBe(true);
     releaseAba();
+    await expect.poll(() => abaDiscarded, {timeout: 30_000}).toBe(true);
     alice.page.off("console", observeAbaDiscard);
     await alice.page.unroute(uploadPattern);
     const aba = (await holderAttachments(alice.page)).find(o => o.filename === "target-aba.png")!;
