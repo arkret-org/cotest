@@ -478,8 +478,8 @@ pub async fn run_account_blocklist_case4_federated_boundary_slice() -> Result<()
     use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
     use crate::scenarios::cross_station_mls_welcome::join_through_invite;
     use crate::scenarios::human_device_producer_live::{
-        create_realm_with_join_rule, database, grant_message_create, station_env,
-        wait_for_committed,
+        create_realm_with_join_rule, database, grant_realm_actions, station_env,
+        wait_for_committed, wait_for_signed_member_cut,
     };
     use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
     use crate::scenarios::mls_lifecycle_live::Member;
@@ -534,7 +534,14 @@ pub async fn run_account_blocklist_case4_federated_boundary_slice() -> Result<()
         'd',
     )
     .await?;
-    grant_message_create(&holder.client, holder_station, &realm, &sender.account).await?;
+    let grant = grant_realm_actions(
+        &holder.client,
+        holder_station,
+        &realm,
+        &sender.account,
+        &[arkret_wire::CapabilityActionId::MESSAGE_CREATE],
+    )
+    .await?;
 
     block_direct_peer(&holder, &sender).await?;
     let (holder_value, holder_ledger, holder_writes) =
@@ -551,6 +558,14 @@ pub async fn run_account_blocklist_case4_federated_boundary_slice() -> Result<()
         "private blocklist target escaped the holder's encrypted Account Data lane"
     );
 
+    wait_for_signed_member_cut(
+        &sender.client,
+        &holder.client,
+        holder_station.service_id(),
+        &realm,
+        &grant,
+    )
+    .await?;
     let blocked = observed_shared_message(
         &sender.client,
         &realm,
@@ -573,6 +588,14 @@ pub async fn run_account_blocklist_case4_federated_boundary_slice() -> Result<()
         persisted_snapshot(&sender_database.connect_url).await?.2 == 0,
         "private unblock revision appeared in the sender Station"
     );
+    wait_for_signed_member_cut(
+        &sender.client,
+        &holder.client,
+        holder_station.service_id(),
+        &realm,
+        commit,
+    )
+    .await?;
     let unblocked = observed_shared_message(
         &sender.client,
         &realm,

@@ -97,24 +97,10 @@ async fn install_member_cut(
     else {
         anyhow::bail!("the owner message has no accepted governance Commit");
     };
-    let realm = arkret_wire::RealmId::new(realm)?;
-    let snapshot =
-        crate::scenarios::human_device_producer_live::wait_for_member_snapshot(member, &realm)
-            .await?;
-    snapshot.require_full_recovery()?;
-    crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
-        .await?;
-    ensure!(
-        snapshot.realm_id == realm
-            && snapshot
-                .visible_stream_heads
-                .iter()
-                .any(|head| head.stream_ref == commit.stream_ref
-                    && head.stream_position == commit.stream_position
-                    && head.commit_id == commit.commit_id),
-        "the member's signed snapshot does not cover the owner's last committed message"
-    );
-    Ok(())
+    crate::scenarios::human_device_producer_live::wait_for_signed_member_cut(
+        member, owner, governor, realm, &commit,
+    )
+    .await
 }
 
 pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> Result<()> {
