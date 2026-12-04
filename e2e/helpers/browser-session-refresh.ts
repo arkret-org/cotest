@@ -86,8 +86,8 @@ export function observeBrowserSessionRefresh(
   };
   const onRequest = (request: Request) => {
     const url = new URL(request.url());
-    if (closed || request.method() !== "POST" || url.origin !== issuerOrigin ||
-        url.pathname !== "/_arkret/gate/account/session-grants/refresh") return;
+    if (closed || url.origin !== issuerOrigin ||
+        `${request.method()} ${url.pathname}` !== "POST /_arkret/gate/account/session-grants/refresh") return;
     const refresh = acceptRefresh(request);
     pending.add(refresh);
     void refresh.then(() => pending.delete(refresh));

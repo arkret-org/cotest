@@ -135,6 +135,27 @@
       "method": "POST",
       "path": "/_arkret/self/keys/backup-series/erase",
       "reason": "The exact retired erase probe requires 404/unrecognized_endpoint and an unchanged backup listing; erase_old_material belongs only to the durable transaction worker, with no public self HTTP binding."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account_data",
+      "reason": "The account-data scenario requires 404/unrecognized_endpoint from this retired underscore spelling before exercising the registered hyphenated account-data operation."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "GET",
+      "path": "/_arkret/self/account_data/{}",
+      "reason": "The account-data scenario requires 404/unrecognized_endpoint from this retired underscore spelling before exercising the registered hyphenated account-data operation."
+    },
+    {
+      "source": "cotest",
+      "source_file": "src/scenarios/protocol_payloads/events_keys_setup.rs",
+      "method": "PUT",
+      "path": "/_arkret/self/account_data/{}",
+      "reason": "The account-data scenario requires 404/unrecognized_endpoint from this retired underscore spelling before exercising the registered hyphenated account-data operation."
     }
   ]
 }

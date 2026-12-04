@@ -116,18 +116,19 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
     let body = AccountDataReplaceRequestBody {
         set_event: arkret_wire::EventAdmissionSubmission::new(set),
     };
-    let retired_path = format!("/_arkret/self/account_data/{key}");
     for request in [
         actor.get("/_arkret/self/account_data").header(
             arkret_http_client::HEADER_OPERATION,
             "ak.self.account_data.read.list.v1",
         ),
-        actor.get(&retired_path).header(
-            arkret_http_client::HEADER_OPERATION,
-            "ak.self.account_data.resource.get.v1",
-        ),
         actor
-            .put(&retired_path)
+            .get(&format!("/_arkret/self/account_data/{key}"))
+            .header(
+                arkret_http_client::HEADER_OPERATION,
+                "ak.self.account_data.resource.get.v1",
+            ),
+        actor
+            .put(&format!("/_arkret/self/account_data/{key}"))
             .header(
                 arkret_http_client::HEADER_OPERATION,
                 "ak.self.account_data.resource.replace.v1",

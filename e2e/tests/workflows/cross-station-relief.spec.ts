@@ -125,7 +125,9 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
             if (path.startsWith("/_arkret/self/") && response.status() === 200) {
               const key = `${response.request().method()} ${path}`;
               completedReads.set(key, (completedReads.get(key) ?? 0) + 1);
-              if (["/_arkret/self/streams/scan", "/_arkret/self/streams/event", "/_arkret/self/account/sync"].includes(path)) {
+              const original = response.request().method() === "GET" && path.startsWith("/_arkret/self/committed-events/")
+                && /^ak(?::|%3a)event(?::|%3a)[A-Za-z0-9_-]{44}$/i.test(path.slice(path.lastIndexOf("/") + 1));
+              if (key === "POST /_arkret/self/streams/scan" || original) {
                 const body = await response.json().catch(() => undefined);
                 const visit = (value: unknown, depth: number) => {
                   if (depth > 10 || !value || typeof value !== "object") return;
