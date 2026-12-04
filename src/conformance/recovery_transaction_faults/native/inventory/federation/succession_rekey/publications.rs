@@ -12,7 +12,7 @@ fn variant(name: &str) -> Result<Value> {
     let fixture = crate::conformance::load_fixture_value(FIXTURE)?;
     ensure!(
         fixture["runner"]["entrypoint"]
-            == crate::conformance::AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT
+            == crate::conformance::authority_forward_mls_material::ENTRYPOINT
     );
     let group = fixture["cases"]
         .as_array()
