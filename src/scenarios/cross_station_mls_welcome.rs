@@ -623,13 +623,33 @@ async fn forwarded_add(
         )
         .await?;
     let welcome = signed_welcome(adder, &commit_event, added, &add.welcome)?;
-    let commit = submit_mls_commit(adder, &commit_event, std::slice::from_ref(&welcome)).await?;
+    let commit = submit_mls_commit_with_group_state(
+        adder,
+        &commit_event,
+        std::slice::from_ref(&welcome),
+        true,
+    )
+    .await?;
     Ok((commit_event, welcome, outcome, bytes, commit))
 }
 
 /// An exact remote command is recovered from both real durable ledgers after
 /// its signed deadline and after restarting both Stations.
 pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
+    expired_claim_recovery(ClaimRecoveryChecks::Full).await
+}
+
+pub async fn reserved_claim_cold_reads() -> Result<()> {
+    expired_claim_recovery(ClaimRecoveryChecks::OriginalReads).await
+}
+
+#[derive(Clone, Copy)]
+enum ClaimRecoveryChecks {
+    OriginalReads,
+    Full,
+}
+
+async fn expired_claim_recovery(checks: ClaimRecoveryChecks) -> Result<()> {
     let source_database = database(GROUP)?.context("claim recovery requires source PostgreSQL")?;
     let destination_database =
         database(GROUP)?.context("claim recovery requires destination PostgreSQL")?;
@@ -650,38 +670,30 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         Member::provision(group.server(0), &coauth, "recovery-source", ALICE_DEVICE).await?;
     let bob = Member::provision(group.server(1), &coauth, "recovery-target", BOB_DEVICE).await?;
     create_human_actor_profile(&bob.client, "Recovery Target").await?;
-    let realm = create_realm_with_join_rule(
-        &alice.client,
-        "Claim recovery",
-        "invite",
-        &[group.server(0), group.server(1)],
-    )
-    .await?;
-    join_through_invite(
-        &alice,
-        group.server(0),
-        &bob,
-        &realm,
-        "ak:request:019b0000-0000-7000-8000-000000002709",
-        'b',
-    )
-    .await?;
-    let realm_id = RealmId::new(realm)?;
-    let mls_group = ScopeRef::Realm {
-        realm_id: realm_id.clone(),
-    }
-    .canonical_mls_group_id()?;
+    let realm = RealmId::new(
+        create_realm_with_join_rule(
+            &alice.client,
+            "Claim recovery",
+            "public",
+            &[group.server(0), group.server(1)],
+        )
+        .await?,
+    )?;
+    crate::conformance::recovery_transaction_faults::activate_recovery_group(&alice, &realm)
+        .await?;
+    let scope = ScopeRef::realm(realm);
+    let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    ensure!(base.epoch == 0);
     publish_one(&bob).await?;
-    let request = claim_request_between(
-        &alice,
+    let request = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
         group.server(0),
         group.server(1),
+        &alice,
         &bob,
-        &realm_id,
-        mls_group.as_str(),
-        [0x73; 16],
+        &base,
         ChronoDuration::seconds(30),
-    )?;
+    )
+    .await?;
     let original = loop {
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         if status == StatusCode::OK {
@@ -695,6 +707,13 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let original: KeyPackagesClaimResponseBody = serde_json::from_slice(&original)?;
+    original.validate_shape()?;
+    ensure!(
+        original.claim_receipt.request == request.unsigned_request()
+            && original.claim_request_id == request.claim_request_id
+            && original.claims.len() == 1
+            && original.claims[0].actor_id == bob.actor
+    );
     while Utc::now() <= request.expires_at {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -711,6 +730,52 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             "expired source relay recovery cold={cold}: {status} {}",
             String::from_utf8_lossy(&bytes)
         );
+        if matches!(checks, ClaimRecoveryChecks::OriginalReads) {
+            let query = PeerKeyPackagesClaimQueryRequestBody {
+                claim_request_id: request.claim_request_id.clone(),
+                request_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
+                    &request,
+                )?)?,
+            };
+            let destination = group.server(1);
+            let (status, raw) = destination
+                .signed_peer_post(
+                    group.server(0),
+                    PEER_CLAIM_QUERY,
+                    &arkret_canonical::canonical_json_bytes(&query)?,
+                    destination.service_id(),
+                )
+                .await?;
+            ensure!(
+                status == StatusCode::OK,
+                "expired destination query cold={cold}: {status} {}",
+                String::from_utf8_lossy(&raw)
+            );
+            let view = peer_view(&raw)?;
+            ensure!(
+                view.claim_request_id == request.claim_request_id
+                    && view.state == PeerKeyPackagesClaimQueryState::Revoked
+                    && serde_json::to_value(&view.claim_outcome)?
+                        == serde_json::to_value(Some(&original))?
+            );
+            let terminal = serde_json::to_value(
+                view.terminal_receipt
+                    .context("missing destination terminal receipt")?,
+            )?;
+            if let Some(first) = &first_terminal {
+                ensure!(
+                    *first == terminal,
+                    "cold read changed the destination terminal receipt"
+                );
+            } else {
+                first_terminal = Some(terminal);
+            }
+            eprintln!(
+                "recovered reserved claim {} from source and destination cold={cold}",
+                request.claim_request_id
+            );
+            continue;
+        }
         let (status, bytes) = peer_post(
             group.server(1),
             group.server(0),
@@ -815,14 +880,24 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
 }
 
 pub async fn cross_station_mls_welcome_run() -> Result<()> {
-    cross_station_mls_welcome_original_run().await
+    cross_station_mls_welcome_original_run(WelcomeChecks::Full).await
 }
 
 pub async fn cross_station_native_add_roster_run() -> Result<()> {
     cross_station_native_add_roster_direct_run().await
 }
 
-async fn cross_station_mls_welcome_original_run() -> Result<()> {
+pub async fn two_member_welcomes() -> Result<()> {
+    cross_station_mls_welcome_original_run(WelcomeChecks::MemberWelcomes).await
+}
+
+#[derive(Clone, Copy)]
+enum WelcomeChecks {
+    MemberWelcomes,
+    Full,
+}
+
+async fn cross_station_mls_welcome_original_run(checks: WelcomeChecks) -> Result<()> {
     let Some(governance_database) = database(GROUP)? else {
         return Ok(());
     };
@@ -1076,6 +1151,10 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         &second_accepted,
     )?;
     ensure!(dave_group.epoch() == 2, "Dave did not join at epoch 2");
+
+    if matches!(checks, WelcomeChecks::MemberWelcomes) {
+        return Ok(());
+    }
 
     // (4) Dave signs a replacement for his accepted Add. Alice claims on his own
     //     Station: X durably relays her self claim, Y executes it as the
