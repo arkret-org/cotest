@@ -1,6 +1,6 @@
 //! Native three-Station exclusion, recovery and exact replay.
 mod admission;
-pub(crate) use admission::reserved_remote_claim;
+pub(crate) use admission::{reserved_directed_claim, reserved_remote_claim};
 mod approval;
 mod concurrent;
 mod intake;
