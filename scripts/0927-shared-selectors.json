@@ -1,0 +1,249 @@
+{
+  "status": "plan_only",
+  "candidate_snapshot": {
+    "cotest": "8cd51a8ed5704e791195a8040e15cf5bdba03786",
+    "coland": "c8466abcdd0eab6221055c3c425ef1db692c93ac"
+  },
+  "groups": [
+    {
+      "stage": "0m",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-products-freeze.json",
+      "freeze_sha256": "55060304349d3cd4e6bfc9d6b36c5a6f2546bd49d1b7bf476e0f1264dc4c5b05",
+      "cotest": "1b6a0c293308f883b48557dcebd86226a0ddc43b",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": []
+    },
+    {
+      "stage": "0n",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-sincejoin-freeze.json",
+      "freeze_sha256": "3baf17fffbdcd244913985c29041f690e3fa7d79b95a45bf4e6f48a867235534",
+      "cotest": "1b6a0c293308f883b48557dcebd86226a0ddc43b",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "cross_station_invite_join",
+          "selector": "since_join_current_reaction_keeps_old_add_below_the_history_floor",
+          "source": "tests/cross_station_invite_join.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0o",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-contact-freeze.json",
+      "freeze_sha256": "d482f45cd3ed2739bc90a9f9391641a8470c1d2fcd4f3b609eb7becc071c0e0e",
+      "cotest": "b72a04d3803fb5ac3e13c5a9a0676bc6f2ec84c4",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "direct_conversation_founding_live",
+          "selector": "cross_station_contact_round_founds_direct_conversation",
+          "source": "tests/direct_conversation_founding_live.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0p",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-idempotency-freeze.json",
+      "freeze_sha256": "892d3bb6eb7ca2f8d8405ce2341762d22daaff299b6bf74125ab4b91506abd7f",
+      "cotest": "1b6a0c293308f883b48557dcebd86226a0ddc43b",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "event_idempotency_replay",
+          "selector": "duplicate_event_submit_is_idempotent_and_projects_once",
+          "source": "tests/event_idempotency_replay.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "event_idempotency_replay",
+          "selector": "concurrent_event_retransmission_accepts_once_and_allows_the_next_write",
+          "source": "tests/event_idempotency_replay.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0q",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-mimi-freeze.json",
+      "freeze_sha256": "6805aa3a70509634c51227e085fc2a7627cef617ea6c175f655fcbd77ffbc22e",
+      "cotest": "072415ea7c19d114654823fc741ca9de585cc1c1",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "mimi_native_group_bindings",
+          "selector": "two_rooms_read_their_own_accepted_mls_genesis_and_mimi_binding",
+          "source": "tests/mimi_native_group_bindings.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0r",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-publicasset-freeze.json",
+      "freeze_sha256": "e2317b8e93429fed2b9ab4dd8b3e541c0a4c886e52d6599b3ed07d6e75cc63ce",
+      "cotest": "de3c13179661026d9b5dbe27836ec1d26f1f6b02",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "mimi_public_object_download",
+          "selector": "registered_anonymous_reader_downloads_the_issued_public_object",
+          "source": "tests/mimi_public_object_download.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0s",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-standalonesidecar-freeze.json",
+      "freeze_sha256": "2a5cee59621b9a0d4f725cbe8ddd1ebdd11dc8fdcfcd4f3b97d73e5b9951f6cc",
+      "cotest": "a74e04b6354ec2a70cf6ce9ca4faccf3f84cdf94",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "sidecar_authority_live",
+          "selector": "pending_agent_sidecar_http_reads_disclose_handshakes_without_private_content",
+          "source": "tests/sidecar_authority_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "sidecar_authority_live",
+          "selector": "sidecar_ensure_replay_and_private_native_disclosure_are_real",
+          "source": "tests/sidecar_authority_live.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0t",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-signal-freeze.json",
+      "freeze_sha256": "501ebcde81256bcd65ce80a3c3093e53dd45bf8c9504476c3608b97b9a1dc2c1",
+      "cotest": "b5c6e4b68618da46c429cfd42f95e703c3df351a",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "signal_same_actor_live",
+          "selector": "same_account_devices_use_independent_signal_domains_on_real_stations",
+          "source": "tests/signal_same_actor_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "signal_terminal_live",
+          "selector": "queued_and_delayed_signal_after_last_member_ban",
+          "source": "tests/signal_terminal_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "signal_terminal_live",
+          "selector": "queued_and_delayed_signal_after_tombstone_on_websocket",
+          "source": "tests/signal_terminal_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "signal_live",
+          "selector": "accepted_signal_self_peer_recipient_and_read_only_denials",
+          "source": "tests/signal_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "signal_remaining_member_live",
+          "selector": "joined_member_receives_new_epoch_signal_after_other_member_is_banned",
+          "source": "tests/signal_remaining_member_live.rs"
+        },
+        {
+          "package": "cotest",
+          "target": "signal_remaining_member_live",
+          "selector": "joined_member_receives_new_epoch_signal_after_other_member_leaves",
+          "source": "tests/signal_remaining_member_live.rs"
+        }
+      ]
+    },
+    {
+      "stage": "0u",
+      "original_freeze": "fixed-joint-plan/110-a01155/station-a01155-watchsource-freeze.json",
+      "freeze_sha256": "4e8c0ec587c419d9737e8df1a66a45b7ace734e1a2d56d6b9c6a428cb76496b0",
+      "cotest": "71c396c208e7f547bcf0a4f51cad0deaed040ef0",
+      "coland": "a011559d9e3953626ccdace2bc575e36eb672142",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "strand_watch_agent_source",
+          "selector": "registered_watch_controller_reads_its_agents_accepted_key_authorization",
+          "source": "tests/strand_watch_agent_source.rs"
+        }
+      ]
+    },
+    {
+      "stage": "extra-roster",
+      "original_freeze": "fixed-joint-plan/110-9f7f11/station-9f7f11-roster-freeze.json",
+      "freeze_sha256": "58955d680f75f0f2e3c445c0513ada0b093f078aa73294d036605727f136a560",
+      "cotest": "663a8361a52f05c4dd3555b9ddef49c4f80e5bf9",
+      "coland": "9f7f115013e94c30a2d00c2628e3379b369ff7f2",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "mls_roster_native_add_live",
+          "selector": "native_add_roster_signed_member_and_peer_reads",
+          "source": "tests/mls_roster_native_add_live.rs"
+        }
+      ]
+    },
+    {
+      "stage": "extra-applet",
+      "original_freeze": "fixed-joint-plan/110-9f7f11/station-9f7f11-managed-freeze.json",
+      "freeze_sha256": "1ce85d38e99e6060d396bede5f470873732c95c0c7128581a5fa90bb56f79d84",
+      "cotest": "b8dd130faa36bac312eec2dd42fddb81dab0059f",
+      "coland": "9f7f115013e94c30a2d00c2628e3379b369ff7f2",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "native_operation_contracts",
+          "selector": "applet_managed_service_verifies_installed_sources_and_signed_previews",
+          "source": "tests/native_operation_contracts.rs"
+        }
+      ]
+    },
+    {
+      "stage": "extra-contact",
+      "original_freeze": "fixed-joint-plan/110-9f7f11/station-9f7f11-peer-contact-freeze.json",
+      "freeze_sha256": "c3d7a7ba65aa834cc90fd5aff5a6886796e1b7dab585d57493ffe9bd52b32ea5",
+      "cotest": "3f3a43612cf8c3ef43ba130a5422b631211c16b8",
+      "coland": "9f7f115013e94c30a2d00c2628e3379b369ff7f2",
+      "cases": [
+        {
+          "package": "cotest",
+          "target": "native_operation_contracts",
+          "selector": "peer_contacts_retain_two_native_authorities_and_nonempty_originals",
+          "source": "tests/native_operation_contracts.rs"
+        }
+      ]
+    },
+    {
+      "stage": "extra-blocklist-ingress",
+      "owner": "upstream_fixture_recheck",
+      "source": "fix/0927-blocklist-federated-signed-cut",
+      "cases": [
+        {
+          "package": "cotest-inkson-client-tests",
+          "target": "account_blocklist_production_live",
+          "selector": "blocklist_case4_federated_ingress_keeps_private_value_at_holder",
+          "source": "crates/inkson-client-tests/tests/account_blocklist_production_live.rs"
+        }
+      ]
+    }
+  ],
+  "qualified_products_required": [
+    "coland",
+    "coland-keystore-snapshot"
+  ],
+  "product_policy": "The final integration supervisor supplies the same immutable product closure and its qualified manifest digest to each recorded exact run. Early slot receipts retain their earlier candidate identities.",
+  "receipt_policy": "Record the product manifest hash, source closure and exact package, test binary, name and native result for each case. Credit original aggregates only when their own full native test passes.",
+  "retained_gaps": [
+    "spec-open 0330 encrypted inbound",
+    "original modified cross-room MIMI aggregate",
+    "original combined watch aggregate",
+    "original eight-case terminal aggregate"
+  ]
+}
