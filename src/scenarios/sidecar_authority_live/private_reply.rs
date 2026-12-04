@@ -403,6 +403,21 @@ async fn admit_and_consume(
         let page = http
             .self_mls_roster_authority(&request)
             .await
+            .inspect_err(|failure| {
+                if track_recovery && let arkret_http_client::Error::Api { status, error } = failure
+                {
+                    let code = error
+                        .error_code()
+                        .map_or("unregistered", |code| code.as_str());
+                    let reason = error
+                        .extensions
+                        .get("reason_code")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|reason| arkret_wire::ReasonCode::is_registered(reason))
+                        .unwrap_or("none");
+                    eprintln!("authorized_roster_problem={role} {status} {code} {reason}");
+                }
+            })
             .with_context(|| format!("read the {role} roster at the accepted Add"))?;
         if track_recovery {
             eprintln!("authorized_roster_stage={role}_roster_received");
