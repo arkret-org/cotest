@@ -10,12 +10,13 @@ use arkret_models_collaboration::events_payloads::realm::{
 use arkret_models_identity::{
     AuthenticatedServiceResolution, DidOperationSubmitResponseBody, ResolutionCommitment,
 };
-use arkret_signatures::webvh::OrganizationInceptionInput;
 use arkret_wire::*;
 use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
 use crate::harness::{ArkretServer, expect_json};
+pub(super) use crate::scenarios::_helpers::published_organization::entropy;
+use crate::scenarios::_helpers::published_organization::{PublishedOrganization, publish};
 use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 use crate::scenarios::mls_lifecycle_live::Member;
 
@@ -37,12 +38,6 @@ impl Organization {
     pub fn realm(&self) -> &RealmId {
         &self.request.event_submission.event.realm_id
     }
-}
-
-pub(super) fn entropy() -> Result<[u8; 32]> {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).context("native Org key/nonce entropy")?;
-    Ok(bytes)
 }
 
 pub(super) async fn service_resolution(
@@ -156,72 +151,13 @@ pub(super) async fn create(
                 != governor.station.configured_database_url(),
         "Organization split requires independent real H and G"
     );
-    let root = entropy()?;
-    let next = entropy()?;
-    let control = entropy()?;
-    let control_key = SigningKey::from_bytes(&control);
-    let next_public = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-        SigningKey::from_bytes(&next).verifying_key().as_bytes(),
-    );
-    let local_id = format!("peer-consent-org-{}", uuid::Uuid::now_v7());
-    let inception =
-        arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {
-            provider_endpoint: &hosting.station.base_url(),
-            local_id: &local_id,
-            version_created_at: chrono::Utc::now(),
-            root_seed: &root,
-            next_root_public_key_multibase: &next_public,
-            control_public_key: &control_key.verifying_key().to_bytes(),
-        })?;
-    let publication: DidOperationSubmitResponseBody = serde_json::from_value(
-        expect_json(
-            hosting
-                .station
-                .http()
-                .post(
-                    hosting
-                        .station
-                        .url("/_arkret/root/identity/submit-did-operation"),
-                )
-                .bearer_auth(&hosting.webvh_registration_bearer)
-                .json(&inception.submit_body),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    publication.validate_accepted_for_request(&inception.submit_body)?;
-    let did = Did::new(&inception.did)?;
-    let document: arkret_identity::DidDocument =
-        serde_json::from_value(inception.log_entry["state"].clone())?;
-    ensure!(
-        document.id == did,
-        "published native Org document names another DID"
-    );
-    let normalized = arkret_models_identity::normalized_did_document(&document)?;
-    let control_method = document
-        .verification_methods
-        .keys()
-        .filter_map(|id| DidUrl::new(id).ok())
-        .find(|method| {
-            normalized["capability_invocations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|row| row["verification_method"].as_str() == Some(method.as_str()))
-                && normalized["verification_methods"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|row| {
-                        row["verification_method"].as_str() == Some(method.as_str())
-                            && row["controller_did"].as_str() == Some(did.as_str())
-                    })
-                && arkret_identity::public_key_material_from_document(&document, method)
-                    .ok()
-                    .and_then(|key| key.ed25519_bytes().ok())
-                    == Some(control_key.verifying_key().to_bytes())
-        })
-        .context("published native Org control method absent")?;
+    let PublishedOrganization {
+        inception,
+        publication,
+        did,
+        control_key,
+        control_method,
+    } = publish(hosting, "peer-consent-org").await?;
     let account = AccountId::new(
         project_did_to_core_id(&did)?,
         hosting.station.service_id().clone(),

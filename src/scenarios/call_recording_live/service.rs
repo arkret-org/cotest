@@ -18,9 +18,8 @@ use salvo::prelude::*;
 use serde_json::{Value, json};
 
 use crate::harness::{ArkretServer, expect_json, reserve_port};
-use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
-    ActualAgentDeployment, additional_controller,
-};
+use crate::scenarios::_helpers::published_organization::publish;
+use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 
 #[derive(Clone)]
 struct MethodArtifacts {
@@ -68,27 +67,11 @@ impl Drop for RecorderService {
 pub(crate) async fn registered_package_signer(
     deployment: &ActualAgentDeployment,
 ) -> Result<arkret_signatures::Ed25519PayloadSigner> {
-    let publisher = additional_controller(
-        deployment,
-        "applet-publisher",
-        "ak:device:01904100-0000-7000-8000-0000000000a5",
-    )
-    .await?;
-    let principal = publisher
-        .principal
-        .as_ref()
-        .context("registered Applet publisher")?;
-    let custody = principal
-        .native_root_rotation
-        .as_ref()
-        .context("publisher registration")?;
-    let inception =
-        arkret_signatures::webvh::validate_principal_inception_operation(&custody.registration)?;
-    ensure!(inception.principal_id == principal.core_id);
+    let publisher = publish(deployment, "applet-publisher").await?;
     Ok(arkret_signatures::Ed25519PayloadSigner::new(
-        SigningKey::from_bytes(&principal.root_key_seed),
-        principal.did.clone(),
-        inception.root_verification_method,
+        publisher.control_key,
+        publisher.did,
+        publisher.control_method,
     ))
 }
 
