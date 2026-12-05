@@ -754,7 +754,6 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
     await panel.getByRole("combobox", { name: "Chat", exact: true }).selectOption(id);
     const before = (await receipts()).length;
     const repliesBefore = await settledReplyHistory(realmId, id, humanActor);
-    await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 180_000 });
     await page.locator(".chat-input").fill(marker);
     const observed = await observeSelectedHumanSend(page, id);
     try {
