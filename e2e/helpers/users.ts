@@ -40,6 +40,7 @@ import {
   type DpopDeviceKey,
 } from "./session-grant-dpop";
 import {
+  inviteDeliveryEntries,
   authHeaders,
   accountActorId,
   canonicalJson,
@@ -1277,42 +1278,17 @@ export class JointUserPage {
 
   // Accept a pending Realm invite through the visible inkson notification UI.
   async acceptInviteFromNotifications(realmId: string, preparePrivateOriginal = false) {
-    // Inkson imports `/_arkret/self/authz/invites` only during the initial
-    // notification bootstrap. If navigation wins the race with invite
-    // projection, repeatedly clicking the UI refresh cannot recover that
-    // missing bootstrap fact. Wait for the authoritative projection first,
-    // then open the surface that imports it.
-    const invitesUrl = new URL(
-      "/_arkret/self/authz/invites",
-      `${this.serverUrl.replace(/\/$/, "")}/`,
-    );
-    invitesUrl.searchParams.set("realm_id", realmId);
-    await expect
-      .poll(
-        async () => {
-          const response = await this.session.context.request.get(
-            invitesUrl.toString(),
-            {
-              headers: {
-                ...this.selfPathHeaders("GET", invitesUrl.toString()),
-                "Arkret-Operation": "ak.self.authz.invites.read.list.v1",
-              },
-            },
-          );
-          if (response.status() !== 200) return false;
-          const body = (await response.json()) as {
-            invites?: Array<{ realm_id?: string; state?: string }>;
-          };
-          return (
-            body.invites?.some(
-              (invite) =>
-                invite.realm_id === realmId && invite.state === "pending",
-            ) ?? false
-          );
+    const href = new URL("/_arkret/self/account-data", this.serverUrl).toString();
+    await expect.poll(async () => {
+      const response = await this.session.context.request.get(href, {
+        headers: {
+          ...this.selfPathHeaders("GET", href),
+          "Arkret-Operation": "ak.self.account_data.read.list.v1",
         },
-        { timeout: 90_000, intervals: [250, 500, 1_000, 2_000, 5_000] },
-      )
-      .toBe(true);
+      });
+      if (response.status() !== 200) return false;
+      return inviteDeliveryEntries(await response.json()).some((entry) => entry.realm_id === realmId);
+    }, { timeout: 90_000, intervals: [250, 500, 1_000, 2_000, 5_000] }).toBe(true);
 
     await this.page.goto("/realms/manage", { waitUntil: "domcontentloaded" });
     await this.dismissPassiveBlockingPrompts();
@@ -1817,7 +1793,7 @@ export async function createDpopUserSessionForAccount(
   expect(grant.audience).toBe(audience);
   expect(grant.dpopJkt).toBe(deviceKey.thumbprint);
   expect(grant.scopes).toEqual([
-    "ak.self.account.read.describe.v1",
+    "ak.self.account.read.viewer.v1",
     "ak.self.committed_event.read.scan.v1",
   ]);
   // Consume only the verified DID returned by the atomic registration result.

@@ -16,12 +16,7 @@ use crate::harness::{ArkretServer, CanonicalJsonBody, TestActorClient, expect_js
 
 mod locators;
 
-async fn untouched(holder: &TestActorClient, realm: &str) -> Result<()> {
-    let invites = expect_json(holder.get("/_arkret/self/authz/invites"), StatusCode::OK).await?;
-    ensure!(
-        !serde_json::to_string(&invites)?.contains(realm),
-        "low-trust delivery exposed a holder-private invite"
-    );
+async fn untouched(holder: &TestActorClient) -> Result<()> {
     let data = expect_json(holder.get("/_arkret/self/account-data"), StatusCode::OK).await?;
     ensure!(
         !data["account_data_entries"]
@@ -96,7 +91,7 @@ async fn exercise(
         request.introduction_evidence.clone(),
         format!("invite-addressing-{}", event.event_id),
     )?;
-    untouched(holder, &realm).await?;
+    untouched(holder).await?;
     let (status, outcome) = peer(receiver, source, &body).await?;
     ensure!(
         status == StatusCode::OK
@@ -108,7 +103,7 @@ async fn exercise(
         .as_str()
         .context("delivery receipt time")?;
     arkret_canonical::parse_timestamp_canonical(received)?;
-    untouched(holder, &realm).await?;
+    untouched(holder).await?;
     if foreign {
         let response = holder
             .get(&format!("/_arkret/self/realms/{realm}/links"))
@@ -163,7 +158,7 @@ async fn exercise(
                 status == StatusCode::UNAUTHORIZED && problem.code() == "signature_invalid",
                 "tampered invite proof was not rejected at proof admission"
             );
-            untouched(holder, &realm).await?;
+            untouched(holder).await?;
         }
     } else {
         for _ in 0..2 {
@@ -205,7 +200,7 @@ async fn exercise(
                 "dispatch exposed a retired reason code"
             );
         }
-        untouched(holder, &realm).await?;
+        untouched(holder).await?;
     }
     Ok(())
 }

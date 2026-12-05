@@ -234,7 +234,7 @@ async fn require_content_refusal(
         current.contains(&(status, problem.code()))
             || (issuer
                 && status == StatusCode::SERVICE_UNAVAILABLE
-                && problem.code() == Code::POLICY_UNAVAILABLE),
+                && problem.code() == Code::SERVICE_UNAVAILABLE),
         "unexpected content refusal at {boundary}: {status} {}",
         problem.code()
     );

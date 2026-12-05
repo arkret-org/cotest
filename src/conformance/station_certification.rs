@@ -13,12 +13,11 @@ const FIXTURE_PROFILE: &str = "ak.profile.station_certification_gate.v1";
 
 const REQUIRED_OPERATIONS: &[&str] = &[
     "ak.server.read.describe.v1",
-    "ak.self.account.read.describe.v1",
     "ak.self.account.stream.subscribe.v1",
     "ak.self.committed_event.stream.subscribe.v1",
     "ak.self.committed_event.read.scan.v1",
     "ak.self.realm_state_snapshot.read.manifest_head.v1",
-    "ak.self.authz.read.check.v1",
+    "ak.self.authz.grants.read.effective.v1",
 ];
 
 const REQUIRED_EVENT_KINDS: &[&str] = &[

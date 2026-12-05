@@ -1442,7 +1442,6 @@ mod operation_error_tests {
             ErrorCode::ClaimRequired,
             Some("human_approval_required"),
         )?)?;
-        ensure!(validate_issue_problem(&problem(ErrorCode::PolicyUnavailable, None)?).is_err());
         ensure!(validate_issue_problem(&problem(ErrorCode::PolicyViolation, None)?).is_err());
         ensure!(
             validate_issue_problem(&problem(

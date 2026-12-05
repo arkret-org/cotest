@@ -974,7 +974,7 @@ fn fixture_grant_metadata(
 fn standard_human_grant_scopes() -> [&'static str; 3] {
     [
         "ak.root.identity.recovery_policy.resource.get.v1",
-        "ak.self.account.read.describe.v1",
+        "ak.self.account.read.viewer.v1",
         "ak.self.committed_event.read.scan.v1",
     ]
 }

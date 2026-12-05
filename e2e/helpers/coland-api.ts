@@ -30,7 +30,6 @@ import { sealNativeContentMessage } from "./native-content-custody";
 import { postFrozenRealmBootstrap } from "./coland-api/realm-bootstrap";
 import type {
   ActorId,
-  InviteObject,
   CapabilityGrantObject,
   CapabilityGrantPayload,
   CommitStreamHead,
@@ -1262,20 +1261,9 @@ async function readOwnInviteDeliveryApi(
   opts: { server?: ColandKey },
   inviteId?: string,
 ) {
-  const dataUrl = `${colandBaseUrl(opts.server)}/_arkret/self/account-data`;
-  const holder = await expectJsonOk<{ account_data_entries: Array<{
-    account_data_key: string; content: { delivery_entries?: Array<{
-      invite_id: string; realm_id: string;
-      // `invite-delivery.schema.json#/$defs/delivery_entry.authority_locator_hints`:
-      // the untrusted governance locators the delivery chain carried.
-      authority_locator_hints: RealmJoinPrepareRequestBody["target"]["authority_locator_hints"];
-    }> };
-  }> }>(await request.get(dataUrl, {
-    headers: authHeaders(token, "GET", dataUrl),
-  }), "read own invite delivery");
-  return holder.account_data_entries
-    .find((entry) => entry.account_data_key === "ak.account.invite_delivery")
-    ?.content.delivery_entries?.find((entry) => (!inviteId || entry.invite_id === inviteId) && entry.realm_id === realmId);
+  const entries = await listInvitesApi(request, token, opts);
+  return entries.find((entry) =>
+    (!inviteId || entry.invite_id === inviteId) && entry.realm_id === realmId);
 }
 
 export async function waitForInviteDeliveryApi(
@@ -1372,25 +1360,39 @@ export async function acceptPreparedInviteApi(
   return event;
 }
 
+type InviteDeliveryEntry = {
+  invite_id: string;
+  realm_id: string;
+  authority_locator_hints: NonNullable<RealmJoinPrepareRequestBody["target"]["authority_locator_hints"]>;
+};
+
+export function inviteDeliveryEntries(body: {
+  account_data_entries: Array<{
+    account_data_key: string;
+    content: { delivery_entries?: InviteDeliveryEntry[] };
+  }>;
+}): InviteDeliveryEntry[] {
+  return body.account_data_entries
+    .find((entry) => entry.account_data_key === "ak.account.invite_delivery")
+    ?.content.delivery_entries ?? [];
+}
+
 export async function listInvitesApi(
   request: APIRequestContext,
   token: string,
   opts: { server?: ColandKey } = {},
-): Promise<InviteObject[]> {
-  const url = new URL(
-    "/_arkret/self/authz/invites",
-    colandBaseUrl(opts.server),
-  );
-  const response = await request.get(url.toString(), {
+): Promise<InviteDeliveryEntry[]> {
+  const url = new URL("/_arkret/self/account-data", colandBaseUrl(opts.server));
+  const href = url.toString();
+  const response = await request.get(href, {
     headers: {
-      ...authHeaders(token, "GET", url.toString()),
-      "Arkret-Operation": "ak.self.authz.invites.read.list.v1",
+      ...authHeaders(token, "GET", href),
+      "Arkret-Operation": "ak.self.account_data.read.list.v1",
     },
   });
-  const body = await expectJsonOk<{
-    invites?: InviteObject[];
-  }>(response, "list invites");
-  return body.invites ?? [];
+  return inviteDeliveryEntries(
+    await expectJsonOk<Parameters<typeof inviteDeliveryEntries>[0]>(response, "read own invite delivery"),
+  );
 }
 
 /** Freeze one locally authored Event and replay only its original signed bytes. */

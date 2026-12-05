@@ -35,7 +35,7 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
 
     for required in [
         "ak.self.account.stream.subscribe.v1",
-        "ak.self.authz.read.check.v1",
+        "ak.self.authz.grants.read.effective.v1",
         "ak.self.signal.command.send.v1",
         "ak.edge.push.command.register_device.v1",
         "ak.self.keys.backups.resource.replace.v1",
@@ -52,18 +52,15 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
         );
     }
 
-    let sync = expect_json(
+    for request in [
         server
             .http()
             .get(server.url("/_arkret/self/account/describe")),
-        StatusCode::OK,
-    )
-    .await?;
-    assert!(
-        sync["service_id"]
-            .as_str()
-            .is_some_and(|service_id| !service_id.is_empty())
-    );
+        server.http().get(server.url("/_arkret/self/authz/invites")),
+        server.http().post(server.url("/_arkret/self/authz/check")),
+    ] {
+        expect_status(request, StatusCode::NOT_FOUND).await?;
+    }
 
     let directory = expect_json(
         server

@@ -3,14 +3,9 @@
 
 use anyhow::{Context, Result, anyhow};
 use arkret_canonical::canonical_sha256;
-use arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody;
 use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
-use arkret_wire::{AccountId, ActorId, DidCoreId, RealmId, WireResourceSelector};
-use reqwest::StatusCode;
-
-use crate::harness::{
-    ArkretServer, actor_core_id, expect_json, invite_create_payload, submitted_event_id,
-};
+use arkret_wire::{AccountId, DidCoreId};
+use crate::harness::{ArkretServer, actor_core_id, invite_create_payload, submitted_event_id};
 use crate::scenarios::identity_test_support::actor_did_for_service_did;
 
 pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
@@ -113,25 +108,13 @@ pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
     let grant_id = alice
         .grant_realm_actions_to_client(&realm_id, &bob, &["ak.message.create"])
         .await?;
-    let bob_core = actor_core_id(&bob.actor)?;
-    let allowed = expect_json(
-        bob.post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: ActorId::account(AccountId::new(
-                    DidCoreId::new(bob_core.clone())?,
-                    DidCoreId::new(bob.service_id().to_owned())?,
-                )),
-                action: "ak.message.create".to_owned(),
-                resource: Some(WireResourceSelector::realm(RealmId::new(realm_id.clone())?)),
-                context: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    if allowed["decision"] != "allow" {
-        return Err(anyhow!(
-            "restarted owner grant did not become effective: {allowed}"
-        ));
+    let granted = super::authz_policy_presence::effective_grants(&bob, &realm_id).await?;
+    if !granted
+        .grants
+        .iter()
+        .any(|row| row.grant.id.as_str() == grant_id.as_str())
+    {
+        return Err(anyhow!("restarted owner grant did not become effective"));
     }
 
     let revoked = alice.revoke_realm_grant(&realm_id, &grant_id).await?;
@@ -141,22 +124,13 @@ pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
     alice
         .await_event_commit(&realm_id, &submitted_event_id(&revoked)?)
         .await?;
-    let denied = expect_json(
-        bob.post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: ActorId::account(AccountId::new(
-                    DidCoreId::new(actor_core_id(&bob.actor)?)?,
-                    DidCoreId::new(bob.service_id().to_owned())?,
-                )),
-                action: "ak.message.create".to_owned(),
-                resource: Some(WireResourceSelector::realm(RealmId::new(realm_id.clone())?)),
-                context: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    if denied["decision"] != "hard_deny" {
-        return Err(anyhow!("revoked grant remained effective: {denied}"));
+    let revoked = super::authz_policy_presence::effective_grants(&bob, &realm_id).await?;
+    if revoked
+        .grants
+        .iter()
+        .any(|row| row.grant.id.as_str() == grant_id.as_str())
+    {
+        return Err(anyhow!("revoked grant remained effective"));
     }
 
     let removed = alice.remove_member(&realm_id, &bob).await?;

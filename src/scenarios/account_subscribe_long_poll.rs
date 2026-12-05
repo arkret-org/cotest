@@ -328,11 +328,13 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
             let invite_id = invite_id.clone();
             let realm_id = realm_id.clone();
             async move {
-                let invites = authz_invites(bob_client, bob_client, &realm_id).await?;
-                if invites
-                    .invites
-                    .iter()
-                    .any(|invite| invite.id.to_string() == invite_id)
+                let row = super::invite_service_fanout_live::account_data_row(
+                    bob_client, arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
+                ).await?;
+                let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+                    serde_json::from_value(row.content)?;
+                if delivery.delivery_entries.iter().any(|entry|
+                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id)
                 {
                     Ok(())
                 } else {
@@ -375,30 +377,7 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
         !bob_baseline_events.contains(&pre_join_event_id),
         "joined-history invitee MUST NOT receive pre-join committed Events: {bob_baseline:?}"
     );
-    eventually(
-        "accepted invite is hidden after Bob joins",
-        Duration::from_secs(5),
-        Duration::from_millis(100),
-        || {
-            let realm_id = realm_id.clone();
-            let invite_id = invite_id.clone();
-            let alice = alice.clone();
-            async move {
-                let bob_invites = authz_invites(bob_client, bob_client, &realm_id).await?;
-                let alice_view = authz_invites(&alice, bob_client, &realm_id).await?;
-                if bob_invites.invites.is_empty() && alice_view.invites.is_empty() {
-                    Ok(())
-                } else {
-                    Err(anyhow!(
-                        "accepted invite {invite_id} still visible: bob={}, alice={}",
-                        serde_json::to_string(&bob_invites.invites)?,
-                        serde_json::to_string(&alice_view.invites)?
-                    ))
-                }
-            }
-        },
-    )
-    .await?;
+    require_invite_lifecycle(&alice, &realm_id, &invite_id, "accepted").await?;
     let bob_detail_cursor = completed_cursor(&bob_baseline)?;
     let bob_global = fetch_account_subscribe_frames(
         bob_client,
@@ -515,11 +494,13 @@ pub async fn cancelled_pending_invite_disappears_from_invite_views() -> Result<(
             let invite_id = invite_id.clone();
             let realm_id = realm_id.clone();
             async move {
-                let invites = authz_invites(bob_client, bob_client, &realm_id).await?;
-                if invites
-                    .invites
-                    .iter()
-                    .any(|invite| invite.id.to_string() == invite_id)
+                let row = super::invite_service_fanout_live::account_data_row(
+                    bob_client, arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
+                ).await?;
+                let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+                    serde_json::from_value(row.content)?;
+                if delivery.delivery_entries.iter().any(|entry|
+                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id)
                 {
                     Ok(())
                 } else {
@@ -532,30 +513,7 @@ pub async fn cancelled_pending_invite_disappears_from_invite_views() -> Result<(
 
     cancel_invite_now(&alice, &realm_id, &invite_id, bob_client).await?;
 
-    eventually(
-        "cancelled invite is hidden from invite listings",
-        Duration::from_secs(5),
-        Duration::from_millis(100),
-        || {
-            let realm_id = realm_id.clone();
-            let invite_id = invite_id.clone();
-            let alice = alice.clone();
-            async move {
-                let bob_invites = authz_invites(bob_client, bob_client, &realm_id).await?;
-                let alice_view = authz_invites(&alice, bob_client, &realm_id).await?;
-                if bob_invites.invites.is_empty() && alice_view.invites.is_empty() {
-                    Ok(())
-                } else {
-                    Err(anyhow!(
-                        "cancelled invite {invite_id} still visible: bob={}, alice={}",
-                        serde_json::to_string(&bob_invites.invites)?,
-                        serde_json::to_string(&alice_view.invites)?
-                    ))
-                }
-            }
-        },
-    )
-    .await?;
+    require_invite_lifecycle(&alice, &realm_id, &invite_id, "revoked").await?;
 
     Ok(())
 }
@@ -573,22 +531,26 @@ async fn fetch_account_subscribe(
     .await
 }
 
-async fn authz_invites(
-    viewer: &crate::harness::TestActorClient,
-    subject: &crate::harness::TestActorClient,
-    realm_id: &str,
-) -> Result<arkret_models_collaboration::governance::authorization::AuthorizationInvitePage> {
-    let account = client_account_id(subject)?;
-    let subject_account_id = arkret_canonical::canonical_json_string(&account)?;
-    let response = crate::harness::expect_json(
-        viewer.get("/_arkret/self/authz/invites").query(&[
-            ("subject_account_id", subject_account_id.as_str()),
-            ("realm_id", realm_id),
-        ]),
-        StatusCode::OK,
-    )
-    .await?;
-    Ok(serde_json::from_value(response)?)
+async fn require_invite_lifecycle(
+    inviter: &crate::harness::TestActorClient,
+    realm: &str,
+    invite: &str,
+    expected: &str,
+) -> Result<()> {
+    let realm = arkret_wire::RealmId::new(realm)?;
+    let snapshot = inviter.sdk().realm_state_snapshot_head(&realm).await?;
+    anyhow::ensure!(
+        snapshot.current_state_entries.iter().any(|row| matches!(
+            row,
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::InviteLifecycle { invite_id },
+                value,
+                ..
+            } if invite_id.as_str() == invite && value.as_str() == Some(expected)
+        )),
+        "invite {invite} did not reach lifecycle {expected}"
+    );
+    Ok(())
 }
 
 async fn fetch_account_subscribe_frames(

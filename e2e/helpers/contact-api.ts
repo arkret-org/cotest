@@ -47,7 +47,7 @@ import { replaceConsentScopeApi } from "./consent-api";
 import type {
   ContactPeer, ContactView, ContactOperationResponseBody,
   ContactRequestBody, ContactRespondRequestBody, ContactRejectRequestBody,
-  ContactTombstoneRequestBody, InviteObject, KeyPackagesUploadResponseBody,
+  ContactTombstoneRequestBody, KeyPackagesUploadResponseBody,
 } from "./generated/spec-wire-objects";
 
 // The extra names below are harness projections, derived from formal wire DTOs.
@@ -754,52 +754,6 @@ export async function deliverInviteWithConsentGrant(
     idempotencyKeyPrefix: "cotest-contact-graph",
     context: "persist shared consent-grant invite",
   });
-}
-
-// List the authenticated actor's pending invites with the canonical wire
-// shape. The authz endpoint serializes the SDK `Invite` whose id field is
-// `id` (NOT `invite_id`).
-
-export async function listAuthzInvitesArkret(
-  request: APIRequestContext,
-  token: string,
-  opts: { server?: ColandKey } = {},
-): Promise<InviteObject[]> {
-  const url = new URL(
-    "/_arkret/self/authz/invites",
-    colandBaseUrl(opts.server),
-  );
-  const response = await request.get(url.toString(), {
-    headers: {
-      ...authHeaders(token, "GET", url.toString()),
-      "Arkret-Operation": "ak.self.authz.invites.read.list.v1",
-    },
-  });
-  const body = await expectJsonOk<{ invites?: InviteObject[] }>(
-    response,
-    "list authz invites",
-  );
-  return body.invites ?? [];
-}
-
-// Count invites matching (realm, invitee) WITHOUT handing the invite objects to
-// a matcher.
-//
-// R95: `expect(invites.find(...)).toBeFalsy()` makes Playwright serialize the
-// whole received object into the failure diff, which lands in
-// `error-context.md` and `playwright.stdout.log`. Invite rows carry locator
-// secrets, so a failing non-disclosure assertion was itself leaking the secret
-// it asserts about. Assert on this count instead: the matcher only ever sees a
-// number, and the label carries the diagnosis. Use `expectInviteFields` when a
-// test genuinely needs to inspect an invite.
-export function countInvitesFor(
-  invites: InviteObject[],
-  realmId: string,
-  inviteeId: string,
-): number {
-  return invites.filter(
-    (invite) => invite.realm_id === realmId && invite.invitee_account_id?.principal_id === inviteeId,
-  ).length;
 }
 
 // Submit `ak.invite.accept` as the invitee to join the realm.

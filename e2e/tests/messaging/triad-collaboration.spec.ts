@@ -11,7 +11,7 @@ import {
   listRealmEventsViaApi,
   sendPlaintextMessageViaApi,
 } from "../../helpers/api";
-import { colandBaseUrl, colandServiceId } from "../../helpers/env";
+import { colandBaseUrl } from "../../helpers/env";
 import { stepShot } from "../../helpers/screenshots";
 import {
   accountActorId,
@@ -506,12 +506,7 @@ test.describe("single-server triad collaboration", () => {
           .poll(
             async () => {
               const visible = await listInvitesApi(request, bobToken);
-              return visible.filter((invite) =>
-                invite.realm_id === realmId &&
-                invite.invitee_account_id?.principal_id === bob.id &&
-                invite.invitee_account_id.station_id === colandServiceId() &&
-                invite.state === "pending"
-              ).length;
+              return visible.filter((entry) => entry.realm_id === realmId).length;
             },
             { timeout: 30_000 },
           )

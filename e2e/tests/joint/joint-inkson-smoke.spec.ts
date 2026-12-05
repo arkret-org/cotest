@@ -4,6 +4,7 @@
 import type { APIRequestContext } from "../../helpers/arkret-test";
 import { test, expect } from "../../helpers/joint-fixture";
 import {
+  inviteDeliveryEntries,
   accountActorId,
   canonicalJson,
   grantCapabilityEventApi,
@@ -356,12 +357,8 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
               request,
               bobFlow.session,
               bobPage.serverUrl,
-              bob.id,
             );
-            return invites.some(
-              (invite) =>
-                invite.realm_id === realmId && canonicalJson(invite.invitee_account_id) === canonicalJson(accountActorId(bob.id).account_id),
-            );
+            return invites.some((entry) => entry.realm_id === realmId);
           },
           { timeout: 30_000 },
         )
@@ -490,29 +487,16 @@ async function listInvitesForDpop(
   request: APIRequestContext,
   session: DpopUserSession,
   serverUrl: string,
-  subjectId: string,
-): Promise<Array<{ id: string; realm_id: string; invitee_account_id?: import("../../helpers/generated/spec-wire-objects").AccountId }>> {
-  const url = new URL("/_arkret/self/authz/invites", serverUrl);
-  url.searchParams.set("subject_account_id", canonicalJson({
-    principal_id: subjectId,
-    station_id: session.accountId.station_id,
-  }));
-  const href = url.toString();
+): Promise<ReturnType<typeof inviteDeliveryEntries>> {
+  const href = new URL("/_arkret/self/account-data", serverUrl).toString();
   const response = await request.get(href, {
     headers: {
       ...selfPathHeadersForDpopSession(session, "GET", href),
-      "Arkret-Operation": "ak.self.authz.invites.read.list.v1",
+      "Arkret-Operation": "ak.self.account_data.read.list.v1",
     },
   });
-  const text = await response.text();
-  expect(
-    response.ok(),
-    `list invites returned ${response.status()}: ${text}`,
-  ).toBeTruthy();
-  const body = JSON.parse(text) as {
-    invites?: Array<{ id: string; realm_id: string; invitee_account_id?: import("../../helpers/generated/spec-wire-objects").AccountId }>;
-  };
-  return body.invites ?? [];
+  expect(response.ok(), "read holder-private invite delivery").toBeTruthy();
+  return inviteDeliveryEntries(await response.json());
 }
 
 // COT-06-004: discover the default Strand via projection rather than deriving it

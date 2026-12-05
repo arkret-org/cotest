@@ -76,25 +76,20 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
     )
     .await?;
 
-    // The shared Event alone is not holder-private delivery. The invite only
-    // appears after the accepted dispatch materializes Bob's invite-delivery
-    // account-data cell.
-    let invites = expect_json(bob.get("/_arkret/self/authz/invites"), StatusCode::OK).await?;
-    assert_eq!(
-        invites["invites"].as_array().unwrap().len(),
-        1,
-        "expected one invite for bob: {}",
-        serde_json::to_string_pretty(&invites)?
-    );
-    assert_eq!(invites["invites"][0]["realm_id"], invite_realm_id);
-    // governance-objects.md §5.3 — the invite token is private delivery
-    // material and MUST NOT appear on the Invite read model; the invitee
-    // receives it through the invite-addressing.md §7 private delivery flow.
+    let row = super::super::invite_service_fanout_live::account_data_row(
+        &bob,
+        arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
+    )
+    .await?;
+    let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+        serde_json::from_value(row.content)?;
     assert!(
-        invites["invites"][0].get("invite_token").is_none(),
-        "invite read model must not surface the private delivery token: {invites}"
+        delivery
+            .delivery_entries
+            .iter()
+            .any(|entry| entry.invite_id.as_str() == invite_id
+                && entry.realm_id.as_str() == invite_realm_id)
     );
-    assert_eq!(invites["invites"][0]["id"], invite_id);
 
     let shared_realm_id = alice.create_realm("Workflow Realm").await?;
     let shared_strand_id = alice.default_strand_id(&shared_realm_id)?;

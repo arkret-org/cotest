@@ -147,15 +147,17 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     ownerId: jointRealm.alice.id, subjectId: jointRealm.bob.id,
     realmId: realm, actions: ["ak.message.create"],
   });
-  const url = `${colandBaseUrl()}/_arkret/self/authz/check`;
+  const grantsUrl = new URL("/_arkret/self/authz/effective-grants", colandBaseUrl());
+  grantsUrl.searchParams.set("realm_id", realm);
+  const href = grantsUrl.toString();
+  const grants = await request.get(href, {
+    headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "GET", href),
+  });
+  expect(grants.status()).toBe(200);
+  const actions = new Set(((await grants.json()) as { grants: Array<{ grant: { actions: string[] } }> })
+    .grants.flatMap((row) => row.grant.actions));
   for (const action of ["ak.capability.grant", "ak.capability.revoke", "ak.realm.admin"]) {
-    const response = await request.post(url, {
-      headers: { ...authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", url), "content-type": "application/json" },
-      data: canonicalJson({ actor_id: { kind: "account", account_id: jointRealm.bobSession.accountId }, action,
-        resource: { kind: "realm", realm_id: realm }, context: null }),
-    });
-    expect(response.status()).toBe(200);
-    expect((await response.json()).decision).toBe("hard_deny");
+    expect(actions.has(action)).toBe(false);
   }
   await jointRealm.bobPage.sendTimelineMessage(realm, "ordinary controller content before Agent confirmation");
   const bob = jointRealm.bobPage.page;
@@ -215,10 +217,8 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     await rejectedWithoutEffects(bridge, runtime.runtimeId, realm, strand, session.accountId.station_id);
     const qualifiedPanel = ownedAgentAuthorityCard(await members(bob, realm, agentId));
     const first = await confirm(bob, qualifiedPanel, realm, session.accountId, agentAccount, strand);
-    await expect(grantRow(qualifiedPanel, first)).toContainText("当前权限/管理预检允许（运行时仍需验收）", { timeout: 120_000 });
-    // Preflight is separately labelled. Only the real Agent-signed accepted
-    // Message and exact read-back below prove business effectiveness.
-    await expect(grantRow(qualifiedPanel, first)).not.toContainText(/未确认|基础权限|不可达/, { timeout: 120_000 });
+    await expect(grantRow(qualifiedPanel, first)).toContainText("本地授权预判未知", { timeout: 120_000 });
+    // Exercise the authoritative path with the Agent's signed message and exact read-back.
     await bridge.issueAgentContentSession(runtime.runtimeId);
     const authored = await bridge.prepareAgentMessage({ runtimeId: runtime.runtimeId, realmId: realm, strandId: strand,
       text: "real Agent signs and commits using the explicitly confirmed narrow owned source" });

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use arkret_identifiers::{GrantId, RelationId};
 use arkret_wire::{AccountId, ActorId, Event, RealmCommit};
-use cotest::harness::{CanonicalJsonBody as _, TestActorClient, expect_json};
+use cotest::harness::{CanonicalJsonBody as _, TestActorClient};
 use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -263,36 +263,20 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
     let grant = alice
         .grant_realm_actions_to_client(&realm, &bob, &["ak.message.create"])
         .await?;
-    let body =
-        arkret_models_collaboration::governance::authorization::AuthorizationCheckRequestBody {
-            actor_id: ActorId::account(account(&bob)?),
-            action: "ak.message.create".to_owned(),
-            resource: Some(arkret_wire::WireResourceSelector::realm(realm.parse()?)),
-            context: None,
-        };
-    for _ in 0..2 {
-        let allow = expect_json(
-            bob.post("/_arkret/self/authz/check").json(&body),
-            StatusCode::OK,
-        )
-        .await?;
-        ensure!(
-            allow["decision"] == "allow",
-            "native grant never allowed the writer: {allow}"
-        );
-    }
     let strand = alice.default_strand_id(&realm)?;
-    let first = bob
-        .author_event(
-            &realm,
-            "ak.message.create",
-            cotest::harness::message_create_text_payload_for_strand(
-                strand.parse()?,
-                "accepted before moderation",
-            )?,
-        )
-        .await?;
-    accepted(&bob, &realm, &first).await?;
+    for message in ["first accepted before moderation", "second accepted before moderation"] {
+        let event = bob
+            .author_event(
+                &realm,
+                "ak.message.create",
+                cotest::harness::message_create_text_payload_for_strand(
+                    strand.parse()?,
+                    message,
+                )?,
+            )
+            .await?;
+        accepted(&bob, &realm, &event).await?;
+    }
     let ban = alice.author_event(&realm,"ak.member.state",
         cotest::scenarios::human_device_producer_live::membership_payload(
             &realm,account(&bob)?,arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Ban,"native current refusal",
@@ -301,15 +285,6 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
     ensure!(
         grant_value(database, &realm, &grant).await?["status"] == "active",
         "the case revoked the Grant instead of changing moderation"
-    );
-    let deny = expect_json(
-        bob.post("/_arkret/self/authz/check").json(&body),
-        StatusCode::OK,
-    )
-    .await?;
-    ensure!(
-        deny["decision"] != "allow",
-        "old diagnostic allow survived the current member ban: {deny}"
     );
     let after = bob
         .author_event(

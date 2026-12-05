@@ -87,7 +87,7 @@
 
 ### Phase C — Opaque pagination cursor(§7 / §7.1)
 
-12. `harness` 通过 alice token 在 coland 上播种 ≥5 条可被 list 的 event(用 `POST /_arkret/self/events` 写最小事件,或调一个已存在的 list endpoint 比如 `/_arkret/self/authz/invites`)
+12. `harness` 通过 alice token 在 coland 上播种 ≥5 条可被 list 的 event(用 `POST /_arkret/self/events` 写入由已注册读取面承载的事件)
 13. `GET ${colandBaseUrl()}/_arkret/self/events?limit=2`(或等价 list endpoint;`limit` 故意小于总数以强制分页)
 14. 断言响应形状(api-conventions §7.1):
     - `items` 是数组,长度 ≤ 2

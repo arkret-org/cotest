@@ -6,6 +6,7 @@ import {
   acceptInviteApi,
   acceptPreparedInviteApi,
   waitForInviteDeliveryApi,
+  listInvitesApi,
   canonicalJson,
   createRealmApi,
   grantCapabilityEventApi,
@@ -15,7 +16,7 @@ import {
   submitSignedEventApi,
 } from "./coland-api";
 import { addRealmMlsMemberApi } from "./coland-api/mls";
-import type { InviteObject, RealmObject } from "./generated/spec-wire-objects";
+import type { RealmObject } from "./generated/spec-wire-objects";
 import { allowExplicitInviteNotifications, issueUserSession, type JointUser } from "./users";
 
 export { authHeaders };
@@ -96,41 +97,17 @@ export async function acceptInviteViaApi(
   realmId: string,
   opts: { server?: ColandKey } = {},
 ) {
-  const base = colandBaseUrl(opts.server);
-  const listUrl = new URL("/_arkret/self/authz/invites", base);
-  listUrl.searchParams.set("subject_account_id", canonicalJson(accountActorId(actorId, opts.server).account_id));
-  listUrl.searchParams.set("realm_id", realmId);
-  let invite: InviteObject | undefined;
-  await expect
-    .poll(
-      async () => {
-        const list = await request.get(listUrl.toString(), {
-          headers: {
-            ...authHeaders(token, "GET", listUrl.toString()),
-            "Arkret-Operation": "ak.self.authz.invites.read.list.v1",
-          },
-        });
-        expect(list.status()).toBe(200);
-        const body = (await list.json()) as {
-          invites?: InviteObject[];
-        };
-        invite = (body.invites ?? []).find(
-          (candidate) =>
-            candidate.realm_id === realmId &&
-            canonicalJson(candidate.invitee_account_id ?? null) ===
-              canonicalJson(accountActorId(actorId, opts.server).account_id),
-        );
-        return Boolean(invite);
-      },
-      {
-        message: `pending invite for ${actorId} in ${realmId}`,
-        timeout: 60_000,
-        intervals: [250, 500, 1_000, 2_000, 5_000],
-      },
-    )
-    .toBe(true);
-
-  await acceptInviteApi(request, token, actorId, realmId, invite!.id, opts);
+  let inviteId: string | undefined;
+  await expect.poll(async () => {
+    const delivery = await listInvitesApi(request, token, opts);
+    inviteId = delivery.find((entry) => entry.realm_id === realmId)?.invite_id;
+    return Boolean(inviteId);
+  }, {
+    message: "holder-private invitation delivery",
+    timeout: 60_000,
+    intervals: [250, 500, 1_000, 2_000, 5_000],
+  }).toBe(true);
+  await acceptInviteApi(request, token, actorId, realmId, inviteId!, opts);
 }
 
 export async function createSharedRealmViaApi(

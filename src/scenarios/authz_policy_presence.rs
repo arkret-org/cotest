@@ -1,15 +1,10 @@
 use anyhow::Result;
-use arkret_models_collaboration::governance::authorization::{
-    AuthorizationCheckRequestBody, EffectiveGrantSnapshot,
-};
+use arkret_models_collaboration::governance::authorization::EffectiveGrantSnapshot;
 use arkret_models_collaboration::objects::media::{MediaIceConfigurationRequestBody, MediaIceMode};
 use arkret_models_integration::{
     PushKey, PushRegisterDeviceRequestBody, PushUnregisterDeviceRequestBody,
 };
-use arkret_wire::{
-    AccountId, ActorId, DeviceId, DidCoreId, RealmId, RelationId, ResourceSelectorKind, StrandId,
-    WireResourceSelector,
-};
+use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;
 
 use crate::harness::{
@@ -48,29 +43,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     let bob_core_id = actor_core_id(&bob.actor)?;
     let realm_id = alice.create_realm("Grant Lifecycle Realm").await?;
 
-    let denied_before_grant = expect_json(
-        bob.post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: account_actor(&bob, &bob_core_id)?,
-                action: "ak.realm.admin".to_owned(),
-                resource: Some(WireResourceSelector::realm(RealmId::new(realm_id.clone())?)),
-                context: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(denied_before_grant["decision"], "hard_deny");
-    assert_eq!(denied_before_grant["reason_code"], "capability_denied");
-    assert!(
-        denied_before_grant["obligations"]
-            .as_array()
-            .expect("authz obligations")
-            .is_empty()
-    );
-    assert!(
-        denied_before_grant.get("signature").is_none(),
-        "authz/check is diagnostic and must not mint signed policy decisions"
-    );
+    assert!(effective_grants(&bob, &realm_id).await?.grants.is_empty());
 
     let (manage_grant_id, manage_grant) = alice
         .grant_realm_actions_to(&realm_id, &bob.actor, &["ak.realm.admin"])
@@ -139,7 +112,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     assert_eq!(broadcast["status"], "committed");
 
     let subject_actor_id = account_actor(&bob, &bob_core_id)?.to_string();
-    let effective_grants = expect_json(
+    let effective_grants_body = expect_json(
         alice.get("/_arkret/self/authz/effective-grants").query(&[
             ("subject_actor_id", subject_actor_id.as_str()),
             ("realm_id", realm_id.as_str()),
@@ -147,13 +120,13 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
-    let effective_list: EffectiveGrantSnapshot = serde_json::from_value(effective_grants.clone())?;
+    let effective_list: EffectiveGrantSnapshot = serde_json::from_value(effective_grants_body.clone())?;
     assert!(
         effective_list
             .grants
             .iter()
             .any(|row| row.grant.id.as_str() == manage_grant_id.as_str()),
-        "effective grants did not include the committed manage grant: {effective_grants}"
+        "effective grants did not include the committed manage grant: {effective_grants_body}"
     );
 
     expect_api_error(
@@ -186,123 +159,49 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         "wrong authority pair leaked grants: {wrong_authority}"
     );
 
-    let allowed_after_grant = expect_json(
-        bob.post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: account_actor(&bob, &bob_core_id)?,
-                action: "ak.realm.admin".to_owned(),
-                resource: Some(WireResourceSelector::realm(RealmId::new(realm_id.clone())?)),
-                context: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(allowed_after_grant["decision"], "allow");
-    assert!(
-        allowed_after_grant["obligations"]
-            .as_array()
-            .expect("authz obligations")
-            .is_empty()
-    );
-    assert_eq!(
-        allowed_after_grant["matched_grants"][0]["grant_id"],
-        manage_grant_id
-    );
-
     alice.add_member(&realm_id, &bob).await?;
-    let strand_id = alice.default_strand_id(&realm_id)?;
-    // These negative authorization probes do not create the target objects;
-    // keep independent frozen Event-derived coordinates instead of retyping
-    // the Realm token into unrelated object kinds.
-    let relation_id = "ak:relation:AU2FuIl7Kq70taw5RT2eOqgjJZDbJIZs_nCtuwEaOLTH";
-    let negative_realm = RealmId::new(realm_id.clone())?;
-    let negative_strand = StrandId::new(strand_id)?;
-    let negative_checks = [
-        (
-            "ak.message.create",
-            WireResourceSelector::strand(negative_realm.clone(), negative_strand.clone()),
-            "no_strand_track_message_grant",
-        ),
-        (
-            "ak.pin.add",
-            WireResourceSelector::strand(negative_realm.clone(), negative_strand.clone()),
-            "capability_denied",
-        ),
-        (
-            "ak.rsvp.set",
-            WireResourceSelector::strand(negative_realm.clone(), negative_strand),
-            "capability_denied",
-        ),
-        (
-            "ak.policy.manage",
-            WireResourceSelector::realm(negative_realm.clone()),
-            "capability_denied",
-        ),
-        (
-            "ak.relation.create",
-            WireResourceSelector {
-                kind: ResourceSelectorKind::Relation,
-                relation_id: Some(RelationId::new(relation_id)?),
-                ..WireResourceSelector::realm(negative_realm.clone())
-            },
-            "capability_denied",
-        ),
-    ];
-    for (action, resource, reason_code) in negative_checks {
-        expect_authz_check_hard_deny(&bob, &bob_core_id, action, resource, reason_code).await?;
-    }
+    let scoped = effective_grants(&bob, &realm_id).await?;
+    assert!(
+        scoped
+            .grants
+            .iter()
+            .any(|row| row.grant.id.as_str() == manage_grant_id.as_str())
+    );
+    assert!(!scoped.grants.iter().any(|row| {
+        row.grant
+            .actions
+            .iter()
+            .any(|action| action == "ak.message.create")
+    }));
 
     let revoked_manage = alice
         .revoke_realm_grant(&realm_id, &manage_grant_id)
         .await?;
     assert_eq!(revoked_manage["status"], "committed");
 
-    let denied_after_revoke = expect_json(
-        bob.post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: account_actor(&bob, &bob_core_id)?,
-                action: "ak.realm.admin".to_owned(),
-                resource: Some(WireResourceSelector::realm(RealmId::new(realm_id)?)),
-                context: None,
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(denied_after_revoke["decision"], "hard_deny");
-    assert_eq!(denied_after_revoke["reason_code"], "capability_denied");
+    let revoked = effective_grants(&bob, &realm_id).await?;
+    assert!(
+        !revoked
+            .grants
+            .iter()
+            .any(|row| row.grant.id.as_str() == manage_grant_id.as_str())
+    );
 
     Ok(())
 }
 
-async fn expect_authz_check_hard_deny(
+pub(crate) async fn effective_grants(
     client: &TestActorClient,
-    actor_id: &str,
-    action: &str,
-    resource: WireResourceSelector,
-    reason_code: &str,
-) -> Result<()> {
-    let denied = expect_json(
+    realm_id: &str,
+) -> Result<EffectiveGrantSnapshot> {
+    let result = expect_json(
         client
-            .post("/_arkret/self/authz/check")
-            .json(&AuthorizationCheckRequestBody {
-                actor_id: account_actor(client, actor_id)?,
-                action: action.to_owned(),
-                resource: Some(resource),
-                context: None,
-            }),
+            .get("/_arkret/self/authz/effective-grants")
+            .query(&[("realm_id", realm_id)]),
         StatusCode::OK,
     )
     .await?;
-    assert_eq!(denied["decision"], "hard_deny", "{action}: {denied}");
-    assert_eq!(denied["reason_code"], reason_code, "{action}: {denied}");
-    assert!(
-        denied["matched_grants"]
-            .as_array()
-            .expect("matched grants array")
-            .is_empty(),
-        "{action}: member baseline must not synthesize a matched grant"
-    );
-    Ok(())
+    Ok(serde_json::from_value(result)?)
 }
 
 pub async fn push_and_ice_contracts_work() -> Result<()> {
