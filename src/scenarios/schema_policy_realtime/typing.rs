@@ -1,7 +1,4 @@
 use anyhow::{Context, Result};
-use arkret_models_identity::account::{
-    AccountDataDeleteRequestBody, AccountDataReplaceRequestBody,
-};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -69,7 +66,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         .context("Bob has a provisioned PCR")?
         .pcr_realm_id
         .to_string();
-    let path = "/_arkret/self/account-data/ak.push_rules";
+    let path = "/_arkret/self/actor-private-events";
     let rules_written = bob
         .author_event(
             &pcr_realm_id,
@@ -82,14 +79,12 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         )
         .await?;
     let written = expect_json(
-        bob.put(path).json(&AccountDataReplaceRequestBody {
-            set_event: arkret_wire::EventAdmissionSubmission::new(rules_written),
-        }),
-        StatusCode::CREATED,
+        bob.post(path).json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(rules_written)),
+        StatusCode::OK,
     )
     .await?;
     assert_eq!(written["revision"], 1);
-    assert_eq!(written["content"], push_rules_carrier);
+    assert_eq!(written["event_kind"], "ak.account_data.set");
 
     let listed_sync = bob.sync().await?;
     let listed_rules =
@@ -111,9 +106,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         )
         .await?;
     let deleted = expect_json(
-        bob.delete(path).json(&AccountDataDeleteRequestBody {
-            set_event: arkret_wire::EventAdmissionSubmission::new(deleted_rules),
-        }),
+        bob.post(path).json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(deleted_rules)),
         StatusCode::OK,
     )
     .await?;

@@ -54,7 +54,7 @@ fn load_operation_registry() -> Result<Value> {
     serde_json::from_str(&raw).map_err(|error| anyhow!("parse {}: {error}", path.display()))
 }
 
-fn declared_effect(registry: &Value, operation_id: &str) -> Result<DeclaredEffect> {
+fn declared_effect(registry: &Value, operation_id: &str, event_kind: Option<&str>) -> Result<DeclaredEffect> {
     let operation = registry["operations"]
         .as_array()
         .ok_or_else(|| anyhow!("operation registry has no operations array"))?
@@ -64,6 +64,17 @@ fn declared_effect(registry: &Value, operation_id: &str) -> Result<DeclaredEffec
     let effect = operation
         .get("durable_effect")
         .ok_or_else(|| anyhow!("operation {operation_id} declares no durable_effect"))?;
+    let effect = if effect["kind"] == "branched" {
+        let kind = event_kind.ok_or_else(|| anyhow!("{operation_id} requires an Event kind"))?;
+        let branches = effect["effect_branches"].as_array()
+            .ok_or_else(|| anyhow!("{operation_id} declares no effect branches"))?;
+        let branch = branches.iter().find(|branch| branch["equals"].as_str() == Some(kind))
+            .or_else(|| branches.iter().find(|branch| branch["otherwise"] == true))
+            .ok_or_else(|| anyhow!("{operation_id} has no effect for {kind}"))?;
+        &branch["effect"]
+    } else {
+        effect
+    };
     match effect["kind"].as_str() {
         Some("event_log") => {
             if effect.get("event_kind_source").is_some() {
@@ -157,7 +168,7 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
 
     // ── 4. push route — declared `none` (service-local edge effect only) ───
     let push_operation = "ak.edge.push.command.register_device.v1";
-    let push_effect = declared_effect(&registry, push_operation)?;
+    let push_effect = declared_effect(&registry, push_operation, None)?;
     assert_eq!(
         push_effect,
         DeclaredEffect::None,
@@ -211,8 +222,8 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     // ── 5. account data — the actor-private rail ──────────────────────────
     // The one closed `actor_private_event` declaration reachable from a plain
     // session: its Event MUST NOT surface in the shared Realm log.
-    let private_operation = "ak.self.account_data.resource.replace.v1";
-    let private_effect = declared_effect(&registry, private_operation)?;
+    let private_operation = "ak.self.actor_private_events.command.submit.v1";
+    let private_effect = declared_effect(&registry, private_operation, Some("ak.account_data.set"))?;
     let DeclaredEffect::ActorPrivateEvent {
         event_kind: private_kind,
     } = &private_effect
@@ -238,11 +249,9 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
         }),
     );
     let response = alice
-        .put(&format!("/_arkret/self/account-data/{account_data_key}"))
+        .post("/_arkret/self/actor-private-events")
         .json(
-            &arkret_models_identity::account::AccountDataReplaceRequestBody {
-                set_event: arkret_wire::EventAdmissionSubmission::new(set_event),
-            },
+            &arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event),
         )
         .send()
         .await?;

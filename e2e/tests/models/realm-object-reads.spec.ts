@@ -151,26 +151,27 @@ test("paired devices share encrypted notification inbox state", async ({ request
     updated_hlc: "01970e589d21-0001-a13f9c2e", origin_device_id: alice.user.deviceId,
   };
   const inboxUrl = `${colandBaseUrl()}/_arkret/self/account-data/${encodeURIComponent(inboxKey)}`;
+  const privateSubmit = `${colandBaseUrl()}/_arkret/self/actor-private-events`;
   const setValue = (expected: number, value?: Record<string, unknown>) => ({
-    set_event: { event: signedEventEnvelope({
+    event: signedEventEnvelope({
       actorId: actor, realmId: alice.principalControlRealmId, kind: "ak.account_data.set",
       payload: { key: inboxKey, expected_server_revision: expected, ...(value ? { encrypted_payload: value } : { tombstone: true }) },
-    }) },
+    }),
   });
   const sibling = await pairSiblingDeviceSession(request, alice);
   const siblingToken = await issueUserSession(request, sibling.user, { deviceId: sibling.user.deviceId });
   const cipher = encryptedAccountDataValue(actor, inboxKey, plaintext);
-  const stored = await request.put(inboxUrl, {
-    headers: { ...authHeaders(aliceToken, "PUT", inboxUrl), "content-type": "application/json" },
+  const stored = await request.post(privateSubmit, {
+    headers: { ...authHeaders(aliceToken, "POST", privateSubmit), "content-type": "application/json" },
     data: canonicalJson(setValue(0, cipher)),
   });
-  expect([200, 201], await stored.text()).toContain(stored.status());
+  expect(stored.status(), await stored.text()).toBe(200);
   const readInbox = () => request.get(inboxUrl, { headers: authHeaders(siblingToken, "GET", inboxUrl) });
   const row = await readInbox();
   expect(row.status(), await row.text()).toBe(200);
   expect(await row.json()).toMatchObject({ revision: 1, content: cipher });
-  const removed = await request.delete(inboxUrl, {
-    headers: { ...authHeaders(aliceToken, "DELETE", inboxUrl), "content-type": "application/json" },
+  const removed = await request.post(privateSubmit, {
+    headers: { ...authHeaders(aliceToken, "POST", privateSubmit), "content-type": "application/json" },
     data: canonicalJson(setValue(1)),
   });
   expect(removed.status(), await removed.text()).toBe(200);

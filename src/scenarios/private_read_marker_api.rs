@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::device_messages::RecipientDelivery;
 use arkret_models_collaboration::objects::read_receipts::{
-    ReadCursorAdvanceRequestBody, ReadCursorList, ReadCursorPosition, ReadMarkerResponseBody,
+    ReadCursorList, ReadCursorPosition, ReadMarkerResponseBody,
 };
-use arkret_wire::{ActorId, EventAdmissionSubmission, EventId, ReadCursorScope, RealmId};
+use arkret_wire::{ActorId, EventId, ReadCursorScope, RealmId};
 use serde_json::json;
 
 use crate::harness::TestActorClient;
@@ -36,12 +36,13 @@ pub(crate) async fn advance(
         "schema":"ak.schema.read_cursor.v1","actor_id":ActorId::account(arkret_wire::AccountId::new(principal.core_id.clone(), client.service_id().parse()?)),
         "device_id":principal.device_id,"realm_id":realm,"read_scope":scope,"position":position
     })).await?;
-    let outcome: ReadMarkerResponseBody = client
+    let result = client
         .sdk()
-        .advance_read_cursor(&client.verify_publication(ReadCursorAdvanceRequestBody {
-            advance_event: EventAdmissionSubmission::new(event.clone()),
-        })?)
+        .submit_actor_private_event(&client.verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone()))?)
         .await?;
+    let arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker: outcome, .. } = result else {
+        anyhow::bail!("read cursor submit returned a different Event kind");
+    };
     ensure!(
         outcome.realm_id == *realm
             && outcome.actor_id == event.actor_id

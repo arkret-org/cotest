@@ -1653,14 +1653,14 @@ export async function queryRealmEventsApi(
 /// The kind's actor-private cell subject is
 /// `composite[envelope.actor_id, payload.key]`, so the Event's actor is half the
 /// cell address: the holder signs, and the service cannot author it under its own
-/// DID. Omit `value` for the tombstone the DELETE endpoint requires.
+/// DID. Omit `value` to sign a physical tombstone.
 function accountDataSetSubmission(args: {
   actorId: string;
   key: string;
   expectedRevision: number;
   value?: unknown;
   privateValue?: boolean;
-}): Record<string, unknown> {
+}) {
   const payload: Record<string, unknown> = {
     key: args.key,
     expected_server_revision: args.expectedRevision,
@@ -1681,17 +1681,6 @@ function accountDataSetSubmission(args: {
     }),
   };
 }
-async function prepareAccountDataSetSubmissionApi(
-  request: APIRequestContext,
-  token: string,
-  args: Parameters<typeof accountDataSetSubmission>[0],
-  opts: { server?: ColandKey; context?: string } = {},
-): Promise<Record<string, unknown>> {
-  const draft = accountDataSetSubmission(args);
-  const event = draft.event as Record<string, unknown>;
-  return { event };
-}
-
 export async function replaceAccountDataApi(
   request: APIRequestContext,
   token: string,
@@ -1704,35 +1693,19 @@ export async function replaceAccountDataApi(
   const content = privateAccountDataKeys.has(key)
     ? encryptedAccountDataValue(accountActorId(actorId, opts.server), key, body)
     : body;
-  const setEvent = await prepareAccountDataSetSubmissionApi(
-    request,
-    token,
-    {
-      actorId,
-      key,
-      expectedRevision,
-      value: content,
-    },
-    opts,
-  );
-  const response = await request.put(
-    `${colandBaseUrl(opts.server)}/_arkret/self/account-data/${encodeURIComponent(key)}`,
-    {
-      headers: {
-        ...authHeaders(token, "PUT", `${colandBaseUrl(opts.server)}/_arkret/self/account-data/${encodeURIComponent(key)}`),
-        "content-type": "application/json",
-      },
-      data: canonicalJson({
-        set_event: setEvent,
-      }),
-    },
-  );
+  const submission = accountDataSetSubmission({ actorId, key, expectedRevision, value: content });
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/actor-private-events`;
+  const response = await request.post(url, {
+    headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
+    data: canonicalJson(submission),
+  });
   const text = await response.text();
-  expect(
-    [200, 201],
-    `${opts.context ?? `replace account_data ${key}`} returned ${response.status()}: ${text}`,
-  ).toContain(response.status());
-  return parseJsonOrRaw(text) as Record<string, unknown>;
+  expect(response.status(), `${opts.context ?? `replace account_data ${key}`} returned ${response.status()}: ${text}`).toBe(200);
+  const accepted = parseJsonOrRaw(text) as Record<string, unknown>;
+  expect(accepted).toMatchObject({
+    event_kind: "ak.account_data.set", accepted_event_id: submission.event.event_id, revision: expectedRevision + 1,
+  });
+  return { account_data_key: key, revision: accepted.revision, content, updated_at: accepted.updated_at };
 }
 
 const privateAccountDataKeys = new Set([

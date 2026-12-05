@@ -377,16 +377,13 @@ pub async fn queued_websocket_cursor_revocation_live() -> Result<()> {
             .await?;
         let row = client
             .sdk()
-            .account_data_replace(
-                key,
+            .submit_actor_private_event(
                 &client.verify_publication(
-                    arkret_models_identity::account::AccountDataReplaceRequestBody {
-                        set_event: arkret_wire::EventAdmissionSubmission::new(set),
-                    },
+                    arkret_wire::ActorPrivateEventSubmitRequestBody::new(set),
                 )?,
             )
             .await?;
-        ensure!(row.revision == 1);
+        ensure!(matches!(row, arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet { revision: 1, .. }));
         std::fs::write(
             &selected,
             arkret_canonical::canonical_json_bytes(&vec![arkret_canonical::sha256_digest(

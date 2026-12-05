@@ -10,7 +10,7 @@ use arkret_models_collaboration::events_payloads::account_data::{
     AccountDataBody, AccountDataSetPayload,
 };
 use arkret_models_collaboration::objects::productivity::AccountBlocklistValue;
-use arkret_models_identity::account::{AccountDataEntry, AccountDataReplaceRequestBody};
+use arkret_models_identity::account::AccountDataEntry;
 use arkret_wire::{AccountId, ActorId, DidCoreId};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -29,6 +29,7 @@ pub const ACCOUNT_BLOCKLIST_PROJECTION_ENTRYPOINT: &str =
     "ak.suite.account.blocklist_projection.v1";
 const FIXTURE: &str = "account-blocklist-projection-fixture.json";
 const BLOCKLIST_KEY: &str = "ak.account.blocklist";
+const PRIVATE_SUBMIT: &str = "/_arkret/self/actor-private-events";
 const PATH: &str = "/_arkret/self/account-data/ak.account.blocklist";
 const SECRET: [u8; 32] = [7; 32];
 pub fn run_account_blocklist_projection_vector() -> Result<()> {
@@ -191,15 +192,13 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     // Reach revision 7 exclusively through signed, accepted HTTP writes.
     for expected in 0..7 {
         let request = write_request(&holder, &owner, expected, "alice:example.test").await?;
-        let row: AccountDataEntry = serde_json::from_value(
-            expect_json(holder.put(PATH).json(&request), StatusCode::OK).await?,
-        )?;
-        ensure!(row.revision == expected + 1);
+        let outcome = expect_json(holder.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+        ensure!(outcome["revision"] == expected + 1);
     }
     let before = persisted_snapshot(&database.connect_url).await?;
     let stale = write_request(&holder, &owner, 6, "bob:example.test").await?;
     expect_api_error(
-        holder.put(PATH).json(&stale),
+        holder.post(PRIVATE_SUBMIT).json(&stale),
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -221,12 +220,12 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     let right = write_request(&secondary, &owner, 7, "carol:example.test").await?;
     let (left_response, right_response) = tokio::try_join!(
         holder
-            .put(PATH)
+            .post(PRIVATE_SUBMIT)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&left)?)
             .send(),
         secondary
-            .put(PATH)
+            .post(PRIVATE_SUBMIT)
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&right)?)
             .send()
@@ -263,7 +262,9 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         loser["type"] == "https://arkret.org/problems/cas_conflict",
         "losing write reason drifted: {loser}"
     );
-    let winner: AccountDataEntry = serde_json::from_value(winner)?;
+    let winner_outcome = winner;
+    let winner = read_row(winning_client).await?;
+    ensure!(winner_outcome["revision"] == winner.revision && loser["current_entry"] == json!(winner));
     ensure!(
         winner.revision == 8 && plaintext(&owner, &winner)? == blocklist(handle)?,
         "CAS merged or rewrote the winning whole value"
@@ -278,7 +279,7 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         "CAS must add exactly one accepted private Event"
     );
     expect_api_error(
-        losing_client.put(PATH).json(losing_request),
+        losing_client.post(PRIVATE_SUBMIT).json(losing_request),
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -287,15 +288,11 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         persisted_snapshot(&database.connect_url).await? == accepted,
         "losing retry changed durable state"
     );
-    let exact: AccountDataEntry = serde_json::from_value(
-        expect_json(
-            winning_client.put(PATH).json(winning_request),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let exact = expect_json(
+        winning_client.post(PRIVATE_SUBMIT).json(winning_request), StatusCode::OK,
+    ).await?;
     ensure!(
-        exact == winner && persisted_snapshot(&database.connect_url).await? == accepted,
+        exact == winner_outcome && persisted_snapshot(&database.connect_url).await? == accepted,
         "exact retry changed the whole value or ledger"
     );
 
@@ -310,12 +307,12 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     };
     let reauthored = write_request(losing_client, &owner, reread.revision, losing_handle).await?;
     ensure!(
-        reauthored.set_event.event.event_id != losing_request.set_event.event.event_id,
+        reauthored.event.event_id != losing_request.event.event_id,
         "CAS recovery reused the rejected Event"
     );
-    let recovered: AccountDataEntry = serde_json::from_value(
-        expect_json(losing_client.put(PATH).json(&reauthored), StatusCode::OK).await?,
-    )?;
+    let outcome = expect_json(losing_client.post(PRIVATE_SUBMIT).json(&reauthored), StatusCode::OK).await?;
+    let recovered = read_row(losing_client).await?;
+    ensure!(outcome["revision"] == recovered.revision);
     ensure!(
         recovered.revision == 9 && plaintext(&owner, &recovered)? == blocklist(losing_handle)?,
         "re-authored whole-value write did not replace revision 8"
@@ -391,9 +388,9 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     );
     let independent =
         write_request(&other_holder, &other_owner, 0, "independent:example.test").await?;
-    let independent: AccountDataEntry = serde_json::from_value(
-        expect_json(other_holder.put(PATH).json(&independent), StatusCode::OK).await?,
-    )?;
+    let outcome = expect_json(other_holder.post(PRIVATE_SUBMIT).json(&independent), StatusCode::OK).await?;
+    let independent = read_row(&other_holder).await?;
+    ensure!(outcome["revision"] == independent.revision);
     ensure!(
         independent.revision == 1
             && plaintext(&other_owner, &independent)? == blocklist("independent:example.test")?,
@@ -821,7 +818,7 @@ async fn private_account_catchup(holder: &TestActorClient, owner: &ActorId) -> R
         "dropped account attempt retained Signal authority"
     );
     let request = write_request(holder, owner, 9, "fresh-catchup:example.test").await?;
-    expect_json(holder.put(PATH).json(&request), StatusCode::OK).await?;
+    expect_json(holder.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
     inkson::mls::runtime::store_account_mls_secret(
         secure.as_ref(),
         &authority,
@@ -939,7 +936,7 @@ async fn retained_shared_history(
         .context("blocking revision overflow")?;
     let write =
         write_value_request(holder, owner, prior.revision, json!({"entries":[entry]})).await?;
-    expect_json(holder.put(PATH).json(&write), StatusCode::OK).await?;
+    expect_json(holder.post(PRIVATE_SUBMIT).json(&write), StatusCode::OK).await?;
     let account = owner
         .as_account_id()
         .context("exact holder Account")?
@@ -1027,7 +1024,7 @@ async fn retained_shared_history(
     );
     let write =
         write_value_request(holder, owner, blocking_revision, json!({"entries":[]})).await?;
-    expect_json(holder.put(PATH).json(&write), StatusCode::OK).await?;
+    expect_json(holder.post(PRIVATE_SUBMIT).json(&write), StatusCode::OK).await?;
     let host = inkson::sync_engine::NativeAccountHost::new(
         holder.sdk(),
         account,
@@ -1203,7 +1200,7 @@ pub(crate) async fn block_direct_peer(
         json!({"entries":[entry]}),
     )
     .await?;
-    expect_json(holder.client.put(PATH).json(&request), StatusCode::OK).await?;
+    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
     Ok(())
 }
 
@@ -1218,7 +1215,7 @@ pub(crate) async fn unblock_direct_peer(
         json!({"entries": []}),
     )
     .await?;
-    expect_json(holder.client.put(PATH).json(&request), StatusCode::OK).await?;
+    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
     ensure!(
         plaintext(&holder.actor, &read_row(&holder.client).await?)? == json!({"entries": []}),
         "the holder's accepted unblock revision did not remove the private entry"
@@ -1969,7 +1966,7 @@ pub(crate) async fn observe_dm_retained_receipt(
         json!({"entries": []}),
     )
     .await?;
-    expect_json(holder.client.put(PATH).json(&request), StatusCode::OK).await?;
+    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
     holder_host
         .catch_up_selected_realm_until_complete(realm)
         .await
@@ -2146,7 +2143,7 @@ async fn write_request(
     owner: &ActorId,
     expected: u64,
     handle: &str,
-) -> Result<AccountDataReplaceRequestBody> {
+) -> Result<arkret_wire::ActorPrivateEventSubmitRequestBody> {
     write_value_request(holder, owner, expected, blocklist(handle)?).await
 }
 
@@ -2155,7 +2152,7 @@ async fn write_value_request(
     owner: &ActorId,
     expected: u64,
     value: Value,
-) -> Result<AccountDataReplaceRequestBody> {
+) -> Result<arkret_wire::ActorPrivateEventSubmitRequestBody> {
     let typed: AccountBlocklistValue = serde_json::from_value(value)?;
     typed.validate()?;
     let body = arkret_crypto::account_data_crypto::seal_account_data_value(
@@ -2183,9 +2180,7 @@ async fn write_value_request(
     let set_event = holder
         .author_event(&pcr, "ak.account_data.set", serde_json::to_value(payload)?)
         .await?;
-    Ok(AccountDataReplaceRequestBody {
-        set_event: arkret_wire::EventAdmissionSubmission::new(set_event),
-    })
+    Ok(arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event))
 }
 
 async fn read_row(holder: &TestActorClient) -> Result<AccountDataEntry> {
@@ -2797,7 +2792,7 @@ pub(crate) async fn observe_ordinary_call_invite(
                 json!({"entries":[]}),
             )
             .await?;
-            expect_json(holder.client.put(PATH).json(&request), StatusCode::OK).await?;
+            expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
             holder_host
                 .catch_up_selected_realm_until_complete(realm)
                 .await

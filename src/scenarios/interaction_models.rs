@@ -141,7 +141,7 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
         server.service_id().clone(),
     ));
     // `ak.read_cursor.advance` is actor-private (read-receipts.md §6.6): it is
-    // submitted through `ak.self.read_cursor.command.advance.v1`, read back
+    // submitted through `ak.self.actor_private_events.command.submit.v1`, read back
     // from `/_arkret/self/read-cursors`, and MUST NOT enter the shared Realm
     // timeline -- not even for the cursor's own owner. The three assertions
     // below are that contract: accepted on the self surface, visible on the

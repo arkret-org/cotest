@@ -21,6 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
+use arkret_models_collaboration::events_payloads::account_data::AccountDataSetPayload;
+use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadMarkerResponseBody};
 use arkret_models_collaboration::events_payloads::agent::{
     AgentActionRejectPayload, AgentActionRequestPayload, AgentDraftProposePayload,
 };
@@ -55,7 +57,7 @@ const OUTCOME_SCHEMA: &str =
 
 /// The executed script: every case and variant the fixture must carry, in
 /// order. A renamed, added or dropped variant fails instead of being skipped.
-const EXECUTED_CASES: [(&str, &[&str]); 6] = [
+const EXECUTED_CASES: [(&str, &[&str]); 8] = [
     (
         "push_route_revision_cas_and_exact_retry",
         &[
@@ -110,6 +112,8 @@ const EXECUTED_CASES: [(&str, &[&str]); 6] = [
             "action_reject_on_shared_submit",
             "draft_propose_on_shared_submit",
             "push_route_after_shared_refusal",
+            "account_data_set_on_shared_submit",
+            "read_cursor_advance_on_shared_submit",
         ],
     ),
     (
@@ -119,13 +123,33 @@ const EXECUTED_CASES: [(&str, &[&str]); 6] = [
             "action_reject_without_request_id",
             "action_reject_naming_a_draft",
             "action_request_without_draft_link",
+            "read_cursor_advance_on_actor_private_submit",
+        ],
+    ),
+    (
+        "account_data_cas_and_exact_retry",
+        &[
+            "account_data_create",
+            "account_data_stale_new_event",
+            "account_data_physical_delete",
+            "account_data_create_after_delete",
+        ],
+    ),
+    (
+        "read_cursor_noop_and_exact_retry",
+        &[
+            "read_cursor_first_winner",
+            "read_cursor_accepted_noop",
+            "read_cursor_same_position_higher_hlc",
+            "read_cursor_noop_retry_after_later_winner",
+            "read_cursor_unknown_committed_position",
         ],
     ),
 ];
 
 /// The decision points the vector obligates, each of which must be evidenced
 /// by at least one accepting and one refusing variant.
-const DECISION_POINTS: [&str; 7] = [
+const DECISION_POINTS: [&str; 9] = [
     "submit_surface",
     "exact_retry_first_outcome",
     "duplicate_conflict_zero_writes",
@@ -133,6 +157,8 @@ const DECISION_POINTS: [&str; 7] = [
     "owner_station",
     "shared_submit_refusal",
     "rejection_target",
+    "account_data_cas",
+    "read_cursor_monotonic_progress",
 ];
 
 /// Execute every declared case and report one assertion-bearing result per
@@ -262,9 +288,8 @@ fn sdk_accepts(schema_ref: &str, instance: &Value) -> Option<bool> {
         "agent_action_request_payload" => decodes::<AgentActionRequestPayload>(instance),
         "agent_action_reject_payload" => decodes::<AgentActionRejectPayload>(instance),
         "agent_draft_propose_payload" => decodes::<AgentDraftProposePayload>(instance),
-        "account_data_set_payload" => decodes::<
-            arkret_models_collaboration::events_payloads::account_data::AccountDataSetPayload,
-        >(instance),
+        "account_data_set_payload" => decodes::<AccountDataSetPayload>(instance),
+        "schemas/read-cursor.schema.json" => decodes::<ReadCursor>(instance),
         "ActorPrivateEventSubmitResponseBody" => {
             decodes::<ActorPrivateEventSubmitResponseBody>(instance)
         }
@@ -379,6 +404,7 @@ struct World {
     controller_devices: BTreeSet<String>,
     owner_sources: BTreeMap<String, String>,
     payloads: BTreeMap<String, Value>,
+    read_cursor_positions: Vec<arkret_wire::EventId>,
 }
 
 impl World {
@@ -423,6 +449,9 @@ impl World {
         })
         .collect::<Result<BTreeSet<_>>>()?;
 
+        let read_cursor_positions = serde_json::from_value(
+            required_field(world, "read_cursor_positions")?.clone(),
+        )?;
         let registry = load_artifact_json("registry/event-kind-registry.json")?;
         let writes = registry
             .pointer("/actor_private_contracts/event_writes")
@@ -449,6 +478,7 @@ impl World {
             controller_devices,
             owner_sources,
             payloads,
+            read_cursor_positions,
         })
     }
 
@@ -602,6 +632,8 @@ struct Station {
     requests: BTreeMap<RegisterKey, RequestRow>,
     rejections: BTreeMap<RegisterKey, String>,
     pending_intents: BTreeMap<RegisterKey, PendingIntentRow>,
+    account_data: BTreeMap<(String, String), (u64, Option<Value>)>,
+    read_cursors: BTreeMap<RegisterKey, (usize, ReadMarkerResponseBody)>,
     private_transactions: u64,
     realm_commits: u64,
 }
@@ -617,19 +649,23 @@ enum Decoded {
     ActionRequest(AgentActionRequestPayload),
     ActionReject(AgentActionRejectPayload),
     DraftPropose(AgentDraftProposePayload),
+    AccountData(AccountDataSetPayload),
+    ReadCursor(ReadCursor),
 }
 
 fn account_key(account: &AccountId) -> String {
     format!("{}|{}", account.principal_id, account.station_id)
 }
 
-/// The closed SDK payload of one of the four admitted kinds.
+/// Decode the closed SDK payload for the submitted kind.
 fn decode_payload(event: &Event) -> Result<Decoded, ErrorCode> {
     Ok(match event.kind {
         EventKind::DevicePushRoute => Decoded::PushRoute(decode(event)?),
         EventKind::AgentActionRequest => Decoded::ActionRequest(decode(event)?),
         EventKind::AgentActionReject => Decoded::ActionReject(decode(event)?),
         EventKind::AgentDraftPropose => Decoded::DraftPropose(decode(event)?),
+        EventKind::AccountDataSet => Decoded::AccountData(decode(event)?),
+        EventKind::ReadCursorAdvance => Decoded::ReadCursor(decode(event)?),
         _ => return Err(ErrorCode::SchemaViolation),
     })
 }
@@ -725,6 +761,50 @@ impl Station {
         let owner_key = account_key(owner);
         let now = world.station_time;
         let outcome = match decoded {
+            Decoded::AccountData(payload) => {
+                let key = (owner_key, payload.key.as_str().to_owned());
+                let current = self.account_data.get(&key).map(|(revision, _)| *revision);
+                let ServerRevisionCasDecision::Accepted { next_revision } =
+                    decide_server_revision_cas(current, payload.expected_server_revision)
+                else {
+                    return Err(ErrorCode::CasConflict);
+                };
+                let value = event.payload.get("encrypted_payload").or_else(|| event.payload.get("body")).cloned();
+                self.account_data.insert(key, (next_revision, value));
+                ActorPrivateEventSubmitResponseBody::AccountDataSet {
+                    accepted_event_id: event.event_id.clone(),
+                    revision: next_revision,
+                    updated_at: payload.updated_at.unwrap_or(event.created_at),
+                }
+            }
+            Decoded::ReadCursor(cursor) => {
+                let rank = world.read_cursor_positions.iter()
+                    .position(|value| value == &cursor.position.event_id)
+                    .ok_or(ErrorCode::TemporarilyUnavailable)?;
+                let scope = arkret_canonical::canonical_json_string(&cursor.read_scope)
+                    .map_err(|_| ErrorCode::InternalError)?;
+                let key = (owner_key, cursor.realm_id.as_str().to_owned(), scope);
+                let candidate = ReadMarkerResponseBody {
+                    realm_id: cursor.realm_id.clone(),
+                    actor_id: cursor.actor_id.clone(),
+                    device_id: cursor.device_id.clone(),
+                    read_scope: cursor.read_scope.clone(),
+                    position: cursor.position.clone(),
+                    updated_at: event.created_at,
+                };
+                let winner = match self.read_cursors.get(&key) {
+                    Some((old_rank, current)) if (*old_rank, current.position.hlc.as_str(), current.device_id.as_str())
+                        >= (rank, candidate.position.hlc.as_str(), candidate.device_id.as_str()) => current.clone(),
+                    _ => {
+                        self.read_cursors.insert(key, (rank, candidate.clone()));
+                        candidate
+                    }
+                };
+                ActorPrivateEventSubmitResponseBody::ReadCursorAdvance {
+                    accepted_event_id: event.event_id.clone(),
+                    marker: winner,
+                }
+            }
             Decoded::PushRoute(payload) => {
                 let scope = payload.scope();
                 let key = (
@@ -852,6 +932,12 @@ fn select_owner(world: &World, event: &Event) -> Result<AccountId, ErrorCode> {
             .cloned()
             .ok_or(ErrorCode::CapabilityDenied);
     }
+    if source == "payload.actor_id.account_id" {
+        let actor: ActorId = serde_json::from_value(
+            event.payload.get("actor_id").ok_or(ErrorCode::SchemaViolation)?.clone(),
+        ).map_err(|_| ErrorCode::SchemaViolation)?;
+        return actor.as_account_id().cloned().ok_or(ErrorCode::ParamInvalid);
+    }
     let field = source
         .strip_prefix("payload.")
         .ok_or(ErrorCode::InternalError)?;
@@ -890,6 +976,22 @@ fn admit_branch(
         Ok(())
     };
     match decoded {
+        Decoded::AccountData(payload) => {
+            let descriptor = arkret_schema::account_data_pattern(payload.key.as_str())
+                .ok_or(ErrorCode::ParamInvalid)?;
+            let action = if payload.tombstone { "delete" } else { "put" };
+            if !descriptor.holder_self_operations.contains(&action) {
+                return Err(ErrorCode::CapabilityDenied);
+            }
+            if payload.tombstone && descriptor.deletion_mode != "physical_delete" {
+                return Err(ErrorCode::FailedPrecondition);
+            }
+        }
+        Decoded::ReadCursor(cursor) => {
+            if signer != owner || cursor.realm_id != event.realm_id {
+                return Err(ErrorCode::ParamInvalid);
+            }
+        }
         Decoded::PushRoute(_) => {
             if signer != owner {
                 return Err(ErrorCode::CapabilityDenied);

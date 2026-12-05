@@ -131,7 +131,6 @@ impl Fixture {
         let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(
             runtime_operations().into_iter().chain([
                 ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1,
-                ServiceOperationId::SELF_ACCOUNT_DATA_RESOURCE_REPLACE_V1,
                 ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
             ]),
         )?;
@@ -367,14 +366,9 @@ impl Fixture {
         Ok(self
             .deployment
             .controller
-            .put(&format!(
-                "/_arkret/self/account-data/{}",
-                event.payload["key"].as_str().context("set key")?
-            ))
+            .post("/_arkret/self/actor-private-events")
             .canonical_json(
-                &arkret_models_identity::account::AccountDataReplaceRequestBody {
-                    set_event: arkret_wire::EventAdmissionSubmission::new(event.clone()),
-                },
+                &arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone()),
             )?
             .send()
             .await?)
@@ -805,11 +799,9 @@ async fn holder_consumption(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
     let before = f.footprint().await?;
     let response = f
         .other
-        .put(&format!("/_arkret/self/account-data/{}", draft.key))
+        .post("/_arkret/self/actor-private-events")
         .canonical_json(
-            &arkret_models_identity::account::AccountDataReplaceRequestBody {
-                set_event: arkret_wire::EventAdmissionSubmission::new(event),
-            },
+            &arkret_wire::ActorPrivateEventSubmitRequestBody::new(event),
         )?
         .send()
         .await?;
@@ -1013,11 +1005,9 @@ async fn holder_consumption(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
     let response = f
         .deployment
         .controller
-        .put(&format!("/_arkret/self/account-data/{}", draft.key))
+        .post("/_arkret/self/actor-private-events")
         .canonical_json(
-            &arkret_models_identity::account::AccountDataReplaceRequestBody {
-                set_event: arkret_wire::EventAdmissionSubmission::new(draft.event.clone()),
-            },
+            &arkret_wire::ActorPrivateEventSubmitRequestBody::new(draft.event.clone()),
         )?
         .send()
         .await?;

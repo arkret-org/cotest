@@ -15,10 +15,9 @@ use arkret_models_collaboration::events_payloads::{
 };
 use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::objects::profiles::StrandTrack;
-use arkret_models_collaboration::objects::read_receipts::ReadCursorAdvanceRequestBody;
 use arkret_models_collaboration::objects::strand::Strand;
 use arkret_wire::{
-    AccountId, ActorId, AuthorizationRef, Event, EventAdmissionSubmission, SemanticRef,
+    AccountId, ActorId, AuthorizationRef, Event, SemanticRef,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -1084,7 +1083,7 @@ impl TestActorClient {
     ///
     /// `read-receipts.md` §6.6 keeps this Event off the shared Realm timeline:
     /// the device authors and signs the complete cursor, submits it through
-    /// `ak.self.read_cursor.command.advance.v1`
+    /// `ak.self.actor_private_events.command.submit.v1`
     /// (`POST /_arkret/self/read-cursors`, service-http-binding.md), and the
     /// service forwards those exact bytes without rebuilding or re-signing
     /// them. Submitting through the shared Realm surface instead would test a
@@ -1097,14 +1096,13 @@ impl TestActorClient {
         let event = self
             .author_event(realm_id, "ak.read_cursor.advance", payload)
             .await?;
-        expect_json(
-            self.post("/_arkret/self/read-cursors")
-                .json(&ReadCursorAdvanceRequestBody {
-                    advance_event: EventAdmissionSubmission::new(event),
-                }),
+        let outcome = expect_json(
+            self.post("/_arkret/self/actor-private-events")
+                .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(event)),
             StatusCode::OK,
         )
-        .await
+        .await?;
+        Ok(outcome["marker"].clone())
     }
 
     /// Read the actor-private read cursors this holder can see in `realm_id`.

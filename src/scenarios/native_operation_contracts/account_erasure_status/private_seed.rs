@@ -106,13 +106,11 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
             json!(payload),
         )
         .await?;
-    let request = arkret_models_identity::AccountDataReplaceRequestBody {
-        set_event: arkret_wire::EventAdmissionSubmission::new(event.clone()),
-    };
+    let request = arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone());
     let data = expect_json(
         source
             .controller
-            .put(&format!("/_arkret/self/account-data/{key}"))
+            .post("/_arkret/self/actor-private-events")
             .json(&request),
         reqwest::StatusCode::OK,
     )

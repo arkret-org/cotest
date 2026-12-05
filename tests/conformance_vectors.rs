@@ -367,8 +367,10 @@ fn actor_private_events_submit_named_suite_executes_every_variant() -> Result<()
             ("agent_action_request_and_rejection", 10),
             ("agent_draft_proposal", 4),
             ("owner_account_station_binding", 5),
-            ("shared_submit_refuses_actor_private_kinds", 5),
-            ("closed_request_and_payload_shapes", 4),
+            ("shared_submit_refuses_actor_private_kinds", 7),
+            ("closed_request_and_payload_shapes", 5),
+            ("account_data_cas_and_exact_retry", 4),
+            ("read_cursor_noop_and_exact_retry", 5),
         ]
     );
     Ok(())
