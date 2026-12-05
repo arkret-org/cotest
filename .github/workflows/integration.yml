@@ -36,9 +36,9 @@ jobs:
         script: |
           const refs = {cotest: context.sha};
           const producerPins = {
-            'arkret-rust-sdk': '423b27e3d75acdad10c57d95760260029f18373d',
-            'garth': '43026f8d518bce338f1fbe87505c03a06762798c',
-            'arkret': 'd32142be16eada59f46a06a0aaee8ddb675fbe66',
+            'arkret-rust-sdk': 'd68f06b010c77359c39ac61f8d9b5be650f077ce',
+            'garth': 'd101ae43d75672522667872e438a44e841fe86b8',
+            'arkret': '0174f903261e2c2e834a99df72c15534ce7bb1b9',
             'chime': '5296e2c3ba6fd0d483e121aa8467f2a62fead222',
             'flagon': '924385cb5f62fc55a5d902a13780b4fee23fd17f',
           };
