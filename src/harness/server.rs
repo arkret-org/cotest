@@ -2216,7 +2216,11 @@ impl ArkretServer {
         };
         let builder = self.scoped_sdk_builder()?.auth(auth);
         let sdk = if self._tls.is_some() {
-            builder.http_client(self.http_client.clone()).build()?
+            // The owned Coauth fixture binds HTTP on loopback even when the Station uses TLS.
+            builder
+                .allow_insecure_localhost()
+                .http_client(self.http_client.clone())
+                .build()?
         } else {
             builder
                 .allow_insecure_localhost()
