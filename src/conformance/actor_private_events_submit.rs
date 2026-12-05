@@ -289,7 +289,7 @@ fn sdk_accepts(schema_ref: &str, instance: &Value) -> Option<bool> {
         "agent_action_reject_payload" => decodes::<AgentActionRejectPayload>(instance),
         "agent_draft_propose_payload" => decodes::<AgentDraftProposePayload>(instance),
         "account_data_set_payload" => decodes::<AccountDataSetPayload>(instance),
-        "schemas/read-cursor.schema.json" => decodes::<ReadCursor>(instance),
+        "read-cursor.schema.json" => decodes::<ReadCursor>(instance),
         "ActorPrivateEventSubmitResponseBody" => {
             decodes::<ActorPrivateEventSubmitResponseBody>(instance)
         }
