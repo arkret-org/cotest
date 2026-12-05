@@ -1791,7 +1791,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     if terminal {
         operations.extend([
             ServiceOperationId::SELF_SIGNAL_COMMAND_SEND_V1,
-            "ak.presence.broadcast",
+            "ak.typing.broadcast",
         ]);
     }
     let completed_operations =

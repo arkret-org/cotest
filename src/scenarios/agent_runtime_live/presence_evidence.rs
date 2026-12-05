@@ -96,7 +96,7 @@ pub(super) async fn run_native() -> Result<()> {
         ServiceOperationId::SELF_SIGNAL_COMMAND_SEND_V1,
         "ak.event.read",
         "ak.message.create",
-        "ak.presence.broadcast",
+        "ak.typing.broadcast",
     ])?;
     let operations = operations.iter().map(String::as_str).collect::<Vec<_>>();
     let mut agent = AgentRuntimeSession::establish_observed(
@@ -489,7 +489,7 @@ pub(super) async fn unmapped_ordinary(
         .grant_realm_actions_to(
             material.realm.as_str(),
             material.agent.agent_did.as_str(),
-            &["ak.presence.broadcast"],
+            &["ak.typing.broadcast"],
         )
         .await?;
     let head =
