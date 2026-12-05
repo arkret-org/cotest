@@ -5,21 +5,23 @@ use arkret_wire::{
     AuthoritySubmitResponseBody, EventId, EventKind, MlsCommitSubmission, RealmId, ScopeRef,
 };
 
-use super::_helpers::bridge::MockCoauthIntrospectionServer;
-use super::_helpers::coauth_bootstrap::EphemeralPg;
+use super::_helpers::native_account::NativeAccountProvisioner;
+use super::agent_runtime_live::coauth_session_evidence::{
+    ActualAgentDeployment, actual_agent_deployment_configured,
+};
+use super::agent_runtime_live::{current_group, install_roster};
 use super::cross_station_mls_welcome::{
-    claim_for, genesis_creator_leaf_authority, join_through_invite, publish_one, wait_for_welcome,
+    claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
+    wait_for_welcome,
 };
 use super::human_device_producer_live::{
-    create_realm_with_join_rule, database, grant_realm_actions, station_env,
-    submit_and_expect_commit,
+    create_realm_with_join_rule, grant_realm_actions, submit_and_expect_commit,
 };
-use super::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
     post_json, signed_welcome, upload_public_blob,
 };
-use crate::harness::TestServerGroup;
+use crate::harness::ArkretServer;
 
 /// Read the complete exact peer cut through the authenticated Human holder path.
 /// The signature, nonce, PCR and fixed native authority are verified before edit.
@@ -145,10 +147,26 @@ pub async fn replace_peer_permissions(
     Ok((view, event))
 }
 
+pub struct ConsentStations(Vec<ActualAgentDeployment>);
+
+impl ConsentStations {
+    pub fn server(&self, index: usize) -> &ArkretServer {
+        &self.0[index].station
+    }
+
+    pub fn server_mut(&mut self, index: usize) -> &mut ArkretServer {
+        &mut self.0[index].station
+    }
+
+    pub fn database_url(&self, index: usize) -> Result<&str> {
+        self.server(index)
+            .owned_database_url()
+            .context("Consent Station database")
+    }
+}
+
 pub struct ConsentCallContext {
-    pub stations: TestServerGroup,
-    pub issuer: MockCoauthIntrospectionServer,
-    pub databases: Vec<EphemeralPg>,
+    pub stations: ConsentStations,
     pub caller: Member,
     pub holder: Member,
     pub denied_holder: Member,
@@ -168,55 +186,56 @@ impl ConsentCallContext {
         namespace: &str,
         node_envs: &[Vec<(String, String)>; 3],
     ) -> Result<Self> {
-        let mut databases = Vec::new();
-        for _ in 0..3 {
-            databases
-                .push(database(namespace)?.context("Consent suite requires actual PostgreSQL")?);
+        let mut deployments = Vec::with_capacity(node_envs.len());
+        for (index, options) in node_envs.iter().enumerate() {
+            let label = format!("{namespace}-{index}");
+            let deployment = crate::harness::heap_future(|| {
+                actual_agent_deployment_configured(&label, false, None, options)
+            })
+            .await?;
+            deployments.push(deployment);
         }
-        let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-            HARNESS_INTERNAL_AUTHORITY_SECRET,
-        )
-        .await?;
-        let mut environments: Vec<_> = databases
-            .iter()
-            .map(|db| station_env(&db.connect_url, &issuer))
-            .collect();
-        for (environment, extra) in environments.iter_mut().zip(node_envs) {
-            environment.extend_from_slice(extra);
+        let endpoints: Vec<_> = deployments.iter().map(|d| d.station.url("")).collect();
+        for (index, deployment) in deployments.iter_mut().enumerate() {
+            let peers = endpoints
+                .iter()
+                .enumerate()
+                .filter(|(other, _)| *other != index)
+                .map(|(_, endpoint)| endpoint.clone())
+                .collect::<Vec<_>>();
+            deployment
+                .station
+                .restart_with_federation_mesh(&peers)
+                .await?;
         }
-        let stations = crate::harness::heap_future(|| {
-            TestServerGroup::try_multi_external_with_node_envs(namespace, &environments)
-        })
-        .await?
-        .context("Consent suite requires the frozen production Coland binary")?;
-        eprintln!("[2141-live] actual three Station processes ready");
+        let stations = ConsentStations(deployments);
         let a = stations.server(0);
         let b = stations.server(1);
-        let caller = Member::provision(
-            a,
-            &issuer,
-            "consent-call-caller",
-            "ak:device:01904100-0000-7000-8000-000000002d01",
-        )
-        .await?;
-        let holder = Member::provision(
+        let caller = Member::from_client(
+            stations.0[0].controller.clone(),
+            stations.0[0].account.clone(),
+        )?;
+        let members = NativeAccountProvisioner::new(&stations.0[1]);
+        let holder = Member::provision_native(
             b,
-            &issuer,
+            &members,
             "consent-call-holder",
             "ak:device:01904100-0000-7000-8000-000000002d02",
         )
         .await?;
-        let denied_holder = Member::provision(
+        let denied_holder = Member::provision_native(
             b,
-            &issuer,
+            &members,
             "consent-call-denied",
             "ak:device:01904100-0000-7000-8000-000000002d03",
         )
         .await?;
+        eprintln!("[2141-live] actual three Station processes ready");
         let realm = RealmId::new(
             create_realm_with_join_rule(&caller.client, "Consent call current", "invite", &[a, b])
                 .await?,
         )?;
+        let mut member_joins = Vec::new();
         for (member, request, seed) in [
             (
                 &holder,
@@ -229,7 +248,9 @@ impl ConsentCallContext {
                 'f',
             ),
         ] {
-            join_through_invite(&caller, a, member, realm.as_str(), request, seed).await?;
+            let join =
+                join_through_invite(&caller, a, member, realm.as_str(), request, seed).await?;
+            member_joins.push((member, join));
             grant_realm_actions(
                 &caller.client,
                 a,
@@ -294,28 +315,31 @@ impl ConsentCallContext {
             &genesis,
         )
         .await?;
-        let mut base = arkret_wire::MlsGroupValue {
-            effective_scope: scope.clone(),
-            genesis_event_ref: genesis.event_id.clone(),
-            cipher_suite: arkret_wire::NonEmptyString::new(ACTIVE_SUITE)
-                .map_err(anyhow::Error::msg)?,
-            current_mls_commit_event_ref: genesis.event_id.clone(),
-            epoch: 0,
-            current_key_access_revision: 0,
-            covered_key_access_revision: 0,
-            public_tree_ref: tree_ref,
-        };
-        let mut joined = Vec::new();
-        for (index, member) in [&holder, &denied_holder].into_iter().enumerate() {
+        let mut base = current_group(&caller.client, &scope).await?;
+        ensure!(
+            base.epoch == 0
+                && base.genesis_event_ref == genesis.event_id
+                && base.current_mls_commit_event_ref == genesis.event_id
+                && base.public_tree_ref == tree_ref,
+            "the governance snapshot must name the accepted MLS Genesis"
+        );
+        let mut joined: Vec<(&Member, ArkretMlsGroup)> = Vec::new();
+        for (index, (member, join)) in member_joins.into_iter().enumerate() {
             let identity = publish_one(member).await?;
-            let (claim, ..) = claim_for(&caller, a, b, member, &scope, 0x91 + index as u8).await?;
-            ensure!(claim.claims.len() == 1 && claim.claims[0].actor_id == member.actor);
+            let (claim, ..) = claim_first_leaf(&caller, a, b, member, &base, &join).await?;
+            ensure!(
+                claim.claims.len() == 1
+                    && claim.claims[0].actor_id == member.actor
+                    && claim.claims[0].device_authorize_event_id.as_ref()
+                        == Some(&member.authorize_event_id),
+                "first-leaf claim selected a different device"
+            );
             let binding = MlsGovernanceBindingPayload::new(
                 scope.clone(),
                 Some(base.current_mls_commit_event_ref.clone()),
                 base.epoch,
                 base.epoch + 1,
-                0,
+                base.current_key_access_revision,
             )?;
             let add = caller_group.add_member_with_governance_binding(
                 &claimed_keypackage_record(&claim.claims[0], member)?,
@@ -356,34 +380,58 @@ commit_event:event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret
             ));
             let accepted = accepted_full_view(&caller.client, &event.event_id).await?;
             caller_group.install_accepted_commit(&accepted, &base)?;
-            for group in &mut joined {
-                ArkretMlsGroup::install_accepted_commit(group, &accepted, &base)?;
-            }
+            let expected_records = index + 2;
+            install_roster(
+                &caller.client,
+                caller.actor.clone(),
+                &mut caller_group,
+                &accepted,
+                expected_records,
+            )
+            .await
+            .with_context(|| format!("install caller roster for accepted Add {index}"))?;
             wait_for_welcome(member, &welcome).await?;
             let remote = accepted_full_view(&member.client, &event.event_id).await?;
             ensure!(
                 accepted == remote,
                 "member Station changed the accepting Commit"
             );
-            joined.push(ArkretMlsGroup::join_from_verified_welcome_delivery(
-                identity, &welcome, &remote,
-            )?);
-            base.current_mls_commit_event_ref = event.event_id;
-            base.epoch += 1;
-        }
-        let mut holder_group = joined.remove(0);
-        let mut denied_group = joined.remove(0);
-        for group in [&mut caller_group, &mut holder_group, &mut denied_group] {
-            super::message_mls_cross_station_live::install_bindings(
-                group,
-                &[&caller, &holder, &denied_holder],
+            for (owner, group) in &mut joined {
+                group.install_accepted_commit(&remote, &base)?;
+                install_roster(
+                    &owner.client,
+                    owner.actor.clone(),
+                    group,
+                    &remote,
+                    expected_records,
+                )
+                .await
+                .with_context(|| format!("advance joined member roster for Add {index}"))?;
+            }
+            let mut member_group =
+                ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &remote)?;
+            install_roster(
+                &member.client,
+                member.actor.clone(),
+                &mut member_group,
+                &remote,
+                expected_records,
             )
-            .await?;
+            .await
+            .with_context(|| format!("install Welcome recipient roster for Add {index}"))?;
+            joined.push((member, member_group));
+            let next = current_group(&caller.client, &scope).await?;
+            ensure!(
+                next.current_mls_commit_event_ref == event.event_id && next.epoch == base.epoch + 1,
+                "the governance snapshot must name the accepted MLS Add"
+            );
+            base = next;
         }
+        let [(_, holder_group), (_, denied_group)]: [(&Member, ArkretMlsGroup); 2] = joined
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("Consent setup requires two joined member groups"))?;
         Ok(Self {
             stations,
-            issuer,
-            databases,
             caller,
             holder,
             denied_holder,

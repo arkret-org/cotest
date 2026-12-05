@@ -90,8 +90,8 @@ async fn new_call(context: &ConsentCallContext) -> Result<CallId> {
     )
     .await
     {
-        for (index, database) in context.databases.iter().enumerate().take(2) {
-            let url = database.connect_url.clone();
+        for index in 0..2 {
+            let url = context.stations.database_url(index)?.to_owned();
             let realm = context.realm.to_string();
             let rows=tokio::task::spawn_blocking(move || ->Result<serde_json::Value> {
                 let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
@@ -354,7 +354,7 @@ async fn excluded_discovery(context: &ConsentCallContext) -> Result<()> {
             Ok(db.query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND (tablename ILIKE '%psi%' OR tablename ILIKE '%discovery%') ORDER BY tablename",&[])?.into_iter().map(|r|r.get(0)).collect())
         }).await?
     };
-    let before = index_state(context.databases[1].connect_url.clone()).await?;
+    let before = index_state(context.stations.database_url(1)?.to_owned()).await?;
     ensure!(
         before.is_empty(),
         "excluded private discovery has a persistent index"
@@ -434,14 +434,14 @@ async fn excluded_discovery(context: &ConsentCallContext) -> Result<()> {
         "MIMI commitment revealed an identity"
     );
     ensure!(
-        index_state(context.databases[1].connect_url.clone()).await? == before,
+        index_state(context.stations.database_url(1)?.to_owned()).await? == before,
         "excluded attempts changed indexes"
     );
     Ok(())
 }
 
 async fn private_release_state(context: &ConsentCallContext) -> Result<Vec<String>> {
-    let url = context.databases[1].connect_url.clone();
+    let url = context.stations.database_url(1)?.to_owned();
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
         // Compare nonce state privately in memory without logging nonce material.
@@ -2584,7 +2584,7 @@ pub fn run_consent_cache_suite() -> Result<super::SuiteExecutionResult> {
 }
 
 async fn consent_commit_count(context: &ConsentCallContext) -> Result<i64> {
-    let url = context.databases[1].connect_url.clone();
+    let url = context.stations.database_url(1)?.to_owned();
     let realm = context
         .holder
         .client
