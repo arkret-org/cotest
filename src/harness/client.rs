@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use arkret::contact_operations::{
-    ContactAcceptAction, ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
+    ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
     ContactAcceptedResponseBody, ContactCommitPhase, ContactCommitRequestBody,
     ContactOperationRequestBody, ContactOperationResponseBody, ContactPeer, ContactPreparePhase,
     ContactPrepareRequestBody, ContactPreparedResponseBody, ContactScope, RequestAcceptanceReceipt,
@@ -231,10 +231,8 @@ impl TestActorClient {
         &self,
         request: ContactOperationRequestBody,
     ) -> Result<RequestAcceptanceReceipt> {
-        let (operation_id, idempotency_key) = match &request {
-            ContactOperationRequestBody::Prepare(body) => {
-                (body.operation_id.clone(), body.idempotency_key.clone())
-            }
+        let operation_id = match &request {
+            ContactOperationRequestBody::Prepare(body) => body.operation_id.clone(),
             ContactOperationRequestBody::Commit(_) => unreachable!("prepare constructor"),
         };
         let prepared = self
@@ -277,8 +275,8 @@ impl TestActorClient {
         }
         let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
             phase: ContactCommitPhase::Commit,
+            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
             operation_id,
-            idempotency_key,
             reservation_handle,
             signed_event: self.sign_prepared_contact_event(
                 &event_draft,
@@ -343,7 +341,6 @@ impl TestActorClient {
             idempotency_key: idempotency_key.clone(),
             peer: row.peer,
             request_event_ref,
-            action: ContactAcceptAction::Accept,
             granted_to_peer_scopes: vec![ContactScope::DirectMessage],
         });
         let prepared = self
@@ -377,8 +374,8 @@ impl TestActorClient {
         }
         let commit = ContactAcceptRequestBody::Commit(ContactCommitRequestBody {
             phase: ContactCommitPhase::Commit,
+            idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
             operation_id,
-            idempotency_key,
             reservation_handle,
             signed_event: self.sign_prepared_contact_event(
                 &event_draft,

@@ -87,7 +87,7 @@ function signContactDraft(
   resultKind: PreparedContact["operation_kind"], expectedKind: string,
   actor: ReturnType<typeof accountActorId>, peer: ContactPeer,
 ): { prepared: PreparedContact; signedEvent: SignedEvent } {
-  if (prepared.status !== "prepared" || prepared.operation_kind !== resultKind || prepared.operation_id !== operationId) {
+  if (prepared.status !== "prepared" || prepared.operation_kind !== resultKind || prepared.contact_operation_id !== operationId) {
     throw new Error(`Contact prepare did not return its exact operation and branch: ${JSON.stringify(prepared)}`);
   }
   expect(Date.parse(prepared.expires_at)).toBeGreaterThan(Date.now());
@@ -209,7 +209,7 @@ export async function requestContactArkret(
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/request`;
   const prepareBody: ContactRequestPrepare = {
     phase: "prepare",
-    operation_id: operationId,
+    contact_operation_id: operationId,
     idempotency_key: idempotencyKey,
     peer: { kind: "human", account_id: accountActorId(target, opts.server, opts.recipientServiceId).account_id },
     granted_to_peer_scopes: contactScopes(opts.requestedScopes),
@@ -233,13 +233,13 @@ export async function requestContactArkret(
   expect((signedEvent.payload as Record<string, unknown>).granted_to_peer_scopes).toEqual(prepareBody.granted_to_peer_scopes);
   const response = await submitContactCommit(request, token, url, {
     phase: "commit",
-    operation_id: operationId,
-    idempotency_key: idempotencyKey,
+    contact_operation_id: operationId,
+    idempotency_key: `contact-commit:${operationId}`,
     reservation_handle: prepared.reservation_handle,
     signed_event: signedEvent,
   });
   const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `contact request -> ${target}`);
-  if (accepted.status !== "accepted" || accepted.operation_kind !== "request" || accepted.operation_id !== operationId) {
+  if (accepted.status !== "accepted" || accepted.operation_kind !== "request" || accepted.contact_operation_id !== operationId) {
     throw new Error(`Contact request was not accepted for its exact operation: ${JSON.stringify(accepted)}`);
   }
   expect(accepted.request_acceptance_receipt.core.request_event_ref).toBe(signedEvent.event_id);
@@ -341,11 +341,11 @@ export async function respondContactArkret(
   const operationId = `ak:operation:contact.${opts.action}.${nonce}`;
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/${opts.action === "accept" ? "respond" : "reject"}`;
   const common = {
-    phase: "prepare" as const, operation_id: operationId, idempotency_key: nonce,
+    phase: "prepare" as const, contact_operation_id: operationId, idempotency_key: nonce,
     peer: row.peerIdentity, request_event_ref: row.request_event_ref,
   };
   const prepareBody: ContactRespondRequestBody | ContactRejectRequestBody = opts.action === "accept"
-    ? { ...common, action: "accept", granted_to_peer_scopes: contactScopes(opts.grantedScopes ?? []) }
+    ? { ...common, granted_to_peer_scopes: contactScopes(opts.grantedScopes ?? []) }
     : { ...common, action: "reject" };
   const preparedResponse = await request.post(url, {
     headers: {
@@ -364,13 +364,13 @@ export async function respondContactArkret(
   expect((signedEvent.payload as Record<string, unknown>).request_event_ref).toBe(row.request_event_ref);
   const response = await submitContactCommit(request, token, url, {
     phase: "commit",
-    operation_id: operationId,
-    idempotency_key: nonce,
+    contact_operation_id: operationId,
+    idempotency_key: `contact-commit:${operationId}`,
     reservation_handle: prepared.reservation_handle,
     signed_event: signedEvent,
   });
   const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `contact respond ${opts.action} <- ${opts.requesterId}`);
-  if (accepted.status !== "accepted" || accepted.operation_id !== operationId ||
+  if (accepted.status !== "accepted" || accepted.contact_operation_id !== operationId ||
       (accepted.operation_kind !== "response" && accepted.operation_kind !== "reject") || accepted.operation_kind !== resultKind) {
     throw new Error(`Contact response was not accepted for its exact operation and branch: ${JSON.stringify(accepted)}`);
   }
@@ -463,7 +463,7 @@ export async function tombstoneContactArkret(
   const nonce = uuidV7();
   const operationId = `ak:operation:contact.tombstone.${nonce}`;
   const prepareBody: Extract<ContactTombstoneRequestBody, { phase: "prepare" }> = {
-    phase: "prepare", operation_id: operationId, idempotency_key: nonce,
+    phase: "prepare", contact_operation_id: operationId, idempotency_key: nonce,
     peer: row.peerIdentity, contact_round_id: contactRoundId, version,
     predecessor_event_ref: predecessorEventRef, block_peer: opts.blockPeer ?? false,
   };
@@ -482,13 +482,13 @@ export async function tombstoneContactArkret(
   expect(payload.predecessor_event_ref).toBe(predecessorEventRef);
   const response = await submitContactCommit(request, token, url, {
     phase: "commit",
-    operation_id: operationId,
-    idempotency_key: nonce,
+    contact_operation_id: operationId,
+    idempotency_key: `contact-commit:${operationId}`,
     reservation_handle: prepared.reservation_handle,
     signed_event: signedEvent,
   });
   const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `tombstone contact ${contact}`);
-  if (accepted.status !== "accepted" || accepted.operation_kind !== "tombstone" || accepted.operation_id !== operationId) {
+  if (accepted.status !== "accepted" || accepted.operation_kind !== "tombstone" || accepted.contact_operation_id !== operationId) {
     throw new Error(`Contact tombstone was not accepted for its exact operation: ${JSON.stringify(accepted)}`);
   }
   expect(accepted.lineage.event_ref).toBe(signedEvent.event_id);

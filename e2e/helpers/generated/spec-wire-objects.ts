@@ -2961,7 +2961,7 @@ export type ContactView = {
 /** `contact-operations.schema.json#/$defs/contact_request_request_body` — closed object schema. */
 export type ContactRequestBody = {
   "phase": "prepare";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "peer": {
     "kind": "human";
@@ -3366,7 +3366,7 @@ export type ContactRequestBody = {
   "message"?: string;
 } | {
   "phase": "commit";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "reservation_handle": string;
   "signed_event": {
@@ -3462,7 +3462,7 @@ export type ContactRequestBody = {
 /** `contact-operations.schema.json#/$defs/contact_accept_request_body` — closed object schema. */
 export type ContactRespondRequestBody = {
   "phase": "prepare";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "peer": {
     "kind": "human";
@@ -3494,11 +3494,10 @@ export type ContactRespondRequestBody = {
     };
   };
   "request_event_ref": string;
-  "action": "accept";
   "granted_to_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
 } | {
   "phase": "commit";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "reservation_handle": string;
   "signed_event": {
@@ -3594,7 +3593,7 @@ export type ContactRespondRequestBody = {
 /** `contact-operations.schema.json#/$defs/contact_reject_request_body` — closed object schema. */
 export type ContactRejectRequestBody = {
   "phase": "prepare";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "peer": {
     "kind": "human";
@@ -3629,7 +3628,7 @@ export type ContactRejectRequestBody = {
   "action": "reject";
 } | {
   "phase": "commit";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "reservation_handle": string;
   "signed_event": {
@@ -3725,7 +3724,7 @@ export type ContactRejectRequestBody = {
 /** `contact-operations.schema.json#/$defs/contact_tombstone_request_body` — closed object schema. */
 export type ContactTombstoneRequestBody = {
   "phase": "prepare";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "peer": {
     "kind": "human";
@@ -3762,7 +3761,7 @@ export type ContactTombstoneRequestBody = {
   "block_peer": boolean;
 } | {
   "phase": "commit";
-  "operation_id": string;
+  "contact_operation_id": string;
   "idempotency_key": string;
   "reservation_handle": string;
   "signed_event": {
@@ -3859,7 +3858,7 @@ export type ContactTombstoneRequestBody = {
 export type ContactOperationResponseBody = {
   "status": "prepared";
   "operation_kind": "request";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reservation_handle": string;
   "expires_at": string;
   "event_draft": {
@@ -3869,7 +3868,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "prepared";
   "operation_kind": "response";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reservation_handle": string;
   "expires_at": string;
   "event_draft": {
@@ -3879,7 +3878,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "prepared";
   "operation_kind": "reject";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reservation_handle": string;
   "expires_at": string;
   "event_draft": {
@@ -3889,7 +3888,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "prepared";
   "operation_kind": "scope_update";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reservation_handle": string;
   "expires_at": string;
   "event_draft": {
@@ -3899,7 +3898,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "prepared";
   "operation_kind": "tombstone";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reservation_handle": string;
   "expires_at": string;
   "event_draft": {
@@ -3909,7 +3908,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "accepted";
   "operation_kind": "request";
-  "operation_id": string;
+  "contact_operation_id": string;
   "request_acceptance_receipt": {
     "core": {
       "trust_domain_id": string;
@@ -3997,7 +3996,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "accepted";
   "operation_kind": "response";
-  "operation_id": string;
+  "contact_operation_id": string;
   "normal_response_acceptance_receipt": {
     "trust_domain_id": string;
     "initial_contact_round_id"?: string;
@@ -4442,7 +4441,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "accepted";
   "operation_kind": "reject";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reject_acceptance_receipt": {
     "trust_domain_id": string;
     "initial_contact_round_id"?: string;
@@ -4552,7 +4551,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "accepted";
   "operation_kind": "scope_update";
-  "operation_id": string;
+  "contact_operation_id": string;
   "lineage": {
     "trust_domain_id": string;
     "initial_contact_round_id"?: string;
@@ -4889,7 +4888,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "accepted";
   "operation_kind": "tombstone";
-  "operation_id": string;
+  "contact_operation_id": string;
   "lineage": {
     "trust_domain_id": string;
     "initial_contact_round_id"?: string;
@@ -5226,7 +5225,7 @@ export type ContactOperationResponseBody = {
 } | {
   "status": "failed";
   "operation_kind": "request" | "response" | "reject" | "scope_update" | "tombstone";
-  "operation_id": string;
+  "contact_operation_id": string;
   "reason": "contact_idempotency_conflict" | "contact_round_conflict" | "contact_lineage_conflict" | "contact_terminal" | "contact_scope_stale";
 };
 

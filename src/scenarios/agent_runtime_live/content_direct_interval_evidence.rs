@@ -148,7 +148,6 @@ async fn accept(
                 idempotency_key: idempotency_key.clone(),
                 peer: row.peer,
                 request_event_ref: row.request_event_ref.context("normal incoming request")?,
-                action: ContactAcceptAction::Accept,
                 granted_to_peer_scopes: vec![ContactScope::DirectMessage],
             }),
             agent,
@@ -172,8 +171,8 @@ async fn accept(
         .contacts_respond(&verify_contact(
             ContactAcceptRequestBody::Commit(ContactCommitRequestBody {
                 phase: ContactCommitPhase::Commit,
+                idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
                 operation_id,
-                idempotency_key,
                 reservation_handle,
                 signed_event: sign_contact(&event_draft, agent)?,
             }),

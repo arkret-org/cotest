@@ -1372,7 +1372,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
     let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
         operation_id: prepared_input.operation_id.clone(),
-        idempotency_key: prepared_input.idempotency_key.clone(),
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&prepared_input.operation_id)?,
         reservation_handle,
         signed_event: bob.client.sign_prepared_contact_event(
             &event_draft,
@@ -1691,8 +1691,8 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
     };
     let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         operation_id,
-        idempotency_key,
         reservation_handle,
         signed_event: sender.client.sign_prepared_contact_event(
             &event_draft,

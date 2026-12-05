@@ -185,8 +185,8 @@ async fn tombstone_contact(
     };
     let commit = ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         operation_id,
-        idempotency_key,
         reservation_handle,
         signed_event: holder.sign_prepared_contact_event(
             &event_draft,
@@ -290,8 +290,8 @@ async fn scope_update_contact(
     };
     let body = ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         operation_id,
-        idempotency_key,
         reservation_handle,
         signed_event: holder.sign_prepared_contact_event(
             &event_draft,

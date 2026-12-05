@@ -18,9 +18,9 @@ async function expectFrozenResponse(prepared: Response, committed: Response, rec
   }
   const prepare = prepared.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "prepare" }>;
   const commit = committed.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "commit" }>;
-  expect(commit).toMatchObject({ phase: "commit", operation_id: prepare.operation_id,
+  expect(commit).toMatchObject({ phase: "commit", operation_id: prepare.contact_operation_id,
     idempotency_key: prepare.idempotency_key, reservation_handle: outcome.reservation_handle });
-  expect(outcome.operation_id).toBe(prepare.operation_id);
+  expect(outcome.contact_operation_id).toBe(prepare.contact_operation_id);
   const bytes = Buffer.from(outcome.event_draft.unsigned_event_base64url, "base64url");
   const unsigned = JSON.parse(bytes.toString("utf8"));
   expect(canonicalJson(unsigned)).toBe(bytes.toString("utf8"));
@@ -39,7 +39,7 @@ async function expectFrozenResponse(prepared: Response, committed: Response, rec
   if (accepted.status !== "accepted" || accepted.operation_kind !== "response") {
     throw new Error("The exact Contact response has no final acceptance receipt");
   }
-  expect(accepted.operation_id).toBe(prepare.operation_id);
+  expect(accepted.contact_operation_id).toBe(prepare.contact_operation_id);
   const receipt = accepted.normal_response_acceptance_receipt;
   expect(receipt.response_event_ref).toBe(event_id);
   expect(receipt.producer_signer.verification_method).toBe(producer_proof.verification_method);

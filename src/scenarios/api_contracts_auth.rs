@@ -360,8 +360,8 @@ pub(crate) async fn contact_command(
     };
     let commit = ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
         operation_id,
-        idempotency_key,
         reservation_handle,
         signed_event: client.sign_prepared_contact_event(&event_draft, kind)?,
     };
