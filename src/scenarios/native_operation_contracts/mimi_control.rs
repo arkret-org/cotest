@@ -394,11 +394,9 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         }
     }
     super::mimi_claim::verify(observations, &evidence["claim_material"])?;
-    let views = ["binding_commit", "report_commit"]
-        .into_iter()
-        .map(|name| serde_json::from_value(evidence[name].clone()))
-        .collect::<std::result::Result<Vec<arkret_wire::CommittedEventFullView>, _>>()?;
-    verify_native_station_commits(observations, &views)?;
+    let binding: arkret_wire::CommittedEventFullView =
+        serde_json::from_value(evidence["binding_commit"].clone())?;
+    verify_native_station_commits(observations, &[binding])?;
     let consent: arkret_wire::CommittedEventFullView =
         serde_json::from_value(evidence["consent_commit"].clone())?;
     verify_native_pcr_commits(observations, &[consent])?;

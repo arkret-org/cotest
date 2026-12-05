@@ -20,6 +20,124 @@ mod provider_client;
 const GROUP: &str = "mimi-facade-live";
 const DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002881";
 
+/// A real remote Agent submits using its current authority and a separate H transport signature.
+pub(crate) async fn accepted_remote_agent(
+    governor: &ArkretServer,
+    home: &ArkretServer,
+    owner: &crate::harness::TestActorClient,
+    realm: &arkret_wire::RealmId,
+    strand: &arkret_wire::StrandId,
+    accepted_source: &arkret_wire::RealmCommit,
+    original: &arkret_wire::Event,
+) -> Result<()> {
+    let directory = expect_json(
+        governor
+            .http()
+            .get(governor.url("/_arkret/open/mimi/provider-directory")),
+        StatusCode::OK,
+    )
+    .await?;
+    let provider = directory["mimi"]["provider_id"]
+        .as_str()
+        .context("G provider URI")?;
+    let room = format!("{provider}/rooms/{strand}");
+    let binding = owner.author_event(realm.as_str(),EventKind::MimiRoomBinding.as_str(),
+        json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,"binding_scope":{"realm_id":realm,"strand_id":strand},
+        "hub_provider_id":governor.service_id(),"local_provider_role":"hub","status":"accepted"})).await?;
+    let owner_account = binding
+        .actor_id
+        .as_account_id()
+        .context("governor account")?;
+    submit_and_expect_commit(owner, owner_account, &owner.device_id, &binding).await?;
+    let database = governor
+        .owned_database_url()
+        .context("G database")?
+        .to_owned();
+    let earlier = accepted_source.commit_id.to_string();
+    let read_db = database.clone();
+    let evidence = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut db = postgres::Client::connect(&read_db, postgres::NoTls)?;
+        Ok(db
+            .query_one(
+                "SELECT evidence_json FROM forwarded_producer_agent_evidence WHERE commit_id=$1",
+                &[&earlier],
+            )?
+            .get(0))
+    })
+    .await??;
+    let method = &original
+        .producer_proof
+        .as_ref()
+        .context("Agent original proof")?
+        .verification_method;
+    let request = json!({"sender_actor_id":original.actual_signer(),"sender_endpoint":{"kind":"agent_runtime","verification_method":method},
+        "producer_agent_evidence":evidence,"event_submission":{"event":original}});
+    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let (status, accepted) = signed_post_from(
+        governor,
+        home,
+        &path,
+        Some(&room),
+        home.service_id().as_str(),
+        &request,
+        None,
+        None,
+    )
+    .await?;
+    ensure!(
+        status == StatusCode::OK && accepted["event_ref"] == json!(original.event_id),
+        "remote Agent original was refused or changed: {status} {accepted}"
+    );
+    let (status, replay) = signed_post_from(
+        governor,
+        home,
+        &path,
+        Some(&room),
+        home.service_id().as_str(),
+        &request,
+        None,
+        None,
+    )
+    .await?;
+    ensure!(
+        status == StatusCode::OK && replay == accepted,
+        "remote Agent exact MIMI replay changed"
+    );
+    let id = original.event_id.to_string();
+    let (stored, mut receipt, same_transaction) = tokio::task::spawn_blocking(move || ->Result<(Value,Value,bool)>{
+        let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
+        let row=db.query_one("SELECT e.envelope, a.payload, a.xmin=c.xmin FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk JOIN audit_logs a ON a.payload->>'arkret_event_id'=e.envelope->>'event_id' WHERE e.envelope->>'event_id'=$1 AND a.action='mimi.content_mapping'",&[&id])?;
+        Ok((row.get(0),row.get(1),row.get(2)))
+    }).await??;
+    ensure!(
+        same_transaction
+            && stored == json!(original)
+            && receipt["original_envelope_digest"] == arkret_canonical::canonical_sha256(&request)?,
+        "remote Agent did not retain original Event, request and transaction"
+    );
+    let proof = serde_json::from_value(
+        receipt
+            .as_object_mut()
+            .and_then(|v| v.remove("proof"))
+            .context("mapping receipt proof")?,
+    )?;
+    arkret_signatures::verify_ed25519_detached_jws_payload_proof(
+        &proof,
+        &arkret_canonical::canonical_json_bytes(&receipt)?,
+        &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: governor
+                .federation_signing_key()?
+                .verifying_key()
+                .to_bytes()
+                .to_vec(),
+        },
+    )?;
+    println!(
+        "[MIMI] accepted and replayed remote clear Agent original with transaction-signed G receipt"
+    );
+    Ok(())
+}
+
 pub async fn signed_post(
     server: &ArkretServer,
     path: &str,
@@ -353,6 +471,10 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     .await?;
     record(&mut admission, "hub_binding_passes_observer_guard", 1);
     let follower_room_id = member.client.create_strand(&realm, "MIMI follower").await?;
+    let wrong_group_strand = member
+        .client
+        .create_strand(&realm, "MIMI mismatched group")
+        .await?;
     let follower_room = format!("{provider}/rooms/{follower_room_id}");
     let follower = member.client.author_event(&realm, EventKind::MimiRoomBinding.as_str(), json!({
         "profile":"ak.profile.mimi_interop.v1", "mimi_room_uri":follower_room,
@@ -391,6 +513,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         ensure!(envelope==original,"facade changed the signed native Event");
         Ok(())
     }).await??;
+    let claim_targets = key_material::join_targets(server, &coauth, &realm).await?;
     // An E2EE migration reuses a GroupInfo that the native MLS unit has
     // authenticated and committed, instead of trusting claimed group strings.
     let scope = arkret_wire::ScopeRef::Realm {
@@ -491,8 +614,11 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             let url = db.connect_url.clone();
             let realm_copy = realm.clone();
             let mutation = mutation.to_owned();
-            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Realm {
-                realm_id: arkret_wire::RealmId::from_event_id(&genesis.event_id),
+            // Retain the owning Realm required by the database constraint while
+            // substituting a different effective scope and derived MLS group.
+            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Sidecar {
+                realm_id: arkret_wire::RealmId::new(realm.clone())?,
+                sidecar_id: arkret_wire::SidecarId::from_event_id(&genesis.event_id),
             })?;
             Some(
                 tokio::task::spawn_blocking(move || -> Result<(Value, Vec<u8>)> {
@@ -527,10 +653,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             None
         };
         let room_id = if mutation == "binding_group" {
-            member
-                .client
-                .create_strand(&realm, "MIMI mismatched group")
-                .await?
+            wrong_group_strand.clone()
         } else {
             strand.clone()
         };
@@ -598,7 +721,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     key_material::run(
         server,
         &member,
-        &coauth,
+        &claim_targets,
         &db.connect_url,
         &realm,
         &strand,

@@ -1367,6 +1367,15 @@ def actor_private(evidence):
 def mimi_message(evidence):
     request = evidence["request"]
     event = evidence["committed"]["event"]
+    require(evidence["same_transaction"] is True and evidence["refused_effects"] == [0, 0, 0] and
+            [case["field"] for case in evidence["refusals"]] ==
+            ["sender", "endpoint", "authorization", "created_at", "room", "ciphertext"] and
+            all(400 <= case["http_status"] < 500 for case in evidence["refusals"]),
+            "MIMI did not reject substitutions before writes or persist the receipt in its accepting transaction")
+    changed = evidence["changed_replay"]
+    require(changed["request"] == {k: v for k, v in request.items() if k != "associated_data"} and
+            "associated_data" in request and changed["problem"]["type"].endswith("/duplicate_conflict"),
+            "MIMI replay did not distinguish a changed wrapper from its exact accepted original")
     envelope = decoded_json(request["ciphertext"]["payload"])
     receipt = evidence["mapping_receipt"]
     endpoint = request["sender_endpoint"]

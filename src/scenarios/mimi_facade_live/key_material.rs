@@ -5,99 +5,129 @@ use ed25519_dalek::Signer as _;
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn run(
+type JoinedTarget = (Member, arkret_wire::RealmCommit);
+
+pub(super) async fn join_targets(
     server: &ArkretServer,
-    requester: &Member,
     coauth: &MockCoauthIntrospectionServer,
-    database: &str,
     realm: &str,
-    strand: &str,
-    provider: &str,
-) -> Result<()> {
-    use crate::scenarios::mls_lifecycle_live as lifecycle;
+) -> Result<[JoinedTarget; 4]> {
+    Ok([
+        join_target(server, coauth, realm, "mimi-claim-forward").await?,
+        join_target(server, coauth, realm, "mimi-claim-reverse").await?,
+        join_target(server, coauth, realm, "mimi-claim-expiry").await?,
+        join_target(server, coauth, realm, "mimi-claim-revoked-room").await?,
+    ])
+}
+
+async fn join_target(
+    server: &ArkretServer,
+    coauth: &MockCoauthIntrospectionServer,
+    realm: &str,
+    name: &str,
+) -> Result<JoinedTarget> {
     let target = Member::provision(
         server,
         coauth,
-        "mimi-claim-target",
-        "ak:device:01904100-0000-7000-8000-000000002884",
+        name,
+        &arkret_identifiers::new_prefixed_uuid7("ak:device:"),
     )
     .await?;
     let join = target.client.author_event(realm, EventKind::MemberState.as_str(),
         crate::scenarios::human_device_producer_live::membership_payload(realm, target.account.clone(),
             arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
             "MIMI native claim target")?).await?;
-    submit_and_expect_commit(
+    let committed = submit_and_expect_commit(
         &target.client,
         &target.account,
         target.device.as_str(),
         &join,
     )
     .await?;
-    let identity = target.mls_identity()?;
-    let packages = [
-        identity.key_package_record()?,
-        identity.key_package_record()?,
-        identity.key_package_record()?,
-        identity.key_package_record()?,
-    ];
-    let upload = identity.signed_key_packages_upload_request(&packages, target.method.as_str())?;
-    let uploaded: arkret_models_crypto::KeyPackagesUploadResponseBody = serde_json::from_value(
-        expect_json(
-            target
-                .client
-                .post("/_arkret/self/keys/keypackages/upload")
-                .canonical_json(&upload)?,
-            StatusCode::OK,
+    Ok((target, committed))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn run(
+    server: &ArkretServer,
+    requester: &Member,
+    targets: &[JoinedTarget; 4],
+    database: &str,
+    realm: &str,
+    strand: &str,
+    provider: &str,
+) -> Result<()> {
+    use crate::scenarios::mls_lifecycle_live as lifecycle;
+    for (member, _) in targets {
+        let identity = member.mls_identity()?;
+        crate::scenarios::cross_station_mls_welcome::publish_package(
+            member,
+            &identity,
+            identity.key_package_record()?,
         )
-        .await?,
-    )?;
-    ensure!(
-        uploaded.accepted_count == 4,
-        "MIMI packages were not published: {uploaded:?}"
-    );
-    let realm_id = RealmId::new(realm.to_owned())?;
-    let group = ScopeRef::Realm {
-        realm_id: realm_id.clone(),
+        .await?;
     }
-    .canonical_mls_group_id()?;
+    let realm_id = RealmId::new(realm.to_owned())?;
+    let scope = ScopeRef::Realm {
+        realm_id: realm_id.clone(),
+    };
+    let group = scope.canonical_mls_group_id()?;
+    let base =
+        crate::scenarios::agent_runtime_live::current_group(&requester.client, &scope).await?;
     let room =
         MimiRoomUri::new(format!("{provider}/rooms/{strand}")).map_err(anyhow::Error::msg)?;
     let sdk = provider_sdk(server, provider)?.with_mimi_room(room.clone())?;
-    let mut native = lifecycle::claim_request_between(
-        requester,
-        server,
-        server,
-        &target,
-        &realm_id,
-        group.as_str(),
-        [219; 16],
-        chrono::Duration::minutes(5),
-    )?;
-    native.required_capabilities =
-        vec![NonEmptyString::new("mimi.content.v1").map_err(anyhow::Error::msg)?];
-    native.strand_id = Some(StrandId::new(strand.to_owned())?);
-    lifecycle::resign_claim(requester, &mut native)?;
+    let claim = |(target, join): &JoinedTarget, id, lifetime| -> Result<_> {
+        let mut request = lifecycle::claim_request_between(
+            requester,
+            server,
+            server,
+            target,
+            &realm_id,
+            group.as_str(),
+            [id; 16],
+            lifetime,
+        )?;
+        request.required_capabilities =
+            vec![NonEmptyString::new("mimi.content.v1").map_err(anyhow::Error::msg)?];
+        request.strand_id = Some(StrandId::new(strand.to_owned())?);
+        crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(
+            &mut request,
+            requester,
+            target,
+            &base,
+            join,
+            None,
+        )?;
+        Ok(request)
+    };
+    let duration = chrono::Duration::minutes(4);
+    let mut native = claim(&targets[0], 219, duration)?;
     let request = native.clone();
     let before = lifecycle::upload_durable_cut(database).await?;
     let wrong_room = provider_sdk(server, provider)?.with_mimi_room(
         MimiRoomUri::new(format!("{provider}/rooms/unknown")).map_err(anyhow::Error::msg)?,
     )?;
     let failure = wrong_room
-        .mimi_request_key_material(&request, server.trust_domain(), server.trust_domain())
-        .await
-        .unwrap_err();
+        .mimi_request_key_material(
+            &claim(&targets[0], 217, duration)?,
+            server.trust_domain(),
+            server.trust_domain(),
+        )
+        .await?;
+    ensure!(closed_failure(&failure), "unknown room: {failure:?}");
     ensure!(
-        matches!(failure, arkret_http_client::Error::Api { ref error, .. } if error.code()=="claim_failed"),
-        "unknown room: {failure:?}"
+        lifecycle::upload_durable_cut(database).await?["mls_key_packages"]
+            == before["mls_key_packages"],
+        "unknown room allocated material"
     );
-    ensure!(
-        lifecycle::upload_durable_cut(database).await? == before,
-        "unknown room allocated or wrote a ledger"
-    );
+    let before = lifecycle::upload_durable_cut(database).await?;
     for mutation in ["last_resort", "missing_content_capability"] {
         let mut invalid = native.clone();
         if mutation == "last_resort" {
+            invalid.leaf_allocation = None;
+            invalid.leaf_allocation_digest = None;
+            invalid.target_membership_commit_id = None;
             invalid.last_resort_allowed = Some(true);
         } else {
             invalid.required_capabilities =
@@ -145,14 +175,14 @@ pub(super) async fn run(
     }
     let failure = sdk
         .mimi_request_key_material(&provider_only, server.trust_domain(), server.trust_domain())
-        .await
-        .unwrap_err();
+        .await?;
     ensure!(
-        matches!(failure, arkret_http_client::Error::Api { ref error, .. } if error.code()=="claim_failed"),
+        closed_failure(&failure),
         "provider-only authorization: {failure:?}"
     );
     ensure!(
-        lifecycle::upload_durable_cut(database).await? == before,
+        lifecycle::upload_durable_cut(database).await?["mls_key_packages"]
+            == before["mls_key_packages"],
         "provider signature replaced participant authority"
     );
     let first = sdk
@@ -194,10 +224,7 @@ pub(super) async fn run(
         lifecycle::upload_durable_cut(database).await? == after,
         "cross-URL recovery allocated again"
     );
-    native.claim_request_id =
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([220_u8; 16]))
-            .map_err(anyhow::Error::msg)?;
-    lifecycle::resign_claim(requester, &mut native)?;
+    native = claim(&targets[1], 220, duration)?;
     let request = native.clone();
     let (status, body) = lifecycle::post_claim(&requester.client, &native).await?;
     ensure!(
@@ -225,20 +252,7 @@ pub(super) async fn run(
         lifecycle::upload_durable_cut(database).await? == after,
         "native-to-facade recovery wrote durable state"
     );
-    let mut expiring = lifecycle::claim_request_between(
-        requester,
-        server,
-        server,
-        &target,
-        &realm_id,
-        group.as_str(),
-        [223; 16],
-        chrono::Duration::seconds(2),
-    )?;
-    expiring.required_capabilities = native.required_capabilities.clone();
-    expiring.strand_id = native.strand_id.clone();
-    lifecycle::resign_claim(requester, &mut expiring)?;
-    let expiring = expiring.clone();
+    let expiring = claim(&targets[2], 223, chrono::Duration::seconds(3))?;
     let allocated = sdk
         .mimi_request_key_material(&expiring, server.trust_domain(), server.trust_domain())
         .await?;
@@ -246,14 +260,15 @@ pub(super) async fn run(
         allocated.claim_outcome.is_some(),
         "expiring claim did not allocate"
     );
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
     let expired = sdk
         .mimi_request_key_material(&expiring, server.trust_domain(), server.trust_domain())
         .await?;
-    // Ordinary single-use claims become revoked/unusable on expiry (§9).
-    // Recovery still retains the original outcome; it cannot republish it.
+    // An elapsed single-use claim retains its signed allocation until native finality.
     ensure!(
-        expired.state == arkret_models_crypto::PeerKeyPackagesClaimQueryState::Revoked
+        expired.state == arkret_models_crypto::PeerKeyPackagesClaimQueryState::Claimed
+            && expired.terminal_receipt.is_none()
+            && expiring.expires_at <= chrono::Utc::now()
             && serde_json::to_value(&expired.claim_outcome)?
                 == serde_json::to_value(&allocated.claim_outcome)?,
         "expired intent lost its original signed result: {expired:?}"
@@ -291,24 +306,27 @@ pub(super) async fn run(
         lifecycle::upload_durable_cut(database).await? == before,
         "revoked binding replay changed original claim"
     );
-    native.claim_request_id =
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([222_u8; 16]))
-            .map_err(anyhow::Error::msg)?;
-    lifecycle::resign_claim(requester, &mut native)?;
+    let fresh = claim(&targets[3], 222, duration)?;
     let failure = sdk
-        .mimi_request_key_material(&native, server.trust_domain(), server.trust_domain())
-        .await
-        .unwrap_err();
+        .mimi_request_key_material(&fresh, server.trust_domain(), server.trust_domain())
+        .await?;
     ensure!(
-        matches!(failure, arkret_http_client::Error::Api { ref error, .. } if error.code()=="claim_failed"),
+        closed_failure(&failure),
         "fresh claim in revoked room: {failure:?}"
     );
     ensure!(
-        lifecycle::upload_durable_cut(database).await? == before,
-        "fresh claim in revoked room wrote material or a claim ledger"
+        lifecycle::upload_durable_cut(database).await?["mls_key_packages"]
+            == before["mls_key_packages"],
+        "fresh claim in revoked room allocated material"
     );
     eprintln!(
-        "MIMI native claim: participant authorization; unknown-room zero material/claim-ledger writes; cross-URL exact recovery in both directions; expired and revoked-room results recovered; revoked-room fresh allocation rejected"
+        "MIMI native claim: participant authorization; unknown-room zero material allocations; cross-URL exact recovery in both directions; expired and revoked-room results recovered; revoked-room fresh allocation rejected"
     );
     Ok(())
+}
+
+fn closed_failure(result: &arkret_models_crypto::PeerKeyPackagesClaimQueryResponseBody) -> bool {
+    result.state == arkret_models_crypto::PeerKeyPackagesClaimQueryState::ClaimFailed
+        && result.claim_outcome.is_none()
+        && result.terminal_receipt.is_some()
 }

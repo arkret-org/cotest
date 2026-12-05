@@ -63,6 +63,60 @@ pub(super) async fn exercise(
     let request: MimiSubmitMessageRequestBody = serde_json::from_value(
         json!({"sender_actor_id":alice.actor,"sender_endpoint":{"kind":"device","device_id":alice.device},"event_submission":{"event":original},"ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},"mls_group_id":scope.canonical_mls_group_id()?,"epoch":sender.epoch().to_string(),"associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}}),
     )?;
+    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let mut refusals = Vec::new();
+    for field in [
+        "sender",
+        "endpoint",
+        "authorization",
+        "created_at",
+        "room",
+        "ciphertext",
+    ] {
+        let mut changed = json!(request);
+        let mut target_room = room.to_owned();
+        match field {
+            "sender" => changed["sender_actor_id"] = json!(bob.actor),
+            "endpoint" => changed["sender_endpoint"]["device_id"] = json!(bob.device),
+            "authorization" => {
+                changed["event_submission"]["event"]["authorization_ref"] =
+                    json!(arkret_wire::GrantId::from_event_id(&binding.event.event_id))
+            }
+            "created_at" => {
+                changed["event_submission"]["event"]["created_at"] =
+                    json!(arkret_canonical::format_timestamp_canonical(
+                        original.created_at - chrono::Duration::seconds(1)
+                    ))
+            }
+            "room" => target_room.push_str("-substituted"),
+            "ciphertext" => {
+                changed["ciphertext"]["payload"] =
+                    json!(arkret_canonical::base64url_encode(b"changed"));
+                changed["ciphertext"]["ciphertext_digest"] =
+                    json!(arkret_canonical::sha256_digest(b"changed"));
+            }
+            _ => unreachable!(),
+        }
+        let (status, problem) = crate::scenarios::mimi_facade_live::signed_post_inner(
+            station,
+            &path,
+            Some(&target_room),
+            station.service_id().as_str(),
+            &changed,
+            None,
+        )
+        .await?;
+        ensure!(
+            status.is_client_error(),
+            "MIMI accepted changed {field}: {status} {problem}"
+        );
+        refusals.push(json!({"field":field,"http_status":status.as_u16(),"problem":problem}));
+    }
+    let refused_effects = mapping_effects(station, &original.event_id).await?;
+    ensure!(
+        refused_effects == [0, 0, 0],
+        "MIMI refusals wrote {refused_effects:?}"
+    );
     let (status, response) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
         &format!("/_arkret/open/mimi/strands/{strand}/messages"),
@@ -141,37 +195,29 @@ pub(super) async fn exercise(
         retry_status.is_success() && retry_response == response,
         "exact MIMI retry changed its result"
     );
-    let mut changed = json!(request);
-    changed["sender_endpoint"]["device_id"] = json!(bob.device);
-    let (status, _) = crate::scenarios::mimi_facade_live::signed_post_inner(
+    let mut changed_request = json!(request);
+    changed_request
+        .as_object_mut()
+        .context("signed MIMI request")?
+        .remove("associated_data")
+        .context("fixture requires its valid optional descriptor")?;
+    let (changed_status, changed_problem) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
-        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        &path,
         Some(room),
         station.service_id().as_str(),
-        &changed,
+        &changed_request,
         None,
     )
     .await?;
     ensure!(
-        status.is_client_error(),
-        "valid provider signature substituted the native endpoint"
+        changed_status == reqwest::StatusCode::CONFLICT
+            && changed_problem["type"]
+                .as_str()
+                .is_some_and(|value| value.ends_with("/duplicate_conflict")),
+        "MIMI accepted a different request for the same accepted original: {changed_status} {changed_problem}"
     );
-    let mut changed = json!(request);
-    changed["ciphertext"]["payload"] = json!(arkret_canonical::base64url_encode(b"changed"));
-    changed["ciphertext"]["ciphertext_digest"] = json!(arkret_canonical::sha256_digest(b"changed"));
-    let (status, _) = crate::scenarios::mimi_facade_live::signed_post_inner(
-        station,
-        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
-        Some(room),
-        station.service_id().as_str(),
-        &changed,
-        None,
-    )
-    .await?;
-    ensure!(
-        status.is_client_error(),
-        "MIMI accepted a substituted ciphertext"
-    );
+    let changed_replay = json!({"request":changed_request,"problem":changed_problem});
     let sender_public_key = arkret_canonical::base64url_encode(
         alice
             .client
@@ -187,9 +233,18 @@ pub(super) async fn exercise(
         .context("native mapping receipt database")?
         .to_owned();
     let id = event_id.to_string();
-    let receipt=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let rows=db.query("SELECT payload FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1",&[&id])?;ensure!(rows.len()==1,"mapping lacked its one durable native receipt");Ok(rows[0].get(0))}).await??;
+    let (receipt,same_transaction)=tokio::task::spawn_blocking(move || ->Result<(Value,bool)> {
+        let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
+        let rows=db.query("SELECT a.payload, a.xmin=c.xmin FROM audit_logs a JOIN realm_commits c ON c.commit_json->>'event_ref'=a.payload->>'arkret_event_id' WHERE a.action='mimi.content_mapping' AND a.payload->>'arkret_event_id'=$1",&[&id])?;
+        ensure!(rows.len()==1,"mapping lacked its one durable native receipt");
+        Ok((rows[0].get(0),rows[0].get(1)))
+    }).await??;
+    ensure!(
+        same_transaction,
+        "mapping receipt and covering RealmCommit have different database transaction IDs"
+    );
     Ok(
-        json!({"sender_public_key":sender_public_key,"request":request,"response":response,"committed":committed,"mls_state":state,"binding":binding,"mapping_receipt":receipt,"plaintext_base64url":arkret_canonical::base64url_encode(&opened),"directory":directory}),
+        json!({"changed_replay":changed_replay,"refusals":refusals,"refused_effects":refused_effects,"same_transaction":same_transaction,"sender_public_key":sender_public_key,"request":request,"response":response,"committed":committed,"mls_state":state,"binding":binding,"mapping_receipt":receipt,"plaintext_base64url":arkret_canonical::base64url_encode(&opened),"directory":directory}),
     )
 }
 
@@ -267,7 +322,15 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
                 == arkret_canonical::canonical_sha256(&evidence["request"])?,
         "mapping receipt substituted its original or mapped Event"
     );
-    let exchange = original_exchange(observations, "ak.open.mimi.command.submit_message.v1")?;
+    let exchange = observations
+        .exchanges
+        .iter()
+        .find(|exchange| {
+            exchange.operation_id.as_str() == "ak.open.mimi.command.submit_message.v1"
+                && exchange.request_body == evidence["request"]
+                && exchange.response_body == evidence["response"]
+        })
+        .context("actual MIMI acceptance exchange")?;
     let input = verify_native_station_http_request(
         observations,
         exchange,
@@ -360,16 +423,7 @@ pub(super) async fn reject_cross_station_device(
         );
         attempts.push(json!({"request":body,"response":problem}));
     }
-    let db = governor
-        .owned_database_url()
-        .context("governor database")?
-        .to_owned();
-    let id = event.event_id.to_string();
-    let effects = tokio::task::spawn_blocking(move || -> Result<Vec<i64>> {
-        let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
-        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
-        Ok(vec![row.get(0),row.get(1),row.get(2)])
-    }).await??;
+    let effects = mapping_effects(governor, &event.event_id).await?;
     ensure!(
         effects == [0, 0, 0],
         "remote MIMI rejection wrote {effects:?}"
@@ -377,4 +431,17 @@ pub(super) async fn reject_cross_station_device(
     Ok(
         json!({"source":home.service_id(),"destination":governor.service_id(),"event":event,"attempts":attempts,"effects":effects}),
     )
+}
+
+async fn mapping_effects(station: &ArkretServer, event: &arkret_wire::EventId) -> Result<Vec<i64>> {
+    let db = station
+        .owned_database_url()
+        .context("station database")?
+        .to_owned();
+    let id = event.to_string();
+    tokio::task::spawn_blocking(move || -> Result<Vec<i64>> {
+        let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
+        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
+        Ok(vec![row.get(0),row.get(1),row.get(2)])
+    }).await?
 }

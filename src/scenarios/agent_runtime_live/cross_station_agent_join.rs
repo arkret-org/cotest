@@ -715,6 +715,16 @@ async fn check_cross_station_messages(
         &commit,
         &wait_for_committed(&governor.controller, &allowed.event_id).await?,
     )?;
+    crate::scenarios::mimi_facade_live::accepted_remote_agent(
+        &governor.station,
+        &home.station,
+        &governor.controller,
+        realm,
+        strand,
+        &commit,
+        &message("H sends this original-signed clear Agent message through MIMI")?,
+    )
+    .await?;
     let revoke = governor
         .controller
         .revoke_realm_grant(realm.as_str(), &grant)
