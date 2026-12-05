@@ -2,7 +2,7 @@
 
 `ak.suite.mls.rfc9420_kat.v1` 使用正式注册的 `ProductionCorpus` 执行器。它调用 SDK 锁定 OpenMLS 的实际原生算法及 codec，保存独立 libtest 账本，再逐文件、逐 array index 核对所有 suite 1 匹配行。当前固定语料为 5 文件、114 行。它不产生虚构的 named case，不代替其余入口或正式 SDK 支持声明。
 
-规范入口是 `arkret-spec/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json`。所有文件必须在解析前匹配其中的 SHA-256；下载仅使用固定 commit，已有缓存损坏时直接失败。缺少匹配行、遗漏、重复、替换、未知字段、错误绑定和 ignored 原生测试均拒绝。
+规范入口是 `arkret/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json`。所有文件必须在解析前匹配其中的 SHA-256；下载仅使用固定 commit，已有缓存损坏时直接失败。缺少匹配行、遗漏、重复、替换、未知字段、错误绑定和 ignored 原生测试均拒绝。
 
 ## Windows 准备
 

@@ -28,7 +28,7 @@ assert package["source"].endswith("#" + revision)
 assert not git("diff", "--binary", "HEAD")
 repository = Path(git("rev-parse", "--show-toplevel").decode().strip()).resolve()
 relative_package = source.relative_to(repository)
-fixture_path = root / "arkret-spec/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json"
+fixture_path = root / "arkret/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json"
 fixture_bytes = fixture_path.read_bytes()
 fixture = json.loads(fixture_bytes)
 assert fixture["case_selector"]["cipher_suite"] == 1

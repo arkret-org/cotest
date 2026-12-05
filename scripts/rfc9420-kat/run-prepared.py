@@ -22,7 +22,7 @@ digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
 prepared = read(adapter / "prepared-inputs.json")
 native = read(adapter / "native-artifact.json")
 sources = read(adapter / "tested-component-source.json")
-fixture_path = root / "arkret-spec/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json"
+fixture_path = root / "arkret/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json"
 fixture = read(fixture_path)
 assert digest(fixture_path) == prepared["fixture_sha256"]
 assert digest(root / "arkret-rust-sdk/Cargo.lock") == prepared["sdk_seed_lock_sha256"]
@@ -127,7 +127,7 @@ evidence_files = [fixture_path, binary, Path(sources["archive"]), Path(__file__)
 evidence_files += [corpus / name for name in files]
 manifest = {"scope": "rfc9420_mti_fixed_corpus_only", "entrypoint": fixture["runner"]["entrypoint"],
             "fixture": fixture_path.name, "covers_vectors": fixture["covers_vectors"],
-            "specification_revision": before["arkret-spec"]["head"], "sdk_revision": before["arkret-rust-sdk"]["head"],
+            "specification_revision": before["arkret"]["head"], "sdk_revision": before["arkret-rust-sdk"]["head"],
             "corpus_commit": prepared["corpus_commit"], "cipher_suite": 1, "corpus_files": files,
             "executed_cases": sorted(executed), "matching_case_count": len(expected_cases),
             "implementation_artifact_digest": "sha256:" + native["sha256"],

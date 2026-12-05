@@ -11,7 +11,7 @@ parser.add_argument("cache", type=Path)
 args = parser.parse_args()
 root, cache = args.workspace.resolve(), args.cache.resolve()
 assert cache.is_relative_to(root / "cotest/artifacts")
-fixture = json.loads((root / "arkret-spec/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json").read_bytes())
+fixture = json.loads((root / "arkret/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json").read_bytes())
 corpus = fixture["corpus"]
 commit = corpus["commit"]
 assert len(commit) == 40 and all(character in "0123456789abcdef" for character in commit)

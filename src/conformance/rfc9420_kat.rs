@@ -53,7 +53,7 @@ pub fn run_rfc9420_kat_suite() -> Result<CorpusExecutionResult> {
     let fixture = load_fixture_value(FIXTURE)?;
     let native_fixture: Value = serde_json::from_slice(&std::fs::read(
         workspace
-            .join("arkret-spec/spec/v1/artifacts/fixtures")
+            .join("arkret/spec/v1/artifacts/fixtures")
             .join(FIXTURE),
     )?)?;
     ensure!(

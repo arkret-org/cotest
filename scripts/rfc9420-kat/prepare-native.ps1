@@ -22,7 +22,7 @@ if ($LASTEXITCODE) { throw 'SDK dependency metadata failed' }
 Set-Location -LiteralPath $Workspace
 python -B "$scripts/fetch-corpus.py" $Workspace "$PreparationRoot/corpus"
 if ($LASTEXITCODE) { throw 'Fixed corpus acquisition failed' }
-$fixture = Get-Content 'arkret-spec/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json' -Raw | ConvertFrom-Json
+$fixture = Get-Content 'arkret/spec/v1/artifacts/fixtures/mls-rfc9420-kat-fixture.json' -Raw | ConvertFrom-Json
 $adapter = Join-Path $PreparationRoot 'adapter'
 python -B "$scripts/prepare-adapter.py" $Workspace $graph "$PreparationRoot/corpus/$($fixture.corpus.commit)" $adapter --wasm-test-version $WasmTestVersion
 if ($LASTEXITCODE) { throw 'Native adapter preparation failed' }
