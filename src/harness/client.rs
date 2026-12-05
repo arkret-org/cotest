@@ -31,7 +31,7 @@ use super::event_builder::{
 };
 use super::server::OperationSelectingHttpClient;
 use super::{
-    member_transition_payload, message_create_text_payload, next_typed_id, query_method,
+    member_transition_payload, message_create_text_payload, next_typed_id,
     realm_create_payload_for_station, refresh_typed_event_proof_with_signing_seed,
 };
 
@@ -632,10 +632,6 @@ impl TestActorClient {
 
     pub fn post(&self, path: &str) -> reqwest::RequestBuilder {
         self.authorize(self.http.post(self.url(path)))
-    }
-
-    pub fn query(&self, path: &str) -> reqwest::RequestBuilder {
-        self.authorize(self.http.request(query_method(), self.url(path)))
     }
 
     pub fn put(&self, path: &str) -> reqwest::RequestBuilder {

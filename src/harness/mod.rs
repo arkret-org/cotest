@@ -69,10 +69,6 @@ pub(crate) use wire_body::{relay_without_receipt, withhold_station_receipt};
 
 static NEXT_EVENT_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub fn query_method() -> reqwest::Method {
-    reqwest::Method::from_bytes(b"QUERY").expect("QUERY is a valid HTTP method")
-}
-
 pub fn actor_core_id(actor: &str) -> Result<String> {
     let did = arkret_identifiers::Did::new(actor.to_owned())?;
     Ok(arkret_identifiers::project_did_to_core_id(&did)?.to_string())

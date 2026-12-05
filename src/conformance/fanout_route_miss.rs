@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, bail};
 use arkret_models_collaboration::event_query::{
-    EventDeliveryStatusRequestBody, EventDeliveryStatusResponseBody, EventDeliveryTargetId,
-    EventDeliveryTargetState, EventDeliveryTargetStatus,
+    EventDeliveryStatusResponseBody, EventDeliveryTargetId, EventDeliveryTargetState,
+    EventDeliveryTargetStatus,
 };
 use arkret_wire::{DidCoreId, EventId};
 
@@ -62,9 +62,6 @@ pub fn run_fanout_route_miss_suite() -> Result<()> {
 
 fn validate_sdk_delivery_contract() -> Result<()> {
     let event_id = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x42; 32]);
-    let request = EventDeliveryStatusRequestBody {
-        event_id: event_id.clone(),
-    };
     let pending = EventDeliveryTargetStatus {
         target_id: EventDeliveryTargetId::new("opaque-target-0001")?,
         status: EventDeliveryTargetState::PendingRoute,
@@ -76,11 +73,11 @@ fn validate_sdk_delivery_contract() -> Result<()> {
         service_id: Some(DidCoreId::new("ak:did_core:web:visible.example")?),
     };
     let outcome = EventDeliveryStatusResponseBody {
-        event_id,
+        event_id: event_id.clone(),
         targets: vec![pending.clone(), delivered],
     };
     outcome.validate()?;
-    if outcome.event_id != request.event_id || pending_count(&outcome) != 1 {
+    if pending_count(&outcome) != 1 {
         bail!("delivery status did not derive its pending aggregate from targets");
     }
 
@@ -96,7 +93,7 @@ fn validate_sdk_delivery_contract() -> Result<()> {
     }
 
     let complete = EventDeliveryStatusResponseBody {
-        event_id: request.event_id.clone(),
+        event_id,
         targets: vec![EventDeliveryTargetStatus {
             target_id: EventDeliveryTargetId::new("opaque-target-0003")?,
             status: EventDeliveryTargetState::CancelledAuthorityLost,

@@ -518,6 +518,15 @@ pub async fn run_fanout_route_miss_live() -> Result<()> {
     // (2) Route miss across an X restart.
     group.server_mut(1).stop_external_process().await?;
     let missed = alice_message(&alice, &alice_account, &realm, &strand, "while Y is down").await?;
+    let delivery = alice
+        .sdk()
+        .committed_event_delivery_status(&missed.0.event_id)
+        .await?;
+    ensure!(delivery.event_id == missed.0.event_id);
+    ensure!(
+        !delivery.targets.is_empty(),
+        "the offline Station lost its frozen target"
+    );
     group.server_mut(0).restart_external_process().await?;
     group.server_mut(1).start_external_process().await?;
     ensure_same_commit(

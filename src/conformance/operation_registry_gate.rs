@@ -23,22 +23,7 @@ const OPERATION_SCHEMA_INDEX_REF: &str = "reports/operation-schema-index.json";
 const EVENT_KIND_REGISTRY_REF: &str = "registry/event-kind-registry.json";
 const PRODUCT_PRIVATE_REF: &str = "operation-product-private-paths.json";
 
-// QUERY (RFC 9110 registered, safe and cacheable with a request body) is what
-// the operation registry binds the Events read surface to; a gate that does not
-// know the verb reports every one of those operations as an unsupported method.
-const HTTP_METHODS: &[&str] = &[
-    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY",
-];
-/// Methods this gate will infer from source text.
-///
-/// QUERY is excluded on purpose. Source-text inference reads both a lowercase
-/// `.verb(` call and a bare uppercase token, and QUERY collides with ordinary
-/// code on both: `.query(&[..])` is `reqwest`'s query-string builder on a GET,
-/// and endpoint path constants are not verbs. A
-/// call site whose verb cannot be inferred is still matched against the
-/// registered path, so leaving QUERY out costs nothing and stops a GET from
-/// being relabelled into an operation that does not exist.
-const INFERABLE_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+const HTTP_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const OPENAPI_METHODS: &[(&str, &str)] = &[
     ("get", "GET"),
     ("head", "HEAD"),
@@ -47,7 +32,6 @@ const OPENAPI_METHODS: &[(&str, &str)] = &[
     ("patch", "PATCH"),
     ("delete", "DELETE"),
     ("options", "OPTIONS"),
-    ("query", "QUERY"),
 ];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1655,7 +1639,7 @@ fn enclosing_request_method(prefix: &str, rust_source: bool) -> Option<String> {
                 !ch.is_ascii_alphanumeric() && ch != '_' && ch != '.' && ch != ':' && ch != '!'
             })
             .next()?;
-        for method in INFERABLE_METHODS {
+        for method in HTTP_METHODS {
             let lower = method.to_ascii_lowercase();
             if token.ends_with(&format!(".{lower}"))
                 || token.rsplit("::").next() == Some(format!("canonical_{lower}").as_str())
@@ -1728,7 +1712,7 @@ fn infer_method_near(lines: &[&str], index: usize) -> Option<String> {
     // The verb binding sits on the line(s) immediately *after* the path. Prefer
     // the nearest following `.<verb>(` over the symmetric context window, which
     // would otherwise pick up a neighbouring route's verb earlier in the
-    // `.push(...).push(...)` chain (INFERABLE_METHODS iteration order makes GET
+    // `.push(...).push(...)` chain (HTTP_METHODS iteration order makes GET
     // win over POST when both appear in the window).
     for following in lines
         .iter()
@@ -1742,7 +1726,7 @@ fn infer_method_near(lines: &[&str], index: usize) -> Option<String> {
         if following.contains("with_path(") || following.contains("Router::") {
             break;
         }
-        for method in INFERABLE_METHODS {
+        for method in HTTP_METHODS {
             if following
                 .trim_start()
                 .starts_with(&format!(".{}(", method.to_ascii_lowercase()))
@@ -1794,9 +1778,7 @@ fn infer_method_from_line(line: &str) -> Option<String> {
         }
     }
     // Fetch-style calls carry the verb as an explicit property after the URL.
-    // Read it from the same source line so a QUERY call cannot borrow GET/POST
-    // from a neighboring array element, and neighboring calls cannot borrow
-    // this QUERY declaration.
+    // Read the verb on the same line so method inference stays with its URL.
     for method in HTTP_METHODS {
         if line.contains(&format!("method: \"{method}\""))
             || line.contains(&format!("method: '{method}'"))
@@ -1810,7 +1792,7 @@ fn infer_method_from_line(line: &str) -> Option<String> {
     }
     // A request verb on this URL's line outranks unrelated row.get calls in
     // the fallback context window.
-    if let Some((_, method)) = INFERABLE_METHODS
+    if let Some((_, method)) = HTTP_METHODS
         .iter()
         .filter_map(|method| {
             prefix
@@ -1823,7 +1805,7 @@ fn infer_method_from_line(line: &str) -> Option<String> {
         return Some(method.to_owned());
     }
     for token in prefix.split(|ch: char| !ch.is_ascii_alphabetic()) {
-        for method in INFERABLE_METHODS {
+        for method in HTTP_METHODS {
             if token == *method {
                 return Some((*method).to_owned());
             }
@@ -1836,7 +1818,7 @@ fn infer_method_from_line(line: &str) -> Option<String> {
     // far more precise than the multi-line context fallback, which can latch
     // onto a neighbouring route's verb in a `.push(...).push(...)` chain.
     let suffix = &line[arkret_index..];
-    for method in INFERABLE_METHODS {
+    for method in HTTP_METHODS {
         if suffix.contains(&format!(").{}(", method.to_ascii_lowercase())) {
             return Some((*method).to_owned());
         }
@@ -1846,7 +1828,7 @@ fn infer_method_from_line(line: &str) -> Option<String> {
 
 fn infer_method_from_context(context: &str) -> Option<String> {
     let context_lower = context.to_ascii_lowercase();
-    for method in INFERABLE_METHODS {
+    for method in HTTP_METHODS {
         let lower = method.to_ascii_lowercase();
         if context.contains(&format!("Method::{method}"))
             || context.contains(&format!(
@@ -1868,7 +1850,7 @@ fn infer_method_from_context(context: &str) -> Option<String> {
             return Some((*method).to_owned());
         }
     }
-    for method in INFERABLE_METHODS {
+    for method in HTTP_METHODS {
         if context.contains(&format!("{method} /_arkret"))
             || context.contains(&format!("{method} `_arkret"))
             || context.contains(&format!("{method} `/_arkret"))
@@ -1880,7 +1862,7 @@ fn infer_method_from_context(context: &str) -> Option<String> {
 }
 
 fn infer_path_item_type_method(line: &str) -> Option<String> {
-    for method in INFERABLE_METHODS {
+    for method in HTTP_METHODS {
         if line.contains(&format!("PathItemType::{}", title_method(method))) {
             return Some((*method).to_owned());
         }
@@ -2439,8 +2421,7 @@ mod tests {
                 vec!["/_arkret/self/events"]
             );
         }
-        let line =
-            r#"page.route(/\/_arkret\/self\/agents\/([^/]+)\/(participation|renew-pairing)(?:\?.*)?$/, handler)"#;
+        let line = r#"page.route(/\/_arkret\/self\/agents\/([^/]+)\/(participation|renew-pairing)(?:\?.*)?$/, handler)"#;
         assert_eq!(
             extract_regex_path_candidates(line),
             vec![
@@ -2480,9 +2461,9 @@ mod tests {
     }
 
     #[test]
-    fn explicit_fetch_query_method_wins_over_neighboring_get_calls() {
-        let line = r#"response: await request.fetch(`${base}/_arkret/self/events`, { method: "QUERY", data: { limit: 20 } })"#;
-        assert_eq!(infer_method_from_line(line).as_deref(), Some("QUERY"));
+    fn explicit_fetch_method_wins_over_neighboring_get_calls() {
+        let line = r#"response: await request.fetch(`${base}/_arkret/self/events`, { method: "PUT", data: { limit: 20 } })"#;
+        assert_eq!(infer_method_from_line(line).as_deref(), Some("PUT"));
     }
 
     #[test]
@@ -2639,19 +2620,19 @@ mod tests {
     }
 
     #[test]
-    fn explicit_query_comparison_wins_over_neighboring_methods() {
-        let line = r#"hit.method === "QUERY" && hit.path === "/_arkret/self/seals/frontier""#;
-        assert_eq!(infer_method_from_line(line).as_deref(), Some("QUERY"));
+    fn explicit_method_comparison_wins_over_neighboring_methods() {
+        let line = r#"hit.method === "PUT" && hit.path === "/_arkret/self/seals/frontier""#;
+        assert_eq!(infer_method_from_line(line).as_deref(), Some("PUT"));
     }
 
     #[test]
     fn exact_method_comparisons_bind_to_their_own_path_lines() {
         let lines = [
             r#"(hit.method === "POST" && hit.path === "/_arkret/root/identity/recovery-policy") ||"#,
-            r#"(hit.method === "QUERY" && hit.path === "/_arkret/self/seals/frontier")"#,
+            r#"(hit.method === "PUT" && hit.path === "/_arkret/self/seals/frontier")"#,
         ];
         assert_eq!(infer_method_near(&lines, 0).as_deref(), Some("POST"));
-        assert_eq!(infer_method_near(&lines, 1).as_deref(), Some("QUERY"));
+        assert_eq!(infer_method_near(&lines, 1).as_deref(), Some("PUT"));
     }
 
     #[test]
