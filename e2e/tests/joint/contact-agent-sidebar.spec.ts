@@ -80,7 +80,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
       }));
       expect(new URL(alicePage.url()).pathname).toBe(new URL(bobPage.url()).pathname);
 
-      await alicePage.goto("/contacts", { waitUntil: "domcontentloaded" });
+      await alicePage.goto("/direct/new", { waitUntil: "domcontentloaded" });
       const aliceGroups = alicePage.locator(".contact-sidebar-group");
       const aliceSelfGroup = alicePage.locator(".contact-sidebar-self-group");
       await expect(aliceGroups.first()).toHaveClass(/\bcontact-sidebar-self-group\b/);
@@ -153,7 +153,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
         },
       );
       try {
-        await bobPage.goto("/contacts", { waitUntil: "domcontentloaded" });
+        await bobPage.goto("/direct/new", { waitUntil: "domcontentloaded" });
         const bobGroups = bobPage.locator(".contact-sidebar-group");
         await expect(bobGroups.first()).toHaveClass(/\bcontact-sidebar-self-group\b/);
         const aliceContact = accountRow(bobPage, ".direct-conversation-row", jointRealm.aliceSession.accountId);

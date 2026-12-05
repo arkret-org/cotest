@@ -9,6 +9,7 @@ import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from '.
 import { decodeIngressEvents, type IngressEvent as SubmittedEvent } from './event-ingress';
 import type { SidecarEnsureAcceptedResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
 export type PairingHandle={agentId:string;pairingRequestId:string;pairingCode:string};
+export const PRIVATE_COMPOSER_SCOPE_LABEL = "Private · You and your authorized agents";
 const AGENT_LIST_PATH='/_arkret/self/agents';
 const EVENTS_SUBMIT_PATH='/_arkret/self/events';
 const isEventsSubmit=({pathname}:URL)=>pathname===EVENTS_SUBMIT_PATH;
@@ -284,20 +285,26 @@ export async function addAgentToRealm(page: Page, realmId: string, agentId: stri
 }
 
 
-/** Activate the retained private draft until its first real ensure handoff. */
-export async function submitSidecarComposerDraft(card: Locator): Promise<void> {
+/** Send the retained draft, explicitly confirming this Agent's private enrollment. */
+export async function submitSidecarComposerDraft(card: Locator, agent: AccountId): Promise<void> {
   const page = card.page();
   const input = card.locator(".chat-input");
   const original = await input.inputValue();
   expect(original.length > 0, "the private draft must be prepared before Send").toBe(true);
   let started = false;
+  let published = false;
   let ordinaryMessage = false;
   const observe = (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
     if (path === "/_arkret/self/agent-sidecars:ensure") started = true;
-    if (!started && path === EVENTS_SUBMIT_PATH) {
-      ordinaryMessage ||= eventSubmissions(request.postData()).some(event => event.kind === "ak.message.create");
+    if (path === EVENTS_SUBMIT_PATH) {
+      for (const event of eventSubmissions(request.postData())) {
+        if (event.kind !== "ak.message.create") continue;
+        const privateScope = (event.scope_ref as { kind?: string } | undefined)?.kind === "sidecar";
+        ordinaryMessage ||= !privateScope;
+        published ||= privateScope;
+      }
     }
   };
   page.on("request", observe);
@@ -308,12 +315,43 @@ export async function submitSidecarComposerDraft(card: Locator): Promise<void> {
       if (started) return;
       expect(await input.inputValue() === original, "retain the complete private draft before handoff").toBe(true);
       await expect(card.locator(".mention-chip")).toHaveCount(1, { timeout: 1_000 });
-      await expect(card.locator(".composer-send-scope")).toContainText(/^Private Sidecar:/, { timeout: 1_000 });
+      await expect(card.locator(".composer-send-scope")).toBeVisible({ timeout: 1_000 });
+      await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL, { timeout: 1_000 });
       const send = card.locator(".send-chat-button");
       await expect(send).toBeEnabled({ timeout: 1_000 });
       if (!started) await send.click({ timeout: 2_000 });
       await expect.poll(() => started, { timeout: 2_000 }).toBe(true);
     }).toPass({ timeout: 30_000, intervals: [250, 500, 1_000] });
+    // Mentioning or adding an Agent to the project never enables private
+    // participation. Follow the controller's visible, separately signed action.
+    const consent = card.getByRole("button", {
+      name: `Allow ${agent.principal_id} to join this private Sidecar and reply`, exact: true,
+    });
+    await expect.poll(async () => published || await consent.isVisible(), {
+      timeout: 120_000, message: "private publication or explicit owner enrollment",
+    }).toBe(true);
+    if (!published) {
+      await expect(input).toHaveValue(original);
+      const accepted = page.waitForResponse(response => response.request().method() === "POST"
+        && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
+        && eventSubmissions(response.request().postData()).some(event => event.kind === "ak.sidecar.member.state"),
+      { timeout: 120_000 });
+      void accepted.catch(() => undefined);
+      await consent.click();
+      const response = await accepted;
+      const event = eventSubmissions(response.request().postData()).find(event => event.kind === "ak.sidecar.member.state")!;
+      expect(canonicalJson(event.payload?.agent_account_id) === canonicalJson(agent)).toBe(true);
+      expect(event.payload?.membership).toBe("join");
+      expect(event.payload?.private_reply_allowed).toBe(true);
+      expect((event.scope_ref as { kind?: string }).kind).toBe("sidecar");
+      expect(response.ok()).toBe(true);
+      assertAuthoritySubmitOutcome(await response.json(), event, "explicit private Agent enrollment");
+      await expect(input).toHaveValue(original);
+      await expect(card.locator(".send-chat-button")).toBeEnabled();
+      await card.locator(".send-chat-button").click();
+      await expect.poll(() => published, { timeout: 120_000 }).toBe(true);
+    }
+    expect(ordinaryMessage, "private intent never publishes to the ordinary project").toBe(false);
   } finally {
     page.off("request", observe);
   }
@@ -567,7 +605,7 @@ export async function controlPrivateLiveHints(page: Page): Promise<{
   let sockets = 0;
   let dropped = 0;
   let active = false;
-  const httpMatch = (url: URL) => /\/_arkret\/self\/(account|events|signal)\/subscribe$/.test(url.pathname);
+  const httpMatch = (url: URL) => /\/_arkret\/self\/(account|committed-events|signal)\/subscribe$/.test(url.pathname);
   const socketMatch = (url: URL) => url.pathname.startsWith("/_arkret/");
   const activeHttp = new Set<Request>();
   const started = (request: Request) => {

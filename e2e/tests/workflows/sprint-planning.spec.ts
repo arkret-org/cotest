@@ -619,8 +619,10 @@ test.describe("workflow: sprint planning", () => {
           if (response.status() === 503) return;
           expect(response.ok()).toBe(true);
           assertAuthoritySubmitOutcome(await response.json(), event, "explicit bulk archive member");
-          const target = event.payload?.space_id ?? event.payload?.strand_id;
+          const target = event.kind === "ak.strand.archive"
+            ? event.payload?.target_ref : event.payload?.space_id;
           expect(typeof target, "the accepted lifecycle identifies its exact object").toBe("string");
+          expect(String(target)).toMatch(event.kind === "ak.strand.archive" ? /^ak:strand:/ : /^ak:space:/);
           archived.add(String(target));
         })();
         void check.catch(() => {});

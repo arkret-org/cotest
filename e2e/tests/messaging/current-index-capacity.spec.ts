@@ -1,4 +1,5 @@
 // Real Station metadata and durable WASM startup; no supplied current projection.
+import { writeFileSync } from "node:fs";
 import { expect, test } from "../../helpers/arkret-test";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
@@ -143,16 +144,20 @@ test("0540 real Station 1/100/1000 Realm durable cold startup records first scre
         recoveryPromptDismissals: postponedPrompts - promptsBefore,
         recoveryPolicyWriteCount: recoveryPolicyWrites.length,
         coldBodyVisibleMs, retainedNavigationRows: await rows.count(), metrics });
+      const measurementPath = testInfo.outputPath(`real-capacity-${count}.json`);
+      writeFileSync(measurementPath, JSON.stringify(measurements.at(-1), null, 2));
       await testInfo.attach(`real-capacity-${count}.json`, {
-        body: JSON.stringify(measurements.at(-1), null, 2), contentType: "application/json",
+        path: measurementPath, contentType: "application/json",
       });
       await publicScreenshot(page, { path: testInfo.outputPath(`real-capacity-${count}.png`) });
       expect(recoveryPolicyWrites, "plaintext startup does not publish a recovery policy").toEqual([]);
       expect(Math.max(...metrics.inputFrames), "real composer input paint under the retained dataset").toBeLessThan(1000);
     }
   } finally {
+    const summaryPath = testInfo.outputPath("real-capacity-summary.json");
+    writeFileSync(summaryPath, JSON.stringify(measurements, null, 2));
     await testInfo.attach("real-capacity-summary.json", {
-      body: JSON.stringify(measurements, null, 2), contentType: "application/json",
+      path: summaryPath, contentType: "application/json",
     });
     await flow?.page.close();
   }

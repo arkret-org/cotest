@@ -8,7 +8,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
+import { PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -553,8 +553,10 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await expect(
           savfox.locator(".arkret-pairing"),
         ).toContainText("Agent paired and channel saved", { timeout: 180_000 });
+        await expect.poll(() => stagedManifestDigests.length, {
+          timeout: 180_000, message: "reload must replay the staged manifest",
+        }).toBeGreaterThanOrEqual(2);
         await inkson.unroute(manifestPath);
-        expect(stagedManifestDigests.length, "reload must replay the staged manifest").toBeGreaterThanOrEqual(2);
         expect(new Set(stagedManifestDigests).size, "retry must preserve the exact sealed bytes and BlobRef").toBe(1);
         await testInfo.attach("custody-manifest-replay-digests", { body: JSON.stringify(stagedManifestDigests), contentType: "application/json" });
         await saveSavfoxChannel(savfox);
@@ -837,7 +839,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         try {
           await expect.poll(async () => ({
             enabled: await sourceCard.locator(".send-chat-button").isEnabled(),
-            privateSidecar: (await sourceCard.locator(".composer-send-scope").innerText()).startsWith("Private Sidecar:"),
+            privateSidecar: (await sourceCard.locator(".composer-send-scope").innerText()) === PRIVATE_COMPOSER_SCOPE_LABEL,
             boundAgent: await accountRow(sourceCard, ".mention-chip", { principal_id: firstPairing.agentId, station_id: jointRealm.aliceSession.accountId.station_id }).count(),
           }), { timeout: 30_000 }).toEqual({ enabled: true, privateSidecar: true, boundAgent: 1 });
         } catch (error) {
@@ -894,7 +896,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           const ensureResponsePromise = waitForSidecarEnsureAcceptance(inkson, testInfo);
           [ensured] = await Promise.all([
             ensureResponsePromise,
-            submitSidecarComposerDraft(sourceCard),
+            submitSidecarComposerDraft(sourceCard, { principal_id: firstPairing.agentId,
+              station_id: jointRealm.aliceSession.accountId.station_id }),
           ]);
           expect(ensureCutFaults).toBe(1);
         } finally {
@@ -927,15 +930,18 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         if (!privateResponse) throw new Error("the original private Send did not reach Event admission");
         const privateEvent = eventSubmissions(privateResponse.request().postData()).find(event =>
           event.kind === "ak.message.create" && event.payload?.strand_id === privateSourceStrand);
-        expect(privateEvent?.scope_ref).toEqual({ kind: "sidecar", realm_id: jointRealm.realmId, sidecar_id: ensured.sidecar_id });
+        expect(privateEvent?.scope_ref).toEqual({ kind: "sidecar", realm_id: readySidecar.sidecar.realm_id,
+          sidecar_id: ensured.sidecar_id });
         expect(privateResponse.status(), "private message admission response").toBe(200);
         assertAuthoritySubmitOutcome(await privateResponse.json() as Record<string, unknown>, privateEvent!, "original private Send");
-        // Ensure and request submission are one Send action. Accepted private
+        // After explicit private enrollment, Send retains the original draft.
+        // Accepted private
         // input clears once; restored private history cannot route a new draft.
         await expect(sourceCard.locator(".chat-input")).toHaveValue("", {
           timeout: 30_000,
         });
         await expect(sourceCard.locator(".composer-send-scope")).toHaveText(ORIGINAL_COMPOSER_SCOPE_LABEL);
+        await expect(sourceCard.locator(".composer-send-scope")).toBeVisible();
 
         const requestMessage = sourceCard
           .locator(".chat-message")
@@ -997,9 +1003,10 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           "the accepted source card deep link carries its canonical Strand id",
         ).toMatch(/^ak:strand:[A-Za-z0-9_-]+$/);
         expect(new URL(sourceCardUrl).searchParams.get("tab")).toBe("discussion");
-        const paginatedBackfill = await forcePaginatedRealmBackfill(
+        const paginatedBackfill = await forcePaginatedSidecarBackfill(
           secondController.page,
-          jointRealm.realmId,
+          readySidecar.sidecar.realm_id,
+          ensured.sidecar_id,
         );
         await secondController.page.goto(sourceCardUrl, {
           waitUntil: "domcontentloaded",
@@ -1379,6 +1386,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         expect(publishUrl.searchParams.get("tab")).toBe("discussion");
         await publishCard.locator(".chat-input").fill(sharedBody);
         await expect(publishCard.locator(".composer-send-scope")).toHaveText(ORIGINAL_COMPOSER_SCOPE_LABEL);
+        await expect(publishCard.locator(".composer-send-scope")).toBeVisible();
         await expect(inkson.locator(".sidecar-security-state")).toHaveCount(0);
         await expect(publishCard.locator(".send-chat-button")).toBeEnabled({ timeout: 30_000 });
         const publishResponsePromise = inkson.waitForResponse(
@@ -1824,6 +1832,7 @@ async function nativePublicMentionAndReply(page: Page, card: Locator, request: A
   await expect(composer).toHaveValue(`${mention} `);
   await composer.fill(`${mention} ${prompt}`);
   await expect(card.locator(".composer-send-scope")).toHaveText(ORIGINAL_COMPOSER_SCOPE_LABEL);
+  await expect(card.locator(".composer-send-scope")).toBeVisible();
   const sourceResponse = page.waitForResponse(response => {
     const request = response.request();
     return request.method() === "POST" && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
@@ -2011,9 +2020,10 @@ async function openOwnAgentDirectChat(
   }
 }
 
-async function forcePaginatedRealmBackfill(
+async function forcePaginatedSidecarBackfill(
   page: Page,
   realmId: string,
+  sidecarId: string,
 ): Promise<{ requestCount: () => number; restore: () => Promise<void> }> {
   let requests = 0;
   const handler = async (route: Route) => {
@@ -2023,7 +2033,9 @@ async function forcePaginatedRealmBackfill(
       outgoing.method() === "POST" &&
       url.pathname === "/_arkret/self/streams/scan" &&
       outgoing.postDataJSON().realm_id === realmId &&
-      ["realm", "sidecar"].includes(outgoing.postDataJSON().stream_ref?.kind)
+      outgoing.postDataJSON().stream_ref?.kind === "sidecar" &&
+      outgoing.postDataJSON().stream_ref?.realm_id === realmId &&
+      outgoing.postDataJSON().stream_ref?.sidecar_id === sidecarId
     ) {
       requests += 1;
       const body = { ...outgoing.postDataJSON(), limit: 1 };
@@ -2199,7 +2211,8 @@ async function readSidecarCurrent(
   expect(response.status(), text).toBe(200);
   const view = JSON.parse(text) as AgentSidecarView;
   expect(view.sidecar.id).toBe(sidecarId);
-  expect(view.sidecar.realm_id).toBe(jointRealm.realmId);
+  expect(view.sidecar.source_realm_id).toBe(jointRealm.realmId);
+  expect(view.sidecar.realm_id).not.toBe(jointRealm.realmId);
   expect(view.sidecar.controller_account_id).toEqual(jointRealm.aliceSession.accountId);
   return view;
 }

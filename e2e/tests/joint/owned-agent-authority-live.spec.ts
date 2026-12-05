@@ -196,8 +196,8 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
   await expect(grantRow(panel, unqualified)).toHaveCount(0);
   await row.locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ }).click();
   const reply = row.getByRole("switch", { name: /^(Reply as agent|以 Agent 身份回复)$/ });
-  await reply.setChecked(true);
-  await expect(reply).toBeChecked({ timeout: 120_000 });
+  if (await reply.getAttribute("aria-checked") !== "true") await reply.click();
+  await expect(reply).toHaveAttribute("aria-checked", "true", { timeout: 120_000 });
   const bridge = ProvisioningBridge.start();
   try {
     const session = jointRealm.bobSession;
@@ -247,7 +247,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     expect((await bridge.submitAgentMessage(runtime.runtimeId, renewed)).accepted).toBe(true);
     // Departure must not hide the dedicated original-issuer withdrawal, even
     // though the ordinary snapshot/Agent roster read gate now refuses access.
-    await bob.getByRole("button", { name: "Members", exact: true }).click();
+    await bob.locator(".members-admin-menu").getByRole("button", { name: "Members", exact: true }).click();
     await expect(bob.locator(".member-row-leave-button")).toHaveCount(1);
     await bob.locator(".member-row-leave-button").click();
     await members(bob, realm, agentId);
@@ -258,7 +258,8 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     let forwardedWithdrawals = 0;
     const loseWithdrawalResponse = async (route: Route) => {
       const events = decodeIngressEvents(route.request().postData());
-      const event = events.find(value => value.kind === "ak.capability.revoke" && value.realm_id === realm);
+      const event = events.find(value => value.kind === "ak.capability.revoke" && value.realm_id === realm
+        && value.payload?.grant_id === second);
       if (!event) { await route.continue(); return; }
       const body = canonicalJson(route.request().postDataJSON());
       if (originalWithdrawal !== undefined) {
@@ -660,7 +661,7 @@ async function reviewResponse(page: Page, operation: "requests" | "status" | "de
 }
 
 async function confirmReview(panel: Locator) {
-  await panel.getByRole("checkbox", { name: /我已核对当前 Realm/ }).check();
+  await panel.getByRole("checkbox", { name: /^I checked this Realm, / }).check();
 }
 
 async function loseAcceptedReviewResponse(page: Page, operation: "requests" | "decisions", click: () => Promise<void>) {
@@ -694,7 +695,7 @@ async function loseAcceptedReviewResponse(page: Page, operation: "requests" | "d
   try {
     await click();
     const value = await observed;
-    await expect(managementReviewPanel(page).locator(":scope > .write-status")).toContainText("操作被拒绝或当前证据不可用", { timeout: 180_000 });
+    await expect(managementReviewPanel(page).locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.", { timeout: 180_000 });
     return value;
   } finally {
     clearTimeout(timeout);
@@ -703,9 +704,7 @@ async function loseAcceptedReviewResponse(page: Page, operation: "requests" | "d
 }
 
 async function sharedReview(panel: Locator, candidate: Record<string, any>) {
-  const summary = panel.getByText("分享原审批请求", { exact: false });
-  if (await summary.locator("..").getAttribute("open") === null) await summary.click();
-  const json = await panel.getByRole("textbox", { name: "分享原审批请求（复制给管理员或原请求者）", exact: true }).inputValue();
+  const json = await panel.getByRole("textbox", { name: "Review request to share", exact: true }).inputValue();
   // Both sides retain the complete signed candidate. Boolean equality keeps
   // unexpected producer signatures out of Playwright diagnostics.
   expect(canonicalJson(JSON.parse(json)) === canonicalJson(candidate)).toBe(true);
@@ -724,10 +723,13 @@ async function switchReviewRealmAndReload(user: JointUserPage, originalRealm: st
     const access = `${settings}/access`;
     await page.locator(`a[href="/realms/${realm}"]`).first().click();
     await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === `/realms/${realm}`);
-    const realmNavigation = page.locator(".realm-context-bar");
-    const trigger = realmNavigation.getByRole("button", { name: /^Switch view:/ });
+    const realmNavigation = page.locator(".realm-action-row").filter({
+      has: page.locator(`a[href="/realms/${realm}"]`),
+    });
+    const trigger = realmNavigation.locator(".realm-row-actions-trigger");
+    await realmNavigation.hover();
     await trigger.click();
-    const menu = page.locator(".realm-nav-menu-panel:visible");
+    const menu = page.locator(".realm-row-actions-panel:visible");
     try {
       // The canonical destination is independent of the account's UI locale.
       await menu.locator(`a[href="${settings}"]`).click();
@@ -747,12 +749,12 @@ async function switchReviewRealmAndReload(user: JointUserPage, originalRealm: st
     const panel = managementReviewPanel(page);
     await expect(panel).toBeVisible({ timeout: 120_000 });
     await expect(panel.locator(".management-review-frozen-candidate")).toHaveCount(0);
-    await expect(panel.getByRole("textbox", { name: "分享原审批请求（复制给管理员或原请求者）", exact: true })).toHaveCount(0);
+    await expect(panel.getByRole("textbox", { name: "Review request to share", exact: true })).toHaveCount(0);
     await expect(panel.locator(".management-review-request-json").locator("input, textarea")).toHaveValue("");
-    await expect(panel.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true })).toHaveCount(0);
+    await expect(panel.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveCount(0);
     await expect(panel.locator(".management-review-retry-decision")).toHaveCount(0);
     await expect(panel.locator(".management-review-submit")).toHaveCount(0);
-    await expect(panel.locator(".management-review-request")).toHaveText("冻结候选并请求审批（不提交业务）");
+    await expect(panel.locator(".management-review-request")).toHaveText("Request review");
     // Check the Realm captured by the mounted navigation buttons.
     await page.locator(".realm-admin-nav-item-overview").click();
     await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === settings);
@@ -843,7 +845,7 @@ test("normal controller requests join and public review, distinct administrator 
         () => controller.locator(".management-review-request").click());
       lostRequest = lost.body;
       expect(lost.outcome.status).toBe("pending");
-      await expect(controller.locator(":scope > .write-status")).toContainText("操作被拒绝或当前证据不可用");
+      await expect(controller.locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.");
       await expect(controller.locator(".management-review-request")).toBeEnabled();
       await expect(controller.getByLabel("Agent principal ID", { exact: true })).toBeDisabled();
       await expect(controller.getByLabel("Agent account Station ID", { exact: true })).toBeDisabled();
@@ -885,8 +887,8 @@ test("normal controller requests join and public review, distinct administrator 
   }
   for (const operation of ["join", "publish"] as const) {
     await selectProductOptionByLabel(
-      controller.getByRole("combobox", { name: "原管理意图", exact: true }),
-      operation === "join" ? "加入当前 Realm" : "公开当前 Realm 的 Agent interaction",
+      controller.getByRole("combobox", { name: "Requested change", exact: true }),
+      operation === "join" ? "Join this Realm" : "Publish Agent interaction for this Realm",
     );
     const before = await footprint(realm, station);
     const response = await reviewResponse(jointRealm.bobPage.page, "requests",
@@ -918,15 +920,15 @@ test("normal controller requests join and public review, distinct administrator 
     // form. The browser resolves and verifies native history, then derives and
     // signs with its effective update key; no Device/registration VM substitute.
     await enterSecretText(jointRealm.alicePage.page,
-      administrator.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true }),
+      administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }),
       registeredSubjectIdentityControl(jointRealm.alice).recoveryKey);
     if (operation === "join") {
-      expect((await administrator.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true }).inputValue()).length > 0).toBe(true);
+      expect((await administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }).inputValue()).length > 0).toBe(true);
       await switchReviewRealmAndReload(jointRealm.alicePage, realm, otherRealm, share, "pending");
-      await expect(administrator.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true })).toHaveValue("");
+      await expect(administrator.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveValue("");
       await confirmReview(administrator);
       await enterSecretText(jointRealm.alicePage.page,
-        administrator.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true }),
+        administrator.getByLabel("Recovery key (used only for this signature)", { exact: true }),
         registeredSubjectIdentityControl(jointRealm.alice).recoveryKey);
     }
     let approved: Record<string, any>;
@@ -934,7 +936,7 @@ test("normal controller requests join and public review, distinct administrator 
       const lost = await loseAcceptedReviewResponse(jointRealm.alicePage.page, "decisions",
         () => administrator.locator(".management-review-approve").click());
       expect(lost.outcome.status).toBe("approved");
-      await expect(administrator.locator(":scope > .write-status")).toContainText("操作被拒绝或当前证据不可用");
+      await expect(administrator.locator(".write-status")).toContainText("The request was denied or could not be verified. Keep the original request and refresh its status.");
       await expect(administrator.locator(".management-review-approve")).toHaveCount(0);
       await confirmReview(administrator);
       const reconciled = await reviewResponse(jointRealm.alicePage.page, "status",
@@ -958,7 +960,7 @@ test("normal controller requests join and public review, distinct administrator 
     expect(signature.input.approval_context.request_id).toBe(candidate.request_id);
     expect(signature.input.approval_target.event_id).toBe(event.event_id);
     expect(signature.input.request_canonical_digest).toBe(pending.target_digest);
-    await expect(administrator.getByLabel("身份控制 Recovery Key（仅本次签署，不保存）", { exact: true })).toHaveCount(0);
+    await expect(administrator.getByLabel("Recovery key (used only for this signature)", { exact: true })).toHaveCount(0);
     const stillInactive = await footprint(realm, station, event.event_id);
     expect(canonicalJson(stillInactive) === canonicalJson(inactive)).toBe(true);
     const refresh = await reviewResponse(jointRealm.bobPage.page, "status",
@@ -980,7 +982,7 @@ test("normal controller requests join and public review, distinct administrator 
     const outcome = await submitted.json();
     expect(outcome.status).toBe("committed");
     expect(outcome.commit?.event_ref).toBe(event.event_id);
-    await expect(controller.locator(":scope > .write-status")).toContainText("原候选业务已提交", { timeout: 180_000 });
+    await expect(controller.locator(".write-status")).toContainText("Proposal submitted:", { timeout: 180_000 });
     const lookupUrl = `${colandBaseUrl()}/_arkret/self/management-reviews/status`;
     const consumed = await request.post(lookupUrl, { headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", lookupUrl),
       data: canonicalJson({ request_id: candidate.request_id }) });

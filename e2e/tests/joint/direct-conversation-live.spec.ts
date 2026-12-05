@@ -494,6 +494,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       return ingressEvents(decodeEventIngressBody(observed.postDataJSON()))
         .some(event => event.kind === "ak.message.create");
     }, { timeout: 90_000 });
+    void submitted.catch(() => {});
     await submitOrdinaryComposerDraft(bob, provisional);
     const response = await submitted;
     expect(response.ok(), await response.text()).toBeTruthy();

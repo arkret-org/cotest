@@ -73,6 +73,24 @@ async function acceptPrivateRealmMembership(committer: JointUserPage, target: Jo
     stream_position: Number(outcome.commit.stream_position) };
 }
 
+/** Authorize this existing member's new device through its own signed first-leaf allocation. */
+export async function admitExistingMemberDevice(committer: JointUserPage, target: JointUserPage, realm: string) {
+  await committer.page.bringToFront();
+  await committer.gotoAppPanel(`/realms/${encodeURIComponent(realm)}/members`, ".realm-members-panel");
+  await committer.dismissPassiveBlockingPrompts();
+  const settings = await step(committer.page, "settings",
+    "Export my committer device and verified group state", [], "mls-reservation-settings.json");
+  await target.page.bringToFront();
+  await openAdmission(target, realm);
+  const allocation = await step(target.page, "sign_leaf",
+    "Sign first or replacement leaf allocation", [settings], "mls-leaf-allocation.json");
+  await committer.page.bringToFront();
+  await step(committer.page, "leaf", "Import leaf allocation", [allocation]);
+  await committer.gotoAppPanel(`/chat/${encodeURIComponent(realm)}`, ".chat-panel");
+  await expect(committer.page.locator(".chat-panel.initial-sync-complete")).toBeVisible({ timeout: 120_000 });
+  await target.gotoTimelineRealm(realm);
+}
+
 export async function acceptPrivateRealmInvitation(committer: JointUserPage, target: JointUserPage, realm: string) {
   return acceptPrivateRealmMembership(committer, target, realm, () => target.acceptInviteFromNotifications(realm, true));
 }

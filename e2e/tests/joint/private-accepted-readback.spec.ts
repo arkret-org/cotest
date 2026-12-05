@@ -13,9 +13,9 @@ import { openUserPage, uniqueUser, type JointUserPage } from "../../helpers/user
 import { decodeIngressEvents, type IngressEvent } from "../../helpers/event-ingress";
 import { assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
 import { enterSecretText } from "../../helpers/secret-input";
-import { openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent,
+import { PRIVATE_COMPOSER_SCOPE_LABEL, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent,
   addAgentToRealm, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, createSidecarSourceCard, composeSourceAgentMention,
-  waitForSidecarEnsureAcceptance, eventIdFromMessage, controlPrivateLiveHints,
+  waitForSidecarEnsureAcceptance, submitSidecarComposerDraft, eventIdFromMessage, controlPrivateLiveHints,
 } from "../../helpers/agent-sidecar-product-ui";
 
 test.use({ trace: "off", video: "off", screenshot: "off" });
@@ -69,7 +69,8 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
         await expect(member).toBeVisible({ timeout: 120_000 });
         const prompt = `Readback ${index + 1}: please reply only pong`;
         await composeSourceAgentMention(card, member, pairing.agentId, prompt);
-        await expect(card.locator(".composer-send-scope")).toContainText(/^Private Sidecar:/);
+        await expect(card.locator(".composer-send-scope")).toBeVisible();
+        await expect(card.locator(".composer-send-scope")).toHaveText(PRIVATE_COMPOSER_SCOPE_LABEL);
         await expect(card.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
         if (index === 0) await hints.suppress();
         const ensure = index === 0 ? waitForSidecarEnsureAcceptance(page, info) : undefined;
@@ -79,7 +80,8 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
             && decodeIngressEvents(outgoing.postData(), { context: "private accepted receipt" })
               .some(isPrivateMessage);
         }, { timeout: 180_000 });
-        await card.locator(".send-chat-button").click();
+        void receipt.catch(() => undefined);
+        await submitSidecarComposerDraft(card, accountActorId(pairing.agentId).account_id);
         if (ensure) await ensure;
         const accepted = await receipt;
         const original = decodeIngressEvents(accepted.request().postData(), { context: "private signed original" })

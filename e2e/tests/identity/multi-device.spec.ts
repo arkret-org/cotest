@@ -4,6 +4,7 @@ import {
   type Browser,
   type Page,
 } from "../../helpers/arkret-test";
+import { writeFileSync } from "node:fs";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import {
   registerCoauthPasswordAccount,
@@ -195,52 +196,54 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       foundingFlow,
       "the founding device must be available to publish the genesis recovery policy",
     ).toBeTruthy();
-    // Publish the accepted PCR recovery policy through the product UI.
-    // Its Recovery Key is independent of the registration DID control key.
-    const activeRecoveryKey =
-      await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
-    expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
-    const originalName = "Before device recovery";
-    const originalEvent = cut === "none" ? await writeProfileName(foundingFlow!.page, originalName) : undefined;
-
-    const avatar = cut === "none" ? await publishRecoveryAvatar(foundingFlow!.page) : undefined;
-    const replacement = await openFreshLoginBrowser(
-      browser,
-      "device-recovery-replacement",
-    );
-    const responses = collectProtocolResponses(replacement.page);
-    const completionRequests: string[] = [];
-    let lostCompletionResponse = false;
-    let failedAccountCommit = false;
-    await replacement.page.route("**/_arkret/gate/account/recovery-session-grants/issue", async (route) => {
-      completionRequests.push(route.request().postData() ?? "");
-      if (cut === "completion_grant_response_loss" && !lostCompletionResponse) {
-        const response = await route.fetch();
-        expect(response.ok(), await response.text()).toBe(true);
-        lostCompletionResponse = true;
-        await route.abort("connectionfailed");
-        return;
-      }
-      if (cut === "account_config_commit_failure" && !failedAccountCommit) {
-        const response = await route.fetch();
-        expect(response.ok(), await response.text()).toBe(true);
-        await replacement.page.evaluate(() => {
-          const original = Storage.prototype.setItem;
-          Storage.prototype.setItem = function (key: string, value: string) {
-            if (this === window.localStorage && key === "inkson.config.v1") {
-              Storage.prototype.setItem = original;
-              throw new DOMException("injected recovery account commit failure", "QuotaExceededError");
-            }
-            return original.call(this, key, value);
-          };
-        });
-        failedAccountCommit = true;
-        await route.fulfill({ response });
-        return;
-      }
-      await route.continue();
-    });
+    const sessionsToClose: JointUserPage[] = [foundingFlow!.page];
     try {
+      // Publish the accepted PCR recovery policy through the product UI.
+      // Its Recovery Key is independent of the registration DID control key.
+      const activeRecoveryKey =
+        await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
+      expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
+      const originalName = "Before device recovery";
+      const originalEvent = cut === "none" ? await writeProfileName(foundingFlow!.page, originalName) : undefined;
+
+      const avatar = cut === "none" ? await publishRecoveryAvatar(foundingFlow!.page) : undefined;
+      const replacement = await openFreshLoginBrowser(
+        browser,
+        "device-recovery-replacement",
+      );
+      sessionsToClose.push(replacement);
+      const responses = collectProtocolResponses(replacement.page);
+      const completionRequests: string[] = [];
+      let lostCompletionResponse = false;
+      let failedAccountCommit = false;
+      await replacement.page.route("**/_arkret/gate/account/recovery-session-grants/issue", async (route) => {
+        completionRequests.push(route.request().postData() ?? "");
+        if (cut === "completion_grant_response_loss" && !lostCompletionResponse) {
+          const response = await route.fetch();
+          expect(response.ok(), await response.text()).toBe(true);
+          lostCompletionResponse = true;
+          await route.abort("connectionfailed");
+          return;
+        }
+        if (cut === "account_config_commit_failure" && !failedAccountCommit) {
+          const response = await route.fetch();
+          expect(response.ok(), await response.text()).toBe(true);
+          await replacement.page.evaluate(() => {
+            const original = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key: string, value: string) {
+              if (this === window.localStorage && key === "inkson.config.v1") {
+                Storage.prototype.setItem = original;
+                throw new DOMException("injected recovery account commit failure", "QuotaExceededError");
+              }
+              return original.call(this, key, value);
+            };
+          });
+          failedAccountCommit = true;
+          await route.fulfill({ response });
+          return;
+        }
+        await route.continue();
+      });
       await loginFreshBrowserToDeviceSetup(replacement.page, account);
       await expect(
         replacement.page.locator(".device-setup-required"),
@@ -406,10 +409,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         await checkSupersededDevice();
       }
     } finally {
-      await Promise.allSettled([
-        replacement.close(),
-        foundingFlow!.page.close(),
-      ]);
+      await Promise.allSettled(sessionsToClose.map(session => session.close()));
     }
   });
   }
@@ -442,22 +442,26 @@ async function writeProfileName(user: JointUserPage, name: string) {
   const id = response.request().postDataJSON()?.profile_event?.event?.event_id;
   expect(id).toMatch(/^ak:event:/);
   expect(result.commit?.event_ref).toBe(id);
+  await expect(user.page.locator(".settings-profile-fields .write-status")).toContainText(/saved/i);
   return id as string;
 }
 
 async function publishRecoveryAvatar(user: JointUserPage) {
+  await user.page.bringToFront();
+  const avatarPath = test.info().outputPath("recovery-avatar.png");
+  writeFileSync(avatarPath, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"));
   const chooser = user.page.waitForEvent("filechooser");
   await user.page.getByRole("button", { name: "Upload new avatar", exact: true }).click();
-  await (await chooser).setFiles({
-    name: "recovery-avatar.png",
-    mimeType: "image/png",
-    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
-  });
+  // Paths use the browser's native chooser events; memory payloads dispatch
+  // untrusted JavaScript events that the production file host rejects.
+  await (await chooser).setFiles(avatarPath);
+  const crop = user.page.getByRole("dialog", { name: "Edit avatar", exact: true })
+    .getByRole("button", { name: "Upload cropped avatar", exact: true });
+  await expect(crop).toBeVisible({ timeout: 30_000 });
   const [published] = await Promise.all([
     user.page.waitForResponse(r => r.request().method() === "POST"
       && new URL(r.url()).pathname === "/_arkret/self/account/profile", { timeout: 120_000 }),
-    user.page.getByRole("dialog", { name: "Edit avatar", exact: true })
-      .getByRole("button", { name: "Upload cropped avatar", exact: true }).click(),
+    crop.click(),
   ]);
   expect(published.ok()).toBe(true);
   const event = published.request().postDataJSON().profile_event.event;
