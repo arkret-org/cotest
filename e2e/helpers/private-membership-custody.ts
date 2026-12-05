@@ -26,4 +26,3 @@ export async function importAtIssuingStation(station: string, delegation: string
     return JSON.stringify(JSON.parse(stdout));
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
-
