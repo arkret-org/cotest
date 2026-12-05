@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use arkret_identifiers::{GrantId, RelationId};
 use arkret_wire::{AccountId, ActorId, Event, RealmCommit};
-use cotest::harness::{TestActorClient, expect_json};
+use cotest::harness::{CanonicalJsonBody as _, TestActorClient, expect_json};
 use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ async fn refused_without_effects(
     let before = footprint(database, realm).await?;
     let response = client
         .post("/_arkret/self/events")
-        .json(&cotest::publication::initial_submission(event.clone(), "")?)
+        .canonical_json(&cotest::publication::initial_submission(event.clone(), "")?)?
         .send()
         .await?;
     let status = response.status();

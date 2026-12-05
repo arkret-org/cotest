@@ -10,11 +10,24 @@ use arkret_wire::{ErrorCode, EventAdmissionSubmission};
 use super::*;
 
 impl Scene {
-    async fn forward(
+    pub(super) async fn forward(
         &self,
         event: &Event,
         material: Option<MlsGroupStateMaterial>,
     ) -> Result<Value> {
+        let request = PeerAuthorityForwardEventRequestBody {
+            branch: AuthorityForwardBranch::AuthorityForward,
+            event_submission: EventAdmissionSubmission::new(event.clone()),
+            mls_group_state_material: material,
+            content_backup_sources: None,
+            producer_device_evidence: None,
+            producer_agent_evidence: None,
+            successor_device_evidence: None,
+        };
+        self.sign_body(event, serde_json::to_value(request)?).await
+    }
+
+    pub(super) async fn sign_body(&self, event: &Event, mut request: Value) -> Result<Value> {
         let url = self
             .governor
             .station
@@ -29,15 +42,6 @@ impl Scene {
             Ok(db.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1", &[&device])?.get(0))
         }).await??;
         let mut evidence: ForwardAccountDeviceSignerEvidence = serde_json::from_value(value)?;
-        let mut request = PeerAuthorityForwardEventRequestBody {
-            branch: AuthorityForwardBranch::AuthorityForward,
-            event_submission: EventAdmissionSubmission::new(event.clone()),
-            mls_group_state_material: material,
-            content_backup_sources: None,
-            producer_device_evidence: None,
-            producer_agent_evidence: None,
-            successor_device_evidence: None,
-        };
         let core = &mut evidence.device_projection_attestation.attestation;
         ensure!(
             core.account_id == self.publisher.account && core.device_id == self.publisher.device
@@ -64,11 +68,11 @@ impl Scene {
                     .clone(),
                 &self.forwarding.station.federation_signing_key()?,
             )?;
-        request.producer_device_evidence = Some(evidence);
-        Ok(serde_json::to_value(request)?)
+        request["producer_device_evidence"] = serde_json::to_value(evidence)?;
+        Ok(request)
     }
 
-    async fn peer_outcome(
+    pub(super) async fn peer_outcome(
         &self,
         publication: &Publication,
         body: &Value,
@@ -85,8 +89,8 @@ impl Scene {
             .owned_database_url()
             .context("origin DB")?;
         let before = (
-            acceptance_rows(governor).await?,
-            acceptance_rows(origin).await?,
+            publication_footprint(governor).await?,
+            publication_footprint(origin).await?,
         );
         let blobs = self.committed_and_blobs(publication).await?;
         let (status, raw) = self
@@ -109,19 +113,26 @@ impl Scene {
                 "expected {expected}, received {status} {problem:?}"
             );
             ensure!(
-                serde_json::to_value(problem)?
+                serde_json::to_value(&problem)?
                     .get("reason_code")
                     .is_none_or(Value::is_null)
             );
             ensure!(
                 before
                     == (
-                        acceptance_rows(governor).await?,
-                        acceptance_rows(origin).await?
+                        publication_footprint(governor).await?,
+                        publication_footprint(origin).await?
                     ),
                 "refused peer MLS candidate changed accepting state"
             );
             ensure!(self.committed_and_blobs(publication).await? == blobs);
+            println!(
+                "[native-mls-refusal] forward_body_digest={} http_status={} problem_status={} error_code={} acceptance_unchanged=1 blobs_unchanged=1",
+                authority_forward_body_digest(body)?,
+                status.as_u16(),
+                problem.status,
+                problem.code()
+            );
         } else {
             ensure!(
                 status == StatusCode::OK,
@@ -271,6 +282,18 @@ pub(super) async fn execute_ingress_case(index: usize) -> Result<CaseExecutionRe
             .peer_outcome(&publication, &body, expected)
             .await
             .with_context(|| format!("{name}/{variant_name}"))?;
+        if variant_name == "refs_under_the_blake3_suite" {
+            read_material(
+                &scene.governor.station,
+                &scene.forwarding.station,
+                &publication.event,
+                &publication.info,
+                &publication.tree,
+                0,
+            )
+            .await?;
+            println!("[native-mls-read] blake3_exact_bytes=1 different_ref_refused=1");
+        }
         println!("[native-mls-variant] {name}/{variant_name}");
     }
     Ok(CaseExecutionResult {

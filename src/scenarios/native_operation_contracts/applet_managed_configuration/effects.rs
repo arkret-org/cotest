@@ -166,7 +166,7 @@ pub(super) async fn wait_delivered(
     station: &ArkretServer,
     realm: &RealmId,
     applet: &AppletId,
-    originals: &[&CommittedEventFullView],
+    events: &[&Event],
 ) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
@@ -174,23 +174,20 @@ pub(super) async fn wait_delivered(
         let rows = state["completions"]
             .as_array()
             .context("native completion outbox absent")?;
-        let all_delivered = originals.iter().all(|original| {
+        let all_delivered = events.iter().all(|event| {
             rows.iter().any(|row| {
-                row["creation_ref"]["event_id"] == json!(original.event.event_id)
+                row["creation_ref"]["event_id"] == json!(event.event_id)
                     && !row["delivered_at"].is_null()
             })
         });
         if all_delivered {
             ensure!(
-                rows.len() == originals.len()
+                rows.len() == events.len()
                     && state["actors"]
                         .as_array()
-                        .is_some_and(|actors| actors.len() == originals.len()),
+                        .is_some_and(|actors| actors.len() == events.len()),
                 "completion or Actor creation duplicated its immutable identity"
             );
-            for original in originals {
-                super::super::applet_installations::require_original(&state, original)?;
-            }
             ensure!(
                 state["quota_counters"]
                     .as_array()
@@ -200,10 +197,10 @@ pub(super) async fn wait_delivered(
                         .try_fold(0_i64, |sum, row| row["consumed"]
                             .as_i64()
                             .map(|count| sum + count))
-                        == Some(originals.len() as i64))
+                        == Some(events.len() as i64))
                     && state["quota_consumptions"]
                         .as_array()
-                        .is_some_and(|rows| rows.len() == originals.len()),
+                        .is_some_and(|rows| rows.len() == events.len()),
                 "finite live creation quota did not record exactly the accepted operations"
             );
             return Ok(state);
@@ -214,6 +211,55 @@ pub(super) async fn wait_delivered(
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// Realm-control creations are disclosed to their Applet in the governor's
+/// authoring transaction. Bind that delivered material to the source Event.
+pub(super) fn delivered_original(
+    service: &ManagedService,
+    expected: &Event,
+    state: &Value,
+) -> Result<CommittedEventFullView> {
+    for batch in service.host.observations()? {
+        for exchange in batch.exchanges {
+            if exchange.operation_id.as_str()
+                != ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1
+            {
+                continue;
+            }
+            let body: AppletAuthoringTransactionRequestBody =
+                serde_json::from_value(exchange.request_body)?;
+            body.authoring_context.validate()?;
+            let RealmActorMaterial::Event {
+                event,
+                commit,
+                producer_signer_fact,
+            } = body.authoring_context.material.material
+            else {
+                continue;
+            };
+            if event.event_id != expected.event_id {
+                continue;
+            }
+            ensure!(
+                event == *expected
+                    && body.applet_id == service.package.applet_id
+                    && body.source_id == service.governor_resolution.service_id,
+                "accepted Applet transaction changed the expected source or Event"
+            );
+            arkret_identity::account_device_signer_evidence::verify_historical_producer_event_signature(
+                &event, &producer_signer_fact, arkret_canonical::DigestSuite::Sha256,
+            )?;
+            let original = CommittedEventFullView { commit, event };
+            verify_commit(&service.governor_resolution, &original)?;
+            super::super::applet_installations::require_original(state, &original)?;
+            return Ok(original);
+        }
+    }
+    anyhow::bail!(
+        "native Applet never received the governor's accepted Event/Commit for {}",
+        expected.event_id
+    )
 }
 
 pub(super) fn require_cold_originals(

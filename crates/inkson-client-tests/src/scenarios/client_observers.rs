@@ -82,10 +82,8 @@ pub async fn blocklist_contact_first_dm_pending_request_live() -> Result<()> {
     observer::contact_and_first_dm_pending_request_live().await
 }
 pub async fn run_blocklist_call_invite_live() -> Result<()> {
-    cotest::scenarios::mls_lifecycle_live::run_with_blocklist_observer(Some(&ClientObserver), false)
-        .await
+    cotest::scenarios::mls_lifecycle_live::run_blocklist_projection(&ClientObserver, false).await
 }
 pub async fn run_blocklist_automatic_receipt_live() -> Result<()> {
-    cotest::scenarios::mls_lifecycle_live::run_with_blocklist_observer(Some(&ClientObserver), true)
-        .await
+    cotest::scenarios::mls_lifecycle_live::run_blocklist_projection(&ClientObserver, true).await
 }

@@ -20,6 +20,7 @@ pub struct ServiceRouteControl(Arc<Mutex<FaultState>>);
 struct FaultState {
     method_only: bool,
     replies: BTreeMap<String, (u16, Vec<u8>)>,
+    allowed_body_digests: BTreeMap<String, String>,
     requests: BTreeMap<String, usize>,
     upstream: Option<Url>,
     forwarded: BTreeMap<(String, String), usize>,
@@ -28,14 +29,24 @@ struct FaultState {
 
 impl ServiceRouteControl {
     pub fn reply(&self, path: &str, status: u16, bytes: Vec<u8>) {
+        let mut state = self.0.lock().unwrap();
+        state.allowed_body_digests.remove(path);
+        state.replies.insert(path.into(), (status, bytes));
+    }
+    pub fn clear(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.replies.clear();
+        state.allowed_body_digests.clear();
+    }
+
+    /// Keep the network fault for retries, forwarding only one exact test body.
+    /// A locally generated fault still receives no production execution credit.
+    pub(crate) fn allow_body_during_fault(&self, path: &str, digest: String) {
         self.0
             .lock()
             .unwrap()
-            .replies
-            .insert(path.into(), (status, bytes));
-    }
-    pub fn clear(&self) {
-        self.0.lock().unwrap().replies.clear();
+            .allowed_body_digests
+            .insert(path.into(), digest);
     }
     pub fn requests(&self, path: &str) -> usize {
         self.0
@@ -119,7 +130,7 @@ impl Relay {
     async fn forward(&self, req: &mut Request, res: &mut Response) -> Result<()> {
         let path = req.uri().path().to_owned();
         let account_stream = path == "/_arkret/self/account/subscribe";
-        let (replacement, upstream) = {
+        let (mut replacement, upstream, allowed_digest) = {
             let mut state = self.control.0.lock().unwrap();
             *state.requests.entry(path.clone()).or_default() += 1;
             let replacement = state.replies.get(&path).cloned().or_else(|| {
@@ -136,8 +147,15 @@ impl Relay {
                     .upstream
                     .clone()
                     .unwrap_or_else(|| self.upstream.clone()),
+                state.allowed_body_digests.get(&path).cloned(),
             )
         };
+        if let Some(digest) = allowed_digest {
+            let body = req.payload_with_max_size(16 * 1024 * 1024).await?;
+            if arkret_canonical::sha256_digest(body) == digest {
+                replacement = None;
+            }
+        }
         if let Some((status, bytes)) = replacement {
             res.status_code(salvo::http::StatusCode::from_u16(status)?);
             res.headers_mut().insert(

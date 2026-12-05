@@ -696,7 +696,7 @@ pub async fn run_agent_runtime_binding_admission()
         &key, attested_bootstrap, &method)
         .runtime_attestation(arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayloadRuntimeAttestation {
             kind: arkret_models_collaboration::events_payloads::agent::AgentKeyRuntimeAttestationKind::SelfAsserted,
-            software: Some(format!("cotest-private-attestation-{}", unique_uuid7())), version: None, attestation_ref: None,
+            software: Some(format!("cotest-private-attestation-{}", unique_uuid7())), version: None, attestation_ref: None, recipient_hpke_key_base64url: None,
         }).build_approval_request()?.body;
     ensure!(
         attested.runtime_attestation.is_some(),

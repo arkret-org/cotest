@@ -14,7 +14,10 @@ pub use agent_draft_pending_intent::{
     AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT, REVIEWED_DRAFT_PENDING_INTENT_CASES,
     run_agent_draft_pending_intent_suite,
 };
-pub use named_suite_audit::{inspect_registered_production_suite, run_registered_production_suite};
+pub use named_suite_audit::{
+    inspect_registered_production_suite, run_registered_production_corpus,
+    run_registered_production_suite,
+};
 mod agent_membership_cascade;
 mod agent_mls_keypackage_authorization;
 mod agent_pairing_coordination;
@@ -28,7 +31,11 @@ pub use agent_vectors_production::{
 };
 mod applet_device_scopes;
 mod applet_install;
+mod approval_signature_production;
 pub use applet_device_scopes::{APPLET_DEVICE_SCOPES_ENTRYPOINT, run_applet_device_scopes_suite};
+pub use approval_signature_production::{
+    APPROVAL_SIGNATURE_ENTRYPOINT, run_approval_signature_production_suite,
+};
 mod managed_governance;
 pub mod shared_submission;
 pub use managed_governance::{MANAGED_GOVERNANCE_ENTRYPOINT, run_managed_governance_suite};
@@ -48,6 +55,8 @@ mod capability;
 mod capability_relinquish_authoring;
 mod coauth_lifecycle;
 mod content_backup_source;
+mod corpus_execution;
+pub use corpus_execution::{CorpusExecutionResult, CorpusFileExecution};
 mod crypto_hpke;
 mod crypto_signature;
 mod cursor_negative;
@@ -88,6 +97,8 @@ mod mention_rendering_vectors;
 mod mls_creator_bootstrap_recovery;
 mod mls_cross_station_welcome_replication;
 mod mls_governance_binding;
+mod rfc9420_kat;
+pub use rfc9420_kat::{RFC9420_KAT_ENTRYPOINT, run_rfc9420_kat_suite};
 mod named_suite_audit;
 mod realm_invite_links;
 pub use realm_invite_links::run_realm_invite_link_proof_suite;

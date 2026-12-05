@@ -52,6 +52,7 @@ async fn blob_count(db: &str, event: &Event) -> Result<i64> {
 
 async fn publish_and_verify(
     governor: &ActualAgentDeployment,
+    origin: &ArkretServer,
     member: &Member,
     base: &Baseline,
     event: &Event,
@@ -66,7 +67,18 @@ async fn publish_and_verify(
         blob_count(db, event).await? == 0,
         "the governor already has these publication objects"
     );
-    let commit = welcome::submit_mls_commit(member, event, &[]).await?;
+    publication_diagnostic(&governor.station, origin, event, row, "before", None).await?;
+    let result = welcome::submit_mls_commit(member, event, &[]).await;
+    publication_diagnostic(
+        &governor.station,
+        origin,
+        event,
+        row,
+        "after",
+        result.as_ref().err(),
+    )
+    .await?;
+    let commit = result?;
     human::ensure_commit_signed_by(&commit, &governor.station)?;
     let governor_member =
         Member::from_client(governor.controller.clone(), governor.account.clone())?;
@@ -197,9 +209,10 @@ pub async fn forwarded_member_post_state() -> Result<()> {
             serde_json::to_value(payload)?,
         )
         .await?;
-    let accepted =
-        crate::harness::heap_future(|| publish_and_verify(&governor, &member, &base, &event, &row))
-            .await?;
+    let accepted = crate::harness::heap_future(|| {
+        publish_and_verify(&governor, &home.station, &member, &base, &event, &row)
+    })
+    .await?;
     ensure!(group.install_accepted_commit(&accepted, &base.group)? == base.group.epoch + 1);
     Ok(())
 }
@@ -251,9 +264,10 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
     let (_pending, event) =
         replacement::external_candidate(&member, &base.original, &base.group, &public, &recovery)
             .await?;
-    let accepted =
-        crate::harness::heap_future(|| publish_and_verify(&governor, &member, &base, &event, &row))
-            .await?;
+    let accepted = crate::harness::heap_future(|| {
+        publish_and_verify(&governor, &fixture.server, &member, &base, &event, &row)
+    })
+    .await?;
     original_source(
         governor
             .station
@@ -263,5 +277,57 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
         &inventory,
     )
     .await?;
+    Ok(())
+}
+
+async fn publication_diagnostic(
+    governor: &ArkretServer,
+    origin: &ArkretServer,
+    event: &Event,
+    row: &Value,
+    phase: &str,
+    error: Option<&anyhow::Error>,
+) -> Result<()> {
+    let Some(directory) = std::env::var_os("COTEST_ARTIFACT_DIR") else {
+        return Ok(());
+    };
+    let state = |station: &ArkretServer| {
+        let database = station
+            .owned_database_url()
+            .map(str::to_owned)
+            .context("publication diagnostic database");
+        let realm = event.realm_id.to_string();
+        let event_id = event.event_id.to_string();
+        async move {
+            let database = database?;
+            query(&database, move |db| {
+                let mut transaction = db.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
+                let mut values = serde_json::Map::new();
+                for table in ["realm_commits", "replica_stream_anchors", "replica_authorization_rows", "replica_authorization_cuts"] {
+                    let sql = format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r WHERE realm_id=$1");
+                    values.insert(table.into(), transaction.query_one(&sql, &[&realm])?.get(0));
+                }
+                values.insert("forward_attempts".into(), transaction.query_one("SELECT coalesce(jsonb_agg(to_jsonb(a)),'[]'::jsonb) FROM authority_forward_attempts a JOIN canonical_events e ON e.pk=a.event_pk WHERE e.envelope->>'event_id'=$1", &[&event_id])?.get(0));
+                transaction.commit()?;
+                Ok(Value::Object(values))
+            }).await
+        }
+    };
+    let value = json!({
+        "event": event, "phase": phase, "error": error.map(|error| format!("{error:#}")),
+        "governor": state(governor).await?, "origin": state(origin).await?,
+        "runtime_evidence_credit": 0,
+    });
+    let name = row["name"]
+        .as_str()
+        .context("diagnostic canonical variant")?;
+    ensure!(
+        name.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    );
+    let path =
+        std::path::PathBuf::from(directory).join(format!("mls-publication-{name}-{phase}.json"));
+    std::fs::write(&path, serde_json::to_vec_pretty(&value)?)?;
+    println!("[native-mls-publication-diagnostic] {}", path.display());
     Ok(())
 }

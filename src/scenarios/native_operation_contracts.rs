@@ -4,6 +4,7 @@ use cotest_test_support::operation_observation::{NativeOperationObservations, ob
 use serde_json::{Value, json};
 
 mod call_invitation;
+pub(crate) use call_invitation::mls_pair;
 mod peer_consent;
 
 pub async fn peer_consent() -> Result<()> {

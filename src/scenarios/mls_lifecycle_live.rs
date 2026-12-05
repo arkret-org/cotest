@@ -233,6 +233,91 @@ pub async fn run_with_blocklist_observer(
     run_lifecycle(observer, observe_receipt, None, None, false, None).await
 }
 
+/// Same-Station group used by the client's blocklist projections.
+pub async fn run_blocklist_projection(
+    observer: &dyn MlsClientObserver,
+    observe_receipt: bool,
+) -> Result<()> {
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "blocklist-mls-projection",
+        )
+        .await?;
+    let station = &deployment.station;
+    let sender = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
+    let provisioner = NativeAccountProvisioner::new(&deployment);
+    let holder =
+        Member::provision_native(station, &provisioner, "blocklist-holder", BOB_DEVICE).await?;
+    let realm = RealmId::new(
+        create_realm_with_join_rule(&sender.client, "Blocklist MLS", "public", &[station]).await?,
+    )?;
+    let membership = join_before_genesis(&holder, &realm).await?;
+    let (mut sender_group, mut holder_group, originals) = crate::harness::heap_future(|| {
+        super::native_operation_contracts::mls_pair(
+            station,
+            station,
+            &sender,
+            &holder,
+            &realm,
+            &membership,
+        )
+    })
+    .await?;
+    originals.acknowledge_and_consume(&holder).await?;
+    verify_first_message_after_add(
+        &sender,
+        &realm,
+        &originals.committed.event.event_id,
+        &mut sender_group,
+        &mut holder_group,
+    )
+    .await?;
+    observer
+        .observe_ordinary_call_invite(
+            &sender,
+            &holder,
+            station,
+            &realm,
+            &originals.committed.event.event_id,
+            &mut sender_group,
+            &holder_group,
+            observe_receipt,
+        )
+        .await
+}
+
+async fn verify_first_message_after_add(
+    sender: &Member,
+    realm: &RealmId,
+    commit: &EventId,
+    sender_group: &mut ArkretMlsGroup,
+    holder_group: &mut ArkretMlsGroup,
+) -> Result<()> {
+    let content = arkret::ContentBlock::text("after Add");
+    let strand = sender.client.default_strand_id(realm.as_str())?;
+    let original = sender
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MessageCreate.as_str(),
+            json!({"strand_id": strand, "track_name": "discussion", "content": content}),
+        )
+        .await?;
+    let (_, encrypted) = crate::harness::content::seal_device_message(
+        &sender.client,
+        sender_group,
+        commit,
+        original,
+    )
+    .await?;
+    ensure!(
+        holder_group.decrypt_payload(&encrypted)?
+            == arkret_canonical::canonical_json_bytes(&content)?,
+        "Bob could not decrypt Alice's content at the accepted epoch"
+    );
+    Ok(())
+}
+
 pub async fn run_with_api_migration(case: super::api_mls_migrations::MlsApiCase) -> Result<()> {
     run_lifecycle(None, false, None, Some(case), false, None).await
 }
@@ -957,22 +1042,14 @@ async fn run_lifecycle(
         "the exact consume replay did not return the first receipt: {status}"
     );
 
-    // Encrypted application content at the accepted epoch reaches Bob.
-    let original = alice.client.author_event(realm_id.as_str(),EventKind::MessageCreate.as_str(),
-        json!({"strand_id":strand_id,"track_name":"discussion","content":arkret::ContentBlock::text("after Add")}),
-    ).await?;
-    let (_, encrypted) = crate::harness::content::seal_device_message(
-        &alice.client,
-        &mut alice_group,
+    verify_first_message_after_add(
+        &alice,
+        &realm_id,
         &commit_event.event_id,
-        original,
+        &mut alice_group,
+        &mut bob_group,
     )
     .await?;
-    ensure!(
-        bob_group.decrypt_payload(&encrypted)?
-            == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text("after Add"))?,
-        "Bob could not decrypt Alice's content at the accepted epoch"
-    );
 
     let api_restart_probe = if let Some(case) = api_case {
         Box::pin(super::api_mls_migrations::exercise(

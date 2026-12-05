@@ -8,7 +8,9 @@ use arkret_wire::{
 use coland_storage::AuthorityCommitStore;
 use coland_storage_postgres::{Db, PgAuthorityCommitStore, PoolTuning};
 
-use super::consent_call_context::ConsentCallContext;
+use super::consent_call_context::{
+    ConsentCallContext, read_peer_current, replace_peer_permissions,
+};
 use crate::harness::CanonicalJsonBody as _;
 
 pub async fn assert_station_binding(
@@ -25,7 +27,7 @@ pub async fn assert_station_binding(
         .context("accepted holder inception")?
         .pcr_realm_id;
     let source = Db::connect(
-        Some(&context.databases[from].connect_url),
+        Some(context.stations.database_url(from)?),
         PoolTuning::default(),
     )
     .await?;
@@ -141,7 +143,9 @@ pub async fn run_station_binding_live() -> Result<()> {
         .as_ref()
         .context("actual holder PCR")?
         .pcr_realm_id;
-    let peer = serde_json::json!({"kind":"actor","actor_id":context.caller.actor});
+    let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
+        actor_id: context.caller.actor.clone(),
+    };
     let event = holder
         .client
         .author_event(
@@ -177,23 +181,19 @@ pub async fn run_station_binding_live() -> Result<()> {
     );
     let view: arkret_models_collaboration::consent_operations::ConsentView =
         serde_json::from_value(original)?;
-    let event = holder.client.author_event(realm.as_str(), EventKind::ConsentReplace.as_str(),
-        serde_json::json!({"peer":peer,"expected_current":{"state":"present","revision":view.revision},
-            "permissions":[]})).await?;
-    let cleared = crate::harness::expect_json(
-        holder
-            .client
-            .post("/_arkret/self/consent/results/replace")
-            .json(
-                &arkret_models_collaboration::consent_operations::ConsentReplaceRequestBody {
-                    consent_event: EventAdmissionSubmission::new(event),
-                },
-            ),
-        reqwest::StatusCode::OK,
-    )
-    .await?;
+    let current = read_peer_current(&holder.client, &peer).await?;
     ensure!(
-        cleared["permission_scopes"] == serde_json::json!([]),
+        matches!(
+            &current.current,
+            arkret_models_collaboration::consent_operations::ConsentCurrentReadState::Present {
+                current_state
+            } if current_state.revision == view.revision
+        ),
+        "the owning Station returned a different Consent revision after replay"
+    );
+    let (cleared, _) = replace_peer_permissions(&holder.client, peer, &current, Vec::new()).await?;
+    ensure!(
+        cleared.permission_scopes.is_empty(),
         "own Station did not retain an accepted empty permission set"
     );
     Ok(())

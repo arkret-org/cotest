@@ -212,7 +212,7 @@ pub(super) async fn run(
                 approval_context: ApprovalContext::Grant {
                     grant_id: grant_id.clone(),
                 },
-                approval_target: ApprovalTarget::Operation,
+                approval_target: ApprovalTarget::Operation {},
                 request_canonical_digest: digest.clone(),
                 operation: "ak.self.events.command.submit.v1".to_owned(),
                 action,
@@ -256,7 +256,7 @@ pub(super) async fn run(
     )?)?;
     for slot in &mut wrong.events {
         for vote in slot.approval_signatures.as_mut().unwrap() {
-            vote.input.approval_target = ApprovalTarget::Operation;
+            vote.input.approval_target = ApprovalTarget::Operation {};
             vote.input.request_canonical_digest = wrong_digest.clone();
             vote.proof.jws = signer.sign_detached_jws(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(vote)?,

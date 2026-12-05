@@ -26,7 +26,10 @@ use crate::scenarios::human_device_producer_live::{
 };
 use crate::scenarios::mls_lifecycle_live::{Member, upload_public_blob};
 
+mod bounds;
+mod commits;
 mod ingress;
+mod reader_recovery;
 
 pub const ENTRYPOINT: &str = "ak.suite.federation.authority_forward_mls_material.v1";
 pub const FIXTURE: &str = "federation-authority-forward-mls-material-fixture.json";
@@ -341,13 +344,40 @@ impl Scene {
     }
 
     async fn submit(&self, publication: &Publication) -> Result<RealmCommit> {
-        let commit = submit_and_expect_commit(
+        let directory = std::env::var_os("COTEST_ARTIFACT_DIR");
+        let before = if directory.is_some() {
+            Some(self.submission_diagnostic(publication).await?)
+        } else {
+            None
+        };
+        let result = submit_and_expect_commit(
             &self.publisher.client,
             &self.publisher.account,
             self.publisher.device.as_str(),
             &publication.event,
         )
-        .await?;
+        .await;
+        if let Some(directory) = directory {
+            let after = self.submission_diagnostic(publication).await?;
+            let name = hex::encode(arkret_canonical::sha256_bytes(
+                publication.event.event_id.as_str().as_bytes(),
+            ));
+            let path =
+                std::path::PathBuf::from(directory).join(format!("genesis-submission-{name}.json"));
+            let bytes = serde_json::to_vec_pretty(&json!({
+                "event": publication.event,
+                "submission_error": result.as_ref().err().map(|error| format!("{error:#}")),
+                "before": before, "after": after, "runtime_evidence_credit": 0,
+            }))?;
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&path)?
+                .write_all(&bytes)?;
+            println!("[native-mls-genesis-diagnostic] {}", path.display());
+        }
+        let commit = result?;
         ensure_commit_signed_by(&commit, &self.governor.station)?;
         ensure_same_commit(
             &commit,
@@ -360,10 +390,31 @@ impl Scene {
         ensure!(self.committed_and_blobs(publication).await? == (1, 2));
         Ok(commit)
     }
+
+    async fn submission_diagnostic(&self, publication: &Publication) -> Result<Value> {
+        let governor = self
+            .governor
+            .station
+            .owned_database_url()
+            .context("governor DB")?;
+        let origin = self
+            .forwarding
+            .station
+            .owned_database_url()
+            .context("origin DB")?;
+        let governor_rows = publication_footprint(governor).await?;
+        let origin_rows = publication_footprint(origin).await?;
+        let url = origin.to_owned();
+        let event = publication.event.event_id.to_string();
+        let attempts: Value = tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+            Ok(db.query_one("SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.event_pk),'[]'::jsonb) FROM authority_forward_attempts a JOIN canonical_events e ON e.pk=a.event_pk WHERE e.envelope->>'event_id'=$1", &[&event])?.get(0))
+        }).await??;
+        Ok(json!({"governor":governor_rows,"origin":origin_rows,"forward_attempts":attempts}))
+    }
 }
 
-/// Execute only the reviewed live baseline while the remaining canonical
-/// groups stay obligations. This probe is not a complete named-suite claim.
+/// Execute the native Genesis forwarding and material holding groups.
 async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     let fixture = load_fixture_value(FIXTURE)?;
     ensure!(fixture["runner"]["entrypoint"] == ENTRYPOINT);
@@ -443,8 +494,13 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
         .station
         .owned_database_url()
         .context("forwarding URL")?;
-    let before_gov = acceptance_rows(gov_url).await?;
-    let before_member = acceptance_rows(member_url).await?;
+    // The initial acceptance enqueues asynchronous replication. Observe its
+    // completion before taking the replay baseline, so the original delivery
+    // cannot be mistaken for a second acceptance or fanout caused by replay.
+    wait_for_initial_fanout(gov_url, &commit, scene.forwarding.station.service_id()).await?;
+    crate::harness::heap_future(|| reader_recovery::verify(&scene, &publication, &commit)).await?;
+    let before_gov = publication_footprint(gov_url).await?;
+    let before_member = publication_footprint(member_url).await?;
     let response = scene
         .publisher
         .client
@@ -465,9 +521,38 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     ensure!(
         matches!(result, AuthoritySubmitResponseBody::Accepted {status: AuthorityCommitStatus::Duplicate, commit: ref same, ..} if same == &commit)
     );
+    let after_gov = publication_footprint(gov_url).await?;
+    let after_member = publication_footprint(member_url).await?;
+    if let Some(directory) = std::env::var_os("COTEST_ARTIFACT_DIR") {
+        let changed = |before: &Value, after: &Value| {
+            before["acceptance"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter_map(|(name, value)| {
+                    (after["acceptance"].get(name) != Some(value)).then_some(name.clone())
+                })
+                .collect::<Vec<_>>()
+        };
+        let tables = json!({"governor": changed(&before_gov, &after_gov), "origin": changed(&before_member, &after_member)});
+        let path = std::path::PathBuf::from(directory).join("genesis-replay-footprint.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&json!({
+                "event": publication.event, "response": result,
+                "before":{"governor":before_gov,"origin":before_member},
+                "after":{"governor":after_gov,"origin":after_member},
+                "changed_tables": tables,
+            }))?,
+        )?;
+        println!(
+            "[native-mls-replay-diagnostic] {tables} artifact={}",
+            path.display()
+        );
+    }
     ensure!(
-        acceptance_rows(gov_url).await? == before_gov
-            && acceptance_rows(member_url).await? == before_member
+        after_gov == before_gov && after_member == before_member,
+        "native Genesis replay changed a publication footprint"
     );
     ensure!(scene.committed_and_blobs(&publication).await? == (1, 2));
     println!("[native-mls-variant] {GENESIS_CASE}/{}", variants[2]);
@@ -514,14 +599,127 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     })
 }
 
-/// Return only fully reviewed, executed canonical cases. The length-bound and
-/// Commit post-state cases remain visible in the aggregate audit's case gap.
+/// Every result must complete its own native consumers before receiving credit.
 pub async fn run_reviewed_cases() -> Result<SuiteExecutionResult> {
     let mut result = crate::harness::heap_future(run_genesis_baseline).await?;
+    let bounds = crate::harness::heap_future(bounds::execute).await?;
     for index in [2, 3, 5] {
         result
             .cases
             .push(crate::harness::heap_future(|| ingress::execute_ingress_case(index)).await?);
     }
+    result.cases.insert(4, bounds);
+    result
+        .cases
+        .push(crate::harness::heap_future(commits::execute).await?);
     Ok(result)
+}
+
+async fn publication_footprint(url: &str) -> Result<Value> {
+    let acceptance = acceptance_rows(url).await?;
+    let url = url.to_owned();
+    let blobs: Value = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        Ok(db
+            .query_one(
+                "SELECT coalesce(jsonb_agg(to_jsonb(b) ORDER BY id),'[]'::jsonb) FROM blobs b",
+                &[],
+            )?
+            .get(0))
+    })
+    .await??;
+    Ok(json!({"acceptance": acceptance, "blobs": blobs}))
+}
+
+async fn wait_for_initial_fanout(
+    url: &str,
+    commit: &RealmCommit,
+    peer: &arkret_wire::DidCoreId,
+) -> Result<()> {
+    use std::time::Duration;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let url = url.to_owned();
+        let event = commit.event_ref.to_string();
+        let peer = peer.to_string();
+        let (count, delivered) = tokio::task::spawn_blocking(move || -> Result<(i64, bool)> {
+            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+            let row = db.query_one(
+                "SELECT count(*), coalesce(bool_and(state='delivered' AND last_http_status=200),false) FROM federation_outbox WHERE realm_fanout->'source_event_ids' ? $1 AND peer_id=$2",
+                &[&event, &peer],
+            )?;
+            Ok((row.get(0), row.get(1)))
+        })
+        .await??;
+        ensure!(
+            count <= 1,
+            "initial MLS publication enqueued duplicate fanout"
+        );
+        if count == 1 && delivered {
+            println!(
+                "[native-mls-replay-ready] exact_fanout_rows=1 delivered=1 http_status=200 no_snapshot_masking=1"
+            );
+            return Ok(());
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "initial MLS fanout did not complete before the replay baseline"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn read_material(
+    governor: &crate::harness::ArkretServer,
+    origin: &crate::harness::ArkretServer,
+    event: &Event,
+    info: &[u8],
+    tree: &[u8],
+    epoch: u64,
+) -> Result<()> {
+    let mut request = MlsGroupStateMaterialRequestBody {
+        realm_id: event.realm_id.clone(),
+        effective_scope: event.scope_ref.clone(),
+        mls_group_id: event.scope_ref.canonical_mls_group_id()?,
+        epoch,
+        group_state_event_id: event.event_id.clone(),
+        caller_actor_id: None,
+        target_commit_event_ref: None,
+        target_epoch: None,
+        group_info_ref: serde_json::from_value(event.payload["group_info_ref"].clone())?,
+        ratchet_tree_ref: serde_json::from_value(event.payload["ratchet_tree_ref"].clone())?,
+        max_response_bytes: None,
+    };
+    let (status, raw) = governor
+        .signed_peer_post(
+            origin,
+            "/_arkret/peer/mls/group-state-material",
+            &arkret_canonical::canonical_json_bytes(&request)?,
+            governor.service_id(),
+        )
+        .await?;
+    ensure!(
+        status == StatusCode::OK,
+        "stored MLS read: {status} {}",
+        String::from_utf8_lossy(&raw)
+    );
+    let response: MlsGroupStateMaterialResponseBody = serde_json::from_slice(&raw)?;
+    let actual = response.validate_for_request(&request)?;
+    ensure!(actual.group_info_bytes == info && actual.ratchet_tree_bytes == tree);
+    request.group_info_ref = BlobRef::new(format!(
+        "ak:blob:{}",
+        arkret_canonical::sha256_digest(b"not the signed material ref")
+    ))?;
+    let (status, raw) = governor
+        .signed_peer_post(
+            origin,
+            "/_arkret/peer/mls/group-state-material",
+            &arkret_canonical::canonical_json_bytes(&request)?,
+            governor.service_id(),
+        )
+        .await?;
+    let problem: arkret_wire::Problem = serde_json::from_slice(&raw)?;
+    ensure!(status == StatusCode::NOT_FOUND && problem.code() == "not_found");
+    Ok(())
 }

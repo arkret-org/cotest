@@ -10,7 +10,7 @@ use arkret_wire::{
 };
 
 use super::*;
-use crate::harness::{ArkretServer, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody as _, expect_json};
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 mod effects;
@@ -39,12 +39,18 @@ fn vote(
     member: &Member,
     request: &ManagementReviewRequestBody,
     event: &Event,
-) -> Result<ApprovalSignature> {
+) -> Result<(ApprovalSignature, [u8; 32])> {
     let principal = member
         .client
         .principal
         .as_ref()
         .context("accepted native approver absent")?;
+    // The approval belongs to the principal's WebVH update-key history.
+    let authority = ed25519_dalek::SigningKey::from_bytes(&principal.root_key_seed);
+    let public_key = authority.verifying_key().to_bytes();
+    let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key);
+    let method = arkret_wire::DidUrl::new(format!("did:key:{multibase}#{multibase}"))
+        .map_err(anyhow::Error::msg)?;
     let mut signature = ApprovalSignature {
         input: ApprovalSignatureInput {
             approval_context: ApprovalContext::Management {
@@ -70,24 +76,24 @@ fn vote(
         },
         proof: ApprovalSignatureProof {
             kind: ApprovalSignatureProofKind::DetachedJws,
-            verification_method: member.method.clone(),
+            verification_method: method.clone(),
             jws: String::new(),
         },
     };
-    signature.proof.jws = arkret_signatures::Ed25519DetachedJwsSigner::from_seed(
-        member.key.to_bytes(),
-        member.method.as_str(),
-    )
-    .sign_detached_jws(
-        &arkret_signatures::approval_signature::approval_signature_signing_bytes(&signature)?,
-    );
+    signature.proof.jws =
+        arkret_signatures::Ed25519DetachedJwsSigner::new(authority, method.as_str())
+            .sign_detached_jws(
+                &arkret_signatures::approval_signature::approval_signature_signing_bytes(
+                    &signature,
+                )?,
+            );
     arkret_signatures::approval_signature::verify_event_approval_signature_with_verified_controller(
         &signature, event, ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         CapabilityActionId::AppletGhostProvision, chrono::Utc::now(),
-        &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes:member.key.verifying_key().to_bytes().to_vec() },
+        &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes:public_key.to_vec() },
         Some(&principal.core_id),
     )?;
-    Ok(signature)
+    Ok((signature, public_key))
 }
 
 fn verify_preview(
@@ -207,7 +213,7 @@ async fn configure(
                 service.package.applet_id
             ))
             .header("idempotency-key", body.intent.request_id.as_str())
-            .json(body),
+            .canonical_json(body)?,
         reqwest::StatusCode::OK,
     )
     .await
@@ -454,7 +460,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         "unapproved candidate wrote business effects"
     );
     let review = ManagementReviewRequestBody {
-        request_id: format!("native-review-{}", uuid::Uuid::now_v7()),
+        request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:"),
         effective_scope: effective_scope.clone(),
         management_operation: ManagementOperation::MapGhost,
         requester_actor_id: ActorId::service(installed.service_id.clone()),
@@ -505,7 +511,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             && pending_status.target_digest == pending.target_digest,
         "status changed the target or exposed approval"
     );
-    let approval = vote(&owner, &review, &ghost_event)?;
+    let (approval, approval_public_key) = vote(&owner, &review, &ghost_event)?;
     let decision = ManagementReviewDecisionRequestBody {
         request_id: review.request_id.clone(),
         expected_status: ManagementReviewStatus::Pending,
@@ -543,11 +549,6 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     ensure!(
         admitted.0 == 200,
         "approved native creation refused: {admitted:?}"
-    );
-    let ghost_committed = accepted_full_view(&owner.client, &ghost_event.event_id).await?;
-    ensure!(
-        ghost_committed.event == ghost_event,
-        "governor replaced the Service creation Event"
     );
     let consumed: ManagementReviewResponseBody = serde_json::from_value(
         expect_json(
@@ -605,18 +606,24 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         .context("original configuration creation absent")?
         .clone();
     effects::verify_creation(&service, &bot_event)?;
-    let bot_committed = accepted_full_view(&owner.client, &bot_event.event_id).await?;
-    ensure!(
-        bot_committed.event == bot_event,
-        "configuration substituted the source Event"
-    );
     let completed = effects::wait_delivered(
         &governor.station,
         &realm,
         &installed.applet_id,
-        &[&ghost_committed, &bot_committed],
+        &[&ghost_event, &bot_event],
     )
     .await?;
+    let ghost_committed = effects::delivered_original(&service, &ghost_event, &completed)?;
+    let bot_committed = effects::delivered_original(&service, &bot_event, &completed)?;
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
+        serde_json::from_value(admitted.1.clone())?
+    else {
+        anyhow::bail!("approved Ghost admission did not return an accepted Commit");
+    };
+    ensure!(
+        commit == ghost_committed.commit,
+        "delivered Ghost Commit differs from its accepted submission"
+    );
     let replay = configure(&administrator, &service, &configuration).await?;
     ensure!(
         replay == configured,
@@ -654,7 +661,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             installed.applet_id
         ))
         .header("idempotency-key", changed.intent.request_id.as_str())
-        .json(&changed)
+        .canonical_json(&changed)?
         .send()
         .await?;
     let conflict_status = response.status().as_u16();
@@ -729,7 +736,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         ghost_committed.clone(),
         bot_committed.clone(),
     ];
-    let artifact = json!({"realm_id":realm,"governor":governor.station.service_id(),"account_station":account_station.station.service_id(),"administrator":administrator.actor,"approver":owner.actor,"approver_method":owner.method,"approver_public_key_base64url":arkret_canonical::base64url_encode(owner.key.verifying_key().to_bytes()),
+    let artifact = json!({"realm_id":realm,"governor":governor.station.service_id(),"account_station":account_station.station.service_id(),"administrator":administrator.actor,"approver":owner.actor,"approver_method":approval.proof.verification_method,"approver_public_key_base64url":arkret_canonical::base64url_encode(approval_public_key),
         "package":service.package,"service_resolution":service.identity.resolution,"governor_resolution":service.governor_resolution,"installed":installed,"registration":registration,"grant":grant,"permissions":permissions,"originals":originals,
         "ghost_preview_request":ghost_request,"ghost_preview":ghost,"bot_preview_request":bot_request,"bot_preview":bot,"ghost_event":ghost_event,"ghost_author_replay":ghost_replay,"review_request":review,"pending":pending,"pending_status":pending_status,"decision":decision,"approved":approved,"consumed":consumed,"unapproved":{ "status":rejected.0,"problem":rejected.1 },"admitted":admitted.1,"admission_replay":accepted_replay.1,"ghost_committed":ghost_committed,
         "configuration_request":configuration,"source_execution":source_execution,"not_started":not_started,"configured":configured,"replay":replay,"recover":recover,"bot_committed":bot_committed,"conflict":{"status":conflict_status,"problem":conflict},"cold":cold,"cold_recover":cold_recover,"cold_source_request":cold_source_request,"cold_source_response":cold_source_response,

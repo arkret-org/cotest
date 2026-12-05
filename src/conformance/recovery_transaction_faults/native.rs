@@ -2,6 +2,7 @@
 //! Coauth, process custody and independent PostgreSQL databases.
 mod inventory;
 pub(crate) use inventory::activate as activate_recovery_group;
+pub(crate) use inventory::federation::availability::reserved_remote_claim;
 pub use inventory::federation::{forwarded_member_post_state, forwarded_recovery_post_state};
 mod process;
 mod sql;
@@ -207,6 +208,16 @@ fn accepted_client(
         },
         Some(principal.clone()),
     )
+}
+
+pub(crate) async fn replacement_client(
+    fixture: &CanonicalApiFixture,
+    http: &reqwest::Client,
+    issuer: &str,
+    completed: &CompletedCandidate,
+) -> Result<TestActorClient> {
+    let outcome = issue(http, issuer, completed).await?;
+    accepted_client(fixture, completed, &outcome)
 }
 async fn assert_public_originals(
     client: &TestActorClient,
