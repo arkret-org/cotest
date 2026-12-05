@@ -1,7 +1,7 @@
 //! A2 — schema-validation-fixture runner.
 //!
 //! Loads every schema-validation-shaped fixture registered below from
-//! `arkret-spec/spec/v1/artifacts/fixtures/` and runs each positive/negative
+//! `arkret/spec/v1/artifacts/fixtures/` and runs each positive/negative
 //! case against the schema referenced by
 //! `schema_ref`. `schema_ref` syntax (mirrors the Python lint
 //! `check_fixture_schema_validation_cases`):

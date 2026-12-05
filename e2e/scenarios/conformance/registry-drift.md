@@ -7,7 +7,7 @@
 以及保持正确 EventId／设备签名的禁用 kind 零写入探针；canonical 部署验收由
 `api-only-migration.json.native_live_migrations` 的强制 joint gate 执行，不再保留 API-only TS。
 
-以 arkret-spec 当前 candidate v1 的 canonical 工件为唯一真源，检查 coland 实际暴露的 `/_arkret/describe`、事件写入和读取 surface 是否发生漂移。当前 v1 尚未发布，规范明确不维护历史 migration 清单或兼容登记表；Cotest 不得依赖已删除的 `artifacts/migration/*.json`。
+以 arkret 当前 candidate v1 的 canonical 工件为唯一真源，检查 coland 实际暴露的 `/_arkret/describe`、事件写入和读取 surface 是否发生漂移。当前 v1 尚未发布，规范明确不维护历史 migration 清单或兼容登记表；Cotest 不得依赖已删除的 `artifacts/migration/*.json`。
 
 本 scenario 验证：
 
@@ -18,19 +18,19 @@
 
 ## Spec 锚点与真源
 
-- `arkret-spec/spec/v1/zh/conformance/schema-registry.md` §1：JSON registry 是唯一机读真源。
-- `arkret-spec/spec/v1/zh/overview/release-readiness.md` §2：当前 candidate v1 不维护历史迁移清单或兼容登记表。
-- `arkret-spec/spec/v1/artifacts/profiles/conformance-profiles.json`：当前 profile graph，`profile_roles` 是 profile id 的 canonical 索引。
-- `arkret-spec/spec/v1/artifacts/registry/event-kind-registry.json`：当前 active event kind 清单。
-- `arkret-spec/spec/v1/artifacts/registry/operation-registry.json`：当前 canonical operation 清单。
-- `arkret-spec/spec/v1/artifacts/registry/forbidden-wire-fields.json`：当前 wire hard-reject 守卫，包括仍需负向测试的旧 event kind 值。
-- `arkret-spec/spec/v1/artifacts/registry/forbidden-model-terms.json`：服务器管理字段中的禁用术语。
+- `arkret/spec/v1/zh/conformance/schema-registry.md` §1：JSON registry 是唯一机读真源。
+- `arkret/spec/v1/zh/overview/release-readiness.md` §2：当前 candidate v1 不维护历史迁移清单或兼容登记表。
+- `arkret/spec/v1/artifacts/profiles/conformance-profiles.json`：当前 profile graph，`profile_roles` 是 profile id 的 canonical 索引。
+- `arkret/spec/v1/artifacts/registry/event-kind-registry.json`：当前 active event kind 清单。
+- `arkret/spec/v1/artifacts/registry/operation-registry.json`：当前 canonical operation 清单。
+- `arkret/spec/v1/artifacts/registry/forbidden-wire-fields.json`：当前 wire hard-reject 守卫，包括仍需负向测试的旧 event kind 值。
+- `arkret/spec/v1/artifacts/registry/forbidden-model-terms.json`：服务器管理字段中的禁用术语。
 
 ## 拓扑和前置条件
 
 - 1 × coland，暴露 `/_arkret/describe` 和 `/_arkret/self/events`。
 - 1 × coauth，用于给负向写入探针颁发真实 dev session。
-- Cotest Playwright request fixture 可从同级 arkret-spec 仓库读取 `artifacts/{profiles,registry}/*.json`。
+- Cotest Playwright request fixture 可从同级 arkret 仓库读取 `artifacts/{profiles,registry}/*.json`。
 - 不需要 multi-server、browser context 或 mock service。
 
 ## Steps

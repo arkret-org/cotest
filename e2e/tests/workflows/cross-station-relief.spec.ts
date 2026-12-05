@@ -16,7 +16,7 @@ import type { EventAdmissionSubmission } from "../../helpers/generated/spec-wire
 
 const invitationAcceptKind: EventAdmissionSubmission["event"]["kind"] = "ak.realm_invite_link.accept";
 const problemVocabulary = JSON.parse(readFileSync(new URL(
-  "../../../../arkret-spec/spec/v1/artifacts/registry/error-code-registry.json", import.meta.url,
+  "../../../../arkret/spec/v1/artifacts/registry/error-code-registry.json", import.meta.url,
 ), "utf8")) as { codes: Array<{ code: string }>; reason_codes: Array<{ code: string }> };
 const registeredProblems = new Set(problemVocabulary.codes.map(value => value.code));
 const registeredReasons = new Set(problemVocabulary.reason_codes.map(value => value.code));

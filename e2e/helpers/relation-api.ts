@@ -1,5 +1,5 @@
 // `ak.relation.create` payload builder.
-// Contract: arkret-spec/spec/v1/zh/models/relation.md sections 2 and 6;
+// Contract: arkret/spec/v1/zh/models/relation.md sections 2 and 6;
 // schemas/event-payload.schema.json#/$defs/relation_create_payload.
 //
 // The payload is exactly `{primary_conflict_domain, expected_commit_id,
@@ -17,7 +17,7 @@ export type RelationEndpoint = string | Record<string, unknown>;
 
 const registryPath = resolve(
   dirname(fileURLToPath(import.meta.url)),
-  "../../../arkret-spec/spec/v1/artifacts/registry/relation-kind-registry.json",
+  "../../../arkret/spec/v1/artifacts/registry/relation-kind-registry.json",
 );
 
 let domainKinds: Map<string, string> | undefined;

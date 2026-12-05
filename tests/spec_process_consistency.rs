@@ -8,7 +8,7 @@ fn artifacts() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("cotest has a workspace parent")
-        .join("arkret-spec/spec/v1/artifacts")
+        .join("arkret/spec/v1/artifacts")
 }
 
 fn read_json(path: &str) -> Value {

@@ -184,7 +184,7 @@ def validation_errors(
     if not isinstance(native, list):
         return errors + ["native_live_migrations must be an array"]
     native_sources: set[str] = set()
-    registry_path = workspace_root / "arkret-spec/spec/v1/artifacts/registry/operation-registry.json"
+    registry_path = workspace_root / "arkret/spec/v1/artifacts/registry/operation-registry.json"
     registry = json.loads(registry_path.read_text(encoding="utf-8")) if native and registry_path.is_file() else {}
     registered_operations = {row["operation_id"] for row in registry.get("operations", [])}
     if native and not registered_operations:

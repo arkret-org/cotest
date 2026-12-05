@@ -1,9 +1,9 @@
 //! CT-10 — To-device queue offline ordering.
 //!
 //! Spec:
-//!   - `arkret-spec/spec/v1/zh/sync/client-sync.md` §2 — `to_device` cursor / position progresses
+//!   - `arkret/spec/v1/zh/sync/client-sync.md` §2 — `to_device` cursor / position progresses
 //!     monotonically per (actor, device).
-//!   - `arkret-spec/spec/v1/zh/sync/client-sync.md` §10.1 — explicit acknowledgement prunes
+//!   - `arkret/spec/v1/zh/sync/client-sync.md` §10.1 — explicit acknowledgement prunes
 //!     delivered messages; pagination cursors never delete queue entries.
 //!
 //! Scenario walk-through:

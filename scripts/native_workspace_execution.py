@@ -17,7 +17,7 @@ PLAN_ENV = 'COTEST_NATIVE_WORKSPACE_PLAN'
 DOC_ENV = 'COTEST_NATIVE_DOC_CONTEXT'
 REAL_DOC_ENV = 'COTEST_NATIVE_REAL_RUSTDOC'
 OLD_DOC_ENV = 'COTEST_NATIVE_ORIGINAL_RUSTDOC'
-REPOSITORIES = {'cotest', 'arkret-spec', 'arkret-rust-sdk', 'inkson', 'coland',
+REPOSITORIES = {'cotest', 'arkret', 'arkret-rust-sdk', 'inkson', 'coland',
                 'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
 
 

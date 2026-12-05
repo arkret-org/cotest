@@ -1,4 +1,4 @@
-// Generate TypeScript mirrors of the closed arkret-spec object schemas.
+// Generate TypeScript mirrors of the closed arkret object schemas.
 //
 // The e2e suite hand-builds protocol objects as TS object literals. Nothing
 // tied those literals to the normative schemas, so an unregistered member
@@ -20,13 +20,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-// scripts → e2e → cotest → arkret root → arkret-spec/spec/v1/artifacts/schemas.
+// scripts → e2e → cotest → arkret root → arkret/spec/v1/artifacts/schemas.
 const SCHEMAS_ROOT = resolve(
   HERE,
   "..",
   "..",
   "..",
-  "arkret-spec",
+  "arkret",
   "spec",
   "v1",
   "artifacts",
@@ -341,7 +341,7 @@ function renderObject(node, file, indent, depth) {
 
 const HEADER = `// GENERATED FILE — DO NOT EDIT BY HAND.
 //
-// Source: arkret-spec/spec/v1/artifacts/schemas/*.json
+// Source: arkret/spec/v1/artifacts/schemas/*.json
 // Producer: e2e/scripts/generate-wire-types.mjs
 //
 // Regenerate with \`npm run gen:wire-types\`; \`npm run check:wire-types\` fails
@@ -395,7 +395,7 @@ if (invokedDirectly) {
       process.exit(1);
     }
     process.stdout.write(
-      `SKIP spec wire types: ${SCHEMAS_ROOT} is absent (sibling arkret-spec checkout required)\n`,
+      `SKIP spec wire types: ${SCHEMAS_ROOT} is absent (sibling arkret checkout required)\n`,
     );
     process.exit(0);
   }

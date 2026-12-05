@@ -3,8 +3,8 @@
 // coland's canonical Applet transaction endpoint.
 //
 // Spec references:
-//   arkret-spec/spec/v1/zh/extensions/applet-integration.md
-//   arkret-spec/spec/v1/zh/extensions/applet-schema.md
+//   arkret/spec/v1/zh/extensions/applet-integration.md
+//   arkret/spec/v1/zh/extensions/applet-schema.md
 //
 // The mock holds its own Ed25519 signing key + auto-generated DID. The
 // harness wires coland (and other consumers) to MOCK_APPLET_REGISTRY_DID so

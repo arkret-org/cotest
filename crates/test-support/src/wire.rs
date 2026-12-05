@@ -2329,11 +2329,11 @@ mod tests {
     #[test]
     fn registered_content_backup_coverage_requires_exact_durable_root_coordinates() {
         let history: Value = serde_json::from_str(include_str!(
-            "../../../../arkret-spec/spec/v1/artifacts/fixtures/content-history-fixture.json"
+            "../../../../arkret/spec/v1/artifacts/fixtures/content-history-fixture.json"
         ))
         .unwrap();
         let source: Value = serde_json::from_str(include_str!(
-            "../../../../arkret-spec/spec/v1/artifacts/fixtures/content-backup-source-fixture.json"
+            "../../../../arkret/spec/v1/artifacts/fixtures/content-backup-source-fixture.json"
         ))
         .unwrap();
         // Test only the registered-slot/backup projection. Signature acceptance

@@ -14,7 +14,7 @@ pub struct StackCertificationReport {
     /// entries from `profile_registry::build_profile_gate_report`). Present
     /// when the runtime gate report could be built from the spec artifact;
     /// `None` when the artifact is unreachable (e.g. running from a release
-    /// tarball without `arkret-spec/`).
+    /// tarball without `arkret/`).
     pub profile_gate: Option<ProfileGateReport>,
 }
 

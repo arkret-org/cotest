@@ -35,11 +35,11 @@ jobs:
             const producerPins = {
               'arkret-rust-sdk': '423b27e3d75acdad10c57d95760260029f18373d',
               'garth': '43026f8d518bce338f1fbe87505c03a06762798c',
-              'arkret-spec': 'd32142be16eada59f46a06a0aaee8ddb675fbe66',
+              'arkret': 'd32142be16eada59f46a06a0aaee8ddb675fbe66',
               'chime': '5296e2c3ba6fd0d483e121aa8467f2a62fead222',
               'flagon': '924385cb5f62fc55a5d902a13780b4fee23fd17f',
             };
-            const siblings = ['arkret-spec', 'arkret-rust-sdk', 'inkson', 'coland',
+            const siblings = ['arkret', 'arkret-rust-sdk', 'inkson', 'coland',
               'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges'];
             await Promise.all(siblings.map(async repo => {
               const {data} = await github.rest.repos.getCommit({owner: context.repo.owner, repo, ref: producerPins[repo] ?? 'main'});
@@ -131,7 +131,7 @@ jobs:
       with:
         python-version: '3.12'
     - name: Install canonical Spec evaluator dependencies
-      run: python -m pip install -r arkret-spec/tools/requirements.txt
+      run: python -m pip install -r arkret/tools/requirements.txt
     - name: Native runner isolation and public evidence regressions
       working-directory: cotest
       run: python -B -m unittest scripts.tests.test_run_native_rust_tests scripts.tests.test_publish_native_rust_evidence scripts.tests.test_run_native_operation_contracts
@@ -529,8 +529,8 @@ jobs:
           path: cotest
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
@@ -616,8 +616,8 @@ jobs:
           path: cotest
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
@@ -679,7 +679,7 @@ jobs:
         run: ./scripts/tests/identity-ci-selection.tests.ps1
       - name: spec wire-type drift
         working-directory: cotest/e2e
-        # Regenerates the committed mirrors of the closed arkret-spec object
+        # Regenerates the committed mirrors of the closed arkret object
         # schemas and fails when they are stale. The normative spec is checked
         # out as a sibling so this job executes the complete drift check.
         run: |
@@ -708,8 +708,8 @@ jobs:
           path: cotest
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
@@ -788,8 +788,8 @@ jobs:
           path: cotest
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
@@ -868,8 +868,8 @@ jobs:
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
@@ -940,8 +940,8 @@ jobs:
           path: cotest
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: d32142be16eada59f46a06a0aaee8ddb675fbe66
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4

@@ -108,7 +108,7 @@ function constructiveGenesisScan() {
   assert.ok(process.env.COTEST_WIRE_BIN && existsSync(process.env.COTEST_WIRE_BIN),
     "COTEST_WIRE_BIN must identify an existing executable; never fall back to Cargo");
   const specRoot = process.env.COTEST_SPEC_ROOT
-    ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../../arkret-spec");
+    ?? resolve(dirname(fileURLToPath(import.meta.url)), "../../../arkret");
   const fixture = JSON.parse(readFileSync(resolve(specRoot,
     "spec/v1/artifacts/fixtures/content-bound-event-id-fixture.json"), "utf8"));
   const vector = fixture.cases.find(item => item.name ===

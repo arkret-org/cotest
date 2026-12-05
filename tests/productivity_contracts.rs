@@ -14,7 +14,7 @@ fn artifacts_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("cotest is under workspace root")
-        .join("arkret-spec/spec/v1/artifacts")
+        .join("arkret/spec/v1/artifacts")
 }
 
 fn load_registry(file: &str) -> Value {

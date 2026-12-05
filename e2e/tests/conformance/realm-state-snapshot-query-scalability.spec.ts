@@ -8,8 +8,8 @@
 //     §5 Space/Relation/View limits, §8 error semantics)
 //   - conformance/conformance-vectors.md (vector loader pattern: same as the
 //     sibling encoding-vectors suite — `ak.vector.<domain>.<scenario>.v1`
-//     fixtures live in arkret-spec/spec/v1/artifacts/fixtures/)
-// Fixtures: arkret-spec/spec/v1/artifacts/fixtures/ak.vector.realm_state_snapshot.*.json,
+//     fixtures live in arkret/spec/v1/artifacts/fixtures/)
+// Fixtures: arkret/spec/v1/artifacts/fixtures/ak.vector.realm_state_snapshot.*.json,
 //           ak.vector.query.*.json, ak.vector.scalability.*.json
 //
 // Phase B verifies an actual issued snapshot through Garth and the SDK.
@@ -50,14 +50,14 @@ const __dirname_ = dirname(__filename_);
 
 // From cotest/e2e/tests/conformance/<this-file>.spec.ts walk up four levels
 // (conformance → tests → e2e → cotest) to reach the arkret root, then
-// into arkret-spec/spec/v1/artifacts/fixtures.
+// into arkret/spec/v1/artifacts/fixtures.
 const FIXTURES_DIR = resolve(
   __dirname_,
   "..",
   "..",
   "..",
   "..",
-  "arkret-spec",
+  "arkret",
   "spec",
   "v1",
   "artifacts",

@@ -1,8 +1,8 @@
 *
 !arkret-rust-sdk/
 !arkret-rust-sdk/**
-!arkret-spec/
-!arkret-spec/**
+!arkret/
+!arkret/**
 !garth/
 !garth/**
 !chime/

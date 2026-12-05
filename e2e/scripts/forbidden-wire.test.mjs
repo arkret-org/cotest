@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { forbiddenWireScanner } from "../helpers/forbidden-wire.ts";
 
-const artifacts = fileURLToPath(new URL("../../../arkret-spec/spec/v1/artifacts", import.meta.url));
+const artifacts = fileURLToPath(new URL("../../../arkret/spec/v1/artifacts", import.meta.url));
 const scanner = forbiddenWireScanner(artifacts);
 
 test("The Strand stage axis rejects both progress patch paths", () => {

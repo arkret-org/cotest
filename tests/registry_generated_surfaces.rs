@@ -342,7 +342,7 @@ fn spec_registry_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("cotest has a workspace parent")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")

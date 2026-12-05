@@ -60,7 +60,7 @@ class OperationTestCoverageTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
         self.write(
-            "arkret-spec/spec/v1/artifacts/registry/operation-registry.json",
+            "arkret/spec/v1/artifacts/registry/operation-registry.json",
             json.dumps(
                 {
                     "operations": [
@@ -476,7 +476,7 @@ fn typed_operation() {
         expected = inventory.generate(self.root)
         linked = self.root / "linked-workspace"
         linked.mkdir()
-        for repository in ("arkret-spec", "arkret-rust-sdk", "coland", "cotest", "inkson"):
+        for repository in ("arkret", "arkret-rust-sdk", "coland", "cotest", "inkson"):
             directory_link(linked / repository, self.root / repository)
         self.assertEqual(inventory.generate(linked), expected)
 

@@ -2,7 +2,7 @@
 
 实现任务的验收范围与现有测试入口见 [implementation acceptance](docs/implementation-acceptance.md)。`python scripts/check_operation_test_coverage.py --check-acceptance` 显式核对协调仓剩项与测试符号；该静态检查不证明业务运行或完整 claim。
 
-> **Spec target**: the sibling [arkret-spec](../arkret-spec) checkout used by
+> **Spec target**: the sibling [arkret](../arkret) checkout used by
 > the current run; cotest does not pin a stale README hash.
 
 `cotest` is an out-of-repository black-box Arkret server test harness modeled
@@ -84,7 +84,7 @@ The harness constructs fixtures with current v1 wire names only:
 
 ## Protocol Review Closures
 
-The current harness tracks the sibling `arkret-spec` checkout and includes:
+The current harness tracks the sibling `arkret` checkout and includes:
 
 - **12 new security-closure vectors** (`ak.vector.*` from
   `security-closure-fixture.json`) driven through a runner contract
@@ -471,7 +471,7 @@ for the full startup model, Docker image contract, and result artifacts.
 - `src/harness/`: process lifecycle, test actor helpers, and shared HTTP
   assertion utilities.
 - `src/conformance/`: artifact-driven offline conformance runner wired to
-  `arkret-spec/spec/v1/artifacts` schemas, registries, profiles, OpenAPI, non-HTTP
+  `arkret/spec/v1/artifacts` schemas, registries, profiles, OpenAPI, non-HTTP
   bindings, and fixtures.
 - `src/scenarios/*.rs`: executable protocol and business-domain scenarios.
 - `tests/*.rs`: thin integration wrappers around scenario modules.
@@ -489,7 +489,7 @@ for the full startup model, Docker image contract, and result artifacts.
   permissions, payload contracts, and extension surface gaps.
 - Offline conformance surface: Event Envelope, encoding, redaction,
   capability, sync, federation, privacy/security, and state-resolution fixtures
-  loaded from `arkret-spec/spec/v1/artifacts`.
+  loaded from `arkret/spec/v1/artifacts`.
 - Multi-server surface: federation readiness, contract validation, and
   cross-server collaboration strands.
 

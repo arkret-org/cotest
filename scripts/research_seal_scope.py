@@ -303,7 +303,7 @@ def run_checks() -> dict:
 
 
 def inventory(workspace: Path) -> dict:
-    registry_path = workspace / "arkret-spec/spec/v1/artifacts/registry/event-kind-registry.json"
+    registry_path = workspace / "arkret/spec/v1/artifacts/registry/event-kind-registry.json"
     raw = registry_path.read_bytes()
     registry = json.loads(raw)
     families = defaultdict(list)
@@ -321,7 +321,7 @@ def inventory(workspace: Path) -> dict:
         kinds = {w["write"]["lattice"] for w in writes}
         assert len(kinds) == 1
         lattice_counts.update(kinds)
-    repos = ("arkret-spec", "arkret-rust-sdk", "coland", "garth", "inkson",
+    repos = ("arkret", "arkret-rust-sdk", "coland", "garth", "inkson",
              "codmin", "coauth", "cotest", "floria", "chime", "flagon")
     consumers = {}
     heads = {}

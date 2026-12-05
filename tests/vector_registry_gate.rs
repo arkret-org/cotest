@@ -359,7 +359,7 @@ fn current_spec_vector_registry_artifact_gate_validates() -> Result<()> {
 fn runner_kind_registry_is_closed_and_fully_owned() -> Result<()> {
     let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts");

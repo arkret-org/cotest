@@ -1262,7 +1262,7 @@ function Get-SpecMetadata {
     param([Parameter(Mandatory = $true)][string]$RepoRoot)
 
     $workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
-    $specRoot = Join-Path $workspaceRoot "arkret-spec"
+    $specRoot = Join-Path $workspaceRoot "arkret"
     $artifactRoot = Join-Path $specRoot "spec\v1\artifacts"
     $fixtureRoot = Join-Path $artifactRoot "fixtures"
     return [pscustomobject]@{
@@ -2618,7 +2618,7 @@ try {
 
     if ($nativeRequirements.Services) {
         $python = Resolve-ConformancePython -ExplicitPath $env:COTEST_PYTHON_BIN
-        $conformancePython = Initialize-ConformancePython -Python $python -SpecRoot (Join-Path $repoRoot '../arkret-spec') -OutputDirectory $runDir
+        $conformancePython = Initialize-ConformancePython -Python $python -SpecRoot (Join-Path $repoRoot '../arkret') -OutputDirectory $runDir
         $env:COTEST_PYTHON_BIN = $conformancePython
         if ($nativeRequirements.StorageLocks) {
             Assert-ConformanceDatabaseCapacity -AdminUrl $env:COTEST_COLAND_DATABASE_URL -PostgresToolsDirectory $PostgresToolsDirectory
@@ -2737,7 +2737,7 @@ if ($FailOnCoverageRegression -and $coverageGate.status -eq "failed") {
     $exitCode = 1
 }
 $unresolved = Get-UnresolvedTodoItems -TodoPath (Join-Path $repoRoot "_todos.md")
-$specArtifactsRoot = Join-Path $repoRoot ".." | Join-Path -ChildPath "arkret-spec" | Join-Path -ChildPath "spec\v1\artifacts"
+$specArtifactsRoot = Join-Path $repoRoot ".." | Join-Path -ChildPath "arkret" | Join-Path -ChildPath "spec\v1\artifacts"
 if (-not (Test-Path $specArtifactsRoot)) {
     $specArtifactsRoot = $null
 }
@@ -2747,7 +2747,7 @@ if ($specArtifactsRoot -and (Test-Path (Join-Path $repoRoot "config/coverage-pro
 }
 
 # Spec artifact sync gate
-$specRoot = Join-Path $repoRoot ".." | Join-Path -ChildPath "arkret-spec"
+$specRoot = Join-Path $repoRoot ".." | Join-Path -ChildPath "arkret"
 $specSyncResult = Test-SpecArtifactSync -SpecRoot $specRoot -PythonExe $conformancePython
 $sutDescribeAlignment = [pscustomobject]@{
     status               = "skipped"

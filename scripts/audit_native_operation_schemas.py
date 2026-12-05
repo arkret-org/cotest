@@ -14,7 +14,7 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 
-ARTIFACTS = Path(__file__).resolve().parents[2] / "arkret-spec/spec/v1/artifacts"
+ARTIFACTS = Path(__file__).resolve().parents[2] / "arkret/spec/v1/artifacts"
 
 
 def audit(document: dict, observations: Path) -> dict:

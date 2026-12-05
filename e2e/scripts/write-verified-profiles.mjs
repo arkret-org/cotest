@@ -94,7 +94,7 @@ const PROFILE_SUITE_MAP = {
   'cotest/e2e/tests/conformance/registry-drift.spec.ts': [],
   // Grow this map as additional strict profile contract suites land. Each
   // entry MUST be backed by a spec section + canonical profile id in
-  // arkret-spec/spec/v1/artifacts/profiles/conformance-profiles.json.
+  // arkret/spec/v1/artifacts/profiles/conformance-profiles.json.
 };
 
 function printUsage() {

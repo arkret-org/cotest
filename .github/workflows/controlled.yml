@@ -92,8 +92,8 @@ jobs:
       - uses: actions/checkout@v4
         if: inputs.lane == 'mls-data-plane'
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret
           ref: ${{ inputs.sibling_ref }}
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4

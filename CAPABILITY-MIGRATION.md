@@ -7,7 +7,7 @@ acceptance**, and the question this file has to answer is *which invariants
 currently have a test watching them, and which do not*.
 
 Deleting a test here removes a piece of acceptance evidence. Every removal below
-names the vector or fixture that was withdrawn from `arkret-spec`, and the
+names the vector or fixture that was withdrawn from `arkret`, and the
 runner that still covers the same product capability.
 
 Round 3 of 3. Rounds 1 and 2 are `d67b7a3c` and `77137f6c`.
@@ -231,7 +231,7 @@ becomes an `ErrorCode`, in which case the reason-code branch in
 ## False green: how `check:wire-types` hid a broken `typecheck`
 
 `e2e/helpers/generated/spec-wire-objects.ts` is generated from the closed
-`arkret-spec` object schemas and is what makes an unregistered member in a
+`arkret` object schemas and is what makes an unregistered member in a
 hand-built wire literal a `tsc` error. The failure mode on record is that
 `scripts/generate-wire-types.mjs` crashed, so `npm run check:wire-types` never
 reported drift, and `npm run typecheck` passed against a stale generated file —
@@ -398,11 +398,11 @@ against and the root package would not compile even with blocker 1 cleared.
 - **The reference half is verified green on its own.** It holds the module's
   no-SDK-dependency fence, so a scratch crate carrying only `serde`,
   `serde_json` and `sha2` re-hosts it against the live
-  `arkret-spec` fixture: 55 projections, and the module's own unit test passes.
+  `arkret` fixture: 55 projections, and the module's own unit test passes.
 - **Next round:** either the SDK re-exposes a runner over
   `fixtures/security-transaction-resilience-fixture.json`, or the gate is
   restated as a single-runner fixture check and `equivalence_output`'s
-  `minimum_independent_runners: 2` is raised against `arkret-spec`.
+  `minimum_independent_runners: 2` is raised against `arkret`.
 
 ### 4. Live end-to-end and joint end-to-end cannot run
 
