@@ -233,6 +233,51 @@ pub async fn run_with_blocklist_observer(
     run_lifecycle(observer, observe_receipt, None, None, false, None).await
 }
 
+/// Same-Station group used by the client's blocklist projections.
+pub async fn run_blocklist_projection(
+    observer: &dyn MlsClientObserver,
+    observe_receipt: bool,
+) -> Result<()> {
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "blocklist-mls-projection",
+        )
+        .await?;
+    let station = &deployment.station;
+    let sender = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
+    let provisioner = NativeAccountProvisioner::new(&deployment);
+    let holder =
+        Member::provision_native(station, &provisioner, "blocklist-holder", BOB_DEVICE).await?;
+    let realm = RealmId::new(
+        create_realm_with_join_rule(&sender.client, "Blocklist MLS", "public", &[station]).await?,
+    )?;
+    let membership = join_before_genesis(&holder, &realm).await?;
+    let (mut sender_group, holder_group, originals) = crate::harness::heap_future(|| {
+        super::native_operation_contracts::mls_pair(
+            station,
+            station,
+            &sender,
+            &holder,
+            &realm,
+            &membership,
+        )
+    })
+    .await?;
+    originals.acknowledge_and_consume(&holder).await?;
+    observer
+        .observe_ordinary_call_invite(
+            &sender,
+            &holder,
+            station,
+            &realm,
+            &originals.committed.event.event_id,
+            &mut sender_group,
+            &holder_group,
+            observe_receipt,
+        )
+        .await
+}
+
 pub async fn run_with_api_migration(case: super::api_mls_migrations::MlsApiCase) -> Result<()> {
     run_lifecycle(None, false, None, Some(case), false, None).await
 }

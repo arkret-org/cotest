@@ -108,14 +108,55 @@ async fn consent(holder: &Member, sender: &Member, grant: bool) -> Result<Value>
     Ok(json!({"before":before,"summary":summary,"accepted":accepted,"current":current}))
 }
 
-async fn mls_pair(
+#[derive(serde::Serialize)]
+pub(crate) struct MlsPairOriginals {
+    claim_request: arkret_models_crypto::KeyPackagesClaimRequestBody,
+    claim: arkret_models_crypto::KeyPackagesClaimResponseBody,
+    pending: Vec<Value>,
+    genesis: CommittedEventFullView,
+    submission: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+    accepted: Value,
+    pub(crate) committed: CommittedEventFullView,
+    welcome: arkret_wire::MlsWelcomeDelivery,
+    remote: CommittedEventFullView,
+    epoch: u64,
+}
+
+impl MlsPairOriginals {
+    pub(crate) async fn acknowledge_and_consume(&self, holder: &Member) -> Result<()> {
+        let (queued, acknowledgement_token) = mls::recipient_welcomes(&holder.client).await?;
+        ensure!(
+            queued == std::slice::from_ref(&self.welcome),
+            "fresh holder queue must contain exactly the accepted Welcome"
+        );
+        holder.client
+            .post("/_arkret/self/device-messages/ack")
+            .json(&arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                acknowledgement_token,
+            })
+            .send()
+            .await?
+            .error_for_status()?;
+        crate::scenarios::direct_conversation_founding_live::consume_member_welcome(
+            holder,
+            &self.claim_request.claim_request_id,
+            &self.claim.claims[0],
+            &self.welcome,
+            &self.committed.event.scope_ref,
+            self.epoch,
+        )
+        .await
+    }
+}
+
+pub(crate) async fn mls_pair(
     source: &ArkretServer,
     destination: &ArkretServer,
     alice: &Member,
     bob: &Member,
     realm: &arkret_wire::RealmId,
     membership: &arkret_wire::RealmCommit,
-) -> Result<(ArkretMlsGroup, ArkretMlsGroup, Value)> {
+) -> Result<(ArkretMlsGroup, ArkretMlsGroup, MlsPairOriginals)> {
     use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
     use arkret_models_crypto::KeyPackagesClaimRequestBody;
     let scope = ScopeRef::Realm {
@@ -248,7 +289,18 @@ async fn mls_pair(
     Ok((
         sender,
         receiver,
-        json!({"claim_request":request,"claim":claim,"pending":pending,"genesis":accepted_genesis,"submission":submission,"accepted":accepted,"committed":committed,"welcome":welcome,"remote":remote,"epoch":1}),
+        MlsPairOriginals {
+            claim_request: request,
+            claim,
+            pending,
+            genesis: accepted_genesis,
+            submission,
+            accepted,
+            committed,
+            welcome,
+            remote,
+            epoch: 1,
+        },
     ))
 }
 
@@ -511,7 +563,7 @@ pub(super) async fn run() -> Result<()> {
         let mut grants=Vec::new();
         for member in [&alice,&bob] { let grant=crate::scenarios::human_device_producer_live::grant_realm_actions(&alice.client,&source.station,realm.as_str(),&member.account,&[arkret_wire::CapabilityActionId::CALL_JOIN,arkret_wire::CapabilityActionId::CALL_SIGNAL_SEND]).await?; grants.push(mls::accepted_full_view(&alice.client,&grant.event_ref).await?); }
         let (mut sender,mut receiver,mls_originals)=crate::harness::heap_future(||mls_pair(&source.station,&holder.station,&alice,&bob,&realm,&membership.commit)).await?;
-        let state:arkret_wire::EventId=serde_json::from_value(mls_originals["committed"]["event"]["event_id"].clone())?;
+        let state=mls_originals.committed.event.event_id.clone();
         let event=alice.client.author_event(realm.as_str(),EventKind::CallCreate.as_str(),json!({"initial_state":"connecting"})).await?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(&alice.client,&alice.account,alice.device.as_str(),&event).await?;
         let call=mls::accepted_full_view(&alice.client,&event.event_id).await?;
@@ -569,8 +621,8 @@ pub(super) async fn run() -> Result<()> {
         // still available; no key is reconstructed from an opaque grant.
         let mut originals=vec![realm_genesis.clone(),membership.clone(),call.clone(),sender_authorize.clone(),holder_authorize.clone()];
         originals.extend(grants.iter().cloned());
-        originals.push(serde_json::from_value(mls_originals["genesis"].clone())?);
-        originals.push(serde_json::from_value(mls_originals["committed"].clone())?);
+        originals.push(mls_originals.genesis.clone());
+        originals.push(mls_originals.committed.clone());
         for consent in [&grant,&revoked,&restored] { originals.push(serde_json::from_value(consent["accepted"].clone())?); }
         Ok::<_,anyhow::Error>(json!({"source_station":source.station.service_id(),"holder_station":holder.station.service_id(),"sender":alice.actor,"sender_public_key_base64url":arkret_canonical::base64url_encode(alice.key.verifying_key().to_bytes()),"holder_public_key_base64url":arkret_canonical::base64url_encode(bob.key.verifying_key().to_bytes()),"originals":originals,"holder":bob.account,"holder_device":bob.device,"sender_authorize":sender_authorize,"holder_authorize":holder_authorize,"realm_genesis":realm_genesis,"membership":membership,"grants":grants,"mls":mls_originals,"call":call,"remote_call":remote,"consent_grant":grant,"consent_revoke":revoked,"consent_restore":restored,"self_request":first,"self_basis":snapshot_first,"self_response":sent,"self_delivery":delivered,"relay_request":second,"relay_basis":snapshot_second,"relay_response":relayed,"relay_delivery":peer_delivered,"admission_request":admission_request,"denial_request":request,"admission":decision,"admission_received_at":received_at,"denial":denied,"denial_received_at":denied_at,"wrong_request":wrong,"wrong_status":wrong_status,"wrong_problem":problem,"wrong_before":wrong_before,"wrong_after":wrong_after,"revoked_request":third,"revoked_basis":snapshot_third,"revoked_response":denied_sent,"revoked_delivery":denied_delivery,"restored_request":fourth,"restored_basis":snapshot_fourth,"restored_response":restored_sent,"restored_delivery":restored_delivery,"before":before,"after":after,"negative_before":negative_before,"negative_after":negative_after,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,holder.coauth.server.native_process_identity()?,holder.station.native_process_identity()?]}))
     })).await;
