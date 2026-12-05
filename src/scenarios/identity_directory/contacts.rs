@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use arkret_canonical::canonical_sha256;
 use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
 use arkret_wire::{CommitStreamRef, RealmId};
@@ -96,7 +96,7 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
     );
     assert_eq!(invites["invites"][0]["id"], invite_id);
 
-    let shared_realm_id = alice.create_realm("Workflow Export Realm").await?;
+    let shared_realm_id = alice.create_realm("Workflow Realm").await?;
     let shared_strand_id = alice.default_strand_id(&shared_realm_id)?;
     alice.add_member(&shared_realm_id, &bob).await?;
     let sent = alice
@@ -107,29 +107,6 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
         )
         .await?;
     let sent_event_id = submitted_event_id(&sent)?;
-
-    let exported = expect_json(
-        alice.get(&format!("/_arkret/self/realms/{shared_realm_id}/export")),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(exported["schema"], "ak.export.realm.v1");
-    let exported_event = exported["events"]
-        .as_array()
-        .ok_or_else(|| anyhow!("Realm export omitted events array: {exported}"))?
-        .iter()
-        .find(|event| event["event_id"].as_str() == Some(sent_event_id.as_str()))
-        .ok_or_else(|| anyhow!("Realm export omitted submitted Event {sent_event_id}"))?;
-    let sent_operation_id = exported_event["operation_id"]
-        .as_str()
-        .ok_or_else(|| anyhow!("exported Event {sent_event_id} omitted operation_id"))?;
-    assert!(
-        exported["operations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|operation| operation["operation_id"] == sent_operation_id)
-    );
 
     let realm = RealmId::new(shared_realm_id.clone())?;
     let scanned = alice

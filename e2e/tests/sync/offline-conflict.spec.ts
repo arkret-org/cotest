@@ -22,6 +22,9 @@ import {
   signedEventEnvelope,
   submitSignedEventApi,
   waitForInviteDeliveryApi,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
+  pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
   hasServerCount,
@@ -252,18 +255,14 @@ test.describe("offline sync + conflict repair", () => {
     await resolveDefaultStrandId(request, aliceToken, realmId, { server: "server1" });
     const invitation = await waitForInviteDeliveryApi(request, bobToken, bob.id, realmId, "server2");
     await acceptPreparedInviteApi(request, bobToken, bob.id, realmId, invitation.id, { server: "server2" });
-    const realmUrl = `${colandBaseUrl("server2")}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+    const realmUrl = realmSnapshotHeadUrl(colandBaseUrl("server2"), realmId);
     await expect.poll(async () => {
       const response = await request.get(realmUrl, { headers: authHeaders(bobToken, "GET", realmUrl) });
-      expect([200, 404], "the member's own join baseline must not hide service errors")
-        .toContain(response.status());
-      if (response.status() === 404) return false;
-      const realm = await response.json() as { member_ids?: Array<{
-        kind?: string; account_id?: { station_id?: string; principal_id?: string };
-      }> };
-      return realm.member_ids?.some((member) => member.kind === "account" &&
-        member.account_id?.station_id === colandServiceId("server2") &&
-        member.account_id?.principal_id === bob.id) === true;
+      if (await pendingRealmSnapshot(response)) return false;
+      expect(response.status(), await response.text()).toBe(200);
+      return joinedRealmActors(await response.json()).some((member) => member.kind === "account" &&
+        member.account_id.station_id === colandServiceId("server2") &&
+        member.account_id.principal_id === bob.id);
     }, { timeout: 45_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
 
     // Offline window: alice writes while bob is away.

@@ -30,6 +30,9 @@ import {
   submitSignedEventApi,
   waitForInviteDeliveryApi,
   type CommittedEventFullView,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
+  pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
   ensureRegistered,
@@ -254,13 +257,14 @@ async function createThreeServerRealm(
     joinPositions.push(Number(joinCommit!.stream_position));
     // Freeze the pre-grant readable baseline so the following grant really
     // invalidates an installed cut instead of racing the first snapshot.
-    const memberRealmUrl = `${colandBaseUrl(participant.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+    const memberRealmUrl = realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId);
     await expect.poll(async () => {
       const response = await request.get(memberRealmUrl, {
         headers: authHeaders(participant.token, "GET", memberRealmUrl),
       });
-      expect([200, 404], "join baseline read must not bypass a service error").toContain(response.status());
-      return response.ok();
+      if (await pendingRealmSnapshot(response)) return false;
+      expect(response.status(), await response.text()).toBe(200);
+      return true;
     }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(true);
     // Membership provides the read interval, not Message write authority.
     const grant = await grantCapabilityEventApi(request, alice.token, {
@@ -294,14 +298,16 @@ async function createThreeServerRealm(
     await expect.poll(async () => {
       const views = await Promise.all(participants.map(async (participant) => {
         const response = await request.get(
-          `${colandBaseUrl(participant.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`,
-          { headers: authHeaders(participant.token, "GET", `${colandBaseUrl(participant.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`) },
+          realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId),
+          { headers: authHeaders(participant.token, "GET", realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId)) },
         );
-        const view = response.ok() ? JSON.stringify(await response.json()) : "";
+        const members = response.ok() ? joinedRealmActors(await response.json()) : [];
         return {
           server: participant.server,
           status: response.status(),
-          members: [alice, bob, carol].map((member) => view.includes(member.user.id)),
+          members: [alice, bob, carol].map((member) => members.some(actor => actor.kind === "account" &&
+            actor.account_id.principal_id === member.user.id &&
+            actor.account_id.station_id === colandServiceId(member.server))),
         };
       }));
       lastViews = views;
@@ -403,11 +409,10 @@ test.describe("three-server federation P0 @three-server-p0", () => {
       payload: { member_id: accountActorId(realm.bob.user.id, "server2"), membership: "leave" },
     }), { server: "server2", context: "bob leaves the Realm from server2" });
     await expect.poll(async () => {
-      const url = `${colandBaseUrl("server1")}/_arkret/self/realms/${encodeURIComponent(realm.realmId)}`;
+      const url = realmSnapshotHeadUrl(colandBaseUrl("server1"), realm.realmId);
       const response = await request.get(url, { headers: authHeaders(realm.alice.token, "GET", url) });
-      if (!response.ok()) return true;
-      const view = await response.json() as { member_ids?: Array<{ kind?: string; account_id?: { principal_id?: string } }> };
-      return (view.member_ids ?? []).some((member) =>
+      expect(response.status(), await response.text()).toBe(200);
+      return joinedRealmActors(await response.json()).some((member) =>
         member?.kind === "account" && member.account_id?.principal_id === realm.bob.user.id,
       );
     }, { timeout: 45_000, intervals: [1_000, 2_000, 5_000] }).toBe(false);

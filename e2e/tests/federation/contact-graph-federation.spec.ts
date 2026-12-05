@@ -1,6 +1,5 @@
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
-import { assertAuthoritySubmitOutcome, wireErrCode } from "../../helpers/coland-api";
 import { contactMessage } from "../../helpers/contact-product-ui";
 // Contact graph across Stations (server1/server2 federation).
 //
@@ -39,6 +38,10 @@ import {
   resolveDefaultStrandId,
   canonicalJson,
   waitForInviteDeliveryApi,
+  assertAuthoritySubmitOutcome,
+  wireErrCode,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
 } from "../../helpers/coland-api";
 import {
   ensureRegistered,
@@ -542,7 +545,7 @@ test.describe("contact graph federation (server1/server2)", () => {
       request, bobTokenServer2, bob.id, realmId, "server2",
     );
     expect(invite.id).toBe(inviteId);
-    const realmUrl = `${colandBaseUrl("server2")}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+    const realmUrl = realmSnapshotHeadUrl(colandBaseUrl("server2"), realmId);
     const beforeJoin = await request.get(realmUrl, {
       headers: authHeaders(bobTokenServer2, "GET", realmUrl),
     });
@@ -561,7 +564,7 @@ test.describe("contact graph federation (server1/server2)", () => {
           });
           return {
             status: response.status(),
-            memberIds: response.ok() ? (await response.json()).member_ids : undefined,
+            memberIds: response.ok() ? joinedRealmActors(await response.json()) : undefined,
           };
         },
         { timeout: 30_000, intervals: [500, 1000, 2000] },

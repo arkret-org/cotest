@@ -81,7 +81,7 @@ export type AppletPackage = {
     "token_scope": {
       "actions": string[];
       "resources": Array<{
-        "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "notification" | "read_cursor" | "blob" | "*" | "realm_actor";
+        "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor";
         "realm_id"?: string;
         "space_id"?: string;
         "object_kind"?: string;
@@ -196,7 +196,7 @@ export type AppletInstallRequestBody = {
       "token_scope": {
         "actions": string[];
         "resources": Array<{
-          "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "notification" | "read_cursor" | "blob" | "*" | "realm_actor";
+          "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor";
           "realm_id"?: string;
           "space_id"?: string;
           "object_kind"?: string;
@@ -1390,7 +1390,7 @@ export type AppletAuthorityMaterialResponseBody = {
         };
         "actions": string[];
         "resources": Array<{
-          "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "notification" | "read_cursor" | "blob" | "*" | "realm_actor";
+          "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor";
           "realm_id"?: string;
           "space_id"?: string;
           "object_kind"?: string;
@@ -5670,7 +5670,7 @@ export type CapabilityGrantObject = {
   };
   "actions": string[];
   "resources": Array<{
-    "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "notification" | "read_cursor" | "blob" | "*" | "realm_actor";
+    "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor";
     "realm_id"?: string;
     "space_id"?: string;
     "object_kind"?: string;
@@ -5931,7 +5931,7 @@ export type CapabilityGrantPayload = {
     };
     "actions": string[];
     "resources": Array<{
-      "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "notification" | "read_cursor" | "blob" | "*" | "realm_actor";
+      "kind": "realm" | "space" | "strand" | "message" | "object" | "relation" | "event" | "actor" | "schema" | "policy" | "invite" | "read_cursor" | "blob" | "*" | "realm_actor";
       "realm_id"?: string;
       "space_id"?: string;
       "object_kind"?: string;
@@ -7903,6 +7903,10 @@ export type EventAdmissionSubmission = {
       "created_at": string;
       "jws": string;
     };
+  };
+  "mls_group_state_material"?: {
+    "group_info_base64url": string;
+    "ratchet_tree_base64url": string;
   };
 };
 

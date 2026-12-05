@@ -111,7 +111,7 @@ async fn exercise(
     untouched(holder, &realm).await?;
     if foreign {
         let response = holder
-            .get(&format!("/_arkret/self/realms/{realm}"))
+            .get(&format!("/_arkret/self/realms/{realm}/links"))
             .send()
             .await?;
         ensure!(

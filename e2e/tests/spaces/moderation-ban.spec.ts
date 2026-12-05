@@ -21,10 +21,13 @@ import {
   rawSubmitSignedEventApi,
   refreshEventEnvelopeProof,
   resolveDefaultStrandId,
+  scanRealmStreamApi,
   sendMessageApi,
   signedEventEnvelope,
   submitSignedEventApi,
   wireErrCode,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
 } from "../../helpers/coland-api";
 import {
   allowExplicitInviteNotifications,
@@ -143,12 +146,12 @@ test.describe("moderation and ban", () => {
     });
 
     const realmAfterBan = await request.get(
-      `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`,
-      { headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`) },
+      realmSnapshotHeadUrl(colandBaseUrl(), realmId),
+      { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
     );
     expect(realmAfterBan.ok()).toBeTruthy();
     const realmAfterBanBody = await realmAfterBan.json();
-    expect(realmAfterBanBody.member_ids ?? []).not.toContain(mallory.id);
+    expect(joinedRealmActors(realmAfterBanBody)).not.toContainEqual(accountActorId(mallory.id));
 
     const defaultStrandId = await resolveDefaultStrandId(request, aliceToken, realmId);
     const bannedWriteUrl = `${colandBaseUrl()}/_arkret/self/events`;
@@ -195,15 +198,15 @@ test.describe("moderation and ban", () => {
     expect(JSON.stringify(afterRedactionBob)).not.toContain(abusive);
     expect(JSON.stringify(afterRedactionCarol)).not.toContain(abusive);
 
-    const exportResp = await request.get(
-      `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}/export`,
-      { headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}/export`) },
-    );
-    expect(exportResp.ok()).toBeTruthy();
-    const exportText = JSON.stringify(await exportResp.json());
-    expect(exportText).toContain('"membership":"ban"');
-    expect(exportText).toContain('"event_kind":"ak.message.redact"');
-    expect(exportText).toContain(sent.event_id);
+    const scan = await scanRealmStreamApi(request, aliceToken, realmId, { limit: 100 });
+    expect(scan.events).toContainEqual(expect.objectContaining({
+      kind: "ak.member.state",
+      payload: expect.objectContaining({ membership: "ban" }),
+    }));
+    expect(scan.events).toContainEqual(expect.objectContaining({
+      kind: "ak.message.redact",
+      payload: expect.objectContaining({ message_id: sent.event_id.replace(/^ak:event:/, "ak:message:") }),
+    }));
   });
 
   test("E5.3 same-state ban is rejected and leaves mallory non-member", async ({
@@ -262,12 +265,12 @@ test.describe("moderation and ban", () => {
     expect(wireErrCode(secondBanProblem)).toBe("failed_precondition");
     expect(secondBanProblem.reason_code).toBe("invalid_membership_transition");
 
-    const realm = await request.get(`${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`, {
-      headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`),
+    const realm = await request.get(realmSnapshotHeadUrl(colandBaseUrl(), realmId), {
+      headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)),
     });
     expect(realm.ok()).toBeTruthy();
     const body = await realm.json();
-    expect(body.member_ids ?? []).not.toContain(mallory.id);
+    expect(joinedRealmActors(body)).not.toContainEqual(accountActorId(mallory.id));
   });
 
   test("owner can ban a member from the inkson admin member row", async ({
@@ -316,12 +319,12 @@ test.describe("moderation and ban", () => {
       await expect(malloryRow).toHaveCount(0);
 
       const realm = await request.get(
-        `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`,
-        { headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`) },
+        realmSnapshotHeadUrl(colandBaseUrl(), realmId),
+        { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
       );
       expect(realm.ok()).toBeTruthy();
       const body = await realm.json();
-      expect(body.member_ids ?? []).not.toContain(mallory.id);
+      expect(joinedRealmActors(body)).not.toContainEqual(accountActorId(mallory.id));
     } finally {
       await alicePage.close();
     }

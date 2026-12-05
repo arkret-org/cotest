@@ -23,6 +23,8 @@ import {
   scanRealmStreamApi,
   signedEventEnvelope,
   submitSignedEventApi,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
 } from "../../helpers/coland-api";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";
 import {
@@ -46,26 +48,6 @@ function eventPayload(event: Record<string, unknown> | undefined): Record<string
   return payload && typeof payload === "object"
     ? (payload as Record<string, unknown>)
     : {};
-}
-
-function visibleMemberIds(realm: Record<string, unknown>): string[] {
-  const members = realm.member_ids;
-  if (!Array.isArray(members)) {
-    return [];
-  }
-  return members.flatMap((member) => {
-    if (typeof member === "string") {
-      return [member];
-    }
-    if (!member || typeof member !== "object") {
-      return [];
-    }
-    const record = member as Record<string, unknown>;
-    const id = [record.actor_id, record.id].find(
-      (candidate): candidate is string => typeof candidate === "string",
-    );
-    return id ? [id] : [];
-  });
 }
 
 test.describe("single-server triad collaboration", () => {
@@ -625,11 +607,11 @@ test.describe("single-server triad collaboration", () => {
       );
 
       const realmAfterLeave = await request.get(
-        `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`,
-        { headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`) },
+        realmSnapshotHeadUrl(colandBaseUrl(), realmId),
+        { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
       );
       expect(realmAfterLeave.status()).toBe(200);
-      expect(visibleMemberIds(await realmAfterLeave.json())).not.toContain(bob.id);
+      expect(joinedRealmActors(await realmAfterLeave.json())).not.toContainEqual(accountActorId(bob.id));
 
       const afterLeaveBody = `after leave rejected ${stamp}`;
       const rejected = await request.post(`${colandBaseUrl()}/_arkret/self/events`, {

@@ -241,21 +241,22 @@ fn rsvp_entry(event: &arkret_wire::Event) -> Result<&Value> {
         .ok_or_else(|| anyhow!("signed RSVP Event lacks entry"))
 }
 
-/// Reads the schedule revision winner used as the RSVP basis.
+/// Checks joined membership in the governing Station's signed current state.
 async fn assert_realm_identity(client: &TestActorClient, realm_id: &str) -> Result<()> {
-    let view: arkret_models_collaboration::governance::realm_governance::RealmLifecycleView =
-        serde_json::from_value(
-            expect_json(
-                client.get(&format!("/_arkret/self/realms/{realm_id}")),
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
+    let realm = RealmId::new(realm_id)?;
+    let snapshot = super::strand_watch_live::signed_snapshot(client, &realm).await?;
     let actor = actor_for_station(&client.actor, client.service_id())?;
-    // The registered lifecycle DTO intentionally exposes owner_id as a
-    // principal; member_ids must retain their complete Actor identities.
-    assert_eq!(&view.owner_id, actor.signing_principal_id());
-    assert!(view.member_ids.contains(&actor));
+    ensure!(
+        snapshot.current_state_entries.iter().any(|entry| matches!(
+            entry,
+            arkret_wire::CurrentState::Value {
+                selector: arkret_wire::CurrentSelector::MemberState { actor_id },
+                value,
+                ..
+            } if actor_id == &actor && value["membership"] == "join"
+        )),
+        "signed current state omitted joined member {actor:?}"
+    );
     Ok(())
 }
 

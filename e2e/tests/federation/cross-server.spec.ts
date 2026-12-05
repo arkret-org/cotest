@@ -50,6 +50,9 @@ import {
   signedEventEnvelope,
   submitSignedEventApi,
   typedId,
+  joinedRealmActors,
+  realmSnapshotHeadUrl,
+  pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
   createDpopUserSession,
@@ -130,13 +133,12 @@ async function waitForMember(
   await expect
     .poll(
       async () => {
-        const url = `${colandBaseUrl(server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+        const url = realmSnapshotHeadUrl(colandBaseUrl(server), realmId);
         const response = await request.get(url, { headers: authHeaders(token, "GET", url) });
-        expect([200, 404], "membership baseline read uses the member's exact AccountId")
-          .toContain(response.status());
-        if (response.status() === 404) return false;
+        if (await pendingRealmSnapshot(response)) return false;
+        expect(response.status(), await response.text()).toBe(200);
         const body = await response.json();
-        return Array.isArray(body.member_ids) && body.member_ids.some(
+        return joinedRealmActors(body).some(
           (member: unknown) => accountActorRoutesThrough(member, colandServiceId(memberServer), memberId),
         );
       },
@@ -491,8 +493,7 @@ test.describe("cross-server federation", () => {
         token: await issueUserSession(request, aliceFlow.user, { server: "server1" }),
       });
       const server1RealmUrl =
-        `${colandBaseUrl("server1")}/_arkret/self/realms/` +
-        encodeURIComponent(realmId);
+        realmSnapshotHeadUrl(colandBaseUrl("server1"), realmId);
       await expect
         .poll(
           async () => {
@@ -506,8 +507,8 @@ test.describe("cross-server federation", () => {
             if (!response.ok()) {
               return false;
             }
-            const body = (await response.json()) as { member_ids?: unknown[] };
-            return (body.member_ids ?? []).some((member) =>
+            const body = await response.json();
+            return joinedRealmActors(body).some((member) =>
               accountActorRoutesThrough(member, colandServiceId("server2"), bob.id),
             );
           },
@@ -669,10 +670,11 @@ test.describe("cross-server federation", () => {
     await expect
       .poll(
         async () => {
-          const url = `${colandBaseUrl("server1")}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+          const url = realmSnapshotHeadUrl(colandBaseUrl("server1"), realmId);
           const response = await request.get(url, { headers: authHeaders(aliceToken, "GET", url) });
-          const body = response.ok() ? await response.json() as { member_ids?: unknown[] } : {};
-          return (body.member_ids ?? []).some((member) =>
+          expect(response.status(), await response.text()).toBe(200);
+          const body = await response.json();
+          return joinedRealmActors(body).some((member) =>
             accountActorRoutesThrough(member, colandServiceId("server2"), bob.id),
           );
         },
@@ -783,11 +785,12 @@ test.describe("cross-server federation", () => {
     ]) {
       const invitation = await waitForInviteDeliveryApi(request, participant.token, participant.user.id, realmId, participant.server);
       await acceptPreparedInviteApi(request, participant.token, participant.user.id, realmId, invitation.id, { server: participant.server });
-      const realmUrl = `${colandBaseUrl(participant.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
+      const realmUrl = realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId);
       await expect.poll(async () => {
         const response = await request.get(realmUrl, { headers: authHeaders(participant.token, "GET", realmUrl) });
-        expect([200, 404], "a join baseline must not hide a service error").toContain(response.status());
-        return response.status() === 200;
+        if (await pendingRealmSnapshot(response)) return false;
+        expect(response.status(), await response.text()).toBe(200);
+        return true;
       }, { timeout: 45_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
     }
     const grant = await grantCapabilityEventApi(request, aliceToken, {

@@ -131,43 +131,25 @@ test.describe("core object invariants", () => {
       expect(realmId).toMatch(/^ak:realm:/);
       await stepShot(alicePage.page, testInfo, "A-alice-realm-created");
 
-      // ── Step 3: read back the Realm via the coland API and verify the
-      // spec §3 common-field equivalents on the RealmLifecycleResponse
-      // serializer. Current wire shape (coland/src/wire.rs
-      // RealmLifecycleView): { realm_id, owner_id, members, deleted, ... }.
-      //   - realm_id  ↔ spec `id`              (typed ak:realm: prefix)
-      //   - owner_id  ↔ current owner authority (DID, actor reference)
-      //   - members   ↔ membership invariant   (must contain owner)
-      //   - deleted   ↔ spec `lifecycle_state` (false ⇒ active)
-      const realmUrl = `${colandBaseUrl()}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
-      const realmRes = await request.get(realmUrl, {
-        headers: authFor("GET", realmUrl),
+      // Check membership in the signed Realm snapshot and creator identity in
+      // the committed genesis Event.
+      const snapshotUrl = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
+      snapshotUrl.searchParams.set("realm_id", realmId);
+      const realmRes = await request.get(snapshotUrl.toString(), {
+        headers: authFor("GET", snapshotUrl.toString()),
       });
-      expect(realmRes.status()).toBe(200);
-      const realmBody = (await realmRes.json()) as {
-        ok?: boolean;
-        realm_id?: string;
-        owner_id?: string;
-        member_ids?: string[];
-        deleted?: boolean;
+      expect(realmRes.status(), await realmRes.text()).toBe(200);
+      const snapshot = (await realmRes.json()) as {
+        current_state_entries: Array<{
+          selector: { kind: string; actor_id?: ActorId };
+          value?: { membership?: string };
+        }>;
       };
-      // Common-field 1: `id` (typed ak:realm: prefix).
-      expect(realmBody.realm_id).toBe(realmId);
-      expect(realmBody.realm_id).toMatch(/^ak:realm:/);
-      // Common-field 2: actor reference through the canonical owner field.
-      expect(realmBody.owner_id).toBe(alice.id);
-      // Membership invariant: owner must always appear in members.
-      expect(Array.isArray(realmBody.member_ids)).toBe(true);
-      expect(realmBody.member_ids).toContainEqual(accountActorId(alice.id));
-      // Common-field 3: `lifecycle_state` equivalent (deleted=false ⇒ active).
-      expect(realmBody.deleted).toBe(false);
+      expect(snapshot.current_state_entries).toContainEqual(expect.objectContaining({
+        selector: { kind: "member_state", actor_id: accountActorId(alice.id) },
+        value: expect.objectContaining({ membership: "join" }),
+      }));
 
-      // ── Step 4: read the event log for this Realm to recover the
-      // `created_at` + `event_id` + `actor_id` + `kind` fields that
-      // RealmLifecycleResponse does not currently surface. The events
-      // query response items are canonical Event Envelopes. The required
-      // security scope is carried by scope_ref; top-level realm_id is not a
-      // required producer field.
       const scan = await scanRealmStreamApi(request, aliceFlow.session.grantJwt, realmId, { limit: 20 });
       const events = scan.events as Array<{
         event_id?: string;

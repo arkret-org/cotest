@@ -2570,8 +2570,8 @@ export async function createDiscussionStrandApi(
 // COT-06-004: discover a Realm's default discussion Strand via the projection face.
 // Realm and Strand identities are independent Event-derived tokens; neither can
 // be retyped from the other's token. The spec-faithful source of truth
-// is the Realm projection's authoritative `default_strand_id` (nullable), with the
-// Strand projection's derived `is_default` marker as a fallback discovery path.
+// is the accepted default Strand, exposed by the navigation projection's
+// `is_default` marker.
 export async function resolveDefaultStrandId(
   request: APIRequestContext,
   token: string,
@@ -2581,7 +2581,6 @@ export async function resolveDefaultStrandId(
     authorityRootController?: string;
   } = {},
 ): Promise<string> {
-  const realmUrl = `${colandBaseUrl(opts.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}`;
   const strandsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/realms/${encodeURIComponent(realmId)}/strands`;
   const actorId = await currentActorIdApi(request, token, opts);
   const controller = realmAuthorityControllers.get(
@@ -2591,23 +2590,13 @@ export async function resolveDefaultStrandId(
       canonicalJson(controller ?? null) !== canonicalJson(accountActorId(actorId, opts.server))) {
     let observed: string | undefined;
     await expect.poll(async () => {
-      const response = await request.get(realmUrl, {
-        headers: authHeaders(token, "GET", realmUrl),
-      });
-      if (response.ok()) {
-        const realm = await response.json() as { default_strand_id?: unknown };
-        if (typeof realm.default_strand_id === "string" && realm.default_strand_id) {
-          observed = realm.default_strand_id;
-          return true;
-        }
-      } else if (response.status() === 503 && wireErrCode(await response.json()) === "temporarily_unavailable") {
-        return false;
-      } else if (![403, 404].includes(response.status())) {
-        throw new Error(`default Strand read returned ${response.status()}`);
-      }
       const responseStrands = await request.get(strandsUrl, {
         headers: authHeaders(token, "GET", strandsUrl),
       });
+      if (responseStrands.status() === 503 &&
+          wireErrCode(await responseStrands.json()) === "temporarily_unavailable") {
+        return false;
+      }
       if (![200, 403, 404].includes(responseStrands.status())) {
         throw new Error(`default Strand projection returned ${responseStrands.status()}`);
       }
@@ -2623,21 +2612,6 @@ export async function resolveDefaultStrandId(
     return observed!;
   }
 
-  // Primary: Realm projection carries the authoritative default_strand_id.
-  const realmResp = await request.get(realmUrl, {
-    headers: authHeaders(token, "GET", realmUrl),
-  });
-  if (realmResp.ok()) {
-    const realm = (await realmResp.json()) as { default_strand_id?: unknown };
-    if (
-      typeof realm.default_strand_id === "string" &&
-      realm.default_strand_id
-    ) {
-      return realm.default_strand_id;
-    }
-  }
-
-  // Fallback: discover via the Strand projection's derived is_default marker.
   const flowsResp = await request.get(strandsUrl, {
     headers: authHeaders(token, "GET", strandsUrl),
   });
@@ -2691,6 +2665,31 @@ export async function resolveDefaultStrandId(
     )
     .toBe(true);
   return strandId;
+}
+
+export function realmSnapshotHeadUrl(baseUrl: string, realmId: string): string {
+  const url = new URL(`${baseUrl}/_arkret/self/realm-state-snapshot/head`);
+  url.searchParams.set("realm_id", realmId);
+  return url.toString();
+}
+
+export async function pendingRealmSnapshot(response: APIResponse): Promise<boolean> {
+  return response.status() === 404 ||
+    (response.status() === 503 &&
+      wireErrCode(await response.json()) === "realm_state_snapshot_unavailable");
+}
+
+export function joinedRealmActors(snapshot: {
+  current_state_entries: Array<{
+    selector: { kind: string; actor_id?: ActorId };
+    value?: { membership?: string };
+  }>;
+}): ActorId[] {
+  return snapshot.current_state_entries.flatMap(({ selector, value }) =>
+    selector.kind === "member_state" && selector.actor_id && value?.membership === "join"
+      ? [selector.actor_id]
+      : [],
+  );
 }
 
 export function canonicalTimestamp(date: Date = new Date()): string {

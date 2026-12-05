@@ -65,12 +65,19 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
 
     let realm_id = create_collaboration_realm(alice).await?;
     let strand_id = alice.default_strand_id(&realm_id)?;
-    let created_space = expect_json(
-        alice.get(&format!("/_arkret/self/realms/{realm_id}")),
-        StatusCode::OK,
+    let snapshot = super::strand_watch_live::signed_snapshot(
+        alice,
+        &arkret_wire::RealmId::new(realm_id.clone())?,
     )
     .await?;
-    assert_eq!(created_space["owner_id"], alice_core_id);
+    assert!(snapshot.current_state_entries.iter().any(|entry| matches!(
+        entry,
+        arkret_wire::CurrentState::Value {
+            selector: arkret_wire::CurrentSelector::MemberState { actor_id },
+            value,
+            ..
+        } if actor_id.signing_principal_id().as_str() == alice_core_id && value["membership"] == "join"
+    )));
 
     let member_join = alice.add_member(&realm_id, &bob).await?;
     assert_eq!(member_join["status"], "committed");
