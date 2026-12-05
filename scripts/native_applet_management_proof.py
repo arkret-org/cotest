@@ -18,7 +18,8 @@ def check(e, *, require, digest, decode):
     control_scope = {'kind': 'realm_control', 'realm_id': realm}
     service_actor = {'kind': 'service', 'service_id': service}
     require(governor != account_station and governor != service and account_station != service and
-            install['effective_scope'] == effective_scope and not install['rejections'] and
+            install['effective_status'] == 'installed' and not install['rejections'] and
+            e['registration']['event']['scope_ref'] == effective_scope and
             package['service_id'] == service and package['applet_id'] == applet and
             package['registration_epoch'] == install['registration_epoch'] and
             e['service_resolution']['service_id'] == service and
@@ -111,7 +112,9 @@ def check(e, *, require, digest, decode):
             vote['input']['action'] == 'ak.applet.ghost.provision' and
             vote['input']['initiating_actor_id'] == service_actor and
             vote['proof']['verification_method'] == e['approver_method'] and bool(vote['proof']['jws']) and
-            e['unapproved']['status'] == 403 and e['admission_replay'] == e['admitted'],
+            e['unapproved']['status'] == 403 and e['admitted']['status'] == 'committed' and
+            e['admission_replay']['status'] in ('committed', 'duplicate') and
+            e['admission_replay']['commit'] == e['admitted']['commit'] == e['ghost_committed']['commit'],
             'review approval substituted its accepted native Device, action or target')
 
     configuration = e['configuration_request']
@@ -140,7 +143,7 @@ def check(e, *, require, digest, decode):
             'configuration or actual cold Applet replay changed immutable source bytes/proof/intent')
     state = e['snapshots']
     require(state['before_previews'] == state['after_previews'] and
-            state['before_conflict'] == state['after_conflict'],
+            state['before_conflict'] == state['after_conflict'] == state['after_cold_recover'],
             'native preview/replay/conflict wrote business effects')
     canonical = ['events', 'committed', 'actors', 'actor_current', 'installations', 'registration_instances',
                  'registration_current', 'sources', 'grants', 'quota_counters', 'quota_buckets', 'quota_consumptions']
@@ -148,11 +151,17 @@ def check(e, *, require, digest, decode):
         require(all(state[left][key] == state[right][key] for key in canonical),
                 'private review or configuration replay altered actual canonical/current/quota effects')
     final = state['after_conflict']
+    series = [row for row in final['committed'] if row['event'].get('kind') == 'ak.key_backup.active_series']
+    require(len(series) == 2 and all(
+            sum(row['event']['actor_id'] == service_actor and row['event']['payload']['actor_id'] == e[name]['event']['payload']['actor_id'] and
+                row['event']['payload']['effective_scope'] == effective_scope and row['event']['payload']['series_pointer_version'] == 1
+                for row in series) == 1 for name in ('ghost_committed', 'bot_committed')),
+            'manager did not establish exactly one initial backup series for each accepted actor')
     require(len(final['actors']) == len(final['completions']) == len(final['quota_consumptions']) == 2 and
             sum(row['consumed'] for row in final['quota_counters']) == 2 and
             all(row['grant_id'] == install['capability_grant_refs'][0] for row in final['quota_consumptions']) and
-            len(final['committed']) == len(state['approved']['committed']) + 2 and
-            len(final['events']) == len(state['approved']['events']) + 2,
+            len(final['committed']) == len(state['approved']['committed']) + 2 + len(series) and
+            len(final['events']) == len(state['approved']['events']) + 2 + len(series),
             'native creation/quota charged or accepted another operation')
     completion_exchanges = rows(transaction_operation)
     cold_rows = [json.loads(row[1]) for row in e['cold']['records']['originals']]

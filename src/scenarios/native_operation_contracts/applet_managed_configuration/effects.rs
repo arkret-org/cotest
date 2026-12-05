@@ -168,6 +168,10 @@ pub(super) async fn wait_delivered(
     applet: &AppletId,
     events: &[&Event],
 ) -> Result<Value> {
+    let candidates = events
+        .iter()
+        .map(|event| serde_json::from_value::<RealmActorCreatePayload>(json!(event.payload)))
+        .collect::<serde_json::Result<Vec<_>>>()?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
     loop {
         let state = snapshot(station, realm, applet).await?;
@@ -180,7 +184,36 @@ pub(super) async fn wait_delivered(
                     && !row["delivered_at"].is_null()
             })
         });
-        if all_delivered {
+        // The manager independently publishes one initial backup series per new actor.
+        // Wait for its inbound transaction receipt before fixing the cold-replay baseline.
+        let committed = state["committed"]
+            .as_array()
+            .context("governor commits absent")?;
+        let transactions = state["transactions"]
+            .as_array()
+            .context("Applet transactions absent")?;
+        let series_delivered = candidates.iter().all(|candidate| {
+            committed.iter().any(|original| {
+                let event = &original["event"];
+                let commit = &original["commit"];
+                event["kind"] == "ak.key_backup.active_series"
+                    && event["payload"]["actor_id"] == json!(candidate.actor_id)
+                    && event["payload"]["effective_scope"] == json!(candidate.creation_scope)
+                    && event["payload"]["series_pointer_version"] == 1
+                    && transactions.iter().any(|receipt| {
+                        receipt["outcome"]["status"] == "accepted"
+                            && receipt["outcome"]["committed_event_refs"]
+                                .as_array()
+                                .is_some_and(|refs| {
+                                    refs.iter().any(|r| {
+                                        r["commit_id"] == commit["commit_id"]
+                                            && r["event_id"] == event["event_id"]
+                                    })
+                                })
+                    })
+            })
+        });
+        if all_delivered && series_delivered {
             ensure!(
                 rows.len() == events.len()
                     && state["actors"]
@@ -207,7 +240,7 @@ pub(super) async fn wait_delivered(
         }
         ensure!(
             tokio::time::Instant::now() < deadline,
-            "native completion worker never delivered both actual creations"
+            "native manager did not finish both creation deliveries and initial backup series"
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }

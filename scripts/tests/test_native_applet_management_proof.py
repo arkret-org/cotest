@@ -48,10 +48,10 @@ def fixture():
     package = {'applet_id': applet, 'service_id': service, 'registration_epoch': 'epoch',
                'package_digest': 'package-digest', 'requested_scopes': ['ghost', 'bot']}
     install = {'applet_id': applet, 'service_id': service, 'registration_epoch': 'epoch',
-               'effective_scope': scope, 'rejections': [], 'registration_event_ref': 'registration',
+               'effective_status': 'installed', 'rejections': [], 'registration_event_ref': 'registration',
                'capability_grant_refs': ['grant']}
     quota = {'constraint_kind': 'quota', 'max_operation_count': 3, 'period': 'P1D', 'constraint_scope': 'per_realm'}
-    registration = {'event': {'event_id': 'registration'}, 'commit': {'commit_id': 'registration-commit'}}
+    registration = {'event': {'event_id': 'registration', 'scope_ref': scope}, 'commit': {'commit_id': 'registration-commit'}}
     grant = {'event': {'event_id': 'grant', 'payload': {'grant': {'subject': actor,
              'actions': package['requested_scopes'], 'constraints': [quota]}}}, 'commit': {'commit_id': 'grant-commit'}}
 
@@ -112,7 +112,8 @@ def fixture():
          'ghost_author_replay': ghost['event'], 'review_request': review, 'pending': states['pending'],
          'pending_status': states['pending'], 'approved': states['approved'], 'consumed': states['consumed'],
          'decision': decision, 'approver_method': 'accepted-device-method', 'unapproved': {'status': 403},
-         'admitted': {'outcome': 'accepted'}, 'admission_replay': {'outcome': 'accepted'},
+         'admitted': {'status': 'committed', 'commit': ghost['commit']},
+         'admission_replay': {'status': 'duplicate', 'commit': ghost['commit']},
          'configuration_request': configuration, 'configured': configured, 'source_execution': execution,
          'cold_source_request': execution, 'cold_source_response': source, 'not_started': {'admission_status': 'not_started'},
          'replay': configured, 'recover': configured, 'cold_recover': configured, 'conflict': {'status': 409},
@@ -143,12 +144,18 @@ def fixture():
     final = copy.deepcopy(common)
     final['events'].extend(['ghost', 'bot'])
     final['committed'].extend([ghost, bot])
+    for created in (ghost, bot):
+        series_id = 'series-' + created['event']['event_id']
+        final['events'].append(series_id)
+        final['committed'].append({'event': {'kind': 'ak.key_backup.active_series', 'event_id': series_id, 'actor_id': actor,
+                                           'payload': {'actor_id': created['event']['payload']['actor_id'], 'effective_scope': scope, 'series_pointer_version': 1}},
+                                   'commit': {'commit_id': 'commit-' + series_id, 'event_ref': series_id}})
     final['actors'] = [{'event_id': x['event']['event_id'], 'commit_id': x['commit']['commit_id']} for x in (ghost, bot)]
     final['completions'] = [{'creation_ref': {'event_id': x['event']['event_id']}, 'delivered_at': 'actual-time'} for x in (ghost, bot)]
     final['quota_consumptions'] = [{'grant_id': 'grant', 'operation_identity': x} for x in ('ghost', 'bot')]
     final['quota_counters'] = [{'grant_id': 'grant', 'consumed': 2}]
     e['snapshots'] = {key: copy.deepcopy(common) for key in ('before_previews', 'after_previews', 'before_pending', 'pending', 'approved')}
-    e['snapshots'].update({key: copy.deepcopy(final) for key in ('completed', 'before_conflict', 'after_conflict')})
+    e['snapshots'].update({key: copy.deepcopy(final) for key in ('completed', 'before_conflict', 'after_conflict', 'after_cold_recover')})
     return json.loads(json.dumps(e))
 
 
@@ -167,6 +174,9 @@ class NativeAppletManagementProofTests(unittest.TestCase):
             lambda e: e['ghost_author_replay'].update(event_id='changed-original'),
             lambda e: e['decision']['approval_signatures'][0]['input'].update(request_canonical_digest='wrong-target'),
             lambda e: e['consumed'].update(status='approved'),
+            lambda e: e['admission_replay']['commit'].update(commit_id='different-commit'),
+            lambda e: e['registration']['event'].update(scope_ref={'kind': 'realm', 'realm_id': 'elsewhere'}),
+            lambda e: e['snapshots']['after_cold_recover']['quota_consumptions'].clear(),
             lambda e: e['snapshots']['pending']['events'].append('unaccepted-event'),
             lambda e: e['snapshots']['after_conflict']['quota_counters'].append({'consumed': 1}),
             lambda e: e['observations']['exchanges'].__setitem__(slice(None), [x for x in e['observations']['exchanges'] if x['operation_id'] != 'ak.peer.applet.configuration.command.submit.v1']),

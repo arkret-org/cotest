@@ -660,8 +660,18 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     )
     .await?;
     ensure!(
-        accepted_replay == admitted,
-        "exact creation replay changed its accepted result"
+        accepted_replay.0 == 200,
+        "authenticated creation replay failed: {accepted_replay:?}"
+    );
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted {
+        commit: replayed, ..
+    } = serde_json::from_value(accepted_replay.1.clone())?
+    else {
+        anyhow::bail!("authenticated creation replay returned no accepted outcome");
+    };
+    ensure!(
+        replayed == ghost_committed.commit,
+        "creation replay changed the original accepted Commit"
     );
     let before_conflict =
         effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
@@ -737,9 +747,11 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         cold_recover == configured,
         "cold recovery changed source bytes, proof, timestamp or accepted references"
     );
+    let after_cold_recover =
+        effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
     ensure!(
-        effects::snapshot(&governor.station, &realm, &installed.applet_id).await? == after_conflict,
-        "cold recovery wrote duplicate business effects"
+        after_cold_recover == after_conflict,
+        "cold recovery changed settled governor effects"
     );
     let source_process = service.host.identity()?;
     for observed in service.host.observations()? {
@@ -756,7 +768,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         "package":service.package,"service_resolution":service.identity.resolution,"governor_resolution":service.governor_resolution,"installed":installed,"registration":registration,"grant":grant,"permissions":permissions,"originals":originals,
         "ghost_preview_request":ghost_request,"ghost_preview":ghost,"bot_preview_request":bot_request,"bot_preview":bot,"ghost_event":ghost_event,"ghost_author_replay":ghost_replay,"review_request":review,"pending":pending,"pending_status":pending_status,"decision":decision,"approved":approved,"consumed":consumed,"unapproved":{ "status":rejected.0,"problem":rejected.1 },"admitted":admitted.1,"admission_replay":accepted_replay.1,"ghost_committed":ghost_committed,
         "configuration_request":configuration,"source_execution":source_execution,"not_started":not_started,"configured":configured,"replay":replay,"recover":recover,"bot_committed":bot_committed,"conflict":{"status":conflict_status,"problem":conflict},"cold":cold,"cold_recover":cold_recover,"cold_source_request":cold_source_request,"cold_source_response":cold_source_response,
-        "snapshots":{"before_previews":before_previews,"after_previews":after_previews,"before_pending":before_pending,"pending":pending_rows,"approved":approved_rows,"completed":completed,"before_conflict":before_conflict,"after_conflict":after_conflict},
+        "snapshots":{"before_previews":before_previews,"after_previews":after_previews,"before_pending":before_pending,"pending":pending_rows,"approved":approved_rows,"completed":completed,"before_conflict":before_conflict,"after_conflict":after_conflict,"after_cold_recover":after_cold_recover},
         "processes":[governor.coauth.server.native_process_identity()?,governor.station.native_process_identity()?,account_station.coauth.server.native_process_identity()?,account_station.station.native_process_identity()?,source_process]});
     Ok((artifact, additional))
 }
