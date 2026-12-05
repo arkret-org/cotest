@@ -204,7 +204,13 @@ impl Probe {
 
 #[async_trait::async_trait(?Send)]
 impl MlsGenesisObserver for Probe {
-    async fn before(&self, member: &Member, event: &mut Event, database_url: &str) -> Result<()> {
+    async fn before(
+        &self,
+        member: &Member,
+        event: &mut Event,
+        material: &arkret_wire::MlsGroupStateMaterial,
+        database_url: &str,
+    ) -> Result<()> {
         let payload = serde_json::to_value(&event.payload)?;
         let base = time(&payload["created_at"])?;
         event.created_at = base;
@@ -243,7 +249,10 @@ impl MlsGenesisObserver for Probe {
             let before = durable_cut(database_url).await?;
             let (status, problem) = super::mls_lifecycle_live::post_json(
                 &member.client,
-                &crate::publication::initial_submission(rejected.clone(), "")?,
+                &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                    rejected.clone(),
+                    material.clone(),
+                ),
             )
             .await?;
             ensure!(

@@ -194,15 +194,12 @@ async fn genesis(
         .next()
         .context("actual founding MLS leaf absent")?;
     let (info, tree) = group.public_group_state_bytes()?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
         cipher_suite: arkret_wire::NonEmptyString::new(lifecycle::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
-        group_info_ref: lifecycle::upload_public_blob(&member.client, realm, &info)
-            .await?
-            .parse()?,
-        ratchet_tree_ref: lifecycle::upload_public_blob(&member.client, realm, &tree)
-            .await?
-            .parse()?,
+        group_info_ref: arkret_wire::BlobRef::from_bytes(&info),
+        ratchet_tree_ref: arkret_wire::BlobRef::from_bytes(&tree),
         creator_leaf_authority:
             arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
                 leaf_signature_key_base64url: leaf.signature_key,
@@ -229,7 +226,17 @@ async fn genesis(
         )),
     );
     sign_now(member, &mut event)?;
-    let accepted = submit(member, &event).await?;
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &event,
+        &genesis_public,
+    )
+    .await?;
+    let accepted =
+        crate::scenarios::mls_lifecycle_live::accepted_full_view(&member.client, &event.event_id)
+            .await?;
     Ok((group, accepted))
 }
 
@@ -445,15 +452,13 @@ async fn domain_case() -> Result<()> {
         current.current_key_access_revision,
     )?;
     let transition = group.self_update_commit_with_governance_binding(&binding)?;
-    let payload = lifecycle::commit_payload_with_public_material(
-        &member.client,
+    let (payload, material) = lifecycle::commit_payload_with_public_material(
         &group,
         genesis.event.event_id.clone(),
         current.current_key_access_revision,
         &transition,
         binding,
-    )
-    .await?;
+    )?;
     let next = member
         .client
         .author_event(
@@ -465,6 +470,7 @@ async fn domain_case() -> Result<()> {
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
 
                 recovery_source: None,

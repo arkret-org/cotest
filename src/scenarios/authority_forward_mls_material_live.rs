@@ -24,7 +24,7 @@ use crate::scenarios::human_device_producer_live::{
     ensure_commit_signed_by, ensure_same_commit, grant_realm_actions, prepare_join,
     submit_and_expect_commit, wait_for_committed,
 };
-use crate::scenarios::mls_lifecycle_live::{Member, upload_public_blob};
+use crate::scenarios::mls_lifecycle_live::Member;
 
 mod bounds;
 mod commits;
@@ -34,7 +34,7 @@ mod reader_recovery;
 pub const ENTRYPOINT: &str = "ak.suite.federation.authority_forward_mls_material.v1";
 pub const FIXTURE: &str = "federation-authority-forward-mls-material-fixture.json";
 const GENESIS_CASE: &str = "forwarded_genesis_is_admitted_stored_and_served";
-const HOLDING_CASE: &str = "the_forwarding_station_must_hold_both_blobs";
+const HOLDING_CASE: &str = "the_forwarding_station_verifies_inline_material";
 
 struct Scene {
     governor: ActualAgentDeployment,
@@ -210,37 +210,12 @@ impl Scene {
         }).await?
     }
 
-    async fn hold_info(&self, publication: &Publication) -> Result<()> {
-        ensure!(
-            upload_public_blob(
-                &self.publisher.client,
-                &publication.realm,
-                &publication.info
-            )
-            .await?
-                == publication.event.payload["group_info_ref"]
-                    .as_str()
-                    .context("GroupInfo ref")?
-        );
-        Ok(())
-    }
-
-    async fn hold_tree(&self, publication: &Publication) -> Result<()> {
-        ensure!(
-            upload_public_blob(
-                &self.publisher.client,
-                &publication.realm,
-                &publication.tree
-            )
-            .await?
-                == publication.event.payload["ratchet_tree_ref"]
-                    .as_str()
-                    .context("tree ref")?
-        );
-        Ok(())
-    }
-
-    async fn refuse_missing_material(&self, publication: &Publication) -> Result<()> {
+    async fn refuse_inline_material(
+        &self,
+        publication: &Publication,
+        body: &Value,
+        code: arkret_wire::ErrorCode,
+    ) -> Result<()> {
         let governor_url = self
             .governor
             .station
@@ -257,18 +232,13 @@ impl Scene {
             .publisher
             .client
             .post("/_arkret/self/events")
-            .canonical_json(&crate::publication::initial_submission(
-                publication.event.clone(),
-                "",
-            )?)?
+            .canonical_json(body)?
             .send()
             .await?;
         let status = response.status();
         let problem: arkret_wire::Problem = response.json().await?;
         ensure!(
-            status == StatusCode::CONFLICT
-                && problem.status == 409
-                && problem.code() == "failed_precondition",
+            status.as_u16() == code.http_status() && problem.error_code() == Some(code),
             "expected missing-material refusal, got {status} {problem:?}"
         );
         let wire = serde_json::to_value(&problem)?;
@@ -292,51 +262,36 @@ impl Scene {
 
     async fn holding_variants(&self) -> Result<CaseExecutionResult> {
         let publication = crate::harness::heap_future(|| self.publication()).await?;
-        for name in ["neither_blob_held", "refused_genesis_resubmitted_unchanged"] {
-            self.refuse_missing_material(&publication).await?;
+        let mut body = serde_json::to_value(crate::publication::initial_submission(
+            publication.event.clone(),
+            "",
+        )?)?;
+        for name in [
+            "inline_material_omitted",
+            "refused_genesis_resubmitted_unchanged",
+        ] {
+            self.refuse_inline_material(
+                &publication,
+                &body,
+                arkret_wire::ErrorCode::SchemaViolation,
+            )
+            .await?;
             println!("[native-mls-variant] {HOLDING_CASE}/{name}");
         }
-        self.hold_info(&publication).await?;
-        self.refuse_missing_material(&publication).await?;
-        println!("[native-mls-variant] {HOLDING_CASE}/ratchet_tree_not_held");
-        self.hold_tree(&publication).await?;
-        let mut damaged = publication.tree.clone();
-        *damaged.last_mut().context("nonempty native ratchet tree")? ^= 1;
-        let damaged_ref =
-            upload_public_blob(&self.publisher.client, &publication.realm, &damaged).await?;
-        let original_ref = publication.event.payload["ratchet_tree_ref"]
-            .as_str()
-            .context("original tree ref")?
-            .to_owned();
-        let url = self
-            .forwarding
-            .station
-            .owned_database_url()
-            .context("forwarding database")?
-            .to_owned();
-        // Inject corruption into the forwarding Station's own local object mapping.
-        // The signed Event and the addressed Blob metadata remain unchanged.
-        let (url, original_ref, key) = tokio::task::spawn_blocking(move || -> Result<_> {
-            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            let key: String = db.query_one("SELECT storage_key FROM blobs WHERE id=$1", &[&original_ref])?.get(0);
-            ensure!(db.execute("UPDATE blobs SET storage_key=(SELECT storage_key FROM blobs WHERE id=$2) WHERE id=$1", &[&original_ref, &damaged_ref])? == 1);
-            Ok((url, original_ref, key))
-        }).await??;
-        self.refuse_missing_material(&publication).await?;
-        println!("[native-mls-variant] {HOLDING_CASE}/held_bytes_do_not_address_the_ref");
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            ensure!(
-                db.execute(
-                    "UPDATE blobs SET storage_key=$2 WHERE id=$1",
-                    &[&original_ref, &key]
-                )? == 1
-            );
-            Ok(())
-        })
-        .await??;
+        body["mls_group_state_material"] =
+            json!({"group_info_base64url":arkret_canonical::base64url_encode(&publication.info)});
+        self.refuse_inline_material(&publication, &body, arkret_wire::ErrorCode::SchemaViolation)
+            .await?;
+        println!("[native-mls-variant] {HOLDING_CASE}/ratchet_tree_member_omitted");
+        let mut tree = publication.tree.clone();
+        *tree.last_mut().context("nonempty native ratchet tree")? ^= 1;
+        body["mls_group_state_material"]["ratchet_tree_base64url"] =
+            json!(arkret_canonical::base64url_encode(&tree));
+        self.refuse_inline_material(&publication, &body, arkret_wire::ErrorCode::DigestMismatch)
+            .await?;
+        println!("[native-mls-variant] {HOLDING_CASE}/inline_bytes_do_not_address_the_ref");
         crate::harness::heap_future(|| self.submit(&publication)).await?;
-        println!("[native-mls-variant] {HOLDING_CASE}/both_blobs_held");
+        println!("[native-mls-variant] {HOLDING_CASE}/both_inline_members_valid");
         Ok(CaseExecutionResult {
             case_id: HOLDING_CASE.to_owned(),
             assertions: 5,
@@ -350,13 +305,18 @@ impl Scene {
         } else {
             None
         };
-        let result = submit_and_expect_commit(
-            &self.publisher.client,
-            &self.publisher.account,
-            self.publisher.device.as_str(),
-            &publication.event,
-        )
-        .await;
+        let result =
+            crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+                &self.publisher.client,
+                &self.publisher.account,
+                self.publisher.device.as_str(),
+                &publication.event,
+                &arkret_wire::MlsGroupStateMaterial::from_bytes(
+                    &publication.info,
+                    &publication.tree,
+                ),
+            )
+            .await;
         if let Some(directory) = directory {
             let after = self.submission_diagnostic(publication).await?;
             let name = hex::encode(arkret_canonical::sha256_bytes(
@@ -421,7 +381,7 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     let case = &fixture["cases"][0];
     ensure!(case["name"] == GENESIS_CASE);
     let variants = [
-        "forward_with_both_blobs_held",
+        "forward_with_inline_material",
         "group_state_material_serves_the_carried_bytes",
         "exact_replay_returns_the_original_commit",
     ];
@@ -436,8 +396,7 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     );
     let scene = crate::harness::heap_future(Scene::establish).await?;
     let publication = crate::harness::heap_future(|| scene.publication()).await?;
-    scene.hold_info(&publication).await?;
-    scene.hold_tree(&publication).await?;
+
     ensure!(scene.committed_and_blobs(&publication).await? == (0, 0));
     let commit = crate::harness::heap_future(|| scene.submit(&publication)).await?;
     println!("[native-mls-variant] {GENESIS_CASE}/{}", variants[0]);
@@ -505,10 +464,15 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
         .publisher
         .client
         .post("/_arkret/self/events")
-        .canonical_json(&crate::publication::initial_submission(
-            publication.event.clone(),
-            "",
-        )?)?
+        .canonical_json(
+            &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                publication.event.clone(),
+                arkret_wire::MlsGroupStateMaterial::from_bytes(
+                    &publication.info,
+                    &publication.tree,
+                ),
+            ),
+        )?
         .send()
         .await?;
     let status = response.status();
@@ -563,11 +527,11 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     for (index, expected) in [
         variants.as_slice(),
         [
-            "neither_blob_held",
+            "inline_material_omitted",
             "refused_genesis_resubmitted_unchanged",
-            "ratchet_tree_not_held",
-            "held_bytes_do_not_address_the_ref",
-            "both_blobs_held",
+            "ratchet_tree_member_omitted",
+            "inline_bytes_do_not_address_the_ref",
+            "both_inline_members_valid",
         ]
         .as_slice(),
     ]

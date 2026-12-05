@@ -768,7 +768,6 @@ pub(crate) fn message_revise_text_payload(target_event_id: &str, body: &str) -> 
             metadata: None,
             encrypted_metadata: None,
             reason: None,
-            mimi_provenance: None,
         },
         "message revise payload",
     )
@@ -781,7 +780,6 @@ pub(crate) fn message_redact_payload(target_event_id: &str, reason: Option<&str>
             track_name: None,
             reason: reason.map(ToOwned::to_owned),
             preserve: None,
-            mimi_provenance: None,
         },
         "message redact payload",
     )

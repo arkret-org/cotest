@@ -811,8 +811,37 @@ pub async fn submit_and_expect_commit(
     device: &str,
     event: &Event,
 ) -> Result<RealmCommit> {
+    submit_original(
+        client,
+        account,
+        device,
+        crate::publication::initial_submission(event.clone(), "")?,
+    )
+    .await
+}
+
+pub async fn submit_genesis_and_expect_commit(
+    client: &TestActorClient,
+    account: &AccountId,
+    device: &str,
+    event: &Event,
+    material: &arkret_wire::MlsGroupStateMaterial,
+) -> Result<RealmCommit> {
+    let submission = arkret_wire::EventAdmissionSubmission::with_genesis_material(
+        event.clone(),
+        material.clone(),
+    );
+    submit_original(client, account, device, submission).await
+}
+
+async fn submit_original(
+    client: &TestActorClient,
+    account: &AccountId,
+    device: &str,
+    submission: arkret_wire::EventAdmissionSubmission,
+) -> Result<RealmCommit> {
+    let event = &submission.event;
     ensure_human_producer(event, account, device)?;
-    let submission = crate::publication::initial_submission(event.clone(), "")?;
     ensure!(
         serde_json::to_value(&submission)?
             .get(EVIDENCE_MEMBER)

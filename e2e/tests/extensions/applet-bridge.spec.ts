@@ -2589,7 +2589,7 @@ async function rawInstallApplet(
 
 async function provisionAppletBot(request: APIRequestContext,signed: SignedPackage,realmId:string,idempotencyKey:string,options:{exerciseAuthoringKats?:boolean; botOperation?: RealmActorIdentity}): Promise<Record<string,unknown>> {
     const previewUrl=`${colandBaseUrl()}/_arkret/self/applets/${encodeURIComponent(signed.applet_package.applet_id)}/bots/provision/preview`;
-    const previewBody={effective_scope:{kind:"realm",realm_id:realmId},service_id:signed.applet_package.service_id,request_id:`${idempotencyKey}-bot`,display_name:"Applet Bot"};
+    const previewBody={effective_scope:{kind:"realm",realm_id:realmId},service_id:signed.applet_package.service_id,request_id:typedId("request"),display_name:"Applet Bot"};
     const serviceHeaders=(body:Record<string,unknown>,targetUri:string,key:string)=>signedAppletTransactionHeaders({body,targetUri,sourceServiceId:signed.applet_package.service_id,destinationServiceId:colandServiceId(),idempotencyKey:key,keyId:appletProducerKeyRef(signed),signingKey:signed.service_signing_private_key});
     const preview=await request.post(previewUrl,{headers:serviceHeaders(previewBody,previewUrl,`${idempotencyKey}-bot-preview`),data:canonicalJson(previewBody)});
     expect(preview.status(),await preview.text()).toBe(200);
@@ -3092,7 +3092,7 @@ async function buildGhostManagedActorCreation(args: {
       material: {
         inception:{did:args.ghostBuilt.did,scid:args.ghostBuilt.scid,versionId:args.ghostBuilt.versionId,entry:args.ghostBuilt.entry,didDocument:args.ghostBuilt.didDocument},
         control_seed_b64url:args.ghostBuilt.control_seed_b64url,
-        request_id:typedId("operation").split(":").at(-1)!,
+        request_id:typedId("request"),
       },
     },
   });

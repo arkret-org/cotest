@@ -55,8 +55,7 @@ pub(super) async fn execute() -> Result<CaseExecutionResult> {
 
 async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
     let mut base = crate::harness::heap_future(|| scene.publication()).await?;
-    scene.hold_info(&base).await?;
-    scene.hold_tree(&base).await?;
+
     scene.submit(&base).await?;
     let grant = grant_realm_actions(
         &scene.governor.controller,
@@ -140,11 +139,11 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
         tree,
         event,
     };
-    scene.hold_info(&candidate).await?;
-    scene.hold_tree(&candidate).await?;
+
     let request = PeerAuthorityForwardMlsRequestBody {
         branch: AuthorityForwardBranch::AuthorityForward,
         mls_submission: PeerMlsCommitSubmission {
+            mls_group_state_material: None,
             commit_event: candidate.event.clone(),
             welcomes: vec![],
             idempotency_key: UuidV7::new(uuid::Uuid::now_v7())?,

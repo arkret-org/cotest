@@ -60,8 +60,8 @@ pub(super) async fn publish(
     recovery: ContentRecoveryBinding,
     material: (Vec<u8>, Vec<u8>),
 ) -> Result<Event> {
-    let info = serde_json::from_value(upload(&member.client, &material.0).await?)?;
-    let tree = serde_json::from_value(upload(&member.client, &material.1).await?)?;
+    let info = arkret_wire::BlobRef::from_bytes(&material.0);
+    let tree = arkret_wire::BlobRef::from_bytes(&material.1);
     let payload = MlsCommitPayload::new(
         base.event_id.clone(),
         revision,
@@ -79,8 +79,13 @@ pub(super) async fn publish(
     ))
 }
 
-pub(super) async fn submit(member: &Member, event: &Event) -> Result<CommittedEventFullView> {
+pub(super) async fn submit(
+    member: &Member,
+    event: &Event,
+    public: arkret_wire::MlsGroupStateMaterial,
+) -> Result<CommittedEventFullView> {
     let body = MlsCommitSubmission {
+        mls_group_state_material: Some(public),
         commit_event: event.clone(),
         welcomes: vec![],
         idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
@@ -249,9 +254,14 @@ async fn rekey_group(
         candidate.public_group_state_bytes()?,
     )
     .await?;
-    let joined = submit(member, &event)
-        .await
-        .context("External Commit admission and retry")?;
+    let (info, tree) = candidate.public_group_state_bytes()?;
+    let joined = submit(
+        member,
+        &event,
+        arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree),
+    )
+    .await
+    .context("External Commit admission and retry")?;
     check_recovery_proof(database, &joined, &inventory.pcr_cut).await?;
     let mut tracker = arkret::MlsPublicGroupTracker::from_external(
         &candidate.public_group_state_bytes()?.0,
@@ -311,6 +321,7 @@ async fn rekey_group(
         ..recovery
     };
     let post = group.pending_public_group_state_bytes(&removal.commit, &binding)?;
+    let public = arkret_wire::MlsGroupStateMaterial::from_bytes(&post.0, &post.1);
     let cleanup = publish(
         member,
         &event,
@@ -321,7 +332,7 @@ async fn rekey_group(
         post,
     )
     .await?;
-    let final_view = submit(member, &cleanup)
+    let final_view = submit(member, &cleanup, public)
         .await
         .context("Remove Commit admission and retry")?;
     check_recovery_proof(database, &final_view, &inventory.pcr_cut).await?;

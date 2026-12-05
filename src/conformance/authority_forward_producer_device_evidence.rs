@@ -1455,6 +1455,7 @@ fn mls_forward(world: &World) -> Result<Value> {
         world.setup.event_created_at,
     )?;
     let submission = arkret_models_collaboration::content_history::PeerMlsCommitSubmission {
+        mls_group_state_material: None,
         commit_event,
         welcomes: vec![],
         approval_signatures: None,

@@ -381,9 +381,9 @@ impl World {
             "commit_base64url": arkret_canonical::base64url_encode(
                 format!("commit adding {}", adds.join(",")).as_bytes()
             ),
-            // The replication vector's published public-material references.
-            "group_info_ref": format!("ak:blob:sha256:{}", "3".repeat(64)),
-            "ratchet_tree_ref": format!("ak:blob:sha256:{}", "4".repeat(64)),
+            // The simulator binds its public-material bytes to their signed references.
+            "group_info_ref": arkret_wire::BlobRef::from_bytes(b"info"),
+            "ratchet_tree_ref": arkret_wire::BlobRef::from_bytes(b"tree"),
             "governance_binding": {
                 "effective_scope": self.scope,
                 "base_group_state_ref": base,
@@ -691,6 +691,9 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
     let event = world.commit_event(&adds)?;
     let welcomes = world.welcomes(&event, &adds)?;
     let submission: MlsCommitSubmission = MlsCommitSubmission {
+        mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+            b"info", b"tree",
+        )),
         approval_signatures: None,
 
         recovery_source: None,

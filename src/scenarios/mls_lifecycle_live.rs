@@ -30,7 +30,7 @@
 
 use std::time::Duration;
 
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use arkret::{
     ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsCommitPayload, MlsEndpointIdentity,
     MlsGovernanceBindingPayload, MlsKeyPackageRecord,
@@ -62,7 +62,6 @@ use crate::scenarios::_helpers::native_account::NativeAccountProvisioner;
 use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
     ActualAgentDeployment, actual_agent_deployment_configured,
 };
-use crate::scenarios::delivery_media::blob_upload_form;
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, database, membership_payload, standard_client, station_env,
     submit_and_expect_commit,
@@ -193,7 +192,13 @@ pub trait MlsClientObserver {
 
 #[async_trait::async_trait(?Send)]
 pub trait MlsGenesisObserver {
-    async fn before(&self, member: &Member, event: &mut Event, database_url: &str) -> Result<()>;
+    async fn before(
+        &self,
+        member: &Member,
+        event: &mut Event,
+        material: &arkret_wire::MlsGroupStateMaterial,
+        database_url: &str,
+    ) -> Result<()>;
     async fn after(&self, member: &Member, event: &Event, database_url: &str) -> Result<()>;
     async fn after_restart(&self, member: &Member) -> Result<()>;
 }
@@ -696,8 +701,9 @@ async fn run_lifecycle(
     };
     creator_leaf_authority.validate()?;
     let (group_info, tree) = alice_group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&alice.client, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&alice.client, &realm_id, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let mut genesis = alice
         .client
         .author_event(
@@ -714,13 +720,16 @@ async fn run_lifecycle(
         )
         .await?;
     if let Some(probe) = genesis_observer {
-        probe.before(&alice, &mut genesis, &database_url).await?;
+        probe
+            .before(&alice, &mut genesis, &genesis_public, &database_url)
+            .await?;
     }
-    submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &alice.client,
         &alice.account,
         alice.device.as_str(),
         &genesis,
+        &genesis_public,
     )
     .await?;
     if let Some(probe) = genesis_observer {
@@ -853,15 +862,14 @@ async fn run_lifecycle(
         MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
     let claimed_record = claimed_keypackage_record(&claim, &bob)?;
     let add = alice_group.add_member_with_governance_binding(&claimed_record, &add_binding)?;
-    let commit_payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        &alice_group,
-        genesis.event_id.clone(),
-        0,
-        &add.commit,
-        add_binding,
-    )
-    .await?;
+    let (commit_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &alice_group,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            add_binding,
+        )?;
     let commit_event = alice
         .client
         .author_event(
@@ -872,6 +880,7 @@ async fn run_lifecycle(
         .await?;
     let welcome = signed_welcome(&alice, &commit_event, &bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,
@@ -2039,56 +2048,27 @@ pub fn canonical(value: Value) -> Result<Value> {
     )?)
 }
 
-/// Publish the exact pending epoch's public material before authoring its Commit.
-pub async fn commit_payload_with_public_material(
-    client: &TestActorClient,
+/// Freeze the exact pending public bytes and bind their addresses into the signed payload.
+pub fn commit_payload_with_public_material(
     group: &ArkretMlsGroup,
     base_group_state_ref: EventId,
     covers_key_access_revision: u64,
     commit: &arkret_models_crypto::MlsCommitEnvelope,
     binding: MlsGovernanceBindingPayload,
-) -> Result<MlsCommitPayload> {
+) -> Result<(MlsCommitPayload, arkret_wire::MlsGroupStateMaterial)> {
     let (info, tree) = group.pending_public_group_state_bytes(commit, &binding)?;
-    let realm = group.scope().realm_id();
-    let upload = |bytes: Vec<u8>| async move {
-        let actual = upload_public_blob(client, realm, &bytes).await?;
-        let expected = format!("ak:blob:{}", arkret_canonical::sha256_digest(&bytes));
-        ensure!(
-            actual == expected,
-            "public MLS Blob reference differs from its exact bytes"
-        );
-        arkret_wire::BlobRef::new(actual).map_err(anyhow::Error::from)
-    };
-    let group_info_ref = upload(info).await?;
-    let ratchet_tree_ref = upload(tree).await?;
-    Ok(MlsCommitPayload::new(
+    let payload = MlsCommitPayload::new(
         base_group_state_ref,
         covers_key_access_revision,
         commit,
         binding,
-        group_info_ref,
-        ratchet_tree_ref,
-    )?)
-}
-
-/// Upload one public MLS state Blob bound to its Realm and return its address.
-pub async fn upload_public_blob(
-    client: &TestActorClient,
-    realm_id: &RealmId,
-    bytes: &[u8],
-) -> Result<String> {
-    let uploaded = expect_json(
-        client.post("/_arkret/self/blob/upload").multipart(
-            blob_upload_form(bytes, "application/octet-stream")?
-                .text("realm_id", realm_id.as_str().to_owned()),
-        ),
-        StatusCode::OK,
-    )
-    .await?;
-    uploaded["blob_ref"]
-        .as_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| anyhow!("Blob upload returned no blob_ref: {uploaded}"))
+        arkret_wire::BlobRef::from_bytes(&info),
+        arkret_wire::BlobRef::from_bytes(&tree),
+    )?;
+    Ok((
+        payload,
+        arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree),
+    ))
 }
 
 /// The claimed KeyPackage as the adder installs it from the claim record.

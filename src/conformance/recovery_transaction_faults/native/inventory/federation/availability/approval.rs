@@ -94,6 +94,7 @@ async fn shortfall_copies(database: &str, submission: &MlsCommitSubmission) -> R
 }
 
 pub(super) struct PendingAdd<'a> {
+    pub material: arkret_wire::MlsGroupStateMaterial,
     pub group: &'a mut ArkretMlsGroup,
     pub base: &'a MlsGroupValue,
     pub event: Event,
@@ -108,6 +109,7 @@ pub(super) async fn run(
     relay: crate::harness::ScanGapControl,
 ) -> Result<()> {
     let PendingAdd {
+        material,
         group,
         base,
         event,
@@ -118,6 +120,7 @@ pub(super) async fn run(
         .owned_database_url()
         .context("G database")?;
     let bare = MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         commit_event: event.clone(),
         welcomes: vec![welcome],
         idempotency_key: new_key()?,
@@ -284,15 +287,13 @@ async fn prepare_update(
         cut.current_key_access_revision,
     )?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
-    let payload = mls::commit_payload_with_public_material(
-        &committer.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         group,
         cut.current_mls_commit_event_ref.clone(),
         cut.current_key_access_revision,
         &update,
         binding,
-    )
-    .await?;
+    )?;
     let event = committer
         .client
         .author_event(
@@ -304,6 +305,7 @@ async fn prepare_update(
     Ok((
         cut,
         MlsCommitSubmission {
+            mls_group_state_material: Some(material.clone()),
             commit_event: event,
             welcomes: Vec::new(),
             idempotency_key: new_key()?,

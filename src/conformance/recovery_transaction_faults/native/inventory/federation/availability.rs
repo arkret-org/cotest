@@ -106,8 +106,10 @@ pub(super) async fn add_with_join(
         .claims
         .try_into()
         .map_err(|_| anyhow::anyhow!("ordinary admission did not issue exactly one KeyPackage"))?;
-    let (event, welcome) = prepare_add(owner, target, group, base, &record).await?;
-    let winner = welcome::submit_mls_commit(owner, &event, std::slice::from_ref(&welcome)).await?;
+    let (event, welcome, material) = prepare_add(owner, target, group, base, &record).await?;
+    let winner =
+        welcome::submit_mls_commit(&material, owner, &event, std::slice::from_ref(&welcome))
+            .await?;
     let (_, token) = welcome::wait_for_welcome(target, &welcome).await?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
@@ -184,7 +186,11 @@ async fn prepare_add(
     group: &mut ArkretMlsGroup,
     base: &MlsGroupValue,
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
-) -> Result<(Event, arkret_wire::MlsWelcomeDelivery)> {
+) -> Result<(
+    Event,
+    arkret_wire::MlsWelcomeDelivery,
+    arkret_wire::MlsGroupStateMaterial,
+)> {
     prepare_leaf_change(owner, target, group, base, claim, false).await
 }
 
@@ -195,7 +201,11 @@ async fn prepare_leaf_change(
     base: &MlsGroupValue,
     claim: &arkret_models_crypto::KeyPackageClaimRecord,
     replace: bool,
-) -> Result<(Event, arkret_wire::MlsWelcomeDelivery)> {
+) -> Result<(
+    Event,
+    arkret_wire::MlsWelcomeDelivery,
+    arkret_wire::MlsGroupStateMaterial,
+)> {
     let binding = MlsGovernanceBindingPayload::new(
         base.effective_scope.clone(),
         Some(base.current_mls_commit_event_ref.clone()),
@@ -209,15 +219,13 @@ async fn prepare_leaf_change(
     } else {
         group.add_member_with_governance_binding(&package, &binding)?
     };
-    let payload = mls::commit_payload_with_public_material(
-        &owner.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         group,
         base.current_mls_commit_event_ref.clone(),
         base.current_key_access_revision,
         &add.commit,
         binding,
-    )
-    .await?;
+    )?;
     let event = owner
         .client
         .author_event(
@@ -227,7 +235,7 @@ async fn prepare_leaf_change(
         )
         .await?;
     let welcome = mls::signed_welcome(owner, &event, target, &add.welcome)?;
-    Ok((event, welcome))
+    Ok((event, welcome, material))
 }
 
 async fn message(
@@ -332,15 +340,13 @@ async fn remove_candidate(
         std::slice::from_ref(&departed.actor),
         &binding,
     )?;
-    let payload = mls::commit_payload_with_public_material(
-        &author.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         group,
         head.clone(),
         base.current_key_access_revision,
         &remove.commit,
         binding,
-    )
-    .await?;
+    )?;
     let event = author
         .client
         .author_event(
@@ -350,6 +356,7 @@ async fn remove_candidate(
         )
         .await?;
     Ok(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,

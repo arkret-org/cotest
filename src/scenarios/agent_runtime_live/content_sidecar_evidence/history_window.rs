@@ -500,15 +500,14 @@ async fn remove_agent_leaf(
     let removed = group
         .remove_members_by_actor_with_governance_binding(std::slice::from_ref(&actor), &binding)?;
     ensure!(removed.removed_actors == [actor] && removed.removed_leaves.len() == 1);
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &owner.client,
-        group,
-        base.current_mls_commit_event_ref.clone(),
-        base.current_key_access_revision,
-        &removed.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            group,
+            base.current_mls_commit_event_ref.clone(),
+            base.current_key_access_revision,
+            &removed.commit,
+            binding,
+        )?;
     let mut event = owner
         .client
         .author_event(
@@ -519,7 +518,8 @@ async fn remove_agent_leaf(
         .await?;
     event.scope_ref = scope.clone();
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, owner.key.to_bytes())?;
-    crate::scenarios::cross_station_mls_welcome::submit_mls_commit(owner, &event, &[]).await?;
+    crate::scenarios::cross_station_mls_welcome::submit_mls_commit(&material, owner, &event, &[])
+        .await?;
     let accepted =
         crate::scenarios::mls_lifecycle_live::accepted_full_view(&owner.client, &event.event_id)
             .await?;

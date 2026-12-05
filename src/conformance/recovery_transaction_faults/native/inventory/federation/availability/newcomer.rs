@@ -184,7 +184,7 @@ async fn run_case(
             admission::claim(&peer, &third.station, &newcomer, &home.station, &admitted).await?;
         let mut candidate =
             ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
-        let (late, delivery) =
+        let (late, delivery, material) =
             prepare_add(&peer, &newcomer, &mut candidate, &base, &claims.claims[0]).await?;
         exchange(
             &owner,
@@ -223,6 +223,7 @@ async fn run_case(
             "unkeyed leave changed the accepted group"
         );
         let request = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            mls_group_state_material: Some(material.clone()),
             approval_signatures: None,
 
             recovery_source: None,
@@ -298,10 +299,11 @@ async fn run_case(
         // Exercise G's membership-generation check independently of C's
         // immutable forwarded attempt. Keep the original claim and RFC base.
         let mut stale_group = ArkretMlsGroup::restore_from_state_record(&snapshot)?;
-        let (stale, stale_welcome) =
+        let (stale, stale_welcome, material) =
             prepare_add(&peer, &newcomer, &mut stale_group, &base, &claims.claims[0]).await?;
         ensure!(stale.event_id != late.event_id);
         let stale_request = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            mls_group_state_material: Some(material.clone()),
             approval_signatures: None,
             recovery_source: None,
             commit_event: stale.clone(),
@@ -375,7 +377,7 @@ async fn run_case(
         let mut proposed =
             ArkretMlsGroup::restore_from_state_record(&peer_group.export_state_record()?)?;
         install_bindings(&mut proposed, &[&owner, &peer, &newcomer]).await?;
-        let (second_event, second_delivery) = prepare_leaf_change(
+        let (second_event, second_delivery, material) = prepare_leaf_change(
             &peer,
             &newcomer,
             &mut proposed,
@@ -386,6 +388,7 @@ async fn run_case(
         .await?;
         ensure!(second_event.event_id != winner.event.event_id);
         let repeated = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            mls_group_state_material: Some(material.clone()),
             approval_signatures: None,
             recovery_source: None,
             commit_event: second_event.clone(),

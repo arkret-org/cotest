@@ -102,6 +102,7 @@ pub(super) async fn run() -> Result<()> {
         let membership=crate::scenarios::mls_lifecycle_live::accepted_full_view(&alice.client,&join.event_id).await?;
         let peer_event=crate::harness::heap_future(||super::peer_events::exercise(&destination.station,&source.station,&membership)).await?;
         let peer_watch=crate::harness::heap_future(||super::peer_watch::exercise(&source.station,&destination.station,&alice,&bob,&realm)).await?;
+        let remote_mimi=crate::harness::heap_future(||super::mimi_message::reject_cross_station_device(&source.station,&destination.station,&alice,&bob,&realm)).await?;
         let bob_identity=bob.mls_identity()?;
         let material=bob_identity.key_package_record()?;
         let upload=bob_identity.signed_key_packages_upload_request(std::slice::from_ref(&material),bob.method.as_str())?;
@@ -133,7 +134,7 @@ pub(super) async fn run() -> Result<()> {
         let source_original=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;Ok(db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0))}).await??;
         ensure!(source_original["state"]=="claimed" && source_original["outcome"]==json!(issued),"source did not capture the destination's actual final original");
         let mls_add=crate::harness::heap_future(||super::mls_roster_claim::exercise(&source.station,&destination.station,&alice,&bob,bob_identity,roster,&issued)).await?;
-        Ok::<_,anyhow::Error>(json!({"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe().await?,"destination_description":bob.client.sdk().describe().await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"remote_mimi":remote_mimi,"mls_add":mls_add,"peer_watch":peer_watch,"peer_event":peer_event,"request":request,"issued":issued,"relay_pending":relay_pending,"source_original":source_original,"recovered":recovered,"query":query,"queried":queried,"material":material,"upload":upload,"uploaded":uploaded,"genesis":genesis,"membership":membership,"originals":originals,"source_description":alice.client.sdk().describe().await?,"destination_description":bob.client.sdk().describe().await?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,destination.coauth.server.native_process_identity()?,destination.station.native_process_identity()?]}))
     })).await;
     retain_attempt("peer-keypackage-claims", &observations)?;
     let mut artifact = result?;

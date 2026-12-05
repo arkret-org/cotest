@@ -1348,7 +1348,7 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
         EventKind::MlsCommit.as_str(),
         other_realm_stream.scope_ref.clone(),
         producer_actor()?,
-        json!({ "cotest_mls_commit": 1 }),
+        json!({ "cotest_mls_commit": 1, "group_info_ref": arkret_wire::BlobRef::from_bytes(b"info"), "ratchet_tree_ref": arkret_wire::BlobRef::from_bytes(b"tree") }),
         fixed_time(80),
     )?)?;
 
@@ -1357,6 +1357,9 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
         welcome_delivery(other_realm_stream, &commit_event, 2)?,
     ];
     let submission = MlsCommitSubmission {
+        mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+            b"info", b"tree",
+        )),
         approval_signatures: None,
 
         recovery_source: None,

@@ -92,9 +92,9 @@ async fn activate_rsvp_mls(client: &TestActorClient, realm_id: &str) -> Result<R
     let creator_leaf_authority =
         super::cross_station_mls_welcome::genesis_creator_leaf_authority(&mut group, &member)?;
     let (group_info, tree) = group.public_group_state_bytes()?;
-    let group_info_ref =
-        super::mls_lifecycle_live::upload_public_blob(client, &realm, &group_info).await?;
-    let tree_ref = super::mls_lifecycle_live::upload_public_blob(client, &realm, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis_payload = arkret::MlsGenesisPayload {
         cipher_suite: arkret::NonEmptyString::new(
             super::mls_lifecycle_live::ACTIVE_SUITE.to_owned(),
@@ -114,7 +114,17 @@ async fn activate_rsvp_mls(client: &TestActorClient, realm_id: &str) -> Result<R
             super::mls_lifecycle_live::canonical(serde_json::to_value(genesis_payload)?)?,
         )
         .await?;
-    let commit = submit_prepared_event(client, &genesis).await?;
+    let response = expect_json(
+        client.post("/_arkret/self/events").json(
+            &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                genesis.clone(),
+                genesis_public,
+            ),
+        ),
+        StatusCode::OK,
+    )
+    .await?;
+    let commit = accepted_commit(&response)?;
     ensure!(commit.event_ref == genesis.event_id);
     assert_committed(client, realm_id, &genesis.event_id).await?;
     super::message_mls_cross_station_live::install_bindings(&mut group, &[&member]).await?;

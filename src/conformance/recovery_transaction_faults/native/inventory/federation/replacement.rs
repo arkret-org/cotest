@@ -141,9 +141,13 @@ pub(super) async fn prepare_removal(
         signature_key: new_leaf.signature_key,
         device_authorize_event_id: Some(member.authorize_event_id.clone()),
     });
-    let joined = submit(member, &proposal)
-        .await
-        .context("remote governor admitting and replaying External Commit")?;
+    let joined = submit(
+        member,
+        &proposal,
+        MlsGroupStateMaterial::from_bytes(&info, &tree),
+    )
+    .await
+    .context("remote governor admitting and replaying External Commit")?;
     human::ensure_commit_signed_by(&joined.commit, governor)?;
     let mut group = candidate.install_accepted(&joined, bindings)?;
     let middle = successor(base, &joined)?;
@@ -213,9 +217,9 @@ impl PendingRemoval {
             proposal,
             remaining,
             indices,
-            ..
+            public,
         } = self;
-        let removed = submit(member, &proposal)
+        let removed = submit(member, &proposal, public)
             .await
             .context("remote governor admitting and replaying Remove")?;
         human::ensure_commit_signed_by(&removed.commit, governor)?;

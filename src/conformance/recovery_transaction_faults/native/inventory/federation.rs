@@ -145,8 +145,9 @@ async fn old_sidecar(
         .create_group_with_governance_binding(&scope, &binding)?;
     let creator = welcome::genesis_creator_leaf_authority(&mut group, member)?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let payload = json!({"cipher_suite":ACTIVE_SUITE,"group_info_ref":mls::upload_public_blob(&member.client,&realm,&info).await?,
-       "ratchet_tree_ref":mls::upload_public_blob(&member.client,&realm,&tree).await?,"creator_leaf_authority":creator,"governance_binding":binding,
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let payload = json!({"cipher_suite":ACTIVE_SUITE,"group_info_ref":arkret_wire::BlobRef::from_bytes(&info).to_string(),
+       "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree).to_string(),"creator_leaf_authority":creator,"governance_binding":binding,
        "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())});
     let mut event = member
         .client
@@ -154,11 +155,12 @@ async fn old_sidecar(
         .await?;
     event.scope_ref = scope;
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
-    let receipt = human::submit_and_expect_commit(
+    let receipt = human::submit_genesis_and_expect_commit(
         &member.client,
         &member.account,
         member.device.as_str(),
         &event,
+        &genesis_public,
     )
     .await?;
     human::ensure_commit_signed_by(&receipt, &home.station)?;
@@ -340,15 +342,13 @@ async fn run_at_stations(
             && old.signature_key.as_str()
                 == arkret_canonical::base64url_encode(h.key.verifying_key().as_bytes())
     );
-    let payload = mls::commit_payload_with_public_material(
-        &g.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         &group,
         genesis.event_id.clone(),
         0,
         &add.commit,
         binding,
-    )
-    .await?;
+    )?;
     let info = payload.group_info_ref().to_string();
     let tree = payload.ratchet_tree_ref().to_string();
     let locally_available: i64 = query(&h_db, move |db| {
@@ -382,7 +382,8 @@ async fn run_at_stations(
             | "federated_roster_byte_limit"
     ) {
         let winner =
-            welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery)).await?;
+            welcome::submit_mls_commit(&material, &g, &event, std::slice::from_ref(&delivery))
+                .await?;
         human::ensure_commit_signed_by(&winner, &governor.station)?;
         let (_, acknowledgement_token) = welcome::wait_for_welcome(&h, &delivery).await?;
         let accepted = accepted_full_view(&h.client, &event.event_id).await?;
@@ -522,7 +523,7 @@ async fn run_at_stations(
         .await
         .context("unresolved claim with both Stations online")?;
     fixture.server.stop_external_process().await?;
-    let winner = welcome::submit_mls_commit(&g, &event, std::slice::from_ref(&delivery))
+    let winner = welcome::submit_mls_commit(&material, &g, &event, std::slice::from_ref(&delivery))
         .await
         .context("winning Add while H is unreachable")?;
     human::ensure_commit_signed_by(&winner, &governor.station)?;

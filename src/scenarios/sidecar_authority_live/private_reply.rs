@@ -266,15 +266,14 @@ async fn admit_and_consume(
         &arkret::mls_key_package_record_from_claim(selected)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &controller.client,
-        group,
-        predecessor.event_id.clone(),
-        if current.is_some() { revision } else { 0 },
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            group,
+            predecessor.event_id.clone(),
+            if current.is_some() { revision } else { 0 },
+            &add.commit,
+            binding,
+        )?;
     let mut event = controller
         .client
         .author_event(
@@ -322,6 +321,7 @@ async fn admit_and_consume(
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
 
                 recovery_source: None,

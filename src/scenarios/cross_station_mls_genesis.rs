@@ -7,12 +7,11 @@
 //!
 //! 1. Alice on X creates an invite-only Realm; Bob, whose Account lives on Y, accepts her directed
 //!    Invite through Y and is granted `ak.mls.genesis`.
-//! 2. Bob's Genesis naming Blobs Y does not hold is refused by Y itself with a bare
-//!    `failed_precondition`; X never commits it. Y answers Bob's read of the later grant from its
-//!    own typed current, while Alice's Invite before his join and every read by Eve, a Y Account
-//!    outside the Realm, are not found.
-//! 3. Bob uploads the epoch-0 GroupInfo and ratchet tree to Y bound to the Realm (Eve's Realm-bound
-//!    upload is `capability_denied`) and submits his Genesis there. Y forwards it with
+//! 2. Bob's Genesis missing inline material is refused by Y with `schema_violation`; X never
+//!    commits it. Y answers Bob's read of the later grant from its own typed current, while Alice's
+//!    Invite before his join and every read by Eve, a Y Account outside the Realm, are not found.
+//! 3. Bob submits his Genesis with the epoch-0 GroupInfo and ratchet tree inline. Eve's separate
+//!    Realm-bound media upload is refused. Y forwards Bob's Genesis with
 //!    `mls_group_state_material`, X verifies the content addresses and the RFC 9420 public state,
 //!    commits it under its own signature and replicates the Commit back to Y.
 //! 4. X serves the exact two Blobs through `ak.peer.mls.read.group_state_material.v1` to Y; Bob
@@ -55,7 +54,6 @@ use crate::scenarios::human_device_producer_live::{
 use crate::scenarios::identity_test_support::{
     HARNESS_INTERNAL_AUTHORITY_SECRET, create_human_actor_profile,
 };
-use crate::scenarios::mls_lifecycle_live::upload_public_blob;
 
 const GROUP: &str = "cross-station-mls-genesis";
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002501";
@@ -80,10 +78,13 @@ fn blob_ref(bytes: &[u8]) -> String {
 async fn submit_raw(
     client: &TestActorClient,
     event: &arkret_wire::Event,
+    material: Option<&arkret_wire::MlsGroupStateMaterial>,
 ) -> Result<(StatusCode, Value)> {
+    let mut submission = crate::publication::initial_submission(event.clone(), "")?;
+    submission.mls_group_state_material = material.cloned();
     let response = client
         .post("/_arkret/self/events")
-        .canonical_json(&crate::publication::initial_submission(event.clone(), "")?)?
+        .canonical_json(&submission)?
         .send()
         .await?;
     let status = response.status();
@@ -91,11 +92,7 @@ async fn submit_raw(
     Ok((status, body))
 }
 
-/// Upload `bytes` as one of the member's own content-addressed Blobs on its
-/// Account Station (`ak.self.blob.*`), the store the forwarding Station reads
-/// the Genesis material from, bound to `realm_id` through the
-/// `blob_upload_request_body` form member, and return the status and problem
-/// or outcome body.
+/// Exercise the independent Realm-bound media upload permission.
 async fn realm_bound_upload(
     client: &TestActorClient,
     realm_id: &RealmId,
@@ -313,8 +310,8 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     creator_leaf_authority.validate()?;
     let (group_info, tree) = mls_group.public_group_state_bytes()?;
 
-    // (2) A Genesis naming Blobs Y does not hold stops at Y.
-    let unheld = bob
+    // (2) A Genesis missing its inline publication stops at Y.
+    let missing_material = bob
         .author_event(
             &realm,
             EventKind::MlsGenesis.as_str(),
@@ -326,20 +323,23 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
             )?,
         )
         .await?;
-    let (status, body) = submit_raw(&bob, &unheld).await?;
+    let (status, body) = submit_raw(&bob, &missing_material, None).await?;
     ensure!(
-        status == StatusCode::CONFLICT
+        status.as_u16() == arkret_wire::ErrorCode::SchemaViolation.http_status()
             && body["type"]
                 .as_str()
-                .is_some_and(|kind| kind.ends_with("/failed_precondition"))
+                .is_some_and(|kind| kind.ends_with("/schema_violation"))
             && body.get("reason_code").is_none(),
-        "a Genesis whose Blobs Y does not hold was not a bare failed_precondition: {status} {body}"
+        "a Genesis missing inline material was not a schema violation: {status} {body}"
     );
-    ensure_never_committed(&alice, &unheld.event_id, std::time::Duration::from_secs(2)).await?;
+    ensure_never_committed(
+        &alice,
+        &missing_material.event_id,
+        std::time::Duration::from_secs(2),
+    )
+    .await?;
 
-    // (3) Bob uploads both Blobs to Y bound to the Realm, which Y admits
-    //     from his joined membership in its typed current; Eve's upload bound
-    //     to the same Realm is refused. The forwarded Genesis carries them.
+    // (3) Eve cannot upload into the Realm. Bob submits both byte strings inline.
     let (status, refused) = realm_bound_upload(&eve, &realm_id, &group_info).await?;
     ensure!(
         status == StatusCode::FORBIDDEN
@@ -348,12 +348,8 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
                 .is_some_and(|kind| kind.ends_with("/capability_denied")),
         "a non-member's Realm-bound upload on Y was not capability_denied: {status} {refused}"
     );
-    let group_info_ref = upload_public_blob(&bob, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&bob, &realm_id, &tree).await?;
-    ensure!(
-        group_info_ref == blob_ref(&group_info) && tree_ref == blob_ref(&tree),
-        "the uploaded Blob refs are not the content addresses"
-    );
+    let group_info_ref = blob_ref(&group_info);
+    let tree_ref = blob_ref(&tree);
     let genesis = bob
         .author_event(
             &realm,
@@ -366,7 +362,16 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
             )?,
         )
         .await?;
-    let genesis_commit = submit_and_expect_commit(&bob, &bob_account, BOB_DEVICE, &genesis).await?;
+    let public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let genesis_commit =
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &bob,
+            &bob_account,
+            BOB_DEVICE,
+            &genesis,
+            &public,
+        )
+        .await?;
     ensure_commit_signed_by(&genesis_commit, governance)?;
     ensure_same_commit(
         &genesis_commit,
@@ -477,7 +482,7 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     );
 
     // The byte-identical Genesis again returns its original Commit.
-    let (status, replay) = submit_raw(&bob, &genesis).await?;
+    let (status, replay) = submit_raw(&bob, &genesis, Some(&public)).await?;
     ensure!(
         status == StatusCode::OK,
         "the exact Genesis replay was refused: {status} {replay}"
@@ -492,6 +497,15 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
             } if *commit == genesis_commit
         ),
         "the exact Genesis replay did not return its original Commit: {replay:?}"
+    );
+    let changed = arkret_wire::MlsGroupStateMaterial::from_bytes(b"changed", &tree);
+    let (status, refusal) = submit_raw(&bob, &genesis, Some(&changed)).await?;
+    ensure!(
+        status.as_u16() == arkret_wire::ErrorCode::DuplicateConflict.http_status()
+            && refusal["type"]
+                .as_str()
+                .is_some_and(|ty| ty.ends_with("/duplicate_conflict")),
+        "changed Genesis material returned {status} {refusal}"
     );
     drop(coauth);
     Ok(())
@@ -616,8 +630,9 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
     };
     creator_leaf_authority.validate()?;
     let (group_info, tree) = mls_group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&alice, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&alice, &realm_id, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis = alice
         .author_event(
             &realm,
@@ -631,7 +646,14 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
         )
         .await?;
     let genesis_commit =
-        submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &genesis).await?;
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &alice,
+            &alice_account,
+            ALICE_DEVICE,
+            &genesis,
+            &genesis_public,
+        )
+        .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     ensure_same_commit(
         &genesis_commit,

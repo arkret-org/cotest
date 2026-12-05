@@ -64,14 +64,21 @@ fn authored(
     .expect_verifiable())
 }
 
-async fn submit(controller: &TestActorClient, event: &Event) -> Result<arkret_wire::RealmCommit> {
+async fn submit(
+    controller: &TestActorClient,
+    event: &Event,
+    material: Option<arkret_wire::MlsGroupStateMaterial>,
+) -> Result<arkret_wire::RealmCommit> {
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
                 .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
                 .body(arkret_canonical::canonical_json_bytes(
-                    &arkret_wire::EventAdmissionSubmission::new(event.clone()),
+                    &arkret_wire::EventAdmissionSubmission {
+                        mls_group_state_material: material,
+                        ..arkret_wire::EventAdmissionSubmission::new(event.clone())
+                    },
                 )?),
             StatusCode::OK,
         )
@@ -84,24 +91,6 @@ async fn submit(controller: &TestActorClient, event: &Event) -> Result<arkret_wi
         } if commit.event_ref == event.event_id => Ok(commit),
         other => bail!("submitted Event did not commit: {other:?}"),
     }
-}
-
-pub(super) async fn blob(
-    controller: &TestActorClient,
-    bytes: &[u8],
-) -> Result<arkret_wire::BlobRef> {
-    let value = expect_json(
-        controller.post("/_arkret/self/blob/upload").multipart(
-            crate::scenarios::delivery_media::blob_upload_form(bytes, "application/octet-stream")?,
-        ),
-        StatusCode::OK,
-    )
-    .await?;
-    Ok(arkret_wire::BlobRef::new(
-        value["blob_ref"]
-            .as_str()
-            .context("unbound public MLS Blob")?,
-    )?)
 }
 
 async fn capture_claim_diagnostics(
@@ -204,8 +193,8 @@ pub(super) async fn send_controller_add(
             authorization_event_ref: principal.founding_authorize_event_id.clone(),
         };
     let (info, tree) = controller.public_group_state_bytes()?;
-    let info_ref = blob(controller_client, &info).await?;
-    let tree_ref = blob(controller_client, &tree).await?;
+    let info_ref = arkret_wire::BlobRef::from_bytes(&info);
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
     let created_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let genesis = authored(
         controller_client,
@@ -221,7 +210,12 @@ pub(super) async fn send_controller_add(
         created_at,
         None,
     )?;
-    submit(controller_client, &genesis).await?;
+    submit(
+        controller_client,
+        &genesis,
+        Some(arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree)),
+    )
+    .await?;
     let mut claim_entropy = [0_u8; 16];
     getrandom::fill(&mut claim_entropy)
         .map_err(|error| anyhow::anyhow!("Direct claim entropy: {error}"))?;
@@ -291,22 +285,20 @@ pub(super) async fn send_controller_add(
         &arkret::mls_key_package_record_from_claim(claim)?,
         &binding,
     )?;
+    let (commit_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &controller,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            binding,
+        )?;
     let commit = authored(
         controller_client,
         recipient.controller,
         "ak.mls.commit",
         scope.clone(),
-        serde_json::to_value(
-            crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-                controller_client,
-                &controller,
-                genesis.event_id.clone(),
-                0,
-                &add.commit,
-                binding,
-            )
-            .await?,
-        )?,
+        serde_json::to_value(commit_payload)?,
         Utc::now(),
         Some(&founded.create_ref),
     )?;
@@ -346,6 +338,7 @@ pub(super) async fn send_controller_add(
         &principal.device_signing_key,
     )?;
     let submission: arkret_wire::MlsCommitSubmission = arkret_wire::MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,
@@ -591,7 +584,7 @@ pub(super) async fn join(
         Utc::now(),
         Some(&founded.create_ref),
     )?;
-    let binding_commit = submit(controller_client, &controller_bound).await?;
+    let binding_commit = submit(controller_client, &controller_bound, None).await?;
     let mut agent_bound = agent_session.author_scoped_event(
         arkret_wire::EventKind::DirectConversationBound,
         scope,

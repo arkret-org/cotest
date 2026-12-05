@@ -94,7 +94,7 @@ struct AppletRealmActorAuthorFixture {
     inception: Value,
     control_seed_b64url: String,
     content_backup_private_key_b64url: arkret_models_crypto::SecretBytes,
-    request_id: String,
+    request_id: arkret_wire::RequestId,
     service_signing_seed_b64url: String,
     service_verification_method: DidUrl,
     station_id: DidCoreId,
@@ -102,25 +102,37 @@ struct AppletRealmActorAuthorFixture {
     station_public_jwk: Value,
 }
 
-/// Author one current RealmActor Event; never reconstruct the retired bundle.
-pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
-    let input: AppletRealmActorAuthorFixture = serde_json::from_value(input)?;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppletAuthoringPreviewFixture {
+    authoring_request: Value,
+    applet_package: arkret::AppletPackage,
+    service_verification_method: DidUrl,
+    station_id: DidCoreId,
+    station_verification_method: DidUrl,
+    station_public_jwk: Value,
+}
+
+fn validate_applet_authoring_preview(
+    input: &AppletAuthoringPreviewFixture,
+    require_fresh: bool,
+) -> Result<std::result::Result<arkret::AppletManagedActorAuthoringRequest, Value>> {
     let failure = |status, error| json!({"status":status,"error":error});
     let request: arkret::AppletManagedActorAuthoringRequest =
         match serde_json::from_value(input.authoring_request.clone()) {
             Ok(value) => value,
-            Err(_) => return Ok(failure(400, "authoring_request_coordinate_mismatch")),
+            Err(_) => return Ok(Err(failure(400, "authoring_request_coordinate_mismatch"))),
         };
     let now = canonical::normalize_timestamp_canonical(Utc::now());
-    if request.issued_at >= request.expires_at || now >= request.expires_at {
-        return Ok(failure(410, "authoring_request_expired"));
+    if request.issued_at >= request.expires_at || (require_fresh && now >= request.expires_at) {
+        return Ok(Err(failure(410, "authoring_request_expired")));
     }
     if request.validate_bindings().is_err()
         || request.issued_at > now
         || request.governance_station_id != input.station_id
         || request.basis.service_id() != &input.applet_package.service_id
     {
-        return Ok(failure(400, "authoring_request_coordinate_mismatch"));
+        return Ok(Err(failure(400, "authoring_request_coordinate_mismatch")));
     }
     let station_key = input
         .station_public_jwk
@@ -137,7 +149,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
             )
             .is_err()
     {
-        return Ok(failure(400, "authoring_request_proof_invalid"));
+        return Ok(Err(failure(400, "authoring_request_proof_invalid")));
     }
     let basis = &input.authoring_request["basis"];
     if basis["applet_id"] != json!(input.applet_package.applet_id)
@@ -145,8 +157,37 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         || input.service_verification_method
             != input.applet_package.webhook_signature_policy.key_ref
     {
-        return Ok(failure(400, "authoring_request_coordinate_mismatch"));
+        return Ok(Err(failure(400, "authoring_request_coordinate_mismatch")));
     }
+    Ok(Ok(request))
+}
+
+/// Validate a signed author request against a persisted original without reauthoring.
+pub fn applet_realm_actor_replay(input: Value) -> Result<Value> {
+    let input: AppletAuthoringPreviewFixture = serde_json::from_value(input)?;
+    Ok(match validate_applet_authoring_preview(&input, false)? {
+        Ok(_) => json!({"verified": true}),
+        Err(error) => error,
+    })
+}
+
+/// Author one current RealmActor Event; never reconstruct the retired bundle.
+pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
+    let input: AppletRealmActorAuthorFixture = serde_json::from_value(input)?;
+    let preview = AppletAuthoringPreviewFixture {
+        authoring_request: input.authoring_request,
+        applet_package: input.applet_package,
+        service_verification_method: input.service_verification_method,
+        station_id: input.station_id,
+        station_verification_method: input.station_verification_method,
+        station_public_jwk: input.station_public_jwk,
+    };
+    let request = match validate_applet_authoring_preview(&preview, true)? {
+        Ok(request) => request,
+        Err(error) => return Ok(error),
+    };
+    let basis = &preview.authoring_request["basis"];
+    let now = canonical::normalize_timestamp_canonical(Utc::now());
     let document: arkret_models_identity::DidDocument =
         serde_json::from_value(input.inception["didDocument"].clone())?;
     let entry = input.inception["entry"].clone();
@@ -187,7 +228,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     };
     let mut candidate = json!({
         "schema":arkret::RealmActorCreatePayload::SCHEMA,"actor_id":actor,
-        "applet_id":input.applet_package.applet_id,"service_id":input.applet_package.service_id,
+        "applet_id":preview.applet_package.applet_id,"service_id":preview.applet_package.service_id,
         "actor_role":if request.purpose == arkret::AppletManagedActorPurpose::ProvisionBot {"bot"}else{"ghost"},
         "request_id":input.request_id,"creation_scope":scope,
         "registration_ref":basis["registration_event_ref"],"creation_authorization_ref":basis["authorization_ref"],
@@ -205,7 +246,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     if request.purpose == arkret::AppletManagedActorPurpose::ProvisionGhost {
         candidate["external_ref"] = basis["external_ref"].clone();
     } else if basis["request_id"] != candidate["request_id"] {
-        return Ok(failure(400, "authoring_request_coordinate_mismatch"));
+        return Ok(json!({"status":400,"error":"authoring_request_coordinate_mismatch"}));
     }
     let transcript: arkret::RealmActorCreationTranscript =
         serde_json::from_value(candidate.clone())?;
@@ -220,14 +261,14 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     let signer = arkret_signatures::Ed25519PayloadSigner::new(
         signing_key_from_seed(&input.service_signing_seed_b64url)?,
         Did::new(
-            input
+            preview
                 .service_verification_method
                 .as_str()
                 .split('#')
                 .next()
                 .context("service DID absent")?,
         )?,
-        input.service_verification_method,
+        preview.service_verification_method,
     );
     let event = arkret::author_realm_actor_create(
         serde_json::from_value(candidate)?,
@@ -366,7 +407,7 @@ mod realm_actor_fixture_tests {
             "registration_event_ref":arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[42;32]),
             "authorization_ref":arkret_wire::GrantId::from_event_id(&arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[43;32])),
             "registration_epoch_evidence":evidence,"package_digest":package.package_digest});
-        let request_id = "01234567890123456789012345678901";
+        let request_id = "ak:request:01904100-0000-7000-8000-aaaaaaaaaaaa";
         if ghost {
             basis["external_ref"] =
                 json!({"protocol":"bridge","instance_id":"fixture","external_id":"external-user"});

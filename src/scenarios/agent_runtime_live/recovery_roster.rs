@@ -23,7 +23,6 @@ pub(super) fn operations() -> Vec<&'static str> {
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
         ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
         ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
-        ServiceOperationId::SELF_BLOB_UPLOAD_CREATE_V1,
         "ak.event.read",
     ]
 }
@@ -465,8 +464,8 @@ async fn publish(
     recovery: ContentRecoveryBinding,
     public: (Vec<u8>, Vec<u8>),
 ) -> Result<CommittedEventFullView> {
-    let info = super::direct_mls_evidence::blob(&agent.runtime, &public.0).await?;
-    let tree = super::direct_mls_evidence::blob(&agent.runtime, &public.1).await?;
+    let info = arkret_wire::BlobRef::from_bytes(&public.0);
+    let tree = arkret_wire::BlobRef::from_bytes(&public.1);
     let payload = MlsCommitPayload::new(
         base.current_mls_commit_event_ref.clone(),
         base.current_key_access_revision,
@@ -483,6 +482,9 @@ async fn publish(
         vec![],
     )?;
     let submission = arkret_wire::MlsCommitSubmission {
+        mls_group_state_material: Some(arkret_wire::MlsGroupStateMaterial::from_bytes(
+            &public.0, &public.1,
+        )),
         commit_event: event.clone(),
         welcomes: vec![],
         approval_signatures: None,

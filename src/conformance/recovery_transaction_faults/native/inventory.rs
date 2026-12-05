@@ -94,9 +94,10 @@ pub(crate) async fn activate(
         &mut group, owner,
     )?;
     let (info, tree) = group.public_group_state_bytes()?;
+    let public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = json!({
-        "cipher_suite":ACTIVE_SUITE, "group_info_ref":upload(client,&info).await?,
-        "ratchet_tree_ref":upload(client,&tree).await?, "governance_binding":binding,
+        "cipher_suite":ACTIVE_SUITE, "group_info_ref":arkret_wire::BlobRef::from_bytes(&info),
+        "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree), "governance_binding":binding,
         "creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     });
     let event = if &client
@@ -112,11 +113,12 @@ pub(crate) async fn activate(
             .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)
             .await?
     };
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         client,
         account,
         owner.device.as_str(),
         &event,
+        &public,
     )
     .await?;
     let accepted = accepted_full_view(client, &event.event_id).await?;

@@ -2292,15 +2292,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         };
     creator_leaf_authority.validate()?;
     let (group_info, tree) = controller_group.public_group_state_bytes()?;
-    let group_info_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &controller,
-        &joined_realm,
-        &group_info,
-    )
-    .await?;
-    let tree_ref =
-        crate::scenarios::mls_lifecycle_live::upload_public_blob(&controller, &joined_realm, &tree)
-            .await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis = controller
         .author_event(
             joined_realm.as_str(),
@@ -2315,11 +2309,12 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             }))?,
         )
         .await?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &controller,
         &controller_account,
         CONTROLLER_DEVICE,
         &genesis,
+        &genesis_public,
     )
     .await?;
 
@@ -2332,15 +2327,14 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     )?;
     let add_record = arkret::mls_key_package_record_from_claim(&add_claim)?;
     let add = controller_group.add_member_with_governance_binding(&add_record, &add_binding)?;
-    let commit_payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &controller,
-        &controller_group,
-        genesis.event_id.clone(),
-        0,
-        &add.commit,
-        add_binding,
-    )
-    .await?;
+    let (commit_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &controller_group,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            add_binding,
+        )?;
     let commit_event = controller
         .author_event(
             joined_realm.as_str(),
@@ -2389,6 +2383,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
 
                 recovery_source: None,

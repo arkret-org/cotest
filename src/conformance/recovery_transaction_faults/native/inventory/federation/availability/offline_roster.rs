@@ -159,9 +159,11 @@ pub(super) async fn run(
     let [entry] = batch.claims.as_slice() else {
         anyhow::bail!("one recipient required")
     };
-    let (event, delivery) = prepare_add(&committer, &target, &mut cs, &base, entry).await?;
+    let (event, delivery, material) =
+        prepare_add(&committer, &target, &mut cs, &base, entry).await?;
     if let Some(relay) = &approval_relay {
         let candidate = super::approval::PendingAdd {
+            material: material.clone(),
             group: &mut cs,
             base: &base,
             event,
@@ -177,6 +179,7 @@ pub(super) async fn run(
         );
         eprintln!("Oversize fixture: complete signed Add Event {signed_size} bytes");
         let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+            mls_group_state_material: Some(material.clone()),
             approval_signatures: None,
             recovery_source: None,
             commit_event: event.clone(),
@@ -226,8 +229,13 @@ pub(super) async fn run(
         return Ok(());
     }
     h.station.stop_external_process().await?;
-    let winner =
-        welcome::submit_mls_commit(&committer, &event, std::slice::from_ref(&delivery)).await?;
+    let winner = welcome::submit_mls_commit(
+        &material,
+        &committer,
+        &event,
+        std::slice::from_ref(&delivery),
+    )
+    .await?;
     human::ensure_commit_signed_by(&winner, &g.station)?;
     ensure!(winner.committed_at < entry.claim_attestation.expires_at);
     human::wait_for_committed(&committer.client, &event.event_id).await?;

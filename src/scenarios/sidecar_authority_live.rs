@@ -20,7 +20,7 @@ use crate::scenarios::human_device_producer_live::{
     submit_and_expect_commit,
 };
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
-use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, canonical, upload_public_blob};
+use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, canonical};
 
 const GROUP: &str = "sidecar-authority-live";
 
@@ -502,8 +502,9 @@ async fn run_with_options(
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = genesis_creator_leaf_authority(&mut group, &controller)?;
     let (group_info, tree) = group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&controller.client, &realm, &group_info).await?;
-    let tree_ref = upload_public_blob(&controller.client, &realm, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let mut genesis=controller.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),canonical(json!({
         "cipher_suite":ACTIVE_SUITE,"group_info_ref":group_info_ref,"ratchet_tree_ref":tree_ref,
         "governance_binding":binding,"creator_leaf_authority":leaf,
@@ -513,19 +514,26 @@ async fn run_with_options(
     crate::harness::refresh_typed_event_proof(&mut genesis)?;
     if let Some(probe) = observer {
         probe
-            .before(&controller, &mut genesis, &database.connect_url)
+            .before(
+                &controller,
+                &mut genesis,
+                &genesis_public,
+                &database.connect_url,
+            )
             .await?;
     }
     if let Some(probe) = sync_observer {
         probe.before_genesis(&controller, &scope).await?;
     }
-    let accepted_genesis = submit_and_expect_commit(
-        &controller.client,
-        &controller.account,
-        controller.device.as_str(),
-        &genesis,
-    )
-    .await?;
+    let accepted_genesis =
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &controller.client,
+            &controller.account,
+            controller.device.as_str(),
+            &genesis,
+            &genesis_public,
+        )
+        .await?;
     if let Some(probe) = sync_observer {
         probe
             .after_genesis(

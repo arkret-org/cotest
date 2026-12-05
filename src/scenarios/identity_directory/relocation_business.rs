@@ -97,6 +97,7 @@ fn resolution_submission(
         serde_json::to_value(payload)?,
     );
     Ok(EventAdmissionSubmission {
+        mls_group_state_material: None,
         mls_join_admission_receipt: None,
         membership_compensation_delegation: None,
         event,
@@ -368,6 +369,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         other
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
+                mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
                 event: forged.clone(),
@@ -383,6 +385,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         other
             .post("/_arkret/self/events")
             .canonical_json(&EventAdmissionSubmission {
+                mls_group_state_material: None,
                 mls_join_admission_receipt: None,
                 membership_compensation_delegation: None,
                 event: forged,

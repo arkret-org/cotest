@@ -137,10 +137,11 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let [creator]=leaves.as_slice() else {anyhow::bail!("MLS genesis must have the exact founding leaf")};
         let creator_authority=MlsGenesisCreatorLeafAuthority { leaf_signature_key_base64url:creator.signature_key.clone(),endpoint:MlsWelcomeRecipientEndpoint::Device { device_id:alice.device.clone() },authorization_event_ref:alice.authorize_event_id.clone() };
         let (info,tree)=alice_group.public_group_state_bytes()?;
-        let info_ref=mls::upload_public_blob(&alice.client,&realm,&info).await?;
-        let tree_ref=mls::upload_public_blob(&alice.client,&realm,&tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+        let info_ref=arkret_wire::BlobRef::from_bytes(&info).to_string();
+        let tree_ref=arkret_wire::BlobRef::from_bytes(&tree).to_string();
         let genesis=alice.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),mls::canonical(json!({"cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,"governance_binding":genesis_binding,"creator_leaf_authority":creator_authority,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}))?).await?;
-        crate::scenarios::human_device_producer_live::submit_and_expect_commit(&alice.client,&alice.account,alice.device.as_str(),&genesis).await?;
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(&alice.client,&alice.account,alice.device.as_str(),&genesis, &genesis_public).await?;
         crate::scenarios::message_mls_cross_station_live::install_bindings(&mut alice_group,&[&alice]).await?;
         let base=crate::scenarios::agent_runtime_live::current_group(&alice.client,&scope).await?;
         ensure!(base.genesis_event_ref==genesis.event_id && base.epoch==0,"native first-leaf claim does not reference the accepted MLS Genesis");
@@ -162,10 +163,11 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("mls_add_welcome", line!());
         let add_binding=MlsGovernanceBindingPayload::new(scope.clone(),Some(genesis.event_id.clone()),0,1,0)?;
         let add=alice_group.add_member_with_governance_binding(&mls::claimed_keypackage_record(claim,&bob)?,&add_binding)?;
-        let payload=mls::commit_payload_with_public_material(&alice.client,&alice_group,genesis.event_id.clone(),0,&add.commit,add_binding).await?;
+        let (payload, material) = mls::commit_payload_with_public_material(&alice_group,genesis.event_id.clone(),0,&add.commit,add_binding)?;
         let commit_event=alice.client.author_event(realm.as_str(),EventKind::MlsCommit.as_str(),mls::canonical(serde_json::to_value(payload)?)?).await?;
         let welcome=mls::signed_welcome(&alice,&commit_event,&bob,&add.welcome)?;
         let submission=SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+    mls_group_state_material: Some(material.clone()),
     approval_signatures: None,
 
     recovery_source: None,

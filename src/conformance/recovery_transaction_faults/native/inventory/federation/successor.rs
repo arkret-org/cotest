@@ -46,15 +46,13 @@ pub(super) async fn remove_old_leaf(
     )?;
     let remove =
         group.remove_members_by_leaf_indices_with_governance_binding(&[old_leaf], &binding)?;
-    let payload = mls::commit_payload_with_public_material(
-        &member.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         group,
         add.event.event_id.clone(),
         base.current_key_access_revision,
         &remove.commit,
         binding,
-    )
-    .await?;
+    )?;
     let event = member
         .client
         .author_event(
@@ -64,7 +62,7 @@ pub(super) async fn remove_old_leaf(
         )
         .await?;
     home.stop_external_process().await?;
-    let winner = welcome::submit_mls_commit(member, &event, &[]).await?;
+    let winner = welcome::submit_mls_commit(&material, member, &event, &[]).await?;
     let accepted = accepted_full_view(&member.client, &event.event_id).await?;
     human::ensure_commit_signed_by(&winner, governor)?;
     verify_original(&accepted, member)?;

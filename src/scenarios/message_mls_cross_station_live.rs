@@ -19,13 +19,12 @@ use crate::scenarios::cross_station_mls_welcome::{
     claim_for, genesis_creator_leaf_authority, join_through_invite, publish_one, wait_for_welcome,
 };
 use crate::scenarios::human_device_producer_live::{
-    create_realm_with_join_rule, database, ensure_commit_signed_by, station_env,
-    submit_and_expect_commit, wait_for_committed,
+    create_realm_with_join_rule, database, ensure_commit_signed_by, station_env, wait_for_committed,
 };
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use crate::scenarios::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
-    post_json, signed_welcome, upload_public_blob,
+    post_json, signed_welcome,
 };
 
 mod call_holders;
@@ -602,8 +601,9 @@ async fn run_at_two_stations_inner(
     )?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut alice_group, &alice)?;
     let (info, tree) = alice_group.public_group_state_bytes()?;
-    let info_ref = upload_public_blob(&alice.client, &realm_id, &info).await?;
-    let tree_ref = upload_public_blob(&alice.client, &realm_id, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info_ref = arkret_wire::BlobRef::from_bytes(&info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis_payload = arkret::MlsGenesisPayload {
         cipher_suite: arkret::NonEmptyString::new(ACTIVE_SUITE.to_owned())
             .map_err(anyhow::Error::msg)?,
@@ -622,13 +622,15 @@ async fn run_at_two_stations_inner(
             canonical(serde_json::to_value(genesis_payload)?)?,
         )
         .await?;
-    let genesis_commit = submit_and_expect_commit(
-        &alice.client,
-        &alice.account,
-        alice.device.as_str(),
-        &genesis,
-    )
-    .await?;
+    let genesis_commit =
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &alice.client,
+            &alice.account,
+            alice.device.as_str(),
+            &genesis,
+            &genesis_public,
+        )
+        .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
     ensure!(
@@ -675,15 +677,14 @@ async fn run_at_two_stations_inner(
         &claimed_keypackage_record(&claim.claims[0], &bob)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        &alice_group,
-        genesis.event_id.clone(),
-        0,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &alice_group,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            binding,
+        )?;
     let commit_event = alice
         .client
         .author_event(
@@ -694,6 +695,7 @@ async fn run_at_two_stations_inner(
         .await?;
     let welcome = signed_welcome(&alice, &commit_event, &bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,

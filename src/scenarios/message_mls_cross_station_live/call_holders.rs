@@ -95,15 +95,14 @@ pub(super) async fn add_other(
         &claimed_keypackage_record(&claim.claims[0], other)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &sender.client,
-        sender_group,
-        base.current_mls_commit_event_ref.clone(),
-        base.current_key_access_revision,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            sender_group,
+            base.current_mls_commit_event_ref.clone(),
+            base.current_key_access_revision,
+            &add.commit,
+            binding,
+        )?;
     let event = sender
         .client
         .author_event(
@@ -114,6 +113,7 @@ pub(super) async fn add_other(
         .await?;
     let welcome = signed_welcome(sender, &event, other, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,

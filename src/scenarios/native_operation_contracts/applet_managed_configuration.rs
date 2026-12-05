@@ -181,6 +181,7 @@ async fn submit_creation(
     key: &str,
 ) -> Result<(u16, Value)> {
     let submission = SelfAuthoritySubmitRequestBody::Event(EventAdmissionSubmission {
+        mls_group_state_material: None,
         mls_join_admission_receipt: None,
         membership_compensation_delegation: None,
         event: event.clone(),
@@ -369,7 +370,9 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     let bot_request = AppletBotPreviewRequestBody {
         service_id: service.package.service_id.clone(),
         effective_scope: effective_scope.clone(),
-        request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+        request_id: arkret_identifiers::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
+            "ak:request:",
+        ))?,
         display_name: Some("Preview only Bot".into()),
     };
     let bot: AppletBotPreviewResponseBody = serde_json::from_value(
@@ -404,6 +407,18 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         &registration_event,
         &grant_event,
     )?;
+    let bot_event = source_event(&service, &governor.station, &bot.authoring_request).await?;
+    let candidate: arkret_models_integration::RealmActorCreatePayload =
+        serde_json::from_value(serde_json::to_value(&bot_event.payload)?)?;
+    ensure!(
+        bot.authoring_request
+            .basis
+            .bot()
+            .is_some_and(|basis| basis.request_id == bot_request.request_id)
+            && candidate.request_id == bot_request.request_id
+            && candidate.creation_transcript().request_id == candidate.request_id,
+        "Bot create candidate did not preserve its original signed preview request ID"
+    );
     let ghost_event = source_event(&service, &governor.station, &ghost.authoring_request).await?;
     let ghost_replay = source_event(&service, &governor.station, &ghost.authoring_request).await?;
     let after_previews = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
@@ -507,7 +522,8 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         .await?,
     )?;
     ensure!(
-        pending_status.status == ManagementReviewStatus::Pending
+        pending.expires_at > ghost.authoring_request.expires_at
+            && pending_status.status == ManagementReviewStatus::Pending
             && pending_status.target_digest == pending.target_digest,
         "status changed the target or exposed approval"
     );

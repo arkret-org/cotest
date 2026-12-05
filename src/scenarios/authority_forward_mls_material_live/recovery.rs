@@ -91,8 +91,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         publisher: old,
     };
     let publication = crate::harness::heap_future(|| scene.publication()).await?;
-    scene.hold_info(&publication).await?;
-    scene.hold_tree(&publication).await?;
+
     scene.submit(&publication).await?;
     let grant = grant_realm_actions(
         &scene.governor.controller,
@@ -179,13 +178,14 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         &governance,
     )?;
     let (info, tree) = candidate.public_group_state_bytes()?;
+    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = MlsCommitPayload::new(
         original.event.event_id.clone(),
         base.current_key_access_revision,
         candidate.commit(),
         governance,
-        BlobRef::new(upload_public_blob(&member.client, &publication.realm, &info).await?)?,
-        BlobRef::new(upload_public_blob(&member.client, &publication.realm, &tree).await?)?,
+        arkret_wire::BlobRef::from_bytes(&info),
+        arkret_wire::BlobRef::from_bytes(&tree),
     )?
     .with_recovery_binding(binding)?;
     let event = member
@@ -199,6 +199,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
     let request =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material),
                 commit_event: event.clone(),
                 welcomes: vec![],
                 idempotency_key: UuidV7::new(uuid::Uuid::now_v7())?,

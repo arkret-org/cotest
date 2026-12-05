@@ -81,6 +81,30 @@ async fn signed_post_with_mutation(
     provider_override: Option<&str>,
     tamper: Option<&str>,
 ) -> Result<(StatusCode, Value)> {
+    signed_post_from(
+        server,
+        server,
+        path,
+        room,
+        provider,
+        body,
+        provider_override,
+        tamper,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn signed_post_from(
+    server: &ArkretServer,
+    source: &ArkretServer,
+    path: &str,
+    room: Option<&str>,
+    provider: &str,
+    body: &Value,
+    provider_override: Option<&str>,
+    tamper: Option<&str>,
+) -> Result<(StatusCode, Value)> {
     use arkret_signatures::http_signature::{
         Component, ContentDigest, ContentDigestAlgorithm, SignedRequestParts, canonical_message,
         format_signature_input_component_list, parse_signature_input, sign_message,
@@ -109,7 +133,7 @@ async fn signed_post_with_mutation(
         ("content-type".into(), "application/json".into()),
         ("content-digest".into(), digest.clone()),
         ("provider-id".into(), provider.to_owned()),
-        ("source-service-id".into(), server.service_id().to_string()),
+        ("source-service-id".into(), source.service_id().to_string()),
         (
             "destination-service-id".into(),
             server.service_id().to_string(),
@@ -136,7 +160,7 @@ async fn signed_post_with_mutation(
             serde_json::from_slice(&body)?;
         for (name, value) in [
             ("idempotency-key", claim.claim_request_id.to_string()),
-            ("source-trust-domain", server.trust_domain().to_string()),
+            ("source-trust-domain", source.trust_domain().to_string()),
             (
                 "destination-trust-domain",
                 server.trust_domain().to_string(),
@@ -152,7 +176,7 @@ async fn signed_post_with_mutation(
             Some("future_window") => 61,
             _ => 0,
         };
-    let keyid = format!("{}#notary-key", server.service_did());
+    let keyid = format!("{}#notary-key", source.service_did());
     let input = format!(
         "{};created={now};expires={};keyid=\"{keyid}\";alg=\"ed25519\"",
         format_signature_input_component_list("sig1", &covered)?,
@@ -170,7 +194,7 @@ async fn signed_post_with_mutation(
         },
         &parsed,
     )?;
-    let signature = sign_message(&transcript, &server.federation_signing_key()?);
+    let signature = sign_message(&transcript, &source.federation_signing_key()?);
     if tamper == Some("wire-whitespace-stale-digest") {
         body.insert(0, b' ');
     }
@@ -267,11 +291,10 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let provider = directory.directory().mimi.provider_id.as_str();
     let room = format!("{provider}/rooms/{strand}");
     let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
-    let content = arkret_canonical::canonical_json_bytes(
-        &json!({"content":{"kind":"m.text","body":"from actual facade"},"thread_id":strand}),
-    )?;
-    let body = json!({"sender_actor_id":member.actor,"device_id":member.device,
-        "ciphertext":{"content_type":"application/mimi-content","payload":arkret_canonical::base64url_encode(&content),"ciphertext_digest":arkret_canonical::sha256_digest(&content)}});
+    let original=member.client.author_event(&realm,EventKind::MessageCreate.as_str(),json!({
+        "strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("from actual facade")
+    })).await?;
+    let body = json!({"sender_actor_id":member.actor,"sender_endpoint":{"kind":"device","device_id":member.device},"event_submission":{"event":original}});
     let migration = migration_matrix(&member, &db.connect_url, &realm, &strand, provider).await?;
     let mut accepted_ref = None;
     let mut migrating_ref = None;
@@ -289,7 +312,8 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         }
         accepted_ref = Some(commit);
         let before = counts(&db.connect_url, &realm).await?;
-        let (status, result) = signed_post(server, &path, &room, provider, &body).await?;
+        let (status, result) =
+            signed_post(server, &path, &room, server.service_id().as_str(), &body).await?;
         ensure!(!status.is_success(), "observer message accepted");
         ensure!(
             result["reason_code"] == "mimi_observer_write_forbidden",
@@ -328,20 +352,25 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     )
     .await?;
     record(&mut admission, "hub_binding_passes_observer_guard", 1);
-    let follower_room_id = format!("{strand}-follower");
+    let follower_room_id = member.client.create_strand(&realm, "MIMI follower").await?;
     let follower_room = format!("{provider}/rooms/{follower_room_id}");
     let follower = member.client.author_event(&realm, EventKind::MimiRoomBinding.as_str(), json!({
         "profile":"ak.profile.mimi_interop.v1", "mimi_room_uri":follower_room,
-        "binding_scope":{"realm_id":realm,"strand_id":strand}, "hub_provider_id":server.service_id(),
+        "binding_scope":{"realm_id":realm,"strand_id":follower_room_id}, "hub_provider_id":server.service_id(),
         "local_provider_role":"follower","status":"accepted"
     })).await?;
     submit_and_expect_commit(&member.client, &member.account, DEVICE, &follower).await?;
+    let follower_event=member.client.author_event(&realm,EventKind::MessageCreate.as_str(),json!({
+        "strand_id":follower_room_id,"track_name":"discussion","content":arkret::ContentBlock::text("from follower")
+    })).await?;
+    let mut follower_body = body.clone();
+    follower_body["event_submission"]["event"] = json!(follower_event);
     let (follower_status, follower_result) = signed_post(
         server,
         &format!("/_arkret/open/mimi/strands/{follower_room_id}/messages"),
         &follower_room,
-        provider,
-        &body,
+        server.service_id().as_str(),
+        &follower_body,
     )
     .await?;
     ensure!(
@@ -354,14 +383,12 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         .context("MIMI service Event id")?;
     let url = db.connect_url.clone();
     let event_ref = event_ref.to_owned();
-    let service = server.service_id().clone();
+    let original = json!(original);
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
         let row=db.query_one("SELECT e.envelope FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE c.commit_json->>'event_ref'=$1 AND e.state='committed'",&[&event_ref])?;
         let envelope:Value=row.get(0);
-        ensure!(envelope["actor_id"]==serde_json::to_value(arkret_wire::ActorId::service(service))?,"facade relabeled its service actor");
-        ensure!(envelope.get("executed_by").is_none(),"facade forged delegated actor");
-        ensure!(envelope["producer_proof"]["verification_method"].is_string(),"Service Event lacks its real proof");
+        ensure!(envelope==original,"facade changed the signed native Event");
         Ok(())
     }).await??;
     // An E2EE migration reuses a GroupInfo that the native MLS unit has
@@ -377,23 +404,21 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         &mut mls, &member,
     )?;
     let (info, tree) = mls.public_group_state_bytes()?;
-    let info_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &member.client,
-        scope.realm_id(),
-        &info,
-    )
-    .await?;
-    let tree_ref = crate::scenarios::mls_lifecycle_live::upload_public_blob(
-        &member.client,
-        scope.realm_id(),
-        &tree,
-    )
-    .await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info_ref = arkret_wire::BlobRef::from_bytes(&info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis=member.client.author_event(&realm,EventKind::MlsGenesis.as_str(),json!({
         "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
         "governance_binding":governance,"creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     })).await?;
-    submit_and_expect_commit(&member.client, &member.account, DEVICE, &genesis).await?;
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+        &member.client,
+        &member.account,
+        DEVICE,
+        &genesis,
+        &genesis_public,
+    )
+    .await?;
     let group_id = scope.canonical_mls_group_id()?;
     let mut native_binding = json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
         "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":server.service_id(),
@@ -435,7 +460,6 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         .await?;
     submit_and_expect_commit(&member.client, &member.account, DEVICE, &native).await?;
     for mutation in ["verified_group_info", "binding_group", "current_scope"] {
-        let message = json!({"content":{"kind":"m.text","body":"must reject"},"thread_id":strand,"governance_binding":governance});
         let other_scope = arkret_wire::ScopeRef::Realm {
             realm_id: arkret_wire::RealmId::from_event_id(&genesis.event_id),
         };
@@ -503,26 +527,28 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             None
         };
         let room_id = if mutation == "binding_group" {
-            format!("{strand}-wrong-group")
+            member
+                .client
+                .create_strand(&realm, "MIMI mismatched group")
+                .await?
         } else {
             strand.clone()
         };
         let addressed_room = format!("{provider}/rooms/{room_id}");
         if mutation == "binding_group" {
             let wrong=member.client.author_event(&realm,EventKind::MimiRoomBinding.as_str(),json!({
-                "profile":"ak.profile.mimi_interop.v1","mimi_room_uri":addressed_room,"binding_scope":{"realm_id":realm,"strand_id":strand},
+                "profile":"ak.profile.mimi_interop.v1","mimi_room_uri":addressed_room,"binding_scope":{"realm_id":realm,"strand_id":room_id},
                 "hub_provider_id":server.service_id(),"local_provider_role":"hub","status":"accepted","mls_group_id":other_group})).await?;
             submit_and_expect_commit(&member.client, &member.account, DEVICE, &wrong).await?;
         }
-        let encoded = arkret_canonical::canonical_json_bytes(&message)?;
-        let rejected = json!({"sender_actor_id":member.actor,"device_id":member.device,"mls_group_id":claimed_group,"epoch":"0",
-            "ciphertext":{"content_type":"application/mimi-content","payload":arkret_canonical::base64url_encode(&encoded),"ciphertext_digest":arkret_canonical::sha256_digest(&encoded)}});
+        let rejected_event=member.client.author_event(&realm,EventKind::MessageRedact.as_str(),json!({"message_id":arkret_wire::MessageId::from_event_id(&serde_json::from_value(result["event_ref"].clone())?)})).await?;
+        let rejected = json!({"sender_actor_id":member.actor,"sender_endpoint":{"kind":"device","device_id":member.device},"event_submission":{"event":rejected_event},"mls_group_id":claimed_group});
         let before = counts(&db.connect_url, &realm).await?;
         let (status, result) = signed_post(
             server,
             &format!("/_arkret/open/mimi/strands/{room_id}/messages"),
             &addressed_room,
-            provider,
+            server.service_id().as_str(),
             &rejected,
         )
         .await?;

@@ -14,8 +14,7 @@
 //!    binding Y recorded.
 //! 3. Carol, now a member, adds Dave the same way: X signs her forwarded Commit, Y holds its exact
 //!    bytes and queues Dave's Welcome, and Dave joins at epoch 2. Carol and Dave read the Commits
-//!    they join from on Y, from Y's own typed current, although Bob and Carol authored them; the
-//!    Genesis Blobs are uploaded to Y bound to the Realm.
+//!    they join from on Y, from Y's own typed current, although Bob and Carol authored them.
 //! 4. Alice on X claims one of Dave's KeyPackages at Y through X's durable relay: Y executes the
 //!    claim as its destination, X answers the stored outcome and replays it exactly, Dave reads it
 //!    on Y, Y replays the exact peer command and answers its query, another digest under the same
@@ -67,7 +66,7 @@ use crate::scenarios::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claim_request_between,
     claim_request_between_scoped, claim_request_to, claimed_keypackage_record, fresh_uuid_v7,
     json_equal, post_bytes_at, post_claim, post_json, post_json_at, problem_type,
-    recipient_welcomes, signed_welcome, upload_public_blob,
+    recipient_welcomes, signed_welcome,
 };
 use crate::scenarios::protocol_payloads::account_summary::{account_frames, listed_row};
 
@@ -490,11 +489,13 @@ pub(crate) async fn wait_for_recipient_welcome_within(
 }
 
 pub(crate) async fn submit_mls_commit(
+    material: &arkret_wire::MlsGroupStateMaterial,
     member: &Member,
     commit_event: &arkret_wire::Event,
     welcomes: &[MlsWelcomeDelivery],
 ) -> Result<arkret_wire::RealmCommit> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,
@@ -558,15 +559,14 @@ async fn forwarded_add(
         &claimed_keypackage_record(&outcome.claims[0], added)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &adder.client,
-        adder_group,
-        base.clone(),
-        0,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            adder_group,
+            base.clone(),
+            0,
+            &add.commit,
+            binding,
+        )?;
     let commit_event = adder
         .client
         .author_event(
@@ -576,7 +576,13 @@ async fn forwarded_add(
         )
         .await?;
     let welcome = signed_welcome(adder, &commit_event, added, &add.welcome)?;
-    let commit = submit_mls_commit(adder, &commit_event, std::slice::from_ref(&welcome)).await?;
+    let commit = submit_mls_commit(
+        &material,
+        adder,
+        &commit_event,
+        std::slice::from_ref(&welcome),
+    )
+    .await?;
     Ok((commit_event, welcome, outcome, bytes, commit))
 }
 
@@ -906,8 +912,9 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         .create_group_with_governance_binding(&scope, &genesis_binding)?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut bob_group, &bob)?;
     let (group_info, tree) = bob_group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&bob.client, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&bob.client, &realm_id, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis = bob
         .client
         .author_event(
@@ -924,7 +931,14 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         )
         .await?;
     let genesis_commit =
-        submit_and_expect_commit(&bob.client, &bob.account, BOB_DEVICE, &genesis).await?;
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &bob.client,
+            &bob.account,
+            BOB_DEVICE,
+            &genesis,
+            &genesis_public,
+        )
+        .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     wait_for_committed(&bob.client, &genesis.event_id).await?;
 
@@ -1150,8 +1164,9 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         .create_group_with_governance_binding(&scope, &genesis_binding)?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut alice_group, &alice)?;
     let (group_info, tree) = alice_group.public_group_state_bytes()?;
-    let group_info_ref = upload_public_blob(&alice.client, &realm_id, &group_info).await?;
-    let tree_ref = upload_public_blob(&alice.client, &realm_id, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info).to_string();
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis = alice
         .client
         .author_event(
@@ -1168,7 +1183,14 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         )
         .await?;
     let genesis_commit =
-        submit_and_expect_commit(&alice.client, &alice.account, ALICE_DEVICE, &genesis).await?;
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+            &alice.client,
+            &alice.account,
+            ALICE_DEVICE,
+            &genesis,
+            &genesis_public,
+        )
+        .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     let _ = publish_one(&carol).await?;
     let current = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
@@ -1180,15 +1202,14 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         &claimed_keypackage_record(&claim.claims[0], &carol)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        &alice_group,
-        genesis.event_id.clone(),
-        0,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &alice_group,
+            genesis.event_id.clone(),
+            0,
+            &add.commit,
+            binding,
+        )?;
     let commit_event = alice
         .client
         .author_event(
@@ -1198,7 +1219,13 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
         )
         .await?;
     let welcome = signed_welcome(&alice, &commit_event, &carol, &add.welcome)?;
-    let commit = submit_mls_commit(&alice, &commit_event, std::slice::from_ref(&welcome)).await?;
+    let commit = submit_mls_commit(
+        &material,
+        &alice,
+        &commit_event,
+        std::slice::from_ref(&welcome),
+    )
+    .await?;
     ensure_commit_signed_by(&commit, x)?;
     wait_for_welcome(&carol, &welcome).await?;
     let claim_id = claim.claims[0].claim_id.clone();

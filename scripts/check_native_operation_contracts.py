@@ -1367,19 +1367,23 @@ def actor_private(evidence):
 def mimi_message(evidence):
     request = evidence["request"]
     event = evidence["committed"]["event"]
-    container = decoded_json(request["ciphertext"]["payload"])
+    envelope = decoded_json(request["ciphertext"]["payload"])
     receipt = evidence["mapping_receipt"]
-    require(bool(evidence["plaintext_base64url"]) and event["payload"]["encrypted_content"] == container["encrypted_content"] and
-            "content" not in event["payload"] and event["actor_id"] != request["sender_actor_id"],
-            "MIMI did not retain an actual decryptable encrypted envelope and facade authorship")
-    provenance = event["payload"]["mimi_provenance"]
-    require(provenance["attributed_sender_actor_id"] == request["sender_actor_id"] and
-            provenance["attributed_sender_device_id"] == request["device_id"] and
-            provenance["room_binding_ref"] == evidence["binding"]["event"]["event_id"] and
-            provenance["source_envelope_digest"] == "sha256:" + canonical_digest(request) and
-            receipt["arkret_event_id"] == event["event_id"] == evidence["response"]["event_ref"] and
-            receipt["original_envelope_digest"] == provenance["source_envelope_digest"] and bool(receipt["proof"]),
-            "MIMI mapping has no exact native receipt, accepted binding or sender attribution")
+    endpoint = request["sender_endpoint"]
+    require(bool(evidence["plaintext_base64url"]) and
+            event == request["event_submission"]["event"] and
+            event["actor_id"] == request["sender_actor_id"] and
+            event["producer_proof"]["verification_method"].split("#")[-1] == endpoint["device_id"] and
+            event["payload"]["encrypted_content"] == envelope and "content" not in event["payload"] and
+            request["ciphertext"]["ciphertext_digest"] == "sha256:" + canonical_digest(envelope),
+            "MIMI lost the participant-signed original or substituted its encrypted slot")
+    require(receipt["arkret_event_id"] == event["event_id"] == evidence["response"]["event_ref"] and
+            receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
+            receipt["mimi_room_uri"] == evidence["binding"]["event"]["payload"]["mimi_room_uri"] and
+            receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(
+                {key: value for key, value in receipt.items() if key != "proof"}) and
+            bool(receipt["proof"]["jws"]),
+            "MIMI receipt did not bind its admitted original and room")
 
 
 def watch_audit(evidence):
@@ -1617,6 +1621,16 @@ def peer_keypackage_claims(evidence):
             "peer claim lacks real admitted participants, target bytes or independent authority closures")
     peer_events(evidence["peer_event"], evidence["observations"])
     peer_watch(evidence["peer_watch"], evidence["observations"])
+    remote = evidence["remote_mimi"]
+    missing, unbound = remote["attempts"]
+    require(remote["source"] != remote["destination"] and remote["effects"] == [0, 0, 0] and
+            missing["request"]["event_submission"]["event"] == remote["event"] and
+            "producer_device_evidence" not in missing["request"] and
+            missing["response"]["type"].endswith("/schema_violation") and
+            unbound["response"]["type"].endswith("/dependency_missing") and
+            unbound["request"]["producer_device_evidence"] and
+            missing["request"] == {k:v for k,v in unbound["request"].items() if k != "producer_device_evidence"},
+            "cross-Station MIMI accepted absent or peer-only Device evidence")
     mls_roster_claim(evidence["mls_add"], evidence)
 
 

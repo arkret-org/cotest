@@ -4,7 +4,7 @@ use arkret_models_collaboration::sidecar_operations::*;
 
 use super::*;
 use crate::harness::CanonicalJsonBody;
-use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, upload_public_blob};
+use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member};
 use crate::scenarios::sidecar_authority_live::private_reply::{self, JoinObserver};
 
 mod first_publication;
@@ -302,8 +302,9 @@ async fn other_controller_content(
         &controller,
     )?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let info = upload_public_blob(&client, realm, &info).await?;
-    let tree = upload_public_blob(&client, realm, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info = arkret_wire::BlobRef::from_bytes(&info).to_string();
+    let tree = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let mut genesis = client
         .author_event(
             realm.as_str(),
@@ -319,11 +320,12 @@ async fn other_controller_content(
         &mut genesis,
         controller.key.to_bytes(),
     )?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &client,
         &account,
         client.device_id.as_str(),
         &genesis,
+        &genesis_public,
     )
     .await?;
     let state =
@@ -503,15 +505,14 @@ async fn advance_epoch_material(
         view.mls_context.participant_authority_digest,
     )?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &controller.client,
-        group,
-        base.current_mls_commit_event_ref.clone(),
-        base.current_key_access_revision,
-        &update,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            group,
+            base.current_mls_commit_event_ref.clone(),
+            base.current_key_access_revision,
+            &update,
+            binding,
+        )?;
     let mut event = controller
         .client
         .author_event(
@@ -536,6 +537,7 @@ async fn advance_epoch_material(
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
 
                 recovery_source: None,
@@ -2359,8 +2361,9 @@ async fn exercise_sidecar(
         &controller,
     )?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let info = upload_public_blob(client, &realm, &info).await?;
-    let tree = upload_public_blob(client, &realm, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info = arkret_wire::BlobRef::from_bytes(&info).to_string();
+    let tree = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let mut genesis = client.author_event(realm.as_str(), "ak.mls.genesis", json!({
         "cipher_suite":ACTIVE_SUITE,"group_info_ref":info,"ratchet_tree_ref":tree,"governance_binding":binding,"creator_leaf_authority":leaf,
         "created_at":arkret_canonical::format_timestamp_canonical(Utc::now())})).await?;
@@ -2369,11 +2372,12 @@ async fn exercise_sidecar(
         &mut genesis,
         controller.key.to_bytes(),
     )?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         client,
         &deployment.account,
         &client.device_id,
         &genesis,
+        &genesis_public,
     )
     .await?;
     if matches!(case, SidecarCase::AgentFirst) {

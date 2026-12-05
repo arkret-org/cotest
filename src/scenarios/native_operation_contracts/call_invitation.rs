@@ -172,18 +172,18 @@ pub(crate) async fn mls_pair(
         alice,
     )?;
     let (info, tree) = sender.public_group_state_bytes()?;
-    let tree_ref: arkret_wire::BlobRef = mls::upload_public_blob(&alice.client, realm, &tree)
-        .await?
-        .parse()?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let tree_ref: arkret_wire::BlobRef = arkret_wire::BlobRef::from_bytes(&tree);
     let genesis = alice.client.author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), mls::canonical(json!({
-        "cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":mls::upload_public_blob(&alice.client, realm, &info).await?,
+        "cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":arkret_wire::BlobRef::from_bytes(&info).to_string(),
         "ratchet_tree_ref":tree_ref,"governance_binding":binding,"creator_leaf_authority":creator,"created_at":arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now())
     }))?).await?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &alice.client,
         &alice.account,
         alice.device.as_str(),
         &genesis,
+        &genesis_public,
     )
     .await?;
     let accepted_genesis = mls::accepted_full_view(&alice.client, &genesis.event_id).await?;
@@ -229,15 +229,13 @@ pub(crate) async fn mls_pair(
         &mls::claimed_keypackage_record(&claim.claims[0], bob)?,
         &binding,
     )?;
-    let payload = mls::commit_payload_with_public_material(
-        &alice.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         &sender,
         genesis.event_id.clone(),
         0,
         &add.commit,
         binding,
-    )
-    .await?;
+    )?;
     let event = alice
         .client
         .author_event(
@@ -248,6 +246,7 @@ pub(crate) async fn mls_pair(
         .await?;
     let welcome = mls::signed_welcome(alice, &event, bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(arkret_wire::MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,

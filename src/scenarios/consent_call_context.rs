@@ -14,12 +14,10 @@ use super::cross_station_mls_welcome::{
     claim_first_leaf, genesis_creator_leaf_authority, join_through_invite, publish_one,
     wait_for_welcome,
 };
-use super::human_device_producer_live::{
-    create_realm_with_join_rule, grant_realm_actions, submit_and_expect_commit,
-};
+use super::human_device_producer_live::{create_realm_with_join_rule, grant_realm_actions};
 use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
-    post_json, signed_welcome, upload_public_blob,
+    post_json, signed_welcome,
 };
 use crate::harness::ArkretServer;
 
@@ -282,8 +280,8 @@ impl ConsentCallContext {
             )?;
         let creator_leaf_authority = genesis_creator_leaf_authority(&mut caller_group, &caller)?;
         let (info, tree) = caller_group.public_group_state_bytes()?;
-        let tree_ref =
-            arkret_wire::BlobRef::new(upload_public_blob(&caller.client, &realm, &tree).await?)?;
+        let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+        let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
         let genesis = caller
             .client
             .author_event(
@@ -293,7 +291,7 @@ impl ConsentCallContext {
                     cipher_suite: arkret::NonEmptyString::new(ACTIVE_SUITE.to_owned())
                         .map_err(anyhow::Error::msg)?,
                     group_info_ref: arkret_wire::BlobRef::new(
-                        upload_public_blob(&caller.client, &realm, &info).await?,
+                        arkret_wire::BlobRef::from_bytes(&info).to_string(),
                     )?,
                     ratchet_tree_ref: tree_ref.clone(),
                     creator_leaf_authority,
@@ -308,11 +306,12 @@ impl ConsentCallContext {
                 })?)?,
             )
             .await?;
-        submit_and_expect_commit(
+        crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
             &caller.client,
             &caller.account,
             caller.device.as_str(),
             &genesis,
+            &genesis_public,
         )
         .await?;
         let mut base = current_group(&caller.client, &scope).await?;
@@ -345,26 +344,25 @@ impl ConsentCallContext {
                 &claimed_keypackage_record(&claim.claims[0], member)?,
                 &binding,
             )?;
+            let (commit_payload, material) =
+                crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+                    &caller_group,
+                    base.current_mls_commit_event_ref.clone(),
+                    base.current_key_access_revision,
+                    &add.commit,
+                    binding,
+                )?;
             let event = caller
                 .client
                 .author_event(
                     realm.as_str(),
                     EventKind::MlsCommit.as_str(),
-                    canonical(serde_json::to_value(
-                        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-                            &caller.client,
-                            &caller_group,
-                            base.current_mls_commit_event_ref.clone(),
-                            base.current_key_access_revision,
-                            &add.commit,
-                            binding,
-                        )
-                        .await?,
-                    )?)?,
+                    canonical(serde_json::to_value(commit_payload)?)?,
                 )
                 .await?;
             let welcome = signed_welcome(&caller, &event, member, &add.welcome)?;
             let request=arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+    mls_group_state_material: Some(material.clone()),
     approval_signatures: None,
 
     recovery_source: None,

@@ -99,8 +99,9 @@ async fn controller_root(
         &mut group, controller,
     )?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let info = heap_future(|| super::direct_mls_evidence::blob(&controller.client, &info)).await?;
-    let tree = heap_future(|| super::direct_mls_evidence::blob(&controller.client, &tree)).await?;
+    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info = arkret_wire::BlobRef::from_bytes(&info);
+    let tree = arkret_wire::BlobRef::from_bytes(&tree);
     let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
         "ak.mls.genesis",
@@ -129,7 +130,12 @@ async fn controller_root(
             controller
                 .client
                 .post("/_arkret/self/events")
-                .canonical_json(&arkret_wire::EventAdmissionSubmission::new(genesis.clone()))?,
+                .canonical_json(
+                    &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                        genesis.clone(),
+                        material,
+                    ),
+                )?,
             StatusCode::OK,
         )
         .await

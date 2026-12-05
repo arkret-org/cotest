@@ -113,8 +113,9 @@ fn entry<'a>(
     Ok(row)
 }
 
-fn submission(event: &Event) -> Result<MlsCommitSubmission> {
+fn submission(event: &Event, material: &MlsGroupStateMaterial) -> Result<MlsCommitSubmission> {
     Ok(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         commit_event: event.clone(),
         welcomes: vec![],
         approval_signatures: None,
@@ -149,7 +150,8 @@ async fn freeze(
         &base.leaves,
     )
     .await?;
-    let request = arkret_canonical::canonical_json_bytes(&submission(&pending.proposal)?)?;
+    let request =
+        arkret_canonical::canonical_json_bytes(&submission(&pending.proposal, &pending.public)?)?;
     let (source, _) = original_source(db, &pending.joined, first).await?;
     ensure!(refusals::accepted(db, &pending.proposal).await? == (0, 0, 0));
     eprintln!(
@@ -216,7 +218,7 @@ async fn candidate(
         replacement::external_candidate(member, original, base, material, &recovery).await?;
     let (info, tree) = pending.public_group_state_bytes()?;
     Ok((
-        submission(&event)?,
+        submission(&event, &MlsGroupStateMaterial::from_bytes(&info, &tree))?,
         MlsGroupStateMaterial::from_bytes(&info, &tree),
     ))
 }

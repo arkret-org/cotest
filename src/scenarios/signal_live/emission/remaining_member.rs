@@ -161,12 +161,14 @@ fn exact_device_query_effects(
 }
 
 async fn accept_mls(
+    material: &arkret_wire::MlsGroupStateMaterial,
     alice: &Member,
     x: &ArkretServer,
     event: &arkret_wire::Event,
     welcomes: Vec<arkret_wire::MlsWelcomeDelivery>,
 ) -> Result<arkret_wire::CommittedEventFullView> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,
@@ -257,15 +259,14 @@ pub(crate) async fn exercise(
         dirty.current_key_access_revision,
     )?;
     let repair = alice_group.self_update_commit_with_governance_binding(&repair_binding)?;
-    let repair_payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        alice_group,
-        dirty.current_mls_commit_event_ref.clone(),
-        dirty.current_key_access_revision,
-        &repair,
-        repair_binding,
-    )
-    .await?;
+    let (repair_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            alice_group,
+            dirty.current_mls_commit_event_ref.clone(),
+            dirty.current_key_access_revision,
+            &repair,
+            repair_binding,
+        )?;
     let repair_event = alice
         .client
         .author_event(
@@ -274,7 +275,7 @@ pub(crate) async fn exercise(
             canonical(serde_json::to_value(repair_payload)?)?,
         )
         .await?;
-    let repaired = accept_mls(alice, x, &repair_event, vec![]).await?;
+    let repaired = accept_mls(&material, alice, x, &repair_event, vec![]).await?;
     ensure!(alice_group.install_accepted_commit(&repaired, &dirty)? == 2);
     wait_for_replica_cut(urls[1], &repaired.commit).await?;
     ensure!(accepted_full_view(&bob.client, &repair_event.event_id).await? == repaired);
@@ -298,15 +299,14 @@ pub(crate) async fn exercise(
         &claimed_keypackage_record(&claim.claims[0], &carol)?,
         &binding,
     )?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        alice_group,
-        base.current_mls_commit_event_ref.clone(),
-        base.current_key_access_revision,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            alice_group,
+            base.current_mls_commit_event_ref.clone(),
+            base.current_key_access_revision,
+            &add.commit,
+            binding,
+        )?;
     let event = alice
         .client
         .author_event(
@@ -316,7 +316,7 @@ pub(crate) async fn exercise(
         )
         .await?;
     let welcome = signed_welcome(alice, &event, &carol, &add.welcome)?;
-    let accepted = accept_mls(alice, x, &event, vec![welcome.clone()]).await?;
+    let accepted = accept_mls(&material, alice, x, &event, vec![welcome.clone()]).await?;
     let commit = &accepted.commit;
     ensure!(alice_group.install_accepted_commit(&accepted, &base)? == 3);
     wait_for_replica_cut(urls[1], commit).await?;
@@ -479,15 +479,14 @@ pub(crate) async fn exercise(
         std::slice::from_ref(&bob.actor),
         &remove_binding,
     )?;
-    let remove_payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &alice.client,
-        alice_group,
-        state.clone(),
-        dirty.current_key_access_revision,
-        &remove.commit,
-        remove_binding,
-    )
-    .await?;
+    let (remove_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            alice_group,
+            state.clone(),
+            dirty.current_key_access_revision,
+            &remove.commit,
+            remove_binding,
+        )?;
     let remove_event = alice
         .client
         .author_event(
@@ -496,7 +495,7 @@ pub(crate) async fn exercise(
             canonical(serde_json::to_value(remove_payload)?)?,
         )
         .await?;
-    let removed = accept_mls(alice, x, &remove_event, vec![]).await?;
+    let removed = accept_mls(&material, alice, x, &remove_event, vec![]).await?;
     ensure!(alice_group.install_accepted_commit(&removed, &dirty)? == 4);
     wait_for_replica_cut(urls[1], &removed.commit).await?;
     ensure!(

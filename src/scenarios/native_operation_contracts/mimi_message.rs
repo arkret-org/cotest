@@ -32,9 +32,6 @@ pub(super) async fn exercise(
         reqwest::StatusCode::OK,
     )
     .await?;
-    let provider = directory["mimi"]["provider_id"]
-        .as_str()
-        .context("actual native provider")?;
     let scope = arkret_wire::ScopeRef::Realm {
         realm_id: realm.clone(),
     };
@@ -48,8 +45,7 @@ pub(super) async fn exercise(
         crate::harness::content::seal_device_message(&alice.client, sender, state_ref, original)
             .await?;
     let envelope = sealed.to_envelope()?;
-    let container = json!({"encrypted_content":envelope,"thread_id":strand});
-    let ciphertext = arkret_canonical::canonical_json_bytes(&container)?;
+    let ciphertext = arkret_canonical::canonical_json_bytes(&envelope)?;
     ensure!(
         !ciphertext
             .windows(plaintext.len())
@@ -65,13 +61,13 @@ pub(super) async fn exercise(
     let descriptor =
         arkret_canonical::canonical_json_bytes(&json!({"governance_binding":governance}))?;
     let request: MimiSubmitMessageRequestBody = serde_json::from_value(
-        json!({"sender_actor_id":alice.actor,"device_id":alice.device,"ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},"mls_group_id":scope.canonical_mls_group_id()?,"epoch":sender.epoch().to_string(),"associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}}),
+        json!({"sender_actor_id":alice.actor,"sender_endpoint":{"kind":"device","device_id":alice.device},"event_submission":{"event":original},"ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},"mls_group_id":scope.canonical_mls_group_id()?,"epoch":sender.epoch().to_string(),"associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}}),
     )?;
     let (status, response) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
         &format!("/_arkret/open/mimi/strands/{strand}/messages"),
         Some(room),
-        provider,
+        station.service_id().as_str(),
         &json!(request),
         None,
     )
@@ -86,9 +82,8 @@ pub(super) async fn exercise(
         .context("actual inbound MIMI mapping omitted its accepted Event")?;
     let committed = mls::accepted_full_view(&bob.client, &event_id).await?;
     ensure!(
-        committed.event.actor_id != alice.actor
-            && committed.event.actor_id.signing_principal_id() == station.service_id(),
-        "facade impersonated the external sender"
+        committed.event == original && committed.event.actual_signer() == &alice.actor,
+        "MIMI admission replaced the original signed Event"
     );
     let received: arkret_models_collaboration::events_payloads::message::MessageCreatePayload =
         serde_json::from_value(json!(committed.event.payload))?;
@@ -98,19 +93,6 @@ pub(super) async fn exercise(
     ensure!(
         json!(encrypted) == json!(envelope) && !committed.event.payload.contains_key("content"),
         "mapping exposed plaintext or rewrote the cryptographic envelope"
-    );
-    let provenance = committed
-        .event
-        .payload
-        .get("mimi_provenance")
-        .context("native MIMI attribution absent")?;
-    ensure!(
-        provenance["attributed_sender_actor_id"] == json!(alice.actor)
-            && provenance["attributed_sender_device_id"] == json!(alice.device)
-            && provenance["room_binding_ref"] == json!(binding.event.event_id)
-            && provenance["source_envelope_digest"]
-                == arkret_canonical::canonical_sha256(&request)?,
-        "mapped attribution lost its exact source or accepted binding"
     );
     ensure!(
         arkret_models_crypto::EventContentMaterial::outer_event_for(&original)?
@@ -126,8 +108,13 @@ pub(super) async fn exercise(
         arkret_wire::EventKind::MessageCreate.as_str(),
         sender_domain,
         None,
-        crate::harness::content::original_material(&bob.client, recipient, &original, &encrypted)
-            .await?,
+        crate::harness::content::original_material(
+            &bob.client,
+            recipient,
+            &committed.event,
+            &encrypted,
+        )
+        .await?,
     )?;
     let payload = arkret::encrypted_envelope_to_payload_with_verified_header(&encrypted, header)?;
     let opened = arkret::MessageCrypto::decrypt(
@@ -141,6 +128,60 @@ pub(super) async fn exercise(
         opened == plaintext,
         "actual MIMI recipient could not authenticate and decrypt the admitted ciphertext"
     );
+    let (retry_status, retry_response) = crate::scenarios::mimi_facade_live::signed_post_inner(
+        station,
+        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        Some(room),
+        station.service_id().as_str(),
+        &json!(request),
+        None,
+    )
+    .await?;
+    ensure!(
+        retry_status.is_success() && retry_response == response,
+        "exact MIMI retry changed its result"
+    );
+    let mut changed = json!(request);
+    changed["sender_endpoint"]["device_id"] = json!(bob.device);
+    let (status, _) = crate::scenarios::mimi_facade_live::signed_post_inner(
+        station,
+        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        Some(room),
+        station.service_id().as_str(),
+        &changed,
+        None,
+    )
+    .await?;
+    ensure!(
+        status.is_client_error(),
+        "valid provider signature substituted the native endpoint"
+    );
+    let mut changed = json!(request);
+    changed["ciphertext"]["payload"] = json!(arkret_canonical::base64url_encode(b"changed"));
+    changed["ciphertext"]["ciphertext_digest"] = json!(arkret_canonical::sha256_digest(b"changed"));
+    let (status, _) = crate::scenarios::mimi_facade_live::signed_post_inner(
+        station,
+        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        Some(room),
+        station.service_id().as_str(),
+        &changed,
+        None,
+    )
+    .await?;
+    ensure!(
+        status.is_client_error(),
+        "MIMI accepted a substituted ciphertext"
+    );
+    let sender_public_key = arkret_canonical::base64url_encode(
+        alice
+            .client
+            .principal
+            .as_ref()
+            .context("native sender")?
+            .device_signing_key
+            .verifying_key()
+            .as_bytes(),
+    );
     let database = station
         .owned_database_url()
         .context("native mapping receipt database")?
@@ -148,7 +189,7 @@ pub(super) async fn exercise(
     let id = event_id.to_string();
     let receipt=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let rows=db.query("SELECT payload FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1",&[&id])?;ensure!(rows.len()==1,"mapping lacked its one durable native receipt");Ok(rows[0].get(0))}).await??;
     Ok(
-        json!({"request":request,"response":response,"committed":committed,"mls_state":state,"binding":binding,"mapping_receipt":receipt,"plaintext_base64url":arkret_canonical::base64url_encode(&opened),"directory":directory}),
+        json!({"sender_public_key":sender_public_key,"request":request,"response":response,"committed":committed,"mls_state":state,"binding":binding,"mapping_receipt":receipt,"plaintext_base64url":arkret_canonical::base64url_encode(&opened),"directory":directory}),
     )
 }
 
@@ -178,18 +219,26 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .event
         .producer_proof
         .as_ref()
-        .context("actual native facade producer proof")?;
-    let did = arkret_identity::verification_method_did(proof.verification_method.as_str())?;
-    let source = arkret_identifiers::project_did_to_core_id(&did)?;
+        .context("native participant producer proof")?;
+    let original: arkret_wire::Event =
+        serde_json::from_value(evidence["request"]["event_submission"]["event"].clone())?;
     ensure!(
-        view.event.actor_id == arkret_wire::ActorId::service(source.clone()),
-        "producer history is not the exact facade service author"
+        view.event == original,
+        "accepted MIMI Event differs from the signed original"
     );
-    let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &proof.jws,
-        &proof.canonical_binding_bytes(&view.event.actor_id)?,
-        &key,
+    let sender_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: arkret_canonical::base64url_decode(
+            evidence["sender_public_key"]
+                .as_str()
+                .context("actual sender Device key")?,
+        )?,
+    };
+    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        proof,
+        &arkret_signatures::EventProofBuilder::new().envelope_bytes(&view.event)?,
+        &view.event.actor_id,
+        &sender_key,
+        arkret_canonical::DigestSuite::Sha256,
     )?;
     let mut receipt = evidence["mapping_receipt"].clone();
     let receipt_proof: arkret_wire::PayloadProof = serde_json::from_value(
@@ -198,6 +247,9 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
             .context("actual receipt object")?
             .remove("proof")
             .context("actual receipt proof")?,
+    )?;
+    let source = arkret_identifiers::project_did_to_core_id(
+        &arkret_identity::verification_method_did(receipt_proof.verification_method.as_str())?,
     )?;
     let key = native_station_key(
         observations,
@@ -233,4 +285,96 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         "MIMI evidence does not bind its actual request and native facade"
     );
     Ok(())
+}
+
+pub(super) async fn reject_cross_station_device(
+    governor: &ArkretServer,
+    home: &ArkretServer,
+    owner: &Member,
+    remote: &Member,
+    realm: &arkret_wire::RealmId,
+) -> Result<Value> {
+    let directory = crate::harness::expect_json(
+        governor
+            .http()
+            .get(governor.url("/_arkret/open/mimi/provider-directory")),
+        reqwest::StatusCode::OK,
+    )
+    .await?;
+    let provider = directory["mimi"]["provider_id"]
+        .as_str()
+        .context("governor MIMI provider")?;
+    let strand = owner.client.default_strand_id(realm.as_str())?;
+    let room = format!("{provider}/rooms/{strand}");
+    let binding = owner.client.author_event(realm.as_str(), arkret::EventKind::MimiRoomBinding.as_str(),
+        json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
+            "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":governor.service_id(),
+            "local_provider_role":"hub","status":"accepted"})).await?;
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &owner.client,
+        &owner.account,
+        owner.device.as_str(),
+        &binding,
+    )
+    .await?;
+    let event = remote.client.author_event(realm.as_str(),arkret::EventKind::MessageCreate.as_str(),
+        json!({"strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("remote native original")})).await?;
+    let db = governor
+        .owned_database_url()
+        .context("governor database")?
+        .to_owned();
+    let device = remote.device.to_string();
+    let origin = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
+        Ok(conn.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1",&[&device])?.get(0))
+    }).await??;
+    let mut body = json!({"sender_actor_id":remote.actor,"sender_endpoint":{"kind":"device","device_id":remote.device},
+        "event_submission":{"event":event}});
+    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let mut attempts = Vec::new();
+    for include_peer_evidence in [false, true] {
+        if include_peer_evidence {
+            body["producer_device_evidence"] = origin.clone();
+        }
+        let (status, problem) = crate::scenarios::mimi_facade_live::signed_post_from(
+            governor,
+            home,
+            &path,
+            Some(&room),
+            home.service_id().as_str(),
+            &body,
+            None,
+            None,
+        )
+        .await?;
+        let kind = if include_peer_evidence {
+            "dependency_missing"
+        } else {
+            "schema_violation"
+        };
+        ensure!(
+            problem["type"]
+                .as_str()
+                .is_some_and(|value| value.ends_with(kind)),
+            "cross-Station MIMI admission returned {status} {problem}"
+        );
+        attempts.push(json!({"request":body,"response":problem}));
+    }
+    let db = governor
+        .owned_database_url()
+        .context("governor database")?
+        .to_owned();
+    let id = event.event_id.to_string();
+    let effects = tokio::task::spawn_blocking(move || -> Result<Vec<i64>> {
+        let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
+        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
+        Ok(vec![row.get(0),row.get(1),row.get(2)])
+    }).await??;
+    ensure!(
+        effects == [0, 0, 0],
+        "remote MIMI rejection wrote {effects:?}"
+    );
+    Ok(
+        json!({"source":home.service_id(),"destination":governor.service_id(),"event":event,"attempts":attempts,"effects":effects}),
+    )
 }

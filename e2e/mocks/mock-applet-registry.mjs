@@ -1024,12 +1024,38 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
     const subject = [
       authoringRequest?.purpose,
       authoringRequest?.basis?.applet_id,
-      authoringRequest?.basis?.target_station_id,
-      canonicalJson(authoringRequest?.basis?.effective_scope ?? null),
+      authoringRequest?.basis?.effective_scope?.realm_id ?? "",
       authoringRequest?.basis?.request_id ?? "",
       canonicalJson(authoringRequest?.basis?.external_ref ?? null),
     ].join("\n");
     const existing = managedActorAuthoringOutcomes.get(subject);
+    if (existing?.requestDigest === requestDigest) {
+      res.end(canonicalJson(existing.outcome));
+      return;
+    }
+    const previewInput = {
+      authoring_request: authoringRequest,
+      applet_package: packageInfo.appletPackage,
+      service_verification_method: packageInfo.verificationMethod,
+      station_id: stationId(),
+      station_verification_method: currentStationVerificationMethod,
+      station_public_jwk: createPublicKey(stationNotaryPrivateKey()).export({ format: "jwk" }),
+    };
+    const immutableBasis = { ...authoringRequest?.basis };
+    delete immutableBasis.target_station_id;
+    if (existing) {
+      const verified = runCotestWire("applet-realm-actor-replay", previewInput);
+      if (verified.error) {
+        res.statusCode = verified.status ?? 400;
+        res.end(canonicalJson({ error: verified.error }));
+      } else if (canonicalJson(immutableBasis) === existing.immutableBasis) {
+        res.end(canonicalJson(existing.outcome));
+      } else {
+        res.statusCode = 409;
+        res.end(canonicalJson({ error: "duplicate_conflict" }));
+      }
+      return;
+    }
     const material = authoringRequest?.purpose === "provision_bot"
       ? packageInfo.botAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope, authoringRequest?.basis?.request_id])]
       : packageInfo.ghostAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope,authoringRequest?.basis?.external_ref ?? null])];
@@ -1050,18 +1076,10 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       return;
     }
     const outcome = managerArchive.authorOriginal(material.inception, privateInput => runCotestWire("applet-realm-actor-author", {
-      authoring_request: authoringRequest,
-      applet_package: packageInfo.appletPackage,
+      ...previewInput,
       ...material,
       ...privateInput,
       service_signing_seed_b64url: servicePrivateJwk.d,
-      service_verification_method: packageInfo.verificationMethod,
-      station_id: stationId(),
-      station_verification_method:
-        currentStationVerificationMethod,
-      station_public_jwk: createPublicKey(
-        stationNotaryPrivateKey(),
-      ).export({ format: "jwk" }),
     }), privateKey => runCotestWire("native-archive-recipient-public-key", {
       content_backup_private_key_b64url: privateKey,
     }).public_key_base64url);
@@ -1070,12 +1088,9 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       res.end(canonicalJson({ error: outcome.error }));
       return;
     }
-    if (existing?.requestDigest === requestDigest) {
-      res.end(canonicalJson(existing.outcome));
-      return;
-    }
     managedActorAuthoringOutcomes.set(subject, {
       requestDigest,
+      immutableBasis: canonicalJson(immutableBasis),
       outcome,
     });
     persistDurableAuthoringState();

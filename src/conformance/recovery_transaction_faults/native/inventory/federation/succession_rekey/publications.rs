@@ -51,6 +51,7 @@ async fn blob_count(db: &str, event: &Event) -> Result<i64> {
 }
 
 async fn publish_and_verify(
+    material: &arkret_wire::MlsGroupStateMaterial,
     governor: &ActualAgentDeployment,
     origin: &ArkretServer,
     member: &Member,
@@ -68,7 +69,7 @@ async fn publish_and_verify(
         "the governor already has these publication objects"
     );
     publication_diagnostic(&governor.station, origin, event, row, "before", None).await?;
-    let result = welcome::submit_mls_commit(member, event, &[]).await;
+    let result = welcome::submit_mls_commit(material, member, event, &[]).await;
     publication_diagnostic(
         &governor.station,
         origin,
@@ -192,15 +193,13 @@ pub async fn forwarded_member_post_state() -> Result<()> {
         base.group.current_key_access_revision,
     )?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
-    let payload = mls::commit_payload_with_public_material(
-        &member.client,
+    let (payload, material) = mls::commit_payload_with_public_material(
         &group,
         base.original.event.event_id.clone(),
         base.group.current_key_access_revision,
         &update,
         binding,
-    )
-    .await?;
+    )?;
     let event = member
         .client
         .author_event(
@@ -210,7 +209,15 @@ pub async fn forwarded_member_post_state() -> Result<()> {
         )
         .await?;
     let accepted = crate::harness::heap_future(|| {
-        publish_and_verify(&governor, &home.station, &member, &base, &event, &row)
+        publish_and_verify(
+            &material,
+            &governor,
+            &home.station,
+            &member,
+            &base,
+            &event,
+            &row,
+        )
     })
     .await?;
     ensure!(group.install_accepted_commit(&accepted, &base.group)? == base.group.epoch + 1);
@@ -261,11 +268,21 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
         .self_mls_group_state_material(&selected)
         .await?;
     public.validate_for_request(&selected.as_peer_request())?;
-    let (_pending, event) =
+    let (pending, event) =
         replacement::external_candidate(&member, &base.original, &base.group, &public, &recovery)
             .await?;
+    let (info, tree) = pending.public_group_state_bytes()?;
+    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let accepted = crate::harness::heap_future(|| {
-        publish_and_verify(&governor, &fixture.server, &member, &base, &event, &row)
+        publish_and_verify(
+            &material,
+            &governor,
+            &fixture.server,
+            &member,
+            &base,
+            &event,
+            &row,
+        )
     })
     .await?;
     original_source(

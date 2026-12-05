@@ -141,10 +141,15 @@ pub(super) async fn verify(
         .publisher
         .client
         .post("/_arkret/self/events")
-        .canonical_json(&crate::publication::initial_submission(
-            publication.event.clone(),
-            "",
-        )?)?
+        .canonical_json(
+            &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+                publication.event.clone(),
+                arkret_wire::MlsGroupStateMaterial::from_bytes(
+                    &publication.info,
+                    &publication.tree,
+                ),
+            ),
+        )?
         .send()
         .await?;
     let status = response.status();

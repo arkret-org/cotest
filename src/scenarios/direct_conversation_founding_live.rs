@@ -165,21 +165,6 @@ fn authored_at(
 
 /// Upload one public MLS state Blob to the member's own Station without a
 /// Realm binding and return its content-addressed ref.
-async fn upload_unbound_blob(member: &Member, bytes: &[u8]) -> Result<String> {
-    let uploaded = expect_json(
-        member.client.post("/_arkret/self/blob/upload").multipart(
-            crate::scenarios::delivery_media::blob_upload_form(bytes, "application/octet-stream")?,
-        ),
-        StatusCode::OK,
-    )
-    .await?;
-    uploaded["blob_ref"]
-        .as_str()
-        .map(ToOwned::to_owned)
-        .context("the Blob upload returned its ref")
-}
-
-/// Submit one Event through the self events union and return its outcome.
 async fn submit(member: &Member, event: &Event) -> Result<AuthoritySubmitResponseBody> {
     let body = member.client.submit_authored_event(event).await?;
     Ok(serde_json::from_value(body)?)
@@ -1131,15 +1116,14 @@ pub(crate) async fn bind_recovery_direct(
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.clone()), 0, 1, 0)?;
     let add = group
         .add_member_with_governance_binding(&claimed_keypackage_record(item, peer)?, &binding)?;
-    let payload = crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-        &founder.client,
-        group,
-        genesis.clone(),
-        0,
-        &add.commit,
-        binding,
-    )
-    .await?;
+    let (payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            group,
+            genesis.clone(),
+            0,
+            &add.commit,
+            binding,
+        )?;
     let create = plan.realm_id.event_id();
     let event = authored(
         founder,
@@ -1150,7 +1134,8 @@ pub(crate) async fn bind_recovery_direct(
         Cites::Bootstrap(&create),
     )?;
     let welcome = signed_welcome(founder, &event, peer, &add.welcome)?;
-    let receipt = mls::submit_mls_commit(founder, &event, std::slice::from_ref(&welcome)).await?;
+    let receipt =
+        mls::submit_mls_commit(&material, founder, &event, std::slice::from_ref(&welcome)).await?;
     let original = accepted_full_view(&founder.client, &event.event_id).await?;
     ensure!(receipt == original.commit);
     let (_, acknowledgement_token) = mls::wait_for_welcome(peer, &welcome).await?;
@@ -2011,11 +1996,9 @@ async fn run(
     };
     creator_leaf_authority.validate()?;
     let (group_info, tree) = alice_group.public_group_state_bytes()?;
-    // The Direct Conversation declares no plaintext-visible service, so the
-    // public MLS state goes to the creator's Station as content-addressed
-    // Blobs outside any Realm (encryption-and-audit.md §5.1.2).
-    let group_info_ref = upload_unbound_blob(&alice, &group_info).await?;
-    let tree_ref = upload_unbound_blob(&alice, &tree).await?;
+    let material = arkret_wire::MlsGroupStateMaterial::from_bytes(&group_info, &tree);
+    let group_info_ref = arkret_wire::BlobRef::from_bytes(&group_info);
+    let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
     let mls_genesis = authored(
         &alice,
         arkret_wire::event_kind_str::MLS_GENESIS,
@@ -2031,7 +2014,14 @@ async fn run(
         Vec::new(),
         Cites::Nothing,
     )?;
-    expect_committed(&submit(&alice, &mls_genesis).await?, &mls_genesis)?;
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
+        &alice.client,
+        &alice.account,
+        alice.device.as_str(),
+        &mls_genesis,
+        &material,
+    )
+    .await?;
     let genesis_ref = mls_genesis.event_id.clone();
 
     // Provisional: only the founder sends, under the bootstrap source.
@@ -2083,26 +2073,25 @@ async fn run(
         &claimed_keypackage_record(&claim, &bob)?,
         &add_binding,
     )?;
+    let (commit_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &alice_group,
+            genesis_ref.clone(),
+            0,
+            &add.commit,
+            add_binding,
+        )?;
     let add_event = authored(
         &alice,
         arkret_wire::event_kind_str::MLS_COMMIT,
         scope.clone(),
-        serde_json::to_value(
-            crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-                &alice.client,
-                &alice_group,
-                genesis_ref.clone(),
-                0,
-                &add.commit,
-                add_binding,
-            )
-            .await?,
-        )?,
+        serde_json::to_value(commit_payload)?,
         Vec::new(),
         Cites::Bootstrap(&create_ref),
     )?;
     let welcome = signed_welcome(&alice, &add_event, &bob, &add.welcome)?;
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
+        mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
 
         recovery_source: None,
@@ -2131,7 +2120,7 @@ async fn run(
         epoch: 0,
         current_key_access_revision: 0,
         covered_key_access_revision: 0,
-        public_tree_ref: arkret_wire::BlobRef::new(tree_ref.clone())?,
+        public_tree_ref: tree_ref.clone(),
     };
     ensure!(
         alice_group.install_accepted_commit(&accepted_add, &base)? == 1,

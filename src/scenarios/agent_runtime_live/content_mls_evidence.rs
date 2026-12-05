@@ -2,7 +2,7 @@
 
 use super::content_grant_evidence::GrantFixture;
 use super::*;
-use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view, upload_public_blob};
+use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 use crate::scenarios::sidecar_authority_live::private_reply;
 
 pub const REVIEWED_MLS_CONTENT_CASES: [&str; 1] = ["mls_not_ready_for_payload"];
@@ -222,8 +222,9 @@ async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
         &controller,
     )?;
     let (info, tree) = group.public_group_state_bytes()?;
-    let info = upload_public_blob(&client, &scene.realm, &info).await?;
-    let tree = upload_public_blob(&client, &scene.realm, &tree).await?;
+    let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
+    let info = arkret_wire::BlobRef::from_bytes(&info).to_string();
+    let tree = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis = client.author_event(scene.realm.as_str(), "ak.mls.genesis", json!({
         "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
         "group_info_ref":info,"ratchet_tree_ref":tree,"governance_binding":binding,
@@ -231,11 +232,12 @@ async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
     })).await?;
     let journal = tempfile::tempdir()?;
     durable_group(&mut group, &journal.path().join("controller-genesis.json"))?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+    crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &client,
         &controller.account,
         controller.device.as_str(),
         &genesis,
+        &genesis_public,
     )
     .await?;
     let genesis_full = accepted_full_view(&client, &genesis.event_id).await?;
@@ -353,21 +355,19 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
         base.current_key_access_revision,
     )?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
+    let (commit_payload, material) =
+        crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
+            &group,
+            base.current_mls_commit_event_ref.clone(),
+            base.current_key_access_revision,
+            &update,
+            binding,
+        )?;
     let event = client
         .author_event(
             scene.realm.as_str(),
             "ak.mls.commit",
-            serde_json::to_value(
-                crate::scenarios::mls_lifecycle_live::commit_payload_with_public_material(
-                    &client,
-                    &group,
-                    base.current_mls_commit_event_ref.clone(),
-                    base.current_key_access_revision,
-                    &update,
-                    binding,
-                )
-                .await?,
-            )?,
+            serde_json::to_value(commit_payload)?,
         )
         .await?;
     durable_group(
@@ -377,6 +377,7 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
     let submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
 
                 recovery_source: None,
