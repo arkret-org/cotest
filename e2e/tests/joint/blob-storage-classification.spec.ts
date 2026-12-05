@@ -66,7 +66,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
       page.on("request", observe);
       try {
         const body = `private attachment ${Date.now()}`;
-        await expect(page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
+        await expect(page.locator(".chat-input")).toBeEditable({timeout: 120_000});
         const filePath = testInfo.outputPath(`private-note-${encrypted}.txt`);
         writeFileSync(filePath, body, "utf8");
         const [response] = await Promise.all([

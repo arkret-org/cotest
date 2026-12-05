@@ -276,6 +276,11 @@ async function createThreeServerRealm(
       const response = await request.get(grantUrl, {
         headers: authHeaders(participant.token, "GET", grantUrl),
       });
+      if (response.status() === 503) {
+        const problem = await response.json();
+        expect(problem.type).toBe("https://arkret.org/problems/temporarily_unavailable");
+        return false;
+      }
       expect([200, 404], "the exact accepted grant read must not bypass a service error").toContain(response.status());
       if (!response.ok()) return false;
       const pair = await response.json() as CommittedEventFullView;

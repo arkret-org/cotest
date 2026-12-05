@@ -1,3 +1,4 @@
+import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { expect, test } from "../../helpers/arkret-test";
 import { openRegisteredUserPage } from "../../helpers/users";
 import { colandServiceId } from "../../helpers/env";
@@ -37,11 +38,14 @@ for (const encrypted of [false, true]) {
       const link = await shared.inputValue();
       expect(link.includes("lt=invite"), "authority accepted the private share link").toBe(true);
       for (const member of [bob, carol]) {
+        if (encrypted) await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
+        else {
         await member.page.page.goto("/realms/manage");
         const join = member.page.page.locator(".realm-invite-links");
         await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
         await join.locator(".realm-invite-link-confirm").click();
         await expect(join.locator(".realm-invite-link-message")).toContainText("Joined. Membership is accepted", { timeout: 120_000 });
+        }
       }
       // realm-invite-links.md: joining grants no message-writing capability.
       for (const member of [bob, carol]) {
@@ -65,8 +69,8 @@ for (const encrypted of [false, true]) {
       for (const author of flows) {
         const body = `Accepted shared message ${author.user.name} ${stamp}`;
         const page = author.page.page;
-        await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
         await page.getByRole("textbox", { name: "Message", exact: true }).fill(body);
+        await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 120_000 });
         await page.locator(".send-chat-button").click();
         const own = page.locator(".chat-message").filter({ hasText: body });
         await expect(own).toHaveCount(1, { timeout: 60_000 });

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readOutboundVaults, writeOutboundVaultFault } from "../../helpers/outbound-vault";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
 import { observeCardSaveAction } from "../../helpers/action-evidence";
 import { clickCardSave } from "../../helpers/card-save";
@@ -108,66 +110,32 @@ type E2eeStorageEvidence = {
 // Encryption uses the actual non-extractable holder key and replacement uses
 // a readwrite transaction comparing the committed ciphertext.
 async function damageCreatorVault(page: Page, realmId: string, cut: string): Promise<Record<string, any>> {
-  return page.evaluate(async ({ realmId, cut }) => {
-    const result = <T>(request: IDBRequest<T>): Promise<T> => new Promise((resolve, reject) => {
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const db = await result(indexedDB.open("inkson.secret.inkson", 1));
-    try {
-      const tx = db.transaction(["entries", "wrapping_keys"], "readonly");
-      const [key, names, encrypted] = await Promise.all([
-        result(tx.objectStore("wrapping_keys").get("primary")) as Promise<CryptoKey>,
-        result(tx.objectStore("entries").getAllKeys()), result(tx.objectStore("entries").getAll()),
-      ]);
-      for (let index = 0; index < names.length; index += 1) {
-        const name = String(names[index]);
-        if (!name.startsWith("inkson.outbound.v1::") || !name.endsWith(".standard")) continue;
-        const entry = encrypted[index] as { iv: Uint8Array; ct: Uint8Array };
-        const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: Uint8Array.from(entry.iv).buffer }, key, Uint8Array.from(entry.ct).buffer);
-        const state = JSON.parse(new TextDecoder().decode(plain));
-        const record = state.creator_bootstrap_records?.find((record: Record<string, any>) => record.intent.effective_scope.realm_id === realmId);
-        if (!record) continue;
-        if (record.state !== "ready") throw new Error("local inconsistency cut requires the real ready state");
-        if (cut === "quarantine_record") record.epoch_zero.encrypted_private_state = { retained_damage: [1, 2, 3] };
-        else if (cut === "quarantine_private" || cut === "quarantine_write_failure") {
-          const envelope = JSON.parse(new TextDecoder().decode(Uint8Array.from(record.epoch_zero.encrypted_private_state)));
-          const ciphertext = String(envelope.ciphertext_hex);
-          if (!/^[0-9a-f]{34,}$/.test(ciphertext)) throw new Error("the fixture needs the original valid private AEAD envelope");
-          envelope.ciphertext_hex = (ciphertext[0] === "0" ? "1" : "0") + ciphertext.slice(1);
-          record.epoch_zero.encrypted_private_state = Array.from(new TextEncoder().encode(JSON.stringify(envelope)));
-          if (!record.artifacts.private_state_binding.startsWith("sha256:")) throw new Error("the fixture requires its declared SHA-256 material suite");
-          const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(record.epoch_zero.encrypted_private_state)));
-          // Keep the saved byte binding coherent so only the actual original
-          // private restore can detect this cut, not the SDK shape validator.
-          record.artifacts.private_state_binding = `sha256:${Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("")}`;
-        }
-        else if (cut === "quarantine_queue") {
-          const queue = state.items.find((item: Record<string, any>) => item.submission.event_id === record.queued_genesis.outbound_queue_item_id);
-          queue.submission.request.event.created_at = "2026-01-01T00:00:00.000Z";
-        } else if (cut === "quarantine_index") state.creator_ready_index = state.creator_ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id !== realmId);
-        else throw new Error(`unknown creator inconsistency cut ${cut}`);
-        const iv = crypto.getRandomValues(new Uint8Array(12));
-        const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(state))));
-        await new Promise<void>((resolve, reject) => {
-          const write = db.transaction("entries", "readwrite");
-          const entries = write.objectStore("entries");
-          const current = entries.get(name);
-          current.onsuccess = () => {
-            const old = current.result as { iv: Uint8Array; ct: Uint8Array };
-            if (!old || old.ct.length !== entry.ct.length || old.iv.length !== entry.iv.length
-              || old.ct.some((byte, index) => byte !== entry.ct[index]) || old.iv.some((byte, index) => byte !== entry.iv[index])) { write.abort(); return; }
-            entries.put({ iv, ct }, name);
-          };
-          write.oncomplete = () => resolve();
-          write.onabort = () => reject(write.error ?? new Error("creator vault changed during the local fault cut"));
-          write.onerror = () => reject(write.error);
-        });
-        return record;
-      }
-      throw new Error("creator ready vault not found");
-    } finally { db.close(); }
-  }, { realmId, cut });
+  for (const vault of await readOutboundVaults(page, true)) {
+    const state = vault.state;
+    const record = state.creator_bootstrap_records?.find((value: Record<string, any>) => value.intent?.effective_scope.realm_id === realmId);
+    if (!record) continue;
+    if (record.state !== "ready") throw new Error("local inconsistency cut requires the real ready state");
+    if (cut === "quarantine_record") record.epoch_zero.encrypted_private_state = { retained_damage: [1, 2, 3] };
+    else if (cut === "quarantine_private" || cut === "quarantine_write_failure") {
+      const envelope = JSON.parse(new TextDecoder().decode(Uint8Array.from(record.epoch_zero.encrypted_private_state)));
+      const ciphertext = String(envelope.ciphertext_hex);
+      if (!/^[0-9a-f]{34,}$/.test(ciphertext)) throw new Error("the fixture needs the original valid private AEAD envelope");
+      envelope.ciphertext_hex = (ciphertext[0] === "0" ? "1" : "0") + ciphertext.slice(1);
+      record.epoch_zero.encrypted_private_state = Array.from(new TextEncoder().encode(JSON.stringify(envelope)));
+      if (!record.artifacts.private_state_binding.startsWith("sha256:")) throw new Error("the fixture requires its declared SHA-256 material suite");
+      // Preserve the saved binding so the actual private restore detects damage.
+      record.artifacts.private_state_binding = `sha256:${createHash("sha256").update(Uint8Array.from(record.epoch_zero.encrypted_private_state)).digest("hex")}`;
+    } else if (cut === "quarantine_queue") {
+      const queue = state.items.find((item: Record<string, any>) => item.submission.event_id === record.queued_genesis.outbound_queue_item_id);
+      if (!queue) throw new Error("the creator's original queue item is missing");
+      queue.submission.request.event.created_at = "2026-01-01T00:00:00.000Z";
+    } else if (cut === "quarantine_index") {
+      state.creator_ready_index = state.creator_ready_index.filter((receipt: Record<string, any>) => receipt.effective_scope.realm_id !== realmId);
+    } else throw new Error(`unknown creator inconsistency cut ${cut}`);
+    await writeOutboundVaultFault(page, vault);
+    return record;
+  }
+  throw new Error("creator ready vault not found");
 }
 
 async function readCreatorIntents(page: Page): Promise<Record<string, any>[]> {
@@ -1824,7 +1792,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               contentType: "application/json", body: JSON.stringify(admission) });
           }
         } else {
-          await bobPage.acceptInvite(realmId);
+          await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
         }
         if (outboundFault) {
           await outboundFault.waitForCut();
@@ -2226,7 +2194,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await carolPage.gotoHome();
           await carolPage.completeRecoveryKeySetupIfPrompted();
           await carolPage.acknowledgeRecommendedEncryptionPromptIfVisible();
-          await carolPage.acceptInvite(realmId);
+          await acceptPrivateRealmInvitation(alicePage, carolPage, realmId);
           await waitForMlsCommit(request, realmId, carol.id, currentAliceGrant, 2);
           await carolPage.gotoTimelineRealm(realmId);
           // Bob was not a new recipient of this Welcome. His durable epoch-one

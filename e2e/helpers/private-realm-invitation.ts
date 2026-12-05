@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { promisify } from "node:util";
+import { importAtIssuingStation } from "./private-membership-custody";
+import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import { selectProductOptionByLabel } from "./product-select";
 import { assertAuthoritySubmitOutcome } from "./coland-api";
@@ -43,34 +41,12 @@ async function step(page: Page, key: string, action: string, inputs: string[], f
   } finally { await download.delete(); }
 }
 
-async function importAtIssuingStation(station: string, delegation: string) {
-  const topologyPath = process.env.COTEST_TOPOLOGY_PATH;
-  const custody = process.env.COTEST_PROVISION_CUSTODY_ROOT;
-  if (!topologyPath || !custody) throw new Error("Private admission needs the issuing Station operator");
-  const topology = JSON.parse(await readFile(topologyPath, "utf8")) as {
-    servers: { coland: { public_url: string; control?: {
-      kind: string; executable_path?: string; config_path?: string; working_directory?: string;
-    } } }[];
-  };
-  const control = topology.servers.find(server => new URL(server.coland.public_url).origin === new URL(station).origin)?.coland.control;
-  if (control?.kind !== "process" || !control.executable_path || !control.config_path) {
-    throw new Error("Private admission needs the runner-owned issuing Station process");
-  }
-  const directory = await mkdtemp(path.join(custody, "join-"));
-  try {
-    const file = path.join(directory, "delegation.json");
-    await writeFile(file, delegation, { flag: "wx", mode: 0o600 });
-    const { stdout } = await promisify(execFile)(control.executable_path, [
-      "mls-join", "import-delegation", file, "--config", control.config_path, "--no-env-overrides",
-    ], { cwd: control.working_directory, encoding: "utf8", windowsHide: true });
-    return JSON.stringify(JSON.parse(stdout));
-  } finally { await rm(directory, { recursive: true, force: true }); }
-}
 
-export async function acceptPrivateRealmInvitation(committer: JointUserPage, target: JointUserPage, realm: string) {
+async function acceptPrivateRealmMembership(committer: JointUserPage, target: JointUserPage, realm: string,
+  prepareMembership: () => Promise<void>) {
   await openAdmission(target, realm);
   await step(target.page, "prepare_event", "Prepare the next join for private admission", []);
-  await target.acceptInviteFromNotifications(realm, true);
+  await prepareMembership();
   await openAdmission(target, realm);
   const event = await step(target.page, "load_event", "Load the saved signed membership Event", [], "mls-member-event.json");
   await committer.page.goto(`/realms/${realm}/members`, { waitUntil: "domcontentloaded" });
@@ -95,4 +71,23 @@ export async function acceptPrivateRealmInvitation(committer: JointUserPage, tar
   assertAuthoritySubmitOutcome(outcome, original, "reserved private membership");
   return { event_id: original.event_id as string, commit_id: String(outcome.commit.commit_id),
     stream_position: Number(outcome.commit.stream_position) };
+}
+
+export async function acceptPrivateRealmInvitation(committer: JointUserPage, target: JointUserPage, realm: string) {
+  return acceptPrivateRealmMembership(committer, target, realm, () => target.acceptInviteFromNotifications(realm, true));
+}
+
+export async function acceptPrivateRealmInviteLink(committer: JointUserPage, target: JointUserPage, realm: string, link: string) {
+  const accepted = await acceptPrivateRealmMembership(committer, target, realm, async () => {
+    await target.page.goto("/realms/manage", { waitUntil: "domcontentloaded" });
+    await target.dismissPassiveBlockingPrompts();
+    const join = target.page.locator(".realm-invite-links");
+    await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
+    await join.locator(".realm-invite-link-confirm").click();
+    await expect(join.locator(".realm-invite-link-message")).toContainText("Signed membership Event saved on this device.", { timeout: 90_000 });
+  });
+  await target.gotoTimelineRealm(realm);
+  await expect(target.page.locator(".connection-status .status-label")).toHaveText(/^Online(?:$|:)/, { timeout: 90_000 });
+  await expect(target.page.locator(".connection-status .sync-cursor")).toContainText("ak:cursor:", { timeout: 90_000 });
+  return accepted;
 }

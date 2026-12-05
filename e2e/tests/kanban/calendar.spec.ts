@@ -119,7 +119,7 @@ test("@fully-implemented calendar schedule and RSVP survive the canonical Strand
       .locator(".new-board-title-input input, .new-board-title-input textarea")
       .fill(`Calendar Board ${stamp}`);
     await page.page.locator(".create-board-space-button").click();
-    await expect(page.page.locator(".kanban-empty-board")).toBeVisible({
+    await expect(page.page.locator(".board-first-list")).toBeVisible({
       timeout: 45_000,
     });
     await expect(page.page).toHaveURL(url => decodeURIComponent(url.pathname)

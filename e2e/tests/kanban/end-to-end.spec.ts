@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { openNewBoard, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
+import { openNewBoard, addBoardList, fillCardNarrative, openArchivedBoardItems, acceptBoardLifecycle } from "../../helpers/kanban-product-ui";
 import type { StrandTracksUpdatePayload } from "../../helpers/generated/spec-wire-objects";
 // Kanban end-to-end
 // Contract: e2e/scenarios/kanban/end-to-end.md
@@ -248,6 +248,7 @@ test.describe("kanban end-to-end", () => {
 
     const cardA = `Card A ${stamp}`;
     const cardB = `Card B ${stamp}`;
+    const boardTitle = `Sprint 23 ${stamp}`;
 
     try {
       // Create a Realm so the kanban view has a selected Realm context.
@@ -267,7 +268,7 @@ test.describe("kanban end-to-end", () => {
       await openNewBoard(alicePage.page);
       await alicePage.page
         .locator(".new-board-title-input input, .new-board-title-input textarea")
-        .fill(`Sprint 23 ${stamp}`);
+        .fill(boardTitle);
       await alicePage.page.locator(".create-board-space-button").click();
       await expect(alicePage.page.locator(".board-first-list")).toContainText(
         /No lists yet/,
@@ -310,15 +311,13 @@ test.describe("kanban end-to-end", () => {
         timeout: 120_000,
       });
       await cardALocator.hover();
-      await cardALocator.locator(".card-archive-button").click();
-      await expect(alicePage.page.locator(".board-status")).toContainText(
-        "ak.strand.archive accepted; card lifecycle = Archived",
-        { timeout: 120_000 },
-      );
+      const boardPath = new URL(alicePage.page.url()).pathname;
+      await acceptBoardLifecycle(alicePage.page, "ak.strand.archive", () => cardALocator.locator(".card-archive-button").click());
       await expect(todoColumn.locator(".kanban-card").filter({ hasText: cardA })).toHaveCount(0, {
         timeout: 30_000,
       });
-      // Card A appears in archived list.
+      // Browse the actual archive management surface after verifying the Board.
+      await openArchivedBoardItems(alicePage.page, boardTitle);
       await expect(
         alicePage.page.locator(".kanban-archived-card-row").filter({ hasText: cardA }),
       ).toBeVisible({ timeout: 30_000 });
@@ -326,11 +325,12 @@ test.describe("kanban end-to-end", () => {
 
       // The archived state must come back from durable server data, rather
       // than only from the optimistic board projection in this page.
-      await alicePage.page.reload({ waitUntil: "domcontentloaded" });
+      await alicePage.page.goto(boardPath, { waitUntil: "domcontentloaded" });
       await expect(alicePage.page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
       await expect(
         alicePage.page.locator(".kanban-card").filter({ hasText: cardA }),
       ).toHaveCount(0);
+      await openArchivedBoardItems(alicePage.page, boardTitle);
       await expect(
         alicePage.page.locator(".kanban-archived-card-row").filter({ hasText: cardA }),
       ).toBeVisible({ timeout: 30_000 });
@@ -340,13 +340,8 @@ test.describe("kanban end-to-end", () => {
         .locator(".kanban-archived-card-row")
         .filter({ hasText: cardA })
         .first();
-      await archivedRow.locator(".card-restore-button").click();
-      // The card appears optimistically before its lifecycle Event is signed
-      // and durably submitted. Destroy the runtime only after exact acceptance.
-      await expect(alicePage.page.locator(".board-status")).toContainText(
-        "ak.strand.restore accepted; card lifecycle = Active",
-        { timeout: 120_000 },
-      );
+      await acceptBoardLifecycle(alicePage.page, "ak.strand.restore", () => archivedRow.locator(".card-restore-button").click());
+      await alicePage.page.goto(boardPath, { waitUntil: "domcontentloaded" });
       await expect(
         alicePage.page.locator(".kanban-card").filter({ hasText: cardA }),
       ).toBeVisible({ timeout: 30_000 });
@@ -356,6 +351,7 @@ test.describe("kanban end-to-end", () => {
       await expect(
         alicePage.page.locator(".kanban-card").filter({ hasText: cardA }),
       ).toBeVisible({ timeout: 120_000 });
+      await openArchivedBoardItems(alicePage.page, boardTitle);
       await expect(
         alicePage.page.locator(".kanban-archived-card-row").filter({ hasText: cardA }),
       ).toHaveCount(0);
@@ -683,11 +679,11 @@ test.describe("kanban end-to-end", () => {
       const firstColumn = alicePage.page.locator(".kanban-column").filter({ hasText: first });
       const thirdColumn = alicePage.page.locator(".kanban-column").filter({ hasText: third });
       await expect(firstColumn.locator(".board-column-title")).toHaveCount(1);
-      await expect(thirdColumn.locator(".column-drag-handle")).toBeVisible();
-      await expect(thirdColumn.locator(".column-drag-handle")).toBeEnabled({ timeout: 45_000 });
+      await expect(thirdColumn.locator(".board-column-head")).toBeVisible();
+      await expect(thirdColumn.locator(".board-column-head")).toBeEnabled({ timeout: 45_000 });
 
       await thirdColumn
-        .locator(".column-drag-handle")
+        .locator(".board-column-head")
         .dragTo(firstColumn.locator(".board-column-title"), { force: true });
       await stepShot(alicePage.page, testInfo, "column-handles-reordered");
 
@@ -750,8 +746,8 @@ test.describe("kanban end-to-end", () => {
 
       const firstColumn = alicePage.page.locator(".kanban-column").filter({ hasText: first });
       const thirdColumn = alicePage.page.locator(".kanban-column").filter({ hasText: third });
-      await expect(thirdColumn.locator(".column-drag-handle")).toBeEnabled({ timeout: 45_000 });
-      await thirdColumn.locator(".column-drag-handle").dragTo(
+      await expect(thirdColumn.locator(".board-column-head")).toBeEnabled({ timeout: 45_000 });
+      await thirdColumn.locator(".board-column-head").dragTo(
         firstColumn.locator(".board-column-title"),
         { force: true },
       );

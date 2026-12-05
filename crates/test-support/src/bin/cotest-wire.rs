@@ -5,8 +5,8 @@
 //! reach the same oracle through stdin/stdout.
 
 use anyhow::{Context, Result, bail};
-use cotest_test_support::mls_wire;
 use cotest_test_support::wire::{self, EventDigestMode};
+use cotest_test_support::{mls_join_admission, mls_wire};
 
 fn main() -> Result<()> {
     let command = std::env::args().nth(1).context("missing command")?;
@@ -34,6 +34,10 @@ fn main() -> Result<()> {
         "key-backup-auth-signature" => wire::key_backup_auth_signature(input)?,
         "mls-keypackage-upload-entry" => wire::mls_keypackage_upload_entry(input)?,
         "mls-keypackages" => mls_wire::mls_keypackages(input)?,
+        "mls-join-reservation" => mls_join_admission::reservation(input)?,
+        "mls-join-commitment" => mls_join_admission::commitment(input)?,
+        "mls-join-delegation" => mls_join_admission::delegation(input)?,
+        "mls-join-confirm" => mls_join_admission::confirm(input)?,
         "mls-genesis" => mls_wire::mls_genesis(input)?,
         "mls-genesis-material" => mls_wire::mls_group_state_material(input)?,
         "mls-keypackage-claim-request" => mls_wire::mls_keypackage_claim_request(input)?,

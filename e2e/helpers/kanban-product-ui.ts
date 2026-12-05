@@ -8,8 +8,12 @@ export function newBoardTrigger(page: Page): Locator {
 
 export async function openBoardOptions(page: Page, options?: { timeout?: number }): Promise<void> {
   if (await page.locator(".realm-row-actions-panel:visible").isVisible()) return;
-  const title = (await page.locator(".realm-header:visible .topbar-context-title").innerText(options)).trim();
-  const row = page.locator(".shell.app").last().locator(".sidebar-row").filter({ hasText: title }).first();
+  const segments = new URL(page.url()).pathname.split("/").filter(Boolean).map(decodeURIComponent);
+  const realm = segments[1];
+  if (!realm?.startsWith("ak:realm:")) throw new Error("Board actions need the route's canonical Realm");
+  const link = page.locator("a").filter({ has: page.locator(".realm-sidebar-name") })
+    .and(page.locator(`a[href="/realms/${realm}"]`));
+  const row = page.locator(".shell.app").last().locator(".sidebar-row").filter({ has: link });
   await row.hover(options);
   await row.getByRole("button", { name: "Realm actions", exact: true }).click(options);
 }
@@ -17,6 +21,39 @@ export async function openBoardOptions(page: Page, options?: { timeout?: number 
 export async function openNewBoard(page: Page, options?: { timeout?: number }): Promise<void> {
   await openBoardOptions(page, options);
   await newBoardTrigger(page).click(options);
+}
+
+export async function openBoardManagementActions(page: Page, title: string): Promise<void> {
+  const realm = new URL(page.url()).pathname.split("/").filter(Boolean).map(decodeURIComponent)[1];
+  if (!realm?.startsWith("ak:realm:")) throw new Error("Board management needs a canonical Realm route");
+  await page.goto(`/realms/${encodeURIComponent(realm)}/settings/boards`, { waitUntil: "domcontentloaded" });
+  await expect(page.locator(".board-management-panel")).toBeVisible({ timeout: 90_000 });
+  const row = page.locator(".board-order-row").filter({ has: page.getByText(title, { exact: true }) });
+  await row.getByRole("button", { name: "Board actions", exact: true }).click();
+}
+
+export async function openArchivedBoardItems(page: Page, title: string): Promise<void> {
+  await openBoardManagementActions(page, title);
+  await page.getByRole("menuitem", { name: "Archived items", exact: true }).click();
+  await expect(page.locator(".board-archive-drawer")).toBeVisible();
+}
+
+export async function acceptBoardLifecycle(page: Page, kind: "ak.strand.archive" | "ak.strand.restore", activate: () => Promise<void>): Promise<void> {
+  const eventOf = (response: Response) => {
+    const request = response.request();
+    if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return undefined;
+    return ingressEvents(decodeEventIngressBody(request.postDataJSON())).find(event => event.kind === kind);
+  };
+  const accepted = page.waitForResponse(async response => {
+    if (!eventOf(response)) return false;
+    if (response.status() === 503 && wireErrCode(await response.json()) === "temporarily_unavailable") return false;
+    return true;
+  }, { timeout: 120_000 });
+  void accepted.catch(() => {});
+  await activate();
+  const response = await accepted;
+  expect(response.ok(), "the lifecycle original must be accepted before destroying its runtime").toBe(true);
+  assertAuthoritySubmitOutcome(await response.json(), eventOf(response)!, kind);
 }
 
 export function boardSwitcher(page: Page): Locator {
@@ -41,7 +78,7 @@ export async function prepareBoardTitle(page: Page, title: string, timeout = 120
   await expect(async () => {
     await draft.fill("", { timeout: 3_000 });
     await page.locator(".create-board-space-button").click({ timeout: 3_000 });
-    await expect(page.locator(".board-status")).toHaveText("board title is required", { timeout: 1_000 });
+    await expect(page.locator(".board-sync-status").getByRole("button")).toHaveAttribute("aria-label", "board title is required", { timeout: 1_000 });
   }).toPass({ timeout, intervals: [250, 500, 1_000] });
   await draft.fill(title, { timeout });
   await expect(draft).toHaveValue(title, { timeout });

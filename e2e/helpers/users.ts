@@ -422,7 +422,26 @@ export class JointUserPage {
   }
 
   async gotoNotifications() {
-    await this.gotoAppPanel("/notifications", ".notifications-panel", this.page.locator(".notifications-panel"));
+    await this.page.bringToFront();
+    await this.gotoAppPanel("/realms/manage", ".workspace-list-rows", this.page.locator(".workspace-list-rows").first());
+    await this.refreshNotifications();
+  }
+
+  async refreshNotifications() {
+    for (const group of await this.page.locator(".notice-activity").all()) {
+      if (!await group.locator(".notice-activity-items").isVisible()) {
+        await group.locator(".notice-activity-toggle").click();
+      }
+    }
+  }
+
+  async waitForNotification(body: string, timeout = 90_000) {
+    const row = this.page.locator(".notice-activity-items .navigation-notice").filter({ hasText: body });
+    await expect(async () => {
+      await this.refreshNotifications();
+      await expect(row).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout, intervals: [250, 500, 1_000] });
+    return row;
   }
 
   async gotoNotificationSettings() {

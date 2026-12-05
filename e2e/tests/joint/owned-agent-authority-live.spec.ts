@@ -195,7 +195,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
   expect((await footprint(realm, jointRealm.bobSession.accountId.station_id)).tables).toEqual(beforeUnqualified.tables);
   await expect(grantRow(panel, unqualified)).toHaveCount(0);
   await row.locator(".member-agent-interaction-mode").getByRole("button", { name: /^(公开|Public)$/ }).click();
-  const reply = row.getByRole("checkbox", { name: "Reply as agent", exact: true });
+  const reply = row.getByRole("switch", { name: /^(Reply as agent|以 Agent 身份回复)$/ });
   await reply.setChecked(true);
   await expect(reply).toBeChecked({ timeout: 120_000 });
   const bridge = ProvisioningBridge.start();
@@ -833,8 +833,8 @@ test("normal controller requests join and public review, distinct administrator 
     await savePolicyEditor(jointRealm.alicePage, editor, realm));
   const controller = await reviewPanel(jointRealm.bobPage, realm);
   const administrator = await reviewPanel(jointRealm.alicePage, realm);
-  await controller.getByLabel("Agent Account: principal_id", { exact: true }).fill(agent);
-  await controller.getByLabel("Agent Account: station_id", { exact: true }).fill(station);
+  await controller.getByLabel("Agent principal ID", { exact: true }).fill(agent);
+  await controller.getByLabel("Agent account Station ID", { exact: true }).fill(station);
   for (const terminal of ["cancel", "reject"] as const) {
     const before = await footprint(realm, station);
     let lostRequest: Record<string, any> | undefined;
@@ -845,8 +845,8 @@ test("normal controller requests join and public review, distinct administrator 
       expect(lost.outcome.status).toBe("pending");
       await expect(controller.locator(":scope > .write-status")).toContainText("操作被拒绝或当前证据不可用");
       await expect(controller.locator(".management-review-request")).toBeEnabled();
-      await expect(controller.getByLabel("Agent Account: principal_id", { exact: true })).toBeDisabled();
-      await expect(controller.getByLabel("Agent Account: station_id", { exact: true })).toBeDisabled();
+      await expect(controller.getByLabel("Agent principal ID", { exact: true })).toBeDisabled();
+      await expect(controller.getByLabel("Agent account Station ID", { exact: true })).toBeDisabled();
     }
     const response = await reviewResponse(jointRealm.bobPage.page, "requests",
       () => controller.locator(".management-review-request").click());

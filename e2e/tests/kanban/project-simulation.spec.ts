@@ -1,3 +1,4 @@
+import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { openNewBoard, addBoardList } from "../../helpers/kanban-product-ui";
 import type { StrandPatchPayload } from "../../helpers/generated/spec-wire-objects";
 // Multi-user project simulation
@@ -288,10 +289,9 @@ test.describe("project simulation", () => {
         seedMembers: [bob.id, carol.id],
       });
 
-      // acceptInvite throws on non-2xx; success means the invite was
-      // accepted server-side and bob/carol are now members.
-      await bobPage.acceptInvite(realmId);
-      await carolPage.acceptInvite(realmId);
+      // Complete each original membership with its private receipt and delegation.
+      await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
+      await acceptPrivateRealmInvitation(alicePage, carolPage, realmId);
 
       // Sanity: alice's admin landing renders.
       await alicePage.gotoRealmAdmin(realmId);
@@ -530,7 +530,7 @@ test.describe("project simulation", () => {
         .fill(`Overdue Board ${stamp}`);
       await alicePage.page.locator(".create-board-space-button").click();
       await expect(
-        alicePage.page.locator(".kanban-empty-board"),
+        alicePage.page.locator(".board-first-list"),
       ).toBeVisible({
         timeout: 45_000,
       });

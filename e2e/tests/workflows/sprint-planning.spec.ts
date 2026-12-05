@@ -1,4 +1,6 @@
-import { boardSwitcher, openNewBoard, openBoardOptions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
+import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { sdkEventDerivedIds, assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
+import { boardSwitcher, openNewBoard, openBoardOptions, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 // Sprint planning workflow — tech lead + two engineers commit to stories
 // Contract: e2e/scenarios/workflows/sprint-planning.md
 // Spec refs:
@@ -332,7 +334,7 @@ test.describe("workflow: sprint planning", () => {
       await meiPage.page.locator(".new-board-title-input input, .new-board-title-input textarea").fill(boardTitle);
       await meiPage.page.locator(".create-board-space-button").click();
       await expect(
-        meiPage.page.locator(".kanban-empty-board"),
+        meiPage.page.locator(".board-first-list"),
       ).toContainText(/No lists yet/, {
         timeout: 30_000,
       });
@@ -591,6 +593,39 @@ test.describe("workflow: sprint planning", () => {
         mlsActivated: false,
       });
 
+      const created = new Set<string>();
+      const archived = new Set<string>();
+      const archiveChecks: Promise<void>[] = [];
+      meiPage.page.on("request", outgoing => {
+        if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
+        for (const event of decodeIngressEvents(outgoing.postData())) {
+          if (event.realm_id !== realmId) continue;
+          const object = event.payload?.object as Record<string, any> | undefined;
+          if ((event.kind === "ak.space.create" && [boardTitle, column].includes(object?.title))
+            || (event.kind === "ak.strand.create" && cards.includes(object?.metadata?.title))) {
+            const id = sdkEventDerivedIds(event).object_id;
+            if (!id) throw new Error("a created Board object has no canonical id");
+            created.add(id);
+          }
+        }
+      });
+      meiPage.page.on("response", response => {
+        const outgoing = response.request();
+        if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
+        const event = decodeIngressEvents(outgoing.postData()).find(event => event.realm_id === realmId
+          && (event.kind === "ak.space.archive" || event.kind === "ak.strand.archive"));
+        if (!event) return;
+        const check = (async () => {
+          if (response.status() === 503) return;
+          expect(response.ok()).toBe(true);
+          assertAuthoritySubmitOutcome(await response.json(), event, "explicit bulk archive member");
+          const target = event.payload?.space_id ?? event.payload?.strand_id;
+          expect(typeof target, "the accepted lifecycle identifies its exact object").toBe("string");
+          archived.add(String(target));
+        })();
+        void check.catch(() => {});
+        archiveChecks.push(check);
+      });
       await meiPage.page.goto(`/kanban/${realmId}`, {
         waitUntil: "domcontentloaded",
       });
@@ -630,9 +665,16 @@ test.describe("workflow: sprint planning", () => {
       // Bulk archive the whole board: cascade-archive every active card +
       // list, then the board Space itself. The button opens a confirmation
       // dialog first; the cascade only fires from the confirm button.
-      await openBoardOptions(meiPage.page);
-      await meiPage.page.locator(".archive-board-button").click();
+      expect(created.size, "the Board, List and two Cards each retain their original identity").toBe(4);
+      const boardPath = new URL(meiPage.page.url()).pathname;
+      await openBoardManagementActions(meiPage.page, boardTitle);
+      await meiPage.page.getByRole("menuitem", { name: "Archive board", exact: true }).click();
       await meiPage.page.locator(".archive-board-confirm-button").click();
+      await expect.poll(() => [...archived].sort(), { timeout: 120_000,
+        message: "bulk UI archive accepts a separate lifecycle original for every object" }).toEqual([...created].sort());
+      await Promise.all(archiveChecks);
+      await meiPage.page.goto(boardPath, { waitUntil: "domcontentloaded" });
+      await expect(meiPage.page.locator(".kanban-panel")).toBeVisible({ timeout: 90_000 });
 
       // Cascade: cards and the column drop out of the active board view.
       for (const card of cards) {
