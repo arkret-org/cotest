@@ -633,14 +633,16 @@ function errorCode(
   return undefined;
 }
 
-// `ak.root.identity.recovery_policy.command.publish.v1` answers the retry-safe
+// The recovery policy branch of `ak.self.events.command.submit.v1` answers the retry-safe
 // `revision_unavailable` until its Principal Control Realm Commit materializes;
 // Inkson retries the same Event, so that 503 is not a service failure.
 function isExpectedRecoveryPolicyPending(hit: ProtocolHit): boolean {
+  const event = hit.requestBody?.event as { payload?: { value?: { schema?: string } } } | undefined;
   return (
     hit.errorCode === "revision_unavailable" &&
     hit.method === "POST" &&
-    hit.path === "/_arkret/root/identity/recovery-policy"
+    hit.path === "/_arkret/self/events" &&
+    event?.payload?.value?.schema === "ak.schema.recovery_policy.v1"
   );
 }
 

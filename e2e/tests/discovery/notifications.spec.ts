@@ -525,8 +525,8 @@ test.describe("notifications", () => {
     const notifications = isRecord(body.notifications)
       ? body.notifications
       : {};
-    const items = Array.isArray(notifications.items)
-      ? notifications.items.filter(isRecord)
+    const items = Array.isArray(notifications.deltas)
+      ? notifications.deltas.filter(isRecord)
       : [];
     expect(items.every((item) => item.type === "agent")).toBe(true);
     const wire = JSON.stringify(notifications);

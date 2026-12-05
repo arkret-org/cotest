@@ -8,9 +8,9 @@ use crate::scenarios::_helpers::canonical_api::CanonicalApiFixture;
 use crate::scenarios::human_pcr_station_binding::recovery;
 
 const SCOPE: [&str; 6] = [
-    "ak.root.identity.recovery_session.command.create.v1",
-    "ak.root.identity.recovery_session.command.submit_proof.v1",
-    "ak.root.identity.recovery_session.resource.get.v1",
+    "ak.self.recovery_session.command.create.v1",
+    "ak.self.recovery_session.command.submit_proof.v1",
+    "ak.self.recovery_session.resource.get.v1",
     "ak.self.security_transaction.command.create.v1",
     "ak.self.security_transaction.resource.get.v1",
     "ak.gate.account.command.issue_recovery_completion_grant.v1",

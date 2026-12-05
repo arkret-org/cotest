@@ -238,10 +238,10 @@ mod tests {
     async fn empty_response_is_closed_by_the_registered_shape_and_grants_no_authority() {
         let (_, observed) = observe(async {
             let request = reqwest::Client::new()
-                .delete("https://station.example/_arkret/self/keys/backups/ak:backup:test")
+                .post("https://station.example/_arkret/self/keys/backups/ak:backup:test/delete")
                 .header(
                     "arkret-operation",
-                    "ak.self.keys.backups.resource.delete.v1",
+                    "ak.self.keys.backups.command.delete.v1",
                 )
                 .json(&json!({"transport_test":true}))
                 .build()
@@ -249,7 +249,7 @@ mod tests {
             for invented in ["{}", "null", "{\"deleted\":true}"] {
                 assert!(
                     record_json_exchange(
-                        "ak.self.keys.backups.resource.delete.v1",
+                        "ak.self.keys.backups.command.delete.v1",
                         Some(&request),
                         200,
                         invented
@@ -258,7 +258,7 @@ mod tests {
                 );
             }
             record_json_exchange(
-                "ak.self.keys.backups.resource.delete.v1",
+                "ak.self.keys.backups.command.delete.v1",
                 Some(&request),
                 200,
                 "",

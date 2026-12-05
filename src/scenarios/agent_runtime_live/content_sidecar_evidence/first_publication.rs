@@ -270,7 +270,7 @@ pub(super) async fn join_and_publish(
 async fn reject_other_root_inputs(
     runtime: &TestActorClient,
     agent: &AgentRuntimeSession,
-    prepared: &SidecarBackupPrepareResponseBody,
+    prepared: &SidecarBackupSeriesContextResponseBody,
     entry: &ContentRootBackupEntry,
     producer: &ContentEndpoint,
     accepted_shape: &KeyBackup,
@@ -279,7 +279,7 @@ async fn reject_other_root_inputs(
         .sdk()
         .own_station_result_client()?
         .context("Agent session")?;
-    let seal = |inputs: &SidecarBackupPrepareResponseBody, root: &ContentRootBackupEntry| {
+    let seal = |inputs: &SidecarBackupSeriesContextResponseBody, root: &ContentRootBackupEntry| {
         garth::mls::content_roots::agent_sidecar_publication::seal_agent_sidecar_root(
             inputs,
             root,

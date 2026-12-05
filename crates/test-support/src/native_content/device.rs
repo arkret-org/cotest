@@ -160,7 +160,7 @@ pub async fn seal_device_message(
     })
     .await?;
     let status: RecoveryPolicyStatusView =
-        http.get("/_arkret/root/identity/recovery-policy").await?;
+        http.get("/_arkret/self/recovery-policy").await?;
     source.check_session()?;
     status.validate_shape()?;
     let policy = status

@@ -314,7 +314,7 @@ async fn describe_backup_operations(server: &ArkretServer) -> Result<()> {
         "ak.self.keys.backups.read.list.v1",
         "ak.self.keys.backups.command.unlock.v1",
         "ak.self.keys.backups.command.issue_unlock_challenge.v1",
-        "ak.self.keys.backups.resource.delete.v1",
+        "ak.self.keys.backups.command.delete.v1",
     ] {
         assert!(
             description.supports_operation(

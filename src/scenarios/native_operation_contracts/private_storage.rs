@@ -21,7 +21,7 @@ const SCOPE: [&str; 6] = [
     "ak.self.keys.backups.command.issue_unlock_challenge.v1",
     "ak.self.keys.backups.command.unlock.v1",
     "ak.self.keys.backups.command.issue_delete_challenge.v1",
-    "ak.self.keys.backups.resource.delete.v1",
+    "ak.self.keys.backups.command.delete.v1",
     "ak.self.account.command.revoke_cursor.v1",
     "ak.self.actor_private_events.command.submit.v1",
 ];
@@ -53,7 +53,7 @@ async fn delete_footprint(
         let raw_id=backup.strip_prefix("ak:backup:").context("backup id prefix")?;
         let backup=db.query("SELECT payload FROM key_backups WHERE id::text=$1",&[&raw_id])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_id=$1",&[&challenge])?.get(0);
-        let receipts=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.self.keys.backups.resource.delete' AND idempotency_key=$1",&[&replay_key])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
+        let receipts=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.self.keys.backups.command.delete' AND idempotency_key=$1",&[&replay_key])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         Ok(json!({"backups":backup,"challenge":challenge,"receipts":receipts}))
     }).await?
 }
@@ -155,10 +155,10 @@ pub(super) async fn run() -> Result<()> {
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut db=postgres::Client::connect(&fault_database,postgres::NoTls)?;
-            db.batch_execute("CREATE FUNCTION cotest_reject_delete_receipt() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF NEW.operation_id='ak.self.keys.backups.resource.delete' THEN RAISE EXCEPTION 'native delete receipt failure injection'; END IF; RETURN NEW; END $function$; CREATE TRIGGER cotest_reject_delete_receipt BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION cotest_reject_delete_receipt();")?;
+            db.batch_execute("CREATE FUNCTION cotest_reject_delete_receipt() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF NEW.operation_id='ak.self.keys.backups.command.delete' THEN RAISE EXCEPTION 'native delete receipt failure injection'; END IF; RETURN NEW; END $function$; CREATE TRIGGER cotest_reject_delete_receipt BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION cotest_reject_delete_receipt();")?;
             Ok(())
         }).await??;
-        let refused=client.delete(&deletion_base).canonical_json(&delete_request)?.send().await?;
+        let refused=client.post(&format!("{deletion_base}/delete")).canonical_json(&delete_request)?.send().await?;
         let refused_status=refused.status();
         let refused_body:Value=refused.json().await?;
         let rollback_after=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_id.as_str(),&replay_key).await?;
@@ -169,8 +169,8 @@ pub(super) async fn run() -> Result<()> {
         }).await??;
         retain_diagnostic("delete-rollback",&json!({"status":refused_status.as_u16(),"response":refused_body,"before":rollback_before,"after":rollback_after}))?;
         ensure!(refused_status==reqwest::StatusCode::INTERNAL_SERVER_ERROR && rollback_before==rollback_after,"receipt write failure did not roll back deletion and challenge consumption");
-        let deleted=delete_empty(client.delete(&deletion_base).json(&delete_request)).await?;
-        let delete_replay=delete_empty(client.delete(&deletion_base).json(&delete_request)).await?;
+        let deleted=delete_empty(client.post(&format!("{deletion_base}/delete")).json(&delete_request)).await?;
+        let delete_replay=delete_empty(client.post(&format!("{deletion_base}/delete")).json(&delete_request)).await?;
         ensure!(deleted==delete_replay,"delete exact replay lost the atomically accepted outcome");
         client.sdk().delete_key_backup(&deletion_envelope.backup_id,&delete_request).await?;
         let accepted_delete=delete_footprint(&database,deletion_envelope.backup_id.as_str(),delete_challenge.challenge_id.as_str(),&replay_key).await?;
@@ -184,10 +184,10 @@ pub(super) async fn run() -> Result<()> {
         let trusted_request=KeysBackupsDeleteRequestBody { request_id:trusted_challenge.request_id.clone(),challenge_id:trusted_challenge.challenge_id.clone(),proof:HighRiskAuthorityProof::TrustedRecoveryService(HighRiskTrustedRecoveryServiceProofBody { kind:TrustedRecoveryServiceProofKind::TrustedRecoveryService,service_id:fixture.server.service_id().clone(),recovery_session_id:recovery_session.recovery_session_id.clone(),proof:trusted_proof }),reason:None };
         let mut wrong_service=trusted_request.clone();
         if let HighRiskAuthorityProof::TrustedRecoveryService(body)=&mut wrong_service.proof { body.service_id=deployment.account.principal_id.clone(); }
-        let wrong=client.delete(&trusted_base).canonical_json(&wrong_service)?.send().await?;
+        let wrong=client.post(&format!("{trusted_base}/delete")).canonical_json(&wrong_service)?.send().await?;
         ensure!(wrong.status()==reqwest::StatusCode::FORBIDDEN,"an undelegated service obtained delete authority");
-        let trusted_deleted=delete_empty(client.delete(&trusted_base).json(&trusted_request)).await?;
-        ensure!(trusted_deleted==200 && delete_empty(client.delete(&trusted_base).json(&trusted_request)).await?==trusted_deleted,"trusted-service delete did not preserve its accepted original");
+        let trusted_deleted=delete_empty(client.post(&format!("{trusted_base}/delete")).json(&trusted_request)).await?;
+        ensure!(trusted_deleted==200 && delete_empty(client.post(&format!("{trusted_base}/delete")).json(&trusted_request)).await?==trusted_deleted,"trusted-service delete did not preserve its accepted original");
         let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_request.request_id);
         let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_id.as_str(),&trusted_key).await?;
         ensure!(accepted_delete["backups"].as_array().is_some_and(Vec::is_empty), "native delete did not remove the accepted envelope");

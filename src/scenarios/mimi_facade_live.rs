@@ -1063,7 +1063,7 @@ pub async fn verify_consent_identifier_exclusions(
         let response: MimiIdentifierQueryResponseBody = provider_sdk(server, provider)?
             .mimi_identifier_query(&request)
             .await?;
-        ensure!(response.matches.len() == request.identifiers.len() && !response.has_more);
+        ensure!(response.matches.len() == request.identifiers.len());
         for (requested, matched) in request.identifiers.iter().zip(&response.matches) {
             ensure!(
                 requested.identifier_commitment == matched.identifier_commitment

@@ -8,7 +8,7 @@ use crate::harness::{CanonicalClientRequest, TestActorClient, expect_json};
 
 const SCOPE: [&str; 3] = [
     "ak.self.consent.command.request.v1",
-    "ak.self.consent.command.replace.v1",
+    "ak.self.events.command.submit.v1",
     "ak.self.consent.read.current.v1",
 ];
 

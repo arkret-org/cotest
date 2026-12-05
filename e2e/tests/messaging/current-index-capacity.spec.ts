@@ -62,8 +62,9 @@ test("0540 real Station 1/100/1000 Realm durable cold startup records first scre
       if (count === 1) {
         page.on("request", request => {
           if (request.method() === "POST"
-            && new URL(request.url()).pathname === "/_arkret/root/identity/recovery-policy") {
-            recoveryPolicyWrites.push("POST /_arkret/root/identity/recovery-policy");
+            && new URL(request.url()).pathname === "/_arkret/self/events"
+            && request.postDataJSON()?.event?.payload?.value?.schema === "ak.schema.recovery_policy.v1") {
+            recoveryPolicyWrites.push("POST /_arkret/self/events");
           }
         });
         await page.addInitScript(() => {

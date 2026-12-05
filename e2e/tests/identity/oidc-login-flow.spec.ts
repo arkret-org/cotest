@@ -167,7 +167,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           }
           await route.continue();
         });
-        // `ak.root.identity.recovery_policy.command.publish.v1` is the first
+        // The recovery policy Event on `ak.self.events.command.submit.v1` is the first
         // recovery-material write after the Account Authority accepts the
         // identity; failing it once must leave a resumable onboarding state.
         const interruptFirstRecoveryPolicyPublish = async (
@@ -175,7 +175,8 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         ) => {
           if (
             !interruptedRecoveryPolicyPublish &&
-            route.request().method() === "POST"
+            route.request().method() === "POST" &&
+            route.request().postDataJSON()?.event?.payload?.value?.schema === "ak.schema.recovery_policy.v1"
           ) {
             interruptedRecoveryPolicyPublish = true;
             await route.abort("connectionfailed");
@@ -184,7 +185,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           await route.continue();
         };
         await page.route(
-          "**/_arkret/root/identity/recovery-policy",
+          "**/_arkret/self/events",
           interruptFirstRecoveryPolicyPublish,
         );
         await page.locator("button.onboarding-bind-identity").click();
@@ -218,7 +219,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           identityCreationRequests.length;
 
         await page.unroute(
-          "**/_arkret/root/identity/recovery-policy",
+          "**/_arkret/self/events",
           interruptFirstRecoveryPolicyPublish,
         );
         await page.reload({ waitUntil: "domcontentloaded" });

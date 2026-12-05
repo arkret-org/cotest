@@ -443,7 +443,7 @@ def backup_challenge_combinations(evidence, exchanges):
             "backup holder/Account differs from the actual accepted host session")
     for lane, method, suffix, operation in [
         ("unlock", "POST", "/unlock", "ak.self.keys.backups.command.unlock.v1"),
-        ("delete", "DELETE", "", "ak.self.keys.backups.resource.delete.v1"),
+        ("delete", "DELETE", "", "ak.self.keys.backups.command.delete.v1"),
     ]:
         case = combination[lane]
         challenge, request = case["challenge"], case["request"]
@@ -551,8 +551,8 @@ def backup_challenge_combinations(evidence, exchanges):
         else:
             receipts = case["accepted"]["receipts"]
             expected_receipt = {"authenticated_actor": combination["authenticated_actor"],
-                                "request_hash": body_digest, "operation_id": "ak.self.keys.backups.resource.delete",
-                                "idempotency_key": "ak.self.keys.backups.resource.delete.v1:" + challenge["backup_id"] + ":" + request["request_id"]}
+                                "request_hash": body_digest, "operation_id": "ak.self.keys.backups.command.delete",
+                                "idempotency_key": "ak.self.keys.backups.command.delete.v1:" + challenge["backup_id"] + ":" + request["request_id"]}
             require(case["before"]["backups"] == [case["envelope"]] and case["before"]["receipts"] == [] and
                     case["before"]["challenge"]["consumed_at"] is None and case["accepted"]["backups"] == [] and
                     case["before"]["challenge"]["challenge"] == case["accepted"]["challenge"]["challenge"] == challenge and
@@ -618,7 +618,7 @@ def account_private_storage(evidence):
     required = set(evidence["scope"])
     exchanges = [row for row in evidence["observations"]["exchanges"] if row["operation_id"] in required]
     by_id = {row["operation_id"]: row for row in exchanges}
-    deletions=[row for row in exchanges if row["operation_id"]=="ak.self.keys.backups.resource.delete.v1"]
+    deletions=[row for row in exchanges if row["operation_id"]=="ak.self.keys.backups.command.delete.v1"]
     require(any(row["request_body"]==evidence["delete_request"] and row["response_body"] is None and row["response_status"]==evidence["deleted"] for row in deletions) and
             any(row["request_body"]==evidence["trusted_request"] and row["response_body"] is None and row["response_status"]==evidence["trusted_deleted"] for row in deletions),
             "delete authority branch evidence differs from its actual requests")
@@ -795,9 +795,10 @@ def account_consent(evidence):
         require(any(row["operation_id"] == "ak.self.consent.read.current.v1" and
                     row["request_body"] == cut["request"] and row["response_body"] == cut["response"]
                     for row in exchanges), "Consent current changed its actual request or signed response")
-    for event, view in ((evidence["grant"], evidence["granted"]), (evidence["revoke"], evidence["revoked"])):
-        require(any(row["operation_id"] == "ak.self.consent.command.replace.v1" and
-                    row["request_body"]["consent_event"]["event"] == event and row["response_body"] == view
+    for event, accepted in ((evidence["grant"], evidence["grant_commit"]), (evidence["revoke"], evidence["revoke_commit"])):
+        require(any(row["operation_id"] == "ak.self.events.command.submit.v1" and
+                    row["request_body"].get("event") == event and
+                    row["response_body"].get("commit") == accepted["commit"]
                     for row in exchanges), "Consent replacement lacks its exact submitted and accepted original")
 
 

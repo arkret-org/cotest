@@ -37,19 +37,19 @@
           ]
         },
         {
-          "operation_id": "ak.root.identity.recovery_policy.command.publish.v1",
+          "operation_id": "ak.self.events.command.submit.v1",
+          "surfaces": [
+            "events_sync"
+          ]
+        },
+        {
+          "operation_id": "ak.self.recovery_session.command.create.v1",
           "surfaces": [
             "identity_registry"
           ]
         },
         {
-          "operation_id": "ak.root.identity.recovery_session.command.create.v1",
-          "surfaces": [
-            "identity_registry"
-          ]
-        },
-        {
-          "operation_id": "ak.root.identity.recovery_session.command.submit_proof.v1",
+          "operation_id": "ak.self.recovery_session.command.submit_proof.v1",
           "surfaces": [
             "identity_registry"
           ]
@@ -94,7 +94,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/identity/recovery.rs",
           "markers": [
-            "/_arkret/root/identity/recovery-policy"
+            "/_arkret/self/recovery-policy"
           ]
         },
         {
@@ -102,14 +102,14 @@
           "path": "../coland/crates/http/src/routing/identity/recovery/session_endpoints.rs",
           "markers": [
             "recovery-sessions",
-            "ak.root.identity.recovery_session.command.submit_proof.v1"
+            "ak.self.recovery_session.command.submit_proof.v1"
           ]
         },
         {
           "kind": "joint_e2e",
           "path": "e2e/tests/identity/recovery.spec.ts",
           "markers": [
-            "/_arkret/root/identity/recovery-policy",
+            "/_arkret/self/recovery-policy",
             "recovery-policy GET must be routed"
           ]
         },
@@ -523,7 +523,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.resource.delete.v1",
+          "operation_id": "ak.self.keys.backups.command.delete.v1",
           "surfaces": [
             "device_and_keys"
           ]

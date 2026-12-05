@@ -540,6 +540,7 @@ pub(super) async fn run(
 
     relay.select_backend(server)?;
     let base = format!("/_arkret/self/keys/backups/{}", inactive.backup_id);
+    let delete_path = format!("{base}/delete");
     expect_json(
         client
             .put(&base)
@@ -584,8 +585,8 @@ pub(super) async fn run(
         challenge.challenge_id.as_str(),
     )?;
     let requests = [
-        client.delete(&base).canonical_json(&delete)?.build()?,
-        client.delete(&base).canonical_json(&delete)?.build()?,
+        client.post(&delete_path).canonical_json(&delete)?.build()?,
+        client.post(&delete_path).canonical_json(&delete)?.build()?,
     ];
     let (held, bodies, concurrency) =
         compete(server, &sibling, &relay, lock, &database, requests).await?;
@@ -610,7 +611,7 @@ pub(super) async fn run(
     // body, not just its delete-intent transcript, signature or request ID.
     let request_hash = arkret_canonical::canonical_sha256(&delete)?;
     let expected_receipt = json!({"authenticated_actor":authenticated_actor,
-        "request_hash":request_hash,"operation_id":"ak.self.keys.backups.resource.delete",
+        "request_hash":request_hash,"operation_id":"ak.self.keys.backups.command.delete",
         "idempotency_key":key});
     ensure!(
         before["backups"] == json!([inactive])
@@ -629,15 +630,15 @@ pub(super) async fn run(
                     && rows[0]["idempotency_key"] == expected_receipt["idempotency_key"]),
         "delete lacks one atomic consumed challenge/deletion/terminal receipt"
     );
-    let processes = reopen_after_loss(server, &mut sibling, &relay, held, "DELETE").await?;
+    let processes = reopen_after_loss(server, &mut sibling, &relay, held, "POST").await?;
     let mut replay_requests = Vec::new();
     let replay_before = [
-        relay.forwarded_requests(server, &base)?,
-        relay.forwarded_requests(&sibling, &base)?,
+        relay.forwarded_requests(server, &delete_path)?,
+        relay.forwarded_requests(&sibling, &delete_path)?,
     ];
     for owner in [0, 1] {
         relay.select_backend(if owner == 0 { &*server } else { &sibling })?;
-        let request = client.delete(&base).canonical_json(&delete)?.build()?;
+        let request = client.post(&delete_path).canonical_json(&delete)?.build()?;
         let facts = request_evidence(&request)?;
         ensure!(
             facts["dpop_jkt"] == expected_jkt,
@@ -666,8 +667,8 @@ pub(super) async fn run(
     )
     .await?;
     let replay_after = [
-        relay.forwarded_requests(server, &base)?,
-        relay.forwarded_requests(&sibling, &base)?,
+        relay.forwarded_requests(server, &delete_path)?,
+        relay.forwarded_requests(&sibling, &delete_path)?,
     ];
     ensure!(
         replay_after == [replay_before[0] + 1, replay_before[1] + 1],

@@ -651,6 +651,7 @@ pub(crate) async fn rotation_fixture(
         .context("device A carries its provisioned principal")?
         .clone();
     let account = AccountId::new(principal.core_id.clone(), server.service_id().clone());
+    coauth.bind_fresh_policy_source(account.clone(), principal.pcr_realm_id.clone(), server.service_did())?;
 
     // B and C are accepted devices A approves under the current generation.
     let session_for = async |device: &str, seed: [u8; 32]| -> Result<TestActorClient> {
@@ -2005,13 +2006,17 @@ pub(crate) async fn publish_recovery_policy(
     client: &TestActorClient,
     event: &Event,
 ) -> Result<reqwest::Response> {
-    Ok(canonical_post(
-        client,
-        "/_arkret/root/identity/recovery-policy",
-        &arkret_wire::EventAdmissionSubmission::new(event.clone()),
-    )?
-    .send()
-    .await?)
+    let submission = cotest_test_support::native_content::approved_recovery_policy_submission(
+        &client.sdk(), event.clone(),
+    ).await?;
+    submit_approved_recovery_policy(client, &submission).await
+}
+
+pub(crate) async fn submit_approved_recovery_policy(
+    client: &TestActorClient,
+    submission: &arkret_wire::EventAdmissionSubmission,
+) -> Result<reqwest::Response> {
+    Ok(canonical_post(client, "/_arkret/self/events", submission)?.send().await?)
 }
 
 /// One `device_quorum` delete of `backup_id` signed by `signers`, over a fresh
@@ -2083,7 +2088,7 @@ async fn quorum_delete(
         reason: Some(reason),
     };
     Ok(client
-        .delete(&format!("/_arkret/self/keys/backups/{backup_id}"))
+        .post(&format!("/_arkret/self/keys/backups/{backup_id}/delete"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
@@ -2122,22 +2127,26 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
 
     // A publishes v1; an exact retry returns the same acceptance.
     let v1 = signer.recovery_policy(genesis, 1, None, 2, &members, &signer.method, seed_a)?;
-    let first = publish_recovery_policy(&events_a, &v1).await?;
+    let submission = cotest_test_support::native_content::approved_recovery_policy_submission(
+        &events_a.sdk(), v1.clone(),
+    ).await?;
+    let first = submit_approved_recovery_policy(&events_a, &submission).await?;
     ensure!(
         first.status() == StatusCode::OK,
         "recovery policy publication failed: {} {}",
         first.status(),
         first.text().await.unwrap_or_default()
     );
-    let first: arkret_models_crypto::RecoveryPolicyPublishResponseBody = first.json().await?;
-    ensure!(first.version == 1 && first.policy_id.as_str() == genesis);
-    let replay: arkret_models_crypto::RecoveryPolicyPublishResponseBody =
-        publish_recovery_policy(&events_a, &v1)
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit: first, .. } =
+        first.json().await? else { anyhow::bail!("policy Event did not return a signed Commit") };
+    ensure!(first.event_ref == v1.event_id);
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit: replay, .. } =
+        submit_approved_recovery_policy(&events_a, &submission)
             .await?
             .json()
-            .await?;
+            .await? else { anyhow::bail!("policy Event replay did not return its Commit") };
     ensure!(
-        replay.acceptance_basis_ref == first.acceptance_basis_ref,
+        replay == first,
         "an exact retry accepted the policy at another Commit"
     );
     let active: arkret_models_crypto::RecoveryPolicyStatusView = serde_json::from_value(
@@ -2473,7 +2482,7 @@ async fn recovery_unlock_delete(
         reason: Some(reason),
     };
     let response = client
-        .delete(&format!("/_arkret/self/keys/backups/{backup_id}"))
+        .post(&format!("/_arkret/self/keys/backups/{backup_id}/delete"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()

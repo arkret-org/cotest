@@ -79,7 +79,7 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
     expect_api_error(
         server
             .http()
-            .delete(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}")))
+            .post(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}/delete")))
             .bearer_auth(token)
             .header("Idempotency-Key", "protocol-payloads-key-backup-delete")
             .json(&body),

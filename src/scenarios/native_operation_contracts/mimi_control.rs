@@ -208,8 +208,7 @@ pub(super) async fn exercise(
     .await?;
     let matched: MimiIdentifierQueryResponseBody = serde_json::from_value(identifiers.clone())?;
     ensure!(
-        !matched.has_more
-            && matched.proofs.is_empty()
+        matched.proofs.is_empty()
             && matched.matches.len() == identifier_request.identifiers.len(),
         "identifier response changed the closed no-discovery result"
     );

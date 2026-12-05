@@ -181,6 +181,7 @@ async fn submit_creation(
     key: &str,
 ) -> Result<(u16, Value)> {
     let submission = SelfAuthoritySubmitRequestBody::Event(EventAdmissionSubmission {
+        recovery_policy_approval: None,
         mls_group_state_material: None,
         mls_join_admission_receipt: None,
         membership_compensation_delegation: None,

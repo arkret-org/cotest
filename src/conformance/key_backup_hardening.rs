@@ -581,7 +581,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(json!({
         "challenge_id": "AAAAAAAAAAAAAAAAAAAAAA",
         "challenge": arkret_canonical::base64url_encode([0x42_u8; 32]),
-        "operation": "ak.self.keys.backups.resource.delete.v1",
+        "operation": "ak.self.keys.backups.command.delete.v1",
         "account_id": {
             "principal_id": "ak:did_core:webvh:z6mkfixture",
             "station_id": "ak:did_core:webvh:z6mkauthorityfixture"

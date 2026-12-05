@@ -7,6 +7,21 @@ use chrono::Utc;
 use ed25519_dalek::Signer as _;
 use serde_json::json;
 
+pub async fn approved_recovery_policy_submission(
+    http: &arkret_http_client::Client,
+    event: arkret_wire::Event,
+) -> Result<arkret_wire::EventAdmissionSubmission> {
+    let description = http.describe().await?;
+    let authority = description.authentication_metadata.account_authority
+        .context("Station did not declare its Account Authority")?;
+    let target = arkret_wire::recovery_policy_approval::RecoveryPolicyApprovalRequestBody::for_event(&event)?;
+    let approval = http.with_base_url(url::Url::parse(authority.origin.as_str())?)?
+        .issue_recovery_policy_approval(&target).await?;
+    let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
+    submission.recovery_policy_approval = Some(Box::new(approval));
+    Ok(submission)
+}
+
 pub fn controller_history_custody(
     account: &AccountId,
     summary: &RecoveryPolicySummary,
@@ -86,7 +101,7 @@ pub async fn ensure_controller_recovery_policy(
         "controller recovery policy belongs to another native source"
     );
     let current: RecoveryPolicyStatusView =
-        http.get("/_arkret/root/identity/recovery-policy").await?;
+        http.get("/_arkret/self/recovery-policy").await?;
     source.check_session()?;
     current.validate_shape()?;
     ensure!(
@@ -169,20 +184,18 @@ pub async fn ensure_controller_recovery_policy(
         digest_suite: arkret_canonical::DigestSuite::Sha256,
     };
     let submission = arkret_identity::VerifiedSubmission::verify(
-        arkret_wire::EventAdmissionSubmission::new(event.into_event()),
+        approved_recovery_policy_submission(http, event.into_event()).await?,
         |_| Ok(context.clone()),
     )?;
     source.check_session()?;
-    let published = http.publish_recovery_policy(&submission).await?;
+    let published = http.submit_recovery_policy(&submission).await?;
     source.check_session()?;
     ensure!(
-        published.account_id == *account
-            && published.policy_id.to_string() == policy_id
-            && published.version == version,
+        published.event_ref == submission.wire().event.event_id && published.realm_id == *pcr,
         "recovery policy acceptance names another original"
     );
     let accepted: RecoveryPolicyStatusView =
-        http.get("/_arkret/root/identity/recovery-policy").await?;
+        http.get("/_arkret/self/recovery-policy").await?;
     source.check_session()?;
     accepted.validate_shape()?;
     ensure!(
@@ -194,7 +207,8 @@ pub async fn ensure_controller_recovery_policy(
         .as_ref()
         .context("accepted recovery policy absent")?;
     ensure!(
-        active.policy_id.to_string() == policy_id && active.version == version,
+        active.policy_id.to_string() == policy_id && active.version == version
+            && active.acceptance_basis_ref == published.commit_id,
         "recovery policy changed after publication"
     );
     controller_history_custody(account, active)

@@ -601,7 +601,7 @@ async fn read_handoff(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
             .subscribe(&f.deployment.controller, after.as_deref())
             .await?;
         if let Some(items) = frame
-            .pointer("/agent_draft_pending_intents/items")
+            .pointer("/agent_draft_pending_intents/changes")
             .and_then(Value::as_array)
         {
             found = items
@@ -661,7 +661,7 @@ async fn read_handoff(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
     let frame = f.subscribe(&f.other, None).await?;
     ensure!(
         frame
-            .pointer("/agent_draft_pending_intents/items")
+            .pointer("/agent_draft_pending_intents/changes")
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     );
@@ -695,7 +695,7 @@ async fn read_handoff(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
     let frame = f.subscribe(&f.other, None).await?;
     ensure!(
         frame
-            .pointer("/agent_draft_pending_intents/items")
+            .pointer("/agent_draft_pending_intents/changes")
             .and_then(Value::as_array)
             .is_none_or(Vec::is_empty)
     );
@@ -1049,7 +1049,7 @@ async fn holder_consumption(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
 
 fn pending_item(frame: &Value, event: &Event) -> Option<Value> {
     frame
-        .pointer("/agent_draft_pending_intents/items")?
+        .pointer("/agent_draft_pending_intents/changes")?
         .as_array()?
         .iter()
         .find(|item| item.pointer("/value/accepted_event_id") == Some(&json!(event.event_id)))
@@ -1174,7 +1174,7 @@ async fn projection(f: &Fixture, ledger: &mut Ledger) -> Result<()> {
         let frame = f.subscribe(&f.other, None).await?;
         ensure!(
             frame
-                .pointer("/agent_draft_pending_intents/items")
+                .pointer("/agent_draft_pending_intents/changes")
                 .and_then(Value::as_array)
                 .is_none_or(Vec::is_empty)
         );

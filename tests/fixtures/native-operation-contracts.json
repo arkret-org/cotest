@@ -300,15 +300,15 @@
       "native_case": "organization_registrations"
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.command.create.v1",
+      "operation_id": "ak.self.recovery_session.command.create.v1",
       "native_case": "account_policy_recovery"
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.command.submit_proof.v1",
+      "operation_id": "ak.self.recovery_session.command.submit_proof.v1",
       "native_case": "account_policy_recovery"
     },
     {
-      "operation_id": "ak.root.identity.recovery_session.resource.get.v1",
+      "operation_id": "ak.self.recovery_session.resource.get.v1",
       "native_case": "account_policy_recovery"
     },
     {
@@ -356,8 +356,12 @@
       "native_case": "mls_interop"
     },
     {
-      "operation_id": "ak.self.consent.command.replace.v1",
+      "operation_id": "ak.self.events.command.submit.v1",
       "native_case": "account_consent"
+    },
+    {
+      "operation_id": "ak.peer.call.media.exchange.issue_token.v1",
+      "native_case": null
     },
     {
       "operation_id": "ak.self.consent.command.request.v1",
@@ -376,7 +380,7 @@
       "native_case": "account_private_storage"
     },
     {
-      "operation_id": "ak.self.keys.backups.resource.delete.v1",
+      "operation_id": "ak.self.keys.backups.command.delete.v1",
       "native_case": "account_private_storage"
     },
     {

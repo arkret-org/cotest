@@ -2628,7 +2628,7 @@ mod tests {
     #[test]
     fn exact_method_comparisons_bind_to_their_own_path_lines() {
         let lines = [
-            r#"(hit.method === "POST" && hit.path === "/_arkret/root/identity/recovery-policy") ||"#,
+            r#"(hit.method === "POST" && hit.path === "/_arkret/self/events") ||"#,
             r#"(hit.method === "PUT" && hit.path === "/_arkret/self/seals/frontier")"#,
         ];
         assert_eq!(infer_method_near(&lines, 0).as_deref(), Some("POST"));

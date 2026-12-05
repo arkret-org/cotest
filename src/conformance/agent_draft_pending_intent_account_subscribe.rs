@@ -148,7 +148,7 @@ fn assert_baseline_paging(fixture: &Value) -> Result<usize> {
             "snapshot_cut_position": 7,
             "page_offset": 0,
             "next_page_offset": 1,
-            "items": [{"action": "upsert", "value": live}]
+            "changes": [{"action": "upsert", "value": live}]
         }
     }))?;
     let terminal = parse_frame(json!({
@@ -164,7 +164,7 @@ fn assert_baseline_paging(fixture: &Value) -> Result<usize> {
             "snapshot_cut_position": 7,
             "page_offset": 1,
             "next_page_offset": null,
-            "items": []
+            "changes": []
         }
     }))?;
     let (first_cut, first_offset, first_next) = baseline_positions(&first)?;
@@ -222,13 +222,13 @@ fn assert_terminal_redaction(fixture: &Value) -> Result<usize> {
     let terminal_json = serde_json::to_value(&terminal)?;
     ensure!(
         live_json
-            .pointer("/agent_draft_pending_intents/items/0/value/content_handoff")
+            .pointer("/agent_draft_pending_intents/changes/0/value/content_handoff")
             .is_some(),
         "live upsert lost its encrypted handoff"
     );
     ensure!(
         terminal_json
-            .pointer("/agent_draft_pending_intents/items/0/value/content_handoff")
+            .pointer("/agent_draft_pending_intents/changes/0/value/content_handoff")
             .is_none(),
         "terminal upsert retained content_handoff"
     );
@@ -247,9 +247,9 @@ fn assert_terminal_redaction(fixture: &Value) -> Result<usize> {
     ] {
         ensure!(
             live_json.pointer(&format!(
-                "/agent_draft_pending_intents/items/0/value/{field}"
+                "/agent_draft_pending_intents/changes/0/value/{field}"
             )) == terminal_json.pointer(&format!(
-                "/agent_draft_pending_intents/items/0/value/{field}"
+                "/agent_draft_pending_intents/changes/0/value/{field}"
             )),
             "terminal upsert changed stable {field}"
         );
@@ -276,7 +276,7 @@ fn assert_resync_restarts_private_offset(fixture: &Value) -> Result<usize> {
             "snapshot_cut_position": 10,
             "page_offset": 0,
             "next_page_offset": 1,
-            "items": [{"action": "upsert", "value": fixture["live"].clone()}]
+            "changes": [{"action": "upsert", "value": fixture["live"].clone()}]
         }
     }))?;
     let (cut, offset, _) = baseline_positions(&restarted)?;
@@ -356,7 +356,7 @@ fn delta_frame_with_items(position: u64, items: Vec<Value>) -> Value {
         "agent_draft_pending_intents": {
             "mode": "delta",
             "projection_position": position,
-            "items": items
+            "changes": items
         }
     })
 }

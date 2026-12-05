@@ -111,6 +111,7 @@ async fn renew(
                     "/_arkret/self/agents/{}/renew-pairing",
                     agent.agent_account.principal_id
                 ))
+                .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("ak:request:"))
                 .json(&AgentRenewPairingRequestBody {
                     pairing_ttl_ms: Some(120_000),
                 }),

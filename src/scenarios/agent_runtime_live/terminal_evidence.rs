@@ -310,6 +310,7 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
             "/_arkret/self/agents/{}/renew-pairing",
             material.agent.agent_account.principal_id
         ))
+        .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("ak:request:"))
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(
             &arkret_models_collaboration::agent_operations::AgentRenewPairingRequestBody {

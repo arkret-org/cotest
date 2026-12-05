@@ -388,14 +388,29 @@ async fn prepare_word_policy(
             serde_json::json!({"policy_id":policy.policy_id,"value":policy}),
         )
         .await?;
-    let response =
-        crate::scenarios::security_rotation_live::publish_recovery_policy(founding, &event).await?;
+    use crate::scenarios::security_rotation_live::submit_approved_recovery_policy;
+    let unapproved = arkret_wire::EventAdmissionSubmission::new(event.clone());
+    let refused = submit_approved_recovery_policy(founding, &unapproved).await?;
+    ensure!(refused.status() == reqwest::StatusCode::CONFLICT,
+        "recovery policy without Authority approval returned {}", refused.status());
+    let approved = cotest_test_support::native_content::approved_recovery_policy_submission(
+        &founding.sdk(), event.clone(),
+    ).await?;
+    let response = submit_approved_recovery_policy(founding, &approved).await?;
     ensure!(
         response.status().is_success(),
         "real recovery policy publication failed: {} {}",
         response.status(),
         response.text().await?
     );
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
+        response.json().await? else { anyhow::bail!("recovery policy did not return its source Commit") };
+    ensure!(commit.event_ref == event.event_id);
+    let replay: arkret_wire::AuthoritySubmitResponseBody =
+        submit_approved_recovery_policy(founding, &approved).await?.error_for_status()?.json().await?;
+    ensure!(matches!(replay, arkret_wire::AuthoritySubmitResponseBody::Accepted {
+        status: arkret_wire::AuthorityCommitStatus::Duplicate, commit: original
+    } if original == commit), "exact replay did not preserve the original signed RealmCommit");
     Ok(RecoveryAuthority {
         method,
         seed,

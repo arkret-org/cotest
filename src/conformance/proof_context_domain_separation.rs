@@ -386,8 +386,7 @@ fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
                 "identifier_commitment":
                     "sha256:1111111111111111111111111111111111111111111111111111111111111111",
                 "matched": true
-            }],
-            "has_more": false
+            }]
         }))?;
     let identifier_query_request: MimiIdentifierQueryRequestBody = serde_json::from_value(json!({
         "identifiers": [{
