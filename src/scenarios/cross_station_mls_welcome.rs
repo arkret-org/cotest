@@ -583,58 +583,47 @@ async fn forwarded_add(
 /// An exact remote command is recovered from both real durable ledgers after
 /// its signed deadline and after restarting both Stations.
 pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
-    let source_database = database(GROUP)?.context("claim recovery requires source PostgreSQL")?;
-    let destination_database =
-        database(GROUP)?.context("claim recovery requires destination PostgreSQL")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
+    let (mut source, mut target) = crate::harness::heap_future(|| {
+        super::agent_runtime_live::cross_station_agent_join::independent_stations(None)
+    })
     .await?;
-    let mut group = TestServerGroup::try_multi_external_with_node_envs(
-        GROUP,
-        &[
-            station_env(&source_database.connect_url, &coauth),
-            station_env(&destination_database.connect_url, &coauth),
-        ],
-    )
-    .await?
-    .context("claim recovery requires a prebuilt real Coland")?;
-    let alice =
-        Member::provision(group.server(0), &coauth, "recovery-source", ALICE_DEVICE).await?;
-    let bob = Member::provision(group.server(1), &coauth, "recovery-target", BOB_DEVICE).await?;
-    create_human_actor_profile(&bob.client, "Recovery Target").await?;
-    let realm = create_realm_with_join_rule(
-        &alice.client,
-        "Claim recovery",
-        "invite",
-        &[group.server(0), group.server(1)],
-    )
-    .await?;
-    join_through_invite(
-        &alice,
-        group.server(0),
-        &bob,
-        &realm,
-        "ak:request:019b0000-0000-7000-8000-000000002709",
-        'b',
-    )
-    .await?;
-    let realm_id = RealmId::new(realm)?;
-    let mls_group = ScopeRef::Realm {
-        realm_id: realm_id.clone(),
-    }
-    .canonical_mls_group_id()?;
-    publish_one(&bob).await?;
-    let request = claim_request_between(
-        &alice,
-        group.server(0),
-        group.server(1),
-        &bob,
-        &realm_id,
-        mls_group.as_str(),
-        [0x73; 16],
-        ChronoDuration::seconds(30),
+    let source_database = source
+        .station
+        .owned_database_url()
+        .context("claim source PostgreSQL")?
+        .to_owned();
+    let destination_database = target
+        .station
+        .owned_database_url()
+        .context("claim destination PostgreSQL")?
+        .to_owned();
+    let alice = Member::from_client(source.controller.clone(), source.account.clone())?;
+    let bob = Member::from_client(target.controller.clone(), target.account.clone())?;
+    let realm = RealmId::new(
+        create_realm_with_join_rule(
+            &alice.client,
+            "Claim recovery",
+            "public",
+            &[&source.station, &target.station],
+        )
+        .await?,
     )?;
+    crate::conformance::recovery_transaction_faults::activate_recovery_group(&alice, &realm)
+        .await?;
+    let scope = ScopeRef::realm(realm);
+    let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    ensure!(base.epoch == 0);
+    publish_one(&bob).await?;
+    let reservation = crate::conformance::recovery_transaction_faults::reserved_remote_claim(
+        &source.station,
+        &target.station,
+        &alice,
+        &bob,
+        &base,
+        ChronoDuration::seconds(30),
+    )
+    .await?;
+    let request = reservation.request;
     let original = loop {
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         if status == StatusCode::OK {
@@ -648,14 +637,21 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(250)).await;
     };
     let original: KeyPackagesClaimResponseBody = serde_json::from_slice(&original)?;
+    original.validate_shape()?;
+    ensure!(
+        original.claim_receipt.request == request.unsigned_request()
+            && original.claim_request_id == request.claim_request_id
+            && original.claims.len() == 1
+            && original.claims[0].actor_id == bob.actor
+    );
     while Utc::now() <= request.expires_at {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    let mut first_terminal = None;
+    let mut original_view = None;
     for cold in [false, true] {
         if cold {
-            group.server_mut(0).restart_external_process().await?;
-            group.server_mut(1).restart_external_process().await?;
+            source.station.restart_external_process().await?;
+            target.station.restart_external_process().await?;
         }
         let (status, bytes) = post_claim(&alice.client, &request).await?;
         ensure!(
@@ -665,8 +661,8 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             String::from_utf8_lossy(&bytes)
         );
         let (status, bytes) = peer_post(
-            group.server(1),
-            group.server(0),
+            &target.station,
+            &source.station,
             PEER_CLAIM,
             &request,
             request.claim_request_id.as_str(),
@@ -678,26 +674,60 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             String::from_utf8_lossy(&bytes)
         );
         let view = peer_view(&bytes)?;
+        // The command deadline prevents a fresh allocation. This admitted claim has
+        // no consume, revocation or authoritative closure to produce a terminal receipt.
         ensure!(
-            view.state == PeerKeyPackagesClaimQueryState::Revoked
-                && serde_json::to_value(&view.claim_outcome)?
-                    == serde_json::to_value(Some(&original))?
-                && view.terminal_receipt.is_some(),
-            "expired destination lost exact outcome or terminal receipt: {view:?}"
+            view.claim_request_id == request.claim_request_id
+                && view.state == PeerKeyPackagesClaimQueryState::Claimed
+                && serde_json::to_value(&view.claim_outcome)? == serde_json::to_value(&original)?
+                && view.terminal_receipt.is_none(),
+            "destination lost the outstanding original after command expiry (cold={cold})"
         );
-        let terminal = serde_json::to_value(&view.terminal_receipt)?;
-        if let Some(first) = &first_terminal {
+        let full_view = serde_json::to_value(&view)?;
+        let query = PeerKeyPackagesClaimQueryRequestBody {
+            claim_request_id: request.claim_request_id.clone(),
+            request_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&request)?)?,
+        };
+        let (status, bytes) = target
+            .station
+            .signed_peer_post(
+                &source.station,
+                PEER_CLAIM_QUERY,
+                &arkret_canonical::canonical_json_bytes(&query)?,
+                target.station.service_id(),
+            )
+            .await?;
+        ensure!(
+            status == StatusCode::OK && serde_json::to_value(peer_view(&bytes)?)? == full_view,
+            "destination command and query disagree (cold={cold})"
+        );
+        let ledger = super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?;
+        let rows = ledger["peer_keypackage_claims"]
+            .as_array()
+            .context("destination peer claim ledger")?;
+        let mut matching = rows.iter().filter(|row| {
+            row["source_id"] == source.station.service_id().as_str()
+                && row["claim_request_id"] == request.claim_request_id.as_str()
+        });
+        let row = matching.next().context("missing destination claim")?;
+        ensure!(
+            matching.next().is_none()
+                && row["state"] == "claimed"
+                && row["request_digest"] == query.request_digest.as_str()
+                && row["outcome"] == serde_json::to_value(&original)?
+                && row["terminal_receipt"].is_null()
+                && row["consume_receipt"].is_null(),
+            "destination ledger lost its original claim (cold={cold})"
+        );
+        if let Some(first) = &original_view {
             ensure!(
-                first == &terminal,
-                "cold restart changed original terminal receipt"
+                first == &full_view,
+                "cold restart changed the original peer result"
             );
         } else {
-            first_terminal = Some(terminal);
+            original_view = Some(full_view);
         }
-        for database_url in [
-            &source_database.connect_url,
-            &destination_database.connect_url,
-        ] {
+        for database_url in [&source_database, &destination_database] {
             let before = super::mls_lifecycle_live::upload_durable_cut(database_url).await?;
             let (status, bytes) = post_claim(&alice.client, &request).await?;
             ensure!(
@@ -706,8 +736,8 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
                 String::from_utf8_lossy(&bytes)
             );
             let (status, bytes) = peer_post(
-                group.server(1),
-                group.server(0),
+                &target.station,
+                &source.station,
                 PEER_CLAIM,
                 &request,
                 request.claim_request_id.as_str(),
@@ -728,14 +758,13 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         super::mls_lifecycle_live::resign_claim(&alice, &mut conflict)?;
         for peer in [false, true] {
             let source_before =
-                super::mls_lifecycle_live::upload_durable_cut(&source_database.connect_url).await?;
+                super::mls_lifecycle_live::upload_durable_cut(&source_database).await?;
             let target_before =
-                super::mls_lifecycle_live::upload_durable_cut(&destination_database.connect_url)
-                    .await?;
+                super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?;
             let (status, bytes) = if peer {
                 peer_post(
-                    group.server(1),
-                    group.server(0),
+                    &target.station,
+                    &source.station,
                     PEER_CLAIM,
                     &conflict,
                     conflict.claim_request_id.as_str(),
@@ -750,18 +779,15 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
                 String::from_utf8_lossy(&bytes)
             );
             ensure!(
-                super::mls_lifecycle_live::upload_durable_cut(&source_database.connect_url).await?
+                super::mls_lifecycle_live::upload_durable_cut(&source_database).await?
                     == source_before
-                    && super::mls_lifecycle_live::upload_durable_cut(
-                        &destination_database.connect_url
-                    )
-                    .await?
+                    && super::mls_lifecycle_live::upload_durable_cut(&destination_database).await?
                         == target_before,
                 "remote digest conflict wrote durable state"
             );
         }
         eprintln!(
-            "[keypackage-recovery] path=remote_source_and_destination case=expired_single_use state=revoked cold={cold} exact_outcome=true exact_terminal_receipt=true zero_writes=true"
+            "[keypackage-recovery] path=remote_source_and_destination case=expired_single_use state=claimed cold={cold} exact_outcome=true no_terminal_receipt=true zero_writes=true"
         );
     }
     Ok(())

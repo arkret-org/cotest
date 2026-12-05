@@ -425,6 +425,45 @@ async fn publish_join(
     })
 }
 
+/// Keeps the private executor record alive across the hot and cold recovery reads.
+pub(crate) struct ReservedRemoteClaim {
+    pub request: KeyPackagesClaimRequestBody,
+    _executor_custody: ExecutorCustody,
+}
+
+pub(crate) async fn reserved_remote_claim(
+    source: &ArkretServer,
+    destination: &ArkretServer,
+    requester: &Member,
+    recipient: &Member,
+    base: &MlsGroupValue,
+    lifetime: Duration,
+) -> Result<ReservedRemoteClaim> {
+    let admission = join(
+        (source, source),
+        requester,
+        requester,
+        recipient,
+        base,
+        base.effective_scope.realm_id(),
+        None,
+    )
+    .await?;
+    let request = signed_claim_request(
+        requester,
+        source,
+        recipient,
+        destination,
+        &admission,
+        &admission.join.commit_id,
+        lifetime,
+    )?;
+    Ok(ReservedRemoteClaim {
+        request,
+        _executor_custody: admission.executor_custody,
+    })
+}
+
 fn signed_claim_request(
     owner: &Member,
     origin: &ArkretServer,
@@ -432,6 +471,7 @@ fn signed_claim_request(
     station: &ArkretServer,
     a: &Admission,
     join: &arkret_wire::RealmCommitId,
+    lifetime: Duration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     let r = &a.receipt.commitment.reservation;
     let mut request = lifecycle::claim_request_between_scoped(
@@ -441,7 +481,7 @@ fn signed_claim_request(
         target,
         &r.effective_scope,
         a.request_id,
-        Duration::minutes(5),
+        lifetime,
     )?;
     request.target_membership_commit_id = Some(join.clone());
     request.join_admission_receipt_digest = Some(
@@ -462,7 +502,15 @@ pub(super) async fn require_former_join_refused_at_origin(
     admission: &Admission,
     former_join: &arkret_wire::RealmCommitId,
 ) -> Result<()> {
-    let request = signed_claim_request(owner, origin, target, station, admission, former_join)?;
+    let request = signed_claim_request(
+        owner,
+        origin,
+        target,
+        station,
+        admission,
+        former_join,
+        Duration::minutes(5),
+    )?;
     let mut missing = request.clone();
     missing.target_membership_commit_id = None;
     ensure!(missing.validate_shape().is_err());
@@ -511,7 +559,15 @@ pub(super) async fn claim(
     KeyPackagesClaimRequestBody,
 )> {
     let r = &a.receipt.commitment.reservation;
-    let mut request = signed_claim_request(owner, governor, target, station, a, &a.join.commit_id)?;
+    let mut request = signed_claim_request(
+        owner,
+        governor,
+        target,
+        station,
+        a,
+        &a.join.commit_id,
+        Duration::minutes(5),
+    )?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(270);
     let mut backoff = std::time::Duration::from_secs(61);
     if let Some(held) = &a.lag {
