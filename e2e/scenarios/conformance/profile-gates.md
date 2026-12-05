@@ -16,7 +16,7 @@ Schema/operation/event 注册表 drift 由 `scenarios/conformance/registry-drift
 
 ## Spec 锚点
 
-- `arkret-spec/spec/v1/zh/conformance/conformance-profiles.md`
+- `arkret/spec/v1/zh/conformance/conformance-profiles.md`
   - §2 / §2.1 — Profile 命名与 v1 MVP 分层(`v1_profile_catalog` /
     `v1_minimal_interop_floor` / `extension_profile_implementation`);写入接收方收到不在
     声明 profile 内的 active 标准 Event kind 时 MUST 返回 `unsupported_event_kind` /
@@ -25,14 +25,14 @@ Schema/operation/event 注册表 drift 由 `scenarios/conformance/registry-drift
     conformance lint 机读来源
   - §3 — 通用强制要求(标准 `ak.*` kind MUST 注册、auth 不可豁免、`causal` 关系
     fail-closed)
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §3.0 — `claimed_profiles` /
+- `arkret/spec/v1/zh/sync/service-surface.md` §3.0 — `claimed_profiles` /
   `verified_profiles` 分区 wire 形态、`claim_kind` 枚举、`development_mode=true` MUST
   `verified_profiles=[]`
 - 关联 artifact:
-  - `arkret-spec/spec/v1/artifacts/profiles/conformance-profiles.json` —
+  - `arkret/spec/v1/artifacts/profiles/conformance-profiles.json` —
     `implementation_profiles[]` / `profile_sets.v1_profile_catalog` /
     `extension_profile_implementation` / `default_unsupported_behavior`
-  - `arkret-spec/spec/v1/artifacts/registry/event-kind-registry.json` — Phase B 用来挑
+  - `arkret/spec/v1/artifacts/registry/event-kind-registry.json` — Phase B 用来挑
     "在目录中但不在 coland 声明范围内" 的标准 kind
 - 关联实现:
   - `coland/src/routing/system/describe.rs::apply_claim_level_partition` —
@@ -64,7 +64,7 @@ Phase B / Phase C 依赖 coland 尚未落地的 event-submit reject 路径,先 f
   (`supported_features` / `claimed_profiles` / `verified_profiles` /
   `interop_surfaces`)
 - coland 启动时 `development_mode=true`(cotest harness 默认配置)
-- catalog 通过 `path.resolve(__dirname, "../../../../arkret-spec/spec/v1/artifacts/profiles/conformance-profiles.json")`
+- catalog 通过 `path.resolve(__dirname, "../../../../arkret/spec/v1/artifacts/profiles/conformance-profiles.json")`
   解析(相对于 `cotest/e2e/tests/conformance/`)
 - 当 coauth 测试运行时,`COTEST_COAUTH_BASE_URL` 已就位
 

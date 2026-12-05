@@ -20,7 +20,7 @@ class ApiOnlyMigrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        self.write("arkret-spec/spec/v1/artifacts/registry/operation-registry.json",
+        self.write("arkret/spec/v1/artifacts/registry/operation-registry.json",
                    json.dumps({"operations": [{"operation_id": "ak.self.events.command.submit.v1"}]}))
         self.write(
             "cotest/src/replacement.rs",

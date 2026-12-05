@@ -26,7 +26,7 @@ fn fixture_path() -> PathBuf {
         .join("..")
         .join("..")
         .join("..")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")

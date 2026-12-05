@@ -146,11 +146,11 @@ if (-not $SkipE2eTypecheck) {
     }
 }
 if (-not $SkipE2eWireTypes) {
-    # Drift gate for the generated mirrors of the closed arkret-spec object
+    # Drift gate for the generated mirrors of the closed arkret object
     # schemas (e2e/helpers/generated/spec-wire-objects.ts). `tsc --noEmit`
     # checks the hand-built wire literals against those mirrors; this check
     # makes sure the mirrors themselves still match the spec artifacts. It
-    # reports "SKIP" (exit 0) when the sibling arkret-spec checkout is absent.
+    # reports "SKIP" (exit 0) when the sibling arkret checkout is absent.
     $e2eDir = Join-Path $repoRoot "e2e"
     $generator = Join-Path $e2eDir "scripts\generate-wire-types.mjs"
     if (Test-Path $generator) {

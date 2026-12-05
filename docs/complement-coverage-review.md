@@ -1,6 +1,6 @@
 # Complement 测试价值与 joint-e2e 补测设计
 
-审计日期：2026-09-08。Complement 本地 `D:/Works/complement`，commit `11ba33aee54f0e3502379e1fac38ca362b4e938f`；Cotest 起点 `eaa738dbc3fd4577d0071efa71bb6178202ddc8b`。协议依据均为本地 `arkret-spec/spec/v1/zh/`。初轮新增 21 条后，继续验收又增加 2 条账号 filter 回归，累计 23 条 Cotest 新入口；分阶段运行结果见文末。
+审计日期：2026-09-08。Complement 本地 `D:/Works/complement`，commit `11ba33aee54f0e3502379e1fac38ca362b4e938f`；Cotest 起点 `eaa738dbc3fd4577d0071efa71bb6178202ddc8b`。协议依据均为本地 `arkret/spec/v1/zh/`。初轮新增 21 条后，继续验收又增加 2 条账号 filter 回归，累计 23 条 Cotest 新入口；分阶段运行结果见文末。
 
 ## 范围与结论
 

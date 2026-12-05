@@ -3198,13 +3198,13 @@ function schemaIdForEventKind(kind: string): string {
   return "ak.schema.event.v1";
 }
 
-// helpers → e2e → cotest → arkret root → arkret-spec/spec/v1/artifacts.
+// helpers → e2e → cotest → arkret root → arkret/spec/v1/artifacts.
 const SPEC_ARTIFACTS_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
   "..",
-  "arkret-spec",
+  "arkret",
   "spec",
   "v1",
   "artifacts",

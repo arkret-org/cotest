@@ -8,22 +8,22 @@
 
 ## Spec 锚点
 
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §2.3 — 接口必须天然支持幂等重试
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §2.4 — 服务必须公布自己的实现 profile
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §3 — `GET /_arkret/describe` canonical shape
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §3.0 — Describe runtime 与 conformance 分层（`supported_operation_bundles` / `transport_bindings` / `supported_features` / `claimed_profiles` / `verified_profiles` / `interop_surfaces` / `development_mode`）
-- `arkret-spec/spec/v1/zh/sync/service-surface.md` §17 — 线级互操作要求(describe 必填字段、`verified_profiles` 与 `development_mode` 约束、claim-level partition)
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §4 — 标准成功响应 envelope
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §5 — 标准错误响应(`ok=false`、`error.code`、`message`、`retry_after_ms`、`details`、`request_id`)
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §5.2 — 未知路径 `404 unrecognized_endpoint` / 错误方法 `405 method_not_allowed`,MUST 使用统一错误响应
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §6 — 幂等(`Idempotency-Key` / `event_id` / `request_id`、`duplicate_conflict` 语义)
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §7 — Cursor opaque token、`ak:cursor:<base64url>`、`param_invalid` / `cursor_expired`、TTL 上限
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §7.1 — 列表分页响应形状(`items` / `next_cursor` / `has_more`)
-- `arkret-spec/spec/v1/zh/sync/api-conventions.md` §11 — 版本与 feature discovery
-- `arkret-spec/spec/v1/zh/sync/service-api-schema.mdx` §2 — 统一约定 canonical `ServiceDescribe` shape 必填字段集
-- `arkret-spec/spec/v1/zh/sync/service-api-schema.mdx` §2.1 — `operation_id` 分组(`ak.server.*` / `ak.events.*` / `ak.sync.*` 等)
-- `arkret-spec/spec/v1/artifacts/schemas/service-describe.schema.json` — `ak.schema.service_describe.v1` wire schema
-- `arkret-spec/spec/v1/artifacts/registry/error-code-registry.json` — `unrecognized_endpoint` / `method_not_allowed` / `unsupported_feature` / `duplicate_conflict` / `param_invalid` / `cursor_expired` canonical 定义
+- `arkret/spec/v1/zh/sync/service-surface.md` §2.3 — 接口必须天然支持幂等重试
+- `arkret/spec/v1/zh/sync/service-surface.md` §2.4 — 服务必须公布自己的实现 profile
+- `arkret/spec/v1/zh/sync/service-surface.md` §3 — `GET /_arkret/describe` canonical shape
+- `arkret/spec/v1/zh/sync/service-surface.md` §3.0 — Describe runtime 与 conformance 分层（`supported_operation_bundles` / `transport_bindings` / `supported_features` / `claimed_profiles` / `verified_profiles` / `interop_surfaces` / `development_mode`）
+- `arkret/spec/v1/zh/sync/service-surface.md` §17 — 线级互操作要求(describe 必填字段、`verified_profiles` 与 `development_mode` 约束、claim-level partition)
+- `arkret/spec/v1/zh/sync/api-conventions.md` §4 — 标准成功响应 envelope
+- `arkret/spec/v1/zh/sync/api-conventions.md` §5 — 标准错误响应(`ok=false`、`error.code`、`message`、`retry_after_ms`、`details`、`request_id`)
+- `arkret/spec/v1/zh/sync/api-conventions.md` §5.2 — 未知路径 `404 unrecognized_endpoint` / 错误方法 `405 method_not_allowed`,MUST 使用统一错误响应
+- `arkret/spec/v1/zh/sync/api-conventions.md` §6 — 幂等(`Idempotency-Key` / `event_id` / `request_id`、`duplicate_conflict` 语义)
+- `arkret/spec/v1/zh/sync/api-conventions.md` §7 — Cursor opaque token、`ak:cursor:<base64url>`、`param_invalid` / `cursor_expired`、TTL 上限
+- `arkret/spec/v1/zh/sync/api-conventions.md` §7.1 — 列表分页响应形状(`items` / `next_cursor` / `has_more`)
+- `arkret/spec/v1/zh/sync/api-conventions.md` §11 — 版本与 feature discovery
+- `arkret/spec/v1/zh/sync/service-api-schema.mdx` §2 — 统一约定 canonical `ServiceDescribe` shape 必填字段集
+- `arkret/spec/v1/zh/sync/service-api-schema.mdx` §2.1 — `operation_id` 分组(`ak.server.*` / `ak.events.*` / `ak.sync.*` 等)
+- `arkret/spec/v1/artifacts/schemas/service-describe.schema.json` — `ak.schema.service_describe.v1` wire schema
+- `arkret/spec/v1/artifacts/registry/error-code-registry.json` — `unrecognized_endpoint` / `method_not_allowed` / `unsupported_feature` / `duplicate_conflict` / `param_invalid` / `cursor_expired` canonical 定义
 - 相关实现:`coland/src/routing/system/describe.rs`(Station describe handler)、`coland/src/wire.rs`(claim-level partition)
 
 ## 拓扑

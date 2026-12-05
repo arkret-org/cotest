@@ -831,7 +831,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
     await creator.page.route(/\/_arkret\/self\/streams\/scan(?:\?.*)?$/, async (route) => {
       if (genesisCutActive && acceptedGenesisAtCut) {
         const descriptor = JSON.parse(readFileSync(new URL(
-          "../../../../arkret-spec/spec/v1/artifacts/registry/error-code-registry.json", import.meta.url,
+          "../../../../arkret/spec/v1/artifacts/registry/error-code-registry.json", import.meta.url,
         ), "utf8")).codes.find((entry: { code: string; status: string }) =>
           entry.code === "temporarily_unavailable" && entry.status === "active");
         if (!descriptor) throw new Error("missing temporarily_unavailable descriptor");

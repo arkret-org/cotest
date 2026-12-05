@@ -4120,7 +4120,7 @@ try {
         cotest = $repoRoot
         coland = $colandRepositoryRoot
         coauth = (Join-Path $workspaceRoot "coauth")
-        "arkret-spec" = (Join-Path $workspaceRoot "arkret-spec")
+        "arkret" = (Join-Path $workspaceRoot "arkret")
         "arkret-rust-sdk" = (Join-Path $workspaceRoot "arkret-rust-sdk")
         garth = (Join-Path $workspaceRoot "garth")
         chime = (Join-Path $workspaceRoot "chime")
@@ -4138,7 +4138,7 @@ try {
     if ($willStartDefaultInkson -and -not $SkipBuild) {
         Assert-SdkGeneratedSourcesCurrent `
             -SdkRoot (Join-Path $workspaceRoot "arkret-rust-sdk") `
-            -SpecArtifactsDirectory (Join-Path $workspaceRoot "arkret-spec/spec/v1/artifacts") `
+            -SpecArtifactsDirectory (Join-Path $workspaceRoot "arkret/spec/v1/artifacts") `
             -LogDirectory $serviceLogDir
     }
     if (-not $SkipBuild) {

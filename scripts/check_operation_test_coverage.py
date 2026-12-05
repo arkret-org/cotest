@@ -29,7 +29,7 @@ WORKSPACE_ROOT = Path(
 SPEC_ARTIFACTS = Path(
     os.environ.get(
         "ARKRET_SPEC_ARTIFACTS",
-        WORKSPACE_ROOT / "arkret-spec" / "spec" / "v1" / "artifacts",
+        WORKSPACE_ROOT / "arkret" / "spec" / "v1" / "artifacts",
     )
 ).resolve()
 REGISTRY_PATH = SPEC_ARTIFACTS / "registry" / "operation-registry.json"
@@ -699,7 +699,7 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
     original_artifacts = SPEC_ARTIFACTS
     original_registry = REGISTRY_PATH
     WORKSPACE_ROOT = workspace_root.resolve()
-    SPEC_ARTIFACTS = WORKSPACE_ROOT / "arkret-spec" / "spec" / "v1" / "artifacts"
+    SPEC_ARTIFACTS = WORKSPACE_ROOT / "arkret" / "spec" / "v1" / "artifacts"
     REGISTRY_PATH = SPEC_ARTIFACTS / "registry" / "operation-registry.json"
     try:
         registry_bytes = REGISTRY_PATH.read_bytes()
@@ -917,7 +917,7 @@ def validate_acceptance_manifest(workspace_root: Path, manifest: dict[str, Any])
         if not record["source_refs"]:
             raise ValueError(f"active owner needs implementation sources: {task}")
         for reference in record["spec_refs"]:
-            if not reference.startswith("arkret-spec/spec/v1/"):
+            if not reference.startswith("arkret/spec/v1/"):
                 raise ValueError(f"acceptance truth must reference current v1 Spec: {reference}")
             checked_file(reference)
         for reference in record["source_refs"]:

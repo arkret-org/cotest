@@ -4,7 +4,7 @@ use arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload;
 #[test]
 fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
     let vectors: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../arkret-spec/spec/v1/artifacts/fixtures/event-kind-payload-coverage-fixture.json"
+        "../../../../arkret/spec/v1/artifacts/fixtures/event-kind-payload-coverage-fixture.json"
     )).unwrap();
     let mut checked = 0;
     for case in vectors["schema_validation_cases"].as_array().unwrap() {
@@ -35,7 +35,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
     };
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../arkret-spec/spec/v1/artifacts/fixtures/exact-current-state-read-fixture.json"
+        "../../../../arkret/spec/v1/artifacts/fixtures/exact-current-state-read-fixture.json"
     ))
     .unwrap();
     let cases = fixture["schema_validation_cases"].as_array().unwrap();

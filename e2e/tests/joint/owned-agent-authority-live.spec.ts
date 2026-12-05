@@ -793,7 +793,7 @@ test("normal controller requests join and public review, distinct administrator 
   expect(created.status()).toBe(200);
   const createdEvents = decodeIngressEvents(created.request().postData());
   const contract = JSON.parse(await readFile(fileURLToPath(new URL(
-    "../../../../arkret-spec/spec/v1/artifacts/registry/contract-registry.json", import.meta.url,
+    "../../../../arkret/spec/v1/artifacts/registry/contract-registry.json", import.meta.url,
   )), "utf8"));
   // This normal wizard declares plaintext visibility and requests no alias.
   // Derive the one registered order instead of keeping a second slot list.

@@ -62,7 +62,7 @@ e2e/
 
 1. **Spec-contract first** — 每条 fixme 都标了 scenario 引用 + 当前 owner gap。删除 `.fixme` 前必须走 [`docs/fixme-promotion-checklist.md`](../../docs/fixme-promotion-checklist.md)。
 2. **UI 层 + 业务流程** — 每个 scenario 模拟真实多用户业务,不是单页 smoke。例外是 `harness/mocks-selftest`(纯 harness 自检)与 `spaces/admin-section-route`(inkson routing probe),两条都显式标注为 harness/probe-only。
-3. **Spec-mirrored 目录** — 按 arkret-spec 的域划分(`identity/`、`encryption/`、`sync/` 等),scenario 路径直接对应 spec 路径,导航零成本。
+3. **Spec-mirrored 目录** — 按 arkret 的域划分(`identity/`、`encryption/`、`sync/` 等),scenario 路径直接对应 spec 路径,导航零成本。
 4. **Mock services 解锁外部依赖** — 10 个 mock 把已登记协议的外部依赖(OIDC、email、witness、DID host、push gateway、applet registry、MIMI facade、claim issuer、challenge provider、Savfox model)mock 化,默认不启动,通过 `-StartMocks` 一次拉起。Audit Applet 不在已登记跨服务 transport 前提下伪造 identity / invite / inbox 路由。
 
 ## Mock services

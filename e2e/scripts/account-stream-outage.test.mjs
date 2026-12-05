@@ -7,7 +7,7 @@ import { chromium } from "@playwright/test";
 import { cutAccountStream, prepareAccountStreamOutage } from "../helpers/account-stream-outage.ts";
 
 const operation = "ak.self.account.stream.subscribe.v1";
-const frameSchema = JSON.parse(readFileSync(new URL("../../../arkret-spec/spec/v1/artifacts/schemas/websocket-frame.schema.json", import.meta.url), "utf8"));
+const frameSchema = JSON.parse(readFileSync(new URL("../../../arkret/spec/v1/artifacts/schemas/websocket-frame.schema.json", import.meta.url), "utf8"));
 const controlKind = frameSchema.$defs.channel_control.properties.kind.const;
 const channelScope = frameSchema.$defs.channel_control.properties.frame_scope.const;
 function frame(value) {

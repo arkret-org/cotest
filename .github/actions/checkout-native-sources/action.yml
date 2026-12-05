@@ -12,9 +12,9 @@ runs:
   steps:
     - uses: actions/checkout@v4
       with:
-        repository: ${{ github.repository_owner }}/arkret-spec
-        path: arkret-spec
-        ref: ${{ fromJSON(inputs.refs)['arkret-spec'] }}
+        repository: ${{ github.repository_owner }}/arkret
+        path: arkret
+        ref: ${{ fromJSON(inputs.refs)['arkret'] }}
         token: ${{ inputs.token }}
     - uses: actions/checkout@v4
       with:
@@ -84,6 +84,8 @@ runs:
       run: |
         set -euo pipefail
         destination="$(dirname -- "$GITHUB_WORKSPACE")/savfox-ai/savfox"
+        # The pinned native producers still read fixtures from this sibling path.
+        ln -s arkret "$GITHUB_WORKSPACE/arkret-spec"
         test ! -e "$destination"
         test ! -L "$destination"
         mkdir -p -- "$(dirname -- "$destination")"
@@ -95,7 +97,7 @@ runs:
         import re
         import subprocess
         refs = json.loads(os.environ['NATIVE_SOURCE_REFS'])
-        required = {'cotest', 'arkret-spec', 'arkret-rust-sdk', 'inkson', 'coland',
+        required = {'cotest', 'arkret', 'arkret-rust-sdk', 'inkson', 'coland',
                     'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges', 'savfox'}
         if set(refs) != required:
             raise SystemExit('incomplete native source set')

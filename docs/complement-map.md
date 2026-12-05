@@ -77,7 +77,7 @@ without making users reconstruct the run from terminal scrollback.
 In addition to runtime results, `cotest` now has an offline fixture-driven
 conformance surface in [src/conformance/](../src/conformance/),
 which consumes the spec-owned machine-readable artifacts under
-`arkret-spec/spec/v1/artifacts`: schemas, registries, profiles, OpenAPI, non-HTTP
+`arkret/spec/v1/artifacts`: schemas, registries, profiles, OpenAPI, non-HTTP
 bindings, and fixtures. Complement does not need this exact layer because
 Matrix homeserver behavior is mostly expressed directly through networked
 black-box tests; Arkret benefits from keeping protocol vectors and server

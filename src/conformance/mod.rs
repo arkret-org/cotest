@@ -605,7 +605,7 @@ pub fn spec_artifacts_root() -> PathBuf {
 
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")
@@ -628,7 +628,7 @@ pub fn fixture_path(file_name: &str) -> PathBuf {
 }
 
 /// Resolve a fixture that lives in cotest's own `tests/fixtures/` tree (as
-/// opposed to [`fixture_path`], which resolves arkret-spec artifact fixtures).
+/// opposed to [`fixture_path`], which resolves arkret artifact fixtures).
 /// Exposed to the integration-test crate so `tests/*.rs` can share one local
 /// loader instead of re-deriving the root.
 pub fn local_fixture_path(file_name: &str) -> PathBuf {

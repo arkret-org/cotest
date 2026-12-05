@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 def check(root: Path = ROOT) -> dict:
-    contract = json.loads((root / 'arkret-spec/spec/v1/artifacts/registry/contract-registry.json').read_text(encoding='utf-8'))
+    contract = json.loads((root / 'arkret/spec/v1/artifacts/registry/contract-registry.json').read_text(encoding='utf-8'))
     operations = {row['operation_id'] for row in contract['operation_registry']['operations']}
     assert 'ak.peer.invites.command.submit.v1' in operations, 'directed private delivery is missing'
     events = {row['event_kind'] for row in contract['event_kind_registry']['event_kinds']}

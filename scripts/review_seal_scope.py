@@ -88,8 +88,8 @@ def main():
     args = parser.parse_args()
     workspace = Path(__file__).resolve().parents[2]
     paths = [Path(__file__), Path(__file__).with_name("research_seal_scope.py"),
-             workspace / "arkret-spec/spec/v1/artifacts/registry/event-kind-registry.json",
-             workspace / "arkret-spec/spec/v1/artifacts/schemas/event-payload.schema.json"]
+             workspace / "arkret/spec/v1/artifacts/registry/event-kind-registry.json",
+             workspace / "arkret/spec/v1/artifacts/schemas/event-payload.schema.json"]
     result = {
         "status": "finite_design_review_only",
         "source_sha256": {str(p.relative_to(workspace)).replace("\\", "/"):
