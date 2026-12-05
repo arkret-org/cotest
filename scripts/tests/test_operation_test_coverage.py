@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import hashlib
 import io
 import json
 import os
@@ -261,13 +260,16 @@ class OperationTestCoverageTests(unittest.TestCase):
             "cotest/tests/oracle_b.rs",
         )
 
-    def test_check_detects_manual_output_edit(self) -> None:
+    def test_baseline_tolerates_comments_but_rejects_new_coverage_gaps(self) -> None:
         output = self.root / "inventory.json"
-        generated = inventory.serialized(inventory.generate(self.root))
-        output.write_text(generated, encoding="utf-8")
-        self.assertTrue(inventory.check_output(generated, output))
-        output.write_text(generated + " ", encoding="utf-8")
-        self.assertFalse(inventory.check_output(generated, output))
+        report = inventory.generate(self.root)
+        output.write_text(inventory.serialized(inventory.coverage_baseline(report)), encoding="utf-8")
+        source = self.root / "cotest/tests/oracle_a.rs"
+        source.write_bytes(b"// explanatory note\n" + source.read_bytes())
+        inventory.validate_coverage_baseline(inventory.generate(self.root), output)
+        report["closure"]["uncovered_operation_ids"].append(OP_ONE)
+        with self.assertRaisesRegex(ValueError, "lost coverage"):
+            inventory.validate_coverage_baseline(report, output)
 
     def test_sdk_associated_constants_retain_real_operation_evidence_and_source_lines(self) -> None:
         path = "coland/crates/server/tests/http_api/constants.rs"
@@ -399,9 +401,9 @@ fn typed_operation() {
             inventory.main(["--workspace-root", str(self.root), "--output", str(output)]),
             0,
         )
-        expected = inventory.serialized(inventory.generate(self.root)).encode("utf-8")
+        expected = inventory.serialized(inventory.coverage_baseline(inventory.generate(self.root))).encode("utf-8")
         self.assertEqual(output.read_bytes(), expected)
-        self.assertTrue(inventory.check_output(expected.decode("utf-8"), output))
+        inventory.validate_coverage_baseline(inventory.generate(self.root), output)
 
     def test_lf_sources_with_escaped_cr_literals_generate_without_rewriting_bytes(self) -> None:
         relative = "cotest/tests/escaped.rs"
@@ -414,7 +416,7 @@ fn typed_operation() {
         output = self.root / "inventory.json"
         self.assertEqual(inventory.main(["--workspace-root", str(self.root), "--output", str(output)]), 0)
         self.assertEqual(source.read_bytes(), original)
-        self.assertEqual(output.read_bytes(), inventory.serialized(inventory.generate(self.root)).encode("utf-8"))
+        self.assertEqual(output.read_bytes(), inventory.serialized(inventory.coverage_baseline(inventory.generate(self.root))).encode("utf-8"))
 
     def test_non_lf_sources_fail_before_overwriting_existing_output(self) -> None:
         output = self.root / "inventory.json"
@@ -441,26 +443,6 @@ fn typed_operation() {
                     self.assertEqual(output.read_bytes(), original_output)
                     self.assertEqual(source.read_bytes(), changed)
                 source.write_bytes(original_source)
-
-    def test_aggregate_digest_uses_relative_posix_string_order_and_actual_bytes(self) -> None:
-        relatives = ["cotest/tests/a/b.rs", "cotest/tests/a.rs", "cotest/tests/Z.rs"]
-        for relative in relatives:
-            self.write(relative, "// " + relative + "\n")
-        files = [self.root / relative for relative in relatives]
-        expected_order = sorted(relatives)
-        # Component ordering places a/b.rs before a.rs; POSIX strings do not.
-        self.assertNotEqual([path.relative_to(self.root).as_posix() for path in sorted(files)], expected_order)
-        preimage = b"".join(
-            relative.encode("utf-8") + b"\0" + hashlib.sha256((self.root / relative).read_bytes()).digest()
-            for relative in expected_order
-        )
-        with mock.patch.object(inventory, "WORKSPACE_ROOT", self.root.resolve()):
-            expected = hashlib.sha256(preimage).hexdigest()
-            self.assertEqual(inventory.aggregate_source_digest(files), expected)
-            self.assertEqual(inventory.aggregate_source_digest(reversed(files)), expected)
-            with (self.root / relatives[0]).open("ab") as source:
-                source.write(b"// changed source bytes\n")
-            self.assertNotEqual(inventory.aggregate_source_digest(files), expected)
 
     def test_inventory_is_independent_of_native_discovery_order(self) -> None:
         self.write("cotest/tests/a/b.rs", rust_test("nested_oracle", OP_ONE, "assert_eq!(actual, expected);"))

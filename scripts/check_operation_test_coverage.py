@@ -451,17 +451,6 @@ def responsibility_for(layer: str, path: str, scope_name: str, scope_text: str) 
     return DEFAULT_RESPONSIBILITY[layer]
 
 
-def aggregate_source_digest(files: Iterable[Path]) -> str:
-    preimage = bytearray()
-    # Path ordering compares native components (and case-folds on Windows).
-    # The hash contract instead orders the exact relative POSIX inventory strings.
-    for path in sorted(files, key=relative_path):
-        preimage.extend(relative_path(path).encode("utf-8"))
-        preimage.append(0)
-        preimage.extend(hashlib.sha256(read_source_bytes(path)).digest())
-    return sha256_bytes(bytes(preimage))
-
-
 def classify_non_registry_literal(path: str, scope: TestScope, context: str) -> str | None:
     lowered = f"{path} {scope.name} {context}".lower()
     if re.search(r"[\"']domain[\"']\s*:", context):
@@ -740,7 +729,6 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
             all_evidence.extend(layer_evidence)
             layer_metadata[layer.name] = {
                 "source_file_count": len(layer.files),
-                "source_sha256": aggregate_source_digest(layer.files),
                 "evidence_count": len(layer_evidence),
                 "covered_operation_count": len(
                     {item["operation_id"] for item in layer_evidence}
@@ -811,9 +799,7 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         return {
             "generated_from": {
                 "operation_registry": relative_path(REGISTRY_PATH),
-                "operation_registry_sha256": sha256_bytes(registry_bytes),
                 "operation_constants": relative_path(constants_path),
-                "operation_constants_sha256": sha256_bytes(constants_bytes),
                 "test_layers": layer_metadata,
             },
             "dimensions": {
@@ -857,9 +843,22 @@ def serialized(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=False) + "\n"
 
 
-def check_output(generated: str, output_path: Path = OUTPUT_PATH) -> bool:
-    current = output_path.read_text(encoding="utf-8") if output_path.exists() else ""
-    return current == generated
+def coverage_baseline(report: dict[str, Any]) -> dict[str, list[str]]:
+    return {"allowed_uncovered_operation_ids": report["closure"]["uncovered_operation_ids"]}
+
+
+def validate_coverage_baseline(report: dict[str, Any], path: Path) -> None:
+    baseline = load_json(path)
+    field = "allowed_uncovered_operation_ids"
+    allowed = baseline.get(field) if isinstance(baseline, dict) else None
+    if (not isinstance(allowed, list) or set(baseline) != {field}
+            or not all(isinstance(item, str) for item in allowed)
+            or allowed != sorted(set(allowed))):
+        raise ValueError(f"invalid operation coverage baseline: {path}")
+    uncovered = set(coverage_baseline(report)[field])
+    regressions = sorted(uncovered - set(allowed))
+    if regressions:
+        raise ValueError(f"operations lost coverage or lack an approved gap: {', '.join(regressions)}")
 
 
 def acceptance_digest(text: str) -> tuple[int, str]:
@@ -953,6 +952,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--workspace-root", type=Path, default=WORKSPACE_ROOT)
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
+    parser.add_argument("--report", type=Path, help="write the current detailed coverage report")
     parser.add_argument("--check-acceptance", action="store_true", help="validate active-owner traceability without claiming execution")
     args = parser.parse_args(argv)
     if args.check_acceptance:
@@ -964,7 +964,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"acceptance traceability: {summary}; execution/complete claim NOT assessed")
         return 0
     try:
-        generated = serialized(generate(args.workspace_root))
+        report = generate(args.workspace_root)
     except (OSError, ValueError, json.JSONDecodeError) as error:
         print(f"operation coverage inventory failed: {error}", file=sys.stderr)
         return 1
@@ -973,21 +973,17 @@ def main(argv: list[str] | None = None) -> int:
             from check_api_only_migration import validate_repository
 
             validate_repository(args.workspace_root.resolve())
+            validate_coverage_baseline(report, args.output)
         except (OSError, ValueError, json.JSONDecodeError) as error:
-            print(f"API-only migration gate failed: {error}", file=sys.stderr)
-            return 1
-        if not check_output(generated, args.output):
-            print(
-                f"{args.output} is stale; regenerate with {Path(__file__).name}",
-                file=sys.stderr,
-            )
+            print(f"operation coverage check failed: {error}", file=sys.stderr)
             return 1
         print(f"checked {args.output}")
-        return 0
-    # `serialized` already supplies a single final LF. Writing UTF-8 bytes
-    # preserves that exact inventory on Python 3.9 as well as newer runtimes.
-    args.output.write_bytes(generated.encode("utf-8"))
-    print(f"generated {args.output}")
+    else:
+        args.output.write_bytes(serialized(coverage_baseline(report)).encode("utf-8"))
+        print(f"generated {args.output}")
+    if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_bytes(serialized(report).encode("utf-8"))
     return 0
 
 

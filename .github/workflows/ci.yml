@@ -32,17 +32,10 @@ jobs:
           github-token: ${{ secrets.CI_REPO_TOKEN || github.token }}
           script: |
             const refs = {cotest: context.sha};
-            const producerPins = {
-              'arkret-rust-sdk': 'd68f06b010c77359c39ac61f8d9b5be650f077ce',
-              'garth': 'd101ae43d75672522667872e438a44e841fe86b8',
-              'arkret': '0174f903261e2c2e834a99df72c15534ce7bb1b9',
-              'chime': '5296e2c3ba6fd0d483e121aa8467f2a62fead222',
-              'flagon': '924385cb5f62fc55a5d902a13780b4fee23fd17f',
-            };
             const siblings = ['arkret', 'arkret-rust-sdk', 'inkson', 'coland',
               'coauth', 'floria', 'flagon', 'chime', 'garth', 'bridges'];
             await Promise.all(siblings.map(async repo => {
-              const {data} = await github.rest.repos.getCommit({owner: context.repo.owner, repo, ref: producerPins[repo] ?? 'main'});
+              const {data} = await github.rest.repos.getCommit({owner: context.repo.owner, repo, ref: 'main'});
               refs[repo] = data.sha;
             }));
             const {data} = await github.rest.repos.getCommit({owner: 'savfox-ai', repo: 'savfox', ref: 'main'});
@@ -531,13 +524,13 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d68f06b010c77359c39ac61f8d9b5be650f077ce
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -582,13 +575,7 @@ jobs:
           scripts.tests.test_prepare_linux_joint_e2e
       - name: validate current cross-repository inventory
         working-directory: cotest
-        # Sibling main branches move independently. Validate current source,
-        # closure and deterministic generation instead of comparing their
-        # hashes with a snapshot committed in a different repository.
-        run: |
-          inventory="$RUNNER_TEMP/operation-test-coverage.json"
-          python scripts/check_operation_test_coverage.py --output "$inventory"
-          python scripts/check_operation_test_coverage.py --check --output "$inventory"
+        run: python scripts/check_operation_test_coverage.py --check
       - name: Native obligation bindings and false-coverage regressions
         working-directory: cotest
         # Declaration checks intentionally certify no native execution coverage.
@@ -618,7 +605,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -710,7 +697,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -728,19 +715,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d68f06b010c77359c39ac61f8d9b5be650f077ce
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: d101ae43d75672522667872e438a44e841fe86b8
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -790,7 +777,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -826,19 +813,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d68f06b010c77359c39ac61f8d9b5be650f077ce
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: d101ae43d75672522667872e438a44e841fe86b8
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: EmbarkStudios/cargo-deny-action@v2
         continue-on-error: true
@@ -858,19 +845,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d68f06b010c77359c39ac61f8d9b5be650f077ce
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: d101ae43d75672522667872e438a44e841fe86b8
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -906,7 +893,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -942,7 +929,7 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/arkret
           path: arkret
-          ref: 0174f903261e2c2e834a99df72c15534ce7bb1b9
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
@@ -978,19 +965,19 @@ jobs:
         with:
           repository: ${{ github.repository_owner }}/chime
           path: chime
-          ref: 5296e2c3ba6fd0d483e121aa8467f2a62fead222
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/arkret-rust-sdk
           path: arkret-rust-sdk
-          ref: d68f06b010c77359c39ac61f8d9b5be650f077ce
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.repository_owner }}/garth
           path: garth
-          ref: d101ae43d75672522667872e438a44e841fe86b8
+          ref: main
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - uses: dtolnay/rust-toolchain@master
         with:
