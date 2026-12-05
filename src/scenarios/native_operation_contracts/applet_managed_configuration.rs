@@ -550,11 +550,6 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         admitted.0 == 200,
         "approved native creation refused: {admitted:?}"
     );
-    let ghost_committed = accepted_full_view(&owner.client, &ghost_event.event_id).await?;
-    ensure!(
-        ghost_committed.event == ghost_event,
-        "governor replaced the Service creation Event"
-    );
     let consumed: ManagementReviewResponseBody = serde_json::from_value(
         expect_json(
             service.service_request(
@@ -611,18 +606,24 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         .context("original configuration creation absent")?
         .clone();
     effects::verify_creation(&service, &bot_event)?;
-    let bot_committed = accepted_full_view(&owner.client, &bot_event.event_id).await?;
-    ensure!(
-        bot_committed.event == bot_event,
-        "configuration substituted the source Event"
-    );
     let completed = effects::wait_delivered(
         &governor.station,
         &realm,
         &installed.applet_id,
-        &[&ghost_committed, &bot_committed],
+        &[&ghost_event, &bot_event],
     )
     .await?;
+    let ghost_committed = effects::delivered_original(&service, &ghost_event, &completed)?;
+    let bot_committed = effects::delivered_original(&service, &bot_event, &completed)?;
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
+        serde_json::from_value(admitted.1.clone())?
+    else {
+        anyhow::bail!("approved Ghost admission did not return an accepted Commit");
+    };
+    ensure!(
+        commit == ghost_committed.commit,
+        "delivered Ghost Commit differs from its accepted submission"
+    );
     let replay = configure(&administrator, &service, &configuration).await?;
     ensure!(
         replay == configured,
