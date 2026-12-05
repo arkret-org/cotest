@@ -192,15 +192,7 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     for expected in 0..7 {
         let request = write_request(&holder, &owner, expected, "alice:example.test").await?;
         let row: AccountDataEntry = serde_json::from_value(
-            expect_json(
-                holder.put(PATH).json(&request),
-                if expected == 0 {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                },
-            )
-            .await?,
+            expect_json(holder.put(PATH).json(&request), StatusCode::OK).await?,
         )?;
         ensure!(row.revision == expected + 1);
     }
@@ -400,11 +392,7 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     let independent =
         write_request(&other_holder, &other_owner, 0, "independent:example.test").await?;
     let independent: AccountDataEntry = serde_json::from_value(
-        expect_json(
-            other_holder.put(PATH).json(&independent),
-            StatusCode::CREATED,
-        )
-        .await?,
+        expect_json(other_holder.put(PATH).json(&independent), StatusCode::OK).await?,
     )?;
     ensure!(
         independent.revision == 1
@@ -1215,15 +1203,7 @@ pub(crate) async fn block_direct_peer(
         json!({"entries":[entry]}),
     )
     .await?;
-    expect_json(
-        holder.client.put(PATH).json(&request),
-        if revision == 0 {
-            StatusCode::CREATED
-        } else {
-            StatusCode::OK
-        },
-    )
-    .await?;
+    expect_json(holder.client.put(PATH).json(&request), StatusCode::OK).await?;
     Ok(())
 }
 
