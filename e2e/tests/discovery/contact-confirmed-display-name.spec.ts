@@ -195,10 +195,9 @@ test.describe("contact confirmed display name", () => {
       }
 
       const bobRealmId = principalControlRealmForId(bob.id);
-      const profileUrl = `${colandBaseUrl()}/_arkret/self/account/profile`;
+      const profileUrl = `${colandBaseUrl()}/_arkret/self/events`;
       const postProfile = async (
         submission: Record<string, unknown>,
-        envelope: Record<string, unknown>,
       ) => {
         const send = () =>
           request.post(profileUrl, {
@@ -206,7 +205,7 @@ test.describe("contact confirmed display name", () => {
               ...selfPathHeadersForDpopSession(bobSession, "POST", profileUrl),
               "content-type": "application/json",
             },
-            data: canonicalJson({ profile_event: submission }),
+            data: canonicalJson(submission),
           });
         let response = await send();
         if (response.status() === 503) {
@@ -241,8 +240,8 @@ test.describe("contact confirmed display name", () => {
         createEnvelope,
         { context: "prepare contact peer profile create" },
       );
-      const created = await postProfile(createSubmission, createEnvelope);
-      expect(created.profile?.display_name).toBe(firstDisplay);
+      const created = await postProfile(createSubmission);
+      expect(created.commit?.event_ref).toBe(preparedEventId(createSubmission));
       const profileId = retypeEventDerivedId(
         preparedEventId(createSubmission),
         "actor_profile",
@@ -287,8 +286,8 @@ test.describe("contact confirmed display name", () => {
         updateEnvelope,
         { context: "prepare contact peer profile update" },
       );
-      const updated = await postProfile(updateSubmission, updateEnvelope);
-      expect(updated.profile?.display_name).toBe(renamedDisplay);
+      const updated = await postProfile(updateSubmission);
+      expect(updated.commit?.event_ref).toBe(preparedEventId(updateSubmission));
 
       // The cached row is only refreshed on its own freshness window, so the
       // notice is asserted after a fresh page load rather than in place.

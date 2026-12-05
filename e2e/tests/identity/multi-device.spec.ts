@@ -434,12 +434,13 @@ async function writeProfileName(user: JointUserPage, name: string) {
   await field.fill(name);
   const [response] = await Promise.all([
     user.page.waitForResponse(r => r.request().method() === "POST"
-      && new URL(r.url()).pathname === "/_arkret/self/account/profile", { timeout: 120_000 }),
+      && new URL(r.url()).pathname === "/_arkret/self/events"
+      && /^ak\.profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
     user.page.locator(".settings-profile-save").click(),
   ]);
   const result = await response.json();
   expect(response.ok(), `profile write returned HTTP ${response.status()} (${result.code ?? "unknown"})`).toBe(true);
-  const id = response.request().postDataJSON()?.profile_event?.event?.event_id;
+  const id = response.request().postDataJSON()?.event?.event_id;
   expect(id).toMatch(/^ak:event:/);
   expect(result.commit?.event_ref).toBe(id);
   await expect(user.page.locator(".settings-profile-fields .write-status")).toContainText(/saved/i);
@@ -460,13 +461,14 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   await expect(crop).toBeVisible({ timeout: 30_000 });
   const [published] = await Promise.all([
     user.page.waitForResponse(r => r.request().method() === "POST"
-      && new URL(r.url()).pathname === "/_arkret/self/account/profile", { timeout: 120_000 }),
+      && new URL(r.url()).pathname === "/_arkret/self/events"
+      && /^ak\.profile\.(?:create|update)$/.test(r.request().postDataJSON()?.event?.kind), { timeout: 120_000 }),
     crop.click(),
   ]);
   expect(published.ok()).toBe(true);
-  const event = published.request().postDataJSON().profile_event.event;
+  const event = published.request().postDataJSON().event;
   expect((await published.json()).commit?.event_ref).toBe(event.event_id);
-  const blob = event.payload.patch.avatar_blob_ref;
+  const blob = event.payload.patch.avatar_blob_ref.value;
   expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
   return { event: event.event_id as string, blob: blob as string };
 }

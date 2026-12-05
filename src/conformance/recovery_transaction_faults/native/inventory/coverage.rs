@@ -23,9 +23,16 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
             EventKind::ProfileUpdate,
             serde_json::to_value(&update)?,
         );
-        let response = expect_json(material.owner.client.post("/_arkret/self/account/profile")
-            .canonical_json(&json!({"profile_event": arkret_wire::EventAdmissionSubmission::new(event.clone())}))?,
-            reqwest::StatusCode::OK).await.with_context(|| format!("accepted profile update {ordinal}"))?;
+        let response = expect_json(
+            material
+                .owner
+                .client
+                .post("/_arkret/self/events")
+                .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event.clone()))?,
+            reqwest::StatusCode::OK,
+        )
+        .await
+        .with_context(|| format!("accepted profile update {ordinal}"))?;
         let commit: arkret_wire::RealmCommit = serde_json::from_value(response["commit"].clone())?;
         commit.validate_content_address()?;
         ensure!(commit.event_ref == event.event_id);

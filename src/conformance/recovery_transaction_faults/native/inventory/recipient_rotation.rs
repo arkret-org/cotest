@@ -94,11 +94,14 @@ async fn verify_new_profile(
     )?;
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
     let response = expect_json(
-        member.client.post("/_arkret/self/account/profile").canonical_json(
-            &json!({"profile_event": arkret_wire::EventAdmissionSubmission::new(event.clone())}),
-        )?,
+        member
+            .client
+            .post("/_arkret/self/events")
+            .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event.clone()))?,
         reqwest::StatusCode::OK,
-    ).await.context("admit the replacement device's encrypted Profile update")?;
+    )
+    .await
+    .context("admit the replacement device's encrypted Profile update")?;
     let commit: arkret_wire::RealmCommit = serde_json::from_value(response["commit"].clone())?;
     commit.validate_content_address()?;
     let original = accepted_full_view(&member.client, &event.event_id).await?;

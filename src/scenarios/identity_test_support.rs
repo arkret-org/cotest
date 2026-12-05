@@ -69,14 +69,13 @@ pub async fn create_human_actor_profile(
     )?;
     let outcome = expect_json(
         client
-            .post("/_arkret/self/account/profile")
-            .canonical_json(&json!({"profile_event": {"event": event}}))?,
+            .post("/_arkret/self/events")
+            .canonical_json(&json!({"event": event}))?,
         StatusCode::OK,
     )
     .await?;
     anyhow::ensure!(
-        outcome["profile"]["actor_kind"] == "user"
-            && outcome["commit"]["event_ref"] == event.event_id.as_str(),
+        outcome["commit"]["event_ref"] == event.event_id.as_str(),
         "PCR Human ProfileCreate was not committed: {outcome}"
     );
     Ok(())

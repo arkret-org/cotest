@@ -19,7 +19,7 @@ use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
     post_json, signed_welcome,
 };
-use crate::harness::ArkretServer;
+use crate::harness::{ArkretServer, CanonicalJsonBody};
 
 /// Read the complete exact peer cut through the authenticated Human holder path.
 /// The signature, nonce, PCR and fixed native authority are verified before edit.
@@ -89,7 +89,6 @@ pub async fn replace_peer_permissions(
     arkret_models_collaboration::consent_operations::ConsentView,
     arkret_wire::Event,
 )> {
-    use arkret_models_collaboration::consent_operations::{ConsentReplaceRequestBody, ConsentView};
     use arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload;
     let principal = holder.principal.as_ref().context("accepted holder PCR")?;
     ensure!(
@@ -118,20 +117,7 @@ pub async fn replace_peer_permissions(
             serde_json::to_value(&payload)?,
         )
         .await?;
-    let body = ConsentReplaceRequestBody {
-        consent_event: arkret_wire::EventAdmissionSubmission::new(event.clone()),
-    };
-    body.validate()?;
-    let view: ConsentView = serde_json::from_value(
-        crate::harness::expect_json(
-            holder
-                .post("/_arkret/self/consent/results/replace")
-                .json(&body),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    view.validate()?;
+    let view = submit_and_read_consent(holder, &event, &peer).await?;
     ensure!(
         view.peer == peer
             && view.permission_scopes
@@ -143,6 +129,48 @@ pub async fn replace_peer_permissions(
         "replacement summary differs from its exact signed target"
     );
     Ok((view, event))
+}
+
+pub(crate) async fn submit_and_read_consent(
+    holder: &crate::harness::TestActorClient,
+    event: &arkret_wire::Event,
+    peer: &arkret_models_collaboration::events_payloads::consent::ConsentPeer,
+) -> Result<arkret_models_collaboration::consent_operations::ConsentView> {
+    use arkret_models_collaboration::consent_operations::{ConsentCurrentReadState, ConsentView};
+    let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
+    let response = crate::harness::expect_json(
+        holder
+            .post("/_arkret/self/events")
+            .canonical_json(&submission)?,
+        reqwest::StatusCode::OK,
+    )
+    .await?;
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(response)?;
+    outcome.validate_for_request(&arkret_wire::AuthoritySubmitRequestBody::Event(submission))?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        anyhow::bail!("Consent replacement must return an accepted Commit");
+    };
+    let current = read_peer_current(holder, peer).await?;
+    let ConsentCurrentReadState::Present { current_state } = current.current else {
+        anyhow::bail!("accepted Consent row is missing");
+    };
+    ensure!(
+        current_state.revision.commit_id == commit.commit_id,
+        "signed Consent current differs from the accepted Commit"
+    );
+    let view = ConsentView {
+        peer: peer.clone(),
+        permission_scopes: current_state
+            .value
+            .permissions
+            .iter()
+            .map(|permission| permission.consent_scope)
+            .collect(),
+        updated_at: commit.committed_at,
+        revision: current_state.revision,
+    };
+    view.validate()?;
+    Ok(view)
 }
 
 pub struct ConsentStations(Vec<ActualAgentDeployment>);

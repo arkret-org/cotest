@@ -48,7 +48,7 @@ holder 显式刷新快照。同时证明 `petname` 不随对方改名变化，�
 ## Implementation notes
 
 - 前置全部走 `contact-api.ts` 的 `requestContactArkret` / `respondContactArkret`，profile 走
-  `/_arkret/self/account/profile`；只有确认与备注名交互在浏览器里完成。
+  `/_arkret/self/events`；只有确认与备注名交互在浏览器里完成。
 - confusable 比较基准集同时纳入 `petname` 与 `confirmed_display_name`，由
   `ak.vector.encoding.confusable_check.v1` 与 inkson 单元测试闭合，不在本场景重复。
 

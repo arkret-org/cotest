@@ -16,10 +16,11 @@ const ONE_PIXEL_PNG = Buffer.from(
 test("@fully-implemented account owner uploads, cold-loads and clears the canonical profile avatar through Settings", async ({ browser, request }, testInfo) => {
   test.setTimeout(480_000);
   const { page } = await openRegisteredUserPage(browser, request, `account-profile-ui-${Date.now()}`);
-  const profileUrl = `${colandBaseUrl()}/_arkret/self/account/profile`;
+  const profileUrl = `${colandBaseUrl()}/_arkret/self/events`;
   const viewerBaseUrl = colandBaseUrl();
   const profileWrite = () => page.page.waitForResponse(response =>
-    response.url() === profileUrl && response.request().method() === "POST", { timeout: 90_000 });
+    response.url() === profileUrl && response.request().method() === "POST"
+      && /^ak\.profile\.(?:create|update)$/.test(response.request().postDataJSON()?.event?.kind), { timeout: 90_000 });
   const coldViewer = async () => {
     const viewer = page.page.waitForResponse(response =>
       response.url() === `${viewerBaseUrl}/_arkret/self/account/viewer` && response.request().method() === "GET" && response.status() === 200,

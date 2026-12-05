@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use arkret_identifiers::{DidCoreId, InviteId};
-use arkret_models_collaboration::consent_operations::{ConsentReplaceRequestBody, ConsentView};
+use arkret_models_collaboration::consent_operations::ConsentView;
 use arkret_models_collaboration::device_messages::{
     DeviceMessageEnvelope, DeviceMessageSender, DeviceMessagesAcknowledgementRequestBody,
     DeviceMessagesGetResponseBody, RecipientDelivery,
@@ -479,20 +479,11 @@ pub(crate) async fn submit_consent_set(
         .author_event(
             principal.pcr_realm_id.as_str(),
             "ak.consent.replace",
-            serde_json::to_value(payload)?,
+            serde_json::to_value(&payload)?,
         )
         .await?;
-    let result: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .post("/_arkret/self/consent/results/replace")
-                .json(&ConsentReplaceRequestBody {
-                    consent_event: EventAdmissionSubmission::new(event.clone()),
-                }),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let result =
+        super::consent_call_context::submit_and_read_consent(holder, &event, &payload.peer).await?;
     Ok((result, event))
 }
 
@@ -915,26 +906,19 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     )
     .await?;
     let (granted, grant_event) = grant_invite_consent(&holder, &inviter).await?;
-    let retry_body = ConsentReplaceRequestBody {
-        consent_event: EventAdmissionSubmission::new(grant_event.clone()),
-    };
-    let duplicate: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .post("/_arkret/self/consent/results/replace")
-                .json(&retry_body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let retry_body = EventAdmissionSubmission::new(grant_event.clone());
+    let duplicate: Value = expect_json(
+        holder.post("/_arkret/self/events").json(&retry_body),
+        StatusCode::OK,
+    )
+    .await?;
     ensure!(
-        duplicate == granted,
+        duplicate["status"] == "duplicate"
+            && duplicate["commit"]["commit_id"] == granted.revision.commit_id.as_str(),
         "HTTP grant replay changed its original committed result"
     );
     expect_json(
-        inviter
-            .post("/_arkret/self/consent/results/replace")
-            .json(&retry_body),
+        inviter.post("/_arkret/self/events").json(&retry_body),
         StatusCode::FORBIDDEN,
     )
     .await?;
@@ -945,18 +929,13 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         listed.consents == vec![granted.clone()],
         "list does not contain exact committed Consent"
     );
-    let read: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .get("/_arkret/self/consent/result")
-                .query(&[("peer", serde_json::to_string(&granted.peer)?)]),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        read == granted,
-        "get does not return exact current revision"
+        signed.expected_current()
+            == ConsentExpectedCurrent::Present {
+                commit_id: granted.revision.commit_id.clone()
+            },
+        "signed exact-peer Consent read differs from the accepted revision"
     );
     let peer_list: ConsentList = serde_json::from_value(
         expect_json(inviter.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
@@ -1021,10 +1000,8 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     );
     let stale = expect_json(
         holder
-            .post("/_arkret/self/consent/results/replace")
-            .json(&ConsentReplaceRequestBody {
-                consent_event: EventAdmissionSubmission::new(stale_event),
-            }),
+            .post("/_arkret/self/events")
+            .json(&EventAdmissionSubmission::new(stale_event)),
         StatusCode::CONFLICT,
     )
     .await?;
@@ -1032,30 +1009,21 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         stale["type"] == "https://arkret.org/problems/failed_precondition",
         "stale Consent did not keep its registered CAS error"
     );
-    let after_stale: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .get("/_arkret/self/consent/result")
-                .query(&[("peer", serde_json::to_string(&granted.peer)?)]),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        after_stale == revoked,
-        "stale replacement changed the accepted revoked current"
+        signed.expected_current()
+            == ConsentExpectedCurrent::Present {
+                commit_id: revoked.revision.commit_id.clone()
+            },
+        "signed exact-peer Consent read differs from the accepted revision"
     );
-    let old_result: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .post("/_arkret/self/consent/results/replace")
-                .json(&retry_body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let old_result: Value = expect_json(
+        holder.post("/_arkret/self/events").json(&retry_body),
+        StatusCode::OK,
+    )
+    .await?;
     ensure!(
-        old_result == granted,
+        old_result["commit"] == duplicate["commit"],
         "exact old grant replay lost the original result"
     );
     let current: ConsentList = serde_json::from_value(
@@ -1241,17 +1209,15 @@ async fn verify_full_set_concurrent_replacement(
                 })?,
             )
             .await?;
-        contenders.push(ConsentReplaceRequestBody {
-            consent_event: EventAdmissionSubmission::new(event),
-        });
+        contenders.push(EventAdmissionSubmission::new(event));
     }
     let (left, right) = tokio::join!(
         holder
-            .post("/_arkret/self/consent/results/replace")
+            .post("/_arkret/self/events")
             .canonical_json(&contenders[0])?
             .send(),
         holder
-            .post("/_arkret/self/consent/results/replace")
+            .post("/_arkret/self/events")
             .canonical_json(&contenders[1])?
             .send(),
     );
@@ -1264,7 +1230,10 @@ async fn verify_full_set_concurrent_replacement(
                 winner.is_none(),
                 "two writers accepted the same prior revision"
             );
-            winner = Some((index, serde_json::from_value::<ConsentView>(body)?));
+            winner = Some((
+                index,
+                serde_json::from_value::<arkret_wire::RealmCommit>(body["commit"].clone())?,
+            ));
         } else {
             ensure!(
                 status == StatusCode::CONFLICT
@@ -1273,10 +1242,10 @@ async fn verify_full_set_concurrent_replacement(
             );
         }
     }
-    let (winner_index, winner_view) = winner.context("neither concurrent replacement committed")?;
+    let (winner_index, winner_commit) =
+        winner.context("neither concurrent replacement committed")?;
     let signed_permissions: ConsentReplacePayload = serde_json::from_value(Value::Object(
         contenders[winner_index]
-            .consent_event
             .event
             .payload
             .clone()
@@ -1287,7 +1256,7 @@ async fn verify_full_set_concurrent_replacement(
     ensure!(
         expected_current
             == ConsentExpectedCurrent::Present {
-                commit_id: winner_view.revision.commit_id.clone()
+                commit_id: winner_commit.commit_id.clone()
             }
             && winner_permissions == signed_permissions.permissions,
         "current did not retain exactly the winning signed set"
@@ -1301,18 +1270,16 @@ async fn verify_full_set_concurrent_replacement(
         },
     )
     .await?;
-    let replay: ConsentView = serde_json::from_value(
-        expect_json(
-            holder
-                .post("/_arkret/self/consent/results/replace")
-                .json(&contenders[winner_index]),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let replay: Value = expect_json(
+        holder
+            .post("/_arkret/self/events")
+            .json(&contenders[winner_index]),
+        StatusCode::OK,
+    )
+    .await?;
     let (current, permissions) = read_consent_set(holder, &peer).await?;
     ensure!(
-        replay == winner_view
+        replay["commit"] == serde_json::to_value(winner_commit)?
             && permissions.is_empty()
             && current
                 == ConsentExpectedCurrent::Present {

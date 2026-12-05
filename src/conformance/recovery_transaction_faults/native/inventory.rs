@@ -169,8 +169,8 @@ async fn publish_profile(
     let accepted = expect_json(
         owner
             .client
-            .post("/_arkret/self/account/profile")
-            .canonical_json(&json!({"profile_event":submission}))?,
+            .post("/_arkret/self/events")
+            .canonical_json(&submission)?,
         reqwest::StatusCode::OK,
     )
     .await?;

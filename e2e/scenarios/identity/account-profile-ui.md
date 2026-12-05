@@ -8,7 +8,7 @@
 
 - `models/profile.md`：ActorProfile 的 `avatar_blob_ref` 与 create/update 语义。
 - `crypto-media/media-and-blob.md`：头像 blob 的上传与引用。
-- `interfaces/http-api.md`：`POST /_arkret/self/account/profile` 与 viewer surface。
+- `interfaces/http-api.md`：`POST /_arkret/self/events` 与 viewer surface。
 
 ## 流程与断言
 

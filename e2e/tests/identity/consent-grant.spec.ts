@@ -13,7 +13,7 @@ import {
 import {
   consentExpectedCurrent, consentPermissions, consentReplacementEvent,
   readConsentCurrentApi, replaceConsentApi, replaceConsentScopeApi,
-  type ConsentPermission, type ConsentView,
+  type ConsentPermission, type ConsentSubmitOutcome,
 } from "../../helpers/consent-api";
 import {
   assertJointStackNotRequired, ensureRegistered, issueUserSession,
@@ -73,8 +73,9 @@ test.describe("complete peer Consent", () => {
       ...original, { consent_scope: "presence" },
     ]);
     // Old original bytes may be acknowledged again but cannot overwrite a later set.
-    const replay = await expectJsonOk<ConsentView>(await first.submit(), "old exact Consent replacement replay");
-    expect(replay.revision).toEqual(first.view.revision);
+    const replay = await expectJsonOk<ConsentSubmitOutcome>(await first.submit(), "old exact Consent replacement replay");
+    expect(replay.status).toBe("duplicate");
+    expect(replay.commit).toEqual(first.commit);
     const afterReplay = await readConsentCurrentApi(request, token, alice.id, peer);
     expect(consentExpectedCurrent(afterReplay)).toEqual({ state: "present", commit_id: added.view.revision.commit_id });
     expect(consentPermissions(afterReplay)).toEqual([...original, { consent_scope: "presence" }]);
@@ -98,10 +99,10 @@ test.describe("complete peer Consent", () => {
       const event = consentReplacementEvent(alice.id, {
         peer, expected_current: expected, permissions: [{ consent_scope: "presence" }],
       });
-      const url = `${colandBaseUrl()}/_arkret/self/consent/results/replace`;
+      const url = `${colandBaseUrl()}/_arkret/self/events`;
       const refused = await request.post(url, {
         headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
-        data: canonicalJson({ consent_event: { event } }),
+        data: canonicalJson({ event }),
       });
       expect(refused.status()).toBe(409);
       expect(consentExpectedCurrent(await readConsentCurrentApi(request, token, alice.id, peer)))

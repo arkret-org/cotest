@@ -536,12 +536,10 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         )
         .await?;
     let response = controller
-        .post("/_arkret/self/account/profile")
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(
-            &arkret_models_collaboration::account_operations::AccountUpdateProfileRequestBody {
-                profile_event: arkret_wire::EventAdmissionSubmission::new(bad_human),
-            },
+            &arkret_wire::EventAdmissionSubmission::new(bad_human),
         )?)
         .send()
         .await?;

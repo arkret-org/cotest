@@ -155,39 +155,30 @@ pub async fn run_station_binding_live() -> Result<()> {
             "permissions":[{"consent_scope":"voice_call"}]}),
         )
         .await?;
-    let body = arkret_models_collaboration::consent_operations::ConsentReplaceRequestBody {
-        consent_event: EventAdmissionSubmission::new(event),
-    };
+    let body = EventAdmissionSubmission::new(event);
     let original = crate::harness::expect_json(
-        holder
-            .client
-            .post("/_arkret/self/consent/results/replace")
-            .json(&body),
+        holder.client.post("/_arkret/self/events").json(&body),
         reqwest::StatusCode::OK,
     )
     .await?;
     assert_station_binding(&context, 1, 2).await?;
     let retry = crate::harness::expect_json(
-        holder
-            .client
-            .post("/_arkret/self/consent/results/replace")
-            .json(&body),
+        holder.client.post("/_arkret/self/events").json(&body),
         reqwest::StatusCode::OK,
     )
     .await?;
     ensure!(
-        retry == original,
+        retry["status"] == "duplicate" && retry["commit"] == original["commit"],
         "rejected migration reexecuted an accepted replacement"
     );
-    let view: arkret_models_collaboration::consent_operations::ConsentView =
-        serde_json::from_value(original)?;
+    let commit: arkret_wire::RealmCommit = serde_json::from_value(original["commit"].clone())?;
     let current = read_peer_current(&holder.client, &peer).await?;
     ensure!(
         matches!(
             &current.current,
             arkret_models_collaboration::consent_operations::ConsentCurrentReadState::Present {
                 current_state
-            } if current_state.revision == view.revision
+            } if current_state.revision.commit_id == commit.commit_id
         ),
         "the owning Station returned a different Consent revision after replay"
     );

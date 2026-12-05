@@ -13,6 +13,10 @@ import type {
 } from "./generated/spec-wire-objects";
 
 export type { ConsentPeer, ConsentPermission, ConsentReplacePayload, ConsentView };
+export type ConsentSubmitOutcome = {
+  status: "committed" | "duplicate";
+  commit: ConsentView["revision"] & { event_ref: string; committed_at: string };
+};
 
 export function consentPermissions(current: ConsentCurrentReadResponseBody): ConsentPermission[] {
   return current.current.state === "present"
@@ -83,16 +87,25 @@ export async function replaceConsentApi(
 ) {
   const event = consentReplacementEvent(holderId, payload, opts.server);
   // Keep the complete signed request as the caller's exact retry unit.
-  const submission = canonicalJson({ consent_event: { event } });
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/consent/results/replace`;
+  const submission = canonicalJson({ event });
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
   const submit = () => request.post(url, {
     headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
     data: submission,
   });
-  const view = await expectJsonOk<ConsentView>(await submit(), "complete Consent replacement");
-  expect(view.peer).toEqual(payload.peer);
-  expect(view.permission_scopes).toEqual(payload.permissions.map((p) => p.consent_scope));
-  return { view, event, submission, submit };
+  const { commit } = await expectJsonOk<ConsentSubmitOutcome>(await submit(), "complete Consent replacement");
+  expect(commit.event_ref).toBe(event.event_id);
+  const current = await readConsentCurrentApi(request, token, holderId, payload.peer, opts);
+  if (current.current.state !== "present") throw new Error("accepted Consent row is missing");
+  const view: ConsentView = {
+    peer: payload.peer,
+    permission_scopes: consentPermissions(current).map(p => p.consent_scope),
+    revision: current.current.current_state.revision,
+    updated_at: commit.committed_at,
+  };
+  expect(view.revision.commit_id).toBe(commit.commit_id);
+  expect(view.permission_scopes).toEqual(payload.permissions.map(p => p.consent_scope));
+  return { view, commit, event, submission, submit };
 }
 
 export async function replaceConsentScopeApi(
