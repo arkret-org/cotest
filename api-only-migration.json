@@ -30,7 +30,7 @@
       "legacy_fully_implemented": false,
       "operation_ids": [
         "ak.server.read.describe.v1",
-        "ak.root.identity.recovery_policy.resource.get.v1"
+        "ak.self.recovery_policy.resource.get.v1"
       ]
     },
     {
@@ -149,7 +149,7 @@
           "target": "private_read_marker_api",
           "symbol": "canonical_private_read_marker_api_migration",
           "operation_ids": [
-            "ak.self.read_cursor.command.advance.v1",
+            "ak.self.actor_private_events.command.submit.v1",
             "ak.self.read_cursor.read.list.v1",
             "ak.self.account.stream.subscribe.v1"
           ],
@@ -170,7 +170,7 @@
       ],
       "legacy_fully_implemented": false,
       "operation_ids": [
-        "ak.self.read_cursor.command.advance.v1",
+        "ak.self.actor_private_events.command.submit.v1",
         "ak.self.read_cursor.read.list.v1",
         "ak.self.account.stream.subscribe.v1"
       ],
