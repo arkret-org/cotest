@@ -316,10 +316,51 @@ fn run_schema_validation_fixture_file_with_identity(
     if file_name == SDK_CONFORMANCE_CLAIM_FIXTURE {
         run_sdk_claim_semantic_cases(&value["runner"], &fixture.schema_validation_cases)?;
     }
+    if file_name == KEY_TRANSPARENCY_FIXTURE {
+        run_key_transparency_semantic_cases(&value, &fixture.schema_validation_cases)?;
+    }
     if file_name == EVENT_PAYLOAD_VALUE_CLOSURE_FIXTURE {
         let semantic_fixture: SchemaSemanticCasesFixture = serde_json::from_value(value)
             .with_context(|| format!("decode semantic-rule cases from {file_name}"))?;
         run_schema_semantic_cases(&semantic_fixture.semantic_cases)?;
+    }
+    Ok(())
+}
+
+fn run_key_transparency_semantic_cases(
+    fixture: &Value,
+    cases: &[SchemaValidationCase],
+) -> Result<()> {
+    use arkret_canonical::base64url_decode;
+    use arkret_models_crypto::key_transparency::KeyTransparencyEvidence;
+    use ed25519_dalek::{Signature, VerifyingKey};
+
+    for case in cases.iter().filter(|case| case.expect_valid) {
+        let evidence: KeyTransparencyEvidence = serde_json::from_value(case.instance.clone())?;
+        let transcript = evidence.log_head_signing_bytes()?;
+        for witness in &evidence.witness_signatures {
+            let public_key = fixture["witness_public_keys"][witness.witness_id.as_str()]
+                .as_str()
+                .context("missing configured witness key for the fixture")?;
+            let raw_key: [u8; 32] = base64url_decode(public_key)?
+                .try_into()
+                .map_err(|_| anyhow!("fixture contains an invalid Ed25519 public key length"))?;
+            let key = VerifyingKey::from_bytes(&raw_key)?;
+            let signature = Signature::from_slice(&base64url_decode(&witness.signature)?)?;
+            key.verify_strict(&transcript, &signature)
+                .with_context(|| format!("verify {} witness signature", case.name))?;
+        }
+
+        let inclusion = evidence.verify_inclusion(&evidence.subject, &evidence.key_material_digest);
+        match (case.semantic_outcome.as_deref(), inclusion) {
+            (Some("accept"), Ok(())) | (Some("reject"), Err(_)) => {}
+            (expected, observed) => {
+                bail!(
+                    "{} inclusion expected {expected:?}, observed {observed:?}",
+                    case.name
+                );
+            }
+        }
     }
     Ok(())
 }
