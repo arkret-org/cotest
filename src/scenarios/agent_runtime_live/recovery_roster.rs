@@ -49,10 +49,22 @@ impl Realm {
             "join_rule":"public","plaintext_visible_services":[home.station.service_id(),governor.station.service_id()]})).await?;
         let realm: RealmId = serde_json::from_value(project["realm_id"].clone())?;
         let controller = cross_station_agent_join::controller_join(home, &governor, &realm).await?;
-        governor
+        let grant = governor
             .controller
             .grant_realm_actions_to_client(realm.as_str(), &home.controller, &["ak.event.read"])
             .await?;
+        let grant = arkret_identifiers::GrantId::new(grant)?;
+        let grant_event = EventId::from_token_bytes(grant.token_bytes())?;
+        let grant_view = human::wait_for_committed(&governor.controller, &grant_event).await?;
+        human::wait_for_signed_member_cut(
+            &home.controller,
+            &governor.controller,
+            governor.station.service_id(),
+            realm.as_str(),
+            grant_view.commit(),
+        )
+        .await
+        .context("home installs the governing controller join and grant before Agent admission")?;
         Ok(Self {
             governor,
             realm,
@@ -187,6 +199,7 @@ impl Joined {
         agent: &AgentRuntimeSession,
         inventory: &ContentRecoveryInventory,
         check_incomplete_material: bool,
+        unqualified_readers: &[&TestActorClient],
     ) -> Result<()> {
         let governor = &self.realm.governor;
         let scope = self.add.event.scope_ref.clone();
@@ -243,6 +256,17 @@ impl Joined {
         .await
         .context("current replacement publishes the recovery external Commit")?;
         human::ensure_commit_signed_by(&external.commit, &governor.station)?;
+        let path = format!("/_arkret/self/committed-events/{}", external.event.event_id);
+        for reader in unqualified_readers {
+            let status = reader.get(&path).send().await?.status();
+            ensure!(
+                matches!(
+                    status,
+                    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+                ),
+                "superseded or unrelated reader received recovery original status {status}"
+            );
+        }
         eprintln!("authorized_roster_stage=external_commit");
         let mut bindings = self.established.verified_leaf_bindings()?;
         let (info, tree) = candidate.public_group_state_bytes()?;

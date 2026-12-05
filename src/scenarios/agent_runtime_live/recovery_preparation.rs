@@ -294,7 +294,8 @@ async fn exercise(
         };
         eprintln!("authorized_roster_stage=replacement_inventory");
         let remote = remote.context("the current endpoint roster requires a remote Realm")?;
-        return crate::harness::heap_future(|| remote.recover(&successor, &inventory, false)).await;
+        return crate::harness::heap_future(|| remote.recover(&successor, &inventory, false, &[]))
+            .await;
     }
     for response in [
         first.runtime.get(&url).send().await?,
@@ -535,7 +536,11 @@ async fn exercise(
         ..first
     };
     if let Some(remote) = remote {
-        crate::harness::heap_future(|| remote.recover(&successor, &inventory, true)).await?;
+        let denied_readers = [&first.runtime, &outsider];
+        crate::harness::heap_future(|| {
+            remote.recover(&successor, &inventory, true, &denied_readers)
+        })
+        .await?;
     } else {
         let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
         let pending = crate::harness::heap_future(|| {
