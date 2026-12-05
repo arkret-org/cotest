@@ -1,6 +1,6 @@
 //! A2 — schema-validation-fixture driver.
 //!
-//! Loads `arkret-spec/spec/v1/artifacts/fixtures/schema-validation-fixture.json`
+//! Loads `arkret/spec/v1/artifacts/fixtures/schema-validation-fixture.json`
 //! and runs every positive/negative case against its `schema_ref`.
 //! Positive cases (`expect_valid: true`) MUST pass; negative cases
 //! (`expect_valid: false`) MUST fail. Drift is a hard failure.

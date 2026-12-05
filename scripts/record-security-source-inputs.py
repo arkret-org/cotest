@@ -12,7 +12,7 @@ parser.add_argument("output", type=pathlib.Path)
 args = parser.parse_args()
 result = {}
 for name in (
-    "arkret-spec", "arkret-rust-sdk", "coland", "cotest", "inkson", "garth",
+    "arkret", "arkret-rust-sdk", "coland", "cotest", "inkson", "garth",
     "coauth", "chime", "floria", "bridges", "savfox",
 ):
     repo = args.root.parent / "savfox-ai" / "savfox" if name == "savfox" else args.root / name

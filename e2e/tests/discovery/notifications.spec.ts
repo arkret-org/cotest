@@ -107,18 +107,18 @@ test.describe("notifications", () => {
 
       // bob navigates to /notifications and should see the new message in the list.
       await bobPage.gotoNotifications();
-      await expect(bobPage.page.locator(".notifications-panel")).toBeVisible(
+      await expect(bobPage.page.locator(".workspace-list-rows")).toBeVisible(
         {
           timeout: 30_000,
         },
       );
       const notification = bobPage.page
-        .locator(".notification-item")
+        .locator(".navigation-notice")
         .filter({ hasText: msg });
       await expect
         .poll(
           async () => {
-            await bobPage.page.locator(".refresh-notifications").click();
+            await bobPage.refreshNotifications();
             await bobPage.page.waitForTimeout(500);
             return await notification.count();
           },
@@ -198,14 +198,14 @@ test.describe("notifications", () => {
 
       await alicePage.sendTimelineMessage(realmId, normalMsg);
       await bobPage.gotoNotifications();
-      await expect(bobPage.page.locator(".notifications-panel")).toBeVisible(
+      await expect(bobPage.page.locator(".workspace-list-rows")).toBeVisible(
         {
           timeout: 30_000,
         },
       );
       await expect(
         bobPage.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: normalMsg }),
       ).toHaveCount(0);
 
@@ -216,7 +216,7 @@ test.describe("notifications", () => {
       await bobPage.page.reload({ waitUntil: "domcontentloaded" });
       await expect(
         bobPage.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: mentionMsg }),
       ).toHaveCount(0);
       await stepShot(bobPage.page, testInfo, "muted-mention-suppressed");
@@ -343,7 +343,7 @@ test.describe("notifications", () => {
       await bobDeviceA.gotoNotifications();
       await expect(
         bobDeviceA.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: suppressedMsg }),
       ).toHaveCount(0);
 
@@ -360,9 +360,10 @@ test.describe("notifications", () => {
         mentions: [bob.id],
       });
       await bobDeviceA.gotoNotifications();
+      await bobDeviceA.waitForNotification(resumedMsg);
       await expect(
         bobDeviceA.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: resumedMsg }),
       ).toBeVisible({ timeout: 30_000 });
       await stepShot(bobDeviceA.page, testInfo, "dnd-resumed");
@@ -371,13 +372,12 @@ test.describe("notifications", () => {
     }
   });
 
-  test("mark-all-read clears unread badges and marks notification rows as read", async ({
+  test("marking an unread source read advances its cursor and clears its badge", async ({
     browser,
     request,
   }, testInfo) => {
     // spec: discovery/read-receipts.md §6.6 + sync/client-sync.md §3.
-    // Notification projection is read from account subscribe; mark-all-read
-    // advances read cursor state from the client surface.
+    // The sidebar projects account notifications and advances a scoped read cursor.
     const stamp = Date.now();
     const alice = uniqueUser(`s23-mark-${stamp}`);
     const bobSession = await openDpopUserPage(
@@ -417,20 +417,15 @@ test.describe("notifications", () => {
     try {
       await bobPage.gotoNotifications();
       const row = bobPage.page
-        .locator(".notification-item")
+        .locator(".navigation-notice")
         .filter({ hasText: msg });
+      await bobPage.waitForNotification(msg);
       await expect(row).toBeVisible({ timeout: 30_000 });
-      await expect(row.locator(".mark-read-button")).toBeVisible();
-      const badge = bobPage.page.locator(
-        ".topbar-notifications-link:visible .topbar-notifications-badge",
-      );
+      const badge = bobPage.page.locator(".rail-notification-badge");
       await expect(badge).toBeVisible({ timeout: 30_000 });
-
-      await bobPage.page.locator(".mark-all-read-button").click();
-      await expect(row.locator(".mark-unread-button")).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(row.locator(".mark-read-button")).toHaveCount(0);
+      await row.getByRole("button", { name: "Mark as read", exact: true }).click();
+      await expect(row).toHaveCount(0, { timeout: 30_000 });
+      await expect(bobPage.page.locator(".notice-activity-toggle")).toHaveCount(0);
       await expect(badge).toHaveCount(0, { timeout: 30_000 });
       await stepShot(bobPage.page, testInfo, "mark-all-read");
     } finally {
@@ -644,42 +639,25 @@ test.describe("notifications", () => {
       });
 
       await bobDevice1.gotoNotifications();
+      await bobDevice1.waitForNotification(msg);
       const device1Row = bobDevice1.page
-        .locator(".notification-item")
+        .locator(".navigation-notice")
         .filter({ hasText: msg });
       await expect(device1Row).toBeVisible({ timeout: 30_000 });
-      await expect(device1Row.locator(".mark-read-button")).toBeVisible({
-        timeout: 30_000,
-      });
+      await expect(device1Row.getByRole("button", { name: "Mark as read", exact: true })).toBeVisible();
 
       await bobDevice2Page.gotoNotifications();
-      const device2Row = bobDevice2Page.page
-        .locator(".notification-item")
-        .filter({ hasText: msg });
-      await expect(device2Row).toBeVisible({ timeout: 30_000 });
-      await bobDevice2Page.clickWithPassivePromptRetry(
-        bobDevice2Page.page.locator(".mark-all-read-button"),
-      );
-      await expect(device2Row.locator(".mark-unread-button")).toBeVisible({
-        timeout: 30_000,
-      });
-      await expect(
-        bobDevice2Page.page.locator(".notifications-status"),
-      ).toContainText(/synced \d+ read cursor/i, { timeout: 30_000 });
-
-      // The success toast is transient and may be cleared by the refresh that
-      // applies the new cursor. Device 1 is the authoritative cross-device
-      // convergence assertion.
+      const device2Row = await bobDevice2Page.waitForNotification(msg);
+      await bobDevice2Page.clickWithPassivePromptRetry(device2Row.getByRole("button", { name: "Mark as read", exact: true }));
+      await expect(device2Row).toHaveCount(0, { timeout: 30_000 });
+      await expect(bobDevice2Page.page.locator(".notice-activity-toggle")).toHaveCount(0);
+      // Device 1 must consume the same Account cursor while it stays mounted.
+      await expect(device1Row).toHaveCount(0, { timeout: 30_000 });
+      await expect(bobDevice1.page.locator(".notice-activity-toggle")).toHaveCount(0);
       await bobDevice1.page.reload({ waitUntil: "domcontentloaded" });
-      const device1ClearedRow = bobDevice1.page
-        .locator(".notification-item")
-        .filter({ hasText: msg });
-      await expect(
-        device1ClearedRow.locator(".mark-unread-button"),
-      ).toBeVisible({ timeout: 30_000 });
-      await expect(
-        device1ClearedRow.locator(".mark-read-button"),
-      ).toHaveCount(0);
+      await bobDevice1.gotoNotifications();
+      await expect(bobDevice1.page.locator(".navigation-notice").filter({ hasText: msg })).toHaveCount(0);
+      await expect(bobDevice1.page.locator(".notice-activity-toggle")).toHaveCount(0);
       await stepShot(
         bobDevice1.page,
         testInfo,

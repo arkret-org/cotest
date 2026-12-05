@@ -16,23 +16,22 @@ use super::test_material_rejection::run_test_material_rejection_suite;
 use super::{
     ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT, ACTOR_PRIVATE_EVENTS_SUBMIT_ENTRYPOINT,
     AEAD_NONCE_REPLAY_ENTRYPOINT, AGENT_MLS_KEYPACKAGE_AUTHORIZATION_ENTRYPOINT,
-    AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT, BLOB_STREAM_AEAD_ENTRYPOINT,
-    CALL_CURRENT_ENTRYPOINT, CALL_MEDIA_LIFECYCLE_ENTRYPOINT, CALL_STATE_CORE_ENTRYPOINT,
-    CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT, CONTENT_BACKUP_SOURCE_ENTRYPOINT,
-    CRYPTO_HPKE_ENTRYPOINT, CURSOR_NEGATIVE_ENTRYPOINT, DETACHED_OBJECT_SIGNATURE_ENTRYPOINT,
-    KEY_BACKUP_HARDENING_ENTRYPOINT, KEYPACKAGE_LIFECYCLE_ENTRYPOINT,
-    KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT, KEYPACKAGE_WRITE_TRANSCRIPTS_ENTRYPOINT,
-    MEDIA_BINDING_ENTRYPOINT, MLS_CROSS_STATION_WELCOME_REPLICATION_ENTRYPOINT,
-    MLS_GOVERNANCE_BINDING_ENTRYPOINT, NOTIFICATION_INBOX_ENTRYPOINT,
-    OBJECT_IDENTITY_COLLISION_ENTRYPOINT, PRODUCER_IDENTITY_ENTRYPOINT,
-    PROTOCOL_TIME_TOLERANCE_ENTRYPOINT, PROTOCOL_VERSION_ENTRYPOINT, PUSH_RULE_CORE_ENTRYPOINT,
-    REALM_JOIN_CANDIDATE_ENTRYPOINT, RELATION_STRUCTURAL_REALM_ENTRYPOINT, SDK_PRECHECK_ENTRYPOINT,
-    STRAND_WATCH_CURRENT_ENTRYPOINT, STRING_PROFILE_ENTRYPOINT, SuiteExecutionResult,
-    TEST_MATERIAL_REJECTION_ENTRYPOINT, run_account_data_cas_convergence_suite,
-    run_account_status_issuer_ledger_vector, run_actor_private_events_submit_suite,
-    run_aead_nonce_replay_suite, run_agent_membership_cascade_suite,
-    run_agent_mls_keypackage_authorization_suite, run_applet_registration_epoch_kat_suite,
-    run_authority_commit_suite, run_authority_forward_genesis_material_suite,
+    BLOB_STREAM_AEAD_ENTRYPOINT, CALL_CURRENT_ENTRYPOINT, CALL_MEDIA_LIFECYCLE_ENTRYPOINT,
+    CALL_STATE_CORE_ENTRYPOINT, CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT,
+    CONTENT_BACKUP_SOURCE_ENTRYPOINT, CRYPTO_HPKE_ENTRYPOINT, CURSOR_NEGATIVE_ENTRYPOINT,
+    DETACHED_OBJECT_SIGNATURE_ENTRYPOINT, KEY_BACKUP_HARDENING_ENTRYPOINT,
+    KEYPACKAGE_LIFECYCLE_ENTRYPOINT, KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT,
+    KEYPACKAGE_WRITE_TRANSCRIPTS_ENTRYPOINT, MEDIA_BINDING_ENTRYPOINT,
+    MLS_CROSS_STATION_WELCOME_REPLICATION_ENTRYPOINT, MLS_GOVERNANCE_BINDING_ENTRYPOINT,
+    NOTIFICATION_INBOX_ENTRYPOINT, OBJECT_IDENTITY_COLLISION_ENTRYPOINT,
+    PRODUCER_IDENTITY_ENTRYPOINT, PROTOCOL_TIME_TOLERANCE_ENTRYPOINT, PROTOCOL_VERSION_ENTRYPOINT,
+    PUSH_RULE_CORE_ENTRYPOINT, REALM_JOIN_CANDIDATE_ENTRYPOINT,
+    RELATION_STRUCTURAL_REALM_ENTRYPOINT, SDK_PRECHECK_ENTRYPOINT, STRAND_WATCH_CURRENT_ENTRYPOINT,
+    STRING_PROFILE_ENTRYPOINT, SuiteExecutionResult, TEST_MATERIAL_REJECTION_ENTRYPOINT,
+    run_account_data_cas_convergence_suite, run_account_status_issuer_ledger_vector,
+    run_actor_private_events_submit_suite, run_aead_nonce_replay_suite,
+    run_agent_membership_cascade_suite, run_agent_mls_keypackage_authorization_suite,
+    run_applet_registration_epoch_kat_suite, run_authority_commit_suite,
     run_blob_stream_aead_suite, run_call_current_suite, run_call_media_lifecycle_suite,
     run_call_state_core_suite, run_capability_relinquish_authoring_suite,
     run_content_backup_source_suite, run_crypto_hpke_suite, run_cursor_negative_suite,
@@ -93,8 +92,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 35] = [
-    "ak.suite.agent.draft_pending_intent.v1",
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 33] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
@@ -113,7 +111,6 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 35] = [
     "ak.suite.direct_conversation.signal_admission.v1",
     "ak.suite.encoding.content_bound_event_id.v1",
     "ak.suite.events.redaction.v1",
-    "ak.suite.federation.authority_forward_mls_material.v1",
     "ak.suite.identity.independent_admission.v1",
     "ak.suite.identity.pcr_genesis.v1",
     "ak.suite.mls.rfc9420_kat.v1",
@@ -173,6 +170,17 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
 ];
 
 const RUNNERS: &[(&str, Runner)] = &[
+    (
+        super::AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
+        Runner::ProductionCases {
+            run: super::run_agent_draft_pending_intent_suite,
+            reviewed_cases: &[
+                &super::REVIEWED_DRAFT_PENDING_INTENT_CASES,
+                &super::agent_draft_pending_intent::REVIEWED_SCHEMA_CASES,
+            ],
+            pointers: &["/cases", "/schema_validation_cases"],
+        },
+    ),
     (
         "ak.suite.realm_invite_link.proofs.v1",
         Runner::Cases(super::run_realm_invite_link_proof_suite),
@@ -241,8 +249,12 @@ const RUNNERS: &[(&str, Runner)] = &[
         Runner::Cases(run_mimi_room_binding_migration_suite),
     ),
     (
-        AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT,
-        Runner::Cases(run_authority_forward_genesis_material_suite),
+        super::authority_forward_mls_material::ENTRYPOINT,
+        Runner::ProductionCases {
+            run: super::run_authority_forward_mls_material_suite,
+            reviewed_cases: &[&super::authority_forward_mls_material::REVIEWED_CASES],
+            pointers: &["/cases"],
+        },
     ),
     (
         KEYPACKAGE_RECIPIENT_CLAIM_READ_ENTRYPOINT,
@@ -529,6 +541,51 @@ pub fn run_named_suite_audit() -> Result<NamedSuiteAuditReport> {
 }
 
 pub type ClientNamedSuiteRunner = (&'static str, fn() -> Result<SuiteExecutionResult>);
+
+/// Execute one reviewed producer through the same registration used by the
+/// aggregate audit. Scoped execution never certifies the remaining inventory.
+pub fn run_registered_production_suite(entrypoint: &str) -> Result<Vec<SuiteExecutionResult>> {
+    execute_registered_production_suite(entrypoint, true)
+}
+
+/// Collect reviewed partial evidence without certifying a complete suite.
+/// The strict caller and aggregate audit retain all absent canonical cases.
+pub fn inspect_registered_production_suite(entrypoint: &str) -> Result<Vec<SuiteExecutionResult>> {
+    execute_registered_production_suite(entrypoint, false)
+}
+
+fn execute_registered_production_suite(
+    entrypoint: &str,
+    require_complete: bool,
+) -> Result<Vec<SuiteExecutionResult>> {
+    let runner = RUNNERS
+        .iter()
+        .find(|(name, _)| *name == entrypoint)
+        .map(|(_, runner)| *runner)
+        .ok_or_else(|| anyhow!("unregistered production suite {entrypoint}"))?;
+    let Runner::ProductionCases { pointers, .. } = runner else {
+        return Err(anyhow!("{entrypoint} has no reviewed production executor"));
+    };
+    let (_, inventory) = load_named_fixture_inventory()?;
+    let fixtures = inventory
+        .get(entrypoint)
+        .ok_or_else(|| anyhow!("{entrypoint} has no canonical fixture"))?;
+    fixtures
+        .iter()
+        .map(|(file_name, fixture)| {
+            let execution = execute_runner(entrypoint, runner, fixture)?
+                .ok_or_else(|| anyhow!("{entrypoint} produced no case results"))?;
+            ensure!(
+                execution.fixture == file_name.as_str(),
+                "registered execution names another canonical fixture"
+            );
+            if require_complete {
+                execution.assert_complete_against_cases(&case_sections(fixture, pointers)?)?;
+            }
+            Ok(execution)
+        })
+        .collect()
+}
 
 pub fn run_named_suite_audit_with_clients(
     client_runners: &[ClientNamedSuiteRunner],
@@ -946,6 +1003,45 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn named_preflight_mls_material_partial_registration_retains_canonical_gaps() -> Result<()> {
+        let fixture = super::super::load_fixture_value(
+            "federation-authority-forward-mls-material-fixture.json",
+        )?;
+        let declared = case_sections(&fixture, &["/cases"])?;
+        let reviewed = &super::super::authority_forward_mls_material::REVIEWED_CASES;
+        let result = SuiteExecutionResult {
+            entrypoint: super::super::authority_forward_mls_material::ENTRYPOINT,
+            fixture: "federation-authority-forward-mls-material-fixture.json",
+            cases: reviewed
+                .iter()
+                .map(|name| super::super::CaseExecutionResult {
+                    case_id: (*name).to_owned(),
+                    assertions: 1,
+                })
+                .collect(),
+        };
+        validate_reviewed_production_cases(&result, &[reviewed], &declared)?;
+        ensure!(
+            result.missing_against_cases(&declared)?
+                == [
+                    "member_length_bounds_the_carrier",
+                    "every_commit_publishes_exact_post_state",
+                ]
+        );
+        ensure!(result.assert_complete_against_cases(&declared).is_err());
+        ensure!(
+            !RUNNERS
+                .iter()
+                .any(|(name, _)| *name
+                    == "ak.suite.federation.authority_forward_genesis_material.v1")
+        );
+        println!(
+            "[named-mls-partial-preflight] missing_cases=2 complete_rejected=1 retired_registered=0 runtime_credit=0"
+        );
+        Ok(())
+    }
 
     #[test]
     fn named_preflight_orphaned_registration_cannot_produce_complete_claim() {

@@ -107,7 +107,7 @@ async function gotoChat(userPage: JointUserPage, realmId: string) {
   // Use the shared deep-link, prompt-settlement and initial-sync boundary
   // before authoring through either isolated durable account context.
   await userPage.gotoTimelineRealm(realmId);
-  await expect(userPage.page.locator(".channel-item").first()).toBeVisible({ timeout: 30_000 });
+  await expect(userPage.page.locator(".discussion-title").first()).toBeVisible({ timeout: 30_000 });
 }
 
 async function sendChatMessage(userPage: JointUserPage, realmId: string, body: string) {

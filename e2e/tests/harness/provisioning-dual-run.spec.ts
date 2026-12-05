@@ -7,7 +7,7 @@
 // run of either path.
 //
 // The old path is not treated as an oracle. Where the two disagree, this suite
-// says so and the disagreement is adjudicated against `arkret-spec`; it does
+// says so and the disagreement is adjudicated against `arkret`; it does
 // not encode "whatever `coauth-register.ts` does" as the requirement. What it
 // does establish is that the Rust path is not *missing* anything the old path
 // produces, which is the question that gates migrating consumers off it.

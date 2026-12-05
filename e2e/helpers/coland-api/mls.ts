@@ -12,6 +12,9 @@
 // `cotest/src/scenarios/mls_lifecycle_live.rs`.
 
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import path from "node:path";
+import { importAtIssuingStation } from "../private-membership-custody";
 import { expect, type APIRequestContext } from "@playwright/test";
 import { type ColandKey, colandBaseUrl, colandServiceId } from "../env";
 import { authHeaders, expectJsonOk, wireErrCode } from "./request";
@@ -71,6 +74,55 @@ const realmMlsCreators = new Map<string, RealmMlsCreator>();
 const pendingJoins = new Map<string, PendingJoin>();
 const memberDevices = new Map<string, MlsDevice>();
 const joinedMembers = new Map<string, MlsMemberGroup>();
+const privateAdmissions = new Map<string, { receipt: Record<string, any>; claimRequestId: string; membershipCommitId?: string }>();
+
+const admissionKey = (realm: string, actor: unknown) => `${realm}\0${canonicalJson(actor)}`;
+
+export async function prepareFixtureMlsMembership(request: APIRequestContext, event: Record<string, any>,
+  targetToken: string, targetServer: ColandKey | undefined, governanceGeneration: unknown, committer?: MlsDevice) {
+  const candidates = [...realmMlsCreators].filter(([key]) => key.split("\0")[1] === canonicalJson({ kind: "realm", realm_id: event.realm_id }));
+  if (candidates.length > 1) throw new Error("private admission needs one exact fixture-owned MLS group");
+  const owner = committer ?? candidates[0]?.[1].owner;
+  if (!owner) return undefined;
+  const method = event.producer_proof?.verification_method;
+  const deviceId = typeof method === "string" ? method.split("#", 2)[1] : undefined;
+  const targetId = event.actor_id?.account_id?.principal_id;
+  if (!deviceId || typeof targetId !== "string" || governanceGeneration === undefined) throw new Error("private admission needs its actual prepared author and generation");
+  const target: MlsDevice = { id: targetId, deviceId, token: targetToken, server: targetServer };
+  const signer = (device: MlsDevice, authorization: string) => ({ actor_id: accountActorId(device.id, device.server),
+    endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_ref: authorization,
+    verification_method: deviceSigner(device).verificationMethod });
+  const group = await readScopeMlsGroupCurrentApi(request, owner.token, event.realm_id, undefined, owner.server);
+  if (!group) return undefined;
+  const reservation = cotestWire<Record<string, any>>("mls-join-reservation", {
+    event, group, governance_generation: String(governanceGeneration), admission_id: uuidV7(),
+    target: signer(target, await deviceAuthorizeEventId(request, target)),
+    committer: signer(owner, await deviceAuthorizeEventId(request, owner)),
+    signing_seed_b64url: deviceSigner(target).signingSeedB64url,
+  });
+  const issueUrl = `${colandBaseUrl(owner.server)}/_arkret/self/mls/join-receipts/issue`;
+  const issue = (body: unknown) => request.post(issueUrl, { headers: { ...authHeaders(owner.token, "POST", issueUrl), "content-type": "application/json" }, data: canonicalJson(body) });
+  const claimRequestId = randomBytes(16).toString("base64url");
+  const reserved = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, claim_request_id: claimRequestId }), "reserve exact private membership");
+  expect(canonicalJson(reserved.reservation)).toBe(canonicalJson(reservation));
+  const commitment = cotestWire<Record<string, any>>("mls-join-commitment", { reservation, signing_seed_b64url: deviceSigner(owner).signingSeedB64url });
+  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, commitment }), "issue one-use private membership receipt");
+  if (!issued.admission_receipt) throw new Error("the issuing Station returned no signed receipt");
+  const issuerUrl = `${colandBaseUrl(owner.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(owner.server))}/resolution`;
+  const issuer = await expectJsonOk<Record<string, any>>(await request.get(issuerUrl), "resolve actual receipt issuer");
+  const custody = process.env.COTEST_PROVISION_CUSTODY_ROOT;
+  if (!custody) throw new Error("private API admission needs run-owned durable executor custody");
+  const directory = await mkdtemp(path.join(custody, "mls-executor-"));
+  const delegated = cotestWire<{ delivery: Record<string, any>; executor_ack: Record<string, any> }>("mls-join-delegation", {
+    event, receipt: issued.admission_receipt, issuer, signing_seed_b64url: deviceSigner(target).signingSeedB64url, custody_directory: directory,
+  });
+  const stationAck = JSON.parse(await importAtIssuingStation(colandBaseUrl(owner.server), canonicalJson(delegated.delivery)));
+  const submission = cotestWire<Record<string, any>>("mls-join-confirm", { submission: delegated.delivery.submission,
+    station_ack: stationAck, executor_ack: delegated.executor_ack });
+  const pending = { receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
+  privateAdmissions.set(admissionKey(event.realm_id, event.actor_id), pending);
+  return { submission, accepted: (commitId: string) => { pending.membershipCommitId = commitId; } };
+}
 
 const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 const CLAIM_LIFETIME_SECONDS = 240;
@@ -361,7 +413,7 @@ export async function addRealmMlsMemberApi(
   request: APIRequestContext,
   realmId: string,
   member: MlsDevice,
-  opts: { server?: ColandKey; scopeRef?: Record<string, unknown> } = {},
+  opts: { server?: ColandKey; scopeRef?: Record<string, unknown>; membershipCommitId?: string } = {},
 ): Promise<{ commitEventId: string; welcome: Record<string, unknown> }> {
   const creator = realmMlsCreators.get(realmKey(opts.server, realmId, opts.scopeRef));
   if (!creator) {
@@ -390,6 +442,14 @@ export async function addRealmMlsMemberApi(
   expect(uploaded.rejections ?? []).toEqual([]);
 
   const ownerAccount = accountActorId(owner.id, owner.server).account_id;
+  const admission = privateAdmissions.get(admissionKey(realmId, accountActorId(member.id, member.server)));
+  if (admission && !admission.membershipCommitId) throw new Error("first leaf needs its exact accepted membership Commit");
+  const allocationBase = opts.membershipCommitId && !admission
+    ? await readScopeMlsGroupCurrentApi(request, owner.token, realmId, opts.scopeRef, owner.server)
+    : undefined;
+  if (opts.membershipCommitId && !admission && !allocationBase) {
+    throw new Error(`Realm ${realmId} has no accepted Genesis for first-leaf authorization`);
+  }
   const claimBody = cotestWire<{ claim_request_id: string }>(
     "mls-keypackage-claim-request",
     {
@@ -406,8 +466,22 @@ export async function addRealmMlsMemberApi(
       ...(opts.scopeRef ? { scope_ref: opts.scopeRef } : {}),
       source_id: colandServiceId(owner.server),
       destination_id: colandServiceId(member.server),
-      claim_request_id: randomBytes(16).toString("base64url"),
+      claim_request_id: admission?.claimRequestId ?? randomBytes(16).toString("base64url"),
       lifetime_seconds: CLAIM_LIFETIME_SECONDS,
+      ...(admission ? { mls_join_admission_receipt: admission.receipt, target_membership_commit_id: admission.membershipCommitId } : {}),
+      ...(opts.membershipCommitId && !admission ? {
+        leaf_allocation: {
+          genesis_event_ref: allocationBase!.genesis_event_ref,
+          target_membership_commit_id: opts.membershipCommitId,
+          target: {
+            account_id: accountActorId(member.id, member.server).account_id,
+            device_id: member.deviceId,
+            verification_method: memberSigner.verificationMethod,
+            device_authorize_event_id: await deviceAuthorizeEventId(request, member),
+            signing_seed_b64url: memberSigner.signingSeedB64url,
+          },
+        },
+      } : {}),
     },
   );
   const claimUrl = `${colandBaseUrl(owner.server)}/_arkret/self/keys/keypackages/claim`;

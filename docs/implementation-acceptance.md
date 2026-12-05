@@ -1,6 +1,6 @@
 # 实现任务的完成标准与测试追踪
 
-`config/implementation-acceptance.json` 是工程追踪清单，正式协议仍以 `arkret-spec/spec/v1` 为准。它为每个 active owner 记录剩余验收摘要、正式来源、生产入口、可定位测试及仍缺场景。`contract`、`live`、`product` 表示入口责任，不表示该用例在当前源码已运行或已通过；`engineering` 表示生成、架构或覆盖清单检查。诊断、预期失败及 opt-in 用例不能升级为完整支持证据。
+`config/implementation-acceptance.json` 是工程追踪清单，正式协议仍以 `arkret/spec/v1` 为准。它为每个 active owner 记录剩余验收摘要、正式来源、生产入口、可定位测试及仍缺场景。`contract`、`live`、`product` 表示入口责任，不表示该用例在当前源码已运行或已通过；`engineering` 表示生成、架构或覆盖清单检查。诊断、预期失败及 opt-in 用例不能升级为完整支持证据。
 
 任务完成必须同时证明：
 

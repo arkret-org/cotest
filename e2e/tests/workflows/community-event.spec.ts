@@ -1,3 +1,4 @@
+import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 // A single project carried from browser-owned registration to shared delivery.
 // Contract: e2e/scenarios/workflows/community-event.md
@@ -149,11 +150,7 @@ test("three browser-owned members deliver a community event through encrypted di
     await expect.poll(async () => (await shared.inputValue()).includes("lt=invite"), { timeout: 90_000 }).toBe(true);
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
-      await member.page.page.goto("/realms/manage");
-      const join = member.page.page.locator(".realm-invite-links");
-      await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
-      await join.locator(".realm-invite-link-confirm").click();
-      await expect(join.locator(".realm-invite-link-message")).toContainText("Joined. Membership is accepted", { timeout: 120_000 });
+      await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
       await alice.page.gotoRealmAdminSection(realm, "security");
       await alice.page.page.locator(".advanced-access-toggle").click();
       await alice.page.page.locator(".cap-grant-tag-input input").fill("ak.message.create");
@@ -193,7 +190,7 @@ test("three browser-owned members deliver a community event through encrypted di
     await expect(alice.page.page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
     await openNewBoard(alice.page.page);
     await committed(alice.page.page, "ak.space.create", realm!, () => submitProjectBoard(alice.page.page, boardTitle));
-    await expect(alice.page.page.locator(".kanban-empty-board")).toContainText("No lists yet", { timeout: 90_000 });
+    await expect(alice.page.page.locator(".board-first-list")).toContainText("No lists yet", { timeout: 90_000 });
     const column = await addBoardList(alice.page.page, listTitle);
     boardPath = new URL(alice.page.page.url()).pathname;
     const tasks = [

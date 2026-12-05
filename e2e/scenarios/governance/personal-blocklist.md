@@ -10,9 +10,9 @@
 
 ## Spec 锚点
 
-- `arkret-spec/spec/v1/zh/discovery/client-preferences.md` §3.5–§3.5.1 — `ak.account.blocklist`
+- `arkret/spec/v1/zh/discovery/client-preferences.md` §3.5–§3.5.1 — `ak.account.blocklist`
   的唯一结构、精确 ActorId 匹配、receive-before-filter、隐私和解除语义
-- `arkret-spec/spec/v1/zh/governance/content-moderation.md` §4 — Personal blocklist 与共享 Realm
+- `arkret/spec/v1/zh/governance/content-moderation.md` §4 — Personal blocklist 与共享 Realm
   moderation / federation 的边界
 
 ## 拓扑

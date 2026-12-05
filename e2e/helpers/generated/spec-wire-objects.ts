@@ -1,6 +1,6 @@
 // GENERATED FILE — DO NOT EDIT BY HAND.
 //
-// Source: arkret-spec/spec/v1/artifacts/schemas/*.json
+// Source: arkret/spec/v1/artifacts/schemas/*.json
 // Producer: e2e/scripts/generate-wire-types.mjs
 //
 // Regenerate with `npm run gen:wire-types`; `npm run check:wire-types` fails

@@ -528,17 +528,26 @@ async fn remove_agent_leaf(
     Ok(accepted)
 }
 
+pub(super) struct AcceptedHistory<'a> {
+    pub add: &'a CommittedEventFullView,
+    pub strand: &'a arkret_wire::StrandId,
+    pub enrollment: &'a Event,
+}
+
 pub(super) async fn verify(
     station: &crate::harness::ArkretServer,
     controller: &Member,
     reader: &TestActorClient,
     agent: &AccountId,
     group: &mut arkret::ArkretMlsGroup,
-    add: &CommittedEventFullView,
-    strand: &arkret_wire::StrandId,
-    enrollment: &Event,
+    history: AcceptedHistory<'_>,
     readmission: Option<(&AgentRuntimeSession, &private_reply::ConsumedAdmission)>,
 ) -> Result<()> {
+    let AcceptedHistory {
+        add,
+        strand,
+        enrollment,
+    } = history;
     let stream = &add.commit.stream_ref;
     let pcr = stream.realm_id();
     let parent = CommitStreamRef::Realm {
@@ -779,7 +788,7 @@ pub(super) async fn verify(
                 .agent_sidecar_get(sidecar_id)
                 .await?
                 .effective_agent_ids
-                == [agent.principal_id.clone()]
+                == std::slice::from_ref(&agent.principal_id)
         );
         // The create is shared across both generations and may become readable again.
         let refused = reader

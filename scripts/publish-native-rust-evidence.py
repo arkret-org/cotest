@@ -29,7 +29,7 @@ CASES = (
 )
 SETUP = "served Inkson bundle was built from the checked-out source"
 SOURCES = {
-    "arkret-spec", "arkret-rust-sdk", "coland", "cotest", "inkson", "garth",
+    "arkret", "arkret-rust-sdk", "coland", "cotest", "inkson", "garth",
     "coauth", "chime", "floria", "bridges", "savfox",
 }
 MAX_BYTES = 4 * 1024 * 1024

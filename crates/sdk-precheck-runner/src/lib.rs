@@ -176,7 +176,7 @@ fn spec_artifacts_root() -> PathBuf {
         .join("..")
         .join("..")
         .join("..")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")

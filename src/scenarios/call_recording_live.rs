@@ -74,7 +74,10 @@ pub(crate) async fn verify_owned_originals(
     };
     let http = member.client.sdk();
     let bundle = http.realm_authority_bundle(&request).await?;
-    let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
+    let commits: Vec<_> = originals.iter().map(|full| &full.commit).collect();
+    let keys = garth::fetch_historical_station_keys_for_commits(&http, &bundle, &commits)
+        .await
+        .context("resolve the original Station receipts at their signing coordinates")?;
     let authority = arkret_identity::verify_realm_authority_bundle(
         &bundle,
         &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
@@ -289,7 +292,7 @@ pub async fn run() -> Result<Value> {
         )
         .await?;
     let member = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
-    let recorder = service::RecorderService::start(&deployment.station).await?;
+    let recorder = service::RecorderService::start(&deployment).await?;
     let realm: RealmId = create_realm_with_join_rule(
         &member.client,
         "Native RTC recording codec",

@@ -8,7 +8,13 @@ mod account_status_issuer_ledger;
 mod actor_private_events_submit;
 mod aead_nonce_replay;
 mod agent_action_approve_expiry;
+mod agent_draft_pending_intent;
 mod agent_draft_pending_intent_account_subscribe;
+pub use agent_draft_pending_intent::{
+    AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT, REVIEWED_DRAFT_PENDING_INTENT_CASES,
+    run_agent_draft_pending_intent_suite,
+};
+pub use named_suite_audit::{inspect_registered_production_suite, run_registered_production_suite};
 mod agent_membership_cascade;
 mod agent_mls_keypackage_authorization;
 mod agent_pairing_coordination;
@@ -30,7 +36,7 @@ mod arkret_private_kdf_and_durability;
 mod auth_session_proof;
 mod authority_commit;
 mod authority_event_submit_carriers;
-mod authority_forward_genesis_material;
+mod authority_forward_mls_material;
 mod authority_forward_producer_device_evidence;
 mod blind_payload;
 mod blob_stream_aead;
@@ -212,10 +218,7 @@ pub use authority_commit::{
 pub use authority_event_submit_carriers::{
     AuthorityEventSubmitCarrierCoverage, run_authority_event_submit_carrier_conformance,
 };
-pub use authority_forward_genesis_material::{
-    AUTHORITY_FORWARD_GENESIS_MATERIAL_ENTRYPOINT, VECTOR_ID_AUTHORITY_FORWARD_GENESIS_MATERIAL,
-    run_authority_forward_genesis_material_suite, run_authority_forward_genesis_material_vector,
-};
+pub use authority_forward_mls_material::run_authority_forward_mls_material_suite;
 pub use authority_forward_producer_device_evidence::{
     VECTOR_ID_AUTHORITY_FORWARD_PRODUCER_DEVICE_EVIDENCE,
     run_authority_forward_producer_device_evidence_vector,
@@ -591,7 +594,7 @@ pub fn spec_artifacts_root() -> PathBuf {
 
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
-        .join("arkret-spec")
+        .join("arkret")
         .join("spec")
         .join("v1")
         .join("artifacts")
@@ -614,7 +617,7 @@ pub fn fixture_path(file_name: &str) -> PathBuf {
 }
 
 /// Resolve a fixture that lives in cotest's own `tests/fixtures/` tree (as
-/// opposed to [`fixture_path`], which resolves arkret-spec artifact fixtures).
+/// opposed to [`fixture_path`], which resolves arkret artifact fixtures).
 /// Exposed to the integration-test crate so `tests/*.rs` can share one local
 /// loader instead of re-deriving the root.
 pub fn local_fixture_path(file_name: &str) -> PathBuf {

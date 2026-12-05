@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn canonical_contract_produces_explicit_gaps_without_executions() -> Result<()> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../arkret-spec/spec/v1/artifacts");
+            .join("../../../arkret/spec/v1/artifacts");
         let profiles = serde_json::from_slice(&std::fs::read(
             root.join("profiles/conformance-profiles.json"),
         )?)?;

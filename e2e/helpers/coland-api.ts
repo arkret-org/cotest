@@ -49,6 +49,8 @@ import {
 } from "./coland-api/account-stream";
 import {
   activateRealmMlsApi,
+  prepareFixtureMlsMembership,
+  type MlsDevice,
   readScopeMlsGroupCurrentApi,
   scopeMlsMemberGroupApi,
 } from "./coland-api/mls";
@@ -888,14 +890,19 @@ export async function joinRealmMemberByInviteApi(
     server: opts.server,
     context: `directed invite ${member.id}`,
   });
-  return await acceptInviteApi(
+  let outcome: Record<string, any> | undefined;
+  await acceptPreparedInviteApi(
     request,
     member.token,
     member.id,
     realmId,
     retypeEventDerivedId(String(inviteEvent.event_id), "invite"),
-    { server: opts.server },
+    { server: opts.server, onAccepted: accepted => { outcome = accepted; },
+      authorityLocatorHints: [{ service_kind: "station", service_id: colandServiceId(opts.server),
+        endpoint_url: colandBaseUrl(opts.server), source: "invite" }] },
   );
+  if (!outcome) throw new Error("accepted membership has no authority outcome");
+  return outcome;
 }
 
 // The current `realm_policy_bundle` typed result of a Realm.
@@ -1297,21 +1304,24 @@ export async function acceptPreparedInviteApi(
   opts: {
     server?: ColandKey;
     onAccepted?: (outcome: Record<string, unknown>) => void;
+    authorityLocatorHints?: RealmJoinPrepareRequestBody["target"]["authority_locator_hints"];
+    committer?: MlsDevice;
   } = {},
 ) {
   const account = accountActorId(actorId, opts.server).account_id;
-  const delivery = await readOwnInviteDeliveryApi(request, token, realmId, opts, inviteId);
-  expect(Boolean(delivery), "own invitation credential must be available").toBe(true);
+  const delivery = opts.authorityLocatorHints ? undefined
+    : await readOwnInviteDeliveryApi(request, token, realmId, opts, inviteId);
+  const hints = opts.authorityLocatorHints ?? delivery?.authority_locator_hints;
   // realm-join-intake: the applicant's Station resolves the Realm's current
   // governance Station from the locator hints the invitation delivered, never
   // from its own identity. The hints stay untrusted; prepare verifies them.
-  expect(delivery!.authority_locator_hints.length).toBeGreaterThan(0);
+  expect(hints?.length, "invitation must supply authority locator hints").toBeGreaterThan(0);
   const input: RealmJoinPrepareRequestBody = {
     request_id: typedId("request"),
     target: {
       realm_id: realmId,
       invite_id: inviteId,
-      authority_locator_hints: delivery!.authority_locator_hints,
+      authority_locator_hints: hints!,
     },
     intent: { kind: "invite_accept", invite_id: inviteId },
   };
@@ -1342,7 +1352,9 @@ export async function acceptPreparedInviteApi(
     server: opts.server,
   });
   const submitUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
-  const signed = canonicalJson({ event });
+  const privateAdmission = await prepareFixtureMlsMembership(request, event, token, opts.server,
+    prepared.authority_bundle.current_generation, opts.committer);
+  const signed = canonicalJson(privateAdmission?.submission ?? { event });
   const submit = () => request.post(submitUrl, {
     headers: { ...authHeaders(token, "POST", submitUrl), "content-type": "application/json" },
     data: signed,
@@ -1352,6 +1364,7 @@ export async function acceptPreparedInviteApi(
   const accepted = await expectJsonOk<Record<string, any>>(await submit(), "prepared join submit");
   expect(accepted.status).toBe("committed");
   expect(accepted.commit?.event_ref).toBe(event.event_id);
+  privateAdmission?.accepted(accepted.commit.commit_id);
   const replay = await expectJsonOk<Record<string, any>>(await submit(), "exact join submit replay");
   expect(replay.status).toBe("duplicate");
   expect(replay.commit?.commit_id).toBe(accepted.commit?.commit_id);
@@ -3198,13 +3211,13 @@ function schemaIdForEventKind(kind: string): string {
   return "ak.schema.event.v1";
 }
 
-// helpers → e2e → cotest → arkret root → arkret-spec/spec/v1/artifacts.
+// helpers → e2e → cotest → arkret root → arkret/spec/v1/artifacts.
 const SPEC_ARTIFACTS_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "..",
   "..",
   "..",
-  "arkret-spec",
+  "arkret",
   "spec",
   "v1",
   "artifacts",

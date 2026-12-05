@@ -20,7 +20,7 @@ type RegisteredHttpOperation = {
 const helperDir = dirname(fileURLToPath(import.meta.url));
 const operationRegistryPath = resolve(
   helperDir,
-  "../../../arkret-spec/spec/v1/artifacts/registry/operation-registry.json",
+  "../../../arkret/spec/v1/artifacts/registry/operation-registry.json",
 );
 const operationRegistry = JSON.parse(readFileSync(operationRegistryPath, "utf8")) as {
   operations: Array<{ operation_id: string; http?: string }>;

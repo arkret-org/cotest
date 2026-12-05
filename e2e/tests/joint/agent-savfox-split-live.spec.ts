@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
 import { assertAgentPermissionOverview } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow } from "../../helpers/product-locators";
@@ -528,11 +529,34 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           if (frame === inkson.mainFrame()) custodyTraffic.push("navigation");
         });
         // ── Phase 6: approving the replacement supersedes the old binding ──
+        const stagedManifestDigests: string[] = [];
+        let lostManifest = false;
+        const manifestPath = (url: URL) => url.pathname.includes("/content-recoveries/") && url.pathname.endsWith("/manifest");
+        await inkson.route(manifestPath, async route => {
+          if (route.request().method() !== "PUT") { await route.continue(); return; }
+          const body = route.request().postDataBuffer();
+          expect(body, "staging must carry the actual sealed manifest").not.toBeNull();
+          stagedManifestDigests.push(createHash("sha256").update(body!).digest("hex"));
+          const response = await route.fetch();
+          expect(response.ok(), "the Station must persist the manifest before its receipt is lost").toBe(true);
+          if (stagedManifestDigests.length === 1) {
+            await route.abort("failed");
+            lostManifest = true;
+          } else { await route.fulfill({ response }); }
+        });
         await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
         await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
+        await expect.poll(() => lostManifest, {
+          timeout: 180_000, message: "the persisted custody manifest response must be cut",
+        }).toBe(true);
+        await inkson.reload();
         await expect(
           savfox.locator(".arkret-pairing"),
         ).toContainText("Agent paired and channel saved", { timeout: 180_000 });
+        await inkson.unroute(manifestPath);
+        expect(stagedManifestDigests.length, "reload must replay the staged manifest").toBeGreaterThanOrEqual(2);
+        expect(new Set(stagedManifestDigests).size, "retry must preserve the exact sealed bytes and BlobRef").toBe(1);
+        await testInfo.attach("custody-manifest-replay-digests", { body: JSON.stringify(stagedManifestDigests), contentType: "application/json" });
         await saveSavfoxChannel(savfox);
         const replacementBinding = await runtimeKeyRequestStatus(
           request,

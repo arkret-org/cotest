@@ -33,7 +33,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
     fs::create_dir_all(output)?;
     let before = capture_inputs(root, &output.join("input-before.json"))?;
     let fixture: serde_json::Value = serde_json::from_slice(&fs::read(
-        root.join("arkret-spec/spec/v1/artifacts/fixtures/agent-vectors-fixture.json"),
+        root.join("arkret/spec/v1/artifacts/fixtures/agent-vectors-fixture.json"),
     )?)?;
     let provision = fixture["cases"]
         .as_array()
@@ -51,7 +51,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
     );
 
     let registry: serde_json::Value = serde_json::from_slice(&fs::read(
-        root.join("arkret-spec/spec/v1/artifacts/registry/operation-registry.json"),
+        root.join("arkret/spec/v1/artifacts/registry/operation-registry.json"),
     )?)?;
     let operations = registry["operations"]
         .as_array()
@@ -64,7 +64,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
         "provision operation differs from its formal registry"
     );
     let actions: serde_json::Value = serde_json::from_slice(&fs::read(
-        root.join("arkret-spec/spec/v1/artifacts/registry/capability-action-registry.json"),
+        root.join("arkret/spec/v1/artifacts/registry/capability-action-registry.json"),
     )?)?;
     ensure!(
         actions["actions"]

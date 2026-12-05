@@ -154,7 +154,7 @@ fn producer_and_consumer_self_heal_then_bind_direct_final() {
 #[test]
 fn fixture_and_closed_message_create_identity_contract_are_present() {
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../arkret-spec/spec/v1/artifacts/fixtures/signal-message-stream-fixture.json"
+        "../../arkret/spec/v1/artifacts/fixtures/signal-message-stream-fixture.json"
     ))
     .unwrap();
     assert_eq!(fixture["profile"], "ak.profile.signal_message_stream.v1");

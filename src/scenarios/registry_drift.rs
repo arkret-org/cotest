@@ -10,7 +10,7 @@ use crate::harness::{TestActorClient, expect_json, expect_response, message_crea
 
 pub fn artifact(relative: &str) -> Result<Value> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../arkret-spec/spec/v1/artifacts")
+        .join("../arkret/spec/v1/artifacts")
         .join(relative);
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }

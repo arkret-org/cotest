@@ -2,7 +2,7 @@
 
 Source: `e2e/tests/identity/coauth-handle-length-ui.spec.ts`.
 
-The normative bounds come from `arkret-spec/spec/v1/zh/identity/identity-handles.md`
+The normative bounds come from `arkret/spec/v1/zh/identity/identity-handles.md`
 and `string-profiles.schema.json`: a prepared Human localpart contains 1–128
 Unicode code points. JavaScript UTF-16 units and UTF-8 bytes are not code points.
 

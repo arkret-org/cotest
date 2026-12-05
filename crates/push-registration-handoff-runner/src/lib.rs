@@ -567,7 +567,7 @@ fn fixture_path() -> PathBuf {
             .join(FIXTURE);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../arkret-spec/spec/v1/artifacts/fixtures")
+        .join("../../../arkret/spec/v1/artifacts/fixtures")
         .join(FIXTURE)
 }
 fn c(name: &str, steps: &[&str], variants: &[&str], expected: &str) -> Case {

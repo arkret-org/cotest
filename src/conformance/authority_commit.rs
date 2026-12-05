@@ -1,6 +1,6 @@
 //! Authority commit-log conformance suite (`ak.suite.authority_commit.v1`).
 //!
-//! Drives `arkret-spec/spec/v1/artifacts/fixtures/authority-commit-fixture.json`
+//! Drives `arkret/spec/v1/artifacts/fixtures/authority-commit-fixture.json`
 //! against the SDK's own commit-log types and validators. Nothing in this module
 //! re-implements a protocol type: every shape comes from `arkret_wire`, every
 //! acceptance decision from `arkret_state::AuthorityCommitStore`, and every

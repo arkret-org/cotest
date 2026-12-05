@@ -4,12 +4,13 @@ use std::path::PathBuf;
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_integration::*;
 use arkret_test_kit::service_identity::ServiceIdentityFixture;
-use arkret_wire::{AppletId, Did, DidUrl, RealmId, ServiceOperationId};
-use ed25519_dalek::SigningKey;
+use arkret_wire::{AppletId, DidUrl, PayloadSigner as _, RealmId, ServiceOperationId};
 use serde_json::json;
 
 use crate::harness::{ArkretServer, reserve_port};
 use crate::scenarios::_helpers::managed_applet_host::{Launch, ManagedAppletHost};
+use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
+use crate::scenarios::call_recording_live::service::registered_package_signer;
 use crate::scenarios::mls_lifecycle_live::Member;
 
 /// The worker exits and releases both stores before its directory is reclaimed.
@@ -33,7 +34,8 @@ fn random_key() -> Result<[u8; 32]> {
 }
 
 impl ManagedService {
-    pub async fn start(governor: &ArkretServer) -> Result<Self> {
+    pub async fn start(deployment: &ActualAgentDeployment) -> Result<Self> {
+        let governor = &deployment.station;
         let directory = tempfile::tempdir()?;
         let root = directory.path().canonicalize()?;
         let mut port = reserve_port()?;
@@ -68,20 +70,13 @@ impl ManagedService {
                 None,
             )?,
         )?;
-        let controller_seed = random_key()?;
-        let controller_key = SigningKey::from_bytes(&controller_seed);
-        let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            controller_key.verifying_key().as_bytes(),
-        );
-        let controller = Did::new(format!("did:key:{multibase}"))?;
-        let controller_method =
-            DidUrl::new(format!("{controller}#{multibase}")).map_err(anyhow::Error::msg)?;
+        let publisher = registered_package_signer(deployment).await?;
         let mut package = AppletPackage::new(
             "native-managed-configuration",
             AppletId::new(arkret_identifiers::new_prefixed_uuid7("ak:applet:"))?,
             identity.service_id.clone(),
             identity.history.did.clone(),
-            arkret_wire::project_did_to_core_id(&controller)?,
+            arkret_wire::project_did_to_core_id(publisher.signer_did())?,
             origin.as_str().trim_end_matches('/'),
             vec!["fixture".into()],
             AppletWireNamespaces {
@@ -92,6 +87,11 @@ impl ManagedService {
                 ..Default::default()
             },
         );
+        // The registered Ghost provisioning action belongs to the Bridge profile.
+        // Include it in the package before deriving the epoch and publisher proof.
+        package
+            .claimed_profiles
+            .push(arkret_wire::ProfileId::APPLET_BRIDGE_V1.to_owned());
         package.requested_scopes = vec![
             arkret_wire::CapabilityActionId::APPLET_BOT_PROVISION.into(),
             arkret_wire::CapabilityActionId::APPLET_GHOST_PROVISION.into(),
@@ -120,14 +120,7 @@ impl ManagedService {
         };
         package.stamp_registration_epoch(&epoch)?;
         package.stamp_package_digest()?;
-        package.sign(
-            &arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-                controller_seed,
-                controller,
-                controller_method.clone(),
-            ),
-            &controller_method,
-        )?;
+        package.sign(&publisher, publisher.verification_method_id())?;
 
         // Onboard only actual public assertion methods for the governor's
         // durable runtime key. No Station private key enters the Applet config.
@@ -373,7 +366,9 @@ impl ManagedService {
             chrono::Utc::now().timestamp(),
             &self.identity.signing_key,
         )?;
-        let mut request = governor.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &governor.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -439,7 +434,9 @@ impl ManagedService {
             chrono::Utc::now().timestamp(),
             &governor.federation_signing_key()?,
         )?;
-        let mut request = governor.http().post(url).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &governor.http();
+        let mut request = raw.post(url).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }

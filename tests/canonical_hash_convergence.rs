@@ -25,7 +25,7 @@ fn vectors() -> Vec<CanonicalVector> {
             // `crates/backend/src/handlers/arkret.rs`. RFC 3339 UTC strings
             // for timestamps; integer-only numbers; all-string scalar fields.
             //
-            // R3.1 wire rename (arkret-spec @ 7157ee8): the previous
+            // R3.1 wire rename (arkret @ 7157ee8): the previous
             // `handle_uri: "arkret://arkret.example/users/alice"` field
             // is now `handle: "alice:arkret.example"`. Field order is
             // irrelevant in canonical JSON (keys are sorted), but the digest
@@ -168,7 +168,7 @@ fn canonical_bytes_are_stable_across_key_permutations() {
     }
 }
 
-// ─── R3.2 (arkret-spec @ b56cab1) — MemberIdentity / roster digests ──────
+// ─── R3.2 (arkret @ b56cab1) — MemberIdentity / roster digests ──────
 //
 // VECT-COT-5: the R3.2 wire-breaking rename split the single
 // `identity_state_digest` into three distinct digests with distinct

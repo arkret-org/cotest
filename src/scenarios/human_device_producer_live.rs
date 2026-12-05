@@ -1058,6 +1058,32 @@ pub(crate) async fn wait_for_member_snapshot(
     }
 }
 
+/// Install the member's complete signed snapshot at the exact governing stream head.
+pub async fn wait_for_signed_member_cut(
+    member: &TestActorClient,
+    owner: &TestActorClient,
+    governor: &arkret_wire::DidCoreId,
+    realm: &str,
+    commit: &arkret_wire::RealmCommit,
+) -> Result<()> {
+    let realm = arkret_wire::RealmId::new(realm)?;
+    let snapshot = wait_for_member_snapshot(member, &realm).await?;
+    snapshot.require_full_recovery()?;
+    crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
+        .await?;
+    ensure!(
+        snapshot.realm_id == realm
+            && snapshot
+                .visible_stream_heads
+                .iter()
+                .any(|head| head.stream_ref == commit.stream_ref
+                    && head.stream_position == commit.stream_position
+                    && head.commit_id == commit.commit_id),
+        "the member's signed snapshot does not cover the requested governance Commit"
+    );
+    Ok(())
+}
+
 pub async fn wait_for_committed(
     client: &TestActorClient,
     event_id: &EventId,

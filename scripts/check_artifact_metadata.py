@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-source = ROOT / "arkret-spec/tools/check_artifact_metadata.py"
+source = ROOT / "arkret/tools/check_artifact_metadata.py"
 spec = importlib.util.spec_from_file_location("canonical_artifact_metadata", source)
 canonical = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(canonical)

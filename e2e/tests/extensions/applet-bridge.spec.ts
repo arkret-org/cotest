@@ -6,10 +6,12 @@ import {
   createHash,
   createPrivateKey,
   createPublicKey,
+  randomBytes,
   sign,
   verify,
   type KeyObject,
 } from "node:crypto";
+import { activateRealmMlsApi, addRealmMlsMemberApi } from "../../helpers/coland-api/mls";
 import { uint64Value } from "../../helpers/uint64-decimal";
 import { encodeEd25519PubkeyMultibase, ed25519PrivateKeySeedB64url } from "../../helpers/encoding";
 import {
@@ -36,6 +38,7 @@ import {
   sdkEventDerivedIds,
   sdkEventEnvelopeProof,
   createRealmApi,
+  joinRealmMemberByInviteApi,
   sendMessageApi,
   discoverRealmAuthorityRootRef,
   currentActorIdApi,
@@ -535,6 +538,224 @@ async function expectAppletTransactionProblem(
 }
 
 test.describe("applet bridge", () => {
+  test("AC browser installation and revoke retain exact originals after lost receipts and isolate Realms", async ({ browser, request }, testInfo) => {
+    test.setTimeout(480_000);
+    const stamp = typedId("operation").split(":").at(-1)!;
+    const flow = await openDpopUserPage(browser, request, `ac-browser-${stamp}`);
+    expect(flow, "authenticated native browser is required").toBeDefined();
+    const { page: client, user } = flow!;
+    try {
+      const token = await issueUserSession(request, user);
+      const realm = await client.createRealm({ title: `AC ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const otherRealm = await client.createRealm({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
+      await publishAppletServiceIdDocument(request, signed);
+      const authoring = await prepareAppletInstallAuthoringBasis(request, token, signed, realm, { kind: "realm", realm_id: realm });
+      await client.gotoTimelineRealm(realm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      const panel = client.page.locator(".applets-panel");
+      await expect(client.page.locator(".connection-status .sync-cursor")).toContainText("ak:cursor:", { timeout: 90_000 });
+      await panel.locator(".applet-install-button").click();
+      const manifestInput = panel.locator(".applet-install-manifest-input").locator("textarea,input");
+      const tampered = { ...signed.applet_package, rate_limited: !signed.applet_package.rate_limited };
+      await manifestInput.fill(canonicalJson({ applet_package: tampered, authoring_request_basis: authoring.basis }));
+      await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).not.toBeChecked();
+      await panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox").check();
+      await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).toBeChecked();
+      await panel.locator(".applet-install-verify-button").click();
+      await expect(panel.locator(".applet-install-status")).toContainText(/failed|失败|invalid|无效/i, { timeout: 60_000 });
+      await expect(panel.locator(".applet-install-confirm-button")).toBeDisabled();
+      await expect(panel.locator(".applet-audit-record")).toHaveCount(0);
+      await manifestInput.fill(canonicalJson({ applet_package: signed.applet_package, authoring_request_basis: authoring.basis }));
+      await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).not.toBeChecked();
+      await panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox").check();
+      await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).toBeChecked();
+      await panel.locator(".applet-install-verify-button").click();
+      await expect.poll(async () => await panel.locator(".applet-install-confirm-button").isEnabled()
+        ? "enabled" : await panel.locator(".applet-install-status").innerText(),
+      { timeout: 60_000 }).toBe("enabled");
+      const installPath = "/_arkret/self/applets/install";
+      let installOriginal: unknown;
+      let installOriginalBytes: string | null | undefined;
+      let installKey: string | undefined;
+      let acceptedInstallOriginal: unknown;
+      let installReceiptLost = false;
+      await client.page.route(url => url.pathname === installPath, async route => {
+        installOriginal = route.request().postDataJSON();
+        installOriginalBytes = route.request().postData();
+        installKey = route.request().headers()["idempotency-key"];
+        const accepted = await route.fetch();
+        expect(accepted.status(), await accepted.text()).toBe(201);
+        acceptedInstallOriginal = await accepted.json();
+        await route.abort("connectionfailed");
+        installReceiptLost = true;
+      }, { times: 1 });
+      await panel.locator(".applet-install-confirm-button").click();
+      await expect(panel.locator(".applet-audit-record")).toHaveCount(1, { timeout: 60_000 });
+      await expect.poll(() => installReceiptLost, { timeout: 60_000 }).toBe(true);
+      await client.page.reload({ waitUntil: "domcontentloaded" });
+      await client.gotoTimelineRealm(realm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      const installRecovered = client.page.waitForResponse(response => new URL(response.url()).pathname === installPath && response.request().method() === "POST");
+      await panel.locator(".applet-audit-resume").click();
+      const installResponse = await installRecovered;
+      expect(installResponse.request().postDataJSON()).toEqual(installOriginal);
+      expect(installResponse.request().postData()).toBe(installOriginalBytes);
+      expect(installResponse.request().headers()["idempotency-key"]).toBe(installKey);
+      expect(installResponse.status(), await installResponse.text()).toBe(200);
+      const installed = await installResponse.json();
+      expect(installed).toEqual(acceptedInstallOriginal);
+      expect(installed.widget_policy_ref).toBeNull();
+      expect(installed.effective_status).toBe("partially_installed");
+      expect(installed.capability_grant_refs).toHaveLength(1);
+      await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);
+      await panel.locator(".applet-audit-refresh").click();
+      await expect(panel.locator(".applet-audit-record")).toContainText(installed.registration_event_ref, { timeout: 60_000 });
+      for (const grant of installed.capability_grant_refs) await expect(panel.locator(".applet-audit-record")).toContainText(grant);
+      await expect(panel.locator(".applet-audit-record")).toContainText("ak.applet.bot.provision");
+      await expect(panel.locator(".applet-audit-record")).toContainText("partially_installed");
+      await expect(panel.locator(".applet-audit-record")).toContainText("active", { timeout: 60_000 });
+      await expect(panel.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
+      await client.gotoTimelineRealm(otherRealm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      await expect(panel.locator(".applet-audit-record")).toHaveCount(0);
+      await client.gotoTimelineRealm(realm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      await expect(panel.locator(".applet-row")).toHaveCount(1, { timeout: 60_000 });
+      await panel.locator(".applet-uninstall-button").click();
+      await expect(panel.locator(".applet-audit-record")).toHaveCount(2, { timeout: 60_000 });
+      const revokePath = `/_arkret/self/applets/${signed.applet_package.applet_id}/revoke`;
+      let revokeOriginal: unknown;
+      let revokeOriginalBytes: string | null | undefined;
+      let revokeKey: string | undefined;
+      let acceptedRevokeOriginal: unknown;
+      let revokeReceiptLost = false;
+      await client.page.route(url => decodeURIComponent(url.pathname) === revokePath, async route => {
+        revokeOriginal = route.request().postDataJSON();
+        revokeOriginalBytes = route.request().postData();
+        revokeKey = route.request().headers()["idempotency-key"];
+        const accepted = await route.fetch();
+        expect(accepted.status(), await accepted.text()).toBe(200);
+        acceptedRevokeOriginal = await accepted.json();
+        expect((acceptedRevokeOriginal as Record<string, unknown>).status).toBe("complete");
+        await route.abort("connectionfailed");
+        revokeReceiptLost = true;
+      }, { times: 1 });
+      await panel.locator(".applet-audit-resume").click();
+      await expect.poll(() => revokeReceiptLost, { timeout: 60_000 }).toBe(true);
+      await client.page.reload({ waitUntil: "domcontentloaded" });
+      await client.gotoTimelineRealm(realm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      const recovered = client.page.waitForResponse(response => decodeURIComponent(new URL(response.url()).pathname) === revokePath && response.request().method() === "POST");
+      await panel.locator(".applet-audit-resume").click();
+      const revokeResponse = await recovered;
+      expect(revokeResponse.request().postDataJSON()).toEqual(revokeOriginal);
+      expect(revokeResponse.request().postData()).toBe(revokeOriginalBytes);
+      expect(revokeResponse.request().headers()["idempotency-key"]).toBe(revokeKey);
+      expect(revokeResponse.status(), await revokeResponse.text()).toBe(200);
+      const revoked = await revokeResponse.json();
+      expect(revoked).toEqual(acceptedRevokeOriginal);
+      expect(revoked.status).toBe("complete");
+      await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);
+      await panel.locator(".applet-audit-refresh").first().click();
+      await expect(panel.locator(".applet-audit-record").first()).toContainText("revoked", { timeout: 60_000 });
+      await client.page.screenshot({ path: testInfo.outputPath("applet-audit-recovered.png"), fullPage: true });
+      await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_ref: installed.registration_event_ref, capability_grant_refs: installed.capability_grant_refs, operation_id: revoked.operation_id, revoke_key: revokeKey, revoked_refs: revoked.revoked_refs }, null, 2), contentType: "application/json" });
+
+      const actorRealm = await client.createRealm({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
+      const actorSigned = await signPackage(request, requireMockAppletRegistry(), {
+        package_id: `package:ac-actors:${stamp}`, namespace: `ac.actors.${stamp}`,
+        capabilities: ["ak.applet.bot.provision", "ak.applet.ghost.provision"],
+      });
+      const actorRegistration = await installApplet(request, token, actorSigned, actorRealm, `ac-actors-${stamp}`, { exerciseAuthoringKats: false });
+      const externalUser = { id: `ac-ghost-${stamp}`, display_name: "AC Ghost" };
+      const ghostBuilt = await buildRealmActorIdentity(request, colandBaseUrl(), `ac-ghost-${stamp}`);
+      const ghostCreation = await buildGhostManagedActorCreation({
+        request, token, signed: actorSigned, registration: actorRegistration, realmId: actorRealm,
+        ghostBuilt, externalUser, registrationRef: actorRegistration.registration_event_ref,
+      });
+      const ghostResponse = await request.post(`${requireMockAppletRegistry()}/external-event`, {
+        headers: authHeaders(token, "POST", `${requireMockAppletRegistry()}/external-event`),
+        data: { coland_base_url: colandBaseUrl(), destination_id: colandServiceId(), applet_id: actorRegistration.applet_id,
+          realm_id: actorRealm, external_user: externalUser, ghost_creation: ghostCreation, payload: { kind: "provision" } },
+      });
+      expect(ghostResponse.status(), await ghostResponse.text()).toBe(200);
+      const ghostOutcome = await ghostResponse.json();
+      expect(ghostOutcome.ghost_actor_id).toEqual(managedActorId(ghostBuilt, actorRealm));
+      await client.gotoTimelineRealm(actorRealm);
+      await client.gotoAppPanel("/applets", ".applets-panel");
+      const actorRecord = panel.locator(".applet-audit-record").filter({ hasText: actorRegistration.applet_id });
+      await expect(actorRecord).toHaveCount(1, { timeout: 60_000 });
+      await actorRecord.locator(".applet-audit-refresh").click();
+      await expect(actorRecord.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
+      const probePrivateMaterial = async (expectedStatus: number) => {
+        const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material`;
+        const body = { purpose: "current", actor_id: actorRegistration.bot_actor_id,
+          request_nonce: randomBytes(32).toString("base64url"),
+          selectors: [{ kind: "realm_actor_manager", actor_id: actorRegistration.bot_actor_id }] };
+        const response = await request.post(url, { headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" }, data: canonicalJson(body) });
+        expect(response.status(), await response.text()).toBe(expectedStatus);
+        const outcome = await response.json();
+        if (expectedStatus === 200) {
+          expect(outcome.request_nonce).toBe(body.request_nonce);
+          expect(outcome.requester_actor_id).toEqual(accountActorId(user.id));
+          expect(outcome.actor_id).toEqual(actorRegistration.bot_actor_id);
+        } else expect(outcome).not.toHaveProperty("material");
+      };
+      await probePrivateMaterial(404);
+      await discoverRealmAuthorityRootRef(request, token, actorRealm);
+      const auditRoot = realmAuthorityRootRef(undefined, actorRealm);
+      expect(auditRoot).toBeDefined();
+      const auditIssuedAt = canonicalTimestamp();
+      const auditGrant: Pick<CapabilityGrantObject, "schema" | "realm_id" | "issuer_id" | "subject" | "actions" | "resources" | "constraints" | "issued_at" | "issuer_authority_refs"> = {
+        schema: "ak.schema.capability.v1", realm_id: actorRealm,
+        issuer_id: accountActorId(user.id), subject: accountActorId(user.id),
+        actions: ["ak.realm.actor.audit"],
+        resources: [actorRegistration.bot_actor_id, managedActorId(ghostBuilt, actorRealm)].map(actor_id => ({ kind: "realm_actor" as const, actor_id })),
+        constraints: [], issued_at: auditIssuedAt,
+        issuer_authority_refs: [{ kind: "realm_root", realm_id: actorRealm, authority_event_ref: auditRoot!, authority_generation: "0" }],
+      };
+      const auditGrantEvent = signedEventEnvelope({ actorId: user.id, realmId: actorRealm, kind: "ak.capability.grant", createdAt: auditIssuedAt, payload: { grant: auditGrant } });
+      const auditGrantOutcome = await submitSignedEventApi(request, token, auditGrantEvent);
+      const auditGrantCommit = auditGrantOutcome.commit as Record<string, unknown>;
+      expect(typeof auditGrantCommit.commit_id).toBe("string");
+      await probePrivateMaterial(200);
+      const botPrincipal = actorRegistration.bot_actor_id.realm_actor_id.principal_id;
+      const ghostPrincipal = managedActorId(ghostBuilt, actorRealm).realm_actor_id.principal_id;
+      await expect.poll(async () => {
+        const text = await actorRecord.innerText();
+        if (text.includes(botPrincipal) && text.includes(ghostPrincipal) && text.includes(actorRegistration.registration_event_ref)) return true;
+        const refresh = actorRecord.locator(".applet-audit-refresh");
+        if (await refresh.isEnabled()) await refresh.click();
+        return false;
+      }, { timeout: 90_000, intervals: [1_000, 2_000] }).toBe(true);
+      const roles = actorRecord.locator(".applet-audit-line").filter({ hasText: /Actor registration basis|主体注册依据/ });
+      await expect(roles).toHaveCount(2);
+      await expect(roles.filter({ hasText: / · bot · / })).toHaveCount(1);
+      await expect(roles.filter({ hasText: / · ghost · / })).toHaveCount(1);
+      const gates = actorRecord.locator(".applet-audit-line").filter({ hasText: /Actor status gate|主体状态门/ });
+      await expect(gates).toHaveCount(4);
+      await expect(gates).toContainText(["active", "active", "active", "active"]);
+      await client.page.screenshot({ path: testInfo.outputPath("applet-audit-actors.png"), fullPage: true });
+      await testInfo.attach("accepted-realm-actor-audit", { body: JSON.stringify({ realm_id: actorRealm, applet_id: actorRegistration.applet_id,
+        service_id: actorSigned.applet_package.service_id, registration_event_ref: actorRegistration.registration_event_ref,
+        audit_grant_ref: retypeEventDerivedId(String(auditGrantEvent.event_id), "grant"),
+        bot_actor_id: actorRegistration.bot_actor_id, ghost_actor_id: ghostOutcome.ghost_actor_id, creation_ref: ghostOutcome.creation_ref }, null, 2), contentType: "application/json" });
+      await submitSignedEventApi(request, token, signedEventEnvelope({ actorId: user.id, realmId: actorRealm, kind: "ak.capability.revoke",
+        payload: { grant_id: retypeEventDerivedId(String(auditGrantEvent.event_id), "grant"),
+          expected_commit_id: auditGrantCommit.commit_id, reason: "requested_by_admin" } }));
+      await probePrivateMaterial(404);
+      await expect(actorRecord.locator(".applet-audit-refresh")).toBeEnabled();
+      await actorRecord.locator(".applet-audit-refresh").click();
+      await expect(actorRecord.locator(".applet-audit-refresh")).toBeEnabled();
+      await expect(roles).toHaveCount(0, { timeout: 60_000 });
+      await expect(gates).toHaveCount(0);
+      await expect(actorRecord.locator(".applet-audit-line")
+        .filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定|Current state and originals|当前状态与原件/ })
+        .filter({ hasText: /Unconfirmed|不可确认/ })).toHaveCount(1);
+      await client.page.screenshot({ path: testInfo.outputPath("applet-audit-actors-revoked.png"), fullPage: true });
+    } finally { await client.close(); }
+  });
   test("configuration preserves its exact intent across a browser reload when the Applet is unavailable", async ({ browser, request }) => {
     test.setTimeout(300_000);
     const stamp = typedId("operation").split(":").at(-1)!;
@@ -1565,6 +1786,60 @@ test.describe("applet inbound transaction push — per-delivery source signature
     await ensureRegistered(request, alice);
     return issueUserSession(request, alice);
   }
+
+  test("AC signed Signal-only ingress preserves independent producer proof and has no durable Event refs", async ({ request }, testInfo) => {
+    test.setTimeout(300_000);
+    const stamp = Date.now();
+    const alice = uniqueUser(`ac-signal-alice-${stamp}`), bob = uniqueUser(`ac-signal-bob-${stamp}`);
+    await ensureRegistered(request, alice); await ensureRegistered(request, bob);
+    const token = await issueUserSession(request, alice), bobToken = await issueUserSession(request, bob);
+    const realm = await createRealmApi(request, token, { title: `AC Signal ${stamp}`, ownerId: alice.id, mls_activated: false, history_access: "since_join" });
+    const joined = await joinRealmMemberByInviteApi(request, token, realm, { id: bob.id, token: bobToken });
+    const membershipCommitId = (joined.commit as Record<string, unknown>).commit_id;
+    if (typeof membershipCommitId !== "string") throw new Error("accepted join did not return its membership Commit");
+    await activateRealmMlsApi(request, { id: alice.id, deviceId: alice.deviceId, token }, realm);
+    await addRealmMlsMemberApi(request, realm, { id: bob.id, deviceId: bob.deviceId, token: bobToken }, { membershipCommitId });
+    const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:ac-signal:${stamp}`, namespace: `ac.signal.${stamp}`, capabilities: ["ak.applet.bridge_error"] });
+    const installed = await rawInstallApplet(request, token, signed, realm, `ac-signal-install-${stamp}`, undefined, { exerciseAuthoringKats: false });
+    expect(installed.response.status(), await installed.response.text()).toBe(201);
+    const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes } = await import("../../helpers/webrtc");
+    const strand = await resolveDefaultStrandId(request, token, realm);
+    const envelope = buildSignalEnvelope({ actorId: alice.id, deviceId: alice.deviceId, realmId: realm, plaintext: { kind: "ak.typing", strand_id: strand, typing: true, payload_sequence: Date.now().toString(), ttl_ms: 25_000 } });
+    await prepareSignalEnvelope(request, token, envelope);
+    const body = { applet_id: signed.applet_package.applet_id, source_id: signed.applet_package.service_id, signals: [envelope] };
+    const keyId = String((signed.applet_package.webhook_signature_policy as Record<string, unknown>).key_ref);
+    const targetUri = `${colandBaseUrl()}${TRANSACTIONS_PATH}`;
+    const delivery = async (payload: Record<string, unknown>, key: string) => request.post(targetUri, {
+      headers: signedAppletTransactionHeaders({ body: payload, targetUri, sourceServiceId: body.source_id, destinationServiceId: colandServiceId(), idempotencyKey: key, keyId, signingKey: signed.service_signing_private_key }), data: canonicalJson(payload),
+    });
+    const before = await queryRealmEventsApi(request, token, realm);
+    const captured = await captureSignalEnvelopes(bobToken, realm, () => delivery(body, `ac-signal-${stamp}`));
+    expect(captured.result.status(), await captured.result.text()).toBe(200);
+    expect(await captured.result.json()).toMatchObject({ status: "accepted", committed_event_refs: [] });
+    expect(captured.envelopes).toHaveLength(1);
+    expect(captured.envelopes[0]).toEqual(envelope);
+    const replay = await captureSignalEnvelopes(bobToken, realm, () => delivery(body, `ac-signal-${stamp}`));
+    expect(await replay.result.json()).toMatchObject({ status: "accepted", committed_event_refs: [] });
+    expect(replay.envelopes).toHaveLength(0);
+    expect(await queryRealmEventsApi(request, token, realm)).toEqual(before);
+    const forged = JSON.parse(canonicalJson(body));
+    const forgedParts = String(forged.signals[0].proof.jws).split(".");
+    const forgedSignature = Buffer.from(forgedParts[2]!, "base64url");
+    expect(forgedSignature).toHaveLength(64);
+    forgedSignature[0] = forgedSignature[0]! ^ 1;
+    forgedParts[2] = forgedSignature.toString("base64url");
+    forged.signals[0].proof.jws = forgedParts.join(".");
+    const denied = await delivery(forged, `ac-signal-forged-${stamp}`);
+    expect(denied.status(), await denied.text()).toBe(200);
+    expect(await denied.json()).toMatchObject({ status: "rejected", rejections: [{ reason_code: "proof_invalid" }] });
+    const retired = await delivery({ ...body, committed_events: [] }, `ac-signal-retired-${stamp}`);
+    expect(retired.ok()).toBe(false);
+    await revokeAppletRuntime(request, token, alice.id, body.applet_id, body.source_id, realm, `ac-signal-revoke-${stamp}`);
+    const fenced = await delivery(body, `ac-signal-fenced-${stamp}`);
+    expect(fenced.ok(), await fenced.text()).toBe(false);
+    expect(wireErrCode(await fenced.json())).toBe("applet_revoked");
+    await testInfo.attach("signal-only-live-observation", { body: JSON.stringify({ applet_id: body.applet_id, service_id: body.source_id, realm_id: realm, receiver_actor: accountActorId(bob.id), received_envelopes: captured.envelopes.length, replay_received_envelopes: replay.envelopes.length, accepted: await captured.result.json(), forged: await denied.json(), revoked: await fenced.json() }, null, 2), contentType: "application/json" });
+  });
 
   test("valid applet service signature inbound transaction push → 200 accepted", async ({
     request,

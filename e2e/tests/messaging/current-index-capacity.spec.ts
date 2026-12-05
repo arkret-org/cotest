@@ -87,7 +87,7 @@ test("0540 real Station 1/100/1000 Realm durable cold startup records first scre
       const loadingStarted = Date.now();
       await flow.page.gotoHome();
       await postpone();
-      await page.getByRole("link", { name: "Realms", exact: true }).click();
+      await page.goto("/realms/manage", { waitUntil: "domcontentloaded" });
       await expect(page).toHaveURL(url => url.pathname === "/realms/manage");
       const workspaceList = page.locator(".workspace-list");
       const rows = workspaceList

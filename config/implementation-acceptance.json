@@ -3,10 +3,10 @@
     {
       "task": "2026-09-06-1725-joint-e2e-inkson-decoupling-and-provisioning-convergence.md",
       "criteria_count": 13,
-      "criteria_sha256": "fc746583fd99be5f403ff64c47c836caff15ceac924a9e8ebb53aee68f0d9b2f",
+      "criteria_sha256": "85aaabba8e22a18936f0113afeb4a49c3f18604584f4c8a5a2ca67c34915d42c",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/sync/websocket-binding.md",
-        "arkret-spec/spec/v1/zh/sync/client-sync.md"
+        "arkret/spec/v1/zh/sync/websocket-binding.md",
+        "arkret/spec/v1/zh/sync/client-sync.md"
       ],
       "source_refs": [
         "inkson/src/transport/websocket_rail.rs",
@@ -76,7 +76,7 @@
         "AV-UI-BOUND：冻结构建、设备和普通/Sidecar混合大历史规模；实际WASM消息DOM保持实现上限（当前窗口最多120条），输入、滚动、取消、定位旧消息/回最新持续响应；覆盖可变正文、图片晚到与生成预览增长的阅读锚点，留主线程长任务/交互延迟证据。独立浏览器presentation夹具与native测试不能代替真实账号完整历史验收。",
         "AV-UI-INVALIDATION：UI重绘、opaque cursor/presence等bookkeeping不得重复fold/decrypt/merge或唤醒creator；accepted完整Event无需改变cursor即可更新，revision/redaction/Poll与exact current变化自动安装；账号、scope、head、历史签名、MLS及权限变化仍重验和撤权拒显。含大历史首次重建的分批响应预算，不能只以DOM窗口证明验证/持久化有界。",
         "AV-UI-LIVE：原卡片普通消息无需刷新自动可见，分别留accepted、执行完成、客户端安装/验证和可见证据，并验双用户无私密披露；`encryption_policy_pending`或不完整current cut保持失败关闭，独立恢复，不能默认策略或用历史合成current。",
-        "AV-MODE/ROSTER/ROUTE/EXEC/OBS：补齐跨站 Realm 的受权 interaction mode current、远端 PCR 和第三方运行时观察。对于 controller 的私有 participation selection，本站以当前选择与目标治理状态共同约束动作；独立治理站缺少可验证的 selection 时应拒绝并验证零写入。v1 未登记跨站获取该 selection 的操作，见[规范约束](../../../arkret-spec/spec/v1/zh/conformance/conformance-profiles.md)；保持 controller-only exact CAS、群路由、Sidecar 自动派生成员和失败关闭，验转换在途、附件/编辑 scope、private 强提及无触发和 owner Direct/Sidecar 私有。",
+        "AV-MODE/ROSTER/ROUTE/EXEC/OBS：补齐跨站 Realm 的受权 interaction mode current、远端 PCR 和第三方运行时观察。对于 controller 的私有 participation selection，本站以当前选择与目标治理状态共同约束动作；独立治理站缺少可验证的 selection 时应拒绝并验证零写入。v1 未登记跨站获取该 selection 的操作，见[规范约束](../../../arkret/spec/v1/zh/conformance/conformance-profiles.md)；保持 controller-only exact CAS、群路由、Sidecar 自动派生成员和失败关闭，验转换在途、附件/编辑 scope、private 强提及无触发和 owner Direct/Sidecar 私有。",
         "保留上游逐CommitStream后台维护、Sidecar草稿current路由与task生命周期恢复；和本地Bound current发布、持久会话fence共同验证，大历史预算与完整跨站矩阵仍未验收。",
         "**NET-01 WebSocket优先与单owner。** 合法完整descriptor+bundle且健康ready时，三类订阅均选WebSocket，稳定阶段同selector的HTTP订阅请求为0；慢握手可有界临时HTTP保活，ready后先释放HTTP consumer再打开对应socket channel。缺广告/不合法descriptor、代理或Upgrade失败、channel拒绝/配额耗尽时在其合法范围降级；连接错误按§8.1精确执行1002/1009立即HTTP并等descriptor变化或显式重试、1008至多一次fresh grant+fresh socket、1001/1012遵守drain及三次无welcome预算。HTTP恢复与WebSocket恢复都不产生双consumer、不重置其它channel cursor、不补发离线Signal；native和浏览器均证明实际路径。",
         "**NET-02 失效与发现公平性剩余矩阵。** 跨批次20提示只追赶1轮已闭合；仍须在当前实际传输中验证相同position冲突、治理/披露/成员变化、resync/unauthorized/quarantine/control不被内容去重跳过。超过64条可见stream的第65条及后续新增流，在既有30秒发现周期加必要网络/处理时间内可被发现和追赶；健康WebSocket仍保唯一发现兜底，busy流不得饿死其它流。周期发现、控制处理与按需取材分开计数。",
@@ -93,7 +93,7 @@
       "criteria_count": 2,
       "criteria_sha256": "c5b594d252a1c1464f28d4d84cf1326cd26c0930188384d2795cc79eeffc4c94",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/discovery/push-notifications.md"
+        "arkret/spec/v1/zh/discovery/push-notifications.md"
       ],
       "source_refs": [
         "coland/crates/http/src/routing/interop/push.rs",
@@ -121,7 +121,7 @@
       "criteria_count": 2,
       "criteria_sha256": "364f6de18e3b38eca3ebb2c276e165042e73fc6864050967a74dcbc6bfa42cac",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/conformance/conformance-suite.md"
+        "arkret/spec/v1/zh/conformance/conformance-suite.md"
       ],
       "source_refs": [
         "cotest/src/conformance/named_suite_audit.rs",
@@ -377,7 +377,7 @@
       "criteria_count": 12,
       "criteria_sha256": "895da78204bef5097bfb488daaf02a60485929e34d02b48d9d2096462dbbc0ba",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/crypto-media/content-history.md"
+        "arkret/spec/v1/zh/crypto-media/content-history.md"
       ],
       "source_refs": [
         "arkret-work/tasks/impl-active/2026-11-08-1156-recoverable-content-production.md",
@@ -550,7 +550,7 @@
       "criteria_count": 4,
       "criteria_sha256": "99050e86be599a644c3967f577c88b382ca96a58d64f524366bab9f711a77c7f",
       "spec_refs": [
-        "arkret-spec/spec/v1/zh/sync/signal.md"
+        "arkret/spec/v1/zh/sync/signal.md"
       ],
       "source_refs": [
         "arkret-work/tasks/impl-active/bridges-provider-live-verification.md",

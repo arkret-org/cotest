@@ -1,6 +1,6 @@
 # 完整 peer Consent 集合编辑
 
-正式依据：`arkret-spec/spec/v1/zh/identity/consent-model.md` 及对应机器 schema。
+正式依据：`arkret/spec/v1/zh/identity/consent-model.md` 及对应机器 schema。
 
 每个完整 peer ActorId 对应 holder PCR 内唯一完整 permissions current；同一 principal 的不同 Station 属于不同 peer。摘要列表只用于展示，编辑必须先取得同一 cut 的完整 present 或 never_written，再以其精确 revision CAS 提交单份 holder root 签名的 `ak.consent.replace`。
 

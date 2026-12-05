@@ -20,7 +20,7 @@ pub const FIXTURE: &str = "managed-governance-fixture.json";
 fn spec_root() -> PathBuf {
     std::env::var_os("COTEST_SPEC_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../arkret-spec"))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../arkret"))
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {

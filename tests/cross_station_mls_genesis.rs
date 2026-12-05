@@ -19,3 +19,23 @@ async fn cross_station_member_group_state_material() -> Result<()> {
     cotest::scenarios::cross_station_mls_genesis::cross_station_member_group_state_material_run()
         .await
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn authority_forward_member_commit_publishes_exact_post_state() -> Result<()> {
+    let _guard = init_transcript_writer(
+        "authority_forward_member_commit_publishes_exact_post_state",
+        None,
+    )?;
+    cotest::conformance::recovery_transaction_faults::forwarded_member_post_state().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[serial]
+async fn authority_forward_recovery_commit_publishes_exact_post_state() -> Result<()> {
+    let _guard = init_transcript_writer(
+        "authority_forward_recovery_commit_publishes_exact_post_state",
+        None,
+    )?;
+    cotest::conformance::recovery_transaction_faults::forwarded_recovery_post_state().await
+}

@@ -373,16 +373,22 @@ async fn admit_and_consume(
     )?;
     let mut agent_group =
         arkret::ArkretMlsGroup::join_from_verified_welcome_delivery(identity, &welcome, &accepted)?;
-    for (http, participant_group, actor) in [
+    let track_recovery = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT").is_some();
+    if track_recovery {
+        eprintln!("authorized_roster_stage=original_welcome_opened");
+    }
+    for (http, participant_group, actor, role) in [
         (
             controller.client.sdk(),
             &mut *group,
             controller.actor.clone(),
+            "founder",
         ),
         (
             agent.runtime.sdk(),
             &mut agent_group,
             arkret_wire::ActorId::account(agent.agent_account.clone()),
+            "joining_agent",
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
@@ -397,7 +403,25 @@ async fn admit_and_consume(
         let page = http
             .self_mls_roster_authority(&request)
             .await
-            .context("read the Sidecar roster at the accepted Add")?;
+            .inspect_err(|failure| {
+                if track_recovery && let arkret_http_client::Error::Api { status, error } = failure
+                {
+                    let code = error
+                        .error_code()
+                        .map_or("unregistered", |code| code.as_str());
+                    let reason = error
+                        .extensions
+                        .get("reason_code")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|reason| arkret_wire::ReasonCode::is_registered(reason))
+                        .unwrap_or("none");
+                    eprintln!("authorized_roster_problem={role} {status} {code} {reason}");
+                }
+            })
+            .with_context(|| format!("read the {role} roster at the accepted Add"))?;
+        if track_recovery {
+            eprintln!("authorized_roster_stage={role}_roster_received");
+        }
         // The roster retains one Genesis and one proof per accepted Add, including prior
         // admissions.
         let expected_records = if current.is_some() { 3 } else { 2 };
@@ -412,7 +436,7 @@ async fn admit_and_consume(
                 &page.roster.manifest,
             ))
             .await
-            .context("read the Sidecar genesis material for the accepted roster")?;
+            .with_context(|| format!("read the {role} genesis material for the accepted roster"))?;
         arkret::install_verified_mls_self_roster_bindings(
             participant_group,
             &[page],

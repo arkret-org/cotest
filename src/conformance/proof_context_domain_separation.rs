@@ -399,7 +399,7 @@ fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
     }))?;
     // The signed request names both identities in full; the proof issuer is
     // the complete Actor and holder_account_id is a binding field. Contract:
-    // `arkret-spec/spec/v1/zh/extensions/mimi-interop.md` (consent proof binding).
+    // `arkret/spec/v1/zh/extensions/mimi-interop.md` (consent proof binding).
     let request_consent: MimiRequestConsentRequestBody = serde_json::from_value(json!({
         "requester_actor_id": {
             "kind": "account",

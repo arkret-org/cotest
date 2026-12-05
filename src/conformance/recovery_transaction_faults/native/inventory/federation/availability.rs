@@ -252,7 +252,7 @@ async fn response(sender: &Member, event: &Event) -> Result<(reqwest::StatusCode
         .await?;
     Ok((reply.status(), reply.json().await?))
 }
-async fn occurrences(db: &str, event: &EventId) -> Result<(i64, i64)> {
+pub(super) async fn occurrences(db: &str, event: &EventId) -> Result<(i64, i64)> {
     let id = event.to_string();
     query(db, move |db| {
         let row = db.query_one(

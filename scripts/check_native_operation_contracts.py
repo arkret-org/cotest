@@ -73,7 +73,7 @@ def declarations(document=None):
     required = {row["operation_id"] for row in review["operations"]
                 if row["verification_need"] in {"native_authority", "native_evidence_fixture"}}
     require(set(identifiers) == required, "native obligation inventory omits a current authority requirement")
-    artifacts = ROOT / "arkret-spec/spec/v1/artifacts/registry"
+    artifacts = ROOT / "arkret/spec/v1/artifacts/registry"
     registry = {row["operation_id"]: row for row in
                 read(artifacts / "contract-registry.json")["operation_registry"]["operations"]}
     errors = {row["operation_id"]: row for row in
@@ -2345,7 +2345,7 @@ def evidence_coverage(document, directory: Path, execution: Path):
         "cotest/crates/test-support/src/provisioning/gate.rs",
         "coauth/crates/backend/src/handlers/arkret/account_register.rs",
         "coland/crates/services/src/authority_commit.rs",
-        "arkret-spec/spec/v1/artifacts/registry/contract-registry.json",
+        "arkret/spec/v1/artifacts/registry/contract-registry.json",
     }
     require(required_sources <= source_fence.keys(), "native source provenance is incomplete")
     require("--no-run" not in result["command"] and "--list" not in result["command"],

@@ -1287,7 +1287,7 @@ async function createKanbanBoardListAndCard(
     const current = decodeURIComponent(url.pathname);
     return current !== previousBoardPath && current.startsWith(`/kanban/${realmId}/board/ak:space:`);
   }, { timeout: 30_000 });
-  await expect(page.locator(".kanban-empty-board")).toContainText(
+  await expect(page.locator(".board-first-list")).toContainText(
     /No lists yet/,
     {
       timeout: 45_000,

@@ -8,7 +8,7 @@ capability、policy、retention 与 notification 状态。
 
 ## Spec 锚点
 
-- `arkret-spec/spec/v1/zh/models/realm-links.md` §2 — link graph 不承载跨 Realm 状态继承；
+- `arkret/spec/v1/zh/models/realm-links.md` §2 — link graph 不承载跨 Realm 状态继承；
 - 同文 §3 — 标准 link kind closed set；
 - 同文 §5 — membership、capability、policy、retention、notification 等不得隐式级联；
 - 同文 §6 — 每个目标 Realm 必须由本 Realm controller／issuer 分别签发本地 Event；

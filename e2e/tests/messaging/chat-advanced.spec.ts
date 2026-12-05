@@ -1,3 +1,4 @@
+import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 // Chat advanced (reactions/replies/mentions/polls/typing/presence)
 // Contract: e2e/scenarios/messaging/chat-advanced.md
 // Spec refs:
@@ -62,10 +63,8 @@ async function gotoChat(page: JointUserPage, realmId: string) {
   await expect(page.page.locator(".chat-panel")).toBeVisible({
     timeout: 120_000,
   });
-  // Wait for the discussion list to populate at least one channel — inkson's
-  // send-chat-button silently no-ops if no selected_channel matches a known
-  // channel (chat.rs:2186-2189). Sync hydrates the channel list after mount.
-  await expect(page.page.locator(".channel-item").first()).toBeVisible({
+  // The selected discussion is presented in the current chat header.
+  await expect(page.page.locator(".discussion-title").first()).toBeVisible({
     timeout: 30_000,
   });
 }
@@ -623,9 +622,12 @@ test.describe("chat advanced", () => {
     try {
       const defaultStrandId = await resolveDefaultStrandId(request, aliceToken, realmId);
       await gotoChat(alicePage, realmId);
-      await expect(
-        alicePage.page.locator(".channel-item").first(),
-      ).toContainText(defaultStrandId);
+      const submission = alicePage.page.waitForRequest(request => request.method() === "POST"
+        && new URL(request.url()).pathname === "/_arkret/self/events"
+        && decodeIngressEvents(request.postData()).some(event => event.kind === "ak.message.create" && event.realm_id === realmId));
+      await alicePage.sendTimelineMessage(realmId, `default discussion ${Date.now()}`);
+      const event = decodeIngressEvents((await submission).postData()).find(event => event.kind === "ak.message.create")!;
+      expect(event.payload?.strand_id).toBe(defaultStrandId);
     } finally {
       await alicePage.close();
     }
@@ -847,36 +849,33 @@ test.describe("chat advanced", () => {
       );
       await stepShot(alicePage.page, testInfo, "mention-sent");
 
-      await bobPage.page.goto("/notifications", {
-        waitUntil: "domcontentloaded",
-      });
-      await expect(bobPage.page.locator(".notifications-panel")).toBeVisible(
+      await bobPage.gotoNotifications();
+      await bobPage.waitForNotification(mention);
+      await expect(bobPage.page.locator(".workspace-list-rows")).toBeVisible(
         {
           timeout: 30_000,
         },
       );
       await expect(
         bobPage.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: mention }),
       ).toBeVisible({ timeout: 30_000 });
       await expect(
         bobPage.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: /mention/i }),
       ).toBeVisible({ timeout: 30_000 });
 
-      await carolPage.page.goto("/notifications", {
-        waitUntil: "domcontentloaded",
-      });
+      await carolPage.gotoNotifications();
       await expect(
-        carolPage.page.locator(".notifications-panel"),
+        carolPage.page.locator(".workspace-list-rows"),
       ).toBeVisible({
         timeout: 30_000,
       });
       await expect(
         carolPage.page
-          .locator(".notification-item")
+          .locator(".navigation-notice")
           .filter({ hasText: mention }),
       ).toHaveCount(0);
       await stepShot(bobPage.page, testInfo, "mention-notification-routed");
@@ -1083,7 +1082,7 @@ test.describe("chat advanced", () => {
         actions: ["ak.typing.broadcast"],
       });
       await alicePage.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
-      await bobPage.acceptInvite(realmId);
+      await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
       await bobPage.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
       await Promise.all([
         gotoChat(alicePage, realmId),
@@ -1196,7 +1195,7 @@ test.describe("chat advanced", () => {
         mlsActivated: true,
       });
       await alicePage.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
-      await bobPage.acceptInvite(realmId);
+      await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
       await bobPage.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
       await Promise.all([
         gotoChat(alicePage, realmId),
@@ -1252,7 +1251,7 @@ test.describe("chat advanced", () => {
         seedMembers: [bobFlow.user.id],
       });
       await alicePage.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
-      await bobPage.acceptInvite(realmId);
+      await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
       await bobPage.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
       await Promise.all([gotoChat(alicePage, realmId), gotoChat(bobPage, realmId)]);
       await expect(alicePage.page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });

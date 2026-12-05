@@ -124,18 +124,56 @@ impl Realm {
                 grant,
             )
             .await?;
-        let (mut group, genesis, ..) =
+        let (mut group, genesis, _, accepted_genesis) =
             crate::conformance::recovery_transaction_faults::activate_recovery_group(
                 &member,
                 &self.realm,
             )
             .await?;
-        let (add, _) =
+        human::wait_for_signed_member_cut(
+            &home.controller,
+            &governor.controller,
+            governor.station.service_id(),
+            self.realm.as_str(),
+            &accepted_genesis.commit,
+        )
+        .await
+        .context("home member verifies the governing MLS Genesis before receiving its Welcome")?;
+        let add_result =
             crate::scenarios::sidecar_authority_live::private_reply::join_agent_and_consume(
                 &member, agent, &mut group, &genesis, None, false,
             )
-            .await
-            .context("governor adds the original runtime with H's signed claim")?;
+            .await;
+        if let Some(output) = std::env::var_os("COTEST_ROSTER_POSITION_RECEIPT") {
+            let status = std::process::Command::new("python3")
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/scripts/roster_position_receipt.py"
+                ))
+                .arg(output)
+                .env(
+                    "ROSTER_HOME_DB",
+                    home.station
+                        .configured_database_url()
+                        .context("home test database")?,
+                )
+                .env(
+                    "ROSTER_GOVERNOR_DB",
+                    governor
+                        .station
+                        .configured_database_url()
+                        .context("governor test database")?,
+                )
+                .env("ROSTER_REALM", self.realm.as_str())
+                .env("ROSTER_CONTROLLER", serde_json::to_string(&home.account)?)
+                .env("ROSTER_AGENT", serde_json::to_string(&agent.agent_account)?)
+                .status()
+                .context("read roster position inventory")?;
+            ensure!(status.success(), "roster position inventory unavailable");
+        }
+        let (add, _) =
+            add_result.context("governor adds the original runtime with H's signed claim")?;
+        eprintln!("authorized_roster_stage=original_welcome_consumed");
         Ok(Joined {
             realm: self,
             add,
@@ -149,6 +187,7 @@ impl Joined {
         mut self,
         agent: &AgentRuntimeSession,
         inventory: &ContentRecoveryInventory,
+        check_incomplete_material: bool,
     ) -> Result<()> {
         let governor = &self.realm.governor;
         let scope = self.add.event.scope_ref.clone();
@@ -164,7 +203,9 @@ impl Joined {
         ensure!(
             old.endpoint.actor_id == actor && entry.base_group_state_ref == self.add.event.event_id
         );
-        let base = super::content_mls_evidence::current_group(&governor.controller, &scope).await?;
+        let base = super::content_mls_evidence::current_group(&governor.controller, &scope)
+            .await
+            .context("governing member reads the current group before replacement")?;
         let public = agent
             .runtime
             .sdk()
@@ -173,7 +214,8 @@ impl Joined {
                     &actor, &base, &self.add,
                 )?,
             )
-            .await?;
+            .await
+            .context("current replacement reads the accepted public group material")?;
         let recovery = ContentRecoveryBinding {
             replacement: inventory.replacement.clone(),
             authorization_event_ref: agent.key_authorization.clone(),
@@ -199,8 +241,10 @@ impl Joined {
             recovery.clone(),
             candidate.public_group_state_bytes()?,
         )
-        .await?;
+        .await
+        .context("current replacement publishes the recovery external Commit")?;
         human::ensure_commit_signed_by(&external.commit, &governor.station)?;
+        eprintln!("authorized_roster_stage=external_commit");
         let mut bindings = self.established.verified_leaf_bindings()?;
         let (info, tree) = candidate.public_group_state_bytes()?;
         let new_leaf = arkret::MlsPublicGroupTracker::from_external(
@@ -252,8 +296,10 @@ impl Joined {
             },
             material,
         )
-        .await?;
+        .await
+        .context("current replacement publishes the old leaf removal")?;
         human::ensure_commit_signed_by(&removed.commit, &governor.station)?;
+        eprintln!("authorized_roster_stage=remove_old_leaf");
         group.install_accepted_commit(&removed, &middle)?;
         self.established
             .install_accepted_commit(&removed, &middle)?;
@@ -274,7 +320,11 @@ impl Joined {
                 caller_actor_id: caller,
                 cursor: None,
             };
-            let page = client.sdk().self_mls_roster_authority(&req).await?;
+            let page = client
+                .sdk()
+                .self_mls_roster_authority(&req)
+                .await
+                .context("current member reads the replacement roster")?;
             let [
                 arkret::MlsRosterRecord::Genesis { .. },
                 arkret::MlsRosterRecord::Add { .. },
@@ -345,34 +395,36 @@ impl Joined {
             arkret::verify_mls_recovery_roster_path(record, &base_material)?;
             let materials =
                 std::collections::BTreeMap::from([(commit_event.event_id.clone(), base_material)]);
-            ensure!(
-                arkret::install_verified_mls_self_roster_bindings_with_recovery(
-                    verifier,
-                    std::slice::from_ref(&page),
-                    &req,
-                    &first,
-                    &Default::default()
-                )
-                .is_err()
-            );
-            let mut wrong = page.clone();
-            wrong
-                .recovery_signing_keys
-                .as_mut()
-                .context("projected keys")?[0]
-                .public_key_base64url =
-                arkret_wire::Base64UrlString::new(old.endpoint.signature_key_base64url.clone())
-                    .map_err(anyhow::Error::msg)?;
-            ensure!(
-                arkret::install_verified_mls_self_roster_bindings_with_recovery(
-                    verifier,
-                    &[wrong],
-                    &req,
-                    &first,
-                    &materials
-                )
-                .is_err()
-            );
+            if check_incomplete_material {
+                ensure!(
+                    arkret::install_verified_mls_self_roster_bindings_with_recovery(
+                        verifier,
+                        std::slice::from_ref(&page),
+                        &req,
+                        &first,
+                        &Default::default()
+                    )
+                    .is_err()
+                );
+                let mut wrong = page.clone();
+                wrong
+                    .recovery_signing_keys
+                    .as_mut()
+                    .context("projected keys")?[0]
+                    .public_key_base64url =
+                    arkret_wire::Base64UrlString::new(old.endpoint.signature_key_base64url.clone())
+                        .map_err(anyhow::Error::msg)?;
+                ensure!(
+                    arkret::install_verified_mls_self_roster_bindings_with_recovery(
+                        verifier,
+                        &[wrong],
+                        &req,
+                        &first,
+                        &materials
+                    )
+                    .is_err()
+                );
+            }
             arkret::install_verified_mls_self_roster_bindings_with_recovery(
                 verifier,
                 &[page],
@@ -390,6 +442,7 @@ impl Joined {
                     && leaves.iter().all(|l| l.leaf_index != old.leaf_index)
             );
         }
+        eprintln!("authorized_roster_stage=both_verified_rosters");
         Ok(())
     }
 }

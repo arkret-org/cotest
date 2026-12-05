@@ -93,6 +93,12 @@ def build(output, name, environment):
 
 def build_managed_applet_host(output, environment):
     name = gate.APPLET_HOST_TARGET
+    # Cargo test also builds binary targets. Preserve the producer's executable
+    # at its original Cargo path throughout this evidence run.
+    build_root = Path(environment.get("CARGO_TARGET_DIR") or "target")
+    run_id = hashlib.sha256(os.fsencode(output.resolve())).hexdigest()[:16]
+    worker_target = (gate.REPO / build_root / "managed-applet-host" / run_id).resolve()
+    environment = {**environment, "CARGO_TARGET_DIR": str(worker_target)}
     command = ["cargo", "build", "--locked", "--bin", name,
                "--message-format=json-render-diagnostics"]
     result = execute(output, name, gate.REPO, command, environment)

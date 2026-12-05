@@ -9,7 +9,7 @@
 
 - 不能宣称 joint-e2e 已包含流程库的全部流程。标准 joint smoke 现在直接覆盖账号注册/登录/会话、24 词 Recovery Key 设置与 fresh-browser MLS 内容恢复、第二设备登录后的旧设备显式批准、无需旧设备批准的 24 词 root re-anchor 恢复、普通 Realm 明文/MLS 两种创建与写入、Direct Conversation founding、基础消息同步、Agent/Sidecar 边界，以及当前 service route 认证。
 - planned route handover、ACK barrier/cutover、mirror 失联恢复、设备撤销后的 MLS/backup 全安全收口、Direct Conversation repair、Agent/Sidecar 生产链和完整 Invite+MLS+history 重启链仍没有单条标准 joint smoke 闭环；明文 `since_join` 的旧历史隔离与 current baseline 双向写已补入 joint smoke，但不能替代 MLS/重启分支。
-- `ordinary-realm-creation.md` 与 `realm-invitation-history-bootstrap.md` 的 `since_join` current-projection 测试必须遵守 `arkret-spec/spec/v1/zh/sync/client-sync.md` 的已闭合 current object/security baseline 合同。
+- `ordinary-realm-creation.md` 与 `realm-invitation-history-bootstrap.md` 的 `since_join` current-projection 测试必须遵守 `arkret/spec/v1/zh/sync/client-sync.md` 的已闭合 current object/security baseline 合同。
 - canonical `identity/recovery-key-to-encrypted-realm` 现在以同一真实注册账号对称验证 `encryption_profile=none` 与 `mls_rfc9420`：两者都必须创建、写入、刷新后读取；前者 wire 必须有明文且无 `encrypted_content`，后者必须有 `encrypted_content` 且不得泄露消息明文。
 - `encryption/key-backup` 的 A3 真实 OIDC 第二浏览器恢复已提升为 `@fully-implemented`，默认 smoke 同时要求该 scenario 与 canonical Realm scenario 出现在 JUnit 中，避免“测试存在但默认未选择”的假覆盖。
 - 本轮把已有、适合标准拓扑的合同测试加入 `joint-inkson` 选择面，并新增 current service-resolution live 测试；需要双服务、Savfox 或尚不存在生产编排的流程继续留在专用 lane。
@@ -83,7 +83,7 @@ Recovery参考模型统一由`security_transaction_resilience.rs`执行冻结先
 - `npm run typecheck`：通过。
 - `npx playwright test --list --project joint-inkson --grep <两条 fresh-device entry 标题>`：通过，明确选择 `identity/multi-device.spec.ts` 的 accepted-device approval 与直接 24 词 recovery 两条用例。
 - `scripts/generate-e2e-coverage.ps1 -Check`、`npm run check:fixme`：通过；coverage catalog 已在 kanban smoke 标签提升后重生成。
-- `npm run check:wire-types`：通过；`e2e/helpers/generated/spec-wire-objects.ts` 已按 current `arkret-spec` 重生成。
+- `npm run check:wire-types`：通过；`e2e/helpers/generated/spec-wire-objects.ts` 已按 current `arkret` 重生成。
 - `scripts/tests/identity-ci-selection.tests.ps1`：通过；并固定 Recovery Key restore、Realm profile matrix 与 cross-member encrypted kanban 的 smoke/required-scenario 选择合同，同时覆盖 Windows 路径、`.spec.ts` 后缀、缺场景、零选择与 runtime skip。
 - `npx playwright test --list --project joint-inkson --grep <两条关键标题>`：通过，明确选择 `encryption/key-backup` A3 与 `identity/recovery-key-to-encrypted-realm`，共 2 个文件 2 条测试；这同时验证两个 spec 已进入默认 conformance project，而不只是全量 `chrome` project 可发现。
 - 流程库复核：12 篇流程/模型文档加 README、60 个 Mermaid block 的 fence/type 均有效；本地 Markdown 失效链接为 0，图文引用的 `/_arkret/*` 路径均能在 current operation registry 中解析，旧 `recipient_service_id` 与未登记 Agent grant 端点均已移除。

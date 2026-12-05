@@ -10,18 +10,27 @@ mod checkpoint;
 pub async fn run_agent_recovery_preparation() -> Result<()> {
     let deployment =
         coauth_session_evidence::actual_agent_deployment("agent-recovery-preparation").await?;
-    crate::harness::heap_future(move || exercise(deployment, None)).await
+    crate::harness::heap_future(move || exercise(deployment, None, false)).await
 }
 
 pub async fn run_agent_recovery_roster() -> Result<()> {
+    remote_roster(false).await
+}
+
+pub async fn run_current_endpoint_recovery_roster() -> Result<()> {
+    remote_roster(true).await
+}
+
+async fn remote_roster(current_endpoints_only: bool) -> Result<()> {
     let (home, governor) = cross_station_agent_join::independent_stations(None).await?;
     let realm = recovery_roster::Realm::create(&home, governor).await?;
-    crate::harness::heap_future(move || exercise(home, Some(realm))).await
+    crate::harness::heap_future(move || exercise(home, Some(realm), current_endpoints_only)).await
 }
 
 async fn exercise(
     deployment: ActualAgentDeployment,
     remote: Option<recovery_roster::Realm>,
+    current_endpoints_only: bool,
 ) -> Result<()> {
     let station = &deployment.station;
     crate::harness::heap_future(|| {
@@ -36,13 +45,14 @@ async fn exercise(
         base: deployment.coauth.base_url(),
         database_url: &deployment.coauth.pg.connect_url,
     };
-    let mut ops = vec![
+    let private_operations = [
         ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_HEAD_V1,
         ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
         ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
     ];
+    let mut ops = private_operations.to_vec();
     if remote.is_some() {
         ops.extend(recovery_roster::operations());
     } else {
@@ -81,16 +91,18 @@ async fn exercise(
         None => None,
     };
     let path = |id: &EventId| format!("/_arkret/self/mls/content-recoveries/{id}");
-    ensure!(
-        first
-            .runtime
-            .get(&path(&first.key_authorization))
-            .send()
-            .await?
-            .status()
-            == StatusCode::NOT_FOUND,
-        "initial pairing exposed a recovery episode"
-    );
+    if !current_endpoints_only {
+        ensure!(
+            first
+                .runtime
+                .get(&path(&first.key_authorization))
+                .send()
+                .await?
+                .status()
+                == StatusCode::NOT_FOUND,
+            "initial pairing exposed a recovery episode"
+        );
+    }
     let material = pairing_expiry_evidence::replacement_material_with_scope(
         station,
         &deployment.controller,
@@ -132,38 +144,77 @@ async fn exercise(
     )
     .await
     .context("issuer observed the replacement authorization through the native handoff")?;
-    let (grant, request) = coauth_session_evidence::issue_runtime_session_outcome(
-        station,
-        deployment.coauth.base_url(),
-        &deployment.coauth.pg.connect_url,
-        &first.agent_account.principal_id,
-        &response.authorize_event_ref,
-        &payload.verification_method,
-        &material.key,
-        &ops,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
-            realm_ids: remote.iter().map(|g| g.realm.realm.clone()).collect(),
-            strand_ids: Vec::new(),
-            track_names: Vec::new(),
-        },
-    )
-    .await?;
     let fragment = payload
         .verification_method
         .as_str()
         .split_once('#')
         .context("runtime key fragment")?
         .1;
-    let replacement = station
-        .client_with_issued_agent_session(
-            first.agent_did.as_str(),
-            fragment,
-            material.key.clone(),
+    let issue = async |operations: &[&str], realm_ids: Vec<arkret_wire::RealmId>| {
+        let (grant, request) = coauth_session_evidence::issue_runtime_session_outcome(
+            station,
             deployment.coauth.base_url(),
-            request,
-            grant,
+            &deployment.coauth.pg.connect_url,
+            &first.agent_account.principal_id,
+            &response.authorize_event_ref,
+            &payload.verification_method,
+            &material.key,
+            operations,
+            arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+                realm_ids,
+                strand_ids: Vec::new(),
+                track_names: Vec::new(),
+            },
         )
         .await?;
+        station
+            .client_with_issued_agent_session(
+                first.agent_did.as_str(),
+                fragment,
+                material.key.clone(),
+                deployment.coauth.base_url(),
+                request,
+                grant,
+            )
+            .await
+    };
+    // H verifies the private episode against this replacement's exact PCR
+    // authorization. G independently authorizes access to the collaboration Realm.
+    let (replacement, group_reader) = if let Some(group) = &remote {
+        let mut private: std::collections::BTreeSet<&str> = if current_endpoints_only {
+            [
+                ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
+                ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
+            ]
+            .into_iter()
+            .collect()
+        } else {
+            private_operations.into_iter().collect()
+        };
+        // Every session of this endpoint retains the mandatory operations
+        // selected by its original provision, including for PCR-only work.
+        for capability in
+            arkret_schema::agent_runtime_scope::selected_agent_runtime_capabilities(&complete)?
+        {
+            private.extend(
+                arkret_schema::agent_runtime_capability_descriptor(capability)
+                    .mandatory_operations
+                    .iter()
+                    .map(|operation| operation.as_str()),
+            );
+        }
+        let own_operations = private.into_iter().collect::<Vec<_>>();
+        let own = issue(&own_operations, Vec::new())
+            .await
+            .context("issue replacement session for its own recovery episode")?;
+        let project = issue(&ops, vec![group.realm.realm.clone()])
+            .await
+            .context("issue replacement session for the joined project Realm")?;
+        (own, project)
+    } else {
+        let own = issue(&ops, Vec::new()).await?;
+        (own.clone(), own)
+    };
     let url = path(&event.event_id);
     let database = station
         .owned_database_url()
@@ -220,6 +271,31 @@ async fn exercise(
         reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes)),
         "replacement runtime received bytes outside its prepared inventory"
     );
+    if current_endpoints_only {
+        let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
+        ensure!(
+            inventory.actor_id == observed.replacement.actor_id
+                && inventory.replacement == observed.replacement
+                && inventory.pcr_cut == observed.pcr_cut
+                && inventory.authorization_event_ref == event.event_id
+                && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
+        );
+        let custodian: ContentRecoveryPreparation = serde_json::from_value(
+            expect_json(deployment.controller.get(&url), StatusCode::OK).await?,
+        )?;
+        ensure!(custodian == observed);
+        let successor = AgentRuntimeSession {
+            verification_method: payload.verification_method,
+            key_authorization: event.event_id.clone(),
+            runtime: group_reader,
+            runtime_key: material.key,
+            issuer_request: None,
+            ..first
+        };
+        eprintln!("authorized_roster_stage=replacement_inventory");
+        let remote = remote.context("the current endpoint roster requires a remote Realm")?;
+        return crate::harness::heap_future(|| remote.recover(&successor, &inventory, false)).await;
+    }
     for response in [
         first.runtime.get(&url).send().await?,
         first
@@ -453,13 +529,13 @@ async fn exercise(
     let successor = AgentRuntimeSession {
         verification_method: payload.verification_method,
         key_authorization: event.event_id.clone(),
-        runtime: replacement,
+        runtime: group_reader,
         runtime_key: material.key,
         issuer_request: None,
         ..first
     };
     if let Some(remote) = remote {
-        crate::harness::heap_future(|| remote.recover(&successor, &inventory)).await?;
+        crate::harness::heap_future(|| remote.recover(&successor, &inventory, true)).await?;
     } else {
         let head = checkpoint::coverage_head(&deployment.controller, &inventory).await?;
         let pending = crate::harness::heap_future(|| {

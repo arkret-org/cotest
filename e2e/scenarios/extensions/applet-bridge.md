@@ -30,6 +30,9 @@ mock 只编排 HTTP 与耐久重试。身份、签名、closed carrier 和摘要
 
 7. Inkson 配置入口遇到 Applet 不提供配置端点时，真实治理站拒绝请求。浏览器重载仍保留原名称、请求编号、Service 和 scope；恢复与重试沿用原意图，不产生新请求或把未知结果当成功。配置成功和候选审批链路另由真实 Applet runtime／治理站 HTTPS 场景验证。
 
+8. AC 浏览器安装与撤销审计：篡改包在预览阶段被拒绝；真实服务已经接受后故意丢失浏览器回执，重载并提交相同原件及幂等键恢复结果。检查 registration／Grant 引用、无 Widget policy 的 null、逐项撤销与当前 revoked 回读，并在另一个 Realm 验证记录隔离。另经正式接口独立创建两个 Realm Actor，无具名 audit 许可时仍不可确认；签发精确 `realm_actor` 资源的 `ak.realm.actor.audit` 后，经 ownStation 私有 material 回读注册原件、Bot／Ghost 角色及四个 active 状态门。撤销审计许可后重新回读须收回已验证展示，不推导 Account 或 PCR。
+9. AC 反向纯 Signal：普通成员先正式入群，再激活 MLS；目标设备按真实成员 Commit、Genesis 和指定提交者原签首叶分配，领取及 Add 仍经正常准入。独立普通账号 Device 签名的 MLS Signal 由精确安装的 Applet Service 以 RFC9421 推送。真实接收端只收到一次原 envelope；接纳 refs 为空，重试无重复 Signal，Realm durable Event 历史不增加。伪造 producer proof、退役 committed_events 成员与撤销后的新投递拒绝。
+
 ## 运行
 
 ```powershell

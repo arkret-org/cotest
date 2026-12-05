@@ -187,6 +187,14 @@ struct ClaimRequesterInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ClaimLeafAllocationInput {
+    genesis_event_ref: EventId,
+    target_membership_commit_id: arkret_wire::RealmCommitId,
+    target: ClaimRequesterInput,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ClaimRequestInput {
     requester: ClaimRequesterInput,
     target_account_id: AccountId,
@@ -198,6 +206,12 @@ struct ClaimRequestInput {
     destination_id: DidCoreId,
     claim_request_id: String,
     lifetime_seconds: i64,
+    #[serde(default)]
+    leaf_allocation: Option<ClaimLeafAllocationInput>,
+    #[serde(default)]
+    mls_join_admission_receipt: Option<Box<arkret_wire::MlsJoinAdmissionReceipt>>,
+    #[serde(default)]
+    target_membership_commit_id: Option<arkret_wire::RealmCommitId>,
 }
 
 /// `mls-keypackage-claim-request`: a self claim for one of the target
@@ -250,6 +264,68 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         },
     }))
     .context("build KeyPackage claim request")?;
+    if let Some(receipt) = input.mls_join_admission_receipt {
+        ensure!(
+            input.leaf_allocation.is_none(),
+            "one claim cannot use two admission branches"
+        );
+        body.target_membership_commit_id = input.target_membership_commit_id;
+        body.join_admission_receipt_digest = Some(arkret_wire::Hash::new(
+            arkret_canonical::canonical_sha256(&receipt)?,
+        )?);
+        body.mls_join_admission_receipt = Some(receipt);
+    }
+    if let Some(allocation) = input.leaf_allocation {
+        use arkret_wire::{
+            KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation, NonEmptyString,
+        };
+        ensure!(
+            allocation.target.account_id == input.target_account_id
+                && allocation.target.device_id == input.target_device_id,
+            "leaf allocation must authorize the exact claimed device"
+        );
+        let participant = |endpoint: &ClaimRequesterInput| MlsJoinSigner {
+            actor_id: ActorId::account(endpoint.account_id.clone()),
+            endpoint: MlsWelcomeRecipientEndpoint::Device {
+                device_id: endpoint.device_id.clone(),
+            },
+            authorization_event_ref: endpoint.device_authorize_event_id.clone(),
+            verification_method: endpoint.verification_method.clone(),
+        };
+        let mut nonce = [0_u8; 32];
+        getrandom::fill(&mut nonce)
+            .map_err(|error| anyhow::anyhow!("leaf allocation nonce: {error}"))?;
+        let mut grant = MlsLeafAllocation {
+            nonce: Base64UrlString::new(encode_b64(&nonce)).map_err(anyhow::Error::msg)?,
+            genesis_event_ref: allocation.genesis_event_ref,
+            target_membership_commit_id: allocation.target_membership_commit_id,
+            effective_scope: body.effective_scope.clone(),
+            mls_group_id: body.mls_group_id.clone(),
+            target: participant(&allocation.target),
+            committer: participant(requester),
+            issued_at: signed_at,
+            expires_at: body.expires_at,
+            replaced_leaf: None,
+            maintenance_authority_event_ref: None,
+            signature: None,
+        };
+        grant.signature = Some(KeyOperationSignature {
+            kid: NonEmptyString::new(allocation.target.verification_method.to_string())
+                .map_err(anyhow::Error::msg)?,
+            signature_algorithm: Some(NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
+            signature: Base64UrlString::new(encode_b64(
+                &signing_key(&allocation.target.signing_seed_b64url)?
+                    .sign(&grant.signing_bytes()?)
+                    .to_bytes(),
+            ))
+            .map_err(anyhow::Error::msg)?,
+        });
+        body.target_membership_commit_id = Some(grant.target_membership_commit_id.clone());
+        body.leaf_allocation_digest = Some(arkret_wire::Hash::new(
+            arkret_canonical::canonical_sha256(&grant)?,
+        )?);
+        body.leaf_allocation = Some(Box::new(grant));
+    }
     let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &body.unsigned_request(),
         &body.service_binding,
@@ -266,6 +342,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             .to_bytes(),
     ))
     .map_err(anyhow::Error::msg)?;
+    body.validate_shape()?;
     Ok(serde_json::to_value(body)?)
 }
 

@@ -467,7 +467,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         await expect(recovery).toBeVisible();
         await recovery.getByRole("button", { name: "Check and replenish KeyPackages", exact: true }).click();
         await expect(
-          recovery.getByText(/^KeyPackage maintenance complete; published:\s*0$/),
+          recovery.getByText(/^(?:KeyPackage maintenance complete; published:|KeyPackage 维护完成，本次发布：)\s*0$/),
         ).toBeVisible({ timeout: 120_000 });
 
         // The fresh device still owns its full initial batch.  Replenishment

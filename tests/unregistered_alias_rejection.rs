@@ -236,7 +236,7 @@ fn spec_artifacts_root() -> PathBuf {
         .unwrap_or_else(|| {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
-                .join("arkret-spec")
+                .join("arkret")
                 .join("spec")
                 .join("v1")
                 .join("artifacts")

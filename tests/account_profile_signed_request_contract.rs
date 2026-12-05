@@ -26,7 +26,7 @@ fn source_between<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn account_profile_registry_and_schema_require_one_signed_create_or_update_event() {
     let registry: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/registry/contract-registry.json",
+        "arkret/spec/v1/artifacts/registry/contract-registry.json",
     ))
     .expect("contract registry is JSON");
     let operation = registry["operation_registry"]["operations"]
@@ -51,7 +51,7 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
     );
 
     let event_schema: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/schemas/event-envelope.schema.json",
+        "arkret/spec/v1/artifacts/schemas/event-envelope.schema.json",
     ))
     .expect("Event envelope schema is JSON");
     let event_required = event_schema["required"]
@@ -65,7 +65,7 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
         "./common-ids.schema.json#/$defs/actor_id"
     );
     let identities: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/schemas/common-ids.schema.json",
+        "arkret/spec/v1/artifacts/schemas/common-ids.schema.json",
     ))
     .expect("identity schema is JSON");
     assert_eq!(
@@ -78,7 +78,7 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
     );
 
     let schema: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/schemas/account-operations.schema.json",
+        "arkret/spec/v1/artifacts/schemas/account-operations.schema.json",
     ))
     .expect("account operation schema is JSON");
     let request = &schema["$defs"]["account_update_profile_request_body"];
@@ -189,7 +189,7 @@ fn sdk_keeps_profile_event_closed_and_returns_the_covering_commit() {
 #[test]
 fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value() {
     let schema: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/schemas/actor-profile-operations.schema.json",
+        "arkret/spec/v1/artifacts/schemas/actor-profile-operations.schema.json",
     ))
     .expect("actor profile operation schema is JSON");
     let row = &schema["$defs"]["resolved_actor_profile"];
@@ -215,7 +215,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
     );
 
     let mapping: Value = serde_json::from_str(&read(
-        "arkret-spec/spec/v1/artifacts/registry/operations-error-mapping.json",
+        "arkret/spec/v1/artifacts/registry/operations-error-mapping.json",
     ))
     .expect("operation error mapping is JSON");
     let entry = mapping["operations"]

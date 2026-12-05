@@ -198,7 +198,7 @@ def source_errors(root, sources):
         for owner in ("coland", "coauth", "cotest", "arkret-rust-sdk"):
             if owner + "/artifacts/" not in lines:
                 errors.append("parent Docker context includes private evidence: " + owner)
-        if "**/artifacts/" in lines or "arkret-spec/spec/v1/artifacts/" in lines:
+        if "**/artifacts/" in lines or "arkret/spec/v1/artifacts/" in lines:
             errors.append("formal Spec artifacts must remain Docker source inputs")
     return errors
 

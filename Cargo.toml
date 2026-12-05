@@ -234,7 +234,7 @@ cotest-string-profile-runner = { workspace = true }
 # Real Ed25519 detached-JWS verification in the security-negative conformance
 # suite (`conformance/security_negative.rs`) so a forged event with a correct
 # digest but invalid signature is actually rejected, not just digest-compared.
-# R3.2 (arkret-spec @ b56cab1) — the §3.2.1 primary-handle-selection,
+# R3.2 (arkret @ b56cab1) — the §3.2.1 primary-handle-selection,
 # `claim_digest`, and §3.8.2 mention-render helpers live in the high-level
 # `arkret` facade (`arkret::identity::*`). cotest's primary-handle /
 # mention vectors drive these directly so every implementation agrees on
@@ -258,7 +258,7 @@ argon2 = { workspace = true, default-features = false, features = ["alloc", "pas
 arkret = { workspace = true, features = ["client", "mls-test-utils"] }
 arkret-bootstrap = { workspace = true }
 arkret-canonical = { workspace = true }
-arkret-crypto = { workspace = true, features = ["backup", "blob-aead", "secret-share"] }
+arkret-crypto = { workspace = true, features = ["account-data", "backup", "blob-aead", "secret-share"] }
 arkret-event-draft = { workspace = true, features = ["test-support"] }
 arkret-hlc = { workspace = true }
 arkret-http-client = { workspace = true }

@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends jq \
     && rm -rf /var/lib/apt/lists/*
 ENV RUSTFLAGS="-C link-arg=-lssl -C link-arg=-lcrypto"
 COPY arkret-rust-sdk ./arkret-rust-sdk
-COPY arkret-spec ./arkret-spec
+COPY arkret ./arkret
 COPY garth ./garth
 COPY chime ./chime
 COPY inkson ./inkson

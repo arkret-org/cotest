@@ -441,7 +441,7 @@ fn registry_bindings() -> Result<()> {
     let root = crate::scenarios::_helpers::external_binary::workspace_root()
         .context("binding source workspace")?;
     let registry: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        root.join("arkret-spec/spec/v1/artifacts/registry/contract-registry.json"),
+        root.join("arkret/spec/v1/artifacts/registry/contract-registry.json"),
     )?)?;
     let operations = registry
         .pointer("/operation_registry/operations")

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_integration::*;
 use arkret_wire::{
-    ActorId, AppletId, Did, DidCoreId, DidUrl, Event, EventId, EventKind, GrantId, RealmId,
-    ScopeRef,
+    ActorId, AppletId, Did, DidCoreId, DidUrl, Event, EventId, EventKind, GrantId,
+    PayloadSigner as _, RealmId, ScopeRef,
 };
 use ed25519_dalek::SigningKey;
 use rand_chacha::rand_core::SeedableRng as _;
@@ -18,6 +18,8 @@ use salvo::prelude::*;
 use serde_json::{Value, json};
 
 use crate::harness::{ArkretServer, expect_json, reserve_port};
+use crate::scenarios::_helpers::published_organization::publish;
+use crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 
 #[derive(Clone)]
 struct MethodArtifacts {
@@ -62,8 +64,20 @@ impl Drop for RecorderService {
     }
 }
 
+pub(crate) async fn registered_package_signer(
+    deployment: &ActualAgentDeployment,
+) -> Result<arkret_signatures::Ed25519PayloadSigner> {
+    let publisher = publish(deployment, "applet-publisher").await?;
+    Ok(arkret_signatures::Ed25519PayloadSigner::new(
+        publisher.control_key,
+        publisher.did,
+        publisher.control_method,
+    ))
+}
+
 impl RecorderService {
-    pub async fn start(station: &ArkretServer) -> Result<Self> {
+    pub async fn start(deployment: &ActualAgentDeployment) -> Result<Self> {
+        let station = &deployment.station;
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut port = reserve_port()?;
         let base: url::Url = format!("https://127.0.0.1:{}/", port.port()).parse()?;
@@ -114,22 +128,14 @@ impl RecorderService {
                 None,
             )?,
         )?;
-        let mut controller_seed = [0; 32];
-        getrandom::fill(&mut controller_seed)?;
-        let controller_key = SigningKey::from_bytes(&controller_seed);
-        let controller_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            controller_key.verifying_key().as_bytes(),
-        );
-        let controller = Did::new(format!("did:key:{controller_multibase}"))?;
-        let controller_method = DidUrl::new(format!("{controller}#{controller_multibase}"))
-            .map_err(anyhow::Error::msg)?;
+        let publisher = registered_package_signer(deployment).await?;
         let applet = AppletId::new(arkret_identifiers::new_prefixed_uuid7("ak:applet:"))?;
         let mut package = AppletPackage::new(
             "rtc-recorder",
             applet,
             service_id,
             did.clone(),
-            arkret_wire::project_did_to_core_id(&controller)?,
+            arkret_wire::project_did_to_core_id(publisher.signer_did())?,
             base.as_str().trim_end_matches('/'),
             vec!["arkret.portal".into()],
             AppletWireNamespaces {
@@ -157,14 +163,7 @@ impl RecorderService {
         };
         package.stamp_registration_epoch(&epoch_evidence)?;
         package.stamp_package_digest()?;
-        package.sign(
-            &arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-                controller_seed,
-                controller,
-                controller_method.clone(),
-            ),
-            &controller_method,
-        )?;
+        package.sign(&publisher, publisher.verification_method_id())?;
         let mut log = arkret_canonical::canonical_json_bytes(&inception.log_entry)?;
         log.push(b'\n');
         let artifacts = MethodArtifacts {
@@ -370,7 +369,9 @@ impl RecorderService {
             "signature".into(),
             format!("sig1=:{}:", sign_message(&base, &self.signing_key)),
         ));
-        let mut request = station.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &station.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -435,7 +436,9 @@ impl RecorderService {
             chrono::Utc::now().timestamp(),
             &self.signing_key,
         )?;
-        let mut request = station.http().post(target).body(bytes);
+        // The selector already belongs to the signed header list.
+        let raw: &reqwest::Client = &station.http();
+        let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
             request = request.header(name, value);
         }
@@ -539,7 +542,7 @@ pub(crate) async fn installation_request_for_package(
         )
         .await?;
     let basis: AppletInstallAuthoringRequestBasis = serde_json::from_value(json!({
-        "schema":AppletInstallAuthoringRequestBasis::SCHEMA,"purpose":"install_service","target_station_id":station.service_id(),
+        "schema":AppletInstallAuthoringRequestBasis::SCHEMA,"purpose":"install_applet","target_station_id":station.service_id(),
         "install_actor_id":member.actor,"applet_id":package.applet_id,"service_id":package.service_id,"package_digest":package.package_digest,
         "effective_scope":{"kind":"realm","realm_id":realm},"approval_request":{"approve_actions":package.requested_scopes,
             "ghost_actor_mode":"policy_declared","delegated_native_actors_allowed":false,"e2ee_join_allowed":false,"widget_allowed":false},

@@ -25,7 +25,7 @@ $requiredPaths = @(
     (Join-Path $WorkspaceRoot "coland"),
     (Join-Path $WorkspaceRoot "bridges"),
     (Join-Path $WorkspaceRoot "arkret-rust-sdk"),
-    (Join-Path $WorkspaceRoot "arkret-spec"),
+    (Join-Path $WorkspaceRoot "arkret"),
     (Join-Path $WorkspaceRoot "garth"),
     (Join-Path $WorkspaceRoot "chime"),
     (Join-Path $WorkspaceRoot "inkson"),
