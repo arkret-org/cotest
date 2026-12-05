@@ -1,3 +1,4 @@
+import { openManageAccounts } from "../../helpers/account-navigation";
 // Real accepted Device roots and issuer-backed holder sessions for both readers.
 import { expect, test } from "../../helpers/arkret-test";
 import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo, Page } from "@playwright/test";
@@ -170,7 +171,7 @@ async function runHolderRevocation(
     const savedProfile = await replacingPage.evaluate(() =>
       JSON.parse(localStorage.getItem("inkson.config.v1") ?? "{}").active_account?.profile_id ?? "");
     expect(savedProfile).not.toBe("");
-    await replacingPage.locator(".account-page").locator(".account-picker__add").click();
+    await (await openManageAccounts(replacingPage)).getByRole("button", { name: "Sign in to another account", exact: true }).click();
     await expect(replacingPage.locator(".auth-panel")).toBeVisible({ timeout: 120_000 });
     await expect(replacingPage.locator(".shell.app")).toHaveCount(0);
     await replacingPage.evaluate(() => (window as unknown as {

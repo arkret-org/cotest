@@ -48,8 +48,8 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
     let page = jointPage.page;
     const protocolHits: ProtocolHit[] = [];
     const protocolDiagnostics: string[] = [];
-    const pendingViewerReads = new Set<Page>();
-    observeProtocol(page, protocolHits, protocolDiagnostics, pendingViewerReads);
+    const pendingBootstrapReads = new Map<Page, Set<string>>();
+    observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
 
     try {
       await test.step("register and authorize through the product UI", async () => {
@@ -288,7 +288,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
             autoCompleteRecoveryKeySetup: false,
           });
           page = jointPage.page;
-          observeProtocol(page, protocolHits, protocolDiagnostics, pendingViewerReads);
+          observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
           trackCreate(page);
           await jointPage.gotoHome();
           await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
@@ -386,7 +386,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           autoCompleteRecoveryKeySetup: false,
         });
         page = jointPage.page;
-        observeProtocol(page, protocolHits, protocolDiagnostics, pendingViewerReads);
+        observeProtocol(page, protocolHits, protocolDiagnostics, pendingBootstrapReads);
         await jointPage.gotoHome();
         await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });
         expect(await readActiveIdentity(page)).toEqual(identity);
@@ -467,7 +467,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         await expect(recovery).toBeVisible();
         await recovery.getByRole("button", { name: "Check and replenish KeyPackages", exact: true }).click();
         await expect(
-          recovery.getByText(/^KeyPackage maintenance complete; published:\s*0$/),
+          recovery.getByText(/^(?:KeyPackage maintenance complete; published:|KeyPackage 维护完成，本次发布：)\s*0$/),
         ).toBeVisible({ timeout: 120_000 });
 
         // The fresh device still owns its full initial batch.  Replenishment
@@ -508,7 +508,8 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         ).map(({ method, path, status, errorCode }) => ({ method, path, status, errorCode })),
         "unexpected Arkret 5xx responses",
       ).toEqual([]);
-      expect(pendingViewerReads.size, "each interrupted bootstrap viewer read must recover on its page").toBe(0);
+      expect(Array.from(pendingBootstrapReads.values(), labels => Array.from(labels)),
+        "each interrupted bootstrap request must recover on its own page").toEqual([]);
       expect(protocolDiagnostics, protocolDiagnostics.join("\n")).toEqual([]);
     } finally {
       await jointPage.close();
@@ -522,7 +523,7 @@ function observeProtocol(
   page: Page,
   hits: ProtocolHit[],
   diagnostics: string[],
-  pendingViewerReads: Set<Page>,
+  pendingBootstrapReads: Map<Page, Set<string>>,
 ): void {
   page.on("console", (message) => {
     const text = message.text().replace(/%c|\x1b\[[0-9;]*m/g, "");
@@ -530,13 +531,19 @@ function observeProtocol(
     if (text.includes("session bootstrap request completed")) {
       if (/\bcurrent\s*=\s*false\b/.test(text)) return;
       const succeeded = /\bsucceeded\s*=\s*true\b/.test(text);
-      if (text.includes("account viewer")) {
-        if (succeeded) pendingViewerReads.delete(page);
-        else pendingViewerReads.add(page);
+      const label = /\blabel\s*=\s*"(account viewer|current principal|device authorization check)"/.exec(text)?.[1];
+      if (label) {
+        const pending = pendingBootstrapReads.get(page) ?? new Set<string>();
+        if (succeeded) pending.delete(label);
+        else pending.add(label);
+        if (pending.size) pendingBootstrapReads.set(page, pending);
+        else pendingBootstrapReads.delete(page);
         return;
       }
       if (succeeded) return;
     }
+    // A deferred retry is accounted for by its exact failed request above.
+    if (text.includes("session bootstrap deferred") && pendingBootstrapReads.has(page)) return;
     if (
       /retry.*exhaust|MLS runtime|session coordinator|session_state|session boot|onboarding/i.test(
         message.text(),

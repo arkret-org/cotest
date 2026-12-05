@@ -6,6 +6,7 @@
     "test": "playwright test --config playwright.config.ts",
     "test:headed": "playwright test --config playwright.config.ts --headed",
     "typecheck": "tsc --noEmit",
+    "check:outbound-vault": "node --test scripts/outbound-vault.test.mjs",
     "check:product-select": "node --test scripts/product-select.test.mjs",
     "check:text-layout": "node --test scripts/text-layout.test.mjs",
     "gen:wire-types": "node scripts/generate-wire-types.mjs",

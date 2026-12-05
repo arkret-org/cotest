@@ -1,3 +1,4 @@
+import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 // Contract: e2e/scenarios/workflows/cross-station-relief.md
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -170,17 +171,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     await expect.poll(async () => (await shared.inputValue()).includes("lt=invite"), { timeout: 90_000 }).toBe(true);
     const link = await shared.inputValue();
     for (const member of [bob, carol]) {
-      await member.page.page.goto("/realms/manage");
-      const join = member.page.page.locator(".realm-invite-links");
-      await join.getByLabel("Paste invitation link after signing in", { exact: true }).fill(link);
-      await join.locator(".realm-invite-link-confirm").click();
-      await expect.poll(async () => {
-        const status = await join.locator(".realm-invite-link-message").innerText();
-        if (status.startsWith("Membership is accepted, but live synchronization is pending.")) {
-          await join.locator(".realm-invite-link-confirm").click();
-        }
-        return status.startsWith("Joined. Membership is accepted");
-      }, { timeout: 120_000, message: "an accepted join establishes its live start before the UI reports success" }).toBe(true);
+      await acceptPrivateRealmInviteLink(alice.page, member.page, realm, link);
       expect(joinIntents.get(member.server)!.size, "synchronization retries never author a second invitation acceptance").toBe(1);
       writeFileSync(testInfo.outputPath(`relief-history-join-${member.server}.json`), JSON.stringify(await readOrdinaryHistoryDiagnostic(member.page.page, realm), null, 2));
       if (admission === "late-welcome" && member === bob) {

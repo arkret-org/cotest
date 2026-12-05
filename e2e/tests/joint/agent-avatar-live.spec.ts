@@ -1,3 +1,4 @@
+import { openManageAccounts } from "../../helpers/account-navigation";
 import { test as jointTest, expect } from "../../helpers/joint-fixture";
 import { decodeIngressEvents } from "../../helpers/event-ingress";
 import { canonicalJson } from "../../helpers/coland-api";
@@ -244,8 +245,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
     } else if (mode === "account-switch") {
       await expect(page.locator(".agent-admin .write-status")).toContainText("Agent was created; its avatar is still pending", { timeout: 180_000 });
       await page.bringToFront();
-      await page.getByRole("link", { name: "Account", exact: true }).click();
-      const accountPage = page.locator(".account-page");
+      const accountPage = await openManageAccounts(page);
       await expect(accountPage).toBeVisible();
       const originalProfile = await page.evaluate(() => JSON.parse(localStorage.getItem("inkson.config.v1") ?? "{}").active_account?.profile_id ?? "");
       expect(originalProfile).not.toBe("");

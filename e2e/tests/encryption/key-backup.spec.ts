@@ -4,6 +4,7 @@ import { decodeIngressEvents } from "../../helpers/event-ingress";
 import { cotestWire } from "../../helpers/coland-api/wire-client";
 import { assertAuthoritySubmitOutcome, authHeaders } from "../../helpers/coland-api";
 import { readCreatorRecords } from "../../helpers/creator-bootstrap";
+import { admitExistingMemberDevice } from "../../helpers/private-realm-invitation";
 import { accountTransportRotationProbe, assertOriginalAcceptedMlsRows } from "../../helpers/session-transport-recovery";
 import { isCanonicalSessionGrant } from "../../helpers/session-transport-observation";
 // Key backup + restore
@@ -68,24 +69,17 @@ test.describe("key backup + restore", () => {
     });
 
     try {
-      // Probe: is /_arkret/self/keys/backups routed?
       const listResp = await request.get(
         `${colandBaseUrl()}/_arkret/self/keys/backups`,
         {
           headers: authHeaders(aliceToken, "GET", `${colandBaseUrl()}/_arkret/self/keys/backups`),
         },
       );
-      // If routed, body must be JSON; backups array (possibly empty).
-      // If not routed (404), this is the coland implementation gap S13 documents.
-      expect([200, 404]).toContain(listResp.status());
-      if (listResp.ok()) {
-        const body = await listResp.json();
-        const backups = body.backups ?? body.results ?? body;
-        expect(Array.isArray(backups)).toBeTruthy();
-        // Spec §12: listing MUST NOT return plaintext keys or passphrase.
-        const serialized = JSON.stringify(body);
-        expect(serialized).not.toMatch(/password|passphrase|plaintext_key/i);
-      }
+      expect(listResp.status()).toBe(200);
+      const body = await listResp.json();
+      expect(Array.isArray(body.backups)).toBe(true);
+      // Spec §12: listing MUST NOT return plaintext keys or passphrase.
+      expect(JSON.stringify(body)).not.toMatch(/password|passphrase|plaintext_key/i);
     } finally {
       await alicePage.close();
     }
@@ -297,6 +291,7 @@ test.describe("key backup + restore", () => {
         });
       }
 
+      await admitExistingMemberDevice(deviceA, deviceB, realmId);
       const deviceBCard = `A1 restored device writes encrypted card ${stamp}`;
       await sendTimelineMessageAndWaitForContentBackup(deviceB, realmId, deviceBCard, deviceBKeyBackupPuts);
       // Verify recovery before reload could construct an unrelated new client.
@@ -654,6 +649,9 @@ test.describe("key backup + restore", () => {
         deviceB.page.locator(".kanban-card").filter({ hasText: cardTitle }),
       ).toBeVisible({ timeout: 90_000 });
 
+      await admitExistingMemberDevice(deviceA, deviceB, realmId);
+      await deviceB.page.goto(`/kanban/${realmId}/board/${boardId}`, { waitUntil: "domcontentloaded" });
+      await expect(deviceB.page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
       await writeAndExpectContentRootBackup(deviceB.page, realmId, "ak.strand.update", deviceBKeyBackupPuts,
         () => updateCardDescription(deviceB.page, cardTitle, restoredDescription));
       await expectEncryptedKanbanSaveErrorsAbsent(deviceB.page);
@@ -1287,7 +1285,7 @@ async function createKanbanBoardListAndCard(
     const current = decodeURIComponent(url.pathname);
     return current !== previousBoardPath && current.startsWith(`/kanban/${realmId}/board/ak:space:`);
   }, { timeout: 30_000 });
-  await expect(page.locator(".kanban-empty-board")).toContainText(
+  await expect(page.locator(".board-first-list")).toContainText(
     /No lists yet/,
     {
       timeout: 45_000,

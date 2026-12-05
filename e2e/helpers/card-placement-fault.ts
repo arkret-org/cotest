@@ -1,3 +1,4 @@
+import { readOutboundVaults } from "./outbound-vault";
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, retypeEventDerivedId } from "./coland-api";
 import { decodeIngressEvents } from "./event-ingress";
@@ -58,32 +59,17 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
       await expect.poll(() => cutId, { timeout: 120_000 }).toBeTruthy();
       expect(ids.create.size).toBe(1);
       if (fault !== "card-before-send") expect(acceptedCommit).toMatch(/^ak:realm_commit:/);
-      const durable = await page.evaluate(async ({ createId }) => {
-        const read = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
-          request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
-        });
-        const db = await read(indexedDB.open("inkson.secret.inkson", 1));
-        try {
-          const tx = db.transaction(["entries", "wrapping_keys"], "readonly");
-          const [key, names, entries] = await Promise.all([
-            read(tx.objectStore("wrapping_keys").get("primary")) as Promise<CryptoKey>,
-            read(tx.objectStore("entries").getAllKeys()), read(tx.objectStore("entries").getAll()),
-          ]);
-          if (!key || key.extractable) throw new Error("card queue requires its non-extractable wrapping key");
-          for (let index = 0; index < names.length; index++) {
-            if (!String(names[index]).startsWith("inkson.outbound.v1::") || !String(names[index]).endsWith(".standard")) continue;
-            const entry = entries[index] as { iv: Uint8Array; ct: Uint8Array };
-            const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: Uint8Array.from(entry.iv).buffer }, key, Uint8Array.from(entry.ct).buffer);
-            const state = JSON.parse(new TextDecoder().decode(plain));
-            const plan = state.card_placements?.[createId!];
-            if (plan) return { create: createId, move: plan.move_event ?? null,
-              localOperation: plan.local_operation_id,
-              createCount: state.items.filter((item: Record<string, any>) => item.submission.event_id === createId).length,
-              moveCount: plan.move_event ? state.items.filter((item: Record<string, any>) => item.submission.event_id === plan.move_event).length : 0 };
-          }
-          return null;
-        } finally { db.close(); }
-      }, { createId });
+      const createId = [...ids.create][0];
+      if (!createId) throw new Error("card cut has no original create identity");
+      let durable: { create: string; move: string | null; localOperation: string; createCount: number; moveCount: number } | null = null;
+      for (const { state } of await readOutboundVaults(page)) {
+        const plan = state.card_placements?.[createId];
+        if (!plan) continue;
+        durable = { create: createId, move: plan.move_event ?? null, localOperation: plan.local_operation_id,
+          createCount: state.items.filter((item: Record<string, any>) => item.submission.event_id === createId).length,
+          moveCount: plan.move_event ? state.items.filter((item: Record<string, any>) => item.submission.event_id === plan.move_event).length : 0 };
+        break;
+      }
       expect(durable).toBeTruthy();
       expect(durable!.createCount).toBe(1);
       expect(durable!.localOperation.length).toBeGreaterThan(0);

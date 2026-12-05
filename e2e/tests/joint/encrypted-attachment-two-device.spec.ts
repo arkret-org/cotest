@@ -469,14 +469,23 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(fresh.ciphertext).not.toEqual(before.ciphertext);
     const large = Buffer.alloc(3 * 1024 * 1024 + 11);
     for (let i = 0; i < large.length; ++i) large[i] = (i * 17 + 9) % 251;
-    await alice.page.evaluate(() => {
+    await alice.page.evaluate(({name, size}) => {
       const original = Blob.prototype.arrayBuffer;
-      (window as any).__attachmentSourceReads = {sizes: [] as number[], original};
+      const originalSlice = Blob.prototype.slice;
+      const slices = new WeakSet<Blob>();
+      const belongs = (blob: Blob) => slices.has(blob)
+        || (blob instanceof File && blob.name === name && blob.size === size);
+      (window as any).__attachmentSourceReads = {sizes: [] as number[], original, originalSlice};
+      Blob.prototype.slice = function(this: Blob, ...args: Parameters<Blob["slice"]>) {
+        const slice = originalSlice.apply(this, args);
+        if (belongs(this)) slices.add(slice);
+        return slice;
+      };
       Blob.prototype.arrayBuffer = function(this: Blob) {
-        (window as any).__attachmentSourceReads.sizes.push(this.size);
+        if (belongs(this)) (window as any).__attachmentSourceReads.sizes.push(this.size);
         return original.call(this);
       };
-    });
+    }, {name: "large-private.bin", size: large.length});
     const largePath = testInfo.outputPath("large-private.bin");
     writeFileSync(largePath, large);
     await drop(alice.page, largePath);
@@ -485,6 +494,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     const sourceReads = await alice.page.evaluate(() => {
       const trace = (window as any).__attachmentSourceReads;
       Blob.prototype.arrayBuffer = trace.original;
+      Blob.prototype.slice = trace.originalSlice;
       return trace.sizes as number[];
     });
     expect(sourceReads.reduce((sum, size) => sum + size, 0)).toBe(large.length);
@@ -545,6 +555,14 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     }
     await expect(alice.page.locator(".send-chat-button")).toBeEnabled({timeout: 120_000});
     await alice.page.locator(".send-chat-button").click();
+    // Open the durable row, after reconciliation replaces the optimistic send.
+    // A reader owned by the queued row is retired with that row's identity.
+    for (const page of [alice.page, bob.page]) {
+      const fullText = page.getByRole("button", {name: "Read full text", exact: true});
+      const accepted = page.locator(".chat-message").filter({has: fullText});
+      await expect(accepted).toHaveCount(1, {timeout: 120_000});
+      await expect(accepted).toHaveClass(/\bis-canonical-message\b/, {timeout: 120_000});
+    }
     await alice.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await bob.page.getByRole("button", {name: "Read full text", exact: true}).click();
     await expect(alice.page.locator(".verified-long-text-viewport")).toContainText(`${marker} long text`, {timeout: 120_000});

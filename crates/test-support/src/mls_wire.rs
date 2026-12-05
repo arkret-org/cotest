@@ -208,6 +208,10 @@ struct ClaimRequestInput {
     lifetime_seconds: i64,
     #[serde(default)]
     leaf_allocation: Option<ClaimLeafAllocationInput>,
+    #[serde(default)]
+    mls_join_admission_receipt: Option<Box<arkret_wire::MlsJoinAdmissionReceipt>>,
+    #[serde(default)]
+    target_membership_commit_id: Option<arkret_wire::RealmCommitId>,
 }
 
 /// `mls-keypackage-claim-request`: a self claim for one of the target
@@ -260,6 +264,17 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         },
     }))
     .context("build KeyPackage claim request")?;
+    if let Some(receipt) = input.mls_join_admission_receipt {
+        ensure!(
+            input.leaf_allocation.is_none(),
+            "one claim cannot use two admission branches"
+        );
+        body.target_membership_commit_id = input.target_membership_commit_id;
+        body.join_admission_receipt_digest = Some(arkret_wire::Hash::new(
+            arkret_canonical::canonical_sha256(&receipt)?,
+        )?);
+        body.mls_join_admission_receipt = Some(receipt);
+    }
     if let Some(allocation) = input.leaf_allocation {
         use arkret_wire::{
             KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation, NonEmptyString,

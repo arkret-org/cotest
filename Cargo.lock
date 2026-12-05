@@ -3181,6 +3181,7 @@ dependencies = [
  "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
+ "arkret-keystore",
  "arkret-mls",
  "arkret-models-collaboration",
  "arkret-models-crypto",
@@ -4642,6 +4643,7 @@ dependencies = [
 name = "garth"
 version = "0.3.0"
 dependencies = [
+ "arkret",
  "arkret-auth",
  "arkret-canonical",
  "arkret-crypto",

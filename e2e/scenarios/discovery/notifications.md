@@ -1,4 +1,4 @@
-# 通知(push prefs / DnD / per-Realm mute / mark-all-read)
+# 通知、静音与跨设备已读
 
 ## 目标
 
@@ -30,12 +30,12 @@
 1. alice createRealm,seedMembers=[bob];bob acceptInvite
 2. bob 对默认 discussion Strand 写入 `ak.strand.watch.set level=all`
 3. alice 发消息 `M1`
-4. 断言:bob 的 `/notifications` 显示 `M1` 通知;in-app badge unread=1
+4. bob 打开 `/realms/manage`，在侧栏展开通知活动来源；核对 `M1` 和未读徽标。
 
 ### Phase B — Mute per-Realm
 
-5. bob 进 `/notifications`,点 `R` 旁的 "Mute"
-6. 客户端写 `inkson.preferences.notifications.<realmId> = "muted"`
+5. bob 打开 Realm 默认讨论的订阅设置。
+6. 客户端提交 `ak.strand.watch.set level=muted`，不用本地专属偏好键代替协议状态。
 7. alice 发 `M2`
 8. 断言:bob 的 `M2` **不**触发 push 通知(in-app badge 不增);消息**仍** 在 timeline(mute ≠ block)
 
@@ -47,7 +47,7 @@
 
 ### Phase D — Do-not-disturb 时段
 
-12. bob 进 `/settings/notifications`,设 DnD `22:00 – 08:00`
+12. bob 进 `/notifications/settings`，配置 DND。
 13. 测试 harness 把系统时间 stub 到 23:00
 14. alice 发 `M4`
 15. 断言:bob 没收到 push;DnD 状态下,即使 mention 也安静 (取决于 policy)
@@ -55,11 +55,11 @@
 17. alice 发 `M5`
 18. 断言:bob 立即收到 `M5` 通知
 
-### Phase E — Mark-all-read
+### Phase E — 未读来源标记已读
 
 19. 制造 N 条未读消息(alice 连发 5 条)
-20. bob 进 `/notifications`,点 "Mark all read"
-21. 断言:inkson 本地 unread badge 清零,所有通知行标 `read`;客户端按
+20. bob 在 Realm 管理侧栏展开活动来源，点该来源的 "Mark as read"。
+21. 断言:该未读来源消失，unread badge 清零；另一台已挂载设备同步推进，冷重载仍保持已读。客户端按
     `discovery/read-receipts.md` 提交 `ak.read_cursor.advance`,通知投影继续通过
     `GET /_arkret/self/account/subscribe?catchup=true` 读取
 
@@ -67,12 +67,12 @@
 
 22. 重建一个 E2EE Realm,加 notification rule `contains_keyword: "urgent"`(只 client 可求值,因为服务端看不到明文)
 23. alice 发 `"this is urgent"`
-24. 服务端为 `mention_sidecar_digest` 命中的接收者派生脱敏 notification projection,并在 push 面走 blind wake-up(spec §4.5)
+24. 服务端依据当前订阅派生脱敏 notification projection，并在 push 面走 blind wake-up；加密消息不附带可读 mention sidecar。
 25. 客户端从 `/_arkret/self/account/subscribe` 拉取 projection,本地解密 → 求值 rule → 显示 urgent notification
 
 ## Edge cases
 
-- **E23.1 push gateway offline**:notification 仍写入 in-app `/notifications` 列表;push 单独失败不阻塞
+- **E23.1 push gateway offline**:notification 仍进入侧栏通知投影；push 单独失败不阻塞
 - **E23.2 unmute 立即生效**:bob unmute `S` 后,下一条新消息触发通知
 - **E23.3 DnD overrides**:超紧急(spec 可能定义 priority)能穿透 DnD
 - **E23.4 cross-device read state**:bob 在 device-2 mark read 后,device-1 的 unread count 也清零
@@ -80,7 +80,7 @@
 ## Implementation notes
 
 - **coland 约束**:notification projection 只经 `/_arkret/self/account/subscribe` 暴露
-- **inkson 缺口**:`/notifications` panel 完整 UI、per-Realm mute toggle、`/settings/notifications` DnD picker
+- **inkson 入口**：Realm 管理侧栏通知来源、讨论订阅设置和 `/notifications/settings`。
 - **harness 缺口**:可选 mock push gateway 接收 push payload(为了断言 push 真发了)
 
 ## 总耗时预估

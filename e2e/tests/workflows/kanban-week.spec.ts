@@ -131,7 +131,7 @@ test.describe("workflow: kanban week-in-review", () => {
         .locator(".new-board-title-input input, .new-board-title-input textarea")
         .fill(`Week 21 board ${stamp}`);
       await patPage.page.locator(".create-board-space-button").click();
-      await expect(patPage.page.locator(".kanban-empty-board")).toContainText(/No lists yet/, {
+      await expect(patPage.page.locator(".board-first-list")).toContainText(/No lists yet/, {
         timeout: 30_000,
       });
       await expect(patPage.page.locator(".add-column-button")).toBeEnabled({

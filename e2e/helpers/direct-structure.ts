@@ -1832,6 +1832,8 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await structureWrite(bob, "delete_topic_target", "ak.space.tombstone", undefined, topicId);
   for (const page of [alice, bob]) {
     await page.locator(".direct-structure").getByRole("combobox", { name: "Chat", exact: true }).selectOption(mainId);
+    await expect(page).toHaveURL(url => decodeURIComponent(url.pathname) === decodeURIComponent(mainPath));
+    await expect(page.locator(".chat-panel.initial-sync-complete")).toBeVisible({ timeout: 90_000 });
     const navigation = page.locator(".direct-structure");
     if (await navigation.getByRole("combobox", { name: "Action", exact: true }).isVisible()) {
       await navigation.getByRole("button", { name: "Manage chats and topics", exact: true }).click();
@@ -1842,7 +1844,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
       const row = page.locator("#" + message.presentationId);
       await (async () => {
         await revealTimelineEvent(page, row, 90_000, feed);
-        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeInViewport();
         await expectPlaintextMessage(row, { timeout: 90_000 });
         await expect(row).toContainText(message.body);
       })().catch(async error => {

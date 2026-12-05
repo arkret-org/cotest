@@ -27,6 +27,7 @@ import {
 } from "../../helpers/env";
 import { stepShot } from "../../helpers/screenshots";
 import { actorRow } from "../../helpers/product-locators";
+import type { MlsDevice } from "../../helpers/coland-api/mls";
 import {
   acceptPreparedInviteApi,
   waitForInviteDeliveryApi,
@@ -99,9 +100,10 @@ async function joinFromOwnStation(
   inviteeId: string,
   realmId: string,
   server: "server1" | "server2",
+  committer?: MlsDevice,
 ) {
   const invitation = await waitForInviteDeliveryApi(request, token, inviteeId, realmId, server);
-  return await acceptPreparedInviteApi(request, token, inviteeId, realmId, invitation.id, { server });
+  return await acceptPreparedInviteApi(request, token, inviteeId, realmId, invitation.id, { server, committer });
 }
 
 /// The self read of one committed Event at `server`, or the HTTP status when
@@ -484,7 +486,10 @@ test.describe("cross-server federation", () => {
       });
       await stepShot(alicePage.page, testInfo, "server1-auto-invite-issued");
 
-      await joinFromOwnStation(request, bobToken, bob.id, realmId, "server2");
+      await joinFromOwnStation(request, bobToken, bob.id, realmId, "server2", {
+        id: aliceFlow.user.id, deviceId: aliceFlow.user.deviceId, server: "server1",
+        token: await issueUserSession(request, aliceFlow.user, { server: "server1" }),
+      });
       const server1RealmUrl =
         `${colandBaseUrl("server1")}/_arkret/self/realms/` +
         encodeURIComponent(realmId);
