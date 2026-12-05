@@ -10,7 +10,7 @@ use arkret_wire::{
 };
 
 use super::*;
-use crate::harness::{ArkretServer, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody as _, expect_json};
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 mod effects;
@@ -213,7 +213,7 @@ async fn configure(
                 service.package.applet_id
             ))
             .header("idempotency-key", body.intent.request_id.as_str())
-            .json(body),
+            .canonical_json(body)?,
         reqwest::StatusCode::OK,
     )
     .await
@@ -661,7 +661,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             installed.applet_id
         ))
         .header("idempotency-key", changed.intent.request_id.as_str())
-        .json(&changed)
+        .canonical_json(&changed)?
         .send()
         .await?;
     let conflict_status = response.status().as_u16();
