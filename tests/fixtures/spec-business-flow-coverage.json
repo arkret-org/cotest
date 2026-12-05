@@ -473,19 +473,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.keys.upload.create.v1",
-          "surfaces": [
-            "device_and_keys"
-          ]
-        },
-        {
           "operation_id": "ak.self.keys.read.lookup.v1",
-          "surfaces": [
-            "device_and_keys"
-          ]
-        },
-        {
-          "operation_id": "ak.self.keys.command.claim.v1",
           "surfaces": [
             "device_and_keys"
           ]
@@ -595,8 +583,8 @@
           "kind": "joint_e2e",
           "path": "src/scenarios/protocol_payloads/events_keys_setup.rs",
           "markers": [
-            "async fn upload_and_inspect_keys",
-            "/_arkret/self/keys/upload"
+            "async fn inspect_device_directory",
+            "/_arkret/self/keys/query"
           ]
         },
         {
@@ -821,7 +809,8 @@
       "status": "implemented",
       "surfaces": [
         "agent_runtime",
-        "agent_pairing_handoff"
+        "agent_pairing_handoff",
+        "events_sync"
       ],
       "operation_spine": [
         {
@@ -849,21 +838,9 @@
           ]
         },
         {
-          "operation_id": "ak.self.agent.command.pause.v1",
+          "operation_id": "ak.self.events.command.submit.v1",
           "surfaces": [
-            "agent_runtime"
-          ]
-        },
-        {
-          "operation_id": "ak.self.agent.command.resume.v1",
-          "surfaces": [
-            "agent_runtime"
-          ]
-        },
-        {
-          "operation_id": "ak.self.agent.command.deactivate.v1",
-          "surfaces": [
-            "agent_runtime"
+            "events_sync"
           ]
         },
         {
@@ -920,7 +897,7 @@
           "kind": "conformance_fixture",
           "path": "src/conformance/agent_vectors.rs",
           "markers": [
-            "SELF_AGENT_COMMAND_DEACTIVATE",
+            "fn run_agent_controller_lifecycle_vector",
             "agent_transition"
           ]
         }

@@ -4,8 +4,7 @@ use anyhow::{Context, Result, anyhow};
 use arkret_models_collaboration::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesSendRequestBody,
 };
-use arkret_models_crypto::{KeysClaimRequestBody, KeysQueryRequestBody};
-use arkret_wire::{DeviceId, NonEmptyString};
+use arkret_models_crypto::KeysQueryRequestBody;
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -14,50 +13,12 @@ use crate::harness::{
     expect_indistinguishable_api_errors, expect_json, expect_response, expect_text,
 };
 use crate::scenarios::identity_test_support::{
-    actor_did_for_service_did, signed_keys_upload_body, spawn_with_harness_account_authority,
+    actor_did_for_service_did, spawn_with_harness_account_authority,
     spawn_with_standard_grant_authority,
 };
 
-pub async fn key_upload_query_and_claim_edges_are_enforced() -> Result<()> {
+pub async fn device_directory_requires_authentication() -> Result<()> {
     let server = spawn_with_harness_account_authority("delivery-keys", &[]).await?;
-    let alice_did = actor_did_for_service_did(server.service_did(), "delivery-alice")?;
-    let alice_device = "ak:device:01904100-0000-7000-8000-0000000000a1";
-    let alice = server
-        .register_client(&alice_did, "@delivery-alice", alice_device)
-        .await?;
-    let token = alice.expect_dev_bearer().to_owned();
-
-    // coland binds keys/upload to the authoritative device key: the canonical
-    // bootstrap authorized Alice's founding device, whose deterministic
-    // signing key signs the upload body.
-    let device_key = alice
-        .principal
-        .as_ref()
-        .context("alice carries her provisioned principal")?
-        .device_signing_key
-        .clone();
-    let alice_id = alice
-        .principal
-        .as_ref()
-        .context("alice carries her provisioned principal")?
-        .core_id
-        .clone();
-
-    expect_api_error(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/upload"))
-            .json(&signed_keys_upload_body(
-                &alice_did,
-                alice_device,
-                &device_key,
-                json!({}),
-                json!({}),
-            )?),
-        StatusCode::UNAUTHORIZED,
-        "unauthenticated",
-    )
-    .await?;
     expect_api_error(
         server
             .http()
@@ -70,100 +31,6 @@ pub async fn key_upload_query_and_claim_edges_are_enforced() -> Result<()> {
         "unauthenticated",
     )
     .await?;
-    // Uploading keys for a device that is not the caller's bound device is
-    // rejected: the body is validly signed by Alice's authorized device key, but
-    // it claims a different device_id that Alice does not control.
-    expect_api_error(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/upload"))
-            .bearer_auth(&token)
-            .json(&signed_keys_upload_body(
-                &alice_did,
-                "ak:device:01904100-0000-7000-8000-0000000000f0",
-                &device_key,
-                json!({}),
-                json!({}),
-            )?),
-        StatusCode::FORBIDDEN,
-        "capability_denied",
-    )
-    .await?;
-
-    expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/upload"))
-            .bearer_auth(&token)
-            .json(&signed_keys_upload_body(
-                &alice_did,
-                alice_device,
-                &device_key,
-                json!({
-                    "signed_curve25519:otk1": {
-                        "algorithm": "signed_curve25519",
-                        "key_id": "otk1",
-                        "key": "single-use"
-                    }
-                }),
-                json!({}),
-            )?),
-        StatusCode::OK,
-    )
-    .await?;
-
-    let first_claim = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/claim"))
-            .bearer_auth(&token)
-            .json(&KeysClaimRequestBody {
-                one_time_keys: vec![arkret_models_crypto::AccountDeviceAlgorithmEntry {
-                    account_id: arkret_wire::AccountId::new(
-                        alice_id.clone(),
-                        server.service_id().clone(),
-                    ),
-                    device_algorithms: BTreeMap::from([(
-                        DeviceId::new(alice_device)?,
-                        NonEmptyString::new("signed_curve25519").map_err(anyhow::Error::msg)?,
-                    )]),
-                }],
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(
-        first_claim["one_time_keys"][0]["device_keys"][alice_device]["signed_curve25519"]["key"],
-        "single-use"
-    );
-
-    let second_claim = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/claim"))
-            .bearer_auth(&token)
-            .json(&KeysClaimRequestBody {
-                one_time_keys: vec![arkret_models_crypto::AccountDeviceAlgorithmEntry {
-                    account_id: arkret_wire::AccountId::new(
-                        alice_id.clone(),
-                        server.service_id().clone(),
-                    ),
-                    device_algorithms: BTreeMap::from([(
-                        DeviceId::new(alice_device)?,
-                        NonEmptyString::new("signed_curve25519").map_err(anyhow::Error::msg)?,
-                    )]),
-                }],
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert!(
-        second_claim["one_time_keys"][0]["device_keys"]
-            .as_object()
-            .unwrap()
-            .is_empty()
-    );
-
     Ok(())
 }
 

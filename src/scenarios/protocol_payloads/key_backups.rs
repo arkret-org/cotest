@@ -448,7 +448,7 @@ async fn unlock_proof(
             verification_method: DidUrl::new(verification_method)
                 .map_err(|error| anyhow!(error))?,
             signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
-            signature: Base64UrlString::new("AA").map_err(|error| anyhow!(error))?,
+            signature: Base64UrlString::new("A".repeat(86)).map_err(|error| anyhow!(error))?,
         },
     };
     let signature = signing_key.sign(&proof.signing_payload_bytes()?);

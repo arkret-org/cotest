@@ -3075,28 +3075,22 @@ impl AgentRuntimeSession {
         };
         let agent = ActorId::account(self.agent_account.clone());
         let executor = ActorId::account(controller_account.clone());
-        let (intent, path) = match transition {
-            AgentTransition::Pause => (
-                arkret_event_draft::build_agent_pause_intent(
-                    agent,
-                    executor,
-                    scope,
-                    self.delegation.clone(),
-                    None,
-                    at,
-                )?,
-                "pause",
-            ),
-            AgentTransition::Resume => (
-                arkret_event_draft::build_agent_resume_intent(
-                    agent,
-                    executor,
-                    scope,
-                    self.delegation.clone(),
-                    at,
-                )?,
-                "resume",
-            ),
+        let intent = match transition {
+            AgentTransition::Pause => arkret_event_draft::build_agent_pause_intent(
+                agent,
+                executor,
+                scope,
+                self.delegation.clone(),
+                None,
+                at,
+            )?,
+            AgentTransition::Resume => arkret_event_draft::build_agent_resume_intent(
+                agent,
+                executor,
+                scope,
+                self.delegation.clone(),
+                at,
+            )?,
         };
         let event = sign(
             intent.author_with_digest_suite(arkret::canonical::DigestSuite::Sha256)?,
@@ -3104,32 +3098,16 @@ impl AgentRuntimeSession {
             principal.device_signing_key.to_bytes(),
         )?;
         let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
-        let body = match transition {
-            AgentTransition::Pause => serde_json::to_value(
-                arkret_models_collaboration::agent_operations::AgentPauseRequestBody {
-                    reason: None,
-                    lifecycle_event: submission,
-                },
-            )?,
-            AgentTransition::Resume => serde_json::to_value(
-                arkret_models_collaboration::agent_operations::AgentResumeRequestBody {
-                    lifecycle_event: submission,
-                },
-            )?,
+        let outcome: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(
+            expect_json(
+                controller.post("/_arkret/self/events").json(&submission),
+                StatusCode::OK,
+            )
+            .await?,
+        )?;
+        let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+            bail!("lifecycle Event rejected")
         };
-        let outcome: arkret_models_collaboration::agent_operations::AgentOperationStatusView =
-            serde_json::from_value(
-                expect_json(
-                    controller
-                        .post(&format!(
-                            "/_arkret/self/agents/{}/{path}",
-                            self.agent_account.principal_id
-                        ))
-                        .json(&body),
-                    StatusCode::OK,
-                )
-                .await?,
-            )?;
         let committed = controller
             .sdk()
             .committed_event_get(&event.event_id)
@@ -3144,7 +3122,15 @@ impl AgentRuntimeSession {
                 && committed.reducer_input() == Some(&event),
             "the controller must resolve the exact lifecycle Event and its Agent PCR Commit"
         );
-        Ok(outcome.status)
+        ensure!(&commit == committed.commit());
+        Ok(match transition {
+            AgentTransition::Pause => {
+                arkret_models_collaboration::agent_operations::AgentLifecycleState::Paused
+            }
+            AgentTransition::Resume => {
+                arkret_models_collaboration::agent_operations::AgentLifecycleState::Active
+            }
+        })
     }
 }
 

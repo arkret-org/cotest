@@ -370,16 +370,8 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     )?;
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/pause",
-                agent.agent_account.principal_id
-            ))
-            .json(
-                &arkret_models_collaboration::agent_operations::AgentPauseRequestBody {
-                    reason: None,
-                    lifecycle_event: EventAdmissionSubmission::new(paused),
-                },
-            ),
+            .post("/_arkret/self/events")
+            .json(&EventAdmissionSubmission::new(paused)),
         StatusCode::OK,
     )
     .await?;

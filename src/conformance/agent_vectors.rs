@@ -923,9 +923,6 @@ fn agent_transition(state: AgentState, op: &str) -> std::result::Result<AgentSta
 pub fn run_agent_controller_lifecycle_vector() -> Result<()> {
     // Verify lifecycle op-id spelling first.
     for op in [
-        arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_PAUSE_V1,
-        arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RESUME_V1,
-        arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_DEACTIVATE_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1,
@@ -937,13 +934,6 @@ pub fn run_agent_controller_lifecycle_vector() -> Result<()> {
         {
             bail!("agent op id `{op}` lost canonical namespace");
         }
-    }
-    if arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_DEACTIVATE_V1
-        != "ak.self.agent.command.deactivate.v1"
-    {
-        bail!(
-            "arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_DEACTIVATE_V1 spelling drifted: arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_DEACTIVATE_V1"
-        );
     }
 
     // Happy path: active → paused → active → deactivated terminal.

@@ -13,10 +13,6 @@ use arkret_models_collaboration::events_payloads::{
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
     FoundingDeviceKeyPurpose, SignatureMaterial, device_authorize_payload_digest,
 };
-use arkret_models_crypto::{
-    AlgorithmPrekeys, KeyOperationSignature, KeysUploadFields, KeysUploadRequestBody,
-    keys_upload_signing_input,
-};
 use arkret_models_identity::{
     IdentityBindingPurpose, IdentityCreationControlProofKind, PCR_GENESIS_UNIT_KINDS,
     PrincipalRegistrationAnchor, UnsignedIdentityCreationControlProof,
@@ -26,12 +22,12 @@ use arkret_signatures::webvh::{
     PreparedPrincipalInception, PrincipalInceptionInput, prepare_principal_inception,
     sign_identity_creation_control_proof, sign_registration_did_evidence_draft,
 };
-use arkret_wire::{Base64UrlString, Hash, IdempotencyKey, NonEmptyString};
+use arkret_wire::{Hash, IdempotencyKey, NonEmptyString};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -184,10 +180,6 @@ pub async fn spawn_with_harness_account_authority_at(
     extra_env: &[(&str, &str)],
 ) -> Result<ArkretServer> {
     ArkretServer::spawn_with_database_url(name, database_url, extra_env).await
-}
-
-fn test_device_record_signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[0x52; 32])
 }
 
 async fn install_test_principal_control_document(
@@ -631,82 +623,6 @@ pub async fn principal_control_head_with_pending_events(
         .last()
         .map(|item| item.commit().commit_id.clone())
         .context("PCR has no accepted RealmCommit")
-}
-pub fn signed_keys_upload_body(
-    actor: &str,
-    device_id: &str,
-    signing_key: &SigningKey,
-    one_time_keys: Value,
-    fallback_keys: Value,
-) -> Result<KeysUploadRequestBody> {
-    let one_time_keys = signed_algorithm_key_records(actor, one_time_keys, false)?;
-    let fallback_keys = signed_algorithm_key_records(actor, fallback_keys, true)?;
-    let unsigned = KeysUploadFields {
-        device_id: DeviceId::new(device_id.to_owned()).context("invalid keys/upload device id")?,
-        one_time_keys,
-        fallback_keys,
-    };
-    let signing_input = keys_upload_signing_input(&unsigned)?;
-    let signature = signing_key.sign(&signing_input);
-    Ok(unsigned.into_signed(KeyOperationSignature {
-        kid: NonEmptyString::new(format!("{actor}#{device_id}")).unwrap(),
-        signature_algorithm: Some(NonEmptyString::new("Ed25519").unwrap()),
-        signature: Base64UrlString::new(URL_SAFE_NO_PAD.encode(signature.to_bytes())).unwrap(),
-    }))
-}
-
-fn signed_algorithm_key_records(
-    actor: &str,
-    records: Value,
-    fallback: bool,
-) -> Result<AlgorithmPrekeys> {
-    let Value::Object(records) = records else {
-        anyhow::bail!("keys/upload key records must be an object");
-    };
-    let signing_key = test_device_record_signing_key();
-    records
-        .into_iter()
-        .map(|(record_id, record)| {
-            let Value::Object(mut record) = record else {
-                anyhow::bail!("keys/upload record `{record_id}` must be an object");
-            };
-            let algorithm = record
-                .get("algorithm")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-                .or_else(|| record_id.split_once(':').map(|(value, _)| value.to_owned()))
-                .context("keys/upload record has no algorithm")?;
-            let key_id = record
-                .get("key_id")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-                .or_else(|| record_id.split_once(':').map(|(_, value)| value.to_owned()))
-                .unwrap_or_else(|| record_id.clone());
-            record
-                .get("key")
-                .and_then(Value::as_str)
-                .context("keys/upload record has no key")?;
-            record.insert("algorithm".to_owned(), json!(algorithm));
-            record.insert("key_id".to_owned(), json!(key_id));
-            if fallback {
-                record.insert("fallback".to_owned(), json!(true));
-            }
-            let signed_fields = Value::Object(record.clone());
-            let signature_input = canonical_json_bytes(&signed_fields)?;
-            record.insert(
-                "signature".to_owned(),
-                json!({
-                    "kid": format!("{actor}#device-record-key"),
-                    "signature_algorithm": "Ed25519",
-                    "signature": URL_SAFE_NO_PAD.encode(signing_key.sign(&signature_input).to_bytes()),
-                }),
-            );
-            let record = serde_json::from_value(Value::Object(record))
-                .with_context(|| format!("parse typed keys/upload record `{record_id}`"))?;
-            let record_id = NonEmptyString::new(record_id).map_err(anyhow::Error::msg)?;
-            Ok((record_id, record))
-        })
-        .collect()
 }
 
 struct TestDeviceAuthorizationBootstrap {

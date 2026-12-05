@@ -8,7 +8,6 @@ use anyhow::{Context, Result};
 use arkret_models_identity::account::{
     AccountDataDeleteRequestBody, AccountDataReplaceRequestBody,
 };
-use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -16,7 +15,6 @@ use crate::harness::{
     ArkretServer, TestActorClient, expect_json, message_create_text_payload_for_strand,
     parse_strand_id,
 };
-use crate::scenarios::identity_test_support::signed_keys_upload_body;
 
 const KEYS_DEVICE_ID: &str = "ak:device:01904100-0000-7000-8000-0000000000a1";
 
@@ -25,22 +23,8 @@ pub async fn run(
     dev_client: &TestActorClient,
     event_client: &TestActorClient,
 ) -> Result<(TestActorClient, String, String)> {
-    // The bootstrap already authorized the founding device; sign the upload
-    // with its provisioned key.
-    let device_key = dev_client
-        .principal
-        .as_ref()
-        .context("client carries its provisioned principal")?
-        .device_signing_key
-        .clone();
     let (actor, realm_id, message_event_id) = submit_adapter_event(server, event_client).await?;
-    upload_and_inspect_keys(
-        server,
-        dev_client.expect_dev_bearer(),
-        &dev_client.actor,
-        &device_key,
-    )
-    .await?;
+    inspect_device_directory(server, dev_client.expect_dev_bearer(), &dev_client.actor).await?;
     Ok((actor, realm_id, message_event_id))
 }
 
@@ -419,36 +403,12 @@ async fn advance_read_cursor_to(
     Ok(())
 }
 
-async fn upload_and_inspect_keys(
+async fn inspect_device_directory(
     server: &ArkretServer,
     token: &str,
     actor_id: &str,
-    device_key: &SigningKey,
 ) -> Result<()> {
     let actor_core_id = crate::harness::actor_core_id(actor_id)?;
-    let upload_keys = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/upload"))
-            .bearer_auth(token)
-            .json(&signed_keys_upload_body(
-                actor_id,
-                KEYS_DEVICE_ID,
-                device_key,
-                json!({
-                    "signed_curve25519:otk1": {
-                        "algorithm": "signed_curve25519",
-                        "key_id": "otk1",
-                        "key": "one-time"
-                    }
-                }),
-                json!({"signed_curve25519:fallback": {"key": "fallback-key"}}),
-            )?),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(upload_keys["one_time_key_counts"]["total"], 1);
-
     let query_keys_value = expect_json(
         server
             .http()
@@ -470,14 +430,6 @@ async fn upload_and_inspect_keys(
     let query_keys: arkret_models_crypto::KeysQueryResponseBody =
         serde_json::from_value(query_keys_value.clone())
             .context("keys/query response is not the closed SDK outcome")?;
-    // `device-lifecycle.md` §8.2 — this is the client-facing self surface. The
-    // client's own authenticated Station verified the origin Station's
-    // attestation and projects the verified values, so the row carries prekeys,
-    // trust algorithms, the `signer_evidence_ref` the client actually uses and
-    // the closed `device_projection` — never the origin proof or the wrapper
-    // whose only job was to verify it. The upload request signature authorizes
-    // the mutation; it is not a prekey algorithm entry and therefore is not
-    // echoed under `algorithms`.
     let account_id = arkret_wire::AccountId::new(
         arkret_identifiers::DidCoreId::new(actor_core_id.clone())?,
         server.service_id().clone(),
@@ -500,7 +452,6 @@ async fn upload_and_inspect_keys(
     assert_eq!(
         row_members,
         std::collections::BTreeSet::from([
-            "algorithms".to_owned(),
             "device_projection".to_owned(),
             "signer_evidence_ref".to_owned(),
             "trust_algorithms".to_owned(),
@@ -614,29 +565,5 @@ async fn upload_and_inspect_keys(
             "self keys/query outcome accepted an origin proof shell member `{shell}`"
         );
     }
-    // The typed DTO is the contract: a row that is not the closed verified
-    // projection fails to decode rather than being consumed as a partial one.
-    let claimed = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/keys/claim"))
-            .bearer_auth(token)
-            .json(&arkret_models_crypto::KeysClaimRequestBody {
-                one_time_keys: vec![arkret_models_crypto::AccountDeviceAlgorithmEntry {
-                    account_id: account_id.clone(),
-                    device_algorithms: std::collections::BTreeMap::from([(
-                        arkret_identifiers::DeviceId::new(KEYS_DEVICE_ID)?,
-                        arkret_wire::NonEmptyString::new("signed_curve25519")
-                            .map_err(anyhow::Error::msg)?,
-                    )]),
-                }],
-            }),
-        StatusCode::OK,
-    )
-    .await?;
-    assert_eq!(
-        claimed["one_time_keys"][0]["device_keys"][KEYS_DEVICE_ID]["signed_curve25519"]["key"],
-        "one-time"
-    );
     Ok(())
 }

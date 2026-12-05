@@ -1630,7 +1630,7 @@ async fn unlock(
         signature_proof: KeyBackupUnlockSignatureProof {
             verification_method: method.clone(),
             signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
-            signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
+            signature: Base64UrlString::new("A".repeat(86)).map_err(anyhow::Error::msg)?,
         },
     };
     let signature = SigningKey::from_bytes(&seed).sign(&proof.signing_payload_bytes()?);
@@ -1690,7 +1690,7 @@ async fn recovery_session_unlock(
         signature_proof: KeyBackupUnlockSignatureProof {
             verification_method: recovery_method.clone(),
             signature_algorithm: KeyBackupSignatureAlgorithm::Ed25519,
-            signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
+            signature: Base64UrlString::new("A".repeat(86)).map_err(anyhow::Error::msg)?,
         },
     };
     let signature = SigningKey::from_bytes(&recovery_seed).sign(&proof.signing_payload_bytes()?);

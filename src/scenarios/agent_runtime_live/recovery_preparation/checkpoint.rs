@@ -146,7 +146,7 @@ pub(super) async fn rejected_progress(
         arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::MlsHistoryRecovery>::new(
             ScopeRef::realm(agent.agent_pcr.clone()),
             ActorId::account(agent.agent_account.clone()),
-            checkpoint.clone(),
+            arkret_models_crypto::HistoryRecoveryProgress::Endpoint(checkpoint.clone()),
         )?
         .with_executed_by(ActorId::account(agent.controller_account.clone()))
         .with_authorization_ref(

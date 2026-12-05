@@ -1,9 +1,6 @@
 //! Real replacement handles, exact authorization dots and superseded sessions.
 
-use arkret_models_collaboration::agent_operations::{
-    AgentDeactivateRequestBody, AgentPauseRequestBody, AgentRenewPairingRequestBody,
-    AgentResumeRequestBody, AgentView,
-};
+use arkret_models_collaboration::agent_operations::{AgentRenewPairingRequestBody, AgentView};
 use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 use serde_json::Value;
 
@@ -173,26 +170,11 @@ pub(super) async fn lifecycle(
         &method,
         principal.device_signing_key.to_bytes(),
     )?);
-    let url = format!(
-        "/_arkret/self/agents/{}/{action}",
-        agent.agent_account.principal_id
-    );
-    let bytes = match action {
-        "pause" => arkret_canonical::canonical_json_bytes(&AgentPauseRequestBody {
-            reason: None,
-            lifecycle_event: submission,
-        })?,
-        "resume" => arkret_canonical::canonical_json_bytes(&AgentResumeRequestBody {
-            lifecycle_event: submission,
-        })?,
-        _ => arkret_canonical::canonical_json_bytes(&AgentDeactivateRequestBody {
-            reason: None,
-            lifecycle_event: submission,
-        })?,
-    };
+    let url = "/_arkret/self/events";
+    let bytes = arkret_canonical::canonical_json_bytes(&submission)?;
     expect_json(
         controller
-            .post(&url)
+            .post(url)
             .header("Content-Type", "application/json")
             .body(bytes),
         StatusCode::OK,

@@ -9,8 +9,8 @@ async fn blob_storage_classification_survives_restart() -> Result<()> {
 
 #[tokio::test]
 #[serial]
-async fn key_upload_query_and_claim_edges_are_enforced() -> Result<()> {
-    cotest::scenarios::delivery_media::key_upload_query_and_claim_edges_are_enforced().await
+async fn device_directory_requires_authentication() -> Result<()> {
+    cotest::scenarios::delivery_media::device_directory_requires_authentication().await
 }
 
 #[tokio::test]

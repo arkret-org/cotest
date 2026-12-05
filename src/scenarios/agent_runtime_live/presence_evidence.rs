@@ -264,16 +264,8 @@ pub(super) async fn run_native() -> Result<()> {
     )?;
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/deactivate",
-                agent.agent_account.principal_id
-            ))
-            .json(
-                &arkret_models_collaboration::agent_operations::AgentDeactivateRequestBody {
-                    reason: None,
-                    lifecycle_event: arkret_wire::EventAdmissionSubmission::new(deactivated),
-                },
-            ),
+            .post("/_arkret/self/events")
+            .json(&arkret_wire::EventAdmissionSubmission::new(deactivated)),
         StatusCode::OK,
     )
     .await?;

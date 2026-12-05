@@ -1,9 +1,7 @@
 //! Actual controller transitions and the terminal runtime-session barrier.
 
 use arkret_models_collaboration::agent_operations::{
-    AgentDeactivateRequestBody, AgentLifecycleState, AgentOperationStatusView,
-    AgentPauseRequestBody, AgentReadinessBlocker, AgentReadinessState, AgentResumeRequestBody,
-    AgentView,
+    AgentLifecycleState, AgentReadinessBlocker, AgentReadinessState, AgentView,
 };
 
 use super::*;
@@ -58,19 +56,7 @@ fn request(
         principal.device_signing_key.to_bytes(),
     )?;
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
-    let bytes = match action {
-        "pause" => arkret_canonical::canonical_json_bytes(&AgentPauseRequestBody {
-            reason: None,
-            lifecycle_event: submission,
-        })?,
-        "resume" => arkret_canonical::canonical_json_bytes(&AgentResumeRequestBody {
-            lifecycle_event: submission,
-        })?,
-        _ => arkret_canonical::canonical_json_bytes(&AgentDeactivateRequestBody {
-            reason: None,
-            lifecycle_event: submission,
-        })?,
-    };
+    let bytes = arkret_canonical::canonical_json_bytes(&submission)?;
     Ok((event, bytes))
 }
 
@@ -94,23 +80,26 @@ async fn accepted(
     url: &str,
     action: &str,
     expected: AgentLifecycleState,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, arkret_wire::RealmCommit)> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
     let (event, bytes) = request(controller, agent, action)?;
-    let outcome: AgentOperationStatusView = serde_json::from_value(
+    let outcome: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
-                .post(&format!(
-                    "/_arkret/self/agents/{}/{action}",
-                    agent.agent_account.principal_id
-                ))
+                .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
                 .body(bytes.clone()),
             StatusCode::OK,
         )
         .await?,
     )?;
-    ensure!(outcome.status == expected);
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted {
+        status: arkret_wire::AuthorityCommitStatus::Committed,
+        commit: returned,
+    } = outcome
+    else {
+        bail!("lifecycle Event rejected")
+    };
     let after = acceptance_rows_with_agent_stores(url, true).await?;
     let persisted = after["canonical_events"]
         .as_array()
@@ -129,6 +118,7 @@ async fn accepted(
         .find(|row| row["commit_json"]["event_ref"].as_str() == Some(event.event_id.as_str()))
         .context("original lifecycle Event has no covering Commit")?;
     let commit: arkret_wire::RealmCommit = serde_json::from_value(covering["commit_json"].clone())?;
+    ensure!(returned == commit);
     commit.validate_content_address()?;
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     ensure!(
@@ -163,33 +153,31 @@ async fn accepted(
     println!(
         "[agent-lifecycle] transition={action} exact_original_event_commit=1 single_accepted_event=1 orthogonal_projection=1"
     );
-    Ok(bytes)
+    Ok((bytes, returned))
 }
 
 async fn replay_lifecycle(
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
     url: &str,
-    bytes: &[u8],
+    original: &(Vec<u8>, arkret_wire::RealmCommit),
     current: AgentLifecycleState,
     action: &str,
-    original: AgentLifecycleState,
 ) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
-    let outcome: AgentOperationStatusView = serde_json::from_value(
+    let outcome: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
-                .post(&format!(
-                    "/_arkret/self/agents/{}/{action}",
-                    agent.agent_account.principal_id
-                ))
+                .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
-                .body(bytes.to_vec()),
+                .body(original.0.clone()),
             StatusCode::OK,
         )
         .await?,
     )?;
-    ensure!(outcome.status == original);
+    ensure!(
+        matches!(outcome, arkret_wire::AuthoritySubmitResponseBody::Accepted { status: arkret_wire::AuthorityCommitStatus::Duplicate, commit } if commit == original.1)
+    );
     ensure!(acceptance_rows_with_agent_stores(url, true).await? == before);
     ensure!(view(controller, agent).await?.agent.lifecycle == current);
     println!(
@@ -208,10 +196,7 @@ async fn refused(
     let before = acceptance_rows_with_agent_stores(url, true).await?;
     let (_, bytes) = request(controller, agent, action)?;
     let response = controller
-        .post(&format!(
-            "/_arkret/self/agents/{}/{action}",
-            agent.agent_account.principal_id
-        ))
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
         .body(bytes)
         .send()
@@ -219,11 +204,12 @@ async fn refused(
     ensure!(response.status().is_client_error());
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem
-            .extensions
-            .get("reason_code")
-            .and_then(serde_json::Value::as_str)
-            == Some(reason),
+        problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+            && problem
+                .extensions
+                .get("reason_code")
+                .and_then(serde_json::Value::as_str)
+                == Some(reason),
         "{action} refusal missed {reason}: {problem:?}"
     );
     ensure!(
@@ -277,7 +263,6 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         &pause_request,
         AgentLifecycleState::Paused,
         "pause",
-        AgentLifecycleState::Paused,
     )
     .await?;
     refused(
@@ -316,7 +301,6 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         &pause_request,
         AgentLifecycleState::Active,
         "pause",
-        AgentLifecycleState::Paused,
     )
     .await?;
     let (_, bytes) = request(&controller, &agent, "deactivate")?;
@@ -325,10 +309,7 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     bundle["grant_revocations"] = json!([]);
     let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
     let response = controller
-        .post(&format!(
-            "/_arkret/self/agents/{}/deactivate",
-            agent.agent_account.principal_id
-        ))
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(&bundle)?)
         .send()
@@ -357,7 +338,6 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         &pause_request,
         AgentLifecycleState::Deactivated,
         "pause",
-        AgentLifecycleState::Paused,
     )
     .await?;
     replay_lifecycle(
@@ -367,12 +347,11 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
         &deactivate_request,
         AgentLifecycleState::Deactivated,
         "deactivate",
-        AgentLifecycleState::Deactivated,
     )
     .await?;
-    let mut changed: serde_json::Value = serde_json::from_slice(&pause_request)?;
+    let mut changed: serde_json::Value = serde_json::from_slice(&pause_request.0)?;
     let proof = changed
-        .pointer_mut("/lifecycle_event/event/producer_proof/jws")
+        .pointer_mut("/event/producer_proof/jws")
         .context("original controller proof")?;
     let mut bytes = proof.as_str().context("original JWS")?.as_bytes().to_vec();
     let position = bytes
@@ -384,10 +363,7 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     *proof = json!(String::from_utf8(bytes)?);
     let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
     let response = controller
-        .post(&format!(
-            "/_arkret/self/agents/{}/pause",
-            agent.agent_account.principal_id
-        ))
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(&changed)?)
         .send()
@@ -448,9 +424,7 @@ fn registry_bindings() -> Result<()> {
         .and_then(serde_json::Value::as_array)
         .context("normative operation registry")?;
     for token in [
-        ServiceOperationId::SELF_AGENT_COMMAND_PAUSE_V1,
-        ServiceOperationId::SELF_AGENT_COMMAND_RESUME_V1,
-        ServiceOperationId::SELF_AGENT_COMMAND_DEACTIVATE_V1,
+        ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1,
         ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
@@ -477,6 +451,6 @@ fn registry_bindings() -> Result<()> {
             "lifecycle DTO binding differs from normative registry: {token}"
         );
     }
-    println!("[agent-lifecycle] normative_registry_exact_operation_http_dto_bindings=7");
+    println!("[agent-lifecycle] normative_registry_exact_operation_http_dto_bindings=5");
     Ok(())
 }

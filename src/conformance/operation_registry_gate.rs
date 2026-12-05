@@ -2416,13 +2416,13 @@ mod tests {
 
     #[test]
     fn regex_alternative_group_expands_to_literal_paths() {
-        let line = r#"url.pathname.match(/^\/_arkret\/self\/agents\/([^/]+)\/(pause|resume)$/)"#;
+        let line = r#"url.pathname.match(/^\/_arkret\/self\/agents\/([^/]+)\/(participation|renew-pairing)$/)"#;
         let paths = extract_regex_path_candidates(line);
         assert_eq!(
             paths,
             vec![
-                "/_arkret/self/agents/{wildcard}/pause",
-                "/_arkret/self/agents/{wildcard}/resume",
+                "/_arkret/self/agents/{wildcard}/participation",
+                "/_arkret/self/agents/{wildcard}/renew-pairing",
             ]
         );
     }
@@ -2440,12 +2440,12 @@ mod tests {
             );
         }
         let line =
-            r#"page.route(/\/_arkret\/self\/agents\/([^/]+)\/(pause|resume)(?:\?.*)?$/, handler)"#;
+            r#"page.route(/\/_arkret\/self\/agents\/([^/]+)\/(participation|renew-pairing)(?:\?.*)?$/, handler)"#;
         assert_eq!(
             extract_regex_path_candidates(line),
             vec![
-                "/_arkret/self/agents/{wildcard}/pause",
-                "/_arkret/self/agents/{wildcard}/resume",
+                "/_arkret/self/agents/{wildcard}/participation",
+                "/_arkret/self/agents/{wildcard}/renew-pairing",
             ]
         );
     }

@@ -107,9 +107,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
         "ak.self.agent.command.provision.v1",
         "ak.self.agent.read.list.v1",
         "ak.self.agent.resource.get.v1",
-        "ak.self.agent.command.pause.v1",
-        "ak.self.agent.command.resume.v1",
-        "ak.self.agent.command.deactivate.v1",
+        "ak.self.events.command.submit.v1",
         "ak.self.agent.command.renew_pairing.v1",
         "ak.self.agent.sidecar.command.ensure.v1",
     ] {

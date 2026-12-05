@@ -367,16 +367,8 @@ pub async fn run_agent_pairing_expiry_production()
     )?;
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/deactivate",
-                agent.agent_account.principal_id
-            ))
-            .json(
-                &arkret_models_collaboration::agent_operations::AgentDeactivateRequestBody {
-                    reason: None,
-                    lifecycle_event: arkret_wire::EventAdmissionSubmission::new(event),
-                },
-            ),
+            .post("/_arkret/self/events")
+            .json(&arkret_wire::EventAdmissionSubmission::new(event)),
         StatusCode::OK,
     )
     .await?;

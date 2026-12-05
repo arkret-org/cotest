@@ -833,9 +833,6 @@ async fn lifecycle_refusals(
     controller: &crate::harness::TestActorClient,
     agent: &super::AgentRuntimeSession,
 ) -> Result<()> {
-    use arkret_models_collaboration::agent_operations::{
-        AgentDeactivateRequestBody, AgentPauseRequestBody, AgentResumeRequestBody,
-    };
     use arkret_wire::{ActorId, ErrorCode, EventAdmissionSubmission, ReasonCode, ScopeRef};
 
     use crate::harness::expect_json;
@@ -868,14 +865,8 @@ async fn lifecycle_refusals(
     let pause_started = std::time::Instant::now();
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/pause",
-                agent.agent_account.principal_id
-            ))
-            .json(&AgentPauseRequestBody {
-                reason: None,
-                lifecycle_event: EventAdmissionSubmission::new(paused),
-            }),
+            .post("/_arkret/self/events")
+            .json(&EventAdmissionSubmission::new(paused)),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -913,13 +904,8 @@ async fn lifecycle_refusals(
     )?;
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/resume",
-                agent.agent_account.principal_id
-            ))
-            .json(&AgentResumeRequestBody {
-                lifecycle_event: EventAdmissionSubmission::new(resumed),
-            }),
+            .post("/_arkret/self/events")
+            .json(&EventAdmissionSubmission::new(resumed)),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -992,14 +978,8 @@ async fn lifecycle_refusals(
     let deactivate_started = std::time::Instant::now();
     expect_json(
         controller
-            .post(&format!(
-                "/_arkret/self/agents/{}/deactivate",
-                agent.agent_account.principal_id
-            ))
-            .json(&AgentDeactivateRequestBody {
-                reason: None,
-                lifecycle_event: EventAdmissionSubmission::new(deactivated),
-            }),
+            .post("/_arkret/self/events")
+            .json(&EventAdmissionSubmission::new(deactivated)),
         reqwest::StatusCode::OK,
     )
     .await?;

@@ -262,10 +262,6 @@ async fn witness(
         row.is_usable_in_generation(generation),
         "C returned a fenced or noncurrent Device generation"
     );
-    ensure!(
-        row.algorithms.is_empty(),
-        "finite consent disclosed prekeys"
-    );
     // This independently fetched, method-native history verifies C's original
     // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let evidence = AccountDeviceSignerEvidence {
