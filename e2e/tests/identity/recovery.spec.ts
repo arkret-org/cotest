@@ -268,7 +268,7 @@ test.describe("account recovery", () => {
       const grantHeaders = (method: string, url: string) =>
         selfPathHeadersForDpopSession(session, method, url);
 
-      const policyUrl = `${colandBaseUrl()}/_arkret/root/identity/recovery-policy`;
+      const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
       await expect
         .poll(
           async () => {
@@ -339,7 +339,7 @@ test.describe("account recovery", () => {
 
     // The recovery-policy GET surface MUST be routed and MUST report null
     // active policy for a brand-new principal (fail-closed default, §7.11).
-    const policyUrl = `${colandBaseUrl()}/_arkret/root/identity/recovery-policy`;
+    const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
     const getResp = await request.get(policyUrl, {
       headers: authHeaders(token, "GET", policyUrl),
     });

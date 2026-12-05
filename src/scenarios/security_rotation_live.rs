@@ -2142,7 +2142,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
     );
     let active: arkret_models_crypto::RecoveryPolicyStatusView = serde_json::from_value(
         expect_json(
-            client_b.get("/_arkret/root/identity/recovery-policy"),
+            client_b.get("/_arkret/self/recovery-policy"),
             StatusCode::OK,
         )
         .await?,
@@ -2309,7 +2309,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
     let session: RecoverySession = serde_json::from_value(
         expect_json(
             client
-                .post("/_arkret/root/identity/recovery-sessions")
+                .post("/_arkret/self/recovery-sessions")
                 .json(&create),
             StatusCode::CREATED,
         )
@@ -2362,7 +2362,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
             expect_json(
                 client
                     .post(&format!(
-                        "/_arkret/root/identity/recovery-sessions/{}/proofs",
+                        "/_arkret/self/recovery-sessions/{}/proofs",
                         session.recovery_session_id
                     ))
                     .json(&submit),
@@ -2380,7 +2380,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
     let verified: RecoverySession = serde_json::from_value(
         expect_json(
             client.get(&format!(
-                "/_arkret/root/identity/recovery-sessions/{}",
+                "/_arkret/self/recovery-sessions/{}",
                 session.recovery_session_id
             )),
             StatusCode::OK,

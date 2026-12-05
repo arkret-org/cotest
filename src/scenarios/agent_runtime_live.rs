@@ -1210,7 +1210,7 @@ async fn approved_recipient(
 ) -> Result<[u8; 32]> {
     let policy: arkret_models_crypto::RecoveryPolicyStatusView = serde_json::from_value(
         expect_json(
-            controller.get("/_arkret/root/identity/recovery-policy"),
+            controller.get("/_arkret/self/recovery-policy"),
             StatusCode::OK,
         )
         .await?,

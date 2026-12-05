@@ -309,7 +309,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       expectSuccessfulOperation(
         responses,
         "POST",
-        "/_arkret/root/identity/recovery-sessions",
+        "/_arkret/self/recovery-sessions",
       );
       expectSuccessfulPathMatch(
         responses,

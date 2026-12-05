@@ -37,7 +37,7 @@ test("@fully-implemented calendar schedule and RSVP survive the canonical Strand
     ["/_arkret/gate/account/session-grants/refresh", "refresh"],
     ["/_arkret/self/account/viewer", "viewer"],
     ["/_arkret/self/account/current-principal", "principal"],
-    ["/_arkret/root/identity/recovery-policy", "recovery"],
+    ["/_arkret/self/recovery-policy", "recovery"],
   ]);
   const flow = await openDpopUserPage(
     browser,
@@ -82,7 +82,7 @@ test("@fully-implemented calendar schedule and RSVP survive the canonical Strand
         const paths = performance.getEntriesByType("resource").map(entry => new URL(entry.name, window.location.href).pathname);
         return {
           principalReads: paths.filter(path => path === "/_arkret/self/account/current-principal").length,
-          recoveryPolicyReads: paths.filter(path => path === "/_arkret/root/identity/recovery-policy").length,
+          recoveryPolicyReads: paths.filter(path => path === "/_arkret/self/recovery-policy").length,
         };
       });
       // Report product states only. The status detail may include private data.

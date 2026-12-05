@@ -88,7 +88,7 @@ pub(crate) async fn prepare_native(
     let session: RecoverySession = serde_json::from_value(
         expect_json(
             candidate.get(&format!(
-                "/_arkret/root/identity/recovery-sessions/{}",
+                "/_arkret/self/recovery-sessions/{}",
                 session.recovery_session_id
             )),
             reqwest::StatusCode::OK,

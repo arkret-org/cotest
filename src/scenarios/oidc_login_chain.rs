@@ -44,7 +44,7 @@ pub async fn canonical_oidc_login_chain_api_migration() -> Result<()> {
             == format!("{origin}/_arkret/gate/account"),
         "gate origin mismatch"
     );
-    let path = "/_arkret/root/identity/recovery-policy";
+    let path = "/_arkret/self/recovery-policy";
     let active: arkret_models_crypto::RecoveryPolicyStatusView = client.sdk().get(path).await?;
     ensure!(
         serde_json::to_value(active)?.get("active_policy").is_some(),

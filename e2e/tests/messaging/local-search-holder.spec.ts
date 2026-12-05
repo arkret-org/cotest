@@ -66,7 +66,7 @@ async function runHolderRevocation(
         // A plaintext-only account need not have an active recovery policy.
         // Establish its first policy and backup through the full Settings
         // custody-confirmation flow before requiring SecurityRotation.
-        const policyUrl = `${colandBaseUrl()}/_arkret/root/identity/recovery-policy`;
+        const policyUrl = `${colandBaseUrl()}/_arkret/self/recovery-policy`;
         const policy = await request.get(policyUrl, {
           headers: selfPathHeadersForDpopSession(owner, "GET", policyUrl),
         });

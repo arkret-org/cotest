@@ -60,7 +60,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
   test(`Agent creation persists accepted avatar: ${mode} @fully-implemented`, async ({ jointUsers, agentClient, request }) => {
     let user = agentClient.user;
     let page = user.page;
-    const policyUrl = new URL("/_arkret/root/identity/recovery-policy", user.serverUrl).toString();
+    const policyUrl = new URL("/_arkret/self/recovery-policy", user.serverUrl).toString();
     const controllerPolicy = async () => {
       const session = { ...jointUsers.aliceSession, grantJwt: await user.currentSessionGrant() };
       const response = await request.get(policyUrl, {

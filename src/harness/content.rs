@@ -76,7 +76,7 @@ pub async fn prepare_device(
     .await?;
     let status: RecoveryPolicyStatusView = serde_json::from_value(
         expect_json(
-            client.get("/_arkret/root/identity/recovery-policy"),
+            client.get("/_arkret/self/recovery-policy"),
             reqwest::StatusCode::OK,
         )
         .await?,

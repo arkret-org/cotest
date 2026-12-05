@@ -49,7 +49,7 @@
 4. `PUT /_arkret/self/keys/backups/<backup_id>` 上传 envelope:`{ backup_kind: "secret_storage", encryption.recipient_method: "recovery_public_key", recovery_policy_ref, ciphertext, ciphertext_digest }`
 5. 服务端**只能存** ciphertext,不接受 Recovery Key 词串明文
 6. 断言:
-   - `GET /_arkret/root/identity/recovery-policy` 返回 non-null `active_policy`
+   - `GET /_arkret/self/recovery-policy` 返回 non-null `active_policy`
    - `GET /_arkret/self/keys/backups?backup_kind=secret_storage` 至少 1 条(有本地 account MLS secret 时)
    - metadata **不含** Recovery Key plaintext;此后新材料按 §7.10 自动持续备份
 

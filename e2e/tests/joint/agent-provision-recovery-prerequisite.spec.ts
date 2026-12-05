@@ -80,7 +80,7 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
     });
     for (let attempt = 0; attempt < 2; attempt++) {
       const checked = page.waitForResponse(response => response.request().method() === "GET"
-        && new URL(response.url()).pathname === "/_arkret/root/identity/recovery-policy");
+        && new URL(response.url()).pathname === "/_arkret/self/recovery-policy");
       await page.locator(".agent-admin-provision-button").click();
       const response = await checked;
       expect(response.status()).toBe(200);
@@ -122,7 +122,7 @@ test("Agent creation continues through the four stages with an active recovery p
     await page.locator(".agent-admin-create-open-button").click();
     await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill("recovery-ready");
     const checked = page.waitForResponse(response => response.request().method() === "GET"
-      && new URL(response.url()).pathname === "/_arkret/root/identity/recovery-policy");
+      && new URL(response.url()).pathname === "/_arkret/self/recovery-policy");
     const complete = page.waitForResponse(response => response.status() === 201
       && response.request().method() === "POST"
       && new URL(response.url()).pathname === "/_arkret/self/agents"
