@@ -31,7 +31,11 @@ pub use agent_vectors_production::{
 };
 mod applet_device_scopes;
 mod applet_install;
+mod approval_signature_production;
 pub use applet_device_scopes::{APPLET_DEVICE_SCOPES_ENTRYPOINT, run_applet_device_scopes_suite};
+pub use approval_signature_production::{
+    APPROVAL_SIGNATURE_ENTRYPOINT, run_approval_signature_production_suite,
+};
 mod managed_governance;
 pub mod shared_submission;
 pub use managed_governance::{MANAGED_GOVERNANCE_ENTRYPOINT, run_managed_governance_suite};

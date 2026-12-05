@@ -92,14 +92,13 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 32] = [
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 31] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
     "ak.suite.applet.revoke_saga.v1",
     "ak.suite.auth.session_proof.v1",
     "ak.suite.authority_commit_projection.result_consumption_roles.v1",
-    "ak.suite.authz.approval_signature.v1",
     "ak.suite.blob.content_key.v1",
     "ak.suite.call.force_mute_v1_boundary.v1",
     "ak.suite.capability.lineage_lifetime.v1",
@@ -177,6 +176,14 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
 ];
 
 const RUNNERS: &[(&str, Runner)] = &[
+    (
+        super::APPROVAL_SIGNATURE_ENTRYPOINT,
+        Runner::ProductionCases {
+            run: super::run_approval_signature_production_suite,
+            reviewed_cases: &[&super::approval_signature_production::REVIEWED_CASES],
+            pointers: &["/vectors", "/negative_cases"],
+        },
+    ),
     (
         super::RFC9420_KAT_ENTRYPOINT,
         Runner::ProductionCorpus(super::run_rfc9420_kat_suite),
