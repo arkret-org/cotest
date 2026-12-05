@@ -63,15 +63,14 @@ it does not prevent Coland from compiling independently.
 
 ## Operation coverage inventory
 
-`operation-test-coverage.json` records a coordinated source snapshot. Ordinary
-CI checks the current sibling checkouts by generating a temporary inventory,
-validating operation closure and API-only boundaries, and checking deterministic
-regeneration. Independent sibling `main` updates need not rewrite Cotest's
-committed source hashes. To refresh or verify a coordinated snapshot locally:
+`operation-test-coverage.json` records the allowed uncovered operation IDs. The
+check scans current sibling sources for coverage regressions, unknown operations
+and API-only boundary violations. A detailed report with source locations can
+be written to the ignored artifacts directory:
 
 ```sh
-python scripts/check_operation_test_coverage.py
 python scripts/check_operation_test_coverage.py --check
+python scripts/check_operation_test_coverage.py --check --report artifacts/coverage/operations.json
 ```
 
 ## Realm vs Space
