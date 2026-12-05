@@ -112,6 +112,7 @@ pub(crate) async fn accepted_remote_agent(
     ensure!(
         same_transaction
             && stored == json!(original)
+            && accepted["content_mapping_receipt"] == receipt
             && receipt["original_envelope_digest"] == arkret_canonical::canonical_sha256(&request)?,
         "remote Agent did not retain original Event, request and transaction"
     );
@@ -123,7 +124,7 @@ pub(crate) async fn accepted_remote_agent(
     )?;
     arkret_signatures::verify_ed25519_detached_jws_payload_proof(
         &proof,
-        &arkret_canonical::canonical_json_bytes(&receipt)?,
+        &arkret_models_collaboration::mimi_operations::mimi_content_mapping_receipt_signature_bytes(&receipt)?,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: governor
                 .federation_signing_key()?
