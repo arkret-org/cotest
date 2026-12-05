@@ -116,13 +116,13 @@ test.describe("complete peer Consent", () => {
     const url = `${colandBaseUrl()}/_arkret/self/consent/request`;
     for (const scope of ["voice_call", "video_call", "presence"]) {
       const response = await request.post(url, {
-        headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
+        headers: { ...authHeaders(token, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         data: canonicalJson({ holder_account_id: accountActorId(bob.id).account_id, consent_scope: scope }),
       });
       expect(await expectJsonOk(response, "opaque concrete Consent request")).toEqual({ accepted_for_processing: true });
     }
     const invalid = await request.post(url, {
-      headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
+      headers: { ...authHeaders(token, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       data: canonicalJson({ holder_account_id: accountActorId(bob.id).account_id, consent_scope: "any" }),
     });
     expect(invalid.status()).toBe(422);
@@ -737,7 +737,7 @@ test("complete peer Consent UI clears and regrants one peer while a voice reques
     })).toBeVisible();
     const url = `${colandBaseUrl()}/_arkret/self/consent/request`;
     const requested = await request.post(url, {
-      headers: { ...authHeaders(peerToken, "POST", url), "content-type": "application/json" },
+      headers: { ...authHeaders(peerToken, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       data: canonicalJson({ holder_account_id: accountActorId(flow.user.id).account_id, consent_scope: "voice_call" }),
     });
     expect(await expectJsonOk(requested, "opaque concrete voice request")).toEqual({ accepted_for_processing: true });

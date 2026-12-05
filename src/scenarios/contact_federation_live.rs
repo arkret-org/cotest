@@ -542,6 +542,56 @@ async fn exercise_native_scope_aba_and_frozen_current(
     Ok(())
 }
 
+async fn assert_cross_station_consent_request(
+    requester: &TestActorClient,
+    source: &ActorId,
+    holder: &TestActorClient,
+    holder_account: &arkret_wire::AccountId,
+) -> Result<()> {
+    use crate::scenarios::invite_service_fanout_live::account_data_row;
+    use arkret_models_collaboration::consent_operations::ConsentRequestRequestBody;
+    use arkret_models_collaboration::governance::holder_quarantine::HolderQuarantine;
+    use arkret_wire::{AccountDataKey, ConsentRequestScope};
+
+    let key = arkret_identifiers::new_prefixed_uuid7("consent:");
+    let request = ConsentRequestRequestBody {
+        holder_account_id: holder_account.clone(),
+        consent_scope: ConsentRequestScope::VoiceCall,
+    };
+    let send = |body: &ConsentRequestRequestBody| {
+        requester.post("/_arkret/self/consent/request")
+            .header("Idempotency-Key", &key)
+            .json(body)
+    };
+    let accepted = expect_json(send(&request), StatusCode::OK).await?;
+    ensure!(accepted == serde_json::json!({"accepted_for_processing": true}),
+        "cross-station Consent result exposed the holder disposition");
+    let deadline = Instant::now() + Duration::from_secs(35);
+    let first = loop {
+        if let Ok(row) = account_data_row(holder, AccountDataKey::ACCOUNT_HOLDER_QUARANTINE).await {
+            let cell: HolderQuarantine = serde_json::from_value(row.content.clone())?;
+            cell.validate_holder(holder_account)?;
+            if cell.live_consent_request(source, request.consent_scope).is_some() {
+                break row;
+            }
+        }
+        ensure!(Instant::now() < deadline, "signed cross-station Consent did not reach the holder");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    ensure!(expect_json(send(&request), StatusCode::OK).await? == accepted,
+        "exact Consent retry changed its opaque response");
+    let mut changed = request.clone();
+    changed.consent_scope = ConsentRequestScope::Presence;
+    let conflict = expect_json(send(&changed), StatusCode::CONFLICT).await?;
+    ensure!(conflict["error_code"] == "duplicate_conflict"
+        || conflict["type"].as_str().is_some_and(|value| value.ends_with("duplicate_conflict")),
+        "changed Consent intent did not produce duplicate_conflict");
+    let replayed = account_data_row(holder, AccountDataKey::ACCOUNT_HOLDER_QUARANTINE).await?;
+    ensure!(replayed.revision == first.revision && replayed.content == first.content,
+        "Consent replay or key rebinding changed the holder quarantine");
+    Ok(())
+}
+
 pub async fn normal_round_crosses_two_stations() -> Result<()> {
     let Some(alice_database) = database(GROUP)? else {
         return Ok(());
@@ -577,6 +627,8 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
         standard_client(group.server(0), &coauth, "contact-alice", ALICE_DEVICE).await?;
     let (bob, bob_account) =
         standard_client(group.server(1), &coauth, "contact-bob", BOB_DEVICE).await?;
+    let alice_actor = ActorId::account(alice_account.clone());
+    assert_cross_station_consent_request(&alice, &alice_actor, &bob, &bob_account).await?;
     let locator = issued_locator(&bob).await?;
     ensure!(
         locator.account_id == bob_account,

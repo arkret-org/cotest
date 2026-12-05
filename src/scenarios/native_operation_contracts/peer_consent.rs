@@ -100,11 +100,13 @@ async fn exercise(
         holder_account_id: org.account().clone(),
         consent_scope: ConsentRequestScope::VoiceCall,
     };
+    let request_key = arkret_identifiers::new_prefixed_uuid7("consent:");
     let accepted: ConsentRequestResponseBody = serde_json::from_value(
         expect_json(
             hosting
                 .controller
                 .post("/_arkret/self/consent/request")
+                .header("Idempotency-Key", &request_key)
                 .json(&request),
             reqwest::StatusCode::OK,
         )
@@ -125,6 +127,7 @@ async fn exercise(
             hosting
                 .controller
                 .post("/_arkret/self/consent/request")
+                .header("Idempotency-Key", &request_key)
                 .json(&request),
             reqwest::StatusCode::OK,
         )
