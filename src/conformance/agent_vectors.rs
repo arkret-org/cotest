@@ -210,7 +210,7 @@ pub fn run_agent_provision_vector() -> Result<()> {
             "arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1 spelling drifted: arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1"
         );
     }
-    if CapabilityActionId::SELF_AGENT_COMMAND_PROVISION_V1 != "ak.self.agent.command.provision.v1" {
+    if CapabilityActionId::AGENT_PROVISION_IDENTITY != "ak.agent.provision_identity" {
         bail!("agent provision capability action spelling drifted");
     }
     // The provisioning error matrix MUST include `failed_precondition`

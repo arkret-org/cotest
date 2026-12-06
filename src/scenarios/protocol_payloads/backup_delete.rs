@@ -1,4 +1,4 @@
-//! Terminal `DELETE /_arkret/self/keys/backups/{id}`.
+//! Terminal `POST /_arkret/self/keys/backups/{id}/delete`.
 //!
 //! §7.8.1 made this a high-risk authority: the service issues a durable
 //! single-use challenge, and the client signs the canonical delete-intent
@@ -12,7 +12,7 @@ use arkret_models_crypto::{
     KeysBackupsDeleteChallenge, KeysBackupsIssueDeleteChallengeRequestBody,
 };
 use arkret_wire::{
-    AuditReasonText, Base64UrlString, PayloadProof, PayloadProofPurpose, proof_kind,
+    AuditReasonText, RequestId, PayloadProof, PayloadProofPurpose, proof_kind,
 };
 use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;
@@ -22,7 +22,7 @@ use crate::harness::{ArkretServer, expect_api_error, expect_json};
 use crate::scenarios::identity_test_support::test_principal_root_signing_authority;
 
 pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<()> {
-    let request_id = Base64UrlString::new("Y290ZXN0LWJhY2t1cC1kZWxldGUtMDE".to_owned())
+    let request_id = RequestId::new("ak:request:01964137-0000-7000-8000-000000000020")
         .map_err(|error| anyhow!("delete request_id: {error}"))?;
     let reason = AuditReasonText::new("user_requested")
         .map_err(|error| anyhow!("delete reason: {error}"))?;

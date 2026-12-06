@@ -33,21 +33,15 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
         .as_array()
         .expect("operation registry array")
         .iter()
-        .find(|row| row["operation_id"] == "ak.self.account.command.update_profile.v1")
-        .expect("account profile update operation");
+        .find(|row| row["operation_id"] == "ak.self.events.command.submit.v1")
+        .expect("caller-signed Event submission");
+    assert_eq!(operation["http"], "POST /_arkret/self/events");
+    assert_eq!(operation["idempotency_mechanism"], "canonical_hash");
+    assert_eq!(operation["canonical_hash_input"], "full_body");
+    assert_eq!(operation["retry_safe"], true);
     assert_eq!(
-        operation["idempotency_object_path"],
-        "/profile_event/event/event_id"
-    );
-    assert_eq!(
-        operation["durable_effect"]["event_kinds"],
-        json!(["ak.profile.create", "ak.profile.update"])
-    );
-    assert!(
-        operation["notes"]
-            .as_str()
-            .is_some_and(|notes| notes.contains("holder-signed")
-                && notes.contains("Direct holder proof is required"))
+        operation["request_schema_ref"],
+        "schemas/authority-commit-operations.schema.json#/$defs/self_submit_request_body"
     );
 
     let event_schema: Value = serde_json::from_str(&read(
@@ -76,53 +70,15 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
         identities["$defs"]["account_id"]["additionalProperties"],
         false
     );
-
-    let schema: Value = serde_json::from_str(&read(
-        "arkret/spec/v1/artifacts/schemas/account-operations.schema.json",
-    ))
-    .expect("account operation schema is JSON");
-    let request = &schema["$defs"]["account_update_profile_request_body"];
-    assert_eq!(request["required"], json!(["profile_event"]));
-    assert_eq!(request["additionalProperties"], false);
-    let submission = &schema["$defs"]["account_profile_event_submission"];
-    let branches = submission["allOf"][2]["oneOf"]
-        .as_array()
-        .expect("create-or-update branches");
-    assert_eq!(
-        branches[0]["properties"]["event"]["properties"]["kind"]["const"],
-        "ak.profile.create"
-    );
-    assert_eq!(
-        branches[1]["properties"]["event"]["properties"]["kind"]["const"],
-        "ak.profile.update"
-    );
-    assert_eq!(
-        schema["$defs"]["account_materialized_profile"]["allOf"][1]["required"],
-        json!(["id", "realm_id"])
-    );
 }
 
 #[test]
 fn sdk_keeps_profile_event_closed_and_returns_the_covering_commit() {
     let model = read("arkret-rust-sdk/crates/models-collaboration/src/account_operations.rs");
-    let body = source_between(
-        &model,
-        "pub struct AccountUpdateProfileRequestBody",
-        "impl AccountUpdateProfileRequestBody",
-    );
-    assert!(body.contains("pub profile_event: EventAdmissionSubmission"));
-    assert!(!body.contains("pub patch:"));
-    let validate = source_between(
-        &model,
-        "impl AccountUpdateProfileRequestBody",
-        "event.validate_for_submit_structural()",
-    );
-    assert!(validate.contains("direct holder-authored Event"));
-    assert!(validate.contains("EventKind::ProfileCreate"));
-    assert!(validate.contains("EventKind::ProfileUpdate"));
-    assert!(validate.contains("validate_for_account_self_service"));
-    assert!(validate.contains("object.principal_id.as_ref() != Some(&account.principal_id)"));
-    assert!(validate.contains("object.actor_id.is_some()"));
+    let validator = source_between(&model, "pub fn validate_account_profile_submission(", "\n}");
+    assert!(validator.contains("EventKind::ProfileCreate"));
+    assert!(validator.contains("EventKind::ProfileUpdate"));
+    assert!(validator.contains("validate_for_account_self_service"));
 
     // The create author region is the closed actor_profile_definition, not the
     // materialized object: schema, realm, times and id are reducer outputs.
@@ -163,24 +119,16 @@ fn sdk_keeps_profile_event_closed_and_returns_the_covering_commit() {
     assert!(payload.contains("validate_for_account_self_service"));
     assert!(payload.contains("profile_fields."));
 
-    let outcome = read("arkret-rust-sdk/crates/models-identity/src/account.rs");
-    let outcome = source_between(
-        &outcome,
-        "pub struct AccountUpdateProfileResponseBody",
-        "pub enum CursorRevokeScope",
-    );
-    assert!(outcome.contains("AccountMaterializedProfile"));
-    assert!(outcome.contains("pub commit: arkret_wire::RealmCommit"));
-
-    let client = read("arkret-rust-sdk/crates/http-client/src/endpoints/account.rs");
+    let client = read("arkret-rust-sdk/crates/http-client/src/endpoints/authority.rs");
     let method = source_between(
         &client,
-        "pub async fn account_update_profile(",
-        "pub async fn account_device_pair(",
+        "pub async fn submit_to_realm_authority(",
+        "pub async fn submit_to_peer_authority(",
     );
-    assert!(method.contains("request: &VerifiedSubmission<AccountUpdateProfileRequestBody>"));
+    assert!(method.contains("VerifiedSubmission<SelfAuthoritySubmitRequestBody>"));
     assert!(method.contains("request.validate()?"));
-    assert!(method.contains("self.post(\"/_arkret/self/account/profile\", request)"));
+    assert!(method.contains("/_arkret/self/events"));
+    assert!(method.contains("outcome.validate_for_request(request)?"));
 
     let transport = read("arkret-rust-sdk/crates/http-client/src/request.rs");
     assert!(transport.contains("self.canonical_json_body(self.request(Method::POST"));
@@ -285,19 +233,6 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
 #[test]
 fn service_admits_the_signed_event_through_the_pcr_unit_and_product_authors_the_definition() {
     let service = read("coland/crates/http/src/routing/identity/account.rs");
-    let handler = source_between(
-        &service,
-        "async fn update_profile(",
-        "fn validate_profile_request(",
-    );
-    assert!(handler.contains("profile_event"));
-    assert!(handler.contains("prepare_self_event_transaction"));
-    assert!(handler.contains("admit_actor_profile"));
-    assert!(handler.contains("commit: record.commit"));
-    assert!(!handler.contains("TemporarilyUnavailable"));
-    assert!(!handler.contains("let patch = body.patch"));
-    assert!(!handler.contains("save_account("));
-    assert!(!handler.contains("arkret_signatures::sign_event"));
     let reads = source_between(
         &service,
         "pub(crate) async fn accepted_account_profile(",
@@ -305,7 +240,6 @@ fn service_admits_the_signed_event_through_the_pcr_unit_and_product_authors_the_
     );
     assert!(reads.contains("current_actor_profile"));
     assert!(reads.contains("profile_commit: record.commit"));
-    assert!(!reads.contains("current provider is unavailable"));
 
     // The accountability decision is taken at the accepting Commit inside the
     // PCR unit, against committed identity_accountability rows.
@@ -324,7 +258,8 @@ fn service_admits_the_signed_event_through_the_pcr_unit_and_product_authors_the_
         "pub async fn respond_contact(",
     );
     assert!(authoring.contains("RecoveryMaterialEvidence"));
-    assert!(authoring.contains("profile_event"));
+    assert!(authoring.contains("validate_account_profile_submission"));
+    assert!(authoring.contains("VerifiedSubmission") || authoring.contains("submit_event"));
     assert!(authoring.contains("ActorProfileDefinition"));
     assert!(authoring.contains("author_for_direct_submission"));
     assert!(!authoring.contains("AccountUpdateProfileRequestBody { patch }"));

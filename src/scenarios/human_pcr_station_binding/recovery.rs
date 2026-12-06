@@ -10,7 +10,8 @@ use chrono::Utc;
 use ed25519_dalek::Signer as _;
 
 use crate::harness::{
-    CanonicalJsonBody as _, TestActorClient, event_envelope_for_device, expect_json,
+    CanonicalJsonBody as _, TestActorClient, event_envelope_for_device, expect_api_error,
+    expect_json,
 };
 use crate::scenarios::_helpers::canonical_api::CanonicalApiFixture;
 use crate::scenarios::security_rotation_live::{
@@ -234,6 +235,54 @@ pub(crate) async fn prepare_native(
 }
 
 impl PreparedCandidate {
+    pub(crate) async fn reject_reanchor_authority_mismatch(&self) -> Result<serde_json::Value> {
+        let custody = self
+            .candidate
+            .principal
+            .as_ref()
+            .context("candidate custody")?;
+        let mut receipt = serde_json::to_value(&self.create.recovery_receipt)?;
+        let proof = receipt
+            .as_object_mut()
+            .context("signed RecoveryReceipt must be an object")?
+            .remove("signature_proof")
+            .context("RecoveryReceipt signature proof is absent")?;
+        receipt["policy_version"] =
+            serde_json::json!(self.create.recovery_receipt.policy_version + 1);
+        // Sign structurally valid bytes with conflicting policy bindings. The
+        // normal signer rejects the mismatch before constructing its transcript.
+        let mut transcript = b"ak.identity.recovery_receipt.signature.v1\n".to_vec();
+        transcript.extend(arkret_canonical::canonical_json_bytes(&receipt)?);
+        receipt["signature_proof"] = proof;
+        receipt["signature_proof"]["signature"] =
+            serde_json::to_value(sign(&custody.device_signing_key, &transcript)?)?;
+        let mut request = serde_json::to_value(&self.create)?;
+        request["recovery_receipt"] = receipt;
+        let problem = expect_api_error(
+            self.candidate
+                .post("/_arkret/self/security-transactions")
+                .canonical_json(&request)?,
+            reqwest::StatusCode::CONFLICT,
+            ErrorCode::DEVICE_REANCHOR_AUTHORITY_MISMATCH,
+        )
+        .await?;
+        let session: RecoverySession = serde_json::from_value(
+            expect_json(
+                self.candidate.get(&format!(
+                    "/_arkret/self/recovery-sessions/{}",
+                    self.create.recovery_receipt.recovery_session_id
+                )),
+                reqwest::StatusCode::OK,
+            )
+            .await?,
+        )?;
+        ensure!(
+            session.state == RecoverySessionState::Verified && session.transaction_id.is_none(),
+            "rejected RecoveryReceipt consumed the verified session"
+        );
+        Ok(serde_json::to_value(problem)?)
+    }
+
     pub(crate) async fn submit_native(self) -> Result<CompletedCandidate> {
         let body = SecurityTransactionCreateRequestBody::Recovery(self.create.clone());
         let candidate = &self.candidate;
@@ -391,11 +440,29 @@ async fn prepare_word_policy(
     use crate::scenarios::security_rotation_live::submit_approved_recovery_policy;
     let unapproved = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let refused = submit_approved_recovery_policy(founding, &unapproved).await?;
-    ensure!(refused.status() == reqwest::StatusCode::CONFLICT,
-        "recovery policy without Authority approval returned {}", refused.status());
+    ensure!(
+        refused.status() == reqwest::StatusCode::CONFLICT,
+        "recovery policy without Authority approval returned {}",
+        refused.status()
+    );
     let approved = cotest_test_support::native_content::approved_recovery_policy_submission(
-        &founding.sdk(), event.clone(),
-    ).await?;
+        &founding.sdk(),
+        event.clone(),
+    )
+    .await?;
+    let approval = approved.recovery_policy_approval.as_ref().context(
+        "ak.gate.account.command.issue_recovery_policy_approval.v1 returned no approval",
+    )?;
+    let target =
+        arkret_wire::recovery_policy_approval::RecoveryPolicyApprovalRequestBody::for_event(
+            &event,
+        )?;
+    ensure!(
+        approval.core.target == target
+            && event.actor_id.as_account_id() == Some(&approval.core.account_id)
+            && approval.core.device_id == custody.device_id,
+        "recovery policy approval does not bind the signed Event, account and Device"
+    );
     let response = submit_approved_recovery_policy(founding, &approved).await?;
     ensure!(
         response.status().is_success(),
@@ -403,14 +470,23 @@ async fn prepare_word_policy(
         response.status(),
         response.text().await?
     );
-    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
-        response.json().await? else { anyhow::bail!("recovery policy did not return its source Commit") };
+    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } = response.json().await?
+    else {
+        anyhow::bail!("recovery policy did not return its source Commit")
+    };
     ensure!(commit.event_ref == event.event_id);
     let replay: arkret_wire::AuthoritySubmitResponseBody =
-        submit_approved_recovery_policy(founding, &approved).await?.error_for_status()?.json().await?;
-    ensure!(matches!(replay, arkret_wire::AuthoritySubmitResponseBody::Accepted {
+        submit_approved_recovery_policy(founding, &approved)
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+    ensure!(
+        matches!(replay, arkret_wire::AuthoritySubmitResponseBody::Accepted {
         status: arkret_wire::AuthorityCommitStatus::Duplicate, commit: original
-    } if original == commit), "exact replay did not preserve the original signed RealmCommit");
+    } if original == commit),
+        "exact replay did not preserve the original signed RealmCommit"
+    );
     Ok(RecoveryAuthority {
         method,
         seed,

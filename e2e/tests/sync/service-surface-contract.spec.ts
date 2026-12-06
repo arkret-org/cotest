@@ -271,9 +271,7 @@ test.describe("describes coland surface @fully-implemented", () => {
       expect(body.verified_profiles, "dev-mode verified_profiles is empty").toEqual([]);
     }
 
-    expect(body.supported_operation_bundles, "exposes principal describe bundle").toContain(
-      "ak.operation_bundle.station.describe.v1",
-    );
+    expect(body.supported_operation_bundles.some((id: string) => id.endsWith(".describe.v1"))).toBe(false);
     expect(body.supported_operation_bundles, "exposes principal HTTP core bundle").toContain(
       "ak.operation_bundle.station.http_core_current.v1",
     );

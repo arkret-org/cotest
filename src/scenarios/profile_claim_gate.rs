@@ -47,16 +47,13 @@ pub async fn live_describe_profile_claim_gate_from_env() -> Result<()> {
 pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
     let unknown = serde_json::json!({
         "supported_profiles": ["ak.profile.not_registered.v1"],
-        "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1"
-        ]),
+        "supported_operation_bundles": operation_bundles(&[]),
     });
     expect_profile_rejected(&unknown, "unknown claimed profile")?;
 
     let failed = serde_json::json!({
         "supported_profiles": ["ak.profile.core_event_store.v1"],
         "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ]),
         "supported_event_kinds": [
@@ -79,24 +76,19 @@ pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
 
     let limited = serde_json::json!({
         "supported_profiles": ["org.arkret.coland.profile.limited_server.v1"],
-        "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1"
-        ]),
+        "supported_operation_bundles": operation_bundles(&[]),
     });
     expect_profile_rejected(&limited, "limited profile")?;
 
     let missing_dependency = serde_json::json!({
         "supported_profiles": ["ak.profile.push_gateway.v1"],
-        "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1"
-        ]),
+        "supported_operation_bundles": operation_bundles(&[]),
     });
     expect_profile_rejected(&missing_dependency, "missing profile dependency")?;
 
     let missing_required_fixture = serde_json::json!({
         "supported_profiles": ["ak.vector_group.capability.v1"],
         "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.describe.v1",
             "ak.operation_bundle.station.http_core_current.v1"
         ]),
         "verified_fixtures": [],

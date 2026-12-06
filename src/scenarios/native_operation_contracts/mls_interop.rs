@@ -221,7 +221,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("watch_audit", line!());
         let watch_audit=crate::harness::heap_future(|| super::watch_audit::exercise(&deployment.station,&alice,&bob,&realm)).await?;
         phase.mark("media_token", line!());
-        let media_token=crate::harness::heap_future(|| super::media_token::exercise(&deployment.station,&alice,&realm)).await?;
+        let media_token=crate::harness::heap_future(|| super::media_token::exercise(&deployment.station,&alice,&realm,&bob,&mut restored,&commit_event.event_id)).await?;
         phase.mark("peer_invite", line!());
         let peer_invite=crate::harness::heap_future(|| super::peer_invite::exercise(&deployment.station,&alice,&bob)).await?;
         phase.mark("authority_originals", line!());

@@ -565,6 +565,7 @@ async fn assert_notify_invite_wakes_account_subscribe(
     expected_service_id: &str,
     label: &str,
     tracker: &mut FanoutTracker,
+    wake_budget: Duration,
 ) -> Result<AccountDataEntry> {
     set_explicit_address_behavior(holder, InviteReceiveAction::Notify)
         .await
@@ -614,7 +615,7 @@ async fn assert_notify_invite_wakes_account_subscribe(
         }
     };
     ensure!(
-        wake_elapsed < Duration::from_secs(3),
+        wake_elapsed < wake_budget,
         "invite delivery did not wake the holder account subscribe promptly: {wake_elapsed:?}"
     );
     ensure!(
@@ -686,8 +687,43 @@ pub async fn invite_notification_wakeup_live_run() -> Result<()> {
         server.service_id().as_str(),
         "Invite Notification Wakeup",
         &mut tracker,
+        Duration::from_secs(3),
     )
     .await?;
+    Ok(())
+}
+
+/// Check the removed self routes and the signed replacement invite delivery across real Stations.
+pub async fn cross_station_invite_notification_uses_account_data() -> Result<()> {
+    use crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment;
+
+    let mut source = actual_agent_deployment("canonical-invite-source").await?;
+    let mut holder = actual_agent_deployment("canonical-invite-holder").await?;
+    source.station.restart_with_federation_mesh(&[holder.station.base_url().to_string()]).await?;
+    holder.station.restart_with_federation_mesh(&[source.station.base_url().to_string()]).await?;
+    let client = &holder.controller;
+    for path in [
+        "/_arkret/self/consent/results/replace",
+        "/_arkret/self/account/profile",
+        "/_arkret/self/authz/check",
+    ] {
+        let result = client.post(path).json(&json!({})).send().await?;
+        ensure!(result.status() == StatusCode::NOT_FOUND, "retired POST {path}: {}", result.status());
+    }
+    for path in [
+        "/_arkret/self/consent/result",
+        "/_arkret/self/account/describe",
+        "/_arkret/self/authz/invites",
+    ] {
+        let result = client.get(path).send().await?;
+        ensure!(result.status() == StatusCode::NOT_FOUND, "retired GET {path}: {}", result.status());
+    }
+    let mut tracker = FanoutTracker::default();
+    assert_notify_invite_wakes_account_subscribe(
+        &source.controller, client, holder.station.service_id().as_str(),
+        "Cross-Station Invite Notification", &mut tracker, Duration::from_secs(10),
+    ).await?;
+    println!("cross-Station invitation used holder-private Account Data and woke the authenticated subscriber");
     Ok(())
 }
 
@@ -728,6 +764,7 @@ pub async fn invite_service_fanout_live_run() -> Result<()> {
         server.service_id().as_str(),
         "Invite Service Fanout Notify",
         &mut primary_tracker,
+        Duration::from_secs(3),
     )
     .await?;
     let secondary_delivery_row =

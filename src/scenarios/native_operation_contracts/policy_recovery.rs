@@ -26,7 +26,9 @@ pub(super) async fn run() -> Result<()> {
         let authority = recovery::prepare_recovery_authority(&fixture.client).await?;
         let policy = crate::scenarios::mls_lifecycle_live::accepted_full_view(&fixture.client, &authority.policy_event.event_id).await?;
         ensure!(policy.event == authority.policy_event, "policy admission changed the signed original");
-        let completed = recovery::complete_native(&fixture, &authority.method, authority.seed).await?;
+        let prepared = recovery::prepare_native(&fixture, &authority.method, authority.seed).await?;
+        let reanchor_refusal = prepared.reject_reanchor_authority_mismatch().await?;
+        let completed = prepared.submit_native().await?;
         let url = format!("{coauth_origin}/_arkret/gate/account/recovery-session-grants/issue");
         let issue = || -> Result<_> {
             let proof = arkret_signatures::dpop::build_dpop_proof(
@@ -101,7 +103,7 @@ pub(super) async fn run() -> Result<()> {
             && originals["transaction"]["prepared_plan"].is_null() && originals["transaction"]["terminal_outcome"].is_null()
             && originals["steps"].as_array().is_some_and(Vec::is_empty), "Recovery native ledgers retained a prepared branch or differ from served originals");
         ensure!(originals["sessions"].as_array().is_some_and(|rows| rows.len()==1 && rows[0]["state"]=="completed"), "recovery session did not complete durably");
-        Ok::<_, anyhow::Error>(json!({"policy":policy,"transaction":transaction,"completion_request":completed.request,"issued":issued,"metadata":metadata,"reanchor":reanchor,"authorize":authorize,"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
+        Ok::<_, anyhow::Error>(json!({"policy":policy,"transaction":transaction,"completion_request":completed.request,"issued":issued,"metadata":metadata,"reanchor":reanchor,"reanchor_refusal":reanchor_refusal,"authorize":authorize,"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
     }).await;
     retain_attempt("account-policy-recovery", &observations)?;
     let result = result?;

@@ -2,6 +2,7 @@
 
 use super::super::availability;
 use super::*;
+use crate::harness::{CanonicalJsonBody as _, expect_api_error};
 use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
     ActualAgentDeployment, additional_controller,
 };
@@ -170,6 +171,53 @@ pub(in super::super) async fn run(
                 && arkret_canonical::canonical_json_bytes(&peer.records)?
                     == arkret_canonical::canonical_json_bytes(&page.roster.records)?
         );
+        if index == 0 {
+            let peer_cursor = peer
+                .next_cursor
+                .as_deref()
+                .context("governor continuation")?;
+            let member_cursor = page
+                .roster
+                .next_cursor
+                .as_deref()
+                .context("Account continuation")?;
+            for token in [peer_cursor, member_cursor] {
+                let cursor = arkret_wire::cursor::Cursor::decode(token)?;
+                ensure!(cursor.purpose == arkret_wire::cursor::CursorPurpose::Stream);
+            }
+            ensure!(
+                peer_cursor != member_cursor,
+                "Account Station exposed the governor's cursor"
+            );
+            let mut wrong_member = self_request.clone();
+            wrong_member.cursor = Some(peer_cursor.to_owned());
+            expect_api_error(
+                replacement
+                    .client
+                    .post(arkret_wire::PATH_SELF_MLS_ROSTER_AUTHORITY)
+                    .canonical_json(&wrong_member)?,
+                reqwest::StatusCode::BAD_REQUEST,
+                arkret_wire::ErrorCode::CURSOR_INTEGRITY_INVALID,
+            )
+            .await?;
+            let mut wrong_peer = peer_request.clone();
+            wrong_peer.cursor = Some(member_cursor.to_owned());
+            let (status, body) = governor
+                .signed_peer_post(
+                    home,
+                    arkret_wire::PATH_PEER_MLS_ROSTER_AUTHORITY,
+                    &arkret_canonical::canonical_json_bytes(&wrong_peer)?,
+                    governor.service_id(),
+                )
+                .await?;
+            let problem: arkret_wire::Problem = serde_json::from_slice(&body)?;
+            ensure!(
+                status == reqwest::StatusCode::BAD_REQUEST
+                    && problem.status == 400
+                    && problem.code() == arkret_wire::ErrorCode::CURSOR_INTEGRITY_INVALID,
+                "governor accepted or misclassified an Account Station cursor: {status} {problem:?}"
+            );
+        }
         let recoveries = peer
             .records
             .iter()

@@ -1,19 +1,26 @@
 //! A native media ticket is verified against actual admitted Call and issuer state.
 use arkret_models_collaboration::call_invitation::{
-    CallMediaJoinContext, CallVoluntaryJoinContext, CallVoluntaryJoinKind, CallVoluntaryJoinProof,
+    CallInvitationEnvelope, CallInvitationJoinContext, CallInvitationJoinKind, CallInvitationMedia,
+    CallInvitationProof, CallMediaJoinContext, CallVoluntaryJoinContext, CallVoluntaryJoinKind,
+    CallVoluntaryJoinProof, call_invitation_envelope_digest,
 };
+use arkret_models_collaboration::call_signal::*;
 use arkret_models_collaboration::objects::media::{
-    CallMediaTokenExchangeRequestBody, CallMediaTokenExchangeResponseBody, MediaBackendToken,
+    CallMediaDesiredMedia, CallMediaTokenExchangeRequestBody, CallMediaTokenExchangeResponseBody,
+    MediaBackendToken,
 };
 
 use super::*;
-use crate::harness::{ArkretServer, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody, expect_json};
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
 pub(super) async fn exercise(
     station: &ArkretServer,
     alice: &Member,
     realm: &arkret_wire::RealmId,
+    inviter: &Member,
+    inviter_group: &mut arkret::ArkretMlsGroup,
+    group_state: &arkret_wire::EventId,
 ) -> Result<Value> {
     let grant = crate::scenarios::human_device_producer_live::grant_realm_actions(
         &alice.client,
@@ -59,14 +66,6 @@ pub(super) async fn exercise(
             json!({"call_id":call_id,"focus":{"mode":"sfu","session_focus":focus_id}}),
         )
         .await?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-        &alice.client,
-        &alice.account,
-        alice.device.as_str(),
-        &focus,
-    )
-    .await?;
-    let focus = mls::accepted_full_view(&alice.client, &focus.event_id).await?;
     let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).context("native media voluntary intent entropy")?;
@@ -91,9 +90,110 @@ pub(super) async fn exercise(
         }),
     };
     arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &alice.key)?;
+    let mut unknown_call = request.clone();
+    unknown_call.call_id = arkret_wire::CallId::from_event_id(&descriptor.event.event_id);
+    let mut unregistered_focus = request.clone();
+    unregistered_focus.focus_id = "not-in-the-accepted-media-focus-set".into();
+    let refusals = [
+        expect_media_refusal(alice, unknown_call, arkret_wire::ErrorCode::CallNotFound).await?,
+        expect_media_refusal(
+            alice,
+            unregistered_focus,
+            arkret_wire::ErrorCode::SfuNotAllowed,
+        )
+        .await?,
+    ];
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &alice.client,
+        &alice.account,
+        alice.device.as_str(),
+        &focus,
+    )
+    .await?;
+    let focus = mls::accepted_full_view(&alice.client, &focus.event_id).await?;
+    let invitation_plaintext = CallSignalPlaintext::new(
+        1,
+        request.call_id.clone(),
+        1,
+        CallSignalData::Invite(CallInviteSignalData {
+            lifetime_ms: 30_000,
+            offer: SessionDescription {
+                sdp_type: SessionDescriptionType::Offer,
+                sdp: "v=0\r\n".into(),
+            },
+            media: CallMediaSelection {
+                audio: true,
+                video: true,
+                screen: None,
+            },
+        }),
+    )?
+    .canonical_plaintext()?;
+    let envelope = crate::scenarios::signal_live::scoped_envelope_with_payload(
+        inviter,
+        inviter_group,
+        realm,
+        &alice.client.default_strand_id(realm.as_str())?,
+        group_state,
+        &focus.commit.commit_id,
+        arkret_wire::SignalClass::Setup,
+        1,
+        call.event.scope_ref.clone(),
+        Some(invitation_plaintext),
+    )?;
+    let mut invitation = CallInvitationEnvelope {
+        inviter_actor_id: inviter.actor.clone(),
+        holder_account_id: alice.account.clone(),
+        scope_ref: envelope.scope_ref.clone(),
+        call_id: request.call_id.clone(),
+        media: CallInvitationMedia {
+            audio: true,
+            video: true,
+            screen: false,
+        },
+        envelope_digest: call_invitation_envelope_digest(&envelope)?,
+        expires_at: envelope.expires_at,
+        proof: CallInvitationProof {
+            verification_method: inviter.method.to_string(),
+            jws: String::new(),
+        },
+    };
+    arkret_signatures::call_invitation::sign_call_invitation(&mut invitation, &inviter.key)?;
+    invitation.validate_for_envelope(&envelope)?;
+    let mut screen = request.clone();
+    screen.desired_media = Some(CallMediaDesiredMedia {
+        audio: Some(true),
+        video: Some(false),
+        screen: Some(true),
+    });
+    screen.join_context = CallMediaJoinContext::Invitation(CallInvitationJoinContext {
+        kind: CallInvitationJoinKind::Invitation,
+        invitation: invitation.clone(),
+        envelope: envelope.clone(),
+    });
+    let screen_refusal =
+        expect_media_refusal(alice, screen, arkret_wire::ErrorCode::MediaPermissionDenied).await?;
+
+    invitation.expires_at = envelope.sent_at + chrono::Duration::milliseconds(250);
+    arkret_signatures::call_invitation::sign_call_invitation(&mut invitation, &inviter.key)?;
+    let remaining = (invitation.expires_at - chrono::Utc::now())
+        .to_std()
+        .unwrap_or_default();
+    tokio::time::sleep(remaining + std::time::Duration::from_millis(10)).await;
+    let mut expired = request.clone();
+    expired.join_context = CallMediaJoinContext::Invitation(CallInvitationJoinContext {
+        kind: CallInvitationJoinKind::Invitation,
+        invitation,
+        envelope,
+    });
+    let expiry_refusal =
+        expect_media_refusal(alice, expired, arkret_wire::ErrorCode::CallExpired).await?;
     let response: CallMediaTokenExchangeResponseBody = serde_json::from_value(
         expect_json(
-            alice.client.post("/_arkret/self/rtc/token").json(&request),
+            alice
+                .client
+                .post("/_arkret/self/rtc/token")
+                .canonical_json(&request)?,
             reqwest::StatusCode::OK,
         )
         .await?,
@@ -107,8 +207,31 @@ pub(super) async fn exercise(
     let device = alice.device.to_string();
     let original=tokio::task::spawn_blocking(move || ->Result<Value> {let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let row=db.query_one("SELECT to_jsonb(n) FROM call_voluntary_join_nonces n WHERE subject_actor_id=$1 AND subject_device_id=$2 AND nonce=$3",&[&actor,&device,&nonce])?;Ok(row.get(0))}).await??;
     Ok(
-        json!({"request":request,"response":response,"verified_at":arkret_canonical::format_timestamp_canonical(verified_at),"grant":grant,"descriptor":descriptor,"call":call,"focus":focus,"nonce_original":original}),
+        json!({"request":request,"response":response,"verified_at":arkret_canonical::format_timestamp_canonical(verified_at),"grant":grant,"descriptor":descriptor,"call":call,"focus":focus,"nonce_original":original,"refusals":refusals,"screen_refusal":screen_refusal,"expiry_refusal":expiry_refusal}),
     )
+}
+
+async fn expect_media_refusal(
+    member: &Member,
+    mut request: CallMediaTokenExchangeRequestBody,
+    code: arkret_wire::ErrorCode,
+) -> Result<Value> {
+    if matches!(request.join_context, CallMediaJoinContext::Voluntary(_)) {
+        arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &member.key)?;
+    }
+    let response = member
+        .client
+        .post("/_arkret/self/rtc/token")
+        .canonical_json(&request)?
+        .send()
+        .await?;
+    let status = response.status();
+    let problem: arkret_wire::Problem = response.json().await?;
+    ensure!(
+        status.as_u16() == code.http_status() && problem.code() == code.as_str(),
+        "media refusal expected {code}, got {status}: {problem:?}"
+    );
+    Ok(serde_json::to_value(problem)?)
 }
 
 pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Result<()> {

@@ -525,10 +525,7 @@ pub(super) async fn verify(
         .issue_key_backup_unlock_challenge(
             &material.packet.backup_id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
-                request_id: arkret_wire::Base64UrlString::new(
-                    arkret_crypto::content_history::fresh_content_key_salt()?,
-                )
-                .map_err(anyhow::Error::msg)?,
+                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
                 subject_actor_id: None,
                 custody_authorization_ref: None,
                 content_history: Some(ContentHistoryBackupAccess {

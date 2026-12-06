@@ -1556,13 +1556,11 @@ pub(super) async fn recover_on_new_device(
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(bytes))
             .map_err(anyhow::Error::msg)
     };
-    let mut nonce = [0u8; 32];
-    getrandom::fill(&mut nonce).context("generate backup challenge request")?;
     let challenge = sdk
         .issue_key_backup_unlock_challenge(
             backup_id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
-                request_id: encoded(&nonce)?,
+                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
                 subject_actor_id: custody.map(|(actor, _)| actor.clone()),
                 custody_authorization_ref: custody.map(|(_, reference)| reference.clone()),
                 content_history: Some(access.clone()),

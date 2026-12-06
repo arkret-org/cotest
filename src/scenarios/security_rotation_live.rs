@@ -794,7 +794,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
     let released_b = unlock(
         &client_b,
         OLD_BACKUP,
-        "cm90YXRpb24tdW5sb2NrLWItMDAwMQ",
+        "ak:request:01964137-0000-7000-8000-000000000001",
         &method_b,
         DEVICE_B_SEED,
     )
@@ -823,7 +823,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
     let stale = unlock(
         &client_a,
         INACTIVE_BACKUP,
-        "cm90YXRpb24tdW5sb2NrLWEtMDAwMg",
+        "ak:request:01964137-0000-7000-8000-000000000002",
         &signer.method,
         seed_a,
     )
@@ -903,7 +903,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
     let released = unlock(
         &client_a,
         OLD_BACKUP,
-        "cm90YXRpb24tdW5sb2NrLWEtMDAwMQ",
+        "ak:request:01964137-0000-7000-8000-000000000003",
         &signer.method,
         seed_a,
     )
@@ -1004,7 +1004,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
     let rotated = unlock(
         &client_a,
         binding.new_backups[0].backup_id.as_str(),
-        "cm90YXRpb24tdW5sb2NrLWEtMDAwMw",
+        "ak:request:01964137-0000-7000-8000-000000000004",
         &signer.method,
         seed_a,
     )
@@ -1601,7 +1601,7 @@ async fn unlock(
                     custody_authorization_ref: None,
                     content_history: None,
 
-                    request_id: Base64UrlString::new(request_id).map_err(anyhow::Error::msg)?,
+                    request_id: arkret_wire::RequestId::new(request_id).map_err(anyhow::Error::msg)?,
                 }),
             StatusCode::OK,
         )
@@ -2034,7 +2034,7 @@ async fn quorum_delete(
     };
     use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose, proof_kind};
 
-    let request_id = Base64UrlString::new(request_id).map_err(anyhow::Error::msg)?;
+    let request_id = arkret_wire::RequestId::new(request_id).map_err(anyhow::Error::msg)?;
     let reason = AuditReasonText::new("user_requested").map_err(anyhow::Error::msg)?;
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(
         expect_json(
@@ -2185,7 +2185,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
         &client_a,
         &signer.actor,
         INACTIVE_BACKUP,
-        "cXVvcnVtLWRlbGV0ZS1vbmUtMDAwMQ",
+        "ak:request:01964137-0000-7000-8000-000000000005",
         &[(DEVICE_B, DEVICE_B_SEED)],
     )
     .await?;
@@ -2201,7 +2201,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
         &client_a,
         &signer.actor,
         INACTIVE_BACKUP,
-        "cXVvcnVtLWRlbGV0ZS10d28tMDAwMQ",
+        "ak:request:01964137-0000-7000-8000-000000000006",
         &[(DEVICE_B, DEVICE_B_SEED), (DEVICE_C, DEVICE_C_SEED)],
     )
     .await?;
@@ -2437,7 +2437,7 @@ async fn recovery_unlock_delete(
     };
     use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose, proof_kind};
 
-    let request_id = Base64UrlString::new(request_id).map_err(anyhow::Error::msg)?;
+    let request_id = arkret_wire::RequestId::new(request_id).map_err(anyhow::Error::msg)?;
     let reason = AuditReasonText::new("user_requested").map_err(anyhow::Error::msg)?;
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(
         expect_json(
@@ -2738,7 +2738,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     let (wrong, wrong_challenge) = recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
-        "cmVjb3ZlcnktZGVsZXRlLXdyb25nLTAx",
+        "ak:request:01964137-0000-7000-8000-000000000007",
         wrong_session,
         &recovery_method,
         RECOVERY_SEED,
@@ -2768,7 +2768,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     let (expired, expired_challenge) = recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
-        "cmVjb3ZlcnktZGVsZXRlLWV4cGlyZWQtMDE",
+        "ak:request:01964137-0000-7000-8000-000000000008",
         session.recovery_session_id.clone(),
         &recovery_method,
         RECOVERY_SEED,
@@ -2798,7 +2798,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     let (deleted, deleted_challenge) = recovery_unlock_delete(
         &client_a,
         INACTIVE_BACKUP,
-        "cmVjb3ZlcnktZGVsZXRlLXZhbGlkLTAx",
+        "ak:request:01964137-0000-7000-8000-000000000009",
         session.recovery_session_id,
         &recovery_method,
         RECOVERY_SEED,

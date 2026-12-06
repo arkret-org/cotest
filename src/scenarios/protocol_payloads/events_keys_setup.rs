@@ -107,10 +107,6 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         ),
         actor
             .put(&retired_path)
-            .header(
-                arkret_http_client::HEADER_OPERATION,
-                "ak.self.account_data.resource.replace.v1",
-            )
             .json(&body),
     ] {
         crate::harness::expect_api_error(request, StatusCode::NOT_FOUND, "unrecognized_endpoint")
@@ -163,10 +159,6 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
     crate::harness::expect_api_error(
         actor
             .delete(&retired_path)
-            .header(
-                arkret_http_client::HEADER_OPERATION,
-                "ak.self.account_data.resource.delete.v1",
-            )
             .json(&delete_body),
         StatusCode::NOT_FOUND,
         "unrecognized_endpoint",

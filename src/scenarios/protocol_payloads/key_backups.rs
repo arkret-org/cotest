@@ -396,7 +396,7 @@ async fn unlock_proof(
         custody_authorization_ref: None,
         content_history: None,
 
-        request_id: Base64UrlString::new("cHJvdG9jb2wtdW5sb2NrLXJlcXVlc3Q")
+        request_id: arkret_wire::RequestId::new("ak:request:01964137-0000-7000-8000-000000000019")
             .map_err(|error| anyhow!(error))?,
     };
     let challenge: KeysBackupsUnlockChallenge = serde_json::from_value(

@@ -87,7 +87,6 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
         &describe,
         "supported_operation_bundles",
         &[
-            "ak.operation_bundle.directory_service.describe.v1",
             "ak.operation_bundle.directory_service.public_read.v1",
         ],
     );

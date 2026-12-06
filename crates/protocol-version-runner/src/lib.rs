@@ -98,12 +98,12 @@ fn fixture() -> Result<Value> {
     serde_json::from_str(&raw).with_context(|| format!("parse artifact {}", path.display()))
 }
 
-fn service_describe_value(kind: ServiceKind, did: &str, bundle: &str) -> Result<Value> {
+fn service_describe_value(kind: ServiceKind, did: &str) -> Result<Value> {
     Ok(serde_json::to_value(ServiceDescribe::development(
         Did::new(did)?,
         TrustDomainId::new("ak:trust_domain:example.net")?,
         kind,
-        vec![bundle.to_owned()],
+        Vec::new(),
         vec![TransportBinding::HttpJson {
             base_url: "https://service.example".to_owned(),
             extension_profile_required: (),
@@ -116,12 +116,10 @@ fn carrier_value(carrier: Carrier) -> Result<Value> {
         Carrier::ServiceDescribe => service_describe_value(
             ServiceKind::Station,
             "did:webvh:z6mkfixture:service.example",
-            "ak.operation_bundle.station.describe.v1",
         ),
         Carrier::IdentityServiceDescribe => service_describe_value(
             ServiceKind::IdentityRegistry,
             "did:webvh:z6mkfixture:identity.example",
-            "ak.operation_bundle.identity_registry.describe.v1",
         ),
         Carrier::AppletPing => Ok(json!({
             "applet_id": "ak:applet:01904100-0000-7000-8000-aaaaaaaaaaaa",

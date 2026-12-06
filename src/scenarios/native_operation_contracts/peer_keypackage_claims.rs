@@ -102,7 +102,7 @@ pub(super) async fn run() -> Result<()> {
         let membership=crate::scenarios::mls_lifecycle_live::accepted_full_view(&alice.client,&join.event_id).await?;
         let peer_event=crate::harness::heap_future(||super::peer_events::exercise(&destination.station,&source.station,&membership)).await?;
         let peer_watch=crate::harness::heap_future(||super::peer_watch::exercise(&source.station,&destination.station,&alice,&bob,&realm)).await?;
-        let remote_mimi=crate::harness::heap_future(||super::mimi_message::reject_cross_station_device(&source.station,&destination.station,&alice,&bob,&realm)).await?;
+        let remote_mimi=crate::harness::heap_future(||super::mimi_message::exercise_cross_station_device(&source.station,&destination.station,&alice,&bob,&realm,None)).await?;
         let bob_identity=bob.mls_identity()?;
         let material=bob_identity.key_package_record()?;
         let upload=bob_identity.signed_key_packages_upload_request(std::slice::from_ref(&material),bob.method.as_str())?;

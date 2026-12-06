@@ -56,10 +56,10 @@ fn protocol_simplification_shape_cases_execute_without_semantic_credit() -> Resu
 }
 
 #[test]
-fn consent_replace_operation_and_event_kind_are_registered() {
+fn consent_event_submission_and_event_kind_are_registered() {
     assert!(
         serde_json::from_value::<arkret_wire::ServiceOperationId>(json!(
-            "ak.self.consent.command.replace.v1"
+            "ak.self.events.command.submit.v1"
         ))
         .is_ok()
     );

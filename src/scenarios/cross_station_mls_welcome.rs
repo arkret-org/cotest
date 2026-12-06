@@ -54,6 +54,8 @@ use crate::harness::{
     ArkretServer, TestServerGroup, expect_json, invite_create_payload, test_service_signing_key,
 };
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
+use crate::scenarios::_helpers::coauth_bootstrap::coauth_with_db_available;
+use crate::scenarios::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, database, ensure_commit_signed_by, grant_realm_actions,
@@ -72,7 +74,6 @@ use crate::scenarios::protocol_payloads::account_summary::{account_frames, liste
 
 const GROUP: &str = "cross-station-mls-welcome";
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002601";
-const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002602";
 const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002603";
 const DAVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002607";
 const EVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002608";
@@ -808,42 +809,38 @@ pub async fn cross_station_native_add_roster_run() -> Result<()> {
 }
 
 async fn cross_station_mls_welcome_original_run() -> Result<()> {
-    let Some(governance_database) = database(GROUP)? else {
-        return Ok(());
+    use super::agent_runtime_live::coauth_session_evidence::additional_controller;
+    use super::agent_runtime_live::cross_station_agent_join::independent_stations;
+
+    if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
+        return skip_or_fail(
+            GROUP,
+            "native Coland, Coauth and issuer PostgreSQL are required",
+        );
+    }
+    let (home, governor) = independent_stations(None).await?;
+    let x = &governor.station;
+    let y = &home.station;
+    let member_database = y
+        .owned_database_url()
+        .context("member Station database")?
+        .to_owned();
+    let member_on_home = async |handle: &str, device: &str| -> Result<Member> {
+        let client = additional_controller(&home, handle, device).await?;
+        let principal = client.principal.as_ref().context("member Device custody")?;
+        let account =
+            arkret_wire::AccountId::new(principal.core_id.clone(), y.service_id().clone());
+        Member::from_client(client, account)
     };
-    let Some(member_database) = database(GROUP)? else {
-        return Ok(());
-    };
-    ensure!(
-        governance_database.connect_url != member_database.connect_url,
-        "the governance and member Stations must use separate databases"
-    );
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        GROUP,
-        &[
-            station_env(&governance_database.connect_url, &coauth),
-            station_env(&member_database.connect_url, &coauth),
-        ],
-    )
-    .await?
-    else {
-        return skip_or_fail(GROUP, "prebuilt Coland unavailable");
-    };
-    let x = group.server(0);
-    let y = group.server(1);
 
     // (1) Bob, Carol and Dave on Y join Alice's Realm on X; Bob activates
     //     MLS through Y with the forwarded Genesis material.
-    let alice = Member::provision(x, &coauth, "xwelcome-alice", ALICE_DEVICE).await?;
-    let bob = Member::provision(y, &coauth, "xwelcome-bob", BOB_DEVICE).await?;
-    let carol = Member::provision(y, &coauth, "xwelcome-carol", CAROL_DEVICE).await?;
+    let alice = Member::from_client(governor.controller.clone(), governor.account.clone())?;
+    let bob = Member::from_client(home.controller.clone(), home.account.clone())?;
+    let carol = member_on_home("xwelcome-carol", CAROL_DEVICE).await?;
     create_human_actor_profile(&bob.client, "Bob Welcome").await?;
     create_human_actor_profile(&carol.client, "Carol Welcome").await?;
-    let dave = Member::provision(y, &coauth, "xwelcome-dave", DAVE_DEVICE).await?;
+    let dave = member_on_home("xwelcome-dave", DAVE_DEVICE).await?;
     let realm =
         create_realm_with_join_rule(&alice.client, "Cross-Station Welcome", "invite", &[x, y])
             .await?;
@@ -934,13 +931,14 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
             &bob.client,
             &bob.account,
-            BOB_DEVICE,
+            bob.device.as_str(),
             &genesis,
             &genesis_public,
         )
         .await?;
     ensure_commit_signed_by(&genesis_commit, x)?;
     wait_for_committed(&bob.client, &genesis.event_id).await?;
+    super::message_mls_cross_station_live::install_bindings(&mut bob_group, &[&bob]).await?;
 
     // (2) Bob adds Carol through Y. X verifies Carol's Welcome but for its
     //     claim and writes it into the Commit's replication intent to Y,
@@ -989,6 +987,8 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         &first_accepted,
     )?;
     ensure!(carol_group.epoch() == 1, "Carol did not join at epoch 1");
+    super::message_mls_cross_station_live::install_bindings(&mut carol_group, &[&bob, &carol])
+        .await?;
     carol
         .client
         .post("/_arkret/self/device-messages/ack")
@@ -1042,6 +1042,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         "Carol could not consume her claim against Y's Welcome binding: {status} {consumed}"
     );
 
+    let base_for_second = super::agent_runtime_live::current_group(&carol.client, &scope).await?;
     // (3) Carol, now a member, adds Dave through Y: her forwarded Commit is
     //     signed by X, held by Y byte for byte, and Dave joins at epoch 2.
     let (second_event, dave_welcome, _, _, second_commit) = forwarded_add(
@@ -1063,12 +1064,23 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         accepted_full_view(&dave.client, &second_event.event_id).await? == second_accepted,
         "Dave does not read the exact bytes of Carol's forwarded Commit on Y"
     );
-    let dave_group = ArkretMlsGroup::join_from_verified_welcome_delivery(
+    let mut dave_group = ArkretMlsGroup::join_from_verified_welcome_delivery(
         dave_identity,
         &dave_welcome,
         &second_accepted,
     )?;
     ensure!(dave_group.epoch() == 2, "Dave did not join at epoch 2");
+    ensure!(carol_group.install_accepted_commit(&second_accepted, &base_for_second)? == 2);
+    super::message_mls_cross_station_live::install_bindings(
+        &mut carol_group,
+        &[&bob, &carol, &dave],
+    )
+    .await?;
+    super::message_mls_cross_station_live::install_bindings(
+        &mut dave_group,
+        &[&bob, &carol, &dave],
+    )
+    .await?;
 
     // (4) Dave signs a replacement for his accepted Add. Alice claims on his own
     //     Station: X durably relays her self claim, Y executes it as the
@@ -1092,7 +1104,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         relayed.claims.len() == 1 && relayed.claims[0].actor_id == dave.actor,
         "the relayed claim did not select Dave's KeyPackage: {relayed:?}"
     );
-    let eve = Member::provision(y, &coauth, "xwelcome-eve", EVE_DEVICE).await?;
+    let eve = member_on_home("xwelcome-eve", EVE_DEVICE).await?;
     peer_claim_at_destination(
         x,
         y,
@@ -1103,10 +1115,71 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         group_id.as_str(),
         &relayed_request,
         &relayed_bytes,
-        &member_database.connect_url,
+        &member_database,
     )
     .await?;
-    drop(coauth);
+    let evidence = super::native_operation_contracts::mimi_message::exercise_cross_station_device(
+        x,
+        y,
+        &alice,
+        &carol,
+        &realm_id,
+        Some((&mut carol_group, &second_accepted)),
+    )
+    .await?;
+    let original: Event = serde_json::from_value(evidence["event"].clone())?;
+    let accepted = accepted_full_view(&dave.client, &original.event_id).await?;
+    ensure!(
+        accepted.event == original && !accepted.event.payload.contains_key("content"),
+        "forwarded encrypted MIMI delivery replaced its signed original"
+    );
+    let payload: arkret_models_collaboration::events_payloads::message::MessageCreatePayload =
+        serde_json::from_value(json!(accepted.event.payload))?;
+    let envelope = payload
+        .encrypted_content
+        .context("remote MIMI ciphertext missing")?;
+    let sender_domain = String::from_utf8(arkret_models_crypto::mls_basic_credential_identity(
+        &carol.actor,
+    )?)?;
+    let material = crate::harness::content::original_material(
+        &dave.client,
+        &mut dave_group,
+        &accepted.event,
+        &envelope,
+    )
+    .await?;
+    let header = envelope.reconstruct_pre_encryption_header(
+        arkret::EncryptedPayloadScheme::EpochContentAead,
+        scope,
+        EventKind::MessageCreate.as_str(),
+        sender_domain,
+        None,
+        material,
+    )?;
+    let payload = arkret::encrypted_envelope_to_payload_with_verified_header(&envelope, header)?;
+    let opened = arkret::MessageCrypto::decrypt(
+        &mut dave_group,
+        &arkret::EncryptedMessage {
+            message_id: original.event_id.to_string(),
+            payload,
+        },
+    )?;
+    ensure!(
+        opened
+            == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
+                "remote native original"
+            ))?,
+        "actual recipient failed to authenticate the forwarded MIMI ciphertext"
+    );
+    if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
+        std::fs::write(
+            std::path::PathBuf::from(directory).join("mimi-remote-device-encrypted.json"),
+            serde_json::to_vec_pretty(&evidence)?,
+        )?;
+    }
+    println!(
+        "remote Account Device MIMI encrypted slots, rejected signatures, exact replay and real recipient decryption verified"
+    );
     Ok(())
 }
 

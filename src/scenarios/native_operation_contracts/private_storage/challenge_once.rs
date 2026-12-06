@@ -402,7 +402,7 @@ pub(super) async fn run(
     relay.select_backend(server)?;
     let base = format!("/_arkret/self/keys/backups/{}", active.backup_id);
     let issue = KeysBackupsIssueUnlockChallengeRequestBody {
-        request_id: encoded(&entropy()?)?,
+        request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
         subject_actor_id: None,
         custody_authorization_ref: None,
         content_history: None,
@@ -553,7 +553,7 @@ pub(super) async fn run(
     )
     .await?;
     let issue = KeysBackupsIssueDeleteChallengeRequestBody {
-        request_id: encoded(&entropy()?)?,
+        request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
     };
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(
         expect_json(

@@ -26,7 +26,7 @@ pub async fn account_erasure_status() -> Result<()> {
 }
 mod actor_private;
 mod media_token;
-mod mimi_message;
+pub(super) mod mimi_message;
 mod mimi_notify;
 mod peer_contacts;
 mod peer_events;

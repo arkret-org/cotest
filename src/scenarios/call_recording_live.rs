@@ -18,7 +18,7 @@ use arkret_wire::{
 };
 use serde_json::{Value, json};
 
-use crate::harness::{ArkretServer, expect_json};
+use crate::harness::{ArkretServer, CanonicalJsonBody, expect_json};
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, submit_and_expect_commit,
 };
@@ -315,8 +315,15 @@ pub async fn run() -> Result<Value> {
     let scope = ScopeRef::realm(realm.clone());
     let permission = grant_start(&member, &realm).await?;
     let initiator = GrantId::from_event_id(&permission.event.event_id);
-    let descriptor=owner_event(&member,&realm,EventKind::RealmMediaService,json!({"value":{"service_id":recorder.service_id(),"recording_supported":true,
-        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}})).await?;
+    let mut descriptor_payload = json!({"value":{"service_id":recorder.service_id(),"recording_supported":false,
+        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}});
+    owner_event(
+        &member,
+        &realm,
+        EventKind::RealmMediaService,
+        descriptor_payload.clone(),
+    )
+    .await?;
     let create = owner_event(
         &member,
         &realm,
@@ -370,6 +377,41 @@ pub async fn run() -> Result<Value> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
+    let frozen_start = crate::publication::initial_submission(start_event.clone(), "")?;
+    let response = member
+        .client
+        .post("/_arkret/self/events")
+        .canonical_json(&frozen_start)?
+        .send()
+        .await?;
+    let status = response.status();
+    let recording_refusal: arkret_wire::Problem = response.json().await?;
+    ensure!(
+        status == reqwest::StatusCode::FORBIDDEN
+            && recording_refusal.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED
+            && recording_refusal
+                .extensions
+                .get("reason_code")
+                .and_then(Value::as_str)
+                == Some(arkret_wire::ReasonCode::RECORDING_DENIED),
+        "recording refusal returned {status}: {recording_refusal:?}"
+    );
+    let after_refusal = own.snapshot_head(&realm).await?;
+    ensure!(
+        after_refusal.value()?.visible_stream_heads == current.value()?.visible_stream_heads
+            && after_refusal.value()?.current_state_entries
+                == current.value()?.current_state_entries,
+        "recording refusal changed accepted Realm state"
+    );
+    descriptor_payload["value"]["recording_supported"] = json!(true);
+    let descriptor = owner_event(
+        &member,
+        &realm,
+        EventKind::RealmMediaService,
+        descriptor_payload,
+    )
+    .await?;
+    let current = own.snapshot_head(&realm).await?;
     let start = submit(&member, &start_event).await?;
     let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
     let source = arkret::call_recording::BoundRecordingSource::bind(
@@ -624,7 +666,7 @@ pub async fn run() -> Result<Value> {
     let service_resolution = recorder.current_resolution(&deployment.station).await?;
     Ok(
         json!({"realm_id":realm,"install":install,"registration_event":registration,"service_grant_event":service_grant,"service_resolution":service_resolution,
-        "grant":permission,"descriptor":descriptor,"call":create,"active":active,"genesis":genesis,"start":start,"stop":stop,"next_epoch":next,"ready":ready,"ready_reply":ready_reply,
+        "grant":permission,"descriptor":descriptor,"call":create,"active":active,"genesis":genesis,"recording_refusal":recording_refusal,"start":start,"stop":stop,"next_epoch":next,"ready":ready,"ready_reply":ready_reply,
         "artifact":artifact,"upload":upload,"ready_replay":ready_replay,"final_snapshot":final_snapshot.value()?,"tag_error":tag_error.to_string(),"aad_error":aad_error.to_string(),"plaintext_base64url":arkret_canonical::base64url_encode(&plaintext),"ciphertext_base64url":arkret_canonical::base64url_encode(&ciphertext),
         "fetched_base64url":arkret_canonical::base64url_encode(&fetched.body),"corrupt_ciphertext_base64url":arkret_canonical::base64url_encode(&corrupt),"corrupt_artifact":corrupt_artifact,
         "wrong_aad":wrong_aad,"originals":originals,"boundary":"Real native process/HTTP/PG and real RFC MLS/RTC byte codec composition; test sample production, not an Inkson recorder/MediaRecorder claim.",
