@@ -809,8 +809,10 @@ pub async fn cross_station_native_add_roster_run() -> Result<()> {
 }
 
 async fn cross_station_mls_welcome_original_run() -> Result<()> {
-    use super::agent_runtime_live::coauth_session_evidence::additional_controller;
-    use super::agent_runtime_live::cross_station_agent_join::independent_stations;
+    use super::agent_runtime_live::coauth_session_evidence::{
+        actual_agent_deployment_configured, additional_controller,
+    };
+    use super::agent_runtime_live::cross_station_agent_join::independent_stations_with_home;
 
     if !coauth_with_db_available() || locate_external_binary(&COLAND_SPEC).is_none() {
         return skip_or_fail(
@@ -818,7 +820,12 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
             "native Coland, Coauth and issuer PostgreSQL are required",
         );
     }
-    let (home, governor) = independent_stations(None).await?;
+    // Bob, Carol, Dave, and the non-member Eve all register over loopback at H.
+    let home = crate::harness::heap_future(|| {
+        actual_agent_deployment_configured("welcome-owning-h", false, Some(4), &[])
+    })
+    .await?;
+    let (home, governor) = independent_stations_with_home(home, None).await?;
     let x = &governor.station;
     let y = &home.station;
     let member_database = y
@@ -1082,42 +1089,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     )
     .await?;
 
-    // (4) Dave signs a replacement for his accepted Add. Alice claims on his own
-    //     Station: X durably relays her self claim, Y executes it as the
-    //     claim destination, and X answers the stored outcome.
-    publish_one(&dave).await?;
-    let current = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
-    let (relayed, relayed_bytes, relayed_request) = claim_allocated_leaf(
-        &alice,
-        x,
-        y,
-        &dave,
-        &current,
-        &dave_join,
-        Some(arkret_wire::MlsReplacedLeaf {
-            commit_event_ref: second_event.event_id.clone(),
-            consumed_proposal_ordinal: Some(0),
-        }),
-    )
-    .await?;
-    ensure!(
-        relayed.claims.len() == 1 && relayed.claims[0].actor_id == dave.actor,
-        "the relayed claim did not select Dave's KeyPackage: {relayed:?}"
-    );
-    let eve = member_on_home("xwelcome-eve", EVE_DEVICE).await?;
-    peer_claim_at_destination(
-        x,
-        y,
-        &alice,
-        &dave,
-        &eve,
-        &realm_id,
-        group_id.as_str(),
-        &relayed_request,
-        &relayed_bytes,
-        &member_database,
-    )
-    .await?;
+    // (4) Carol sends an encrypted MIMI Event at the accepted epoch.
     let evidence = super::native_operation_contracts::mimi_message::exercise_cross_station_device(
         x,
         y,
@@ -1150,7 +1122,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     .await?;
     let header = envelope.reconstruct_pre_encryption_header(
         arkret::EncryptedPayloadScheme::EpochContentAead,
-        scope,
+        scope.clone(),
         EventKind::MessageCreate.as_str(),
         sender_domain,
         None,
@@ -1180,7 +1152,42 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     println!(
         "remote Account Device MIMI encrypted slots, rejected signatures, exact replay and real recipient decryption verified"
     );
-    Ok(())
+
+    // (5) Dave signs a replacement for his accepted Add. Alice claims on her
+    //     Station, and Y answers the relayed request as the claim destination.
+    publish_one(&dave).await?;
+    let current = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
+    let (relayed, relayed_bytes, relayed_request) = claim_allocated_leaf(
+        &alice,
+        x,
+        y,
+        &dave,
+        &current,
+        &dave_join,
+        Some(arkret_wire::MlsReplacedLeaf {
+            commit_event_ref: second_event.event_id.clone(),
+            consumed_proposal_ordinal: Some(0),
+        }),
+    )
+    .await?;
+    ensure!(
+        relayed.claims.len() == 1 && relayed.claims[0].actor_id == dave.actor,
+        "the relayed claim did not select Dave's KeyPackage: {relayed:?}"
+    );
+    let eve = member_on_home("xwelcome-eve", EVE_DEVICE).await?;
+    peer_claim_at_destination(
+        x,
+        y,
+        &alice,
+        &dave,
+        &eve,
+        &realm_id,
+        group_id.as_str(),
+        &relayed_request,
+        &relayed_bytes,
+        &member_database,
+    )
+    .await
 }
 
 /// Governance X's founder adds a real member on Y. The requester's existing
@@ -1576,25 +1583,15 @@ async fn peer_claim_at_destination(
     // The service signature covers each malformed canonical body, so these
     // refusals exercise DTO admission after real peer authentication.
     let mut agent_selector = request.clone();
+    agent_selector.leaf_allocation = None;
+    agent_selector.leaf_allocation_digest = None;
+    agent_selector.target_membership_commit_id = None;
     agent_selector.target_account_id = None;
     agent_selector.target_device_ids.clear();
     agent_selector.target_agent_id = Some(target.account.principal_id.clone());
     agent_selector.target_agent_verification_method = Some(target.method.clone());
     agent_selector.target_agent_key_authorize_event_id = Some(target.authorize_event_id.clone());
-    let input = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
-        &agent_selector.unsigned_request(),
-        &agent_selector.service_binding,
-        &agent_selector.requester_authorization,
-    )?;
-    let arkret_models_crypto::PeerKeyPackageRequesterAuthorization::Device { signature, .. } =
-        &mut agent_selector.requester_authorization
-    else {
-        bail!("device requester expected");
-    };
-    signature.signature = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-        ed25519_dalek::Signer::sign(&requester.key, &input).to_bytes(),
-    ))
-    .map_err(anyhow::Error::msg)?;
+    super::mls_lifecycle_live::sign_device_claim(requester, &mut agent_selector)?;
     agent_selector.validate_shape()?;
     let mut agent_empty = serde_json::to_value(&agent_selector)?;
     agent_empty["target_device_ids"] = json!([]);
