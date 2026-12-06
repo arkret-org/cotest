@@ -281,7 +281,7 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
                 bob_account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await?;

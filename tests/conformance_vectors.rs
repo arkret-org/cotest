@@ -365,7 +365,6 @@ fn actor_private_events_submit_named_suite_executes_every_variant() -> Result<()
         [
             ("push_route_revision_cas_and_exact_retry", 7),
             ("agent_action_request_and_rejection", 10),
-            ("agent_draft_proposal", 4),
             ("owner_account_station_binding", 5),
             ("shared_submit_refuses_actor_private_kinds", 7),
             ("closed_request_and_payload_shapes", 5),
@@ -449,7 +448,7 @@ fn domain_wire_constraint_vectors_reject_drift() {
         "peer": {"kind":"actor","actor_id":{"kind":"account","account_id":{
             "principal_id":"ak:did_core:webvh:z6mkfixture","station_id":"ak:did_core:webvh:z6mkfixturestationexample"
         }}},
-        "expected_current":{"state":"never_written"},
+        "expected_commit_id":null,
         "permissions":[{"consent_scope":"voice_call"}]
     });
     serde_json::from_value::<arkret::ConsentReplacePayload>(consent.clone())
@@ -822,7 +821,7 @@ fn agent_payloads_fixture_loads_and_has_canonical_shape() {
         .and_then(Value::as_array)
         .expect("cases array");
     assert!(
-        cases.len() >= 8,
+        cases.len() >= 7,
         "agent_payloads.json must cover all new kinds"
     );
     let kinds: Vec<&str> = cases
@@ -833,7 +832,6 @@ fn agent_payloads_fixture_loads_and_has_canonical_shape() {
         "ak.self.agent.pause",
         "ak.self.agent.resume",
         "ak.self.agent.deactivate",
-        "ak.agent.draft.propose",
         "ak.agent.action_request",
         "ak.agent.action_approve",
         "ak.agent.action_reject",

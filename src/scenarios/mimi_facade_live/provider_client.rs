@@ -156,7 +156,7 @@ pub(super) async fn run(
     let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
         actor_id: requester.actor.clone(),
     };
-    let (expected_current, mut permissions) =
+    let (expected_commit_id, mut permissions) =
         crate::scenarios::invite_service_fanout_live::read_consent_set(&holder.client, &peer)
             .await?;
     let undisclosed_never_written = crate::harness::heap_future(|| {
@@ -183,7 +183,7 @@ pub(super) async fn run(
             serde_json::to_value(
                 arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload {
                     peer,
-                    expected_current,
+                    expected_commit_id,
                     permissions,
                 },
             )?,
@@ -326,7 +326,7 @@ pub(super) async fn run(
     let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
         actor_id: requester.actor.clone(),
     };
-    let (expected_current, mut permissions) =
+    let (expected_commit_id, mut permissions) =
         crate::scenarios::invite_service_fanout_live::read_consent_set(&holder.client, &peer)
             .await?;
     permissions.retain(|p| p.consent_scope != arkret_wire::ConsentScope::VoiceCall);
@@ -334,7 +334,7 @@ pub(super) async fn run(
         &holder.client,
         arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload {
             peer: peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions,
         },
     )
@@ -394,7 +394,7 @@ pub(super) async fn run(
     );
     permissions.sort_by_key(|item| item.consent_scope);
     let later_event = holder.client.author_event(pcr.as_str(), EventKind::ConsentReplace.as_str(), json!({
-        "peer":peer, "expected_current":current.expected_current(), "permissions":permissions
+        "peer":peer, "expected_commit_id":current.expected_commit_id(), "permissions":permissions
     })).await?;
     let mut later = update.clone();
     later.consent_id = second.consent_id.clone();
@@ -454,7 +454,7 @@ pub(super) async fn run(
             pcr.as_str(),
             EventKind::ConsentReplace.as_str(),
             json!({
-                "peer":peer, "expected_current":current.expected_current(), "permissions":preserved
+                "peer":peer, "expected_commit_id":current.expected_commit_id(), "permissions":preserved
             }),
         )
         .await?;
@@ -565,9 +565,7 @@ async fn reject_nonholder_current_reads(
     present: bool,
 ) -> Result<Vec<Value>> {
     use arkret_models_collaboration::call_invitation::ConsentCurrentReadRequestBody;
-    use arkret_models_collaboration::events_payloads::consent::{
-        ConsentExpectedCurrent, ConsentPeer,
-    };
+    use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
 
     use crate::scenarios::invite_service_fanout_live::read_consent_set;
 
@@ -576,7 +574,7 @@ async fn reject_nonholder_current_reads(
     };
     let original = read_consent_set(&holder.client, &peer).await?;
     ensure!(
-        matches!(&original.0, ConsentExpectedCurrent::Present { .. }) == present,
+        matches!(&original.0, Some(_)) == present,
         "privacy probe did not use the intended actual holder current"
     );
     let nonce = || -> Result<String> {
@@ -726,7 +724,8 @@ async fn revoke_expired_voice(
     let peer = ConsentPeer::Actor {
         actor_id: requester.actor.clone(),
     };
-    let (expected_current, original_permissions) = read_consent_set(&holder.client, &peer).await?;
+    let (expected_commit_id, original_permissions) =
+        read_consent_set(&holder.client, &peer).await?;
     ensure!(
         original_permissions.len() == 1
             && original_permissions[0].consent_scope == arkret_wire::ConsentScope::Presence,
@@ -744,7 +743,7 @@ async fn revoke_expired_voice(
         &holder.client,
         ConsentReplacePayload {
             peer: peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: with_expired.clone(),
         },
     )
@@ -779,7 +778,7 @@ async fn revoke_expired_voice(
             EventKind::ConsentReplace.as_str(),
             serde_json::to_value(ConsentReplacePayload {
                 peer: peer.clone(),
-                expected_current: expired_current.clone(),
+                expected_commit_id: expired_current.clone(),
                 permissions: original_permissions.clone(),
             })?,
         )

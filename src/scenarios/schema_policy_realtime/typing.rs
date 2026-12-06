@@ -79,7 +79,10 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         )
         .await?;
     let written = expect_json(
-        bob.post(path).json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(rules_written)),
+        bob.post(path)
+            .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(
+                rules_written,
+            )),
         StatusCode::OK,
     )
     .await?;
@@ -106,7 +109,10 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
         )
         .await?;
     let deleted = expect_json(
-        bob.post(path).json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(deleted_rules)),
+        bob.post(path)
+            .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(
+                deleted_rules,
+            )),
         StatusCode::OK,
     )
     .await?;

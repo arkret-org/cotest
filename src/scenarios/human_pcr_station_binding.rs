@@ -151,7 +151,7 @@ pub async fn run_station_binding_live() -> Result<()> {
         .author_event(
             realm.as_str(),
             EventKind::ConsentReplace.as_str(),
-            serde_json::json!({"peer":peer,"expected_current":{"state":"never_written"},
+            serde_json::json!({"peer":peer,"expected_commit_id":null,
             "permissions":[{"consent_scope":"voice_call"}]}),
         )
         .await?;

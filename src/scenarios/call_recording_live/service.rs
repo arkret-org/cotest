@@ -553,7 +553,7 @@ pub(crate) async fn installation_request_for_package(
         expect_json(
             member
                 .client
-                .post("/_arkret/self/applets/install/preview")
+                .post("/_arkret/self/applets/install/prepare")
                 .json(&AppletInstallPreviewRequestBody {
                     applet_package: package.clone(),
                     authoring_request_basis: basis.clone(),

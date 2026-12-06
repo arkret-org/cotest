@@ -5,14 +5,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::device_messages::RecipientDelivery;
 use arkret_models_collaboration::objects::read_receipts::{
-    ReadCursorList, ReadCursorPosition, ReadMarkerResponseBody,
+    ReadCursorPage, ReadCursorPosition, ReadMarkerResponseBody,
 };
 use arkret_wire::{ActorId, EventId, ReadCursorScope, RealmId};
 use serde_json::json;
 
 use crate::harness::TestActorClient;
 
-pub(crate) async fn list(client: &TestActorClient, realm: &RealmId) -> Result<ReadCursorList> {
+pub(crate) async fn list(client: &TestActorClient, realm: &RealmId) -> Result<ReadCursorPage> {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("realm_id", realm.as_str())
         .finish();
@@ -38,9 +38,14 @@ pub(crate) async fn advance(
     })).await?;
     let result = client
         .sdk()
-        .submit_actor_private_event(&client.verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone()))?)
+        .submit_actor_private_event(&client.verify_publication(
+            arkret_wire::ActorPrivateEventSubmitRequestBody::new(event.clone()),
+        )?)
         .await?;
-    let arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance { marker: outcome, .. } = result else {
+    let arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance {
+        marker: outcome, ..
+    } = result
+    else {
         anyhow::bail!("read cursor submit returned a different Event kind");
     };
     ensure!(

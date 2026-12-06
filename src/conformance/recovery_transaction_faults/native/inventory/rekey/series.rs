@@ -131,7 +131,9 @@ pub(in crate::conformance::recovery_transaction_faults::native::inventory) async
         .issue_key_backup_unlock_challenge(
             id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
-                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
+                request_id: arkret_wire::RequestId::new_v7_at(
+                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                ),
                 content_history: None,
                 subject_actor_id: None,
                 custody_authorization_ref: None,

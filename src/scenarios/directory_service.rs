@@ -86,9 +86,7 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
     assert_array_exact(
         &describe,
         "supported_operation_bundles",
-        &[
-            "ak.operation_bundle.directory_service.public_read.v1",
-        ],
+        &["ak.operation_bundle.directory_service.public_read.v1"],
     );
     assert_array_exact(&describe, "resource_kinds", &["realm"]);
     assert!(describe.get("accepted_resource_kinds").is_none());

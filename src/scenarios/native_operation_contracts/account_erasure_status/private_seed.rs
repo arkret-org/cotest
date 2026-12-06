@@ -95,7 +95,6 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
         encrypted_payload: None,
         tombstone: false,
         updated_at: None,
-        source_pending_event_id: None,
     };
     payload.validate()?;
     let event = source

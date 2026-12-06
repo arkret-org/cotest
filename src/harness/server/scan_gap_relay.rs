@@ -26,15 +26,11 @@ struct GapState {
     refused_join_copies: usize,
     withheld_join_result: Option<arkret_wire::EventId>,
     lost_join_results: usize,
-    block_audit_replication: bool,
-    blocked_audit_replications: usize,
-    split_audit_scan: bool,
-    split_audit_pages: usize,
+
     withheld_mls_result: Option<(arkret_wire::EventId, u16)>,
     lost_mls_results: usize,
     mls_result_probes: usize,
-    drop_audit_ack: bool,
-    dropped_audit_acks: usize,
+
     hold_watch_reply: bool,
     watch_reply_started: Arc<tokio::sync::Notify>,
     watch_reply_release: Arc<tokio::sync::Notify>,
@@ -110,22 +106,6 @@ impl ScanGapControl {
 
     pub fn release_watch_reply(&self) {
         self.0.lock().unwrap().watch_reply_release.notify_one();
-    }
-    pub fn block_audit_replication(&self) {
-        self.0.lock().unwrap().block_audit_replication = true;
-    }
-    pub fn split_audit_scan_and_drop_ack(&self) {
-        let mut state = self.0.lock().unwrap();
-        state.split_audit_scan = true;
-        state.drop_audit_ack = true;
-    }
-    pub fn audit_fault_counts(&self) -> (usize, usize, usize) {
-        let state = self.0.lock().unwrap();
-        (
-            state.blocked_audit_replications,
-            state.split_audit_pages,
-            state.dropped_audit_acks,
-        )
     }
 
     pub fn set_path_unavailable(&self, path: &str, unavailable: bool) {
@@ -236,9 +216,7 @@ impl Relay {
         let target = self.upstream.join(path)?;
         // Match the production ingress budget for complete handoff material.
         let body = req.payload_with_max_size(16 * 1024 * 1024).await?.to_vec();
-        use arkret_models_collaboration::authority_commit::{
-            PeerAuthoritySubmitRequestBody, PeerRegisteredAtomicUnit,
-        };
+        use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
         let peer_unit = (req.uri().path() == "/_arkret/peer/events")
             .then(|| serde_json::from_slice::<PeerAuthoritySubmitRequestBody>(&body).ok())
             .flatten();
@@ -254,23 +232,7 @@ impl Relay {
                 return Ok(());
             }
         }
-        if matches!(&peer_unit, Some(PeerAuthoritySubmitRequestBody::RegisteredAtomicUnit(value)) if matches!(&value.unit, PeerRegisteredAtomicUnit::AuditPairedEvent(_)))
-        {
-            let blocked = {
-                let mut state = self.control.0.lock().unwrap();
-                if state.block_audit_replication {
-                    state.blocked_audit_replications += 1;
-                    true
-                } else {
-                    false
-                }
-            };
-            if blocked {
-                res.status_code(StatusCode::SERVICE_UNAVAILABLE);
-                res.render("injected whole audit delivery outage");
-                return Ok(());
-            }
-        }
+
         if req.uri().path() == "/_arkret/self/events"
             && req.method() == salvo::http::Method::POST
             && let Ok(
@@ -363,28 +325,7 @@ impl Relay {
                 gate.notified().await;
             }
         }
-        if res.status_code == Some(StatusCode::OK)
-            && matches!(
-                &peer_unit,
-                Some(PeerAuthoritySubmitRequestBody::AuthorityForwardAtomic(_))
-            )
-        {
-            let drop_ack = {
-                let mut state = self.control.0.lock().unwrap();
-                if state.drop_audit_ack {
-                    state.drop_audit_ack = false;
-                    state.dropped_audit_acks += 1;
-                    true
-                } else {
-                    false
-                }
-            };
-            if drop_ack {
-                res.status_code(StatusCode::SERVICE_UNAVAILABLE);
-                headers.remove("content-type");
-                bytes = b"injected lost accepted audit acknowledgement".to_vec();
-            }
-        }
+
         if let Some(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward)) = &peer_unit
             && res.status_code == Some(StatusCode::OK)
             && forward
@@ -427,20 +368,6 @@ impl Relay {
             let request: StreamScanRequestBody = serde_json::from_slice(&body)?;
             let mut state = self.control.0.lock().unwrap();
             state.scan_requests.push(request.clone());
-            if state.split_audit_scan && request.limit > 2 {
-                let mut page: arkret_models_collaboration::authority_commit::PeerStreamScanResponseBody =
-                    serde_json::from_slice(&bytes)?;
-                page.validate_for_request(&request)?;
-                if let Some(index) = page.committed_events.iter().position(|item| matches!(item,
-                    arkret_wire::CommittedEventView::Full(full) if full.event.kind != arkret_wire::EventKind::AuditAccessed
-                    && arkret_models_collaboration::authority_commit::is_audit_paired_event_slot(&full.event).unwrap_or(false)))
-                    && index + 1 < page.committed_events.len() {
-                    page.committed_events.truncate(index + 1); page.truncated = true;
-                    page.producer_signer_facts.retain(|fact| page.committed_events.iter().any(|item| item.commit().commit_id == fact.target.commit_id));
-                    page.validate_for_request(&request)?;
-                    state.split_audit_pages += 1; bytes = serde_json::to_vec(&page)?;
-                }
-            }
         }
         if req.uri().path() == "/_arkret/self/streams/scan"
             && res.status_code == Some(StatusCode::OK)

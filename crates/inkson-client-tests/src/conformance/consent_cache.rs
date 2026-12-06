@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
-use arkret_models_collaboration::consent_operations::{ConsentReplaceRequestBody, ConsentView};
+use arkret_models_collaboration::consent_operations::ConsentView;
 use arkret_models_collaboration::events_payloads::consent::ConsentPermission;
 use arkret_models_collaboration::objects::media::{
     CallMediaDesiredMedia, CallMediaTokenExchangeRequestBody, CallMediaTokenExchangeResponseBody,
@@ -760,9 +760,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
                 .holder
                 .client
                 .post("/_arkret/self/consent/results/replace")
-                .json(&ConsentReplaceRequestBody {
-                    consent_event: EventAdmissionSubmission::new(exact_revoke),
-                }),
+                .json(&EventAdmissionSubmission::new(exact_revoke)),
             StatusCode::OK,
         )
         .await?,
@@ -804,9 +802,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
                 .holder
                 .client
                 .post("/_arkret/self/consent/results/replace")
-                .json(&ConsentReplaceRequestBody {
-                    consent_event: EventAdmissionSubmission::new(voice_event),
-                }),
+                .json(&EventAdmissionSubmission::new(voice_event)),
             StatusCode::OK,
         )
         .await?,
@@ -818,7 +814,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     let latest =
         inkson::conformance::read_native_consent_current(&native, context.caller.actor.clone())
             .await?;
-    ensure!(latest.value()?.expected_current() == revoked_read.value()?.expected_current());
+    ensure!(latest.value()?.expected_commit_id() == revoked_read.value()?.expected_commit_id());
     ensure!(latest.value()?.current_permissions() == revoked_read.value()?.current_permissions());
     cotest::harness::heap_future(|| {
         direct_actor_refresh_matrix(&mut context, &token, &outcome, &refreshed)
@@ -1850,10 +1846,7 @@ async fn presence_current(
         inkson::conformance::read_native_consent_current(native, context.caller.actor.clone())
             .await?;
     ensure!(
-        current.value()?.expected_current()
-            == arkret::ConsentExpectedCurrent::Present {
-                commit_id: empty.revision.commit_id,
-            }
+        current.value()?.expected_commit_id() == Some(empty.revision.commit_id,)
             && current
                 .value()?
                 .current_permissions()

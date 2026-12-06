@@ -3,8 +3,8 @@
 //! Spec:
 //!   - `arkret/spec/v1/zh/sync/client-sync.md` §2 — `to_device` cursor / position progresses
 //!     monotonically per (actor, device).
-//!   - `arkret/spec/v1/zh/sync/client-sync.md` §10.1 — explicit acknowledgement prunes
-//!     delivered messages; pagination cursors never delete queue entries.
+//!   - `arkret/spec/v1/zh/sync/client-sync.md` §10.1 — explicit acknowledgement prunes delivered
+//!     messages; pagination cursors never delete queue entries.
 //!
 //! Scenario walk-through:
 //!   1. Alice and Bob log in with verified dev devices.

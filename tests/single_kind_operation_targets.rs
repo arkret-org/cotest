@@ -43,8 +43,7 @@ fn payloads() -> Vec<(&'static str, &'static str, Value)> {
 
 #[test]
 fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations() {
-    let artifacts =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../arkret/spec/v1/artifacts");
+    let artifacts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../arkret/spec/v1/artifacts");
     let catalog = event_payload_validator_catalog_from_spec_artifacts(&artifacts).unwrap();
     let schemas = schema_registry_from_spec_artifacts(&artifacts).unwrap();
     let signer = Ed25519PayloadSigner::from_did_key_seed(

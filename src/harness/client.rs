@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow};
 use arkret::contact_operations::{
-    ContactAcceptPrepareRequestBody, ContactAcceptRequestBody,
-    ContactAcceptedResponseBody, ContactCommitPhase, ContactCommitRequestBody,
-    ContactOperationRequestBody, ContactOperationResponseBody, ContactPeer, ContactPreparePhase,
-    ContactPrepareRequestBody, ContactPreparedResponseBody, ContactScope, RequestAcceptanceReceipt,
+    ContactAcceptPrepareRequestBody, ContactAcceptRequestBody, ContactAcceptedResponseBody,
+    ContactCommitPhase, ContactCommitRequestBody, ContactOperationRequestBody,
+    ContactOperationResponseBody, ContactPeer, ContactPreparePhase, ContactPrepareRequestBody,
+    ContactPreparedResponseBody, ContactScope, RequestAcceptanceReceipt,
 };
 use arkret::{
     ContactIntroductionEvidence, IdempotencyKey, PreparedEventDraft, ProtocolOperationId,
@@ -16,9 +16,7 @@ use arkret_models_collaboration::events_payloads::{
 use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::objects::profiles::StrandTrack;
 use arkret_models_collaboration::objects::strand::Strand;
-use arkret_wire::{
-    AccountId, ActorId, AuthorizationRef, Event, SemanticRef,
-};
+use arkret_wire::{AccountId, ActorId, AuthorizationRef, Event, SemanticRef};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use url::Url;
@@ -851,7 +849,7 @@ impl TestActorClient {
             arkret_models_collaboration::governance::membership_invite::InviteAcceptPayload::directed(
                 invite_id,
                 invitee,
-                arkret_models_collaboration::governance::membership_invite::InvitePreviousState::Pending,
+                arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
             ),
         )?;
         member

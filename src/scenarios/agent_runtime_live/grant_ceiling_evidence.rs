@@ -333,8 +333,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
             );
             let problem: arkret_wire::Problem = response.json().await?;
             ensure!(
-                serde_json::to_value(&problem)?["reason_code"]
-                    == "agent_grant_exceeds_requested_scope",
+                serde_json::to_value(&problem)?["reason_code"] == "agent_grant_exceeds_key_scope",
                 "wrong grant ceiling refusal: {problem:?}"
             );
             ensure!(

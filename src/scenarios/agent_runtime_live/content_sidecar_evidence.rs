@@ -1244,7 +1244,6 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
         ensure!(batch.frames.iter().all(|f| f.realms.is_none()
             && f.account_data.is_none()
             && f.device_lists.is_none()
-            && f.agent_draft_pending_intents.is_none()
             && f.to_device.is_none()
             && f.notifications.is_none()));
         ensure!(
@@ -1560,7 +1559,9 @@ pub(super) async fn recover_on_new_device(
         .issue_key_backup_unlock_challenge(
             backup_id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
-                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64),
+                request_id: arkret_wire::RequestId::new_v7_at(
+                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                ),
                 subject_actor_id: custody.map(|(actor, _)| actor.clone()),
                 custody_authorization_ref: custody.map(|(_, reference)| reference.clone()),
                 content_history: Some(access.clone()),

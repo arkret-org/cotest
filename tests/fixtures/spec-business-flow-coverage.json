@@ -955,7 +955,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.applet.install.command.preview.v1",
+          "operation_id": "ak.self.applet.install.command.prepare.v1",
           "surfaces": [
             "applet_install"
           ]
@@ -967,13 +967,13 @@
           ]
         },
         {
-          "operation_id": "ak.self.applet.ghost.command.preview.v1",
+          "operation_id": "ak.self.applet.ghost.command.prepare.v1",
           "surfaces": [
             "applet_ghost"
           ]
         },
         {
-          "operation_id": "ak.self.applet.bot.command.preview.v1",
+          "operation_id": "ak.self.applet.bot.command.prepare.v1",
           "surfaces": [
             "applet_ghost"
           ]
@@ -1024,7 +1024,7 @@
             "operation_id = \"ak.self.applet.command.install\"",
             "return json_ok(existing.install_response);",
             "fn successful_install_replay_rejects_changed_body",
-            "ak.self.applet.ghost.command.preview.v1"
+            "ak.self.applet.ghost.command.prepare.v1"
           ]
         },
         {

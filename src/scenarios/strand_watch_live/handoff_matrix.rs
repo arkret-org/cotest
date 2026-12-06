@@ -1,10 +1,8 @@
 //! Operational private import and native signed peer handoff activation.
 use arkret_models_collaboration::authority_commit::{
-    AuditPairedEventAcceptanceOutcome, AuditPairedEventUnitSubmission,
     AuthorityRealmAuthorityHandoffRequestBody, HistoricalProducerSignerFactEntry,
     historical_signer_facts_digest,
 };
-use arkret_models_collaboration::strand_watch_operations::WatchAuditReadRequestBody;
 use arkret_wire::{
     Base64UrlString, DetachedSignatureContext, DidUrl, Hash, RealmAuthorityBundleRequestBody,
     RealmAuthorityHandoff, RealmAuthorityHandoffId, RealmAuthorityTransition,
@@ -20,7 +18,7 @@ mod guard_contracts;
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Handoff matrix carries both Stations and the original accepted unit and frozen read"
+    reason = "Handoff matrix carries both Stations and the original accepted Watch and exact current read"
 )]
 pub(super) async fn run(
     group: &mut [crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment],
@@ -28,13 +26,11 @@ pub(super) async fn run(
     old_url: &str,
     new_url: &str,
     owner: &TestActorClient,
-    alice: &TestActorClient,
     bob: &TestActorClient,
     realm: &str,
     strand: &StrandId,
-    original: &AuditPairedEventUnitSubmission,
-    original_outcome: &AuditPairedEventAcceptanceOutcome,
-    frozen: &WatchAuditReadRequestBody,
+    original: &Event,
+    original_commit: &RealmCommit,
     owner_transfer: bool,
 ) -> Result<()> {
     ensure!(old_url != new_url, "handoff uses one database");
@@ -318,27 +314,18 @@ pub(super) async fn run(
     for ordinal in [0, 1, 2] {
         group[ordinal].station.restart_external_process().await?;
     }
-    let replay: AuditPairedEventAcceptanceOutcome = serde_json::from_value(
+    let replay: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            alice
-                .post("/_arkret/self/events")
-                .canonical_json(original)?,
+            bob.post("/_arkret/self/events").canonical_json(
+                &arkret_wire::EventAdmissionSubmission::new(original.clone()),
+            )?,
             StatusCode::OK,
         )
         .await?,
     )?;
     ensure!(
-        &replay == original_outcome,
-        "handoff reexecuted an accepted original pair"
-    );
-    let response = alice
-        .post("/_arkret/self/strands/watch/audit-read")
-        .canonical_json(frozen)?
-        .send()
-        .await?;
-    ensure!(
-        response.status().is_client_error(),
-        "old frozen observation became a new-tenure ticket"
+        matches!(&replay, AuthoritySubmitResponseBody::Accepted { commit, .. } if commit == original_commit),
+        "handoff reexecuted the accepted own Watch original"
     );
     ensure!(
         matches!(
@@ -401,7 +388,7 @@ pub(super) async fn run(
         super::owner_transfer::run(group, owner, bob, realm, 2, new_url).await?;
     }
     println!(
-        "[watch-handoff] three_native_stations=1 independent_private_import=1 signed_peer_activation=1 generation_one=1 old_pair_exact_replay=1 old_frozen_read_refused=1 late_old_tenure_reply_refused=1 three_station_cold_restart=1"
+        "[watch-handoff] three_native_stations=1 independent_private_import=1 signed_peer_activation=1 generation_one=1 own_event_exact_replay=1 late_old_tenure_reply_refused=1 three_station_cold_restart=1"
     );
     Ok(())
 }

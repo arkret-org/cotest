@@ -1,14 +1,13 @@
 //! Registered Watch commands with an actually provisioned and paired Agent.
-use arkret_models_collaboration::authority_commit::{
-    AuditPairedEventAcceptanceOutcome, AuditPairedEventUnitKind, AuditPairedEventUnitSubmission,
+use arkret_models_collaboration::events_payloads::strand::{
+    StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
 };
 use arkret_models_collaboration::strand_watch_operations::{
-    StrandWatchCurrentResponseBody, WatchAuditReadRequestBody, WatchAuditReadResponseBody,
+    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
 };
-use arkret_wire::{EventAdmissionSubmission, EventKind, SemanticRef};
+use arkret_wire::EventKind;
 
 use super::*;
-use crate::harness::CanonicalJsonBody;
 use crate::scenarios::human_device_producer_live::grant_realm_actions;
 
 pub async fn run_registered_agent_watch_live() -> Result<()> {
@@ -37,19 +36,15 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         "ak.self.events.command.submit.v1",
         "ak.self.committed_event.read.scan.v1",
         "ak.self.committed_event.stream.subscribe.v1",
-        "ak.self.strand.watch.command.audit_read.v1",
         "ak.strand.watch.set",
         "ak.event.read",
         "ak.object.read",
         "ak.strand.read",
         "ak.self.strand.watch.read.current.v1",
-        "ak.strand.watch.set.others",
-        "ak.audit.accessed",
-        "ak.realm.notification.audit",
     ]);
     let created = controller
         .create_realm_with(json!({
-            "title":"Agent Watch", "summary":"Registered audit cut", "public":false,
+            "title":"Agent Watch", "summary":"Own current Watch", "public":false,
             "join_rule":"public", "plaintext_visible_services":[station.service_id()]
         }))
         .await?;
@@ -145,25 +140,8 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         &controller,
         station,
         realm.as_str(),
-        &account,
-        &[
-            "ak.strand.watch.set.others",
-            "ak.audit.accessed",
-            "ak.realm.notification.audit",
-            "ak.strand.watch.set",
-        ],
-    )
-    .await?;
-    grant_realm_actions(
-        &controller,
-        station,
-        realm.as_str(),
         &agent.agent_account,
-        &[
-            "ak.strand.watch.set.others",
-            "ak.audit.accessed",
-            "ak.realm.notification.audit",
-        ],
+        &["ak.strand.watch.set"],
     )
     .await?;
     let public_mode = arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
@@ -190,218 +168,64 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         bail!("Public mode not accepted");
     };
     let strand = controller.default_strand_id(realm.as_str())?;
-    let writer = ActorId::account(agent.agent_account.clone());
-    let target = ActorId::account(account.clone());
-    let scope = ScopeRef::Realm {
+
+    let watcher = ActorId::account(agent.agent_account.clone());
+    let strand: arkret_wire::StrandId = strand.parse()?;
+    let request = StrandWatchCurrentRequestBody {
         realm_id: realm.clone(),
+        strand_id: strand.clone(),
+        watcher_actor_id: watcher.clone(),
     };
-    let observation = WatchAuditReadRequestBody {
-        audit_submission: EventAdmissionSubmission::new(agent.author_scoped_event(
-            EventKind::AuditAccessed,
-            scope.clone(),
-            json!({"access_kind":"watch_audit_read", "writer_actor_id":writer,
-            "target_actor_id":target, "target_ref":strand, "purpose":"Agent frozen absence",
-            "accessed_at":arkret_canonical::format_timestamp_canonical(Utc::now())}),
-            Vec::new(),
-        )?),
-    };
-    let read: WatchAuditReadResponseBody = serde_json::from_value(
-        expect_json(
-            agent
-                .runtime
-                .post("/_arkret/self/strands/watch/audit-read")
-                .canonical_json(&observation)?,
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    read.validate_for_request(&observation, 0)?;
-    ensure!(matches!(
-        read.current,
-        StrandWatchCurrentResponseBody::NeverWritten { .. }
-    ));
-    let business = agent.author_scoped_event(
-        EventKind::StrandWatchSet,
-        scope.clone(),
-        json!({"strand_id":strand,"watcher_actor_id":target,"level":"all"}),
-        Vec::new(),
-    )?;
-    let audit = agent.author_scoped_event(EventKind::AuditAccessed, scope,
-        json!({"access_kind":"watch_set_others","writer_actor_id":writer,"target_actor_id":target,
-            "target_ref":strand,"paired_event_id":business.event_id,"purpose":"Agent writes for controller",
-            "accessed_at":arkret_canonical::format_timestamp_canonical(Utc::now())}),
-        vec![SemanticRef::new(business.event_id.to_string(), "audit_pair")])?;
-    let unit = AuditPairedEventUnitSubmission {
-        unit_kind: AuditPairedEventUnitKind::AuditPairedEvent,
-        events: [business, audit].map(EventAdmissionSubmission::new),
-    };
-    unit.validate()?;
-    let outcome: AuditPairedEventAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            agent
-                .runtime
-                .post("/_arkret/self/events")
-                .canonical_json(&unit)?,
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    outcome.validate_for_request(&unit)?;
-    let replay: WatchAuditReadResponseBody = serde_json::from_value(
-        expect_json(
-            agent
-                .runtime
-                .post("/_arkret/self/strands/watch/audit-read")
-                .canonical_json(&observation)?,
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(replay == read, "Agent replay read a later Watch value");
-    let private_mode = arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
-        interaction_mode:
-            arkret_models_collaboration::agent_interaction::AgentInteractionMode::Private,
-        expected_commit_id: Some(public_commit.commit_id),
-        ..public_mode
-    };
-    controller
-        .submit_event(
+    let payload =
+        StrandWatchSetPayload::set(strand.clone(), watcher.clone(), StrandWatchLevel::All, None);
+    let event = agent
+        .runtime
+        .author_event(
             realm.as_str(),
-            EventKind::AgentInteractionSet.as_str(),
-            serde_json::to_value(private_mode)?,
+            EventKind::StrandWatchSet.as_str(),
+            serde_json::to_value(payload)?,
         )
         .await?;
-    grant_realm_actions(
-        &controller,
-        station,
-        realm.as_str(),
-        &agent.agent_account,
-        &[
-            "ak.strand.watch.set",
-            "ak.event.read",
-            "ak.object.read",
-            "ak.strand.read",
-        ],
-    )
-    .await?;
-    let own = agent.author_scoped_event(EventKind::StrandWatchSet, ScopeRef::Realm {realm_id:realm.clone()},
-        json!({"strand_id":strand,"watcher_actor_id":ActorId::account(agent.agent_account.clone()),"level":"all"}), Vec::new())?;
-    let own_result = expect_json(
-        agent
-            .runtime
-            .post("/_arkret/self/events")
-            .canonical_json(&EventAdmissionSubmission::new(own))?,
-        StatusCode::OK,
-    )
-    .await?;
+    let accepted = agent.runtime.submit_authored_event(&event).await?;
     ensure!(
-        own_result["status"] == "committed",
-        "private Agent own Watch was not accepted"
+        accepted["status"] == "committed",
+        "Agent own Watch was not accepted: {accepted}"
     );
-    let own_read =
-        arkret_models_collaboration::strand_watch_operations::StrandWatchCurrentRequestBody {
-            realm_id: realm.clone(),
-            strand_id: strand.parse()?,
-            watcher_actor_id: ActorId::account(agent.agent_account.clone()),
-        };
-    expect_json(
-        agent
-            .runtime
-            .post("/_arkret/self/strands/watch/current")
-            .canonical_json(&own_read)?,
-        StatusCode::OK,
-    )
-    .await?;
-    let before_private_pair =
-        crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
-            true,
-        )
-        .await?;
-    let private_business = agent.author_scoped_event(EventKind::StrandWatchSet,
-        ScopeRef::Realm { realm_id: realm.clone() },
-        json!({"strand_id":strand,"watcher_actor_id":target,"level":"participating","expected_value":{"level":"all"}}), Vec::new())?;
-    let private_audit = agent.author_scoped_event(EventKind::AuditAccessed,
-        ScopeRef::Realm { realm_id: realm.clone() },
-        json!({"access_kind":"watch_set_others","writer_actor_id":writer,"target_actor_id":target,
-            "target_ref":strand,"paired_event_id":private_business.event_id,"purpose":"Private mode cannot emit shared audit",
-            "accessed_at":arkret_canonical::format_timestamp_canonical(Utc::now())}),
-        vec![SemanticRef::new(private_business.event_id.to_string(), "audit_pair")])?;
-    let private_pair = AuditPairedEventUnitSubmission {
-        unit_kind: AuditPairedEventUnitKind::AuditPairedEvent,
-        events: [private_business, private_audit].map(EventAdmissionSubmission::new),
-    };
-    private_pair.validate()?;
-    let response = agent
+    let current = agent.runtime.sdk().strand_watch_current(&request).await?;
+    current
+        .validate_for_request(&request)
+        .map_err(anyhow::Error::msg)?;
+    ensure!(
+        matches!(&current, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.value == StrandWatchValue::Set(StrandWatchExpectedValue { level: StrandWatchLevel::All, level_public: None })),
+        "Agent own Watch did not retain its current value"
+    );
+    let clear = StrandWatchSetPayload::clear(strand, watcher).with_expected_value(
+        StrandWatchValue::Set(StrandWatchExpectedValue {
+            level: StrandWatchLevel::All,
+            level_public: None,
+        }),
+    );
+    let event = agent
         .runtime
-        .post("/_arkret/self/events")
-        .canonical_json(&private_pair)?
-        .send()
-        .await?;
-    ensure!(
-        response.status().is_client_error(),
-        "private Agent emitted a shared audit pair"
-    );
-    ensure!(
-        crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
-            true
-        )
-        .await?
-            == before_private_pair,
-        "private Agent pair refusal changed accepted state"
-    );
-    let principal = controller.principal.as_ref().context("controller Device")?;
-    let intent = arkret_event_draft::build_agent_pause_intent(
-        writer,
-        ActorId::account(account),
-        ScopeRef::Realm {
-            realm_id: agent.agent_pcr.clone(),
-        },
-        agent.delegation.clone(),
-        None,
-        Utc::now(),
-    )?;
-    let paused = sign(
-        intent.author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
-        &DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-            .map_err(anyhow::Error::msg)?,
-        principal.device_signing_key.to_bytes(),
-    )?;
-    expect_json(
-        controller
-            .post("/_arkret/self/events")
-            .json(&EventAdmissionSubmission::new(paused)),
-        StatusCode::OK,
-    )
-    .await?;
-    let before =
-        crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
-            true,
+        .author_event(
+            realm.as_str(),
+            EventKind::StrandWatchSet.as_str(),
+            serde_json::to_value(clear)?,
         )
         .await?;
-    let response = agent
-        .runtime
-        .post("/_arkret/self/strands/watch/audit-read")
-        .canonical_json(&observation)?
-        .send()
-        .await?;
+    let accepted = agent.runtime.submit_authored_event(&event).await?;
     ensure!(
-        response.status().is_client_error(),
-        "paused Agent received a frozen Watch observation"
+        accepted["status"] == "committed",
+        "Agent own Watch clear was not accepted: {accepted}"
     );
+    let current = agent.runtime.sdk().strand_watch_current(&request).await?;
+    current
+        .validate_for_request(&request)
+        .map_err(anyhow::Error::msg)?;
     ensure!(
-        crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &db.connect_url,
-            true
-        )
-        .await?
-            == before,
-        "paused replay changed accepted state"
+        matches!(&current, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.value == StrandWatchValue::Cleared(())),
+        "Agent own Watch clear became absence"
     );
-    println!(
-        "[registered-agent-watch] real_provision_pairing_session=1 frozen_read=1 paired_write=1 private_own_watch_exception=1 private_shared_pair_zero_effects=1 paused_replay_zero_effects=1"
-    );
+    let _ = public_commit;
     Ok(())
 }

@@ -253,12 +253,20 @@ impl MockCoauthIntrospectionServer {
         realm_id: arkret_wire::RealmId,
         station_did: &arkret_wire::Did,
     ) -> Result<()> {
-        let fragment = arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
+        let fragment =
+            arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
         let verification_method = arkret_wire::DidUrl::new(format!("{station_did}#{fragment}"))
             .map_err(anyhow::Error::msg)?;
-        self.policy_sources.lock().expect("policy source lock").insert(
-            account, PolicyApprovalSource { realm_id, verification_method },
-        );
+        self.policy_sources
+            .lock()
+            .expect("policy source lock")
+            .insert(
+                account,
+                PolicyApprovalSource {
+                    realm_id,
+                    verification_method,
+                },
+            );
         Ok(())
     }
 
@@ -807,12 +815,18 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
         RecoveryPolicyApprovalCore, RecoveryPolicyApprovalRequestBody,
     };
     let result = async {
-        let state = depot.get_typed::<CoauthIntrospectionState>().expect("mock issuer state");
+        let state = depot
+            .get_typed::<CoauthIntrospectionState>()
+            .expect("mock issuer state");
         let header = |name: &str| {
-            req.headers().get(name).and_then(|value| value.to_str().ok())
+            req.headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
                 .with_context(|| format!("missing {name}"))
         };
-        let token = header("authorization")?.strip_prefix("DPoP ").context("DPoP grant required")?;
+        let token = header("authorization")?
+            .strip_prefix("DPoP ")
+            .context("DPoP grant required")?;
         let htu = format!("http://{}{}", header("host")?, req.uri().path());
         let now = chrono::Utc::now();
         let verified = arkret_signatures::dpop::verify_dpop_proof(
@@ -827,14 +841,29 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
                 expected_nonce: None,
             },
         )?;
-        let binding = state.bindings.lock().expect("mock issuer ledger lock").iter()
-            .find(|bound| bound.session_grant == token && bound.cnf_jkt == verified.jkt
-                && bound.metadata.credential_class == SessionGrantCredentialClass::Standard
-                && !bound.revoked && bound.metadata.not_before <= now && bound.expires_at > now)
-            .cloned().context("no exact live grant")?;
+        let binding = state
+            .bindings
+            .lock()
+            .expect("mock issuer ledger lock")
+            .iter()
+            .find(|bound| {
+                bound.session_grant == token
+                    && bound.cnf_jkt == verified.jkt
+                    && bound.metadata.credential_class == SessionGrantCredentialClass::Standard
+                    && !bound.revoked
+                    && bound.metadata.not_before <= now
+                    && bound.expires_at > now
+            })
+            .cloned()
+            .context("no exact live grant")?;
         let target: RecoveryPolicyApprovalRequestBody = req.parse_json().await?;
-        let source = state.policy_sources.lock().expect("policy source lock")
-            .get(&binding.account_id).cloned().context("no fixture PCR for this grant")?;
+        let source = state
+            .policy_sources
+            .lock()
+            .expect("policy source lock")
+            .get(&binding.account_id)
+            .cloned()
+            .context("no fixture PCR for this grant")?;
         anyhow::ensure!(source.realm_id == target.realm_id);
         let now = arkret_canonical::normalize_timestamp_canonical(now);
         let core = RecoveryPolicyApprovalCore {
@@ -842,7 +871,10 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
             verification_method: source.verification_method,
             account_id: binding.account_id,
             session_grant_ref: binding.grant_ref,
-            device_id: binding.metadata.device_id.context("fixture has no Human Device")?,
+            device_id: binding
+                .metadata
+                .device_id
+                .context("fixture has no Human Device")?,
             holder_jkt: binding.cnf_jkt,
             target,
             issued_at: now,
@@ -851,16 +883,21 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
         let issuer_key = ed25519_dalek::SigningKey::from_bytes(
             &crate::scenarios::identity_test_support::HARNESS_ACCOUNT_AUTHORITY_KEY_SEED,
         );
-        Ok::<_, anyhow::Error>(arkret_signatures::recovery_policy_approval::sign_recovery_policy_approval(
-            core, &issuer_key,
-        )?)
-    }.await;
+        Ok::<_, anyhow::Error>(
+            arkret_signatures::recovery_policy_approval::sign_recovery_policy_approval(
+                core,
+                &issuer_key,
+            )?,
+        )
+    }
+    .await;
     match result {
         Ok(approval) => res.render(Json(approval)),
         Err(error) => {
             res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
             res.render(Json(arkret_wire::Problem::from_code(
-                arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED, error.to_string(),
+                arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+                error.to_string(),
             )));
         }
     }

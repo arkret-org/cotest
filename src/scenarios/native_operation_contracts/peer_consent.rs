@@ -194,8 +194,10 @@ fn verify_transports(
         if !SCOPE.contains(&exchange.operation_id.as_str()) {
             continue;
         }
-        let from_governor = matches!(exchange.operation_id.as_str(),
-            "ak.peer.consent.command.publish_effects.v1" | "ak.peer.consent.command.request.v1");
+        let from_governor = matches!(
+            exchange.operation_id.as_str(),
+            "ak.peer.consent.command.publish_effects.v1" | "ak.peer.consent.command.request.v1"
+        );
         let (source, destination) = if from_governor { (g, h) } else { (h, g) };
         let header = |name: &str| {
             exchange
@@ -335,18 +337,29 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
                 "current CLI result lacks its exact real peer exchange"
             );
         }
-        let proxies: Vec<_> = observations.exchanges.iter().filter(|exchange| {
-            exchange.operation_id.as_str() == SCOPE[1]
-                && &exchange.request_body["holder_account_id"] == holder
-                && exchange.request_body["command"]["kind"] == "request"
-        }).collect();
-        ensure!(!proxies.is_empty(), "holder Station did not use its separate governor's private proxy");
+        let proxies: Vec<_> = observations
+            .exchanges
+            .iter()
+            .filter(|exchange| {
+                exchange.operation_id.as_str() == SCOPE[1]
+                    && &exchange.request_body["holder_account_id"] == holder
+                    && exchange.request_body["command"]["kind"] == "request"
+            })
+            .collect();
+        ensure!(
+            !proxies.is_empty(),
+            "holder Station did not use its separate governor's private proxy"
+        );
         for exchange in proxies {
-            ensure!(&exchange.request_body["realm_id"] == realm
-                && exchange.request_body["command"]["body"]["request"] == case["self_request"]
-                && exchange.request_body["command"]["body"]["requester_actor_id"] == case["requester"]
-                && exchange.response_body["response_body"]["body"]["accepted_for_processing"] == true,
-                "private proxy changed the original requester, scope, or accepted response");
+            ensure!(
+                &exchange.request_body["realm_id"] == realm
+                    && exchange.request_body["command"]["body"]["request"] == case["self_request"]
+                    && exchange.request_body["command"]["body"]["requester_actor_id"]
+                        == case["requester"]
+                    && exchange.response_body["response_body"]["body"]["accepted_for_processing"]
+                        == true,
+                "private proxy changed the original requester, scope, or accepted response"
+            );
         }
         let requests = observations
             .exchanges
@@ -361,7 +374,8 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
             "the requester Station did not reach the holder Station's dedicated peer request operation"
         );
         for exchange in requests {
-            let request: PeerConsentRequestBody = serde_json::from_value(exchange.request_body.clone())?;
+            let request: PeerConsentRequestBody =
+                serde_json::from_value(exchange.request_body.clone())?;
             ensure!(
                 serde_json::to_value(request.request())? == case["self_request"]
                     && serde_json::to_value(request.requester_actor_id)? == case["requester"]

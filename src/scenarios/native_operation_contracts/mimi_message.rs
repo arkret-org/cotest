@@ -354,7 +354,10 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     owner: &Member,
     remote: &Member,
     realm: &arkret_wire::RealmId,
-    encryption: Option<(&mut arkret::ArkretMlsGroup, &arkret_wire::CommittedEventFullView)>,
+    encryption: Option<(
+        &mut arkret::ArkretMlsGroup,
+        &arkret_wire::CommittedEventFullView,
+    )>,
 ) -> Result<Value> {
     let directory = crate::harness::expect_json(
         governor
@@ -368,16 +371,23 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         .context("governor MIMI provider")?;
     let strand = owner.client.default_strand_id(realm.as_str())?;
     let room = format!("{provider}/rooms/{strand}");
-    let scope = arkret_wire::ScopeRef::Realm { realm_id: realm.clone() };
+    let scope = arkret_wire::ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
     let mut binding_payload = json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
         "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":governor.service_id(),
         "local_provider_role":"hub","status":"accepted"});
     if encryption.is_some() {
         binding_payload["mls_group_id"] = json!(scope.canonical_mls_group_id()?);
     }
-    let binding = owner.client.author_event(
-        realm.as_str(), arkret::EventKind::MimiRoomBinding.as_str(), binding_payload,
-    ).await?;
+    let binding = owner
+        .client
+        .author_event(
+            realm.as_str(),
+            arkret::EventKind::MimiRoomBinding.as_str(),
+            binding_payload,
+        )
+        .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &owner.client,
         &owner.account,
@@ -386,24 +396,40 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     )
     .await?;
     crate::scenarios::human_device_producer_live::grant_message_create(
-        &owner.client, governor, realm.as_str(), &remote.account,
-    ).await?;
+        &owner.client,
+        governor,
+        realm.as_str(),
+        &remote.account,
+    )
+    .await?;
     let event = remote.client.author_event(realm.as_str(),arkret::EventKind::MessageCreate.as_str(),
         json!({"strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("remote native original")})).await?;
     let (event, slots, backup_producer) = if let Some((group, state)) = encryption {
         let (event, sealed) = crate::harness::content::seal_device_message(
-            &remote.client, group, &state.event.event_id, event,
-        ).await?;
+            &remote.client,
+            group,
+            &state.event.event_id,
+            event,
+        )
+        .await?;
         let ciphertext = arkret_canonical::canonical_json_bytes(&sealed.to_envelope()?)?;
-        let governance = state.event.payload.get("governance_binding")
+        let governance = state
+            .event
+            .payload
+            .get("governance_binding")
             .context("accepted remote MLS governance binding")?;
-        let descriptor = arkret_canonical::canonical_json_bytes(&json!({"governance_binding":governance}))?;
-        (event, Some(json!({
-            "ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},
-            "mls_group_id":scope.canonical_mls_group_id()?,
-            "epoch":group.epoch().to_string(),
-            "associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}
-        })), Some(group.local_content_endpoint()?))
+        let descriptor =
+            arkret_canonical::canonical_json_bytes(&json!({"governance_binding":governance}))?;
+        (
+            event,
+            Some(json!({
+                "ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},
+                "mls_group_id":scope.canonical_mls_group_id()?,
+                "epoch":group.epoch().to_string(),
+                "associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}
+            })),
+            Some(group.local_content_endpoint()?),
+        )
     } else {
         (event, None, None)
     };
@@ -419,12 +445,18 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     let mut body = json!({"sender_actor_id":remote.actor,"sender_endpoint":{"kind":"device","device_id":remote.device},
         "event_submission":{"event":event}});
     if let Some(Value::Object(slots)) = slots {
-        body.as_object_mut().context("remote Device MIMI body")?.extend(slots);
+        body.as_object_mut()
+            .context("remote Device MIMI body")?
+            .extend(slots);
     }
     let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
     let template: arkret_models_identity::ForwardAccountDeviceSignerEvidence =
         serde_json::from_value(origin)?;
-    let method = template.device_projection_attestation.proof.verification_method.clone();
+    let method = template
+        .device_projection_attestation
+        .proof
+        .verification_method
+        .clone();
     let signing_key = home.federation_signing_key()?;
     let wrong_digest = if let Some(producer) = backup_producer {
         use arkret_event_draft::EventContentEnvelopesExt as _;
@@ -452,14 +484,16 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             signature_algorithm: Some(NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
             signature: Base64UrlString::new(arkret_canonical::base64url_encode(
                 signing_key.sign(&draft.signing_payload_bytes()?).to_bytes(),
-            )).map_err(anyhow::Error::msg)?,
+            ))
+            .map_err(anyhow::Error::msg)?,
         };
         let source = ContentBackupSource {
             attestation: draft.into_attestation(signature)?,
             origin_resolution: template.service_resolution.clone(),
         };
         arkret::verify_content_backup_source_signature(&source)?;
-        let omission = arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?;
+        let omission =
+            arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?;
         body["content_backup_source"] = serde_json::to_value(source)?;
         omission
     } else {
@@ -471,14 +505,20 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         ensure!(core.account_id == remote.account && core.device_id == remote.device);
         core.event_authorization.event_id = event.event_id.clone();
         core.event_authorization.destination_service_id = governor.service_id().clone();
-        core.event_authorization.verification_method = event.producer_proof.as_ref()
-            .context("remote Device producer proof")?.verification_method.clone();
+        core.event_authorization.verification_method = event
+            .producer_proof
+            .as_ref()
+            .context("remote Device producer proof")?
+            .verification_method
+            .clone();
         core.event_authorization.forward_body_digest = digest;
         core.attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
         core.expires_at = core.attested_at + chrono::Duration::minutes(5);
         evidence.device_projection_attestation =
             arkret_signatures::device_projection::sign_forward_device_projection_attestation(
-                core, method.clone(), &signing_key,
+                core,
+                method.clone(),
+                &signing_key,
             )?;
         let mut request = body.clone();
         request["producer_device_evidence"] = serde_json::to_value(evidence)?;
@@ -486,19 +526,31 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     };
     let send = async |request: &Value| {
         crate::scenarios::mimi_facade_live::signed_post_from(
-            governor, home, &path, Some(&room), home.service_id().as_str(), request, None, None,
-        ).await
+            governor,
+            home,
+            &path,
+            Some(&room),
+            home.service_id().as_str(),
+            request,
+            None,
+            None,
+        )
+        .await
     };
     let mut attempts = Vec::new();
     for (request, code) in [
         (body.clone(), arkret_wire::ErrorCode::SchemaViolation),
-        (sign(wrong_digest)?, arkret_wire::ErrorCode::SignatureInvalid),
+        (
+            sign(wrong_digest)?,
+            arkret_wire::ErrorCode::SignatureInvalid,
+        ),
     ] {
         let (status, problem) = send(&request).await?;
         ensure!(
-            status.as_u16() == code.http_status() && problem["type"]
-                .as_str()
-                .is_some_and(|value| value.ends_with(code.as_str())),
+            status.as_u16() == code.http_status()
+                && problem["type"]
+                    .as_str()
+                    .is_some_and(|value| value.ends_with(code.as_str())),
             "cross-Station MIMI admission returned {status} {problem}"
         );
         attempts.push(json!({"request":request,"response":problem}));
@@ -508,27 +560,45 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         effects == [0, 0, 0],
         "remote MIMI rejection wrote {effects:?}"
     );
-    let request = sign(arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?)?;
+    let request =
+        sign(arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?)?;
     let (status, response) = send(&request).await?;
-    ensure!(status.is_success(), "remote MIMI Device original refused: {status} {response}");
+    ensure!(
+        status.is_success(),
+        "remote MIMI Device original refused: {status} {response}"
+    );
     let (replay_status, replay) = send(&request).await?;
-    ensure!(replay_status.is_success() && replay == response, "remote MIMI replay changed the result");
+    ensure!(
+        replay_status.is_success() && replay == response,
+        "remote MIMI replay changed the result"
+    );
     let receipt: arkret_models_collaboration::mimi_operations::MimiContentMappingReceipt =
         serde_json::from_value(response["content_mapping_receipt"].clone())?;
     let receipt_source = arkret_identifiers::project_did_to_core_id(
         &arkret_identity::verification_method_did(receipt.proof.verification_method.as_str())?,
     )?;
-    ensure!(receipt_source == *governor.service_id() && receipt.arkret_event_id == event.event_id
-        && receipt.original_envelope_digest.as_str() == arkret_canonical::canonical_sha256(&request)?);
+    ensure!(
+        receipt_source == *governor.service_id()
+            && receipt.arkret_event_id == event.event_id
+            && receipt.original_envelope_digest.as_str()
+                == arkret_canonical::canonical_sha256(&request)?
+    );
     arkret_signatures::verify_ed25519_detached_jws_payload_proof(
-        &receipt.proof, &receipt.signature_bytes()?,
+        &receipt.proof,
+        &receipt.signature_bytes()?,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-            bytes: governor.federation_signing_key()?.verifying_key().to_bytes().to_vec(),
+            bytes: governor
+                .federation_signing_key()?
+                .verifying_key()
+                .to_bytes()
+                .to_vec(),
         },
     )?;
     ensure!(mapping_effects(governor, &event.event_id).await? == [1, 1, 1]);
-    Ok(json!({"source":home.service_id(),"destination":governor.service_id(),"event":event,
-        "attempts":attempts,"effects":effects,"request":request,"response":response}))
+    Ok(
+        json!({"source":home.service_id(),"destination":governor.service_id(),"event":event,
+        "attempts":attempts,"effects":effects,"request":request,"response":response}),
+    )
 }
 
 async fn mapping_effects(station: &ArkretServer, event: &arkret_wire::EventId) -> Result<Vec<i64>> {

@@ -105,16 +105,17 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
             arkret_http_client::HEADER_OPERATION,
             "ak.self.account_data.resource.get.v1",
         ),
-        actor
-            .put(&retired_path)
-            .json(&body),
+        actor.put(&retired_path).json(&body),
     ] {
         crate::harness::expect_api_error(request, StatusCode::NOT_FOUND, "unrecognized_endpoint")
             .await?;
     }
-    let created = expect_json(actor.post("/_arkret/self/actor-private-events").json(&body), StatusCode::OK)
-        .await
-        .context("account data create")?;
+    let created = expect_json(
+        actor.post("/_arkret/self/actor-private-events").json(&body),
+        StatusCode::OK,
+    )
+    .await
+    .context("account data create")?;
     assert_eq!(created["revision"], 1, "{created}");
     assert_eq!(created["event_kind"], "ak.account_data.set", "{created}");
     let listed = expect_json(actor.get("/_arkret/self/account-data"), StatusCode::OK).await?;
@@ -124,9 +125,12 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
             .is_some_and(|rows| rows.iter().any(|row| row["account_data_key"] == key)),
         "canonical account-data list omitted the accepted key: {listed}"
     );
-    let replay = expect_json(actor.post("/_arkret/self/actor-private-events").json(&body), StatusCode::OK)
-        .await
-        .context("exact account data retry")?;
+    let replay = expect_json(
+        actor.post("/_arkret/self/actor-private-events").json(&body),
+        StatusCode::OK,
+    )
+    .await
+    .context("exact account data retry")?;
     assert_eq!(replay["revision"], 1, "{replay}");
     assert_eq!(replay, created);
 
@@ -138,7 +142,9 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         )
         .await?;
     crate::harness::expect_api_error(
-        actor.post("/_arkret/self/actor-private-events").json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(stale)),
+        actor
+            .post("/_arkret/self/actor-private-events")
+            .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(stale)),
         StatusCode::CONFLICT,
         "cas_conflict",
     )
@@ -157,9 +163,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .await?;
     let delete_body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(tombstone);
     crate::harness::expect_api_error(
-        actor
-            .delete(&retired_path)
-            .json(&delete_body),
+        actor.delete(&retired_path).json(&delete_body),
         StatusCode::NOT_FOUND,
         "unrecognized_endpoint",
     )
@@ -169,12 +173,24 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         retained["revision"], 1,
         "retired DELETE changed the CAS row: {retained}"
     );
-    let deleted = expect_json(actor.post("/_arkret/self/actor-private-events").json(&delete_body), StatusCode::OK)
-        .await
-        .context("account data tombstone")?;
+    let deleted = expect_json(
+        actor
+            .post("/_arkret/self/actor-private-events")
+            .json(&delete_body),
+        StatusCode::OK,
+    )
+    .await
+    .context("account data tombstone")?;
     assert_eq!(deleted["revision"], 2, "{deleted}");
-    let after_delete = expect_json(actor.post("/_arkret/self/actor-private-events").json(&body), StatusCode::OK).await?;
-    assert_eq!(after_delete, created, "Account Data retry lost the accepted snapshot");
+    let after_delete = expect_json(
+        actor.post("/_arkret/self/actor-private-events").json(&body),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(
+        after_delete, created,
+        "Account Data retry lost the accepted snapshot"
+    );
     crate::harness::expect_api_error(actor.get(&path), StatusCode::NOT_FOUND, "not_found")
         .await
         .context("tombstoned account data read")?;
@@ -372,9 +388,20 @@ async fn advance_read_cursor_to(
     )
     .await
     .context("read cursor advance")?;
-    assert_eq!(first["marker"]["position"]["event_id"], message_event_id, "{first}");
-    assert_eq!(first["marker"]["device_id"], actor.device_id.as_str(), "{first}");
-    assert_eq!(first["marker"]["updated_at"], created_at.as_str(), "{first}");
+    assert_eq!(
+        first["marker"]["position"]["event_id"], message_event_id,
+        "{first}"
+    );
+    assert_eq!(
+        first["marker"]["device_id"],
+        actor.device_id.as_str(),
+        "{first}"
+    );
+    assert_eq!(
+        first["marker"]["updated_at"],
+        created_at.as_str(),
+        "{first}"
+    );
     let replay = expect_json(
         actor.post("/_arkret/self/actor-private-events").json(&body),
         StatusCode::OK,

@@ -35,7 +35,7 @@ mod peer_keypackage_claims;
 pub(crate) use peer_keypackage_claims::await_source_claim;
 mod peer_watch;
 pub(crate) mod realm_invite_links;
-mod watch_audit;
+mod watch_current;
 
 pub async fn realm_invite_links() -> Result<()> {
     crate::harness::heap_future(realm_invite_links::run).await

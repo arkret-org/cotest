@@ -30,7 +30,7 @@ const SCOPE: [&str; 18] = [
     "ak.peer.signal.command.relay.v1",
     "ak.open.mimi.command.submit_message.v1",
     "ak.open.mimi.command.notify.v1",
-    "ak.self.strand.watch.command.audit_read.v1",
+    "ak.self.strand.watch.read.current.v1",
     "ak.self.call.media.exchange.issue_token.v1",
     "ak.peer.invites.command.submit.v1",
 ];
@@ -218,8 +218,8 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let mimi_message=crate::harness::heap_future(|| super::mimi_message::exercise(&deployment.station,&alice,&bob,&mut alice_group,&mut restored,&realm,&commit_event.event_id,&binding)).await?;
         phase.mark("mimi_notify", line!());
         let mimi_notify=crate::harness::heap_future(|| super::mimi_notify::exercise(&deployment.station,&bob,&realm,&binding,&mimi_message)).await?;
-        phase.mark("watch_audit", line!());
-        let watch_audit=crate::harness::heap_future(|| super::watch_audit::exercise(&deployment.station,&alice,&bob,&realm)).await?;
+        phase.mark("watch_current", line!());
+        let watch_current=crate::harness::heap_future(|| super::watch_current::exercise(&deployment.station,&alice,&bob,&realm)).await?;
         phase.mark("media_token", line!());
         let media_token=crate::harness::heap_future(|| super::media_token::exercise(&deployment.station,&alice,&realm,&bob,&mut restored,&commit_event.event_id)).await?;
         phase.mark("peer_invite", line!());
@@ -236,7 +236,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         }).await??;
         retain_diagnostic("mls-lifecycle",&json!({"originals":originals,"claim":original,"consumed":consumed,"revoked":revoked}))?;
         ensure!(originals["claim"]["state"]=="consumed" && originals["claim"]["outcome"]==original && originals["revoked_package"]["claimed_by_mls_group_id"]=="revoked" && originals["revoked_package"]["claim_expires_at_unix_ms"].is_null(),"native KeyPackage ledger lost its accepted lifecycle");
-        Ok::<_,anyhow::Error>(json!({"mimi_notify":mimi_notify,"mimi_message":mimi_message,"watch_audit":watch_audit,"media_token":media_token,"peer_invite":peer_invite,"peer_reads":peer_reads,"signal":signal,"mimi_control":mimi_control,"claim_request":claim_request,"claim":claimed,"query":queried,"upload":upload,"uploaded":uploaded,"member_join":join,"member_join_commit":joined,"genesis":genesis,"accepted_genesis":accepted_genesis,"realm_genesis":realm_genesis,"submission":submission,"accepted":accepted,"committed":committed,"welcome":welcome,"consume_request":consume,"consumed":consumed,"revoke_request":revoke,"revoked":revoked,"durable_snapshot_digest":arkret_canonical::sha256_digest(&bytes),"restored_epoch":restored.epoch(),"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"mimi_notify":mimi_notify,"mimi_message":mimi_message,"watch_current":watch_current,"media_token":media_token,"peer_invite":peer_invite,"peer_reads":peer_reads,"signal":signal,"mimi_control":mimi_control,"claim_request":claim_request,"claim":claimed,"query":queried,"upload":upload,"uploaded":uploaded,"member_join":join,"member_join_commit":joined,"genesis":genesis,"accepted_genesis":accepted_genesis,"realm_genesis":realm_genesis,"submission":submission,"accepted":accepted,"committed":committed,"welcome":welcome,"consume_request":consume,"consumed":consumed,"revoke_request":revoke,"revoked":revoked,"durable_snapshot_digest":arkret_canonical::sha256_digest(&bytes),"restored_epoch":restored.epoch(),"authority_originals":originals,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     })).await;
     let retained = retain_attempt("mls-interop", &observations);
     if retained.is_err() {
@@ -327,8 +327,8 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         &artifact["mimi_notify"],
         &artifact["mimi_message"],
     )?;
-    phase.mark("verify_watch_audit", line!());
-    super::watch_audit::verify(&observations, &artifact["watch_audit"])?;
+    phase.mark("verify_watch_current", line!());
+    super::watch_current::verify(&observations, &artifact["watch_current"])?;
     phase.mark("verify_media_token", line!());
     super::media_token::verify(&observations, &artifact["media_token"])?;
     phase.mark("verify_peer_invite", line!());

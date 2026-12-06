@@ -27,13 +27,13 @@ use arkret_models_collaboration::device_messages::{
     DeviceMessagesGetResponseBody, RecipientDelivery,
 };
 use arkret_models_collaboration::events_payloads::consent::{
-    ConsentExpectedCurrent, ConsentPeer, ConsentPermission, ConsentReplacePayload,
+    ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
 use arkret_models_collaboration::governance::invite_addressing::{
     IntroductionEvidence, InviteAddress, InviteReceivePolicy, SelfInviteDispatchRequestBody,
 };
 use arkret_models_identity::ServiceResolutionCarrier;
-use arkret_models_identity::account::{AccountDataEntry, AccountDataList};
+use arkret_models_identity::account::{AccountDataEntry, AccountDataPage};
 use arkret_wire::{
     AccountDataKey, AccountId, ActorId, ConsentScope, EventAdmissionSubmission, InviteReceiveAction,
 };
@@ -214,8 +214,8 @@ pub(crate) async fn account_data_row(
     // resource route deliberately accepts only encrypted private-key patterns.
     let listed_value =
         expect_json(holder.get("/_arkret/self/account-data"), StatusCode::OK).await?;
-    let listed: AccountDataList = serde_json::from_value(listed_value)
-        .context("account-data list is not an AccountDataList")?;
+    let listed: AccountDataPage = serde_json::from_value(listed_value)
+        .context("account-data list is not an AccountDataPage")?;
     listed
         .account_data_entries
         .into_iter()
@@ -428,7 +428,7 @@ pub(crate) async fn grant_invite_consent(
 pub(crate) async fn read_consent_set(
     holder: &TestActorClient,
     peer: &ConsentPeer,
-) -> Result<(ConsentExpectedCurrent, Vec<ConsentPermission>)> {
+) -> Result<(Option<arkret_wire::RealmCommitId>, Vec<ConsentPermission>)> {
     use arkret_models_collaboration::call_invitation::{
         ConsentCurrentReadRequestBody, ConsentCurrentReadState,
     };
@@ -458,15 +458,10 @@ pub(crate) async fn read_consent_set(
         "a malformed Consent current proof supplied an editing prestate"
     );
     match outcome.current {
-        ConsentCurrentReadState::NeverWritten => Ok((ConsentExpectedCurrent::NeverWritten, vec![])),
+        ConsentCurrentReadState::NeverWritten => Ok((None, vec![])),
         ConsentCurrentReadState::Present {
             current_state: result,
-        } => Ok((
-            ConsentExpectedCurrent::Present {
-                commit_id: result.revision.commit_id,
-            },
-            result.value.permissions,
-        )),
+        } => Ok((Some(result.revision.commit_id), result.value.permissions)),
     }
 }
 
@@ -499,7 +494,7 @@ pub(super) async fn grant_scoped_consent(
             DidCoreId::new(peer.service_id())?,
         )),
     };
-    let (expected_current, mut permissions) = read_consent_set(holder, &peer).await?;
+    let (expected_commit_id, mut permissions) = read_consent_set(holder, &peer).await?;
     permissions.retain(|permission| permission.consent_scope != scope);
     permissions.push(ConsentPermission {
         consent_scope: scope,
@@ -521,7 +516,7 @@ pub(super) async fn grant_scoped_consent(
         holder,
         ConsentReplacePayload {
             peer,
-            expected_current,
+            expected_commit_id,
             permissions,
         },
     )
@@ -536,13 +531,13 @@ async fn revoke_invite_consent(
     holder: &TestActorClient,
     granted: ConsentView,
 ) -> Result<(ConsentView, arkret_wire::Event)> {
-    let (expected_current, mut permissions) = read_consent_set(holder, &granted.peer).await?;
+    let (expected_commit_id, mut permissions) = read_consent_set(holder, &granted.peer).await?;
     permissions.retain(|permission| permission.consent_scope != ConsentScope::Invite);
     let (view, event) = submit_consent_set(
         holder,
         ConsentReplacePayload {
             peer: granted.peer,
-            expected_current,
+            expected_commit_id,
             permissions,
         },
     )
@@ -699,8 +694,14 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
 
     let mut source = actual_agent_deployment("canonical-invite-source").await?;
     let mut holder = actual_agent_deployment("canonical-invite-holder").await?;
-    source.station.restart_with_federation_mesh(&[holder.station.base_url().to_string()]).await?;
-    holder.station.restart_with_federation_mesh(&[source.station.base_url().to_string()]).await?;
+    source
+        .station
+        .restart_with_federation_mesh(&[holder.station.base_url().to_string()])
+        .await?;
+    holder
+        .station
+        .restart_with_federation_mesh(&[source.station.base_url().to_string()])
+        .await?;
     let client = &holder.controller;
     for path in [
         "/_arkret/self/consent/results/replace",
@@ -708,7 +709,11 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
         "/_arkret/self/authz/check",
     ] {
         let result = client.post(path).json(&json!({})).send().await?;
-        ensure!(result.status() == StatusCode::NOT_FOUND, "retired POST {path}: {}", result.status());
+        ensure!(
+            result.status() == StatusCode::NOT_FOUND,
+            "retired POST {path}: {}",
+            result.status()
+        );
     }
     for path in [
         "/_arkret/self/consent/result",
@@ -716,14 +721,25 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
         "/_arkret/self/authz/invites",
     ] {
         let result = client.get(path).send().await?;
-        ensure!(result.status() == StatusCode::NOT_FOUND, "retired GET {path}: {}", result.status());
+        ensure!(
+            result.status() == StatusCode::NOT_FOUND,
+            "retired GET {path}: {}",
+            result.status()
+        );
     }
     let mut tracker = FanoutTracker::default();
     assert_notify_invite_wakes_account_subscribe(
-        &source.controller, client, holder.station.service_id().as_str(),
-        "Cross-Station Invite Notification", &mut tracker, Duration::from_secs(10),
-    ).await?;
-    println!("cross-Station invitation used holder-private Account Data and woke the authenticated subscriber");
+        &source.controller,
+        client,
+        holder.station.service_id().as_str(),
+        "Cross-Station Invite Notification",
+        &mut tracker,
+        Duration::from_secs(10),
+    )
+    .await?;
+    println!(
+        "cross-Station invitation used holder-private Account Data and woke the authenticated subscriber"
+    );
     Ok(())
 }
 
@@ -912,7 +928,7 @@ pub async fn invite_service_fanout_live_run() -> Result<()> {
 
 /// One live holder current chain with an actual invite admission consumer.
 pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
-    use arkret_models_collaboration::consent_operations::ConsentList;
+    use arkret_models_collaboration::consent_operations::ConsentPage;
     let group = TestServerGroup::single("consent-current-invite-gate").await?;
     let server = group.server(0);
     let inviter = server
@@ -959,7 +975,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         StatusCode::FORBIDDEN,
     )
     .await?;
-    let listed: ConsentList = serde_json::from_value(
+    let listed: ConsentPage = serde_json::from_value(
         expect_json(holder.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
     )?;
     ensure!(
@@ -968,13 +984,10 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     );
     let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        signed.expected_current()
-            == ConsentExpectedCurrent::Present {
-                commit_id: granted.revision.commit_id.clone()
-            },
+        signed.expected_commit_id() == Some(granted.revision.commit_id.clone()),
         "signed exact-peer Consent read differs from the accepted revision"
     );
-    let peer_list: ConsentList = serde_json::from_value(
+    let peer_list: ConsentPage = serde_json::from_value(
         expect_json(inviter.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
     )?;
     ensure!(
@@ -992,10 +1005,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     let (stale_expected_current, stale_permissions) =
         read_consent_set(&holder, &granted.peer).await?;
     ensure!(
-        stale_expected_current
-            == ConsentExpectedCurrent::Present {
-                commit_id: granted.revision.commit_id.clone(),
-            }
+        stale_expected_current == Some(granted.revision.commit_id.clone(),)
             && stale_permissions
                 .iter()
                 .any(|permission| permission.consent_scope == ConsentScope::Invite),
@@ -1012,7 +1022,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
             "ak.consent.replace",
             serde_json::to_value(ConsentReplacePayload {
                 peer: granted.peer.clone(),
-                expected_current: stale_expected_current,
+                expected_commit_id: stale_expected_current,
                 permissions: stale_permissions,
             })?,
         )
@@ -1048,10 +1058,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     );
     let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        signed.expected_current()
-            == ConsentExpectedCurrent::Present {
-                commit_id: revoked.revision.commit_id.clone()
-            },
+        signed.expected_commit_id() == Some(revoked.revision.commit_id.clone()),
         "signed exact-peer Consent read differs from the accepted revision"
     );
     let old_result: Value = expect_json(
@@ -1063,7 +1070,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         old_result["commit"] == duplicate["commit"],
         "exact old grant replay lost the original result"
     );
-    let current: ConsentList = serde_json::from_value(
+    let current: ConsentPage = serde_json::from_value(
         expect_json(holder.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
     )?;
     ensure!(
@@ -1091,7 +1098,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     )
     .await?;
     // An explicit full set remains one signed replacement and one revision.
-    let (expected_current, _) = read_consent_set(&holder, &granted.peer).await?;
+    let (expected_commit_id, _) = read_consent_set(&holder, &granted.peer).await?;
     let permissions = ConsentScope::ALL
         .iter()
         .map(|scope| ConsentPermission {
@@ -1107,13 +1114,13 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         &holder,
         ConsentReplacePayload {
             peer: granted.peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: permissions.clone(),
         },
     )
     .await?;
     ensure!(all.permission_scopes == ConsentScope::ALL);
-    let (expected_current, reloaded) = read_consent_set(&holder, &granted.peer).await?;
+    let (expected_commit_id, reloaded) = read_consent_set(&holder, &granted.peer).await?;
     ensure!(
         reloaded == permissions,
         "complete read lost optional permission details"
@@ -1137,18 +1144,14 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         &holder,
         ConsentReplacePayload {
             peer: granted.peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: vec![],
         },
     )
     .await?;
     let (empty_current, remaining) = read_consent_set(&holder, &granted.peer).await?;
     ensure!(
-        remaining.is_empty()
-            && empty_current
-                == ConsentExpectedCurrent::Present {
-                    commit_id: empty.revision.commit_id
-                },
+        remaining.is_empty() && empty_current == Some(empty.revision.commit_id),
         "clearing the full set must retain an accepted present revision"
     );
     let unchanged = account_data_row(&holder, AccountDataKey::ACCOUNT_INVITE_DELIVERY).await?;
@@ -1189,7 +1192,7 @@ async fn verify_full_set_concurrent_replacement(
     peer: ConsentPeer,
 ) -> Result<()> {
     use crate::harness::CanonicalJsonBody;
-    let (expected_current, _) = read_consent_set(holder, &peer).await?;
+    let (expected_commit_id, _) = read_consent_set(holder, &peer).await?;
     let permissions: Vec<ConsentPermission> = serde_json::from_value(json!([
         {"consent_scope":"voice_call", "expires_at":"2026-01-01T00:00:00.000Z", "constraints":[]},
         {"consent_scope":"presence", "not_before":"2099-01-01T00:00:00.000Z",
@@ -1199,12 +1202,12 @@ async fn verify_full_set_concurrent_replacement(
         holder,
         ConsentReplacePayload {
             peer: peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: permissions.clone(),
         },
     )
     .await?;
-    let (expected_current, complete) = read_consent_set(holder, &peer).await?;
+    let (expected_commit_id, complete) = read_consent_set(holder, &peer).await?;
     ensure!(
         complete == permissions,
         "editing read dropped expired/future entries, unknown constraints or optional presence"
@@ -1214,12 +1217,12 @@ async fn verify_full_set_concurrent_replacement(
         holder,
         ConsentReplacePayload {
             peer: peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: retained.clone(),
         },
     )
     .await?;
-    let (expected_current, full) = read_consent_set(holder, &peer).await?;
+    let (expected_commit_id, full) = read_consent_set(holder, &peer).await?;
     ensure!(
         full == retained && removed.permission_scopes == vec![ConsentScope::Presence],
         "removing voice changed the complete presence entry"
@@ -1241,7 +1244,7 @@ async fn verify_full_set_concurrent_replacement(
                 "ak.consent.replace",
                 serde_json::to_value(ConsentReplacePayload {
                     peer: peer.clone(),
-                    expected_current: expected_current.clone(),
+                    expected_commit_id: expected_commit_id.clone(),
                     permissions,
                 })?,
             )
@@ -1289,12 +1292,9 @@ async fn verify_full_set_concurrent_replacement(
             .into_iter()
             .collect(),
     ))?;
-    let (expected_current, winner_permissions) = read_consent_set(holder, &peer).await?;
+    let (expected_commit_id, winner_permissions) = read_consent_set(holder, &peer).await?;
     ensure!(
-        expected_current
-            == ConsentExpectedCurrent::Present {
-                commit_id: winner_commit.commit_id.clone()
-            }
+        expected_commit_id == Some(winner_commit.commit_id.clone())
             && winner_permissions == signed_permissions.permissions,
         "current did not retain exactly the winning signed set"
     );
@@ -1302,7 +1302,7 @@ async fn verify_full_set_concurrent_replacement(
         holder,
         ConsentReplacePayload {
             peer: peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions: vec![],
         },
     )
@@ -1318,10 +1318,7 @@ async fn verify_full_set_concurrent_replacement(
     ensure!(
         replay["commit"] == serde_json::to_value(winner_commit)?
             && permissions.is_empty()
-            && current
-                == ConsentExpectedCurrent::Present {
-                    commit_id: empty.revision.commit_id
-                },
+            && current == Some(empty.revision.commit_id),
         "old accepted replay reexecuted CAS or turned present empty into never_written"
     );
     println!(

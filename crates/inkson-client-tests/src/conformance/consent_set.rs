@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::{
     ConsentCurrentReadRequestBody, ConsentCurrentReadResponseBody,
 };
-use arkret_models_collaboration::consent_operations::{ConsentReplaceRequestBody, ConsentView};
+use arkret_models_collaboration::consent_operations::ConsentView;
 use arkret_models_collaboration::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
@@ -72,7 +72,7 @@ pub(super) async fn replace_scope(
     });
     let payload = ConsentReplacePayload {
         peer: peer.clone(),
-        expected_current: current.expected_current(),
+        expected_commit_id: current.expected_commit_id(),
         permissions,
     };
     payload.validate()?;
@@ -90,9 +90,7 @@ pub(super) async fn replace_scope(
             holder
                 .client
                 .post("/_arkret/self/consent/results/replace")
-                .json(&ConsentReplaceRequestBody {
-                    consent_event: EventAdmissionSubmission::new(event.clone()),
-                }),
+                .json(&EventAdmissionSubmission::new(event.clone())),
             reqwest::StatusCode::OK,
         )
         .await?,

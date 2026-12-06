@@ -592,7 +592,7 @@ async fn check_cross_station_messages(
             .extensions
             .get("reason_code")
             .and_then(serde_json::Value::as_str)
-            == Some("agent_grant_exceeds_requested_scope"),
+            == Some("agent_grant_exceeds_key_scope"),
         "unexpected out-of-provision grant refusal: {}",
         refusal.code()
     );

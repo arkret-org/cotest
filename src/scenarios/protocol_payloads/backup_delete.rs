@@ -11,9 +11,7 @@ use arkret_canonical::canonical::canonical_json_bytes;
 use arkret_models_crypto::{
     KeysBackupsDeleteChallenge, KeysBackupsIssueDeleteChallengeRequestBody,
 };
-use arkret_wire::{
-    AuditReasonText, RequestId, PayloadProof, PayloadProofPurpose, proof_kind,
-};
+use arkret_wire::{AuditReasonText, PayloadProof, PayloadProofPurpose, RequestId, proof_kind};
 use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;
 

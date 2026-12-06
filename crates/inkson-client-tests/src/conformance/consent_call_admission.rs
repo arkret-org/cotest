@@ -6,7 +6,6 @@ mod token_release;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
-use arkret_models_collaboration::consent_operations::ConsentReplaceRequestBody;
 use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallLifecycleState};
 use arkret_models_collaboration::events_payloads::{ConsentPermission, RealmMediaServicePayload};
 use arkret_wire::{ActorId, ConsentScope, EventAdmissionSubmission, EventKind, ScopeRef};
@@ -1024,16 +1023,12 @@ fn run_call_cases<'a>(
             for (path, submitted, original) in [
                 (
                     "/_arkret/self/consent/results/replace",
-                    serde_json::to_value(ConsentReplaceRequestBody {
-                        consent_event: original_grant,
-                    })?,
+                    serde_json::to_value(original_grant)?,
                     &granted,
                 ),
                 (
                     "/_arkret/self/consent/results/replace",
-                    serde_json::to_value(ConsentReplaceRequestBody {
-                        consent_event: original_revoke,
-                    })?,
+                    serde_json::to_value(original_revoke)?,
                     &revoked,
                 ),
             ] {
@@ -1055,8 +1050,10 @@ fn run_call_cases<'a>(
                 current.effective_stream_head == revoked_head,
                 "exact retries allocated another Commit"
             );
-            ensure!(current.expected_current() == arkret_models_collaboration::events_payloads::consent::ConsentExpectedCurrent::Present { commit_id: revoked.revision.commit_id.clone() },
-                "exact retry rolled current back from its accepted replacement");
+            ensure!(
+                current.expected_commit_id() == Some(revoked.revision.commit_id.clone()),
+                "exact retry rolled current back from its accepted replacement"
+            );
             ensure!(current.current_permissions().is_some_and(|permissions| {
                 !permissions.iter().any(|p| p.consent_scope == revoked.scope)
             }));

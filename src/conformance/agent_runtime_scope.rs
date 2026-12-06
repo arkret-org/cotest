@@ -1,4 +1,7 @@
-use arkret_schema::agent_runtime_scope::{AgentRuntimeScopeLayer, assess_agent_runtime_scopes};
+use arkret_schema::agent_runtime_scope::{
+    AgentRuntimeScopeLayer, assess_agent_runtime_key_scope, assess_agent_runtime_provision_scope,
+    assess_agent_runtime_scopes,
+};
 
 const INTERACTIVE: &[&str] = &[
     "ak.self.events.command.submit.v1",
@@ -8,102 +11,101 @@ const INTERACTIVE: &[&str] = &[
 const KEYPACKAGE_UPLOAD: &str = "ak.self.keys.keypackages.upload.create.v1";
 const KEYPACKAGE_CONSUME: &str = "ak.self.keys.keypackages.command.consume.v1";
 
-fn strings(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| (*value).to_owned()).collect()
-}
-
 fn complete_runtime_scope() -> Vec<String> {
-    let mut scope = strings(INTERACTIVE);
-    scope.push(KEYPACKAGE_UPLOAD.to_owned());
-    scope.push(KEYPACKAGE_CONSUME.to_owned());
-    scope
+    INTERACTIVE
+        .iter()
+        .copied()
+        .chain([KEYPACKAGE_UPLOAD, KEYPACKAGE_CONSUME])
+        .map(str::to_owned)
+        .collect()
 }
 
 #[test]
-fn provision_key_session_deficiencies_keep_highest_layer_priority() {
-    let complete = complete_runtime_scope();
-
-    let provision = complete
-        .iter()
-        .filter(|operation| operation.as_str() != "ak.self.events.command.submit.v1")
-        .cloned()
-        .collect::<Vec<_>>();
-    let deficiency = assess_agent_runtime_scopes(&provision, &complete, &complete)
-        .unwrap()
-        .unwrap();
-    assert_eq!(deficiency.layer, AgentRuntimeScopeLayer::Provision);
-    assert_eq!(
-        deficiency.reason,
-        arkret_wire::ReasonCode::AgentProvisionScopeMigrationRequired
+fn initial_floor_and_each_new_key_are_independent() {
+    let restricted = ["ak.self.authz.read.check.v1"];
+    assert!(
+        assess_agent_runtime_provision_scope(restricted)
+            .unwrap()
+            .is_none()
     );
-
-    let key = complete
-        .iter()
-        .filter(|operation| operation.as_str() != "ak.self.events.command.submit.v1")
-        .cloned()
-        .collect::<Vec<_>>();
-    let deficiency = assess_agent_runtime_scopes(&complete, &key, &complete)
+    let complete = complete_runtime_scope();
+    assert!(assess_agent_runtime_key_scope(&complete).unwrap().is_none());
+    assert!(
+        assess_agent_runtime_scopes(&complete, &complete)
+            .unwrap()
+            .is_none()
+    );
+    let initial = assess_agent_runtime_provision_scope([INTERACTIVE[0]])
         .unwrap()
         .unwrap();
-    assert_eq!(deficiency.layer, AgentRuntimeScopeLayer::KeyAuthorization);
+    assert_eq!(initial.layer, AgentRuntimeScopeLayer::Provision);
     assert_eq!(
-        deficiency.reason,
+        initial.reason,
         arkret_wire::ReasonCode::AgentKeyScopeReauthorizationRequired
     );
+}
 
-    let session = complete
+#[test]
+fn accepted_key_floor_precedes_session_floor() {
+    let complete = complete_runtime_scope();
+    let incomplete = complete
         .iter()
-        .filter(|operation| operation.as_str() != "ak.self.events.command.submit.v1")
+        .filter(|op| op.as_str() != INTERACTIVE[0])
         .cloned()
         .collect::<Vec<_>>();
-    let deficiency = assess_agent_runtime_scopes(&complete, &complete, &session)
+    let key = assess_agent_runtime_scopes(&incomplete, &incomplete)
         .unwrap()
         .unwrap();
-    assert_eq!(deficiency.layer, AgentRuntimeScopeLayer::Session);
+    assert_eq!(key.layer, AgentRuntimeScopeLayer::KeyAuthorization);
     assert_eq!(
-        deficiency.reason,
+        key.reason,
+        arkret_wire::ReasonCode::AgentKeyScopeReauthorizationRequired
+    );
+    let session = assess_agent_runtime_scopes(&complete, &incomplete)
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.layer, AgentRuntimeScopeLayer::Session);
+    assert_eq!(
+        session.reason,
         arkret_wire::ReasonCode::AgentSessionScopeRefreshRequired
     );
 }
 
 #[test]
-fn e2ee_activation_without_keypackage_upload_fails_at_provision() {
-    let activation_only = [KEYPACKAGE_CONSUME];
-    let deficiency = assess_agent_runtime_scopes(
-        activation_only,
-        [KEYPACKAGE_CONSUME, KEYPACKAGE_UPLOAD],
-        [KEYPACKAGE_CONSUME, KEYPACKAGE_UPLOAD],
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(deficiency.layer, AgentRuntimeScopeLayer::Provision);
-    assert_eq!(deficiency.missing_operations, [KEYPACKAGE_UPLOAD]);
+fn initial_e2ee_selection_requires_its_upload_floor() {
+    let initial = assess_agent_runtime_provision_scope([KEYPACKAGE_CONSUME])
+        .unwrap()
+        .unwrap();
+    assert_eq!(initial.layer, AgentRuntimeScopeLayer::Provision);
+    assert_eq!(initial.missing_operations, [KEYPACKAGE_UPLOAD]);
+    let key = assess_agent_runtime_key_scope([KEYPACKAGE_CONSUME])
+        .unwrap()
+        .unwrap();
+    assert_eq!(key.layer, AgentRuntimeScopeLayer::KeyAuthorization);
+    assert_eq!(key.missing_operations, [KEYPACKAGE_UPLOAD]);
 }
 
 #[test]
-fn assessment_never_mutates_or_widens_any_ceiling_bytes() {
-    let provision = complete_runtime_scope();
+fn assessment_never_mutates_or_widens_accepted_key_or_session() {
     let key = complete_runtime_scope();
     let session = complete_runtime_scope();
-    let before = serde_json::to_vec(&(&provision, &key, &session)).unwrap();
-
+    let before = serde_json::to_vec(&(&key, &session)).unwrap();
     assert!(
-        assess_agent_runtime_scopes(&provision, &key, &session)
+        assess_agent_runtime_scopes(&key, &session)
             .unwrap()
             .is_none()
     );
-
-    let after = serde_json::to_vec(&(&provision, &key, &session)).unwrap();
-    assert_eq!(after, before);
+    assert_eq!(serde_json::to_vec(&(&key, &session)).unwrap(), before);
 }
 
 #[test]
-fn lower_layers_cannot_select_interactive_or_e2ee_for_restricted_agent() {
-    let provision = ["ak.event.read"];
-    let lower = complete_runtime_scope();
+fn a_restricted_key_does_not_select_interactive_or_e2ee_floors() {
     assert!(
-        assess_agent_runtime_scopes(provision, &lower, &lower)
-            .unwrap()
-            .is_none()
+        assess_agent_runtime_scopes(
+            ["ak.self.authz.read.check.v1"],
+            ["ak.self.authz.read.check.v1"]
+        )
+        .unwrap()
+        .is_none()
     );
 }

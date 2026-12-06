@@ -29,7 +29,7 @@ use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBod
 use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InvitePreviousState,
+    InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_collaboration::mls_roster_authority::{
@@ -178,7 +178,7 @@ pub(crate) async fn prepare_directed_accept(
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
                 member.account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await
@@ -1723,7 +1723,9 @@ async fn peer_claim_at_destination(
     ];
     let mut shapes = Vec::new();
     for (target_endpoint, realm, id) in failures {
-        let scope = ScopeRef::Realm { realm_id: realm.clone() };
+        let scope = ScopeRef::Realm {
+            realm_id: realm.clone(),
+        };
         let failing = claim_request_to(
             requester,
             x,

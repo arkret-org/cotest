@@ -454,7 +454,6 @@ pub async fn run_agent_session_content_production()
     ensure!(
         arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(
             &completed,
-            &completed,
             &fresh.scopes,
         )?
         .is_none(),
@@ -558,7 +557,6 @@ pub async fn run_agent_session_content_production()
         .requested_scope
         .retain(|scope| scope != ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1);
     let deficiency = arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(
-        &completed,
         &completed,
         &incomplete.requested_scope,
     )?

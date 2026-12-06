@@ -313,12 +313,10 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     let approval = arkret_models_collaboration::events_payloads::agent::AgentActionApprovePayload {
         approval_id: unique_uuid7(),
         request_id: Some(selected_request.request_id.clone()),
-        draft_id: None,
         agent_id: agent.agent_account.principal_id.clone(),
         proposed_action: selected_request.proposed_action.clone(),
         target: selected_request.target.clone(),
         approved_event_id: target.event_id.clone(),
-        draft_content_digest: None,
         approval_nonce: URL_SAFE_NO_PAD.encode(nonce),
         expires_at: arkret_canonical::normalize_timestamp_canonical(Utc::now())
             + chrono::Duration::minutes(2),
@@ -761,12 +759,10 @@ async fn confirm_target(
     let approval = arkret_models_collaboration::events_payloads::agent::AgentActionApprovePayload {
         approval_id: unique_uuid7(),
         request_id: Some(original.request_id),
-        draft_id: None,
         agent_id: agent.agent_account.principal_id.clone(),
         proposed_action: original.proposed_action,
         target: original.target,
         approved_event_id: target.event_id.clone(),
-        draft_content_digest: None,
         approval_nonce: URL_SAFE_NO_PAD.encode(nonce),
         expires_at: at + chrono::Duration::minutes(2),
     };

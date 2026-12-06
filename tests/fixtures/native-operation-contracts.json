@@ -336,11 +336,11 @@
       "native_case": "applet_installations"
     },
     {
-      "operation_id": "ak.self.applet.ghost.command.preview.v1",
+      "operation_id": "ak.self.applet.ghost.command.prepare.v1",
       "native_case": "applet_managed_configuration"
     },
     {
-      "operation_id": "ak.self.applet.install.command.preview.v1",
+      "operation_id": "ak.self.applet.install.command.prepare.v1",
       "native_case": "applet_installations"
     },
     {
@@ -412,7 +412,7 @@
       "native_case": "account_policy_recovery"
     },
     {
-      "operation_id": "ak.self.applet.bot.command.preview.v1",
+      "operation_id": "ak.self.applet.bot.command.prepare.v1",
       "native_case": "applet_managed_configuration"
     },
     {

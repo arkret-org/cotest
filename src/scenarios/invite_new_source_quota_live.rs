@@ -387,8 +387,12 @@ async fn request_consent(
         consent_scope,
     };
     let outcome = expect_json(
-        requester.post("/_arkret/self/consent/request")
-            .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("consent:"))
+        requester
+            .post("/_arkret/self/consent/request")
+            .header(
+                "Idempotency-Key",
+                arkret_identifiers::new_prefixed_uuid7("consent:"),
+            )
             .json(&body),
         StatusCode::OK,
     )
@@ -485,7 +489,10 @@ pub async fn consent_request_quarantine_branch_run() -> Result<()> {
     })?;
     let refused = requester
         .post("/_arkret/self/consent/request")
-        .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("consent:"))
+        .header(
+            "Idempotency-Key",
+            arkret_identifiers::new_prefixed_uuid7("consent:"),
+        )
         .json(&invalid_invite_scope)
         .send()
         .await?;

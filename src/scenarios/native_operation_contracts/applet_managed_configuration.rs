@@ -18,8 +18,8 @@ mod service;
 use service::ManagedService;
 
 const SCOPE: [&str; 10] = [
-    "ak.self.applet.ghost.command.preview.v1",
-    "ak.self.applet.bot.command.preview.v1",
+    "ak.self.applet.ghost.command.prepare.v1",
+    "ak.self.applet.bot.command.prepare.v1",
     "ak.edge.applet.managed_actor.command.author.v1",
     "ak.self.applet.configuration.command.submit.v1",
     "ak.peer.applet.configuration.command.submit.v1",
@@ -353,7 +353,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             service.service_request(
                 &governor.station,
                 &format!(
-                    "/_arkret/self/applets/{}/ghosts/provision/preview",
+                    "/_arkret/self/applets/{}/ghosts/provision/prepare",
                     installed.applet_id
                 ),
                 op(SCOPE[0])?,
@@ -381,7 +381,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             service.service_request(
                 &governor.station,
                 &format!(
-                    "/_arkret/self/applets/{}/bots/provision/preview",
+                    "/_arkret/self/applets/{}/bots/provision/prepare",
                     installed.applet_id
                 ),
                 op(SCOPE[1])?,

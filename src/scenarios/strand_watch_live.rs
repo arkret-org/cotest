@@ -23,7 +23,6 @@ use crate::scenarios::human_device_producer_live::{
 };
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 
-mod approval_matrix;
 mod handoff_matrix;
 mod owner_transfer;
 
@@ -691,63 +690,25 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     Ok(())
 }
 
-/// Registered first admission through authenticated HTTP, with real device proofs.
-enum AuditProbe {
-    Watch,
-    OwnerTransfer,
+/// Native own-Actor reads and the retained owner-transfer protocol are independent.
+pub async fn run_strand_watch_handoff_live() -> Result<()> {
+    run_native_handoff(false, true).await
 }
-
-pub async fn run_registered_watch_audit_live() -> Result<()> {
-    run_registered_watch_audit(false, false, false, AuditProbe::Watch).await
-}
-
-pub async fn run_registered_watch_audit_peer_live() -> Result<()> {
-    run_registered_watch_audit(true, false, false, AuditProbe::Watch).await
-}
-
-pub async fn run_registered_watch_audit_scan_recovery_live() -> Result<()> {
-    run_registered_watch_audit(true, true, false, AuditProbe::Watch).await
-}
-
-pub async fn run_registered_watch_handoff_live() -> Result<()> {
-    run_registered_watch_audit(true, false, true, AuditProbe::Watch).await
-}
-
 pub async fn run_owner_transfer_peer_live() -> Result<()> {
-    run_registered_watch_audit(true, false, false, AuditProbe::OwnerTransfer).await
+    run_native_handoff(true, false).await
 }
-
 pub async fn run_owner_transfer_handoff_live() -> Result<()> {
-    run_registered_watch_audit(true, false, true, AuditProbe::OwnerTransfer).await
+    run_native_handoff(true, true).await
 }
 
-async fn run_registered_watch_audit(
-    cross_station: bool,
-    faults: bool,
-    handoff: bool,
-    probe: AuditProbe,
-) -> Result<()> {
-    use arkret_models_collaboration::authority_commit::{
-        AuditPairedEventUnitKind, AuditPairedEventUnitSubmission, SelfAuthoritySubmitRequestBody,
-        SelfAuthoritySubmitResponseBody,
-    };
-    use arkret_models_collaboration::strand_watch_operations::{
-        WatchAuditReadRequestBody, WatchAuditReadResponseBody,
-    };
-    use arkret_wire::{EventAdmissionSubmission, SemanticRef};
-    let owner_transfer = matches!(probe, AuditProbe::OwnerTransfer);
+async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
+    let cross_station = true;
     let scenario = if owner_transfer && handoff {
         "owner-transfer-three-station-handoff-live"
     } else if owner_transfer {
         "owner-transfer-two-station-peer-live"
-    } else if handoff {
-        "registered-watch-handoff-live"
-    } else if faults {
-        "registered-watch-audit-scan-recovery-live"
-    } else if cross_station {
-        "registered-watch-audit-peer-live"
     } else {
-        "registered-watch-audit-live"
+        "own-watch-three-station-handoff-live"
     };
     use super::_helpers::coauth_bootstrap::coauth_with_db_available;
     use super::_helpers::external_binary::{COLAND_SPEC, locate_external_binary};
@@ -792,11 +753,6 @@ async fn run_registered_watch_audit(
             node.station.restart_with_federation_mesh(&peers).await?;
         }
     }
-    let relay_origin = if faults {
-        Some(group[0].station.install_scan_gap_relay().await?)
-    } else {
-        None
-    };
     let relay_governor = if cross_station {
         Some(group[1].station.install_scan_gap_relay().await?)
     } else {
@@ -805,10 +761,9 @@ async fn run_registered_watch_audit(
     let station = &group[0].station;
     let governor_index = usize::from(cross_station);
     let governor = &group[governor_index].station;
-    let governor_id = governor.service_id().clone();
     let (alice, alice_account) = (group[0].controller.clone(), group[0].account.clone());
     let (bob, bob_account) = NativeAccountProvisioner::new(&group[0])
-        .provision(station, "audit-watch-bob", BOB_DEVICE)
+        .provision(station, "own-watch-bob", BOB_DEVICE)
         .await?;
     let governing_controller = group[governor_index].controller.clone();
     let controller = &governing_controller;
@@ -819,12 +774,15 @@ async fn run_registered_watch_audit(
     } else {
         vec![station]
     };
-    let realm =
-        create_realm_with_join_rule(controller, "Registered watch audit", "public", &services)
-            .await?;
+    let realm = create_realm_with_join_rule(
+        controller,
+        "Own Watch and owner transfer",
+        "public",
+        &services,
+    )
+    .await?;
     let strand = StrandId::new(controller.default_strand_id(&realm)?)?;
     let watcher = ActorId::account(bob_account.clone());
-    let writer = ActorId::account(alice_account.clone());
     let joining = if cross_station {
         vec![
             (&alice, &alice_account, alice.device_id.as_str()),
@@ -833,7 +791,6 @@ async fn run_registered_watch_audit(
     } else {
         vec![(&bob, &bob_account, bob.device_id.as_str())]
     };
-    let mut joining_revisions = Vec::new();
     for (index, (joining, joining_account, joining_device)) in joining.into_iter().enumerate() {
         if cross_station {
             crate::scenarios::human_device_producer_live::prepare_join(
@@ -849,19 +806,11 @@ async fn run_registered_watch_audit(
                     &realm,
                     joining_account.clone(),
                     MembershipPayloadState::Join,
-                    "audited watch member",
+                    "own Watch member",
                 )?,
             )
             .await?;
-        let committed =
-            submit_and_expect_commit(joining, joining_account, joining_device, &joined).await?;
-        joining_revisions.push((
-            joining_account.clone(),
-            arkret_wire::CurrentRevision {
-                commit_id: committed.commit_id,
-                stream_position: committed.stream_position,
-            },
-        ));
+        submit_and_expect_commit(joining, joining_account, joining_device, &joined).await?;
     }
     if owner_transfer && !handoff {
         return owner_transfer::run(&mut group, controller, &bob, &realm, 1, &databases[1]).await;
@@ -870,343 +819,34 @@ async fn run_registered_watch_audit(
         controller,
         governor,
         &realm,
-        &alice_account,
-        &[
-            "ak.strand.watch.set.others",
-            "ak.audit.accessed",
-            "ak.realm.notification.audit",
-        ],
-    )
-    .await?;
-    grant_realm_actions(
-        controller,
-        governor,
-        &realm,
         &bob_account,
         &["ak.strand.watch.set"],
     )
     .await?;
-    let make_read = |audit| WatchAuditReadRequestBody {
-        audit_submission: EventAdmissionSubmission::new(audit),
-    };
-    let audit = alice.author_event(&realm,EventKind::AuditAccessed.as_str(),serde_json::json!({
-        "access_kind":"watch_audit_read","writer_actor_id":writer,"target_actor_id":watcher,
-        "target_ref":strand,"purpose":"authorized frozen observation","accessed_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
-    })).await?;
-    let request = make_read(audit.clone());
-    let original: WatchAuditReadResponseBody = serde_json::from_value(
-        expect_json(
-            alice
-                .post("/_arkret/self/strands/watch/audit-read")
-                .json(&request),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    original
-        .validate_for_request(&request, 0)
-        .map_err(anyhow::Error::msg)?;
-    ensure!(
-        matches!(
-            original.current,
-            StrandWatchCurrentResponseBody::NeverWritten { .. }
-        ),
-        "audit read did not freeze absence"
-    );
-    expect_api_error(
-        bob.post("/_arkret/self/strands/watch/audit-read")
-            .json(&request),
-        StatusCode::NOT_FOUND,
-        "not_found",
-    )
-    .await?;
-
-    let payload =
-        StrandWatchSetPayload::set(strand.clone(), watcher.clone(), StrandWatchLevel::All, None);
-    let business = event(&alice, &realm, &payload).await?;
-    let mut paired_audit=alice.author_event(&realm,EventKind::AuditAccessed.as_str(),serde_json::json!({
-        "access_kind":"watch_set_others","writer_actor_id":writer,"target_actor_id":watcher,
-        "target_ref":strand,"paired_event_id":business.event_id,"purpose":"authorized other watcher write",
-        "accessed_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
-    })).await?;
-    paired_audit.semantic_refs.push(SemanticRef::new(
-        business.event_id.to_string(),
-        "audit_pair",
-    ));
-    crate::harness::refresh_typed_event_proof(&mut paired_audit)?;
-    let unit = AuditPairedEventUnitSubmission {
-        unit_kind: AuditPairedEventUnitKind::AuditPairedEvent,
-        events: [
-            EventAdmissionSubmission::new(business.clone()),
-            EventAdmissionSubmission::new(paired_audit.clone()),
-        ],
-    };
-    unit.validate().map_err(anyhow::Error::msg)?;
-    let body = SelfAuthoritySubmitRequestBody::AuditPairedEvent(unit.clone());
-    if faults {
-        relay_origin
-            .as_ref()
-            .unwrap()
-            .control()
-            .block_audit_replication();
-        relay_governor
-            .as_ref()
-            .unwrap()
-            .control()
-            .split_audit_scan_and_drop_ack();
-        // The governor accepts the unit, then its response is lost. A cold
-        // origin must keep the original request, recover the original outcome
-        // and fill both Full rows without an outbox delivery.
-        let lost = alice
-            .post("/_arkret/self/events")
-            .header("content-type", "application/json")
-            .body(arkret_canonical::canonical_json_bytes(&body)?)
-            .send()
-            .await?;
-        ensure!(
-            !lost.status().is_success(),
-            "injected lost ACK did not fail transport"
-        );
-        ensure!(
-            relay_governor
-                .as_ref()
-                .unwrap()
-                .control()
-                .audit_fault_counts()
-                .2
-                == 1,
-            "governor did not accept before injected ACK loss"
-        );
-        group[0].station.restart_external_process().await?;
-    }
-    let accepted: SelfAuthoritySubmitResponseBody = serde_json::from_value(
-        expect_json(
-            alice.post("/_arkret/self/events").json(&body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let SelfAuthoritySubmitResponseBody::AuditPairedEvent(accepted) = accepted else {
-        anyhow::bail!("paired HTTP outcome expected")
-    };
-    accepted
-        .validate_for_request(&unit)
-        .map_err(anyhow::Error::msg)?;
-    if cross_station {
-        let database_url = databases[0].clone();
-        let expected = accepted.commits.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut connection = postgres::Client::connect(&database_url, postgres::NoTls)?;
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            loop {
-                if let Some(row) = connection.query_opt(
-                    "SELECT canonical_submission FROM registered_audit_replica_units WHERE business_event_id=$1 AND audit_event_id=$2",
-                    &[&expected[0].event_ref.as_str(), &expected[1].event_ref.as_str()],
-                )? {
-                    let bytes: Vec<u8> = row.get(0);
-                    let source: arkret_models_collaboration::authority_commit::AuditPairedEventFederationSubmission = serde_json::from_slice(&bytes)?;
-                    source.validate().map_err(anyhow::Error::msg)?;
-                    ensure!(source.committed_events[0].source_commit == expected[0] && source.committed_events[1].source_commit == expected[1],
-                        "atomic replica changed the original source Commits");
-                    return Ok(());
-                }
-                ensure!(std::time::Instant::now() < deadline, "paired source replication never retained its complete atomic fence");
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }).await??;
-    }
-    if faults {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
-        while relay_origin
-            .as_ref()
-            .unwrap()
-            .control()
-            .audit_fault_counts()
-            .0
-            == 0
-            && tokio::time::Instant::now() < deadline
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        let origin = relay_origin
-            .as_ref()
-            .unwrap()
-            .control()
-            .audit_fault_counts();
-        let governor = relay_governor.as_ref().unwrap().control();
-        ensure!(origin.0 > 0, "whole pair outbox was not blocked");
-        ensure!(
-            governor.audit_fault_counts().1 > 0
-                && governor
-                    .scan_requests()
-                    .iter()
-                    .any(|request| request.limit == 2),
-            "pair was not recovered across the real peer scan page boundary"
-        );
-        // Reopen both processes before exact replay; SQL remains the only
-        // durable source of the pair acceptance and origin acknowledgement.
-        group[0].station.restart_external_process().await?;
-        group[1].station.restart_external_process().await?;
-    }
-    let replay: SelfAuthoritySubmitResponseBody = serde_json::from_value(
-        expect_json(
-            alice.post("/_arkret/self/events").json(&body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let SelfAuthoritySubmitResponseBody::AuditPairedEvent(replay) = replay else {
-        anyhow::bail!("paired HTTP replay expected")
-    };
-    ensure!(
-        replay.commits == accepted.commits,
-        "paired replay changed original Commits"
-    );
-    let frozen: WatchAuditReadResponseBody = serde_json::from_value(
-        expect_json(
-            alice
-                .post("/_arkret/self/strands/watch/audit-read")
-                .json(&request),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        frozen == original,
-        "exact audit retry exposed a later Watch value"
-    );
-    let own = StrandWatchCurrentRequestBody {
-        realm_id: realm.parse()?,
-        strand_id: strand.clone(),
-        watcher_actor_id: watcher.clone(),
-    };
-    if cross_station {
-        let foreign_account = StrandWatchCurrentRequestBody {
-            watcher_actor_id: ActorId::account(arkret_wire::AccountId::new(
-                bob_account.principal_id.clone(),
-                governor_id.clone(),
-            )),
-            ..own.clone()
-        };
-        expect_api_error(
-            bob.post("/_arkret/self/strands/watch/current")
-                .json(&foreign_account),
-            StatusCode::NOT_FOUND,
-            "not_found",
-        )
-        .await?;
-        println!("[watch-account-isolation] same_principal_other_live_station_refused=1");
-    }
-    current(
-        read(&bob, &own).await?,
-        &accepted.commits[0],
-        StrandWatchValue::Set(StrandWatchExpectedValue {
-            level: StrandWatchLevel::All,
-            level_public: None,
-        }),
-    )?;
-    let clear = event(
+    let original = event(
         &bob,
         &realm,
-        &StrandWatchSetPayload::clear(strand.clone(), watcher.clone()).with_expected_value(
-            StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::All,
-                level_public: None,
-            }),
+        &StrandWatchSetPayload::set(
+            strand.clone(),
+            watcher,
+            StrandWatchLevel::Participating,
+            None,
         ),
     )
     .await?;
-    submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &clear).await?;
-    let audit=alice.author_event(&realm,EventKind::AuditAccessed.as_str(),serde_json::json!({
-        "access_kind":"watch_audit_read","writer_actor_id":writer,"target_actor_id":watcher,
-        "target_ref":strand,"purpose":"authorized cleared observation","accessed_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
-    })).await?;
-    let cleared_request = make_read(audit);
-    let cleared: WatchAuditReadResponseBody = serde_json::from_value(
-        expect_json(
-            alice
-                .post("/_arkret/self/strands/watch/audit-read")
-                .json(&cleared_request),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        matches!(cleared.current,StrandWatchCurrentResponseBody::Current { current_state: result, .. } if result.value==StrandWatchValue::Cleared(())),
-        "audit erased written null into absence"
-    );
-    if cross_station && !faults {
-        approval_matrix::run(
-            &alice,
-            &alice_account,
-            &bob,
-            &bob_account,
-            controller,
-            &group[1].station,
-            &databases[1],
-            &realm,
-            &strand,
-        )
-        .await?;
-    }
-    if cross_station && !faults && !handoff {
-        use crate::harness::CanonicalJsonBody;
-        let control = relay_governor.as_ref().context("governor relay")?.control();
-        control.hold_next_watch_reply();
-        let pending_client = bob.clone();
-        let pending_request = own.clone();
-        let pending = tokio::spawn(async move {
-            Ok::<_, anyhow::Error>(
-                pending_client
-                    .post("/_arkret/self/strands/watch/current")
-                    .canonical_json(&pending_request)?
-                    .send()
-                    .await?,
-            )
-        });
-        control.wait_for_held_watch_reply().await?;
-        let leave = bob
-            .author_event(
-                &realm,
-                EventKind::MemberState.as_str(),
-                membership_payload(
-                    &realm,
-                    bob_account.clone(),
-                    MembershipPayloadState::Leave,
-                    "withdraw before delivery",
-                )?,
-            )
-            .await?;
-        submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &leave).await?;
-        control.release_watch_reply();
-        let response = pending.await??;
-        let status = response.status();
-        let body = response.text().await?;
-        ensure!(
-            status.is_client_error() && !body.contains("watcher_actor_id"),
-            "late withdrawn Watch result leaked: {status} {body}"
-        );
-        println!(
-            "[watch-late-reply] native_governor_result_held=1 real_leave_accepted=1 local_final_delivery_refused=1"
-        );
-    }
-    if handoff {
-        handoff_matrix::run(
-            &mut group,
-            &relay_governor.as_ref().context("governor relay")?.control(),
-            &databases[1],
-            &databases[2],
-            controller,
-            &alice,
-            &bob,
-            &realm,
-            &strand,
-            &unit,
-            &accepted,
-            &cleared_request,
-            owner_transfer,
-        )
-        .await?;
-    }
-    Ok(())
+    let accepted = submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &original).await?;
+    handoff_matrix::run(
+        &mut group,
+        &relay_governor.as_ref().context("governor relay")?.control(),
+        &databases[1],
+        &databases[2],
+        controller,
+        &bob,
+        &realm,
+        &strand,
+        &original,
+        &accepted,
+        owner_transfer,
+    )
+    .await
 }

@@ -106,7 +106,7 @@ pub async fn replace_peer_permissions(
     }
     let payload = ConsentReplacePayload {
         peer: peer.clone(),
-        expected_current: current.expected_current(),
+        expected_commit_id: current.expected_commit_id(),
         permissions,
     };
     payload.validate()?;

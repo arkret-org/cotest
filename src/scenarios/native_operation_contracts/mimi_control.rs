@@ -208,8 +208,7 @@ pub(super) async fn exercise(
     .await?;
     let matched: MimiIdentifierQueryResponseBody = serde_json::from_value(identifiers.clone())?;
     ensure!(
-        matched.proofs.is_empty()
-            && matched.matches.len() == identifier_request.identifiers.len(),
+        matched.proofs.is_empty() && matched.matches.len() == identifier_request.identifiers.len(),
         "identifier response changed the closed no-discovery result"
     );
     for (expected, actual) in identifier_request.identifiers.iter().zip(&matched.matches) {
@@ -266,7 +265,7 @@ pub(super) async fn exercise(
             EventKind::ConsentReplace.as_str(),
             serde_json::to_value(ConsentReplacePayload {
                 peer: peer.clone(),
-                expected_current: current.expected_current(),
+                expected_commit_id: current.expected_commit_id(),
                 permissions: vec![ConsentPermission {
                     consent_scope: arkret_wire::ConsentScope::VoiceCall,
                     not_before: None,

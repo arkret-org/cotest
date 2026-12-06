@@ -194,9 +194,9 @@ def run(args):
         supplements.append(compile_run(name, f'''async fn invalid(client: &arkret::Client, body: EventAdmissionSubmission) {{
             let _: arkret::http_client::Result<AuthoritySubmitResponseBody> = {expression}.await;
         }}\nfn main() {{}}''', False))
-    supplements.append(compile_run("raw_peer_watch", """async fn invalid(client: &arkret::Client, bytes: &[u8]) {
-        let request: PeerWatchAuditReadRequestBody = serde_json::from_slice(bytes).unwrap();
-        let _ = client.peer_strand_watch_audit_read(&request, 0).await;
+    supplements.append(compile_run("raw_peer_authority", """async fn invalid(client: &arkret::Client, bytes: &[u8]) {
+        let request: PeerAuthoritySubmitRequestBody = serde_json::from_slice(bytes).unwrap();
+        let _ = client.submit_to_peer_authority(&request, &ClientRequestOptions::default()).await;
     }\nfn main() {}""", False))
     supplements.append(compile_run("raw_security_create", """async fn invalid(client: &Client, request: &SecurityTransactionCreateRequestBody) {
         let _ = client.create_security_transaction(request).await;

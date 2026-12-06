@@ -534,7 +534,6 @@ impl AgentRuntimeHandle {
         ensure!(
             arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(
                 &state.requested_scope.actions,
-                &state.requested_scope.actions,
                 &scopes
             )?
             .is_none(),
@@ -612,7 +611,6 @@ impl AgentRuntimeHandle {
                     .iter()
                     .all(|scope| scopes.contains(scope))
                 && arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(
-                    &state.requested_scope.actions,
                     &state.requested_scope.actions,
                     &grant.granted_scope,
                 )?

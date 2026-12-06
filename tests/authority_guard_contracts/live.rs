@@ -264,15 +264,15 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
         .grant_realm_actions_to_client(&realm, &bob, &["ak.message.create"])
         .await?;
     let strand = alice.default_strand_id(&realm)?;
-    for message in ["first accepted before moderation", "second accepted before moderation"] {
+    for message in [
+        "first accepted before moderation",
+        "second accepted before moderation",
+    ] {
         let event = bob
             .author_event(
                 &realm,
                 "ak.message.create",
-                cotest::harness::message_create_text_payload_for_strand(
-                    strand.parse()?,
-                    message,
-                )?,
+                cotest::harness::message_create_text_payload_for_strand(strand.parse()?, message)?,
             )
             .await?;
         accepted(&bob, &realm, &event).await?;

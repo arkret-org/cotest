@@ -8,7 +8,7 @@ const SCOPE: [&str; 4] = [
     "ak.peer.keys.keypackages.command.claim.v1",
     "ak.peer.keys.keypackages.read.claim.v1",
     "ak.peer.events.command.submit.v1",
-    "ak.peer.strand.watch.command.audit_read.v1",
+    "ak.peer.strand.watch.read.current.v1",
 ];
 
 pub(crate) async fn await_source_claim(

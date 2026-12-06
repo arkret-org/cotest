@@ -80,12 +80,6 @@ pub(crate) use content_sidecar_evidence::ensure_controller_sidecar;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
 mod direct_mls_evidence;
-mod draft_pending_intent;
-pub use draft_pending_intent::{
-    ENTRYPOINT as AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
-    REVIEWED_CASES as REVIEWED_DRAFT_PENDING_INTENT_CASES,
-    run as run_agent_draft_pending_intent_production,
-};
 mod grant_ceiling_evidence;
 mod human_approval_evidence;
 mod lifecycle_conjunction;
@@ -3134,8 +3128,6 @@ impl AgentRuntimeSession {
     }
 }
 
-const CONTROLLER_FOUNDING_HPKE_KEY: &str = "z6LSCotestFederationHpkeKey";
-
 /// One actor-private Event of `kind` by `actor`, signed under `method`.
 fn actor_private_event(
     kind: arkret_wire::EventKind,
@@ -3303,77 +3295,12 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
         rejected.text().await.unwrap_or_default()
     );
 
-    // The Agent proposes a draft sealed to the controller's device.
-    let draft = |recipient_digest: String| {
-        actor_private_event(
-            arkret_wire::EventKind::AgentDraftPropose,
-            &agent.agent_account,
-            &agent.agent_pcr,
-            json!({
-                "draft_id": format!("draft-{}", unique_uuid7()),
-                "agent_id": agent.agent_account.principal_id,
-                "controller_account_id": controller_account,
-                "proposed_action": "ak.message.create",
-                "target": target,
-                "content_digest": format!("sha256:{}", "1".repeat(64)),
-                "content_handoff": {
-                    "scheme": "ak.hpke_x25519_aead_chacha20poly1305.v1",
-                    "recipients": [{
-                        "recipient_device_id": principal.device_id,
-                        "recipient_hpke_key_digest": recipient_digest,
-                        "enc": URL_SAFE_NO_PAD.encode([7u8; 32]),
-                        "ciphertext": URL_SAFE_NO_PAD.encode([9u8; 48]),
-                        "ciphertext_digest": arkret_canonical::sha256_digest([9u8; 48])
-                    }]
-                },
-                "expires_at": stamp(now + chrono::Duration::hours(1)),
-                "created_at": stamp(now)
-            }),
-            &agent.verification_method,
-            runtime_seed,
-        )
-    };
-    let proposed = submit_actor_private(
-        &agent.runtime,
-        &draft(arkret_canonical::sha256_digest(
-            CONTROLLER_FOUNDING_HPKE_KEY.as_bytes(),
-        ))?,
-    )
-    .await?;
-    ensure!(
-        proposed.status() == StatusCode::OK,
-        "the Agent's draft proposal was not admitted: {} {}",
-        proposed.status(),
-        proposed.text().await.unwrap_or_default()
-    );
-
-    // A recipient digest that is not the device's current HPKE key.
     let before_refusal =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
             &database.connect_url,
             true,
         )
         .await?;
-    expect_code(
-        submit_actor_private(
-            &agent.runtime,
-            &draft(format!("sha256:{}", "2".repeat(64)))?,
-        )
-        .await?,
-        StatusCode::BAD_REQUEST,
-        "param_invalid",
-    )
-    .await?;
-    ensure!(
-        crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
-            true
-        )
-        .await?
-            == before_refusal,
-        "invalid private HPKE recipient left accepting effects"
-    );
-
     // A request whose expiry has already passed.
     let expired = actor_private_event(
         arkret_wire::EventKind::AgentActionRequest,

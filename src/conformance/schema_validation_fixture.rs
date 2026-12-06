@@ -453,10 +453,7 @@ fn apply_case_mutation(case_name: &str, instance: &mut Value, mutation: &Value) 
 }
 
 fn validate_event_payload_value_closure_coverage(cases: &[SchemaValidationCase]) -> Result<()> {
-    const CLOSED_FAMILIES: &[&str] = &[
-        "policy_set_state_payload",
-        "policy_action_state_payload",
-    ];
+    const CLOSED_FAMILIES: &[&str] = &["policy_set_state_payload", "policy_action_state_payload"];
     for family in CLOSED_FAMILIES {
         let family_cases = cases
             .iter()

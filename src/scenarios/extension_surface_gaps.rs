@@ -44,10 +44,10 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
     for required in [
         "ak.edge.applet.read.ping.v1",
         "ak.edge.applet.read.describe.v1",
-        "ak.self.applet.install.command.preview.v1",
+        "ak.self.applet.install.command.prepare.v1",
         "ak.self.applet.command.install.v1",
         "ak.self.applet.command.revoke.v1",
-        "ak.self.applet.ghost.command.preview.v1",
+        "ak.self.applet.ghost.command.prepare.v1",
     ] {
         assert!(
             advertised.contains(&required),
@@ -126,10 +126,8 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
     let requested_operation = "ak.self.events.command.submit.v1";
     let provision = AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
         phase: AgentProvisionPreparePhase::Prepare,
-        operation_id: arkret::ProtocolOperationId::new(
-            "ak:operation:extension-surface-agent-provision",
-        )
-        .expect("fixture operation id"),
+        operation_id: arkret::ProtocolOperationId::new(crate::harness::next_typed_id("operation"))
+            .expect("fixture operation id"),
         idempotency_key: arkret::IdempotencyKey::new("extension-surface-agent-provision")
             .expect("fixture idempotency key"),
         did: Did::new("did:webvh:z6mkfixtureagent:agent.example").expect("fixture Agent DID"),
@@ -163,7 +161,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
             .extensions
             .get("reason_code")
             .and_then(Value::as_str),
-        Some("agent_provision_scope_migration_required")
+        Some(arkret_wire::ReasonCode::AGENT_KEY_SCOPE_REAUTHORIZATION_REQUIRED)
     );
 
     Ok(())

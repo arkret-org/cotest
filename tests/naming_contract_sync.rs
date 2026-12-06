@@ -10,7 +10,6 @@ use arkret_models_collaboration::governance::grant_constraint::GrantConstraint;
 use arkret_models_collaboration::governance::realm_invite_link::{
     RealmInviteLinkCreatePayload, RealmInviteLinkLimits, RealmInviteLinkView,
 };
-use arkret_models_collaboration::sync_frames::account_subscribe::AgentDraftPendingIntentKey;
 use arkret_models_identity::account::{
     AccountRegistrationInvitationPolicy, AccountRegistrationPolicy,
     AccountRegistrationPolicyEvidence, AccountRegistrationVerificationPolicy,
@@ -339,35 +338,6 @@ fn agent_key_selector_matches_every_event_evidence_and_projection_carrier() {
 }
 
 #[test]
-fn actual_draft_wire_adapter_keeps_the_exact_scoped_handle() {
-    let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
-    let key = fragment(
-        &mut registry,
-        "account-subscribe-frame.schema.json",
-        "/$defs/agent_draft_pending_intent_key",
-    );
-    for literal in [" ".to_owned(), "e\u{301}".repeat(128), "🦀".repeat(256)] {
-        let value = json!({"controller_account_id":account(),
-            "agent_id":"ak:did_core:web:agent.example","draft_id":literal});
-        registry.validate_value(&key, &value).unwrap();
-        let typed: AgentDraftPendingIntentKey = serde_json::from_value(value).unwrap();
-        assert_eq!(typed.draft_id, literal);
-        assert_eq!(serde_json::to_value(typed).unwrap()["draft_id"], literal);
-    }
-    for literal in [
-        json!(""),
-        json!("ak:did_core:web:agent.example"),
-        json!("🦀".repeat(257)),
-        Value::Null,
-    ] {
-        let value = json!({"controller_account_id":account(),
-            "agent_id":"ak:did_core:web:agent.example","draft_id":literal});
-        assert!(registry.validate_value(&key, &value).is_err());
-        assert!(serde_json::from_value::<AgentDraftPendingIntentKey>(value).is_err());
-    }
-}
-
-#[test]
 fn existing_principal_types_reject_wrong_kind_and_bare_did_carriers() {
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
     let claim = fragment(
@@ -418,7 +388,6 @@ fn scoped_nodes(node: &Value, pointer: &str, out: &mut Vec<(String, String, usiz
                 "realm_action_name",
                 "membership_admission_handle",
                 "agent_confirmation_handle",
-                "agent_draft_handle",
                 "media_focus_handle",
                 "applet_install_handle",
                 "agent_rejection_handle",

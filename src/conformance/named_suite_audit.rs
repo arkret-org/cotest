@@ -92,7 +92,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 31] = [
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
@@ -122,7 +122,6 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 31] = [
     "ak.suite.realm_actor.content_backup.v1",
     "ak.suite.realm_actor.contract.v1",
     "ak.suite.signer_key.historical_commit_coordinate.v1",
-    "ak.suite.state.registered_atomic_units_and_watch_audit.v1",
     "ak.suite.visibility.policy.v1",
 ];
 
@@ -187,17 +186,6 @@ const RUNNERS: &[(&str, Runner)] = &[
     (
         super::RFC9420_KAT_ENTRYPOINT,
         Runner::ProductionCorpus(super::run_rfc9420_kat_suite),
-    ),
-    (
-        super::AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT,
-        Runner::ProductionCases {
-            run: super::run_agent_draft_pending_intent_suite,
-            reviewed_cases: &[
-                &super::REVIEWED_DRAFT_PENDING_INTENT_CASES,
-                &super::agent_draft_pending_intent::REVIEWED_SCHEMA_CASES,
-            ],
-            pointers: &["/cases", "/schema_validation_cases"],
-        },
     ),
     (
         "ak.suite.realm_invite_link.proofs.v1",

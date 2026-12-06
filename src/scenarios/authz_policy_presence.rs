@@ -120,7 +120,8 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
-    let effective_list: EffectiveGrantSnapshot = serde_json::from_value(effective_grants_body.clone())?;
+    let effective_list: EffectiveGrantSnapshot =
+        serde_json::from_value(effective_grants_body.clone())?;
     assert!(
         effective_list
             .grants

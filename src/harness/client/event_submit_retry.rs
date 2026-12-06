@@ -32,21 +32,6 @@ impl TestActorClient {
         .await
     }
 
-    /// Replay the entire original signed audit request, retaining its frozen
-    /// observation identity rather than authoring another audit Event.
-    pub(crate) async fn read_audited_watch(
-        &self,
-        request: &arkret_models_collaboration::strand_watch_operations::WatchAuditReadRequestBody,
-    ) -> Result<Value> {
-        let frozen_body = arkret_canonical::canonical_json_bytes(request)?;
-        self.replay_signed_request(
-            "/_arkret/self/strands/watch/audit-read",
-            "ak.self.strand.watch.command.audit_read.v1",
-            frozen_body,
-        )
-        .await
-    }
-
     async fn replay_signed_request(
         &self,
         endpoint: &'static str,
@@ -337,7 +322,7 @@ mod tests {
             &mut history,
             "station-a",
             "alice",
-            "/_arkret/self/strands/watch/audit-read",
+            "/_arkret/self/strands/watch/current",
             now
         ));
         assert!(reserve_retry_at(

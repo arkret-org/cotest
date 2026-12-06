@@ -661,7 +661,7 @@ async fn accept_invite_join_now(
         serde_json::to_value(
             arkret_models_collaboration::governance::membership_invite::InviteAcceptPayload {
                 invite_id: arkret_identifiers::InviteId::new(invite_id)?,
-                previous_state: arkret_models_collaboration::governance::membership_invite::InvitePreviousState::Pending,
+                expected_state: arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
                 // Directed accept: the stored account is the only signed source
                 // the ak.component.invite.live_target.v1 release write can
                 // derive its subject from (governance-objects.md section 5.3).
@@ -681,11 +681,11 @@ async fn cancel_invite_now(
     invitee: &crate::harness::TestActorClient,
 ) -> Result<Value> {
     use arkret_models_collaboration::governance::membership_invite::{
-        InviteCancelPayload, InviteCancelTargetState, InvitePreviousState,
+        InviteCancelPayload, InviteCancelTargetState, InviteExpectedState,
     };
     let payload = InviteCancelPayload::new(
         arkret_identifiers::InviteId::new(invite_id)?,
-        InvitePreviousState::Pending,
+        InviteExpectedState::Pending,
         client_account_id(invitee)?,
         InviteCancelTargetState::Revoked,
     )

@@ -10,7 +10,7 @@ use arkret_wire::{
     MembershipCompensationAction, MembershipCompensationDelegation,
     MembershipCompensationDelegationCore, MembershipCompensationDelegationRef, MlsGroupValue,
     MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner, NonEmptyString,
-    OperationSignature,
+    ProtocolSignature,
 };
 use base64::Engine as _;
 use chrono::Utc;
@@ -171,7 +171,7 @@ pub fn delegation(input: Value) -> Result<Value> {
         ))
         .map_err(anyhow::Error::msg)?,
         core,
-        proof: OperationSignature {
+        proof: ProtocolSignature {
             verification_method: input
                 .event
                 .producer_proof

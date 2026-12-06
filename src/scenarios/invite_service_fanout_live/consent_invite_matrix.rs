@@ -212,7 +212,7 @@ async fn cancel(
     invite: InviteId,
 ) -> Result<()> {
     use arkret_models_collaboration::governance::membership_invite::{
-        InviteCancelPayload, InviteCancelTargetState, InvitePreviousState,
+        InviteCancelPayload, InviteCancelTargetState, InviteExpectedState,
     };
     let event = sender
         .client
@@ -221,7 +221,7 @@ async fn cancel(
             "ak.invite.cancel",
             InviteCancelPayload::new(
                 invite,
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
                 holder.account.clone(),
                 InviteCancelTargetState::Revoked,
             )

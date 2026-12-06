@@ -68,7 +68,6 @@ pub(super) async fn reject_domain_mutations(
 
 fn batch(events: Vec<EventCommitRequest>) -> EventBatchCommitRequest {
     EventBatchCommitRequest {
-        audit_unit: None,
         events,
         realm_organization_proof: None,
         event_approvals: None,

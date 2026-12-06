@@ -375,15 +375,17 @@ pub async fn queued_websocket_cursor_revocation_live() -> Result<()> {
                 serde_json::json!({"key":key,"expected_server_revision":0,"body":encrypted}),
             )
             .await?;
-        let row = client
-            .sdk()
-            .submit_actor_private_event(
-                &client.verify_publication(
+        let row =
+            client
+                .sdk()
+                .submit_actor_private_event(&client.verify_publication(
                     arkret_wire::ActorPrivateEventSubmitRequestBody::new(set),
-                )?,
-            )
-            .await?;
-        ensure!(matches!(row, arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet { revision: 1, .. }));
+                )?)
+                .await?;
+        ensure!(matches!(
+            row,
+            arkret_wire::ActorPrivateEventSubmitResponseBody::AccountDataSet { revision: 1, .. }
+        ));
         std::fs::write(
             &selected,
             arkret_canonical::canonical_json_bytes(&vec![arkret_canonical::sha256_digest(

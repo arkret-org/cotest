@@ -27,7 +27,7 @@ use arkret_models_collaboration::events_payloads::preview::{
     PreviewPolicyPayload, PreviewPolicyPayloadValue,
 };
 use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InvitePreviousState,
+    InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_models_collaboration::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinIntent,
@@ -387,7 +387,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id.clone(),
                 bob_account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await?;
@@ -608,7 +608,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             serde_json::to_value(InviteAcceptPayload::directed(
                 carol_invite,
                 carol_account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await?;

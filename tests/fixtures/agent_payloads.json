@@ -10,7 +10,7 @@
       "payload_def_ref": "agent_pause_payload",
       "payload": {
         "transition": "pause",
-        "previous_status": "active",
+        "expected_status": "active",
         "status_changed_at": "2026-05-27T05:00:00.000Z",
         "reason": "controller_initiated"
       },
@@ -22,7 +22,7 @@
       "payload_def_ref": "agent_resume_payload",
       "payload": {
         "transition": "resume",
-        "previous_status": "paused",
+        "expected_status": "paused",
         "status_changed_at": "2026-05-27T05:05:00.000Z"
       },
       "expect": "pass"
@@ -33,32 +33,9 @@
       "payload_def_ref": "agent_deactivate_payload",
       "payload": {
         "transition": "deactivate",
-        "previous_status": "active",
+        "expected_status": "active",
         "status_changed_at": "2026-05-27T06:00:00.000Z",
         "reason": "controller_revoked"
-      },
-      "expect": "pass"
-    },
-    {
-      "name": "agent_draft_propose_actor_private",
-      "event_kind": "ak.agent.draft.propose",
-      "payload_def_ref": "agent_draft_propose_payload",
-      "reducer_input": false,
-      "payload": {
-        "agent_id": "ak:did_core:web:agent.example",
-        "controller_account_id": {
-          "principal_id": "ak:did_core:web:controller.example",
-          "station_id": "ak:did_core:web:station.example"
-        },
-        "draft_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c001",
-        "proposed_action": "ak.message.create",
-        "target": {
-          "kind": "realm",
-          "realm_id": "ak:realm:AbL8oOUkpZusQ-VqkYVKoKNNlWviopqGNtOPvbl98WW4"
-        },
-        "content_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "created_at": "2026-05-27T07:00:00.000Z",
-        "expires_at": "2026-05-27T07:10:00.000Z"
       },
       "expect": "pass"
     },
@@ -73,7 +50,7 @@
           "principal_id": "ak:did_core:web:controller.example",
           "station_id": "ak:did_core:web:station.example"
         },
-        "request_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c002",
+        "request_id": "request_id-01999999-0000-7000-8000-00000000c002",
         "proposed_action": "ak.message.create",
         "target": {
           "kind": "realm",
@@ -91,8 +68,8 @@
       "payload_def_ref": "agent_action_approve_payload",
       "reducer_input": true,
       "payload": {
-        "approval_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c004",
-        "request_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c002",
+        "approval_id": "approval_id-01999999-0000-7000-8000-00000000c004",
+        "request_id": "request_id-01999999-0000-7000-8000-00000000c002",
         "agent_id": "ak:did_core:web:agent.example",
         "proposed_action": "ak.message.create",
         "target": {
@@ -111,8 +88,8 @@
       "payload_def_ref": "agent_action_reject_payload",
       "reducer_input": false,
       "payload": {
-        "rejection_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c005",
-        "request_id": "ak:agent_draft:01999999-0000-7000-8000-00000000c003",
+        "rejection_id": "rejection_id-01999999-0000-7000-8000-00000000c005",
+        "request_id": "request_id-01999999-0000-7000-8000-00000000c003",
         "agent_id": "ak:did_core:web:agent.example",
         "reason": "policy_violation",
         "rejected_at": "2026-05-27T07:03:00.000Z"
@@ -126,7 +103,7 @@
       "reason": "schema_violation",
       "payload": {
         "transition": "pause",
-        "previous_status": "active",
+        "expected_status": "active",
         "status_changed_at": "2026-05-27T08:00:00.000Z",
         "unexpected_classification": "agent"
       },

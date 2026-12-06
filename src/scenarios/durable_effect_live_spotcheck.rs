@@ -54,7 +54,11 @@ fn load_operation_registry() -> Result<Value> {
     serde_json::from_str(&raw).map_err(|error| anyhow!("parse {}: {error}", path.display()))
 }
 
-fn declared_effect(registry: &Value, operation_id: &str, event_kind: Option<&str>) -> Result<DeclaredEffect> {
+fn declared_effect(
+    registry: &Value,
+    operation_id: &str,
+    event_kind: Option<&str>,
+) -> Result<DeclaredEffect> {
     let operation = registry["operations"]
         .as_array()
         .ok_or_else(|| anyhow!("operation registry has no operations array"))?
@@ -66,9 +70,12 @@ fn declared_effect(registry: &Value, operation_id: &str, event_kind: Option<&str
         .ok_or_else(|| anyhow!("operation {operation_id} declares no durable_effect"))?;
     let effect = if effect["kind"] == "branched" {
         let kind = event_kind.ok_or_else(|| anyhow!("{operation_id} requires an Event kind"))?;
-        let branches = effect["effect_branches"].as_array()
+        let branches = effect["effect_branches"]
+            .as_array()
             .ok_or_else(|| anyhow!("{operation_id} declares no effect branches"))?;
-        let branch = branches.iter().find(|branch| branch["equals"].as_str() == Some(kind))
+        let branch = branches
+            .iter()
+            .find(|branch| branch["equals"].as_str() == Some(kind))
             .or_else(|| branches.iter().find(|branch| branch["otherwise"] == true))
             .ok_or_else(|| anyhow!("{operation_id} has no effect for {kind}"))?;
         &branch["effect"]
@@ -223,7 +230,8 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     // The one closed `actor_private_event` declaration reachable from a plain
     // session: its Event MUST NOT surface in the shared Realm log.
     let private_operation = "ak.self.actor_private_events.command.submit.v1";
-    let private_effect = declared_effect(&registry, private_operation, Some("ak.account_data.set"))?;
+    let private_effect =
+        declared_effect(&registry, private_operation, Some("ak.account_data.set"))?;
     let DeclaredEffect::ActorPrivateEvent {
         event_kind: private_kind,
     } = &private_effect
@@ -250,9 +258,9 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     );
     let response = alice
         .post("/_arkret/self/actor-private-events")
-        .json(
-            &arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event),
-        )
+        .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(
+            set_event,
+        ))
         .send()
         .await?;
     let private_status = response.status();

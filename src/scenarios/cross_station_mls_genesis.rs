@@ -25,7 +25,7 @@ use arkret::{
 };
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InvitePreviousState,
+    InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_collaboration::mls_group_state_material::{
@@ -218,7 +218,7 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
                 bob_account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await?;
@@ -578,7 +578,7 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
                 bob_account.clone(),
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await?;

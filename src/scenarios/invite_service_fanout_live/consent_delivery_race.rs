@@ -92,7 +92,7 @@ pub(crate) async fn verify_consent_delivery_race(
             super::revoke_invite_consent(&holder.client, grant).await?;
         }
         use arkret_models_collaboration::governance::membership_invite::{
-            InviteCancelPayload, InviteCancelTargetState, InvitePreviousState,
+            InviteCancelPayload, InviteCancelTargetState, InviteExpectedState,
         };
         let cancelled = inviter
             .client
@@ -101,7 +101,7 @@ pub(crate) async fn verify_consent_delivery_race(
                 "ak.invite.cancel",
                 InviteCancelPayload::new(
                     outcome.invite_id,
-                    InvitePreviousState::Pending,
+                    InviteExpectedState::Pending,
                     holder.account.clone(),
                     InviteCancelTargetState::Revoked,
                 )
@@ -124,7 +124,7 @@ pub(crate) async fn verify_consent_delivery_race(
 }
 
 pub(super) async fn delivery_cell(holder: &TestActorClient) -> Result<Option<AccountDataEntry>> {
-    let listed: AccountDataList = serde_json::from_value(
+    let listed: AccountDataPage = serde_json::from_value(
         expect_json(holder.get("/_arkret/self/account-data"), StatusCode::OK).await?,
     )?;
     Ok(listed

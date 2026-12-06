@@ -1005,7 +1005,7 @@ pub async fn verify_consent_identifier_exclusions(
     let consent_peer = ConsentPeer::Actor {
         actor_id: peer.clone(),
     };
-    let (expected_current, mut permissions) =
+    let (expected_commit_id, mut permissions) =
         read_consent_set(&member.client, &consent_peer).await?;
     permissions.retain(|p| p.consent_scope != arkret_wire::ConsentScope::Presence);
     permissions.push(ConsentPermission {
@@ -1020,7 +1020,7 @@ pub async fn verify_consent_identifier_exclusions(
         &member.client,
         ConsentReplacePayload {
             peer: consent_peer.clone(),
-            expected_current,
+            expected_commit_id,
             permissions,
         },
     )
@@ -1029,14 +1029,14 @@ pub async fn verify_consent_identifier_exclusions(
     let provider = directory.directory().mimi.provider_id.as_str();
     for revoked in [false, true] {
         if revoked {
-            let (expected_current, mut permissions) =
+            let (expected_commit_id, mut permissions) =
                 read_consent_set(&member.client, &consent_peer).await?;
             permissions.retain(|p| p.consent_scope != arkret_wire::ConsentScope::Presence);
             submit_consent_set(
                 &member.client,
                 ConsentReplacePayload {
                     peer: consent_peer.clone(),
-                    expected_current,
+                    expected_commit_id,
                     permissions,
                 },
             )

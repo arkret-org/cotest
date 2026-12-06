@@ -20,7 +20,7 @@ use crate::scenarios::call_recording_live::service::RecorderService;
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 const SCOPE: [&str; 5] = [
-    "ak.self.applet.install.command.preview.v1",
+    "ak.self.applet.install.command.prepare.v1",
     "ak.self.applet.command.install.v1",
     "ak.self.applet.authority.read.material.v1",
     "ak.self.applet.revoke.command.preview.v1",

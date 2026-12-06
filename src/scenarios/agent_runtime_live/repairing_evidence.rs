@@ -502,7 +502,10 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
             "/_arkret/self/agents/{}/renew-pairing",
             agent.agent_account.principal_id
         ))
-        .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("ak:request:"))
+        .header(
+            "Idempotency-Key",
+            arkret_identifiers::new_prefixed_uuid7("ak:request:"),
+        )
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(
             &AgentRenewPairingRequestBody {

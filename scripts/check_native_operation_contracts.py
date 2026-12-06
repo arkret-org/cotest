@@ -662,7 +662,7 @@ def mls_interop(evidence):
             "bootstrap omitted or changed the actual accepted MIMI binding Current")
     mimi_message(evidence["mimi_message"])
     mimi_notify(evidence["mimi_notify"], evidence["mimi_message"], binding, evidence["observations"])
-    watch_audit(evidence["watch_audit"])
+    watch_current(evidence["watch_current"])
     media_token(evidence["media_token"])
     peer_invite(evidence["peer_invite"])
     originals = evidence["authority_originals"]
@@ -1396,18 +1396,26 @@ def mimi_message(evidence):
             "MIMI receipt did not bind its admitted original and room")
 
 
-def watch_audit(evidence):
-    accepted = evidence["accepted"]
-    current = evidence["current"]
-    require(accepted == evidence["replay"] and accepted["audit_commit"] == evidence["audit_commit"]["commit"] and
-            evidence["audit_commit"]["event"] == evidence["audit_request"]["audit_submission"]["event"] and
-            accepted["current"]["current_state"]["revision"]["commit_id"] == evidence["watch"]["commit"]["commit_id"] and
-            accepted["current"]["current_state"]["value"]["level"] == "all",
-            "audited read did not freeze a real nonempty accepted Watch")
-    require(current["audit_commit"] == evidence["next_commit"]["commit"] and
-            current["current"]["current_state"]["value"] is None and
-            current["current"]["current_state"]["revision"]["commit_id"] == evidence["clear"]["commit"]["commit_id"],
-            "fresh audit confused an admitted cleared value with absence")
+def watch_current(evidence):
+    request = evidence["request"]
+    watch, clear = evidence["watch"], evidence["clear"]
+    current, cleared = evidence["current"], evidence["cleared"]
+    actor = request["watcher_actor_id"]
+    require(watch["event"]["actor_id"] == clear["event"]["actor_id"] == actor and
+            watch["event"]["payload"]["watcher_actor_id"] == actor and
+            clear["event"]["payload"]["watcher_actor_id"] == actor and
+            watch["event"]["payload"]["strand_id"] == clear["event"]["payload"]["strand_id"] == request["strand_id"],
+            "own Watch source differs from its exact Actor and Strand")
+    for response, source in ((current, watch), (cleared, clear)):
+        state = response["current_state"]
+        require(response["status"] == "current" and
+                state["revision"] == {"commit_id": source["commit"]["commit_id"], "stream_position": source["commit"]["stream_position"]} and
+                source["commit"]["event_ref"] == source["event"]["event_id"],
+                "own Watch read lost its actual accepted revision")
+    require(current["current_state"]["value"] == {"level": "all"} and
+            cleared["current_state"]["value"] is None and
+            int(clear["commit"]["stream_position"]) > int(watch["commit"]["stream_position"]),
+            "own Watch clear became absence or retained the previous value")
 
 
 def media_token(evidence):
@@ -1499,44 +1507,18 @@ def peer_events(evidence, observations):
 
 
 def peer_watch(evidence, observations):
-    watch_audit(evidence)
-    request = evidence["peer_request"]
-    event = evidence["audit_commit"]["event"]
-    original = evidence["before"]
-    source, target = evidence["source_service_id"], evidence["governor_service_id"]
-    require(source != target and request["audit_submission"] == evidence["audit_request"]["audit_submission"] and
-            original == evidence["after"] and original["logical_request"] == evidence["audit_request"] and
-            original["row"]["canonical_request"] == "\\x" + json.dumps(evidence["audit_request"], ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode().hex() and
-            original["event"] == event and original["commit"] == evidence["audit_commit"]["commit"] and
-            original["row"]["outcome"] == evidence["accepted"] == evidence["response"] and
-            original["row"]["audit_event_id"] == event["event_id"] and
-            json.loads(original["row"]["auditor_actor_id"]) == event["actor_id"] and
-            bool(original["row"]["private_audit_digest"]),
-            "peer Watch audit has no exact durable private observation or native accepted audit original")
-    selected = evidence["device_evidence_original"]
-    require(selected in evidence["device_evidence_originals"] and selected["evidence_json"] == request["producer_device_evidence"],
-            "peer Watch audit substituted its native source Device archive")
-    core = request["producer_device_evidence"]["device_projection_attestation"]["attestation"]
-    unsigned = {key: value for key, value in request.items() if key != "producer_device_evidence"}
-    require(core["account_id"]["station_id"] == source and
-            event["actor_id"] == {"kind": "account", "account_id": core["account_id"]} and
-            core["event_authorization"]["event_id"] == event["event_id"] and
-            core["event_authorization"]["destination_service_id"] == target and
-            core["event_authorization"]["forward_body_digest"] == "sha256:" + canonical_digest(unsigned) and
-            bool(evidence["audit_commit"]["commit"]["producer_signer_fact_digest"]),
-            "peer Watch audit source does not bind its exact body, destination and accepted Commit")
-    instant = lambda value: datetime.fromisoformat(value.replace("Z", "+00:00"))
-    require(all(instant(core["attested_at"]) <= instant(evidence[field]) < instant(core["expires_at"])
-                for field in ("received_at", "replay_received_at")), "peer Watch audit used expired native source evidence")
+    watch_current(evidence)
+    request = evidence["request"]
+    source = request["watcher_actor_id"]["account_id"]["station_id"]
     exchanges = [row for row in observations["exchanges"]
-                 if row["operation_id"] == "ak.peer.strand.watch.command.audit_read.v1"]
-    require(len(exchanges) >= 2 and all(row["request_body"] == request and row["response_body"] == evidence["accepted"] and
-                row["explicit_request_headers"]["source-service-id"] == source and
-                row["explicit_request_headers"]["destination-service-id"] == target for row in exchanges),
-            "peer Watch audit lacks actual two-authority recovery and exact replay HTTP originals")
-    require(any(row["operation_id"] == "ak.self.strand.watch.command.audit_read.v1" and row["response_status"] == 200 and
-                row["request_body"] == evidence["audit_request"] and row["response_body"] == evidence["accepted"]
-                for row in observations["exchanges"]), "peer Watch audit lacks an actually completed native source request")
+                 if row["operation_id"] == "ak.peer.strand.watch.read.current.v1"]
+    require(bool(exchanges) and all(
+        row["explicit_request_headers"]["source-service-id"] == source and
+        row["explicit_request_headers"]["destination-service-id"] != source and
+        row["request_body"]["realm_id"] == request["realm_id"] and
+        row["request_body"]["strand_id"] == request["strand_id"] and
+        row["request_body"]["watcher_actor_id"] == request["watcher_actor_id"]
+        for row in exchanges), "own Watch read has no actual original-Account-Station peer exchange")
 
 
 def peer_contacts(evidence):

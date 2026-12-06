@@ -231,7 +231,7 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
         "ak.invite.cancel",
         json!({
             "invite_id": invite_id,
-            "previous_state": "pending",
+            "expected_state": "pending",
             "target_state": "revoked",
             "reason": "missing invitee negative",
         }),
@@ -246,7 +246,7 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
         "ak.invite.cancel",
         json!({
             "invite_id": invite_id,
-            "previous_state": "pending",
+            "expected_state": "pending",
             "invitee_account_id": mallory_account,
             "target_state": "revoked",
             "reason": "invitee mismatch negative",
@@ -276,7 +276,7 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
         "the Inkson direct-cancel producer must carry the frozen invitee: {inkson_payload}"
     );
     assert_eq!(inkson_payload["target_state"].as_str(), Some("revoked"));
-    assert_eq!(inkson_payload["previous_state"].as_str(), Some("pending"));
+    assert_eq!(inkson_payload["expected_state"].as_str(), Some("pending"));
 
     let before_accept = observe(&alice, &realm_id).await?;
     let (cancel_event, status, accepted) = submit_invite_event(
@@ -332,7 +332,7 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
     // A revoke of the re-invite releases the slot again.
     let revoke = arkret_models_collaboration::governance::membership_invite::InviteRevokePayload::new(
         reinvite_id,
-        arkret_models_collaboration::governance::membership_invite::InvitePreviousState::Pending,
+        arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
         bob_account.clone(),
         arkret_models_collaboration::governance::membership_invite::InviteRevokeTargetState::Revoked,
     )

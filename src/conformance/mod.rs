@@ -8,12 +8,6 @@ mod account_status_issuer_ledger;
 mod actor_private_events_submit;
 mod aead_nonce_replay;
 mod agent_action_approve_expiry;
-mod agent_draft_pending_intent;
-mod agent_draft_pending_intent_account_subscribe;
-pub use agent_draft_pending_intent::{
-    AGENT_DRAFT_PENDING_INTENT_ENTRYPOINT, REVIEWED_DRAFT_PENDING_INTENT_CASES,
-    run_agent_draft_pending_intent_suite,
-};
 pub use named_suite_audit::{
     inspect_registered_production_suite, run_registered_production_corpus,
     run_registered_production_suite,
@@ -188,10 +182,6 @@ pub use actor_private_events_submit::{
 pub use aead_nonce_replay::{AEAD_NONCE_REPLAY_ENTRYPOINT, run_aead_nonce_replay_suite};
 pub use agent_action_approve_expiry::{
     VECTOR_ID_AGENT_ACTION_APPROVE_EXPIRY, run_agent_action_approve_expiry_vector,
-};
-pub use agent_draft_pending_intent_account_subscribe::{
-    AgentDraftPendingIntentAccountSubscribeCoverage,
-    run_agent_draft_pending_intent_account_subscribe_conformance,
 };
 pub use agent_membership_cascade::run_agent_membership_cascade_suite;
 pub use agent_mls_keypackage_authorization::{

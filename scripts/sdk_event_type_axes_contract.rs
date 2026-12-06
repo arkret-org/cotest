@@ -256,11 +256,11 @@ fn assert_event(wire: Event) {
 }
 
 // Positive API control: the peer first-admission endpoint exists and accepts verification.
-async fn verified_peer_watch(
+async fn verified_peer_authority(
     client: &Client,
-    request: &VerifiedSubmission<PeerWatchAuditReadRequestBody>,
+    request: &VerifiedSubmission<PeerAuthoritySubmitRequestBody>,
 ) {
-    let _ = client.peer_strand_watch_audit_read(request, 0).await;
+    let _ = client.submit_to_peer_authority(request, &ClientRequestOptions::default()).await;
 }
 
 // Positive control for the exact submit API used by the unverified-wire negative.

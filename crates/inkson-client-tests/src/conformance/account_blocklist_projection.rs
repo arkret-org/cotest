@@ -192,7 +192,8 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     // Reach revision 7 exclusively through signed, accepted HTTP writes.
     for expected in 0..7 {
         let request = write_request(&holder, &owner, expected, "alice:example.test").await?;
-        let outcome = expect_json(holder.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+        let outcome =
+            expect_json(holder.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
         ensure!(outcome["revision"] == expected + 1);
     }
     let before = persisted_snapshot(&database.connect_url).await?;
@@ -264,7 +265,9 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     );
     let winner_outcome = winner;
     let winner = read_row(winning_client).await?;
-    ensure!(winner_outcome["revision"] == winner.revision && loser["current_entry"] == json!(winner));
+    ensure!(
+        winner_outcome["revision"] == winner.revision && loser["current_entry"] == json!(winner)
+    );
     ensure!(
         winner.revision == 8 && plaintext(&owner, &winner)? == blocklist(handle)?,
         "CAS merged or rewrote the winning whole value"
@@ -289,8 +292,10 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         "losing retry changed durable state"
     );
     let exact = expect_json(
-        winning_client.post(PRIVATE_SUBMIT).json(winning_request), StatusCode::OK,
-    ).await?;
+        winning_client.post(PRIVATE_SUBMIT).json(winning_request),
+        StatusCode::OK,
+    )
+    .await?;
     ensure!(
         exact == winner_outcome && persisted_snapshot(&database.connect_url).await? == accepted,
         "exact retry changed the whole value or ledger"
@@ -310,7 +315,11 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         reauthored.event.event_id != losing_request.event.event_id,
         "CAS recovery reused the rejected Event"
     );
-    let outcome = expect_json(losing_client.post(PRIVATE_SUBMIT).json(&reauthored), StatusCode::OK).await?;
+    let outcome = expect_json(
+        losing_client.post(PRIVATE_SUBMIT).json(&reauthored),
+        StatusCode::OK,
+    )
+    .await?;
     let recovered = read_row(losing_client).await?;
     ensure!(outcome["revision"] == recovered.revision);
     ensure!(
@@ -388,7 +397,11 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
     );
     let independent =
         write_request(&other_holder, &other_owner, 0, "independent:example.test").await?;
-    let outcome = expect_json(other_holder.post(PRIVATE_SUBMIT).json(&independent), StatusCode::OK).await?;
+    let outcome = expect_json(
+        other_holder.post(PRIVATE_SUBMIT).json(&independent),
+        StatusCode::OK,
+    )
+    .await?;
     let independent = read_row(&other_holder).await?;
     ensure!(outcome["revision"] == independent.revision);
     ensure!(
@@ -1200,7 +1213,11 @@ pub(crate) async fn block_direct_peer(
         json!({"entries":[entry]}),
     )
     .await?;
-    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+    expect_json(
+        holder.client.post(PRIVATE_SUBMIT).json(&request),
+        StatusCode::OK,
+    )
+    .await?;
     Ok(())
 }
 
@@ -1215,7 +1232,11 @@ pub(crate) async fn unblock_direct_peer(
         json!({"entries": []}),
     )
     .await?;
-    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+    expect_json(
+        holder.client.post(PRIVATE_SUBMIT).json(&request),
+        StatusCode::OK,
+    )
+    .await?;
     ensure!(
         plaintext(&holder.actor, &read_row(&holder.client).await?)? == json!({"entries": []}),
         "the holder's accepted unblock revision did not remove the private entry"
@@ -1372,7 +1393,9 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
     let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
         phase: ContactCommitPhase::Commit,
         operation_id: prepared_input.operation_id.clone(),
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&prepared_input.operation_id)?,
+        idempotency_key: ContactCommitRequestBody::idempotency_key_for(
+            &prepared_input.operation_id,
+        )?,
         reservation_handle,
         signed_event: bob.client.sign_prepared_contact_event(
             &event_draft,
@@ -1966,7 +1989,11 @@ pub(crate) async fn observe_dm_retained_receipt(
         json!({"entries": []}),
     )
     .await?;
-    expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+    expect_json(
+        holder.client.post(PRIVATE_SUBMIT).json(&request),
+        StatusCode::OK,
+    )
+    .await?;
     holder_host
         .catch_up_selected_realm_until_complete(realm)
         .await
@@ -2168,7 +2195,6 @@ async fn write_value_request(
         encrypted_payload: None,
         tombstone: false,
         updated_at: None,
-        source_pending_event_id: None,
     };
     payload.validate()?;
     let pcr = holder
@@ -2180,7 +2206,9 @@ async fn write_value_request(
     let set_event = holder
         .author_event(&pcr, "ak.account_data.set", serde_json::to_value(payload)?)
         .await?;
-    Ok(arkret_wire::ActorPrivateEventSubmitRequestBody::new(set_event))
+    Ok(arkret_wire::ActorPrivateEventSubmitRequestBody::new(
+        set_event,
+    ))
 }
 
 async fn read_row(holder: &TestActorClient) -> Result<AccountDataEntry> {
@@ -2792,7 +2820,11 @@ pub(crate) async fn observe_ordinary_call_invite(
                 json!({"entries":[]}),
             )
             .await?;
-            expect_json(holder.client.post(PRIVATE_SUBMIT).json(&request), StatusCode::OK).await?;
+            expect_json(
+                holder.client.post(PRIVATE_SUBMIT).json(&request),
+                StatusCode::OK,
+            )
+            .await?;
             holder_host
                 .catch_up_selected_realm_until_complete(realm)
                 .await

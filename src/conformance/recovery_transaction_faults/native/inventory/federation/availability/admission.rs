@@ -6,7 +6,7 @@ use arkret_wire::{
     MembershipCompensationAction, MembershipCompensationDelegation,
     MembershipCompensationDelegationCore, MembershipCompensationDelegationRef,
     MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner,
-    MlsWelcomeRecipientEndpoint, OperationSignature, RealmCommit, RequestId,
+    MlsWelcomeRecipientEndpoint, ProtocolSignature, RealmCommit, RequestId,
 };
 use chrono::{Duration, Utc};
 
@@ -289,7 +289,7 @@ async fn reserve_for(
         ))
         .map_err(anyhow::Error::msg)?,
         core,
-        proof: OperationSignature {
+        proof: ProtocolSignature {
             verification_method: author.method.clone(),
             created_at: now,
             jws: String::new(),

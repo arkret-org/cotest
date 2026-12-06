@@ -16,7 +16,7 @@ use arkret_models_collaboration::governance::invite_addressing::{
     SelfInviteDispatchRequestBody,
 };
 use arkret_models_identity::ServiceResolutionCarrier;
-use arkret_models_identity::account::AccountDataList;
+use arkret_models_identity::account::AccountDataPage;
 use arkret_wire::{AccountDataKey, InviteReceiveAction};
 use reqwest::StatusCode;
 
@@ -136,8 +136,8 @@ async fn dispatch_invite(
 async fn read_delivered_invite_entry(invitee: &TestActorClient, invite_id: &str) -> Result<()> {
     let listed_value =
         expect_json(invitee.get("/_arkret/self/account-data"), StatusCode::OK).await?;
-    let listed: AccountDataList = serde_json::from_value(listed_value)
-        .context("account-data list is not an AccountDataList")?;
+    let listed: AccountDataPage = serde_json::from_value(listed_value)
+        .context("account-data list is not an AccountDataPage")?;
     let cell = listed
         .account_data_entries
         .iter()

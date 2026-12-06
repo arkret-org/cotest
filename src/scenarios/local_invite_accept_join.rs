@@ -21,7 +21,7 @@
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InvitePreviousState, MembershipPayload, MembershipPayloadState,
+    InviteAcceptPayload, InviteExpectedState, MembershipPayload, MembershipPayloadState,
 };
 use arkret_wire::{
     AccountId, ActorId, AuthoritySubmitResponseBody, CommitStreamRef, DidCoreId, InviteId, RealmId,
@@ -253,7 +253,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     let accept = serde_json::to_value(InviteAcceptPayload::directed(
         invite_id.clone(),
         bob_account.clone(),
-        InvitePreviousState::Pending,
+        InviteExpectedState::Pending,
     ))?;
     let (status, body) = submit(&bob, &realm, "ak.invite.accept", accept.clone()).await?;
     ensure!(

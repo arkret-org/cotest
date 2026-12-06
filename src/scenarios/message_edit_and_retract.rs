@@ -17,7 +17,7 @@
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InvitePreviousState,
+    InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_wire::{AccountId, DidCoreId, InviteId};
 use chrono::{Duration as ChronoDuration, Utc};
@@ -143,7 +143,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
             serde_json::to_value(InviteAcceptPayload::directed(
                 InviteId::from_event_id(&submitted_event_id(&invited)?),
                 member_account,
-                InvitePreviousState::Pending,
+                InviteExpectedState::Pending,
             ))?,
         )
         .await

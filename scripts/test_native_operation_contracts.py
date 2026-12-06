@@ -398,7 +398,7 @@ class NativeOperationContractGates(unittest.TestCase):
             gate.account_identity_creation({"authority_originals": {}, "observations": {"exchanges": []}})
 
     def test_new_native_acknowledgements_cannot_replace_domain_effects(self):
-        for proof in (gate.actor_private, gate.mimi_message, gate.watch_audit,
+        for proof in (gate.actor_private, gate.mimi_message, gate.watch_current,
                       gate.media_token, gate.peer_invite, gate.peer_keypackage_claims, gate.peer_contacts):
             with self.subTest(proof=proof.__name__), self.assertRaises((KeyError, ValueError)):
                 proof({"accepted": True})

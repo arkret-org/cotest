@@ -265,7 +265,7 @@ pub fn run_agent_provision_vector() -> Result<()> {
         &["ak.event.read"],
         &[("object", Some(realm), Some("ak:object:019a7360"))],
         &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE,
+        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
     )
     .map_err(|reason| anyhow!("narrower Realm grant was rejected: {reason}"))?;
     admit_scope_within_agent_ceiling(
@@ -279,7 +279,7 @@ pub fn run_agent_provision_vector() -> Result<()> {
             Some("ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"),
         )],
         &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE,
+        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
     )
     .map_err(|reason| anyhow!("Realm ceiling did not cover a Strand grant: {reason}"))?;
     if admit_scope_within_agent_ceiling(
@@ -289,8 +289,8 @@ pub fn run_agent_provision_vector() -> Result<()> {
         &["ak.strand.update"],
         &[("object", Some(realm), Some("ak:object:019a7360"))],
         &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE,
-    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE)
+        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
+    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE)
     {
         bail!("Realm grant restored an action omitted from requested_scope");
     }
@@ -301,8 +301,8 @@ pub fn run_agent_provision_vector() -> Result<()> {
         &["ak.event.read"],
         &[("object", Some(other_realm), Some("ak:object:019a7361"))],
         &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE,
-    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_REQUESTED_SCOPE)
+        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
+    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE)
     {
         bail!("Realm grant escaped the provisioned content resource ceiling");
     }

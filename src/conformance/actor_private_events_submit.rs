@@ -22,10 +22,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
 use arkret_models_collaboration::events_payloads::account_data::AccountDataSetPayload;
-use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadMarkerResponseBody};
 use arkret_models_collaboration::events_payloads::agent::{
-    AgentActionRejectPayload, AgentActionRequestPayload, AgentDraftProposePayload,
+    AgentActionRejectPayload, AgentActionRequestPayload,
 };
+use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadMarkerResponseBody};
 use arkret_models_identity::device_push_route::{
     DevicePushRoutePayload, ServerRevisionCasDecision, decide_server_revision_cas,
 };
@@ -57,7 +57,7 @@ const OUTCOME_SCHEMA: &str =
 
 /// The executed script: every case and variant the fixture must carry, in
 /// order. A renamed, added or dropped variant fails instead of being skipped.
-const EXECUTED_CASES: [(&str, &[&str]); 8] = [
+const EXECUTED_CASES: [(&str, &[&str]); 7] = [
     (
         "push_route_revision_cas_and_exact_retry",
         &[
@@ -86,20 +86,10 @@ const EXECUTED_CASES: [(&str, &[&str]); 8] = [
         ],
     ),
     (
-        "agent_draft_proposal",
-        &[
-            "draft_propose_create",
-            "draft_propose_exact_retry",
-            "draft_propose_same_event_id_different_bytes",
-            "draft_propose_key_occupied_by_other_bytes",
-        ],
-    ),
-    (
         "owner_account_station_binding",
         &[
             "push_route_owner_on_other_station",
             "action_request_controller_on_other_station",
-            "draft_propose_controller_on_other_station",
             "action_reject_signer_on_other_station",
             "push_route_owner_on_this_station",
         ],
@@ -110,7 +100,6 @@ const EXECUTED_CASES: [(&str, &[&str]); 8] = [
             "push_route_on_shared_submit",
             "action_request_on_shared_submit",
             "action_reject_on_shared_submit",
-            "draft_propose_on_shared_submit",
             "push_route_after_shared_refusal",
             "account_data_set_on_shared_submit",
             "read_cursor_advance_on_shared_submit",
@@ -287,7 +276,7 @@ fn sdk_accepts(schema_ref: &str, instance: &Value) -> Option<bool> {
         "device_push_route_payload" => decodes::<DevicePushRoutePayload>(instance),
         "agent_action_request_payload" => decodes::<AgentActionRequestPayload>(instance),
         "agent_action_reject_payload" => decodes::<AgentActionRejectPayload>(instance),
-        "agent_draft_propose_payload" => decodes::<AgentDraftProposePayload>(instance),
+
         "account_data_set_payload" => decodes::<AccountDataSetPayload>(instance),
         "read-cursor.schema.json" => decodes::<ReadCursor>(instance),
         "ActorPrivateEventSubmitResponseBody" => {
@@ -401,7 +390,6 @@ struct World {
     station_time: DateTime<Utc>,
     scope_realm: RealmId,
     signers: BTreeMap<String, Signer>,
-    controller_devices: BTreeSet<String>,
     owner_sources: BTreeMap<String, String>,
     payloads: BTreeMap<String, Value>,
     read_cursor_positions: Vec<arkret_wire::EventId>,
@@ -436,22 +424,8 @@ impl World {
                 .all(|name| signers.contains_key(*name)),
             "world.signers must name device_owner, controller and agent"
         );
-        let controller_devices = value_array(
-            required_field(world, "controller_accepted_devices")?,
-            "controller_accepted_devices",
-        )?
-        .iter()
-        .map(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .context("controller device id")
-        })
-        .collect::<Result<BTreeSet<_>>>()?;
-
-        let read_cursor_positions = serde_json::from_value(
-            required_field(world, "read_cursor_positions")?.clone(),
-        )?;
+        let read_cursor_positions =
+            serde_json::from_value(required_field(world, "read_cursor_positions")?.clone())?;
         let registry = load_artifact_json("registry/event-kind-registry.json")?;
         let writes = registry
             .pointer("/actor_private_contracts/event_writes")
@@ -475,7 +449,6 @@ impl World {
             station_time,
             scope_realm: RealmId::new(required_str(world, "event_scope_realm_id")?)?,
             signers,
-            controller_devices,
             owner_sources,
             payloads,
             read_cursor_positions,
@@ -648,7 +621,7 @@ enum Decoded {
     PushRoute(DevicePushRoutePayload),
     ActionRequest(AgentActionRequestPayload),
     ActionReject(AgentActionRejectPayload),
-    DraftPropose(AgentDraftProposePayload),
+
     AccountData(AccountDataSetPayload),
     ReadCursor(ReadCursor),
 }
@@ -663,7 +636,7 @@ fn decode_payload(event: &Event) -> Result<Decoded, ErrorCode> {
         EventKind::DevicePushRoute => Decoded::PushRoute(decode(event)?),
         EventKind::AgentActionRequest => Decoded::ActionRequest(decode(event)?),
         EventKind::AgentActionReject => Decoded::ActionReject(decode(event)?),
-        EventKind::AgentDraftPropose => Decoded::DraftPropose(decode(event)?),
+
         EventKind::AccountDataSet => Decoded::AccountData(decode(event)?),
         EventKind::ReadCursorAdvance => Decoded::ReadCursor(decode(event)?),
         _ => return Err(ErrorCode::SchemaViolation),
@@ -769,7 +742,11 @@ impl Station {
                 else {
                     return Err(ErrorCode::CasConflict);
                 };
-                let value = event.payload.get("encrypted_payload").or_else(|| event.payload.get("body")).cloned();
+                let value = event
+                    .payload
+                    .get("encrypted_payload")
+                    .or_else(|| event.payload.get("body"))
+                    .cloned();
                 self.account_data.insert(key, (next_revision, value));
                 ActorPrivateEventSubmitResponseBody::AccountDataSet {
                     accepted_event_id: event.event_id.clone(),
@@ -778,7 +755,9 @@ impl Station {
                 }
             }
             Decoded::ReadCursor(cursor) => {
-                let rank = world.read_cursor_positions.iter()
+                let rank = world
+                    .read_cursor_positions
+                    .iter()
                     .position(|value| value == &cursor.position.event_id)
                     .ok_or(ErrorCode::TemporarilyUnavailable)?;
                 let scope = arkret_canonical::canonical_json_string(&cursor.read_scope)
@@ -793,8 +772,19 @@ impl Station {
                     updated_at: event.created_at,
                 };
                 let winner = match self.read_cursors.get(&key) {
-                    Some((old_rank, current)) if (*old_rank, current.position.hlc.as_str(), current.device_id.as_str())
-                        >= (rank, candidate.position.hlc.as_str(), candidate.device_id.as_str()) => current.clone(),
+                    Some((old_rank, current))
+                        if (
+                            *old_rank,
+                            current.position.hlc.as_str(),
+                            current.device_id.as_str(),
+                        ) >= (
+                            rank,
+                            candidate.position.hlc.as_str(),
+                            candidate.device_id.as_str(),
+                        ) =>
+                    {
+                        current.clone()
+                    }
                     _ => {
                         self.read_cursors.insert(key, (rank, candidate.clone()));
                         candidate
@@ -882,30 +872,6 @@ impl Station {
                     accepted_event_id: event.event_id.clone(),
                 }
             }
-            Decoded::DraftPropose(payload) => {
-                let key = (
-                    owner_key,
-                    payload.agent_id.as_str().to_owned(),
-                    payload.draft_id.clone(),
-                );
-                if self.pending_intents.contains_key(&key) {
-                    return Err(ErrorCode::DuplicateConflict);
-                }
-                if now >= payload.expires_at {
-                    return Err(ErrorCode::FailedPrecondition);
-                }
-                self.pending_intents.insert(
-                    key,
-                    PendingIntentRow {
-                        canonical_event_digest: digest,
-                        accepted_event_id: event_id.clone(),
-                        state: "available",
-                    },
-                );
-                ActorPrivateEventSubmitResponseBody::AgentDraftPropose {
-                    accepted_event_id: event.event_id.clone(),
-                }
-            }
         };
         self.ledger.insert(
             event_id,
@@ -934,9 +900,17 @@ fn select_owner(world: &World, event: &Event) -> Result<AccountId, ErrorCode> {
     }
     if source == "payload.actor_id.account_id" {
         let actor: ActorId = serde_json::from_value(
-            event.payload.get("actor_id").ok_or(ErrorCode::SchemaViolation)?.clone(),
-        ).map_err(|_| ErrorCode::SchemaViolation)?;
-        return actor.as_account_id().cloned().ok_or(ErrorCode::ParamInvalid);
+            event
+                .payload
+                .get("actor_id")
+                .ok_or(ErrorCode::SchemaViolation)?
+                .clone(),
+        )
+        .map_err(|_| ErrorCode::SchemaViolation)?;
+        return actor
+            .as_account_id()
+            .cloned()
+            .ok_or(ErrorCode::ParamInvalid);
     }
     let field = source
         .strip_prefix("payload.")
@@ -1007,22 +981,6 @@ fn admit_branch(
             }
         }
         Decoded::ActionReject(payload) => controller_of(&payload.agent_id)?,
-        Decoded::DraftPropose(payload) => {
-            if signer.principal_id != payload.agent_id {
-                return Err(ErrorCode::CapabilityDenied);
-            }
-            controller_of(&payload.agent_id)?;
-            if payload.expires_at <= payload.created_at {
-                return Err(ErrorCode::ParamInvalid);
-            }
-            let mut seen = BTreeSet::new();
-            for recipient in &payload.content_handoff.recipients {
-                let device = recipient.recipient_device_id.as_str();
-                if !seen.insert(device) || !world.controller_devices.contains(device) {
-                    return Err(ErrorCode::ParamInvalid);
-                }
-            }
-        }
     }
     Ok(())
 }

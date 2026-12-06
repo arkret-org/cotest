@@ -57,11 +57,11 @@ MLS_STAGES = frozenset((
     "deployment", "recipient_session", "realm_membership", "keypackage_upload",
     "keypackage_claim", "mls_genesis", "mls_add_welcome", "durable_snapshot",
     "keypackage_consume", "keypackage_revoke", "mimi_control", "peer_membership_reads",
-    "peer_signal", "mimi_message", "mimi_notify", "watch_audit", "media_token",
+    "peer_signal", "mimi_message", "mimi_notify", "watch_current", "media_token",
     "peer_invite", "authority_originals", "retain_attempt", "verify_schemas",
     "verify_claim_receipt", "verify_consume_receipt", "verify_realm_commits",
     "verify_mimi_control", "verify_bootstrap_current", "verify_mimi_message",
-    "verify_mimi_notify", "verify_watch_audit", "verify_media_token", "verify_peer_invite",
+    "verify_mimi_notify", "verify_watch_current", "verify_media_token", "verify_peer_invite",
     "verify_peer_membership_reads", "verify_peer_signal", "retain_evidence",
 ))
 
