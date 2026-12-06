@@ -1723,13 +1723,14 @@ async fn peer_claim_at_destination(
     ];
     let mut shapes = Vec::new();
     for (target_endpoint, realm, id) in failures {
+        let scope = ScopeRef::Realm { realm_id: realm.clone() };
         let failing = claim_request_to(
             requester,
             x,
             y,
             target_endpoint,
             realm,
-            group_id,
+            &scope.canonical_mls_group_id()?,
             [id; 16],
             ChronoDuration::minutes(5),
         )?;
