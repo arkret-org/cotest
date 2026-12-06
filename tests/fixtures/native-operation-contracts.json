@@ -102,7 +102,7 @@
     },
     "peer_consent": {
       "target": "native_operation_contracts",
-      "test": "peer_consent_retains_real_hosting_current_proxy_and_worker_effects",
+      "test": "peer_consent_retains_real_hosting_current_request_and_worker_effects",
       "artifact": "peer-consent.json"
     }
   },
@@ -461,6 +461,10 @@
     },
     {
       "operation_id": "ak.peer.consent.command.proxy.v1",
+      "native_case": "peer_consent"
+    },
+    {
+      "operation_id": "ak.peer.consent.command.request.v1",
       "native_case": "peer_consent"
     },
     {

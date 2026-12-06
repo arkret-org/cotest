@@ -135,7 +135,7 @@ async fn mimi_proxy_download_retains_public_object_current_policy_and_provider_o
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn peer_consent_retains_real_hosting_current_proxy_and_worker_effects() -> anyhow::Result<()>
+async fn peer_consent_retains_real_hosting_current_request_and_worker_effects() -> anyhow::Result<()>
 {
     cotest::scenarios::native_operation_contracts::peer_consent().await
 }

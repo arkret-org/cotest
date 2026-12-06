@@ -3,7 +3,7 @@ use arkret_models_collaboration::call_invitation::{
     ConsentCurrentReadRequestBody, ConsentCurrentReadResponseBody, ConsentCurrentReadState,
 };
 use arkret_models_collaboration::consent_operations::{
-    ConsentRequestRequestBody, ConsentRequestResponseBody,
+    ConsentRequestRequestBody, ConsentRequestResponseBody, PeerConsentRequestBody,
 };
 use arkret_models_collaboration::consent_private::*;
 use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
@@ -19,10 +19,11 @@ use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
 mod effects;
 mod organization;
 
-const SCOPE: [&str; 3] = [
+const SCOPE: [&str; 4] = [
     "ak.peer.consent.read.current.v1",
     "ak.peer.consent.command.proxy.v1",
     "ak.peer.consent.command.publish_effects.v1",
+    "ak.peer.consent.command.request.v1",
 ];
 
 async fn inspect(
@@ -76,7 +77,7 @@ async fn exercise(
     org: &organization::Organization,
     producer: &str,
 ) -> Result<Value> {
-    let requester = ActorId::account(hosting.account.clone());
+    let requester = ActorId::account(governor.account.clone());
     let before = json!({"h":effects::snapshot(&hosting.station,org.account(),org.realm()).await?,
         "g":effects::snapshot(&governor.station,org.account(),org.realm()).await?});
     ensure!(
@@ -103,7 +104,7 @@ async fn exercise(
     let request_key = arkret_identifiers::new_prefixed_uuid7("consent:");
     let accepted: ConsentRequestResponseBody = serde_json::from_value(
         expect_json(
-            hosting
+            governor
                 .controller
                 .post("/_arkret/self/consent/request")
                 .header("Idempotency-Key", &request_key)
@@ -124,7 +125,7 @@ async fn exercise(
     .await?;
     let repeated: ConsentRequestResponseBody = serde_json::from_value(
         expect_json(
-            hosting
+            governor
                 .controller
                 .post("/_arkret/self/consent/request")
                 .header("Idempotency-Key", &request_key)
@@ -193,8 +194,9 @@ fn verify_transports(
         if !SCOPE.contains(&exchange.operation_id.as_str()) {
             continue;
         }
-        let effects = exchange.operation_id.as_str() == SCOPE[2];
-        let (source, destination) = if effects { (g, h) } else { (h, g) };
+        let from_governor = matches!(exchange.operation_id.as_str(),
+            "ak.peer.consent.command.publish_effects.v1" | "ak.peer.consent.command.request.v1");
+        let (source, destination) = if from_governor { (g, h) } else { (h, g) };
         let header = |name: &str| {
             exchange
                 .explicit_request_headers
@@ -232,7 +234,12 @@ fn verify_transports(
         } else {
             HttpSignatureScenario::ServiceToServiceV1
         };
-        let policy = SignatureVerificationPolicy::for_scenario(scenario, &["content-digest"])?;
+        let required: &[&str] = if exchange.operation_id.as_str() == SCOPE[3] {
+            &["content-digest", "idempotency-key"]
+        } else {
+            &["content-digest"]
+        };
+        let policy = SignatureVerificationPolicy::for_scenario(scenario, required)?;
         let raw = arkret_canonical::base64url_decode(&exchange.request_json_base64url)?;
         ensure!(
             serde_json::from_slice::<Value>(&raw)? == exchange.request_body,
@@ -279,6 +286,14 @@ fn verify_transports(
                     serde_json::from_value(exchange.response_body.clone())?;
                 response.validate_for_request(&request, at)?;
             }
+            op if op == SCOPE[3] => {
+                let request: PeerConsentRequestBody =
+                    serde_json::from_value(exchange.request_body.clone())?;
+                request.request().validate()?;
+                let response: ConsentRequestResponseBody =
+                    serde_json::from_value(exchange.response_body.clone())?;
+                response.validate()?;
+            }
             _ => {
                 let request: ConsentPrivateEffectsPublishRequestBody =
                     serde_json::from_value(exchange.request_body.clone())?;
@@ -320,31 +335,38 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
                 "current CLI result lacks its exact real peer exchange"
             );
         }
-        let proxies = observations
+        let proxies: Vec<_> = observations.exchanges.iter().filter(|exchange| {
+            exchange.operation_id.as_str() == SCOPE[1]
+                && &exchange.request_body["holder_account_id"] == holder
+                && exchange.request_body["command"]["kind"] == "request"
+        }).collect();
+        ensure!(!proxies.is_empty(), "holder Station did not use its separate governor's private proxy");
+        for exchange in proxies {
+            ensure!(&exchange.request_body["realm_id"] == realm
+                && exchange.request_body["command"]["body"]["request"] == case["self_request"]
+                && exchange.request_body["command"]["body"]["requester_actor_id"] == case["requester"]
+                && exchange.response_body["response_body"]["body"]["accepted_for_processing"] == true,
+                "private proxy changed the original requester, scope, or accepted response");
+        }
+        let requests = observations
             .exchanges
             .iter()
             .filter(|exchange| {
-                exchange.operation_id.as_str() == SCOPE[1]
+                exchange.operation_id.as_str() == SCOPE[3]
                     && &exchange.request_body["holder_account_id"] == holder
             })
             .collect::<Vec<_>>();
         ensure!(
-            proxies.len() >= 2,
-            "both true self requests must execute the exact private proxy"
+            !requests.is_empty(),
+            "the requester Station did not reach the holder Station's dedicated peer request operation"
         );
-        for exchange in proxies {
+        for exchange in requests {
+            let request: PeerConsentRequestBody = serde_json::from_value(exchange.request_body.clone())?;
             ensure!(
-                &exchange.request_body["realm_id"] == realm
-                    && exchange.response_body["effective_stream_head"]
-                        == case["bundle"]["realm_stream_head"]
-                    && exchange.request_body["command"]["kind"] == "request"
-                    && exchange.request_body["command"]["body"]["request"] == case["self_request"]
-                    && exchange.request_body["command"]["body"]["requester_actor_id"]
-                        == case["requester"]
-                    && exchange.request_body["context"]["kind"] == "station"
-                    && exchange.response_body["response_body"]["body"]["accepted_for_processing"]
-                        == true,
-                "an unrelated private request substituted for this exact requester and scope"
+                serde_json::to_value(request.request())? == case["self_request"]
+                    && serde_json::to_value(request.requester_actor_id)? == case["requester"]
+                    && exchange.response_body == json!(ConsentRequestResponseBody::accepted()),
+                "peer request differs from the authenticated requester, holder or scope"
             );
         }
         let publications = observations
@@ -398,7 +420,7 @@ pub(super) async fn run() -> Result<()> {
             g.coauth.server.native_process_identity()?,g.station.native_process_identity()?]);
         h.station.restart_external_process().await?;
         g.station.restart_external_process().await?;
-        let requester=ActorId::account(h.account.clone());
+        let requester=ActorId::account(g.account.clone());
         for (case,org) in organizations.iter_mut().zip([&service,&device]) {
             let cold=inspect(&h.station,&g.station,org,&requester).await?;
             case["currents"].as_array_mut().context("native current cuts")?.push(cold);

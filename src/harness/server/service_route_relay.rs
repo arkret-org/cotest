@@ -188,6 +188,7 @@ impl Relay {
                     operation,
                     arkret_wire::ServiceOperationId::PEER_APPLET_CONFIGURATION_COMMAND_SUBMIT_V1
                         | arkret_wire::ServiceOperationId::PEER_CONSENT_READ_CURRENT_V1
+                        | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_REQUEST_V1
                         | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PROXY_V1
                         | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PUBLISH_EFFECTS_V1
                 )
