@@ -368,10 +368,16 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         .context("governor MIMI provider")?;
     let strand = owner.client.default_strand_id(realm.as_str())?;
     let room = format!("{provider}/rooms/{strand}");
-    let binding = owner.client.author_event(realm.as_str(), arkret::EventKind::MimiRoomBinding.as_str(),
-        json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
-            "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":governor.service_id(),
-            "local_provider_role":"hub","status":"accepted"})).await?;
+    let scope = arkret_wire::ScopeRef::Realm { realm_id: realm.clone() };
+    let mut binding_payload = json!({"profile":"ak.profile.mimi_interop.v1","mimi_room_uri":room,
+        "binding_scope":{"realm_id":realm,"strand_id":strand},"hub_provider_id":governor.service_id(),
+        "local_provider_role":"hub","status":"accepted"});
+    if encryption.is_some() {
+        binding_payload["mls_group_id"] = json!(scope.canonical_mls_group_id()?);
+    }
+    let binding = owner.client.author_event(
+        realm.as_str(), arkret::EventKind::MimiRoomBinding.as_str(), binding_payload,
+    ).await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &owner.client,
         &owner.account,
@@ -384,8 +390,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     ).await?;
     let event = remote.client.author_event(realm.as_str(),arkret::EventKind::MessageCreate.as_str(),
         json!({"strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("remote native original")})).await?;
-    let scope = arkret_wire::ScopeRef::Realm { realm_id: realm.clone() };
-    let (event, slots) = if let Some((group, state)) = encryption {
+    let (event, slots, backup_producer) = if let Some((group, state)) = encryption {
         let (event, sealed) = crate::harness::content::seal_device_message(
             &remote.client, group, &state.event.event_id, event,
         ).await?;
@@ -398,9 +403,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             "mls_group_id":scope.canonical_mls_group_id()?,
             "epoch":group.epoch().to_string(),
             "associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}
-        })))
+        })), Some(group.local_content_endpoint()?))
     } else {
-        (event, None)
+        (event, None, None)
     };
     let db = governor
         .owned_database_url()
@@ -421,6 +426,45 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         serde_json::from_value(origin)?;
     let method = template.device_projection_attestation.proof.verification_method.clone();
     let signing_key = home.federation_signing_key()?;
+    let wrong_digest = if let Some(producer) = backup_producer {
+        use arkret_event_draft::EventContentEnvelopesExt as _;
+        use arkret_models_collaboration::content_history::ContentBackupSource;
+        use arkret_models_crypto::{ContentBackupSourceDraft, KeyOperationSignature};
+        use arkret_wire::{Base64UrlString, Hash, NonEmptyString};
+        use ed25519_dalek::Signer as _;
+
+        // The fixture acts as the submitting provider. The originating Device
+        // already used its real Station to accept the referenced root backups.
+        let attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let draft = ContentBackupSourceDraft {
+            event_ref: event.event_id.clone(),
+            event_original_digest: Hash::new(arkret_canonical::canonical_sha256(&event)?)?,
+            producer,
+            effective_scope: event.scope_ref.clone(),
+            destination_service_id: governor.service_id().clone(),
+            protections_digest: event.event_content_protections_digest()?,
+            verification_method: method.clone(),
+            attested_at,
+            expires_at: attested_at + chrono::Duration::minutes(5),
+        };
+        let signature = KeyOperationSignature {
+            kid: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
+            signature_algorithm: Some(NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?),
+            signature: Base64UrlString::new(arkret_canonical::base64url_encode(
+                signing_key.sign(&draft.signing_payload_bytes()?).to_bytes(),
+            )).map_err(anyhow::Error::msg)?,
+        };
+        let source = ContentBackupSource {
+            attestation: draft.into_attestation(signature)?,
+            origin_resolution: template.service_resolution.clone(),
+        };
+        arkret::verify_content_backup_source_signature(&source)?;
+        let omission = arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?;
+        body["content_backup_source"] = serde_json::to_value(source)?;
+        omission
+    } else {
+        arkret_wire::Hash::new(arkret_canonical::sha256_digest(b"another request"))?
+    };
     let sign = |digest| -> Result<Value> {
         let mut evidence = template.clone();
         let mut core = evidence.device_projection_attestation.attestation;
@@ -446,7 +490,6 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         ).await
     };
     let mut attempts = Vec::new();
-    let wrong_digest = arkret_wire::Hash::new(arkret_canonical::sha256_digest(b"another request"))?;
     for (request, code) in [
         (body.clone(), arkret_wire::ErrorCode::SchemaViolation),
         (sign(wrong_digest)?, arkret_wire::ErrorCode::SignatureInvalid),
