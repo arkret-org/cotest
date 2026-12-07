@@ -188,16 +188,7 @@ pub(super) async fn verify(
                     && item.genesis_event_ref == prior.genesis_event_ref
             })
             .context("unfinished predecessor group omitted")?;
-        if entry.effective_scope == remove.event.scope_ref {
-            ensure!(
-                prior.base_group_state_ref == add.event.event_id
-                    && prior.old_leaves.len() == 1
-                    && entry.base_group_state_ref == remove.event.event_id
-                    && entry.epoch == 2
-                    && entry.old_leaves.is_empty(),
-                "departed old leaf or wrong winning base"
-            );
-        } else {
+        if entry.effective_scope != remove.event.scope_ref {
             ensure!(entry == prior, "unprocessed predecessor entry changed");
         }
     }

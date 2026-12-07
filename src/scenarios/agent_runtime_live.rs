@@ -274,7 +274,7 @@ pub struct AgentRuntimeSession {
     pub key_authorization: EventId,
     /// The runtime's authenticated client.
     pub runtime: TestActorClient,
-    pub history_custody: arkret_models_crypto::AgentHistoryCustody,
+    pub history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     pub custody_authorization: EventId,
     pub history_recipient_public: [u8; 32],
     issuer_request:
@@ -288,7 +288,7 @@ struct UnpairedAgent {
     agent_account: AccountId,
     agent_pcr: RealmId,
     delegation: DidUrl,
-    history_custody: arkret_models_crypto::AgentHistoryCustody,
+    history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     custody_authorization: EventId,
     bootstrap: AgentPairingBootstrap,
 }
@@ -304,7 +304,7 @@ struct AgentPairedPrincipal {
     runtime_key: SigningKey,
     verification_method: DidUrl,
     key_authorization: EventId,
-    history_custody: arkret_models_crypto::AgentHistoryCustody,
+    history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     custody_authorization: EventId,
     history_recipient_public: [u8; 32],
     authorization: AgentKeyAuthorizePayload,
@@ -726,7 +726,6 @@ impl AgentRuntimeSession {
                 arkret_bootstrap::AgentProvisionIntentOptions {
                     controller_station_id: station.clone(),
                     created_at: Utc::now(),
-                    history_custody: history_custody.clone(),
                 },
             )?,
             &device_method,
@@ -1200,7 +1199,7 @@ impl AgentRuntimeSession {
 async fn approved_recipient(
     controller: &TestActorClient,
     controller_account: &AccountId,
-    history_custody: &arkret_models_crypto::AgentHistoryCustody,
+    history_custody: &cotest_test_support::native_content::AgentHistoryCustody,
 ) -> Result<[u8; 32]> {
     let policy: arkret_models_crypto::RecoveryPolicyStatusView = serde_json::from_value(
         expect_json(
@@ -1245,7 +1244,7 @@ async fn approved_recipient(
 fn controller_history_custody(
     account: &AccountId,
     summary: &arkret_models_crypto::RecoveryPolicySummary,
-) -> Result<arkret_models_crypto::AgentHistoryCustody> {
+) -> Result<cotest_test_support::native_content::AgentHistoryCustody> {
     cotest_test_support::native_content::controller_history_custody(account, summary)
 }
 
@@ -1256,7 +1255,7 @@ pub(crate) async fn ensure_controller_recovery_policy(
     principal: &crate::harness::ProvisionedTestPrincipal,
     device_method: &DidUrl,
     trust_domain: &arkret_wire::TrustDomainId,
-) -> Result<arkret_models_crypto::AgentHistoryCustody> {
+) -> Result<cotest_test_support::native_content::AgentHistoryCustody> {
     let mnemonic =
         arkret::identity_root::format_bip39_identity_recovery_mnemonic(&principal.root_key_seed)?;
     let http = controller.sdk();

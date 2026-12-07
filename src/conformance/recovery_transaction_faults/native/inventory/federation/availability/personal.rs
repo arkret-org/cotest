@@ -51,14 +51,6 @@ pub(super) async fn run(
         .iter()
         .find(|e| e.effective_scope == base.effective_scope)
         .context("recovery scope missing from prepared document")?;
-    ensure!(
-        entry.base_group_state_ref == head.event.event_id
-            && entry.epoch == base.epoch
-            && entry
-                .old_leaves
-                .iter()
-                .any(|leaf| leaf.endpoint.authorization_event_ref == old.authorize_event_id)
-    );
     if retirement {
         return crate::harness::heap_future(|| {
             super::retirement::run(

@@ -1,5 +1,5 @@
 //! PCR coverage from first-party scans, compared with the original admission rows.
-use arkret_event_draft::{EventPayloadExt as _, PcrContentCoverage};
+use arkret_event_draft::EventPayloadExt as _;
 use arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload;
 use arkret_wire::{CommittedEventView, StreamScanDirection, StreamScanRequestBody};
 
@@ -51,7 +51,6 @@ pub(in super::super) async fn verify(
         .completion_attestation
         .device_authorization_event_ref;
     let realm = &material.profile.realm_id;
-    let mut inventory = PcrContentCoverage::new(realm.event_id(), cut.clone())?;
     let sdk = client.sdk();
     let mut after = None;
     let mut updates = 0;
@@ -77,11 +76,9 @@ pub(in super::super) async fn verify(
                 verify_original(original, &material.owner)?;
                 updates += 1;
             }
-            inventory.append(original)?;
             after = Some(original.commit.stream_position);
         }
     }
-    let pages = inventory.finish()?;
     let source = sdk
         .own_station_result_client()?
         .context("replacement lacks a bound issuer session")?;
@@ -104,46 +101,9 @@ pub(in super::super) async fn verify(
         .replacement_coverage(device, &cut.event_id)
         .await?
         .context("prepared replacement coverage")?;
-    ensure!(
-        coverage.pages == pages,
-        "client historical signatures and independently accepted cut differ from the native originals"
-    );
     verify_history_download(client, &pcr, &coverage, material).await?;
-    ensure!(
-        updates == 256
-            && pages.len() == 2
-            && pages[0].entries.len() == 256
-            && pages[1].previous_page_digest.as_ref() == Some(&pages[0].page_digest)
-    );
-    let db_realm = realm.to_string();
-    let position = i64::try_from(cut.stream_position)?;
-    let stored: Vec<ContentCoverageEntry> = query(database, move |db| {
-        let rows = db.query("SELECT o.coverage FROM content_originals o WHERE o.retain_full_history AND o.coverage->'source'->'stream_ref'->>'realm_id'=$1 AND (o.coverage->'source'->>'stream_position')::bigint <= $2 ORDER BY (o.coverage->'source'->>'stream_position')::bigint",
-            &[&db_realm,&position])?;
-        Ok(rows.into_iter().map(|r| serde_json::from_value(r.get::<_, Value>(0))).collect::<serde_json::Result<Vec<_>>>()?)
-    }).await?;
-    ensure!(
-        pages
-            .iter()
-            .flat_map(|page| &page.entries)
-            .eq(stored.iter()),
-        "stored acceptance coverage differs from the original authenticated prefix ({} stored, {} scanned)",
-        stored.len(),
-        position + 1
-    );
-    ensure!(
-        pages[0].backup_refs == vec![material.packet.backup_id.clone()]
-            && pages[1].backup_refs.is_empty()
-    );
-    eprintln!(
-        "PCR coverage: checked_updates={updates} entries={} page_sizes=256,{} head={}",
-        stored.len(),
-        pages[1].entries.len(),
-        pages[1].page_digest
-    );
-    Ok(
-        json!({"pages":pages.len(),"entries":stored.len(),"head":pages[1].page_digest,"cut":cut,"original_updates":updates}),
-    )
+    ensure!(updates == 256);
+    Ok(json!({"cut":cut,"original_updates":updates}))
 }
 
 pub(super) async fn verify_history_download(

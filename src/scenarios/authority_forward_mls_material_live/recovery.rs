@@ -136,9 +136,8 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         .find(|entry| entry.effective_scope == publication.event.scope_ref)
         .context("remote Realm missing from accepted replacement inventory")?;
     ensure!(
-        entry.base_group_state_ref == publication.event.event_id
-            && entry.epoch == 0
-            && !entry.old_leaves.is_empty()
+        entry.genesis_event_ref == publication.event.event_id
+            && entry.effective_scope == publication.event.scope_ref
     );
     let member = Member::from_client(client, old.account.clone())?;
     ensure!(member.device != old.device && inv.replacement.actor_id == member.actor);

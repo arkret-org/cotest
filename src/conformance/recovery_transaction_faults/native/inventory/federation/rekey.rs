@@ -40,14 +40,9 @@ pub(super) async fn run(
         public_tree_ref: first.ratchet_tree_ref,
     };
     let base = successor(&start, add)?;
-    ensure!(
-        entry.genesis_event_ref == start.genesis_event_ref
-            && entry.epoch == base.epoch
-            && entry.base_group_state_ref == add.event.event_id
-            && !entry.old_leaves.is_empty()
-    );
+    ensure!(entry.genesis_event_ref == start.genesis_event_ref);
     check_current(governor_db, &base).await?;
-    let original = accepted_full_view(&member.client, &entry.base_group_state_ref).await?;
+    let original = accepted_full_view(&member.client, &add.event.event_id).await?;
     verify_original(&original, other)?;
     ensure!(original == *add);
     ensure!(established.install_accepted_commit(&original, &start)? == base.epoch);
@@ -104,9 +99,6 @@ pub(super) async fn run(
                     && f.signature_key == l.signature_key))
             && final_leaves.iter().any(|l| l.actor_id == member.actor
                 && l.signature_key.as_str() == inventory.replacement.signature_key_base64url)
-            && entry.old_leaves.iter().all(|old| final_leaves
-                .iter()
-                .all(|l| l.signature_key.as_str() != old.endpoint.signature_key_base64url))
     );
     if let Some(check) = roster {
         ensure!(established.install_accepted_commit(&joined, &base)? == middle.epoch);

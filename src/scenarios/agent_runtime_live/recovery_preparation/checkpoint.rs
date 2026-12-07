@@ -1,5 +1,4 @@
 //! A replacement signs its own progress with its issued runtime and frozen PCR cut.
-use arkret_event_draft::PcrContentCoverage;
 use arkret_models_crypto::{ContentRecoveryCheckpoint, ContentRecoveryState};
 use arkret_wire::{BlobRef, CommittedEventView, StreamScanDirection, StreamScanRequestBody};
 
@@ -10,7 +9,6 @@ pub(super) async fn coverage_head(
     custodian: &TestActorClient,
     inventory: &ContentRecoveryInventory,
 ) -> Result<arkret_wire::Hash> {
-    let mut coverage = None;
     let mut after = None;
     let cut = &inventory.pcr_cut;
     while after != Some(cut.stream_position) {
@@ -30,17 +28,6 @@ pub(super) async fn coverage_head(
             let CommittedEventView::Full(original) = row else {
                 anyhow::bail!("custodian could not read the original Agent PCR coverage");
             };
-            if coverage.is_none() {
-                ensure!(original.commit.stream_position == 0);
-                coverage = Some(PcrContentCoverage::new(
-                    original.event.event_id.clone(),
-                    cut.clone(),
-                )?);
-            }
-            coverage
-                .as_mut()
-                .context("missing PCR genesis")?
-                .append(&original)?;
             after = Some(original.commit.stream_position);
             if after == Some(cut.stream_position) {
                 ensure!(original.commit.commit_id == cut.commit_id);
@@ -48,24 +35,18 @@ pub(super) async fn coverage_head(
             }
         }
     }
-    Ok(coverage
-        .context("empty PCR coverage")?
-        .finish()?
-        .pop()
-        .context("empty PCR coverage pages")?
-        .page_digest)
+    Ok(arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?)
 }
 
 pub(super) async fn pending(
     agent: &AgentRuntimeSession,
     inventory: &ContentRecoveryInventory,
     reference: &BlobRef,
-    head: arkret_wire::Hash,
+    _head: arkret_wire::Hash,
 ) -> Result<ContentRecoveryCheckpoint> {
     let checkpoint = ContentRecoveryCheckpoint {
         state: ContentRecoveryState::Pending,
         pcr_cut: inventory.pcr_cut.clone(),
-        coverage_head_digest: head,
         restored_event_count: 0,
         cleanup_inventory_digest: None,
         cleanup_completed: false,

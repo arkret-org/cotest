@@ -1821,7 +1821,7 @@ async fn run_sidecar_production(case: SidecarCase) -> Result<()> {
     ensure!(
         arkret_canonical::sha256_hex(arkret_canonical::canonical_json_bytes(
             &contract["defaults"]
-        )?) == "49fad7028393f37d28ca1a4ee06c376d6b16be0a16e4bfa35b77826a53130665"
+        )?) == "81740f063d43f55975172f774f0f49511ac901797aca49c8b534cfdc513038d9"
     );
     let path = json!([{"kind":"sidecar_read","actions":["ak.event.read"],"resources":["A"],"complete":true,"active":true}]);
     for (name, input, expected) in [

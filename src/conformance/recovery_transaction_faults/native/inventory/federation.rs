@@ -571,25 +571,7 @@ async fn run_at_stations(
             .iter()
             .find(|e| e.effective_scope == first.event.scope_ref)
             .context("missing activated scope")?;
-        ensure!(
-            entry.genesis_event_ref == first.event.event_id
-                && entry.base_group_state_ref == last.event.event_id
-                && entry.epoch == u64::from(last.event.kind == EventKind::MlsCommit)
-        );
-        let [leaf] = entry.old_leaves.as_slice() else {
-            anyhow::bail!("{name} must retain exactly the old H Device leaf");
-        };
-        ensure!(
-            leaf.leaf_index == index
-                && leaf.endpoint.actor_id == h.actor
-                && leaf.endpoint.endpoint
-                    == (arkret_wire::MlsWelcomeRecipientEndpoint::Device {
-                        device_id: h.device.clone(),
-                    })
-                && leaf.endpoint.authorization_event_ref == h.authorize_event_id
-                && leaf.endpoint.signature_key_base64url == old.signature_key.as_str(),
-            "{name} leaf differs from its original admission",
-        );
+        ensure!(entry.genesis_event_ref == first.event.event_id);
         let first_source = if name == "remote_realm" {
             &accepted.commit
         } else {

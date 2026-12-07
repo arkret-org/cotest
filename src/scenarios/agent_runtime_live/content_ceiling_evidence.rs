@@ -3,8 +3,7 @@
 use super::*;
 use crate::harness::CanonicalJsonBody;
 
-pub const REVIEWED_CEILING_CONTENT_CASES: [&str; 3] = [
-    "provision_omits_content",
+pub const REVIEWED_CEILING_CONTENT_CASES: [&str; 2] = [
     "key_omits_content",
     "holder_authorization_replaced",
 ];
@@ -16,10 +15,9 @@ pub async fn run_agent_content_ceiling_production()
     ensure!(
         arkret_canonical::sha256_hex(arkret_canonical::canonical_json_bytes(
             &contract["defaults"]
-        )?) == "49fad7028393f37d28ca1a4ee06c376d6b16be0a16e4bfa35b77826a53130665"
+        )?) == "81740f063d43f55975172f774f0f49511ac901797aca49c8b534cfdc513038d9"
     );
     for (name, input) in [
-        ("provision_omits_content", json!({"provision_allows":false})),
         ("key_omits_content", json!({"key_allows":false})),
         (
             "holder_authorization_replaced",

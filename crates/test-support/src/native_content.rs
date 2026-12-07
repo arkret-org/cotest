@@ -8,7 +8,8 @@ use ed25519_dalek::Signer as _;
 
 mod recovery_policy;
 pub use recovery_policy::{
-    approved_recovery_policy_submission, controller_history_custody, ensure_controller_recovery_policy,
+    AgentHistoryCustody, approved_recovery_policy_submission, controller_history_custody,
+    ensure_controller_recovery_policy,
 };
 mod device;
 pub use device::{registered_device_client, seal_device_message};

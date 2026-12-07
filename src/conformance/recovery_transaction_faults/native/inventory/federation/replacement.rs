@@ -114,7 +114,6 @@ pub(super) async fn prepare_removal(
         expected_epoch: base.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
     };
-    ensure!(entry.base_group_state_ref == original.event.event_id && entry.epoch == base.epoch);
     let (candidate, proposal) =
         external_candidate(member, original, base, &public, &recovery).await?;
     let (info, tree) = candidate.public_group_state_bytes()?;
@@ -153,13 +152,8 @@ pub(super) async fn prepare_removal(
     let middle = successor(base, &joined)?;
     check_current(governor_db, &middle).await?;
     let mut indices = Vec::new();
-    for old in &entry.old_leaves {
-        ensure!(prior.iter().any(|l| l.actor_id == member.actor
-            && l.leaf_index == old.leaf_index
-            && l.signature_key.as_str() == old.endpoint.signature_key_base64url
-            && l.device_authorize_event_id.as_ref()
-                == Some(&old.endpoint.authorization_event_ref)));
-        indices.push(old.leaf_index);
+    for leaf in prior.iter().filter(|l| l.actor_id == member.actor) {
+        indices.push(leaf.leaf_index);
     }
     let remaining = group
         .verified_leaf_bindings()?

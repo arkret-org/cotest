@@ -92,7 +92,7 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 36] = [
     "ak.suite.agent.participation.v1",
     "ak.suite.applet.managed_actor_authority.v1",
     "ak.suite.applet.management_source.v1",
@@ -100,6 +100,7 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
     "ak.suite.auth.session_proof.v1",
     "ak.suite.authority_commit_projection.result_consumption_roles.v1",
     "ak.suite.blob.content_key.v1",
+    "ak.suite.bridge.lightweight_ghost.v1",
     "ak.suite.call.force_mute_v1_boundary.v1",
     "ak.suite.capability.lineage_lifetime.v1",
     "ak.suite.conformance.final_closure.v1",
@@ -112,6 +113,9 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
     "ak.suite.events.redaction.v1",
     "ak.suite.identity.independent_admission.v1",
     "ak.suite.identity.pcr_genesis.v1",
+    "ak.suite.media.blob_ttl_and_quota.v1",
+    "ak.suite.message.forwarded_content_block.v1",
+    "ak.suite.message.poll_reducer.v1",
     "ak.suite.mls.roster_authority.v1",
     "ak.suite.mls.roster_client_roles.v1",
     "ak.suite.mls.welcome_recipient_delivery_queue.v1",
@@ -122,6 +126,8 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 30] = [
     "ak.suite.realm_actor.content_backup.v1",
     "ak.suite.realm_actor.contract.v1",
     "ak.suite.signer_key.historical_commit_coordinate.v1",
+    "ak.suite.space.rank_rebalance.v1",
+    "ak.suite.state.registered_atomic_units.v1",
     "ak.suite.visibility.policy.v1",
 ];
 

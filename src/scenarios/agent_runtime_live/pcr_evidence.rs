@@ -160,8 +160,6 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     );
     let payload = arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
-            encrypted_private_fields: None,
-
             principal_id: Some(agent.agent_account.principal_id.clone()),
             actor_id: None,
             actor_kind: arkret_wire::ActorKind::Agent,
@@ -505,8 +503,6 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     }
     let human = arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
-            encrypted_private_fields: None,
-
             principal_id: Some(account.principal_id.clone()),
             actor_id: None,
             actor_kind: arkret_wire::ActorKind::User,

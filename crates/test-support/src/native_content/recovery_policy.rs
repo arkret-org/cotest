@@ -22,6 +22,13 @@ pub async fn approved_recovery_policy_submission(
     Ok(submission)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentHistoryCustody {
+    pub custodian_actor_id: ActorId,
+    pub recovery_policy_ref: RecoveryPolicyRef,
+    pub recipient_key_ref: DidUrl,
+}
+
 pub fn controller_history_custody(
     account: &AccountId,
     summary: &RecoveryPolicySummary,

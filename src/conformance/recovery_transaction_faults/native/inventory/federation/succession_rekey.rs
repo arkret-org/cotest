@@ -105,11 +105,7 @@ fn entry<'a>(
         .iter()
         .find(|e| e.effective_scope == base.effective_scope)
         .context("missing Realm in prepared inventory")?;
-    ensure!(
-        row.genesis_event_ref == base.genesis_event_ref
-            && row.base_group_state_ref == base.current_mls_commit_event_ref
-            && row.epoch == base.epoch
-    );
+    ensure!(row.genesis_event_ref == base.genesis_event_ref);
     Ok(row)
 }
 
@@ -138,7 +134,6 @@ async fn freeze(
     base: &Baseline,
 ) -> Result<Frozen> {
     let row = entry(first, &base.group)?;
-    ensure!(row.old_leaves.len() == 1);
     let pending = replacement::prepare_removal(
         member,
         site,
@@ -297,10 +292,6 @@ pub(super) async fn run(
     ] {
         let prior = &frozen.pending;
         let row = entry(&i2, &prior.middle)?;
-        ensure!(
-            row.old_leaves.len() == 2
-                && row.old_leaves.iter().any(|l| l.endpoint == i1.replacement)
-        );
         let public = d2
             .client
             .sdk()
@@ -351,9 +342,6 @@ pub(super) async fn run(
                 && leaves
                     .iter()
                     .any(|l| l.device_authorize_event_id.as_ref() == Some(&d2.authorize_event_id))
-                && row.old_leaves.iter().all(|old| leaves
-                    .iter()
-                    .all(|l| l.signature_key.as_str() != old.endpoint.signature_key_base64url))
         );
         for view in [&applied.joined, &applied.removed] {
             human::ensure_commit_signed_by(&view.commit, authority)?;

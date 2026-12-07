@@ -244,13 +244,12 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
     let (member, inventory) =
         crate::harness::heap_future(|| recover(&mut fixture, &http, &issuer, &account, &keys))
             .await?;
-    let source = entry(&inventory, &base.group)?;
-    ensure!(source.old_leaves.len() == 1);
+    let _source = entry(&inventory, &base.group)?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
         authorization_event_ref: inventory.authorization_event_ref.clone(),
-        base_group_state_ref: source.base_group_state_ref.clone(),
-        expected_epoch: source.epoch,
+        base_group_state_ref: base.group.current_mls_commit_event_ref.clone(),
+        expected_epoch: base.group.epoch,
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(&inventory)?,
     };
     human::wait_for_signed_member_cut(

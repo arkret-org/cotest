@@ -196,7 +196,7 @@ async fn rekey_group(
     generation: u64,
 ) -> Result<(Value, ContentRootBackupEntry)> {
     let client = &member.client;
-    let base = accepted_full_view(client, &entry.base_group_state_ref).await?;
+    let base = accepted_full_view(client, &entry.genesis_event_ref).await?;
     verify_original(&base, &material.owner)?;
     let own = client.sdk();
     let genesis = base.event.as_mls_genesis()?;
@@ -208,15 +208,15 @@ async fn rekey_group(
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
         cipher_suite: genesis.cipher_suite,
-        current_mls_commit_event_ref: entry.base_group_state_ref.clone(),
-        epoch: entry.epoch,
+        current_mls_commit_event_ref: entry.genesis_event_ref.clone(),
+        epoch: 0,
         current_key_access_revision: genesis.governance_binding.key_access_revision(),
         covered_key_access_revision: genesis.governance_binding.key_access_revision(),
         public_tree_ref: genesis.ratchet_tree_ref,
     };
     check_current(database, &current).await?;
     ensure!(
-        current.current_mls_commit_event_ref == base.event.event_id && current.epoch == entry.epoch
+        current.current_mls_commit_event_ref == base.event.event_id && current.epoch == 0
     );
     let public = own
         .self_mls_group_state_material(&material_request(member, &current, &base)?)
@@ -272,34 +272,37 @@ async fn rekey_group(
     let mut bindings = Vec::new();
     let mut remove = Vec::new();
     for leaf in tracker.leaves()? {
-        let endpoint =
-            if leaf.signature_key.as_str() == inventory.replacement.signature_key_base64url {
-                &inventory.replacement
-            } else {
-                let old = entry
-                    .old_leaves
-                    .iter()
-                    .find(|old| old.endpoint.signature_key_base64url == leaf.signature_key.as_str())
-                    .context("unexpected leaf in the two single-owner groups")?;
-                remove.push(leaf.leaf_index);
-                &old.endpoint
+        if leaf.signature_key.as_str() == inventory.replacement.signature_key_base64url {
+            let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } =
+                &inventory.replacement.endpoint
+            else {
+                anyhow::bail!("not a Human Device")
             };
-        let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } = &endpoint.endpoint
-        else {
-            anyhow::bail!("not a Human Device")
-        };
-        bindings.push(arkret::MlsVerifiedLeafBinding {
-            leaf_index: leaf.leaf_index,
-            actor_id: leaf.actor_id,
-            endpoint: MlsEndpointIdentity::human_device(
-                member.account.principal_id.clone(),
-                device_id.clone(),
-            ),
-            signature_key: leaf.signature_key,
-            device_authorize_event_id: Some(endpoint.authorization_event_ref.clone()),
-        });
+            bindings.push(arkret::MlsVerifiedLeafBinding {
+                leaf_index: leaf.leaf_index,
+                actor_id: leaf.actor_id,
+                endpoint: MlsEndpointIdentity::human_device(
+                    member.account.principal_id.clone(),
+                    device_id.clone(),
+                ),
+                signature_key: leaf.signature_key,
+                device_authorize_event_id: Some(inventory.replacement.authorization_event_ref.clone()),
+            });
+        } else {
+            remove.push(leaf.leaf_index);
+            bindings.push(arkret::MlsVerifiedLeafBinding {
+                leaf_index: leaf.leaf_index,
+                actor_id: leaf.actor_id,
+                endpoint: MlsEndpointIdentity::human_device(
+                    material.owner.account.principal_id.clone(),
+                    material.owner.device.clone(),
+                ),
+                signature_key: leaf.signature_key,
+                device_authorize_event_id: Some(material.leaf.authorization_event_ref.clone()),
+            });
+        }
     }
-    ensure!(remove.len() == 1 && remove.len() == entry.old_leaves.len());
+    ensure!(remove.len() == 1);
     let mut group = candidate.install_accepted(&joined, bindings)?;
     let middle = successor(&current, &joined)?;
     check_current(database, &middle).await?;

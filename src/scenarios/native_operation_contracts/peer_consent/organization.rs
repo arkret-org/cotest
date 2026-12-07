@@ -202,7 +202,10 @@ pub(super) async fn create(
     let mut authored = TypedEventDraft::<event_spec::RealmCreate>::new(
         ScopeRef::RealmGenesis,
         ActorId::account(account),
-        RealmCreatePayload { object },
+        RealmCreatePayload {
+            object,
+            birth_anchor_assertion: None,
+        },
     )?
     .with_executed_by(executor)
     .with_authorization_ref(

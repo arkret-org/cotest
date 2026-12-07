@@ -110,7 +110,7 @@ pub async fn run_agent_session_content_production()
     ensure!(
         arkret_canonical::sha256_hex(arkret_canonical::canonical_json_bytes(
             &contract["defaults"]
-        )?) == "49fad7028393f37d28ca1a4ee06c376d6b16be0a16e4bfa35b77826a53130665",
+        )?) == "81740f063d43f55975172f774f0f49511ac901797aca49c8b534cfdc513038d9",
         "review the changed content-authority baseline before crediting live evidence"
     );
     let declared = contract["cases"]

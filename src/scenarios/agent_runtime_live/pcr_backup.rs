@@ -21,7 +21,7 @@ pub(super) struct Subject {
     pub(super) agent_pcr: RealmId,
     pub(super) delegation: DidUrl,
     pub(super) custody_authorization: EventId,
-    pub(super) history_custody: arkret_models_crypto::AgentHistoryCustody,
+    pub(super) history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     pub(super) history_recipient_public: [u8; 32],
 }
 

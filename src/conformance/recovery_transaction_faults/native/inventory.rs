@@ -456,9 +456,7 @@ pub(super) async fn verify(
         .context("group without content or backup omitted")?;
     ensure!(
         empty.effective_scope == material.empty_group.scope_ref
-            && empty.base_group_state_ref == material.empty_group.event_id
-            && empty.epoch == 0
-            && empty.old_leaves.len() == 1
+            && empty.genesis_event_ref == material.empty_group.event_id
     );
     let head = client
         .authorize(station.http().head(station.url(path)).query(&params))
@@ -497,18 +495,7 @@ pub(super) async fn verify(
         .context("missing original PCR")?;
     ensure!(
         entry.effective_scope == material.event.scope_ref
-            && entry.base_group_state_ref == material.event.event_id
-            && entry.epoch == 0
-    );
-    let [old] = entry.old_leaves.as_slice() else {
-        anyhow::bail!("expected original device leaf")
-    };
-    ensure!(
-        old.leaf_index == 0
-            && old.endpoint.actor_id == material.owner.actor
-            && old.endpoint.authorization_event_ref == material.leaf.authorization_event_ref
-            && old.endpoint.signature_key_base64url
-                == material.leaf.leaf_signature_key_base64url.as_str()
+            && entry.genesis_event_ref == material.event.event_id
     );
     let original = accepted_full_view(client, &material.event.event_id).await?;
     ensure!(original.event == material.event);
@@ -621,7 +608,13 @@ pub(super) async fn verify(
         let row=db.query_one("SELECT o.coverage,i.inventory_digest,i.canonical_bytes,e.inventory_blob_ref FROM content_originals o JOIN content_recovery_episodes e ON e.authorization_event_ref=$2 JOIN content_recovery_inventory_blobs i USING(authorization_event_ref) WHERE o.event_id=$1 AND o.retain_full_history AND e.state='prepared' AND i.blob_ref=e.inventory_blob_ref",&[&profile_id,&authorization])?;
         Ok((row.get(0),row.get(1),row.get(2),row.get(3)))
     }).await?;
-    let coverage: ContentCoverageEntry = serde_json::from_value(covered)?;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct StoredContentCoverage {
+        source: arkret_wire::CommittedEventRef,
+        root_refs: Vec<arkret_wire::Hash>,
+        blob_refs: Vec<arkret_wire::BlobRef>,
+    }
+    let coverage: StoredContentCoverage = serde_json::from_value(covered)?;
     let expected_blobs: Vec<arkret_wire::BlobRef> = profile.event.payload["object"]
         .get("avatar_blob_ref")
         .map(|v| serde_json::from_value(v.clone()))

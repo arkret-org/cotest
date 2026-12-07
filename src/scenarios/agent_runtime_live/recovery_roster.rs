@@ -209,12 +209,12 @@ impl Joined {
             .iter()
             .find(|e| e.effective_scope == scope)
             .context("remote Agent inventory item")?;
-        let [old] = entry.old_leaves.as_slice() else {
-            bail!("expected only the superseded runtime")
-        };
-        ensure!(
-            old.endpoint.actor_id == actor && entry.base_group_state_ref == self.add.event.event_id
-        );
+        let old = self
+            .established
+            .verified_leaf_bindings()?
+            .into_iter()
+            .find(|l| l.actor_id == actor)
+            .context("expected old Agent leaf binding")?;
         let base = super::content_mls_evidence::current_group(&governor.controller, &scope)
             .await
             .context("governing member reads the current group before replacement")?;
@@ -435,7 +435,7 @@ impl Joined {
                     .as_mut()
                     .context("projected keys")?[0]
                     .public_key_base64url =
-                    arkret_wire::Base64UrlString::new(old.endpoint.signature_key_base64url.clone())
+                    arkret_wire::Base64UrlString::new(old.signature_key.as_str().to_owned())
                         .map_err(anyhow::Error::msg)?;
                 ensure!(
                     arkret::install_verified_mls_self_roster_bindings_with_recovery(

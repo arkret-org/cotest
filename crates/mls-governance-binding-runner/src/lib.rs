@@ -244,7 +244,7 @@ fn run_wire_encoding(case: &Value) -> Result<CaseExecutionResult> {
             .as_array()
             .context("accepted[] missing")?
             .len()
-            == 4
+            == 3
     );
     ensure!(
         case["rejection_samples"]

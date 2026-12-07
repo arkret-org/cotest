@@ -1514,7 +1514,6 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
         };
     }
     if !all(&[
-        "provision_allows",
         "key_allows",
         "request_allows",
         "runtime_floor_complete",

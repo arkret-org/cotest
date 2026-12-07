@@ -889,8 +889,8 @@ pub fn run_agent_participation_effective_intersection_vector() -> Result<()> {
 pub fn run_agent_participation_selection_cas_vector() -> Result<()> {
     let fixture = participation_fixture()?;
     let vector = case(&fixture, VECTOR_ID_AGENT_PARTICIPATION_SELECTION_CAS)?;
-    if required_u64(vector, "initial_expected_version")? != 0 {
-        bail!("first participation selection write must use expected_version=0");
+    if required_u64(vector, "initial_expected_server_revision")? != 0 {
+        bail!("first participation selection write must use expected_server_revision=0");
     }
     let ceiling = participation_field(vector, "governance_ceiling")?;
     let selection = participation_field(vector, "selection")?;
@@ -920,7 +920,7 @@ pub fn run_agent_participation_session_overlay_vector() -> Result<()> {
     let entry: AgentParticipationView = serde_json::from_value(serde_json::json!({
         "target_scope": scope,
         "selection": selection,
-        "version": vector["version"],
+        "revision": vector["revision"],
         "next_replace_input": vector["next_replace_input"],
     }))?;
     let outcome = AgentParticipationResponseBody {

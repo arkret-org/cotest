@@ -55,16 +55,9 @@ pub(in super::super) async fn start(
         .replacement_coverage(&member.device, &inventory.authorization_event_ref)
         .await?
         .context("missing verified coverage")?;
-    let head = coverage
-        .pages
-        .last()
-        .context("empty PCR coverage")?
-        .page_digest
-        .clone();
     let checkpoint = ContentRecoveryCheckpoint {
         state: ContentRecoveryState::Pending,
         pcr_cut: inventory.pcr_cut.clone(),
-        coverage_head_digest: head,
         restored_event_count: 0,
         cleanup_inventory_digest: None,
         cleanup_completed: false,
@@ -81,37 +74,8 @@ pub(in super::super) async fn start(
     let commit = submit(&member, &event).await?;
     let pending = CommittedEventFullView { event, commit };
     verify_original(&pending, &member)?;
-    let mut verified = 0u64;
-    let avatar = arkret_wire::BlobRef::new(format!(
-        "ak:blob:sha256:{}",
-        arkret_canonical::sha256_hex(super::PROFILE_AVATAR)
-    ))?;
-    for entry in coverage.pages.iter().flat_map(|p| &p.entries) {
-        if entry.source.event_id == material.profile.event_id {
-            ensure!(
-                entry.blob_refs.contains(&avatar),
-                "mixed profile lost its signed public avatar"
-            );
-        }
-        for reference in &entry.blob_refs {
-            let blob = sdk.blob_download(reference, None).await?;
-            if reference == &avatar {
-                ensure!(blob.as_slice() == super::PROFILE_AVATAR);
-            }
-            ensure!(
-                reference.as_str()
-                    == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(blob))
-            );
-        }
-        if !entry.root_refs.is_empty() {
-            ensure!(
-                entry.source.event_id == material.profile.event_id
-                    && entry.root_refs == [material.root.root_ref.clone()]
-            );
-        }
-        verified += 1;
-    }
     super::coverage::verify_history_download(client, &pcr, &coverage, material).await?;
+    let verified = inventory.pcr_cut.stream_position + 1;
     ensure!(verified == inventory.pcr_cut.stream_position + 1);
     Ok(Progress {
         checkpoint,

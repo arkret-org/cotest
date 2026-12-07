@@ -367,13 +367,13 @@ pub fn run_outer_metadata_minimal_vector() -> Result<()> {
         }
     }
 
-    // `session` tops out at 30 seconds; the `setup` TTL above it must not be
+    // `session` tops out at 120 seconds; the `setup` TTL above it must not be
     // reachable by relabelling the class.
-    let over_ttl = signed_call_signal_envelope(SignalClass::Session, 120, &signing_key)?;
+    let over_ttl = signed_call_signal_envelope(SignalClass::Session, 121, &signing_key)?;
     let error = over_ttl
         .validate_structural()
         .err()
-        .ok_or_else(|| anyhow!("a 120s `session` signal must exceed the class TTL ceiling"))?;
+        .ok_or_else(|| anyhow!("a 121s `session` signal must exceed the class TTL ceiling"))?;
     if !format!("{error}").contains("signal_ttl_out_of_range") {
         bail!("class TTL overflow must report signal_ttl_out_of_range, got: {error}");
     }

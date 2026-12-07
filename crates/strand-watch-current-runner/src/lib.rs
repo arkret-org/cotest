@@ -369,12 +369,12 @@ fn run_case(
                 ensure!(!bool_at(case, "/expected/watch_value_disclosed")?);
                 (6, 0, variants.len(), 0)
             }
-            "others_write_does_not_grant_private_read" => {
-                let has_others = bool_at(case, "/has_watch_set_others")?;
+            "administrator_cannot_read_private_watch" => {
+                let has_admin = bool_at(case, "/has_realm_admin")?;
                 let has_audit = bool_at(case, "/has_notification_audit")?;
-                ensure!(has_others && !has_audit);
+                ensure!(has_admin && !has_audit);
                 ensure!(
-                    authorize_read("other_watcher", has_others, has_audit)
+                    authorize_read("realm_admin", has_admin, has_audit)
                         == ReadGateResult::NotFound
                 );
                 ensure!(str_at(case, "/expected/read_result")? == "not_found");
