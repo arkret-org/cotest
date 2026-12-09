@@ -210,47 +210,9 @@ async function deviceAuthorizeEventId(
   return eventRef;
 }
 
-/// Upload one epoch-0 public MLS state Blob (GroupInfo or ratchet tree).
-///
-/// encryption-and-audit.md section 5.1.2: the Genesis material is public MLS
-/// state the creator uploads through `ak.self.blob.*` as a content-addressed
-/// Blob, which the governance Station verifies and keeps as a public Blob. It
-/// is no `plaintext_data_class` private content and carries no encryption
-/// envelope. The request is the canonical `BlobUploadRequestBody`
-/// (blob-operations.schema.json): `content`, `size_bytes` and the owning
-/// `realm_id` and the required JSON `encryption: null` classification are
-/// multipart form fields.
-async function uploadPublicBlob(
-  request: APIRequestContext,
-  device: MlsDevice,
-  realmId: string,
-  bytesB64url: string,
-): Promise<string> {
-  const url = `${colandBaseUrl(device.server)}/_arkret/self/blob/upload`;
-  const bytes = Buffer.from(bytesB64url, "base64url");
-  const body = await expectJsonOk<{ blob_ref?: unknown }>(
-    await request.post(url, {
-      headers: authHeaders(device.token, "POST", url),
-      multipart: {
-        size_bytes: String(bytes.length),
-        realm_id: realmId,
-        encryption: "null",
-        content: {
-          name: "blob.bin",
-          mimeType: "application/octet-stream",
-          buffer: bytes,
-        },
-      },
-    }),
-    "upload MLS public group state Blob",
-  );
-  const expectedRef = `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-  if (body.blob_ref !== expectedRef) {
-    throw new Error(
-      `MLS public state Blob upload returned ${String(body.blob_ref)}, expected its content address ${expectedRef}`,
-    );
-  }
-  return expectedRef;
+function publicGroupBlobRef(bytesB64url: string): string {
+  const digest = createHash("sha256").update(Buffer.from(bytesB64url, "base64url")).digest("hex");
+  return `ak:blob:sha256:${digest}`;
 }
 
 async function committedEventFullView(
@@ -353,18 +315,6 @@ export async function activateRealmMlsApi(
     realm_id: realmId,
     ...(opts.scopeRef ? { scope_ref: opts.scopeRef } : {}),
   });
-  const groupInfoRef = await uploadPublicBlob(
-    request,
-    owner,
-    realmId,
-    genesis.group_info_b64url,
-  );
-  const ratchetTreeRef = await uploadPublicBlob(
-    request,
-    owner,
-    realmId,
-    genesis.ratchet_tree_b64url,
-  );
   const createdAt = canonicalTimestamp();
   const event = signedEventEnvelope({
     actorId: owner.id,
@@ -376,8 +326,8 @@ export async function activateRealmMlsApi(
     createdAt,
     payload: {
       cipher_suite: genesis.cipher_suite,
-      group_info_ref: groupInfoRef,
-      ratchet_tree_ref: ratchetTreeRef,
+      group_info_ref: publicGroupBlobRef(genesis.group_info_b64url),
+      ratchet_tree_ref: publicGroupBlobRef(genesis.ratchet_tree_b64url),
       governance_binding: genesis.governance_binding,
       creator_leaf_authority: genesis.creator_leaf_authority,
       created_at: createdAt,
@@ -386,6 +336,10 @@ export async function activateRealmMlsApi(
   await submitSignedEventApi(request, owner.token, event, {
     server: owner.server,
     context: `accept MLS Genesis for ${realmId}`,
+    mlsGroupStateMaterial: {
+      group_info_base64url: genesis.group_info_b64url,
+      ratchet_tree_base64url: genesis.ratchet_tree_b64url,
+    },
   });
   const creatorAuthority = genesis.creator_leaf_authority as {
     authorization_event_ref: string;
@@ -526,10 +480,8 @@ export async function addRealmMlsMemberApi(
     base_group_state_ref: current.current_mls_commit_event_ref,
     key_access_revision: current.current_key_access_revision,
   });
-  const groupInfoRef = await uploadPublicBlob(request, owner, realmId, added.group_info_b64url);
-  const ratchetTreeRef = await uploadPublicBlob(request, owner, realmId, added.ratchet_tree_b64url);
-  expect(groupInfoRef).toBe(added.commit_payload.group_info_ref);
-  expect(ratchetTreeRef).toBe(added.commit_payload.ratchet_tree_ref);
+  expect(publicGroupBlobRef(added.group_info_b64url)).toBe(added.commit_payload.group_info_ref);
+  expect(publicGroupBlobRef(added.ratchet_tree_b64url)).toBe(added.commit_payload.ratchet_tree_ref);
   const commitEvent = signedEventEnvelope({
     actorId: owner.id,
     server: owner.server,
@@ -557,6 +509,10 @@ export async function addRealmMlsMemberApi(
         commit_event: commitEvent,
         welcomes: [welcome],
         idempotency_key: uuidV7(),
+        mls_group_state_material: {
+          group_info_base64url: added.group_info_b64url,
+          ratchet_tree_base64url: added.ratchet_tree_b64url,
+        },
       }),
     }),
     context,

@@ -442,11 +442,16 @@ async function reloadWithSessionGrantExpiringSoon(
 }
 
 async function currentSettingsSignerDid(page: Page): Promise<string> {
-  await page.goto("/settings/release", { waitUntil: "domcontentloaded" });
-  await expect(page.locator(".settings-session-diagnostics")).toBeVisible({
-    timeout: 120_000,
-  });
-  const signerDid = page.locator(".settings-signer-identity");
+  await page.goto("/developer", { waitUntil: "domcontentloaded" });
+  const diagnostics = page.locator(".diagnostics-session");
+  const trigger = diagnostics.getByRole("button", { name: "Session diagnostics", exact: true });
+  await expect(trigger).toBeVisible({ timeout: 120_000 });
+  if (await trigger.getAttribute("aria-expanded") !== "true") {
+    await trigger.click();
+  }
+  const signerDid = diagnostics.locator(".diagnostics-detail")
+    .filter({ has: page.getByText("Active signer", { exact: true }) })
+    .locator(".diagnostics-detail-value");
   await expect(signerDid).toHaveText(/^(?:ak:did_core:|did:)[^\s]+$/, { timeout: 60_000 });
   await expect(signerDid).not.toContainText("...");
   return (await signerDid.innerText()).trim();

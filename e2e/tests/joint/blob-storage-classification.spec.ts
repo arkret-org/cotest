@@ -9,14 +9,21 @@ import { canonicalJson, createRealmApi } from "../../helpers/coland-api";
 import { createDpopUserSession, openDpopUserPage, selfPathHeadersForDpopSession } from "../../helpers/users";
 
 async function dropNativeFile(page: Page, filePath: string): Promise<void> {
-  const zone = page.locator(".compose-drop-zone");
-  await zone.scrollIntoViewIfNeeded();
-  const bounds = await zone.boundingBox();
-  if (!bounds) throw new Error("The real attachment drop zone has no visible bounds");
+  const composer = page.locator(".chat-composer .composer-input-surface");
+  const zone = composer.locator(".compose-drop-zone");
+  await composer.scrollIntoViewIfNeeded();
+  const entry = await composer.boundingBox();
+  if (!entry) throw new Error("The attachment composer has no visible bounds");
   const session = await page.context().newCDPSession(page);
   try {
     const data = { items: [], files: [filePath], dragOperationsMask: 1 };
-    for (const type of ["dragEnter", "dragOver", "drop"] as const) {
+    await session.send("Input.dispatchDragEvent", {
+      type: "dragEnter", x: entry.x + entry.width / 2, y: entry.y + entry.height / 2, data,
+    });
+    await expect(zone).toBeVisible();
+    const bounds = await zone.boundingBox();
+    if (!bounds) throw new Error("The file drag did not reveal the drop target");
+    for (const type of ["dragOver", "drop"] as const) {
       await session.send("Input.dispatchDragEvent", {
         type, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, data,
       });

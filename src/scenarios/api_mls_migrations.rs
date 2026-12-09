@@ -89,6 +89,9 @@ pub(crate) async fn scan(
 }
 
 async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
+    use arkret_models_collaboration::sync_frames::account_subscribe::NotificationData;
+    use arkret_wire::OrdinaryNotificationKind;
+
     super::human_device_producer_live::grant_realm_actions(
         &ctx.source.client,
         ctx.station,
@@ -119,23 +122,27 @@ async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
     let frames = super::account_stream_api::frames(&ctx.source.client, None, None, true).await?;
     for frame in frames {
         if let Some(notifications) = frame.notifications {
-            let body = serde_json::to_value(notifications)?;
-            let items = body["items"]
-                .as_array()
-                .context("closed approval notification items")?;
-            ensure!(
-                items.iter().all(|item| item["type"] == "agent"),
-                "ordinary message entered the Agent approval notification stream"
-            );
-            let serialized = serde_json::to_string(&body)?;
-            ensure!(
-                !serialized.contains(secret) && !serialized.contains(message.event_ref.as_str()),
-                "approval notifications leaked an encrypted mention"
-            );
+            for delta in notifications.items {
+                delta.validate_shape()?;
+                let serialized = serde_json::to_string(&delta)?;
+                ensure!(!serialized.contains(secret), "notification leaked encrypted content");
+                match &delta.data {
+                    Some(NotificationData::OrdinaryProjection(content)) => ensure!(
+                        content.source_event_id != message.event_ref
+                            || content.notification_kind != OrdinaryNotificationKind::Mention,
+                        "Station classified an encrypted mention without the plaintext"
+                    ),
+                    Some(NotificationData::AgentRuntimeApproval(_)) => ensure!(
+                        !serialized.contains(message.event_ref.as_str()),
+                        "ordinary source Event entered the Agent approval branch"
+                    ),
+                    _ => {}
+                }
+            }
         }
     }
     println!(
-        "private_marker: real MLS mention never enters the closed account approval notification stream"
+        "private_marker: account notification deltas keep the real MLS mention private"
     );
     Ok(())
 }

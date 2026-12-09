@@ -81,7 +81,7 @@
 
 创建者在首个 Genesis 请求前还检查 encrypted vault 中的 `genesis_queued`，其中保留原 `governance_result_pinned` 证据：exact accepted create、独立 authority／完整签名 current cut、原 canonical proposal bytes／binding、exact Account／Device 与 generation 保存在同一正式记录；刷新后原 pin 不被替换。`Device evidence unavailable keeps acceptance before randomness` 在正式 `realm_accepted` 后让现有 self keys/query 返回合法缺席结果，要求 pin 不出现且没有 Genesis 请求；销毁 runtime、恢复查询后仅一个 Genesis、真实加密卡片解密与 reload 完成。故障结果是测试注入，self projection 不是可转交的 origin attestation；此子片不替代完整 11-state FSM、Agent／Circle 与 artifact／ready 原子发布验收。
 
-`restores epoch-zero unit after public blob response loss` 在第一个公开 MLS blob 请求到达时检查正式记录已处于 `epoch0_state_persisted`：设备 secret 封装私有状态、原 raw GroupInfo／tree、content refs 与同一 created_at 的 unsigned Genesis core 已共同落盘。真实 blob store 写入后丢弃响应，销毁 runtime 再重进原 Realm；复用逐字相同的完整 recovery unit，不重建随机材料。Genesis 发出前，记录必须进入 `genesis_queued`，签名 Event、canonical bytes、EventId 与同一个 vault 内的 queue item 一致。实际写加密卡片并刷新后，pin、epoch-zero unit 和原签 Genesis 均保持不变。这里对 holder vault 的断言是本地持久化验收，不作为可转交的 authority attestation。
+Genesis 请求携带内联 `mls_group_state_material`。接受响应丢失场景在首个 Genesis 请求到达时读取正式 `genesis_queued` 记录，检查设备 secret 封装的私有状态已落盘，请求中的 GroupInfo 和 tree 字节与 epoch-zero recovery unit 完全相同。
 
 `reconciles exact accepted Genesis after response loss and unavailable query` 让真实 Station 接受原 Genesis 后丢弃响应，同时阻断后续 stream exact query，要求正式记录保持 `genesis_queued`、原 unit／原签字节不变，不能因 HTTP 接受或 exhausted queue 提前发布。销毁 runtime 并恢复查询后，从 nonce-bound authority／完整签名 snapshot cut 与连续 Commit 重放独立验证原 exact accepted Event，再进入 `genesis_accepted`，其 signed bytes／digest、covering Commit 与同 vault completed-but-retained queue 必须一致。全部 creator 场景在加密卡片写入与 reload 后核对该 acceptance 不变；原 pin 不更新，新查询使用本次验明的 current authority cut。这里的本地状态不是对端可采信的证明；Agent／Circle、终态及完整 crash 矩阵仍由 0730 承接。
 

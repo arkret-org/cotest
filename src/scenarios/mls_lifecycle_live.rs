@@ -763,7 +763,7 @@ async fn run_lifecycle(
         activation_durable_cut(&database_url, &realm_id).await? == before_refusal,
         "plaintext after Realm Genesis changed accepted durable state"
     );
-    assert_second_genesis_refused(&alice, &genesis, &database_url).await?;
+    assert_second_genesis_refused(&alice, &genesis, &genesis_public, &database_url).await?;
 
     let base = super::agent_runtime_live::current_group(&alice.client, &scope).await?;
     ensure!(base.genesis_event_ref == genesis.event_id);
@@ -1933,6 +1933,7 @@ async fn activation_durable_cut(database_url: &str, realm: &RealmId) -> Result<V
 async fn assert_second_genesis_refused(
     member: &Member,
     genesis: &Event,
+    material: &arkret_wire::MlsGroupStateMaterial,
     database_url: &str,
 ) -> Result<()> {
     let before = activation_durable_cut(database_url, &genesis.realm_id).await?;
@@ -1956,7 +1957,7 @@ async fn assert_second_genesis_refused(
     );
     let refused = post_json(
         &member.client,
-        &crate::publication::initial_submission(repeated, "")?,
+        &arkret_wire::EventAdmissionSubmission::with_genesis_material(repeated, material.clone()),
     )
     .await?;
     ensure!(

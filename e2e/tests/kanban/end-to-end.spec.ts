@@ -45,6 +45,34 @@ import {
   uniqueUser,
 } from "../../helpers/users";
 
+async function dragListBefore(page: Page, source: Locator, target: Locator): Promise<void> {
+  // Keep the source and the first half of the destination visible together,
+  // so focusing the source cannot scroll the intended insertion slot away.
+  await page.setViewportSize({ width: 1700, height: 900 });
+  // The drag host excludes buttons and inputs from pointer capture. The count
+  // badge is inside the source header without overlapping either control.
+  const grip = source.locator(".board-column-head .badge");
+  await grip.scrollIntoViewIfNeeded();
+  const start = await grip.boundingBox();
+  const end = await target.boundingBox();
+  const grid = await page.locator(".board-grid").boundingBox();
+  if (!start || !end || !grid) throw new Error("List drag requires visible source and target columns");
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  const dropX = end.x + end.width / 4;
+  expect(dropX).toBeGreaterThanOrEqual(grid.x);
+  expect(dropX).toBeLessThan(grid.x + grid.width);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  try {
+    await expect(page.locator(".board-grid.is-column-dragging")).toBeVisible();
+    await page.mouse.move(dropX, y, { steps: 15 });
+    await expect(page.locator(".board-list-placeholder")).toBeVisible();
+  } finally {
+    await page.mouse.up();
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Shared rig for the "creator device, encrypted Realm" regression trio
 // (description / synthesis / discussion comment). Each guards that a private
@@ -682,9 +710,7 @@ test.describe("kanban end-to-end", () => {
       await expect(thirdColumn.locator(".board-column-head")).toBeVisible();
       await expect(thirdColumn.locator(".board-column-head")).toBeEnabled({ timeout: 45_000 });
 
-      await thirdColumn
-        .locator(".board-column-head")
-        .dragTo(firstColumn.locator(".board-column-title"), { force: true });
+      await dragListBefore(alicePage.page, thirdColumn, firstColumn);
       await stepShot(alicePage.page, testInfo, "column-handles-reordered");
 
       await expect(alicePage.page.locator(".kanban-column-title")).toHaveText(
@@ -747,10 +773,7 @@ test.describe("kanban end-to-end", () => {
       const firstColumn = alicePage.page.locator(".kanban-column").filter({ hasText: first });
       const thirdColumn = alicePage.page.locator(".kanban-column").filter({ hasText: third });
       await expect(thirdColumn.locator(".board-column-head")).toBeEnabled({ timeout: 45_000 });
-      await thirdColumn.locator(".board-column-head").dragTo(
-        firstColumn.locator(".board-column-title"),
-        { force: true },
-      );
+      await dragListBefore(alicePage.page, thirdColumn, firstColumn);
       await stepShot(alicePage.page, testInfo, "columns-reordered");
 
       await expect(alicePage.page.locator(".kanban-column-title")).toHaveText(

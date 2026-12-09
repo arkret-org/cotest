@@ -497,6 +497,9 @@ function eventActorId(
     if (!actor.realm_actor_id.realm_id) throw new Error("Realm Actor omits realm_id");
     return actor;
   }
+  if (actor?.kind === "ghost" && actor.realm_ghost_id?.realm_id && actor.realm_ghost_id.ghost_id) {
+    return actor;
+  }
   throw new Error("Event envelope requires a complete actor_id");
 }
 
@@ -506,6 +509,7 @@ export function eventPrincipalId(event: Record<string, unknown>): string {
     case "account": return actor.account_id.principal_id;
     case "realm": return actor.realm_actor_id.principal_id;
     case "service": return actor.service_id;
+    case "ghost": throw new Error("A Ghost Actor does not have a signing principal");
   }
 }
 function eventSigningPrincipalId(event: Record<string, unknown>): string {
@@ -1246,7 +1250,7 @@ export async function acceptInviteApi(
     kind: "ak.invite.accept",
     payload: {
       invite_id: inviteId,
-      previous_state: opts.previousState ?? "pending",
+      expected_state: opts.previousState ?? "pending",
       ...(opts.directed === false ? {} : {
         invitee_account_id: accountActorId(actorId, opts.server).account_id,
       }),
@@ -1336,7 +1340,7 @@ export async function acceptPreparedInviteApi(
     kind: "ak.invite.accept",
     // `event-payload.schema.json#/$defs/invite_accept_payload`: a directed
     // invite moves out of `pending` and carries the stored invitee account.
-    payload: { invite_id: inviteId, previous_state: "pending", invitee_account_id: account },
+    payload: { invite_id: inviteId, expected_state: "pending", invitee_account_id: account },
     server: opts.server,
   });
   const submitUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
@@ -2162,11 +2166,12 @@ export async function submitSignedEventApi(
     context?: string;
     controlObserverToken?: string;
     retryTemporarilyUnavailable?: boolean;
+    mlsGroupStateMaterial?: EventAdmissionSubmission["mls_group_state_material"];
   } = {},
 ) {
   const context = opts.context ?? `submit ${String(envelope.kind)}`;
   const eventsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
-  const submission = canonicalJson({ event: envelope });
+  const submission = canonicalJson(opts.mlsGroupStateMaterial ? { event: envelope, mls_group_state_material: opts.mlsGroupStateMaterial } : { event: envelope });
   const deadline = Date.now() + 30_000;
   let response: APIResponse;
   let text: string;

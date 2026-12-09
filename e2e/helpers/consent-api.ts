@@ -23,10 +23,10 @@ export function consentPermissions(current: ConsentCurrentReadResponseBody): Con
     ? structuredClone(current.current.current_state.value.permissions) : [];
 }
 
-export function consentExpectedCurrent(current: ConsentCurrentReadResponseBody): ConsentReplacePayload["expected_current"] {
+export function consentExpectedCommitId(current: ConsentCurrentReadResponseBody): ConsentReplacePayload["expected_commit_id"] {
   return current.current.state === "present"
-    ? { state: "present", commit_id: current.current.current_state.revision.commit_id }
-    : { state: "never_written" };
+    ? current.current.current_state.revision.commit_id
+    : null;
 }
 
 export async function readConsentCurrentApi(
@@ -122,6 +122,6 @@ export async function replaceConsentScopeApi(
   const order = ["invite", "voice_call", "video_call", "presence"];
   permissions.sort((a, b) => order.indexOf(a.consent_scope) - order.indexOf(b.consent_scope));
   return replaceConsentApi(request, token, holderId, {
-    peer, expected_current: consentExpectedCurrent(current), permissions,
+    peer, expected_commit_id: consentExpectedCommitId(current), permissions,
   }, opts);
 }

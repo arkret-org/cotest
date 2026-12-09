@@ -46,6 +46,7 @@ def accepted_result(returncode: int, output: str) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--keep-going", action="store_true", help="Run remaining cases after a failure")
     args = parser.parse_args()
     validate_repository(ROOT.parent)
     manifest = json.loads((ROOT / "api-only-migration.json").read_text(encoding="utf-8"))
@@ -77,7 +78,7 @@ def main() -> int:
         code = process.wait()
         passed = accepted_result(code, "".join(lines))
         results.append({**entry, "command": command, "exit_code": code, "passed": passed})
-        if not passed:
+        if not passed and not args.keep_going:
             break
     report = {"scheduled": len(entries), "executed": len(results), "results": results,
               "passed": len(results) == len(entries) and all(row["passed"] for row in results)}

@@ -81,7 +81,7 @@ test.describe("joint-inkson smoke @fully-implemented", () => {
     await jointRealm.alicePage.page.locator(".rail-account").click();
     const account = jointRealm.alicePage.page.locator(".account-page");
     await expect(
-      account.locator(".account-page__head .who"),
+      account.locator(".account-page-current .who"),
     ).toHaveText(principalHandle);
     if (accountAuthorityHandle && accountAuthorityHandle !== principalHandle) {
       await expect(account).not.toContainText(accountAuthorityHandle);

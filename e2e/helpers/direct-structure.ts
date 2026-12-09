@@ -307,29 +307,40 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
   const transports: Array<{ envelope_digest: string; sent_at: string; expires_at: string;
     request_observed_at: number; response_observed_at?: number; status?: number;
     request_start_at?: number }> = [];
-  const requests = new Map<Request, typeof transports[number]>();
+  const requests = new Map<Request, typeof transports>();
   const onRequest = (request: Request) => {
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/signal") return;
     try {
-      const envelope = request.postDataJSON();
-      const digest = envelope?.proof?.envelope_digest;
-      if (envelope?.realm_id !== realm || envelope?.signal_class !== "session"
-        || !/^sha256:[a-f0-9]{64}$/.test(digest)
-        || !Number.isFinite(Date.parse(envelope.sent_at))
-        || !Number.isFinite(Date.parse(envelope.expires_at))) return;
-      // Retain only public envelope coordinates, never ciphertext or proof.
-      const row = { envelope_digest: String(digest), sent_at: String(envelope.sent_at),
-        expires_at: String(envelope.expires_at), request_observed_at: Date.now() };
-      requests.set(request, row);
-      transports.push(row);
+      const batch = request.postDataJSON();
+      if (!Array.isArray(batch?.signals)) return;
+      const rows: typeof transports = [];
+      const observedAt = Date.now();
+      for (const envelope of batch.signals) {
+        const digest = envelope?.proof?.envelope_digest;
+        if (envelope?.realm_id !== realm || envelope?.signal_class !== "session"
+          || !/^sha256:[a-f0-9]{64}$/.test(digest)
+          || !Number.isFinite(Date.parse(envelope.sent_at))
+          || !Number.isFinite(Date.parse(envelope.expires_at))) continue;
+        // Retain only public envelope coordinates, never ciphertext or proof.
+        rows.push({ envelope_digest: String(digest), sent_at: String(envelope.sent_at),
+          expires_at: String(envelope.expires_at), request_observed_at: observedAt });
+      }
+      if (rows.length === 0) return;
+      requests.set(request, rows);
+      transports.push(...rows);
     } catch { /* A malformed request is not public Signal timing evidence. */ }
   };
   const onResponse = (response: Response) => {
-    const row = requests.get(response.request());
-    if (!row) return;
-    row.response_observed_at = Date.now();
-    row.status = response.status();
-    row.request_start_at = response.request().timing().startTime;
+    const rows = requests.get(response.request());
+    if (!rows) return;
+    const observedAt = Date.now();
+    const status = response.status();
+    const requestStartAt = response.request().timing().startTime;
+    for (const row of rows) {
+      row.response_observed_at = observedAt;
+      row.status = status;
+      row.request_start_at = requestStartAt;
+    }
   };
   page.on("request", onRequest);
   page.on("response", onResponse);

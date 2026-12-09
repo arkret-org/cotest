@@ -239,7 +239,7 @@ export async function postPreparedSignalEnvelopeRaw(
 ): Promise<APIResponse> {
   return await request.post(`${colandBaseUrl()}/_arkret/self/signal`, {
     headers: { ...authHeaders(token, "POST", `${colandBaseUrl()}/_arkret/self/signal`), "content-type": "application/json" },
-    data: canonicalJson(envelope),
+    data: canonicalJson({ signals: [envelope] }),
   });
 }
 

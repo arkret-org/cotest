@@ -15,7 +15,7 @@
 
 ## 拓扑
 
-runner 启动冻结源码的 Coland、Coauth、Inkson 与 mock-applet-registry，公开地址通过 runner CA 的 HTTPS 反向代理访问。管理员使用真实 Account/session；Applet Service 使用 RFC9421 签名，没有用户 session。Bot／Ghost 使用独立 WebVH inception 和控制密钥，完整身份为所属 RealmId 与稳定 DID Core 组成的 RealmActorId。
+runner 启动冻结源码的 Coland、Coauth、Inkson 与 mock-applet-registry，公开地址通过 runner CA 的 HTTPS 反向代理访问。管理员使用真实 Account/session；Applet Service 使用 RFC9421 签名。Bot 使用独立 WebVH inception 和控制密钥。轻量 Ghost 使用由创建 Event 派生的 `ActorId.ghost`。
 
 mock 只编排 HTTP 与耐久重试。身份、签名、closed carrier 和摘要由 SDK 的 cotest-wire 生成／验证。私钥和重试材料在 run-scoped 加密存储中保留；原始证据不写入协调仓。
 
@@ -24,13 +24,13 @@ mock 只编排 HTTP 与耐久重试。身份、签名、closed carrier 和摘要
 1. 管理员签署 registration 与实际 Service grants。登记签名包含精确 Realm／Applet／Service 的 expected_revision；首次登记为 null。安装 preview／commit 不隐式创建任何 Bot、Ghost、Device 或 PCR。
 2. Service 按明确 service_id 与 scope 申请 Bot 候选。Applet 生成独立 DID 与持钥证明，Service 原签 realm.actor.create 经治理站接纳至 realm_control。一个安装分别创建两个不同 Bot，原创建不泄露进普通 Realm 内容流。
 3. 按真实 parent 原件和同截点 current 签发 terminal child。HTTP 来源签名不代替 Realm Actor 生产者签名；Service 冒充 Bot／Ghost 的入场及业务事件必须被拒绝且不新增历史或客户端消息。
-4. Ghost 按外部 tuple 独立创建。取消 Actor DID namespace 限制；Realm／portal 和 handle namespace 仍按原登记约束验证。
+4. Applet Service 提交原签 `ak.realm.ghost.create`，绑定当前安装的创建 Grant 和闭合外部用户元组。实际交易回执须引用 `realm_control` 上同一 Event 的 Commit。
 5. 管理员明确 service_id 和 scope，读取撤销预览，签原 capability／membership 效果，再按计划摘要提交。返回的是真实 Commit 引用或本地 fence 引用，不把主体 DID 当作撤销结果。历史创建保留，新的业务由当前 fence 拒绝。
 6. 验证同 key／body 重试恢复原结果、篡改 package／proof 拒绝、缺失／伪造／过期 HTTP 签名拒绝，以及撤销与 transaction 竞争的唯一接纳或零写入。
 
 7. Inkson 配置入口遇到 Applet 不提供配置端点时，真实治理站拒绝请求。浏览器重载仍保留原名称、请求编号、Service 和 scope；恢复与重试沿用原意图，不产生新请求或把未知结果当成功。配置成功和候选审批链路另由真实 Applet runtime／治理站 HTTPS 场景验证。
 
-8. AC 浏览器安装与撤销审计：篡改包在预览阶段被拒绝；真实服务已经接受后故意丢失浏览器回执，重载并提交相同原件及幂等键恢复结果。检查 registration／Grant 引用、无 Widget policy 的 null、逐项撤销与当前 revoked 回读，并在另一个 Realm 验证记录隔离。另经正式接口独立创建两个 Realm Actor，无具名 audit 许可时仍不可确认；签发精确 `realm_actor` 资源的 `ak.realm.actor.audit` 后，经 ownStation 私有 material 回读注册原件、Bot／Ghost 角色及四个 active 状态门。撤销审计许可后重新回读须收回已验证展示，不推导 Account 或 PCR。
+8. AC 浏览器安装、撤销与 Bot 审计在真实服务接纳后丢弃回执，重载后以相同原件和幂等键恢复。验证 registration／Grant 引用、逐项撤销及 Realm 隔离。Bot 由精确 `realm_actor` 资源的 `ak.realm.actor.audit` 授权读取私有材料，回读注册原件及两个 active 状态门，撤权后收回已验证展示。轻量 Ghost 由独立的标准 Applet transaction 用例验证创建回执。
 9. AC 反向纯 Signal：普通成员先正式入群，再激活 MLS；目标设备按真实成员 Commit、Genesis 和指定提交者原签首叶分配，领取及 Add 仍经正常准入。独立普通账号 Device 签名的 MLS Signal 由精确安装的 Applet Service 以 RFC9421 推送。真实接收端只收到一次原 envelope；接纳 refs 为空，重试无重复 Signal，Realm durable Event 历史不增加。伪造 producer proof、退役 committed_events 成员与撤销后的新投递拒绝。
 
 ## 运行

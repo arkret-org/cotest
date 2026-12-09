@@ -624,7 +624,7 @@ async function submitSignedAppletTransaction({
 function requestedScopesFromBody(body) {
   const input = body.requested_scopes ??
     body.requested_capabilities ??
-    body.capabilities ?? ["ak.message.create", "ak.applet.ghost.provision"];
+    body.capabilities ?? ["ak.message.create"];
   return Array.from(new Set(input.map(String)));
 }
 

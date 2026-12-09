@@ -18,8 +18,11 @@ async function expectFrozenResponse(prepared: Response, committed: Response, rec
   }
   const prepare = prepared.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "prepare" }>;
   const commit = committed.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "commit" }>;
-  expect(commit).toMatchObject({ phase: "commit", operation_id: prepare.contact_operation_id,
-    idempotency_key: prepare.idempotency_key, reservation_handle: outcome.reservation_handle });
+  expect(commit).toMatchObject({ phase: "commit", contact_operation_id: prepare.contact_operation_id,
+    reservation_handle: outcome.reservation_handle });
+  expect(commit.idempotency_key).not.toBe(prepare.idempotency_key);
+  expect(await prepared.request().headerValue("Idempotency-Key")).toBe(prepare.idempotency_key);
+  expect(await committed.request().headerValue("Idempotency-Key")).toBe(commit.idempotency_key);
   expect(outcome.contact_operation_id).toBe(prepare.contact_operation_id);
   const bytes = Buffer.from(outcome.event_draft.unsigned_event_base64url, "base64url");
   const unsigned = JSON.parse(bytes.toString("utf8"));

@@ -11,7 +11,7 @@ import {
   sdkMimiRequestConsentProof, typedId,
 } from "../../helpers/coland-api";
 import {
-  consentExpectedCurrent, consentPermissions, consentReplacementEvent,
+  consentExpectedCommitId, consentPermissions, consentReplacementEvent,
   readConsentCurrentApi, replaceConsentApi, replaceConsentScopeApi,
   type ConsentPermission, type ConsentSubmitOutcome,
 } from "../../helpers/consent-api";
@@ -64,7 +64,7 @@ test.describe("complete peer Consent", () => {
       { consent_scope: "voice_call", not_before: "2099-01-01T00:00:00.000Z", constraints: [{ unknown: { nested: true } }], evidence_ref: "" },
     ];
     const first = await replaceConsentApi(request, token, alice.id, {
-      peer, expected_current: consentExpectedCurrent(absent), permissions: original,
+      peer, expected_commit_id: consentExpectedCommitId(absent), permissions: original,
     });
     const full = await readConsentCurrentApi(request, token, alice.id, peer);
     expect(consentPermissions(full)).toEqual(original);
@@ -77,7 +77,7 @@ test.describe("complete peer Consent", () => {
     expect(replay.status).toBe("duplicate");
     expect(replay.commit).toEqual(first.commit);
     const afterReplay = await readConsentCurrentApi(request, token, alice.id, peer);
-    expect(consentExpectedCurrent(afterReplay)).toEqual({ state: "present", commit_id: added.view.revision.commit_id });
+    expect(consentExpectedCommitId(afterReplay)).toBe(added.view.revision.commit_id);
     expect(consentPermissions(afterReplay)).toEqual([...original, { consent_scope: "presence" }]);
   });
 
@@ -85,19 +85,19 @@ test.describe("complete peer Consent", () => {
     const { alice, bob, token, peer } = await consentFixture(request, "cas");
     const never = await readConsentCurrentApi(request, token, alice.id, peer);
     const first = await replaceConsentApi(request, token, alice.id, {
-      peer, expected_current: consentExpectedCurrent(never), permissions: [{ consent_scope: "voice_call" }],
+      peer, expected_commit_id: consentExpectedCommitId(never), permissions: [{ consent_scope: "voice_call" }],
     });
     const current = await readConsentCurrentApi(request, token, alice.id, peer);
     const closed = await replaceConsentApi(request, token, alice.id, {
-      peer, expected_current: consentExpectedCurrent(current), permissions: [],
+      peer, expected_commit_id: consentExpectedCommitId(current), permissions: [],
     });
     const readClosed = await readConsentCurrentApi(request, token, alice.id, peer);
     expect(readClosed.current.state).toBe("present");
     expect(consentPermissions(readClosed)).toEqual([]);
-    expect(consentExpectedCurrent(readClosed)).toEqual({ state: "present", commit_id: closed.view.revision.commit_id });
-    for (const expected of [consentExpectedCurrent(never), { state: "present" as const, commit_id: first.view.revision.commit_id }]) {
+    expect(consentExpectedCommitId(readClosed)).toBe(closed.view.revision.commit_id);
+    for (const expected of [consentExpectedCommitId(never), first.view.revision.commit_id]) {
       const event = consentReplacementEvent(alice.id, {
-        peer, expected_current: expected, permissions: [{ consent_scope: "presence" }],
+        peer, expected_commit_id: expected, permissions: [{ consent_scope: "presence" }],
       });
       const url = `${colandBaseUrl()}/_arkret/self/events`;
       const refused = await request.post(url, {
@@ -105,8 +105,8 @@ test.describe("complete peer Consent", () => {
         data: canonicalJson({ event }),
       });
       expect(refused.status()).toBe(409);
-      expect(consentExpectedCurrent(await readConsentCurrentApi(request, token, alice.id, peer)))
-        .toEqual({ state: "present", commit_id: closed.view.revision.commit_id });
+      expect(consentExpectedCommitId(await readConsentCurrentApi(request, token, alice.id, peer)))
+        .toBe(closed.view.revision.commit_id);
     }
     const other = consentPeer(bob.id, "ak:did_core:web:other-station.example");
     expect((await readConsentCurrentApi(request, token, alice.id, other)).current).toEqual({ state: "never_written" });
@@ -177,13 +177,11 @@ test.describe("complete peer Consent", () => {
       await expect(actor.page.locator(".consent-confirm-replace-button")).toHaveCount(0);
 
       const extended = await readConsentCurrentApi(request, token, flow.user.id, peer);
-      expect(extended.current.state).toBe("present");
-      const extendedExpectedCurrent = consentExpectedCurrent(extended);
-      expect(extendedExpectedCurrent.state).toBe("present");
-      if (extendedExpectedCurrent.state !== "present" || extended.current.state !== "present") {
+      if (extended.current.state !== "present") {
         throw new Error("confirmed four-scope Consent has no accepted revision");
       }
       const extendedRevision = extended.current.current_state.revision;
+      const extendedCommitId = extendedRevision.commit_id;
 
       // A page reload must retain the complete authenticated set, including
       // inactive permissions and the presence of every optional member.
@@ -197,8 +195,8 @@ test.describe("complete peer Consent", () => {
       for (const scope of ["invite", "voice_call", "video_call", "presence"]) {
         await expect(actor.page.locator(".consent-permissions-editor").getByRole("checkbox", { name: consentScopeLabels[scope], exact: true })).toBeChecked();
       }
-      expect(consentExpectedCurrent(await readConsentCurrentApi(request, token, flow.user.id, peer)))
-        .toEqual(extendedExpectedCurrent);
+      expect(consentExpectedCommitId(await readConsentCurrentApi(request, token, flow.user.id, peer)))
+        .toEqual(extendedCommitId);
 
       for (const scope of ["invite", "voice_call", "video_call", "presence"]) {
         await actor.page.locator(".consent-permissions-editor").getByRole("checkbox", { name: consentScopeLabels[scope], exact: true }).uncheck();
@@ -210,7 +208,7 @@ test.describe("complete peer Consent", () => {
       expect(JSON.parse(await diff.locator(".preformatted").nth(1).innerText())).toEqual([]);
       const beforeEmptyConfirmation = await readConsentCurrentApi(request, token, flow.user.id, peer);
       expect(consentPermissions(beforeEmptyConfirmation)).toEqual(replacement);
-      expect(consentExpectedCurrent(beforeEmptyConfirmation)).toEqual(extendedExpectedCurrent);
+      expect(consentExpectedCommitId(beforeEmptyConfirmation)).toEqual(extendedCommitId);
       await actor.clickWithPassivePromptRetry(actor.page.locator(".consent-confirm-replace-button"));
       await expect.poll(async () => {
         const current = await readConsentCurrentApi(request, token, flow.user.id, peer);
@@ -218,9 +216,7 @@ test.describe("complete peer Consent", () => {
       }).toEqual({ state: "present", permissions: [] });
       await expect(actor.page.locator(".consent-confirm-replace-button")).toHaveCount(0);
       const empty = await readConsentCurrentApi(request, token, flow.user.id, peer);
-      const emptyExpectedCurrent = consentExpectedCurrent(empty);
-      expect(emptyExpectedCurrent.state).toBe("present");
-      if (emptyExpectedCurrent.state !== "present" || empty.current.state !== "present") {
+      if (empty.current.state !== "present") {
         throw new Error("confirmed empty Consent reverted to never_written");
       }
       const emptyRevision = empty.current.current_state.revision;
@@ -326,7 +322,7 @@ test.describe("MIMI complete Consent", () => {
     const peer = { kind: "actor" as const, actor_id: accountActorId(bob.id) };
     const before = await readConsentCurrentApi(request, aliceToken, alice.id, peer);
     const grantEvent = consentReplacementEvent(alice.id, {
-      peer, expected_current: consentExpectedCurrent(before),
+      peer, expected_commit_id: consentExpectedCommitId(before),
       permissions: [{ consent_scope: "voice_call" }],
     });
     const consentEvent = await prepareSignedEventSubmissionApi(
@@ -392,7 +388,7 @@ test.describe("MIMI complete Consent", () => {
       eventId: String(grantEvent.event_id),
       authorizationRef: principalControlRootAuthorizationRefForId(alice.id),
       kind: "ak.consent.replace",
-      payload: { peer, expected_current: consentExpectedCurrent(before), permissions: [] },
+      payload: { peer, expected_commit_id: consentExpectedCommitId(before), permissions: [] },
     });
     const conflictingUnsigned = {
       ...unsignedUpdate,
@@ -432,7 +428,7 @@ test.describe("MIMI complete Consent", () => {
     invisibleUnsigned.consent_event = {
       event: consentReplacementEvent(charlie.id, {
         peer: charliePeer,
-        expected_current: consentExpectedCurrent(charlieCurrent),
+        expected_commit_id: consentExpectedCommitId(charlieCurrent),
         permissions: [{ consent_scope: "voice_call" }],
       }),
     };
@@ -596,7 +592,7 @@ test("complete peer Consent lost outcome replays the original after cold reload 
       consent_scope: "voice_call", expires_at: "2020-01-01T00:00:00.000Z", constraints: [], reason: "",
     }];
     const later = await replaceConsentApi(request, flow.session.grantJwt, flow.user.id, {
-      peer, expected_current: consentExpectedCurrent(accepted), permissions: target,
+      peer, expected_commit_id: consentExpectedCommitId(accepted), permissions: target,
     });
     expect(later.view.revision.commit_id).not.toBe(originalCommit);
     await actor.clickWithPassivePromptRetry(actor.page.locator(".consent-read-complete-button"));
@@ -691,7 +687,7 @@ test("complete peer Consent real expiry preserves the stored permission and orig
       timeout: 45_000, intervals: [250, 500, 1_000],
     }).toBe(true);
     const after = await readConsentCurrentApi(request, flow.session.grantJwt, flow.user.id, peer);
-    expect(consentExpectedCurrent(after)).toEqual(consentExpectedCurrent(before));
+    expect(consentExpectedCommitId(after)).toEqual(consentExpectedCommitId(before));
     expect(consentPermissions(after)).toEqual(permissions);
     const input = await openCompletePeer(flow.page, peerUser.id);
     await expect.poll(async () => JSON.parse(await input.inputValue())).toEqual(permissions);
@@ -717,19 +713,19 @@ test("complete peer Consent UI clears and regrants one peer while a voice reques
     await openCompletePeer(flow.page, peerUser.id);
     await confirmPermissions(flow.page, permissions);
     await expect.poll(async () => consentPermissions(await read())).toEqual(permissions);
-    const first = consentExpectedCurrent(await read());
+    const first = consentExpectedCommitId(await read());
     await openCompletePeer(flow.page, peerUser.id);
     await confirmPermissions(flow.page, []);
     await expect.poll(async () => {
       const current = await read();
       return { state: current.current.state, permissions: consentPermissions(current) };
     }).toEqual({ state: "present", permissions: [] });
-    const empty = consentExpectedCurrent(await read());
+    const empty = consentExpectedCommitId(await read());
     expect(empty).not.toEqual(first);
     await openCompletePeer(flow.page, peerUser.id);
     await confirmPermissions(flow.page, permissions);
     await expect.poll(async () => consentPermissions(await read())).toEqual(permissions);
-    const regranted = consentExpectedCurrent(await read());
+    const regranted = consentExpectedCommitId(await read());
     expect(regranted).not.toEqual(first);
     expect(regranted).not.toEqual(empty);
     await expect(flow.page.page.locator(".consent-peer-row")).toHaveCount(1);
@@ -743,7 +739,7 @@ test("complete peer Consent UI clears and regrants one peer while a voice reques
     });
     expect(await expectJsonOk(requested, "opaque concrete voice request")).toEqual({ accepted_for_processing: true });
     const unchanged = await read();
-    expect(consentExpectedCurrent(unchanged)).toEqual(regranted);
+    expect(consentExpectedCommitId(unchanged)).toEqual(regranted);
     expect(consentPermissions(unchanged)).toEqual(permissions);
     expect((await contactRow(request, flow.session.grantJwt, peerUser.id))?.state).toBe("pending_incoming");
   } finally {

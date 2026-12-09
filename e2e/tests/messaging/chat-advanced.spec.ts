@@ -32,6 +32,7 @@ import {
   grantCapabilityEventApi,
   joinRealmMemberByInviteApi,
   resolveDefaultStrandId,
+  scanRealmStreamApi,
   sdkEventDerivedIds,
   rawSubmitSignedEventApi,
   readCommitStreamHeadApi,
@@ -564,9 +565,10 @@ test.describe("chat advanced", () => {
       const typingResponseText = await typing.text();
       expect(typing.status(), typingResponseText).toBe(200);
       const submit = JSON.parse(typingResponseText) as Record<string, unknown>;
-      expect(submit).toMatchObject({ accepted: true, realm_id: realmId });
-      expect(submit).not.toHaveProperty("kind");
-      expect(submit).not.toHaveProperty("strand_id");
+      expect(submit.outcomes).toEqual([expect.objectContaining({ accepted: true, realm_id: realmId })]);
+      const [outcome] = submit.outcomes as Array<Record<string, unknown>>;
+      expect(outcome).not.toHaveProperty("kind");
+      expect(outcome).not.toHaveProperty("strand_id");
 
       const received = envelopes.find(
         (candidate) =>
@@ -919,28 +921,34 @@ test.describe("chat advanced", () => {
     const optionB = `After backup ${stamp}`;
 
     try {
+      const aliceToken = await issueUserSession(request, aliceFlow.user);
+      const bobToken = await issueUserSession(request, bob);
+      const carolToken = await issueUserSession(request, carol);
       const realmId = await alicePage.createRealm({
         title: `S14E Poll ${stamp}`,
         discoverability: "listed",
         joinRule: "invite",
-        // content-types section 4.9 permits formal polls only in plaintext.
         mlsActivated: false,
-        seedMembers: [bob.id, carol.id],
       });
-      await Promise.all([
-        bobPage.acceptInvite(realmId),
-        carolPage.acceptInvite(realmId),
-      ]);
+      await joinRealmMemberByInviteApi(request, aliceToken, realmId, { id: bob.id, token: bobToken });
+      await joinRealmMemberByInviteApi(request, aliceToken, realmId, { id: carol.id, token: carolToken });
 
-      for (const member of [bobFlow, carolFlow]) {
-        await alicePage.grantRealmCapability(
+      for (const member of [bob, carol]) {
+        await grantCapabilityEventApi(request, aliceToken, {
+          ownerId: aliceFlow.user.id,
           realmId,
-          member.session.accountId,
-          "ak.message.create",
-        );
+          subjectId: member.id,
+          actions: ["ak.message.create"],
+        });
       }
       await gotoChat(alicePage, realmId);
-      await alicePage.page.locator(".open-poll-composer-button").click();
+      await alicePage.page.locator(".attachment-menu-button").click();
+      const attachmentMenu = alicePage.page.locator(".attachment-menu").filter({
+        has: alicePage.page.locator(".attachment-menu-poll"),
+      });
+      await expect(attachmentMenu).toBeVisible();
+      await alicePage.page.locator(".attachment-menu-poll").click();
+      await expect(attachmentMenu).toBeHidden();
       await alicePage.page.locator(".poll-question-input").fill(question);
       await alicePage.page
         .locator(".poll-option-input")
@@ -976,6 +984,9 @@ test.describe("chat advanced", () => {
       expect(sdkEventDerivedIds(originalPoll).object_id).toMatch(/^ak:message:/);
       await stepShot(alicePage.page, testInfo, "poll-created");
 
+      const bobStream = await scanRealmStreamApi(request, bobToken, realmId);
+      expect(bobStream.events.find(event => event.event_id === originalPoll.event_id),
+        "the recipient can read the exact signed poll before projecting it").toEqual(originalPoll);
       await gotoChat(bobPage, realmId);
       const bobPoll = bobPage.page
         .locator(".poll-card")
@@ -1016,7 +1027,28 @@ test.describe("chat advanced", () => {
       ).toHaveText("2");
 
       await gotoChat(alicePage, realmId);
-      await poll.locator(".poll-close-button").click();
+      const [closedPoll] = await Promise.all([
+        alicePage.page.waitForResponse(response => response.request().method() === "POST"
+          && new URL(response.url()).pathname === "/_arkret/self/events"
+          && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.poll.close"),
+          { timeout: 60_000 }),
+        poll.locator(".poll-close-button").click(),
+      ]);
+      expect(closedPoll.ok(), await closedPoll.text()).toBe(true);
+      const closure = decodeIngressEvents(closedPoll.request().postData())
+        .find(event => event.kind === "ak.poll.close")!;
+      expect(closure.scope_ref).toEqual(originalPoll.scope_ref);
+      expect(closure.payload).toEqual({
+        strand_id: (originalPoll.payload as Record<string, unknown>).strand_id,
+        poll_ref: sdkEventDerivedIds(originalPoll).object_id,
+      });
+      const closeOutcome = await closedPoll.json();
+      assertAuthoritySubmitOutcome(closeOutcome, closure, "explicit poll closure");
+      const closedStream = await scanRealmStreamApi(request, bobToken, realmId);
+      const closeIndex = closedStream.eventSlots.findIndex(event => event?.event_id === closure.event_id);
+      expect(closeIndex).toBeGreaterThanOrEqual(0);
+      expect(closedStream.eventSlots[closeIndex]).toEqual(closure);
+      expect(closedStream.commits[closeIndex]).toEqual(closeOutcome.commit);
       await expect(poll.locator(".poll-state")).toContainText(/closed/i, {
         timeout: 30_000,
       });
@@ -1026,6 +1058,11 @@ test.describe("chat advanced", () => {
       await expect(poll.locator(".poll-result-row").filter({ hasText: optionA })
         .locator(".poll-vote-count")).toHaveText("0");
       await expect(poll.locator(".poll-result-row").filter({ hasText: optionB })
+        .locator(".poll-vote-count")).toHaveText("2");
+      await bobPage.page.reload({ waitUntil: "domcontentloaded" });
+      await gotoChat(bobPage, realmId);
+      await expect(bobPoll.locator(".poll-state")).toContainText(/closed/i, { timeout: 60_000 });
+      await expect(bobPoll.locator(".poll-result-row").filter({ hasText: optionB })
         .locator(".poll-vote-count")).toHaveText("2");
       await stepShot(alicePage.page, testInfo, "poll-closed");
     } finally {
@@ -1103,14 +1140,17 @@ test.describe("chat advanced", () => {
       const captureSignal = async (response: import("@playwright/test").Response) => {
         if (response.request().method() !== "POST" || response.status() !== 200
           || new URL(response.url()).pathname !== "/_arkret/self/signal") return;
-        const receipt = await response.json().catch(() => null);
-        if (receipt?.accepted === true && receipt.realm_id === realmId
-          && /^sha256:[0-9a-f]{64}$/.test(receipt.envelope_digest)
-          && submittedSignals.size < 20) {
-          submittedSignals.set(receipt.envelope_digest, {
-            recipients: typeof receipt.dispatched_recipient_count === "number"
-              ? receipt.dispatched_recipient_count : undefined,
-          });
+        const batch = await response.json().catch(() => null);
+        if (!Array.isArray(batch?.outcomes)) return;
+        for (const receipt of batch.outcomes) {
+          if (receipt?.accepted === true && receipt.realm_id === realmId
+            && /^sha256:[0-9a-f]{64}$/.test(receipt.envelope_digest)
+            && submittedSignals.size < 20) {
+            submittedSignals.set(receipt.envelope_digest, {
+              recipients: typeof receipt.dispatched_recipient_count === "number"
+                ? receipt.dispatched_recipient_count : undefined,
+            });
+          }
         }
       };
       alicePage.page.on("response", captureSignal);
@@ -1158,7 +1198,7 @@ test.describe("chat advanced", () => {
     }
   });
 
-  test("E14.G presence state propagates online/offline within 1s after page open/close", async ({
+  test("E14.G presence appears after joining and expires after the sending page closes", async ({
     browser,
     request,
   }, testInfo) => {
@@ -1210,7 +1250,9 @@ test.describe("chat advanced", () => {
         await stepShot(alicePage.page, testInfo, "presence-online");
 
         await bobPage.close();
-        await expect(bobPresenceRow).toContainText(/offline|last seen/i, { timeout: 45_000 });
+        // Closing the page stops heartbeats. A receiver can keep the most recent
+        // session Signal until its 120-second TTL expires.
+        await expect(bobPresenceRow).toContainText(/offline|last seen/i, { timeout: 130_000 });
       });
     } finally {
       await Promise.allSettled([alicePage.close(), bobPage.page.isClosed() ? undefined : bobPage.close()]);

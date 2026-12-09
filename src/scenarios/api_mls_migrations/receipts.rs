@@ -7,6 +7,9 @@ use arkret::{
     SignalStreamFrame,
 };
 use arkret_models_collaboration::signal_plaintext::{ReadReceipt, SignalPlaintext};
+use arkret_models_collaboration::signal_operations::{
+    SignalBatchItemOutcome, SignalBatchSubmitRequestBody, SignalBatchSubmitResponseBody,
+};
 use chrono::{Duration, Utc};
 use serde_json::json;
 
@@ -287,15 +290,33 @@ pub(super) async fn deliver(
 async fn refused(
     client: &crate::harness::TestActorClient,
     signal: &SignalEnvelope,
-    status: reqwest::StatusCode,
     code: &str,
 ) -> Result<()> {
-    crate::harness::expect_api_error(
-        client.post("/_arkret/self/signal").json(signal),
-        status,
-        code,
-    )
-    .await?;
+    let batch = SignalBatchSubmitRequestBody {
+        signals: vec![signal.clone()],
+    };
+    let response: SignalBatchSubmitResponseBody = serde_json::from_value(
+        crate::harness::expect_json(
+            client.post("/_arkret/self/signal").json(&batch),
+            reqwest::StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let [SignalBatchItemOutcome::Rejected {
+        accepted: false,
+        realm_id,
+        envelope_digest,
+        error_code,
+        ..
+    }] = response.outcomes.as_slice()
+    else {
+        anyhow::bail!("expected one rejected Signal outcome: {:?}", response.outcomes);
+    };
+    ensure!(
+        realm_id == &signal.realm_id && envelope_digest == &signal.envelope_digest()?,
+        "Signal rejection did not identify the exact submitted envelope"
+    );
+    ensure!(error_code == code, "expected Signal rejection {code}, got {error_code}");
     Ok(())
 }
 
@@ -340,12 +361,11 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         &message.event_ref,
         2,
     )?;
-    too_long.expires_at = too_long.sent_at + Duration::milliseconds(30_001);
+    too_long.expires_at = too_long.sent_at + too_long.signal_class.max_ttl() + Duration::milliseconds(1);
     crate::harness::attach_signal_proof(&mut too_long, &ctx.source.key);
     refused(
         &ctx.source.client,
         &too_long,
-        reqwest::StatusCode::BAD_REQUEST,
         "signal_ttl_out_of_range",
     )
     .await?;
@@ -367,7 +387,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
     refused(
         &ctx.source.client,
         &expired,
-        reqwest::StatusCode::BAD_REQUEST,
         "param_invalid",
     )
     .await?;
@@ -385,7 +404,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
     refused(
         &ctx.source.client,
         &mismatched,
-        reqwest::StatusCode::FORBIDDEN,
         "capability_denied",
     )
     .await?;
@@ -417,7 +435,6 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
     refused(
         &outsider.client,
         &unjoined,
-        reqwest::StatusCode::FORBIDDEN,
         "signal_class_denied",
     )
     .await?;

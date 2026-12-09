@@ -153,6 +153,9 @@ param(
     # trust root and canonical bridge after provisioning gates and before the joint suite.
     [string]$PostProvisionCommand,
     [switch]$PreflightOnly,
+    # Collect browser and remaining native results after a native case fails.
+    # The runner still exits with a failure.
+    [switch]$ContinueAfterNativeFailure,
     [string]$NativeToolsEnvironmentFile,
     [switch]$RunnerSelfTest,
     [ValidateRange(1, 32)]
@@ -2751,7 +2754,8 @@ function Start-ManagedCommand {
         [Parameter(Mandatory = $true)][string]$Name,
         [Parameter(Mandatory = $true)][string]$Command,
         [Parameter(Mandatory = $true)][string]$WorkingDirectory,
-        [Parameter(Mandatory = $true)][string]$LogDirectory
+        [Parameter(Mandatory = $true)][string]$LogDirectory,
+        [switch]$AllowFailedExit
     )
 
     $stdout = Join-Path $LogDirectory "$Name.stdout.log"
@@ -2776,7 +2780,7 @@ function Start-ManagedCommand {
     if ($Name.StartsWith("prepare-", [System.StringComparison]::Ordinal)) {
         $process.WaitForExit()
         $process.Refresh()
-        if ($process.ExitCode -ne 0) {
+        if ($process.ExitCode -ne 0 -and -not $AllowFailedExit) {
             throw "preparing $Name failed (exit=$($process.ExitCode)); see $stdout and $stderr"
         }
     }
@@ -4078,6 +4082,7 @@ $storeDumpDir = Join-Path $jointDir "stores"
 $storeDumpFailures = [System.Collections.Generic.List[string]]::new()
 $exitCode = 1
 $runnerError = $null
+$nativeApiMigrationExitCode = $null
 # Preparation can fail before Directory identity setup. Cleanup and the final
 # summary still own these optional values for the entire managed lifecycle.
 $flagonIdentityDirectory = $null
@@ -6115,8 +6120,16 @@ try {
             (Quote-PsLiteral $nativeCoauth), `
             (Quote-PsLiteral (Join-Path $repoRoot "scripts/run-api-only-native-migrations.py")), `
             (Quote-PsLiteral (Join-Path $jointDir "native-api-migrations"))
+        if ($ContinueAfterNativeFailure) {
+            $apiMigrationCommand += " --keep-going"
+        }
         $apiMigrationService = Start-ManagedCommand -Name "prepare-native-api-migrations" `
-            -Command $apiMigrationCommand -WorkingDirectory $repoRoot -LogDirectory $serviceLogDir
+            -Command $apiMigrationCommand -WorkingDirectory $repoRoot -LogDirectory $serviceLogDir `
+            -AllowFailedExit:$ContinueAfterNativeFailure
+        $nativeApiMigrationExitCode = $apiMigrationService.Process.ExitCode
+        if ($nativeApiMigrationExitCode -ne 0) {
+            Write-Warning "Native API migrations failed (exit=$nativeApiMigrationExitCode); continuing to collect browser results."
+        }
         foreach ($path in @($apiMigrationService.Stdout, $apiMigrationService.Stderr)) {
             if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path | ForEach-Object { Write-Host $_ } }
         }
@@ -6250,6 +6263,9 @@ try {
                 Write-Host $safeLine
             }
             $exitCode = $LASTEXITCODE
+            if ($exitCode -eq 0 -and $nativeApiMigrationExitCode) {
+                $exitCode = $nativeApiMigrationExitCode
+            }
         }
         finally {
             if ($playwrightWriter) {
@@ -7258,6 +7274,7 @@ $summary = [pscustomobject]@{
     duration_seconds = [Math]::Round(($finishedAt - $startedAt).TotalSeconds, 2)
     exit_code = $exitCode
     runner_error = $runnerError
+    native_api_migrations_exit_code = $nativeApiMigrationExitCode
     coland_runtime = $startedColandRuntime
     coland_image = if ($startedColandRuntime -eq "docker") { $ColandImage } else { $null }
     server_count = $ServerCount
@@ -7337,6 +7354,7 @@ $summary | ConvertTo-Json -Depth 6 | Set-Content -Path $summaryJson -Encoding UT
 - finished_at: $($summary.finished_at)
 - duration_seconds: $($summary.duration_seconds)
 - exit_code: $($summary.exit_code)
+- native_api_migrations_exit_code: $($summary.native_api_migrations_exit_code)
 - coland_runtime: $($summary.coland_runtime)
 - coland_image: $($summary.coland_image)
 - server_count: $($summary.server_count)

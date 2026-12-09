@@ -204,9 +204,11 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         await foundingFlow!.page.completeRecoveryKeySetupIfPrompted(120_000);
       expect(Boolean(activeRecoveryKey), "the policy key must be saved through the product UI").toBe(true);
       const originalName = "Before device recovery";
-      const originalEvent = cut === "none" ? await writeProfileName(foundingFlow!.page, originalName) : undefined;
-
-      const avatar = cut === "none" ? await publishRecoveryAvatar(foundingFlow!.page) : undefined;
+      let publicAvatar: string | undefined;
+      if (cut === "none") {
+        await writeProfileName(foundingFlow!.page, originalName);
+        publicAvatar = await publishRecoveryAvatar(foundingFlow!.page);
+      }
       const replacement = await openFreshLoginBrowser(
         browser,
         "device-recovery-replacement",
@@ -262,8 +264,15 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
         .getByRole("textbox", { name: "Recovery Key (24 words)", exact: true }), activeRecoveryKey!);
       const createUrl = new URL("/_arkret/self/security-transactions", colandBaseUrl()).href;
       const [creation] = await Promise.all([
-        replacement.page.waitForResponse(response => response.url() === createUrl
-          && response.request().method() === "POST", { timeout: 120_000 }),
+        Promise.race([
+          replacement.page.waitForResponse(response => response.url() === createUrl
+            && response.request().method() === "POST", { timeout: 120_000 }),
+          recoveryStatus.filter({ hasText: "Recovery could not finish:" })
+            .waitFor({ state: "visible", timeout: 120_000 })
+            .then(async () => {
+              throw new Error(`${await recoveryStatus.textContent()}; observed ${JSON.stringify(responses)}`);
+            }),
+        ]),
         recoveryPanel.getByRole("button", { name: "Authorize this device" }).click(),
       ]);
       expect(creation.ok()).toBe(true);
@@ -314,7 +323,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       expectSuccessfulPathMatch(
         responses,
         "POST",
-        /^\/_arkret\/root\/identity\/recovery-sessions\/[^/]+\/proofs$/,
+        /^\/_arkret\/self\/recovery-sessions\/[^/]+\/proofs$/,
       );
       const createPath = /^\/_arkret\/self\/security-transactions$/;
       expectExactlyOnePathMatch(responses, "POST", createPath);
@@ -325,7 +334,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       if (cut !== "none") {
         expect(completionRequests).toHaveLength(2);
         expect(completionRequests[1] === completionRequests[0]).toBe(true);
-        expectExactlyOnePathMatch(responses, "POST", /^\/_arkret\/root\/identity\/recovery-sessions$/);
+        expectExactlyOnePathMatch(responses, "POST", /^\/_arkret\/self\/recovery-sessions$/);
       }
 
       // Both re-anchor Events are admitted by the atomic create.
@@ -393,16 +402,26 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
             if (await unlockDialog.isVisible()) throw error;
           }
         });
-        const restoredCount = await verifyHistoryAfterReload(replacement, activeRecoveryKey!, originalName, originalEvent!, avatar!);
+        // Public Profile writes are PCR control facts under 1020, separate
+        // from the replacement device's encrypted history inventory.
+        await openSettingsSection(replacement, "encryption");
+        await expect(replacement.page.locator(".settings-personal-history"))
+          .toContainText(/opened and saved 0\/0 personal originals\./);
+        await openSettingsSection(replacement, "account");
+        const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
+        const currentAvatar = replacement.page.locator(".settings-avatar-preview img");
+        await expect(displayName).toHaveValue(originalName, { timeout: 60_000 });
+        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
+        await writeProfileName(replacement, "After device recovery");
+        await replacement.page.reload({ waitUntil: "domcontentloaded" });
+        await expect(displayName).toHaveValue("After device recovery", { timeout: 120_000 });
         await replacement.gotoHome();
         await hardLogoutViaAccountPage(replacement);
         await serverLoginViaCoauth(replacement.page, account);
         expect(await configuredDeviceId(replacement.page)).toBe(replacementDeviceId);
-        await openSettingsSection(replacement, "encryption");
-        await expect(replacement.page.locator(".settings-personal-history")).toContainText(restoredCount, { timeout: 120_000 });
         await openSettingsSection(replacement, "account");
-        const displayName = replacement.page.getByRole("textbox", { name: "Display name", exact: true });
         await expect(displayName).toHaveValue("After device recovery", { timeout: 60_000 });
+        await expect(currentAvatar).toHaveAttribute("src", publicAvatar!, { timeout: 60_000 });
         await writeProfileName(replacement, "After recovery sign-in");
         await replacement.page.reload({ waitUntil: "domcontentloaded" });
         await expect(displayName).toHaveValue("After recovery sign-in", { timeout: 120_000 });
@@ -468,78 +487,12 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   expect(published.ok()).toBe(true);
   const event = published.request().postDataJSON().event;
   expect((await published.json()).commit?.event_ref).toBe(event.event_id);
-  const blob = event.payload.patch.avatar_blob_ref.value;
+  const avatar = event.payload.patch.avatar_blob_ref;
+  const blob = typeof avatar === "string" ? avatar : avatar?.$op === "set" ? avatar.value : undefined;
   expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);
-  return { event: event.event_id as string, blob: blob as string };
-}
-
-async function verifyHistoryAfterReload(user: JointUserPage, words: string, originalName: string, originalEvent: string, avatar: { event: string; blob: string }) {
-  await openSettingsSection(user, "encryption");
-  const panel = user.page.locator(".settings-personal-history");
-  const restore = panel.locator(".restore-personal-history");
-  await expect(async () => {
-    await panel.locator(".refresh-personal-history").click();
-    await expect(panel).toContainText(/opened and saved \d+\/[1-9]\d* personal originals\./, { timeout: 5_000 });
-  }).toPass({ timeout: 120_000, intervals: [2_000, 5_000] });
-  // Cut only delivery of the exact original already accepted by the Station.
-  const originalPath = (url: URL) => decodeURIComponent(url.pathname) === `/_arkret/self/committed-events/${originalEvent}`;
-  let withheld = 0;
-  await user.page.route(originalPath, async route => {
-    if (route.request().method() !== "GET") return route.continue();
-    withheld++;
-    await route.abort("failed");
-  });
-  try {
-    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
-    await restore.click();
-    await expect(panel).toContainText(`Could not read personal original ${originalEvent}.`, { timeout: 120_000 });
-    expect(withheld).toBeGreaterThan(0);
-  } finally {
-    await user.page.unroute(originalPath);
-  }
-  await panel.locator(".refresh-personal-history").click();
-  const incomplete = /opened and saved (\d+)\/([1-9]\d*) personal originals\./;
-  await expect(panel).toContainText(incomplete, { timeout: 120_000 });
-  const [, saved, total] = (await panel.innerText()).match(incomplete)!;
-  expect(Number(saved)).toBeLessThan(Number(total));
-  const blobPath = (url: URL) =>
-    url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === avatar.blob;
-  await user.page.route(blobPath, route => route.abort("failed"));
-  try {
-    await enterSecretText(user.page, panel.locator("input[type=password]"), words);
-    await restore.click();
-    await expect(panel).toContainText(`Could not read Blob ${avatar.blob} for personal original ${avatar.event}.`, { timeout: 120_000 });
-    await panel.locator(".refresh-personal-history").click();
-    await expect(panel).toContainText(incomplete, { timeout: 120_000 });
-    const [, afterBlob, sameTotal] = (await panel.innerText()).match(incomplete)!;
-    expect(Number(afterBlob)).toBeGreaterThan(Number(saved));
-    expect(sameTotal).toBe(total);
-    expect(Number(afterBlob)).toBeLessThan(Number(total));
-  } finally {
-    await user.page.unroute(blobPath);
-  }
-  await enterSecretText(user.page, panel.locator("input[type=password]"), words);
-  await restore.click();
-  const complete = /opened and saved ([1-9]\d*)\/\1 personal originals\./;
-  await expect(panel).toContainText(complete, { timeout: 180_000 });
-  const before = (await panel.innerText()).match(complete)![0];
-  const cdp = await user.page.context().newCDPSession(user.page);
-  try {
-    await cdp.send("Network.enable");
-    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
-    await user.page.reload({ waitUntil: "domcontentloaded" });
-    await expect(panel).toContainText(before, { timeout: 120_000 });
-    await openSettingsSection(user, "account");
-    const field = user.page.getByRole("textbox", { name: "Display name", exact: true });
-    await expect(field).toHaveValue(originalName, { timeout: 60_000 });
-    const newName = "After device recovery";
-    await writeProfileName(user, newName);
-    await user.page.reload({ waitUntil: "domcontentloaded" });
-    await expect(field).toHaveValue(newName, { timeout: 120_000 });
-    return before;
-  } finally {
-    await cdp.detach();
-  }
+  const image = user.page.locator(".settings-avatar-preview img");
+  await expect(image).toHaveAttribute("src", /^data:image\//);
+  return (await image.getAttribute("src"))!;
 }
 
 async function openFreshLoginBrowser(

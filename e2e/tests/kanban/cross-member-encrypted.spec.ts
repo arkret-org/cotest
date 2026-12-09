@@ -719,11 +719,10 @@ async function openPendingTimeline(reader: JointUserPage, realmId: string): Prom
 }
 
 test.describe("cross-member encrypted kanban @fully-implemented", () => {
-  for (const cut of ["none", "create_response_loss", "device_evidence_unavailable", "public_blob_response_loss", "genesis_response_loss", "artifact_install_failure", "ready_publish_failure", "genesis_superseded", "genesis_rejected", "genesis_rejected_winner", "genesis_rejected_accepted", "quarantine_record", "quarantine_private", "quarantine_queue", "quarantine_index", "quarantine_write_failure"] as const) {
+  for (const cut of ["none", "create_response_loss", "device_evidence_unavailable", "genesis_response_loss", "artifact_install_failure", "ready_publish_failure", "genesis_superseded", "genesis_rejected", "genesis_rejected_winner", "genesis_rejected_accepted", "quarantine_record", "quarantine_private", "quarantine_queue", "quarantine_index", "quarantine_write_failure"] as const) {
   const quarantineCut = cut.startsWith("quarantine_");
   const loseCreateResponse = cut === "create_response_loss";
   const loseDeviceEvidence = cut === "device_evidence_unavailable";
-  const loseBlobResponse = cut === "public_blob_response_loss";
   const loseGenesisResponse = cut === "genesis_response_loss";
   const failArtifactInstall = cut === "artifact_install_failure";
   const failReadyPublish = cut === "ready_publish_failure";
@@ -735,7 +734,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
   test("creator E2EE plaintext cache is encrypted in IndexedDB and survives reload" +
     (loseCreateResponse ? "; recovers accepted-create response loss before epoch zero" : "") +
     (loseDeviceEvidence ? "; Device evidence unavailable keeps acceptance before randomness" : "") +
-    (loseBlobResponse ? "; restores epoch-zero unit after public blob response loss" : "") +
     (loseGenesisResponse ? "; reconciles exact accepted Genesis after response loss and unavailable query" : "") +
     (failArtifactInstall ? "; retries the whole accepted artifact install after durable write failure" : "") +
     (failReadyPublish ? "; publishes ready and its send-gate index atomically after durable write failure" : "") +
@@ -788,7 +786,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
     let cutActive = loseCreateResponse;
     let deviceCutActive = loseDeviceEvidence;
     let deviceCutSeen = false;
-    let blobCutActive = loseBlobResponse;
     let epochUnitAtCut: Record<string, any> | undefined;
     let genesisCutActive = loseGenesisResponse;
     let acceptedGenesisAtCut: Record<string, any> | undefined;
@@ -832,37 +829,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       }
       await route.continue();
     });
-    await creator.page.route(/\/_arkret\/self\/blob\/upload(?:\?.*)?$/, async (route) => {
-      if (blobCutActive && epochUnitAtCut) {
-        await route.abort("connectionfailed");
-        return;
-      }
-      const record = (await readCreatorRecords(creator.page)).find((value) =>
-        value.epoch_zero && submittedCreateIds.has(value.intent.scope_create_event_id));
-      const body = route.request().postDataBuffer();
-      if (!record || !body || (!body.includes(Buffer.from(record.epoch_zero.group_info_bytes)) && !body.includes(Buffer.from(record.epoch_zero.ratchet_tree_bytes)))) {
-        await route.continue();
-        return;
-      }
-      expect(record.state, "the complete recovery unit must precede public blob observability").toMatch(/^(epoch0_state_persisted|genesis_queued|genesis_accepted|artifacts_converged|ready)$/);
-      expect(record.epoch_zero.encrypted_private_state.length).toBeGreaterThan(0);
-      if (blobCutActive) {
-        if (!epochUnitAtCut) {
-          const response = await route.fetch();
-          expect(response.ok(), "the real blob store must persist material before response loss").toBe(true);
-          const outcome = await response.json();
-          expect([record.epoch_zero.unsigned_genesis.event.payload.group_info_ref,
-            record.epoch_zero.unsigned_genesis.event.payload.ratchet_tree_ref]).toContain(outcome.blob_ref);
-          epochUnitAtCut = record.epoch_zero;
-          intentAtCut = record.intent;
-          cutRealmId = record.intent.effective_scope.realm_id;
-        }
-        await route.abort("connectionfailed");
-        return;
-      }
-      if (epochUnitAtCut) expect(record.epoch_zero).toEqual(epochUnitAtCut);
-      await route.continue();
-    });
     await creator.page.route(/\/_arkret\/self\/events(?:\?.*)?$/, async (route) => {
       const payload = route.request().postDataJSON() as Record<string, any>;
       const create = payload.events?.[0]?.event;
@@ -874,6 +840,11 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         expect(record, "Genesis submission must retain its formal durable creator record").toBeDefined();
         submittedGenesisIds.add(payload.event.event_id);
         expect(record!.state).toBe("genesis_queued");
+        expect(record!.epoch_zero.encrypted_private_state.length).toBeGreaterThan(0);
+        expect(payload.mls_group_state_material).toEqual({
+          group_info_base64url: Buffer.from(record!.epoch_zero.group_info_bytes).toString("base64url"),
+          ratchet_tree_base64url: Buffer.from(record!.epoch_zero.ratchet_tree_bytes).toString("base64url"),
+        });
         const unsigned = { ...payload.event };
         delete unsigned.producer_proof;
         expect(record!.epoch_zero.unsigned_genesis.event).toEqual(unsigned);
@@ -1026,7 +997,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           };
         }, failArtifactInstall ? "artifacts_converged" : "ready");
       }
-      if (loseCreateResponse || loseDeviceEvidence || loseBlobResponse || loseGenesisResponse || failLocalPublication || competingGenesisWins || rejectGenesis) {
+      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication || competingGenesisWins || rejectGenesis) {
         // Submit through the real wizard, then destroy its runtime at the
         // accepted-create response or current Device evidence boundary.
         await creator.gotoSetup();
@@ -1324,12 +1295,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(before!.state).toBe("realm_accepted");
           expect(before!.governance_evidence).toBeUndefined();
         }
-        if (loseBlobResponse) {
-          const before = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId);
-          expect(before!.state).toBe("epoch0_state_persisted");
-          expect(before!.queued_genesis).toBeUndefined();
-          expect(before!.epoch_zero).toEqual(epochUnitAtCut);
-        }
         if (loseGenesisResponse) {
           const before = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!;
           expect(before.state).toBe("genesis_queued");
@@ -1340,11 +1305,10 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(submittedGenesisIds.size, "the crash cut precedes every Genesis submission").toBe(0);
         }
         realmId = cutRealmId!;
-        await stepShot(creator.page, testInfo, loseGenesisResponse ? "A-genesis-response-and-query-lost" : loseBlobResponse ? "A-public-blob-response-lost" : loseDeviceEvidence ? "A-device-evidence-unavailable" : "A-accepted-create-response-lost");
+        await stepShot(creator.page, testInfo, loseGenesisResponse ? "A-genesis-response-and-query-lost" : loseDeviceEvidence ? "A-device-evidence-unavailable" : "A-accepted-create-response-lost");
         await creator.page.goto(`/chat/${encodeURIComponent(realmId)}`, { waitUntil: "domcontentloaded" });
         cutActive = false;
         deviceCutActive = false;
-        blobCutActive = false;
         genesisCutActive = false;
       } else {
         realmId = await creator.createRealm(createOptions);
@@ -1354,7 +1318,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         (intent) => intent.effective_scope.realm_id === realmId,
       );
       expect(intentBeforeReload).toBeDefined();
-      if (loseCreateResponse || loseDeviceEvidence || loseBlobResponse || loseGenesisResponse || failLocalPublication) expect(intentBeforeReload).toEqual(intentAtCut);
+      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication) expect(intentBeforeReload).toEqual(intentAtCut);
       const boardId = await buildEncryptedBoardListCard(
         creator.page,
         realmId,
@@ -1362,7 +1326,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         listTitle,
         cardTitle,
         true,
-        (loseCreateResponse || loseDeviceEvidence || loseBlobResponse || loseGenesisResponse || failLocalPublication)
+        (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication)
           ? { request, session: creatorSession, originalIntent: intentAtCut!,
           submittedCreateIds, submittedGenesisIds } : undefined,
       );
@@ -1371,7 +1335,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         cardTitle,
         privateDescription,
       );
-      if (loseCreateResponse || loseDeviceEvidence || loseBlobResponse || loseGenesisResponse || failLocalPublication) {
+      if (loseCreateResponse || loseDeviceEvidence || loseGenesisResponse || failLocalPublication) {
         expect(submittedGenesisIds.size, "background recovery must author one Genesis for the original scope").toBe(1);
         expect(submittedCreateIds.size).toBe(1);
       }
