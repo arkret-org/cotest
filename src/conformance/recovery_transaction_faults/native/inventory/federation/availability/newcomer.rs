@@ -71,6 +71,31 @@ pub(super) async fn run(
     third: &ActualAgentDeployment,
     lag: crate::harness::ScanGapControl,
 ) -> Result<()> {
+    // The post-expiry exchange is the newcomer's first send. Fix its recovery
+    // policy while the onboarding session is still fresh, before the test waits
+    // out the signed reservation on the real clock.
+    let principal = home
+        .controller
+        .principal
+        .as_ref()
+        .context("newcomer custody")?;
+    let method = arkret::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let sdk = home.controller.sdk();
+    let own_station = sdk
+        .own_station_result_client()?
+        .context("newcomer native session")?;
+    crate::harness::heap_future(|| {
+        crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
+            &home.controller,
+            &home.account,
+            principal,
+            &method,
+            &own_station.binding().trust_domain,
+        )
+    })
+    .await?;
+
     let newcomer_keys = tempfile::tempdir()?;
     let mut outcomes = Vec::new();
     for leave in [true, false] {
