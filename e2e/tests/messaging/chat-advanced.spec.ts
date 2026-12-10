@@ -1074,6 +1074,134 @@ test.describe("chat advanced", () => {
     }
   });
 
+  test("E14.3 encrypted poll close converges on two Inkson clients after reload", async ({
+    browser,
+    request,
+  }, testInfo) => {
+    test.setTimeout(480_000);
+    const stamp = Date.now();
+    const [aliceFlow, bobFlow] = await Promise.all([
+      openDpopUserPage(browser, request, `s143-alice-${stamp}`),
+      openDpopUserPage(browser, request, `s143-bob-${stamp}`),
+    ]);
+    if (!aliceFlow || !bobFlow) {
+      await Promise.allSettled([aliceFlow?.page.close(), bobFlow?.page.close()]);
+      assertJointStackNotRequired("encrypted poll DPoP login");
+      test.skip(true, "coauth DPoP session-grant login is unavailable");
+      return;
+    }
+    const alice = aliceFlow.page;
+    const bob = bobFlow.page;
+    const question = `Choose a deployment window ${stamp}`;
+    const yes = `Now ${stamp}`;
+    const no = `Later ${stamp}`;
+
+    try {
+      for (const flow of [aliceFlow, bobFlow]) {
+        expect(flow.session.recoveryKey, "E2EE login retained the Recovery Key").toBeTruthy();
+        await flow.page.completeMlsAccountRecoveryIfPrompted(flow.session.recoveryKey!);
+      }
+      const realm = await alice.createRealm({
+        title: `S14.3 E2EE Poll ${stamp}`,
+        discoverability: "listed",
+        joinRule: "invite",
+        historyAccess: "since_join",
+        mlsActivated: true,
+        seedMembers: [bobFlow.user.id],
+      });
+      await alice.completeMlsAccountRecoveryIfPrompted(aliceFlow.session.recoveryKey!);
+      await acceptPrivateRealmInvitation(alice, bob, realm);
+      await bob.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
+      const aliceToken = await issueUserSession(request, aliceFlow.user);
+      await grantCapabilityEventApi(request, aliceToken, {
+        ownerId: aliceFlow.user.id,
+        realmId: realm,
+        subjectId: bobFlow.user.id,
+        actions: ["ak.message.create"],
+      });
+      await Promise.all([gotoChat(alice, realm), gotoChat(bob, realm)]);
+
+      const captureAccepted = async (client: JointUserPage, kind: string, click: () => Promise<void>) => {
+        const [response] = await Promise.all([
+          client.page.waitForResponse(candidate => candidate.request().method() === "POST"
+            && new URL(candidate.url()).pathname === "/_arkret/self/events"
+            && decodeIngressEvents(candidate.request().postData()).some(event => event.kind === kind && event.realm_id === realm),
+            { timeout: 90_000 }),
+          click(),
+        ]);
+        expect(response.ok(), await response.text()).toBe(true);
+        const event = decodeIngressEvents(response.request().postData())
+          .find(candidate => candidate.kind === kind && candidate.realm_id === realm)!;
+        if (!event.payload) throw new Error(`Accepted encrypted poll ${kind} lacks its signed payload`);
+        const outcome = await response.json() as Record<string, unknown>;
+        expect(outcome.status).toBe("committed");
+        assertAuthoritySubmitOutcome(outcome, event, `encrypted poll ${kind}`);
+        return { event, outcome, payload: event.payload };
+      };
+      const card = (client: JointUserPage) => client.page.locator(".poll-card")
+        .filter({ hasText: question }).first();
+      const votesFor = (client: JointUserPage, answer: string) => card(client)
+        .locator(".poll-result-row").filter({ hasText: answer }).locator(".poll-vote-count");
+
+      await alice.page.locator(".attachment-menu-button").click();
+      await alice.page.locator(".attachment-menu-poll").click();
+      await alice.page.locator(".poll-question-input").fill(question);
+      await alice.page.locator(".poll-option-input").nth(0).fill(yes);
+      await alice.page.locator(".poll-option-input").nth(1).fill(no);
+      const { event: poll, payload: pollPayload } = await captureAccepted(alice, "ak.message.create", () =>
+        alice.page.locator(".send-poll-button").click());
+      expect(pollPayload.encrypted_content).toBeTruthy();
+      expect(pollPayload.content).toBeUndefined();
+      expect(JSON.stringify(pollPayload)).not.toContain(question);
+      const pollRef = sdkEventDerivedIds(poll).object_id;
+      expect(pollRef).toMatch(/^ak:message:/);
+
+      await expect(card(bob)).toBeVisible({ timeout: 90_000 });
+      const { payload: votePayload } = await captureAccepted(bob, "ak.message.create", () =>
+        card(bob).locator(".poll-option").filter({ hasText: no }).click());
+      expect(votePayload.encrypted_content).toBeTruthy();
+      expect(votePayload.content).toBeUndefined();
+      expect(votePayload.poll_response_heads).toBeUndefined();
+      expect(JSON.stringify(votePayload)).not.toContain(pollRef);
+      await expect(votesFor(alice, no)).toHaveText("1", { timeout: 90_000 });
+
+      const { event: close, outcome, payload: closePayload } = await captureAccepted(alice, "ak.poll.close", () =>
+        card(alice).locator(".poll-close-button").click());
+      expect(close.scope_ref).toEqual(poll.scope_ref);
+      expect(closePayload.strand_id).toBe(pollPayload.strand_id);
+      expect(closePayload.encrypted_content).toMatchObject({
+        content_type: "application/vnd.arkret.poll-close+json",
+      });
+      expect(Object.keys(closePayload).sort()).toEqual(["encrypted_content", "strand_id"]);
+      expect(JSON.stringify(closePayload)).not.toContain(pollRef);
+      const bobToken = await issueUserSession(request, bobFlow.user);
+      const stream = await scanRealmStreamApi(request, bobToken, realm);
+      const closeIndex = stream.eventSlots.findIndex(event => event?.event_id === close.event_id);
+      expect(closeIndex).toBeGreaterThanOrEqual(0);
+      expect(stream.eventSlots[closeIndex]).toEqual(close);
+      expect(stream.commits[closeIndex]).toEqual(outcome.commit);
+
+      const checkClosed = async (client: JointUserPage) => {
+        await expect(card(client).locator(".poll-state")).toContainText(/closed/i, { timeout: 90_000 });
+        await expect(card(client).locator(".poll-option")).toHaveCount(0);
+        await expect(votesFor(client, yes)).toHaveText("0");
+        await expect(votesFor(client, no)).toHaveText("1");
+      };
+      await Promise.all([checkClosed(alice), checkClosed(bob)]);
+      await Promise.all([alice, bob].map(async client => {
+        await client.page.reload({ waitUntil: "domcontentloaded" });
+        await gotoChat(client, realm);
+        await checkClosed(client);
+      }));
+      await Promise.all([
+        stepShot(alice.page, testInfo, "encrypted-poll-closed-alice"),
+        stepShot(bob.page, testInfo, "encrypted-poll-closed-bob"),
+      ]);
+    } finally {
+      await Promise.allSettled([alice.close(), bob.close()]);
+    }
+  });
+
   test("E14.F typing indicator (ak.typing ephemeral) appears in peer view within 1s and clears after ttl_ms=5000", async ({
     browser,
     request,

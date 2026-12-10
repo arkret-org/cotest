@@ -68,8 +68,8 @@
 19. Bob、Carol 加入后，由 Alice 分别授予 `ak.message.create`。成员身份本身不授予发送或投票权限。
 20. Bob 发送标准 Message，Content Block 为 `ak.content.poll.response`，其中 `poll_response.poll_ref` 是原投票的 Message ID，`selections` 是 answer ID 数组。
 21. Bob 从选项 A 改选 B，Carol 选 B；精确断言 `poll-vote-count` 的 A=0、B=2，不匹配包含时间戳的选项整行。
-22. v1 只允许明文 `payload.content` 中的正式 poll／response；不得放入 `encrypted_content`，也不得为投票降级 E2EE scope。Alice 的卡片须取得正式 Message ID 和已验证的 open 状态后才进入成员投票流程，不能把本地乐观卡片视为接受结果。
-23. 当前“Close poll”只关闭本地卡片控件。v1 没有关闭投票的 wire carrier；该 UI 操作不声称改变其他客户端或服务端的投票权限，也不以其拒绝迟到的合法 response。
+22. 此处在明文 Realm 使用 `payload.content`。Alice 的卡片取得正式 Message ID 和已验证的 open 状态后，成员才开始投票。E14.3 覆盖 MLS Realm 的加密分支。
+23. Alice 通过客户端提交 `ak.poll.close` 并等待 Station 接纳。Bob 和 Carol 看到卡片关闭，重载后仍显示同一票数。
 
 ### Phase F — Typing indicator (ephemeral)
 
@@ -100,15 +100,15 @@
 
 - **E14.1 reaction 并发竞态**:alice 和 bob 同时对 `M1` 加 + 撤 → OR-Set 仍正确(spec §8.5)
 - **E14.2 E2EE mention 隐私**:真实 MLS mention 只保留在密文内，Bob 本地解密可读；服务端 Event 不含 Bob 主体或正文明文，不携带专用 mention 路由字段。携带旧 mention sidecar 字段的请求必须 schema reject 且不发布 Event（push-notifications.md §4.5）。
-- **E14.3 poll closed**:本地关闭后隐藏该客户端的选项按钮；v1 不存在关闭 carrier，不能据此断言 reducer 拒绝合法迟到 vote
+- **E14.3 E2EE 封票**。两位通过 DPoP 登录的 Inkson 用户加入同一 MLS 群。Alice 建立投票，Bob 投一票，Alice 提交加密 `ak.poll.close`。Station 接纳专用媒体类型和 `encrypted_content`，封票引用只在密文中出现。Bob 读回同一 Event 与 Commit，两端封票后禁用投票，重载仍显示相同票数。
 - **E14.4 max_selection_count > 1**:多选 poll;一个 actor 可选 2 个 option;断言计数正确
 - **E14.5 typing 在 redact 后**:bob 发了消息后 redact;typing 指示不应"复活"
 - **E14.6 presence 隐私**:carol 在 client preferences 关 presence broadcast → 即使她在线,alice 看到的是 unknown / offline
 
 ## Implementation notes
 
-- **coland 缺口**:`ak.content.poll{,.response}`、`ak.relation.mention`、`ak.typing` / `ak.presence` ephemeral channel — 实现度未知;reactions(OR-Set)应该已有。v1 禁止专用 mention sidecar/hash 路由。
-- **inkson 缺口**:poll UI(`poll-option-button`、`poll-close-button`、`poll-vote-count`)、typing indicator、presence indicator — 这些 testid 未确认存在
+- **coland 缺口**:`ak.relation.mention`、`ak.typing` / `ak.presence` ephemeral channel — 实现度未知;reactions(OR-Set)应该已有。v1 禁止专用 mention sidecar/hash 路由。
+- **inkson 缺口**:typing indicator、presence indicator 的 testid 未确认存在。
 - **测试侧**:典型测 typing 需要"无 send" 状态;Playwright 用 `composer-input.fill()` 不 click send,等 N ms 然后查 alice 视图
 
 ## 总耗时预估

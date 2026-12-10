@@ -7,7 +7,7 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 |---|---:|---:|---:|---:|
 | UJ-A - First login and multi-device recovery | 35 | 35 | 100.0% | 0 |
 | UJ-B - Workspace creation, invites, and archive visibility | 5 | 5 | 100.0% | 0 |
-| UJ-C - Daily messaging, edits, reactions, receipts, and mentions | 28 | 28 | 100.0% | 0 |
+| UJ-C - Daily messaging, edits, reactions, receipts, and mentions | 29 | 29 | 100.0% | 0 |
 | UJ-D - Encrypted realm lifecycle and cross-device decrypt | 8 | 8 | 100.0% | 0 |
 | UJ-E - Federation and cross-domain collaboration | 20 | 20 | 100.0% | 0 |
 | UJ-F - Kanban collaboration and concurrent work | 39 | 39 | 100.0% | 0 |
@@ -47,7 +47,7 @@ This static inventory does not claim runtime verification; use an Arkret Joint P
 | spec | mapping | implemented | promised | blocking |
 |---|---|---:|---:|---:|
 | discovery/notifications | domain-fallback | 2 | 2 | 0 |
-| messaging/chat-advanced | domain-fallback | 11 | 11 | 0 |
+| messaging/chat-advanced | domain-fallback | 12 | 12 | 0 |
 | messaging/current-index-capacity | domain-fallback | 1 | 1 | 0 |
 | messaging/local-search-authorization | domain-fallback | 1 | 1 | 0 |
 | messaging/local-search-crypto | domain-fallback | 2 | 2 | 0 |
