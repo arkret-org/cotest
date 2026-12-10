@@ -40,6 +40,11 @@ fn applet_authority_executes_the_registered_realm_actor_successor() -> Result<()
 }
 
 #[test]
+fn release_blocking_event_vectors_run_the_spec_reference_executor() -> Result<()> {
+    cotest::conformance::run_release_blocking_event_behavior_suite()
+}
+
+#[test]
 fn applet_install_authoring_uses_current_realm_actor_approval_contracts() -> Result<()> {
     cotest::conformance::run_applet_install_authoring_suite()
 }

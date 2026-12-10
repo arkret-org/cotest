@@ -1430,26 +1430,38 @@ async fn run_durable_account_round(
 
 /// Plaintext poll admission and revision history on the real authority stream.
 pub async fn run_plaintext_poll_revision_live() -> Result<()> {
-    let label = "plaintext-poll-revision";
-    let Some(database) = database(label)? else {
-        return Ok(());
+    use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
+        actual_agent_deployment_configured, additional_controller,
     };
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(group) = TestServerGroup::try_multi_external_with_node_envs(
-        label,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    else {
-        return skip_or_fail(label, "prebuilt Coland unavailable");
-    };
-    let station = group.server(0);
-    let (alice, account) =
-        standard_client(station, &coauth, "poll-revision-alice", SAME_STATION_DEVICE).await?;
+
+    let deployment =
+        actual_agent_deployment_configured("plaintext-poll-revision", false, Some(10), &[])
+            .await?;
+    let station = &deployment.station;
+    let alice = deployment.controller.clone();
+    let account = deployment.account.clone();
+    let alice_device = alice.device_id.as_str();
     let realm = create_public_realm(&alice, "Durable poll revisions", &[station]).await?;
+    let bob = additional_controller(&deployment, "poll-revision-bob", SECOND_MEMBER_DEVICE).await?;
+    let bob_account = AccountId::new(
+        bob.principal.as_ref().context("poll participant principal")?.core_id.clone(),
+        station.service_id().clone(),
+    );
+    let join = bob
+        .author_event(
+            &realm,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &realm,
+                bob_account.clone(),
+                MembershipPayloadState::Join,
+                "second poll participant",
+            )?,
+        )
+        .await?;
+    submit_and_expect_commit(&bob, &bob_account, SECOND_MEMBER_DEVICE, &join).await?;
+    grant_realm_actions(&alice, station, &realm, &bob_account, &[EventKind::PollClose.as_str()])
+        .await?;
     let strand = alice.default_strand_id(&realm)?;
     let definition = alice
         .author_event(
@@ -1465,7 +1477,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )
         .await?;
     let original_commit =
-        submit_and_expect_commit(&alice, &account, SAME_STATION_DEVICE, &definition).await?;
+        submit_and_expect_commit(&alice, &account, alice_device, &definition).await?;
     let poll_ref = arkret_wire::MessageId::from_event_id(&definition.event_id);
     let response_payload = |selections: Value, heads: Value| {
         let content =
@@ -1491,7 +1503,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )
         .await?;
     let first_commit =
-        submit_and_expect_commit(&alice, &account, SAME_STATION_DEVICE, &first).await?;
+        submit_and_expect_commit(&alice, &account, alice_device, &first).await?;
     let replacement = alice
         .author_event(
             &realm,
@@ -1503,7 +1515,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )
         .await?;
     let replacement_commit =
-        submit_and_expect_commit(&alice, &account, SAME_STATION_DEVICE, &replacement).await?;
+        submit_and_expect_commit(&alice, &account, alice_device, &replacement).await?;
     let replay_request = arkret_wire::AuthoritySubmitRequestBody::Event(
         arkret_wire::EventAdmissionSubmission::new(replacement.clone()),
     );
@@ -1584,12 +1596,40 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )
         .await?;
     let last_commit =
-        submit_and_expect_commit(&alice, &account, SAME_STATION_DEVICE, &last).await?;
+        submit_and_expect_commit(&alice, &account, alice_device, &last).await?;
     ensure!(first_commit.stream_position == original_commit.stream_position + 1);
     ensure!(replacement_commit.stream_position == first_commit.stream_position + 1);
     ensure!(
         last_commit.stream_position == replacement_commit.stream_position + 1,
         "refused polls or exact replay mutated the authority stream"
+    );
+    let close_payload = json!({"strand_id": strand, "poll_ref": poll_ref});
+    let refused_close = bob
+        .author_event(&realm, EventKind::PollClose.as_str(), close_payload.clone())
+        .await?;
+    let close_request = arkret_wire::AuthoritySubmitRequestBody::Event(
+        arkret_wire::EventAdmissionSubmission::new(refused_close.clone()),
+    );
+    let problem = expect_api_error(
+        bob.post("/_arkret/self/events").json(&close_request),
+        StatusCode::FORBIDDEN,
+        "capability_denied",
+    )
+    .await?;
+    ensure!(
+        problem.extensions.get("reason_code").and_then(Value::as_str)
+            == Some("poll_close_not_creator"),
+        "the non-creator close did not reach the poll creator check"
+    );
+    ensure_absent_from_stream(&alice, &realm, &refused_close.event_id).await?;
+    refused_ids.push(refused_close.event_id.to_string());
+    let close = alice
+        .author_event(&realm, EventKind::PollClose.as_str(), close_payload)
+        .await?;
+    let close_commit = submit_and_expect_commit(&alice, &account, alice_device, &close).await?;
+    ensure!(
+        close_commit.stream_position == last_commit.stream_position + 1,
+        "the refused close advanced the authority stream"
     );
     let stream_ref = CommitStreamRef::Realm {
         realm_id: RealmId::new(realm.clone())?,
@@ -1631,7 +1671,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     ensure!(
         replica
             .verified_head(&stream_ref)
-            .is_some_and(|head| head.commit_id == last_commit.commit_id)
+            .is_some_and(|head| head.commit_id == close_commit.commit_id)
     );
     let responses = [&first, &replacement, &last];
     let response_refs = page
@@ -1703,7 +1743,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )?;
         set.insert(response)?;
     }
-    let database_url = database.connect_url.clone();
+    let database_url = station.owned_database_url().context("native Poll database")?.to_owned();
     let poll_event_id = definition.event_id.to_string();
     let last_event_id = last.event_id.to_string();
     let last_commit_id = last_commit.commit_id.to_string();

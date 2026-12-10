@@ -12,6 +12,7 @@ use anyhow::{Result, anyhow, ensure};
 use cotest_suite_evidence::{CaseRef, DecisionPointGap, audit_decision_points};
 use serde_json::Value;
 
+use super::release_blocking_event_behavior::RELEASE_BLOCKING_EVENT_BEHAVIOR_ENTRYPOINT;
 use super::test_material_rejection::run_test_material_rejection_suite;
 use super::{
     ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT, ACTOR_PRIVATE_EVENTS_SUBMIT_ENTRYPOINT,
@@ -386,6 +387,10 @@ const RUNNERS: &[(&str, Runner)] = &[
     (
         ACCOUNT_STATUS_ENTRYPOINT,
         Runner::EvidenceMapped(run_account_status_issuer_ledger_vector),
+    ),
+    (
+        RELEASE_BLOCKING_EVENT_BEHAVIOR_ENTRYPOINT,
+        Runner::EvidenceMapped(super::run_release_blocking_event_behavior_suite),
     ),
     (
         CURSOR_NEGATIVE_ENTRYPOINT,

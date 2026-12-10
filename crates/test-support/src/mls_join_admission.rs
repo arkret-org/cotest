@@ -88,7 +88,7 @@ pub fn reservation(input: Value) -> Result<Value> {
         issued_at: now,
         expires_at: now + chrono::Duration::minutes(5),
         signature: placeholder,
-        post_join_claim_limit: Some(1),
+        post_join_claim_max_count: Some(1),
     };
     value.signature = signature(
         &seed(&input.signing_seed_b64url)?,

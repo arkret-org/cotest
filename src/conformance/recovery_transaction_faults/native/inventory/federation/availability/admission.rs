@@ -201,7 +201,7 @@ async fn reserve_for(
         issuer_station_id: committer.account.station_id.clone(),
         issued_at: now,
         expires_at: now + lifetime,
-        post_join_claim_limit: Some(1),
+        post_join_claim_max_count: Some(1),
         signature: KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(target.method.as_str())
                 .map_err(anyhow::Error::msg)?,

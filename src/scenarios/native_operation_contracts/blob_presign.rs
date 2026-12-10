@@ -77,9 +77,30 @@ pub(super) async fn run() -> Result<()> {
         let head=deployment.station.http().head(issued.url.clone()).send().await?.error_for_status()?;let head_length=head.headers().get("content-length").context("HEAD length absent")?.to_str()?.parse::<usize>()?;ensure!(head_length==content.len() && head.bytes().await?.is_empty(),"HEAD did not preserve the exact object metadata");
         let tightened=policy(&deployment.controller,&realm,false).await?;
         let denied=deployment.station.http().get(issued.url.clone()).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");
+        let mut missing_url = url.clone();
+        missing_url.query_pairs_mut().clear().extend_pairs(
+            pairs.iter().map(|(key, val)| match key.as_str() {
+                "blob_ref" => (key.as_str(), "ak:blob:sha256:0000000000000000000000000000000000000000000000000000000000000000"),
+                _ => (key.as_str(), val.as_str()),
+            }),
+        );
+        let mut head_errors = Vec::new();
+        for target in [url, missing_url] {
+            let response = deployment.station.http().head(target).send().await?;
+            ensure!(response.status() == reqwest::StatusCode::NOT_FOUND,
+                "HEAD disclosed a hidden or missing object: {}", response.status());
+            for header in ["content-type", "content-disposition", "content-range", "accept-ranges", "digest", "etag", "location"] {
+                ensure!(!response.headers().contains_key(header), "HEAD 404 leaked {header}");
+            }
+            if let Some(length) = response.headers().get("content-length") {
+                ensure!(length.to_str()? == "0", "HEAD 404 disclosed the object length");
+            }
+            head_errors.push(response.status().as_u16());
+            ensure!(response.bytes().await?.is_empty(), "HEAD 404 returned a body");
+        }
         let database=deployment.station.owned_database_url().context("native blob storage absent")?;
         let durable=originals(database,uploaded.blob_ref.as_str()).await?;
-        Ok::<_,anyhow::Error>(json!({"realm_id":realm,"realm_genesis":realm_genesis,"allowed":allowed,"tightened":tightened,"upload":uploaded,"upload_receipt":receipt,"content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),"request":request,"issued":issued,"envelope":envelope,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),"repeated_base64url":arkret_canonical::base64url_encode(&repeated),"head_length":head_length,"denied_status":denied_status.as_u16(),"denied":denied_body,"originals":durable,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"realm_id":realm,"realm_genesis":realm_genesis,"allowed":allowed,"tightened":tightened,"upload":uploaded,"upload_receipt":receipt,"content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),"request":request,"issued":issued,"envelope":envelope,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),"repeated_base64url":arkret_canonical::base64url_encode(&repeated),"head_length":head_length,"head_errors":head_errors,"denied_status":denied_status.as_u16(),"denied":denied_body,"originals":durable,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;
     retain_attempt("blob-presign", &observations)?;
     let mut artifact = result?;

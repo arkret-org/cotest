@@ -25,6 +25,7 @@ pub use agent_vectors_production::{
 };
 mod applet_device_scopes;
 mod applet_install;
+mod release_blocking_event_behavior;
 mod approval_signature_production;
 pub use applet_device_scopes::{APPLET_DEVICE_SCOPES_ENTRYPOINT, run_applet_device_scopes_suite};
 pub use approval_signature_production::{
@@ -578,6 +579,7 @@ pub use fixture_dsl::{
     required_bool, required_field, required_i64, required_object, required_str, required_str_obj,
     required_u64, string_array_field, string_set, string_set_of, string_vec,
 };
+pub use release_blocking_event_behavior::run_release_blocking_event_behavior_suite;
 
 pub fn spec_artifacts_root() -> PathBuf {
     if let Some(root) = std::env::var_os("COTEST_SPEC_ARTIFACTS_ROOT") {
