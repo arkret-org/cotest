@@ -80,14 +80,19 @@ async fn control_original(
         .owned_database_url()
         .context("owned Contact control database")?
         .to_owned();
-    let actor = json!(alice.actor);
+    let actor = json!(arkret_wire::ActorId::service(alice.account.station_id.clone()));
     let PeerContactSubmitRequestBody::CurrentRefresh {
-        idempotency_key, ..
+        idempotency_key,
+        requester,
+        ..
     } = request
     else {
         anyhow::bail!("not actual Contact current recovery")
     };
-    let key = idempotency_key.to_string();
+    let key = arkret_canonical::canonical_json_string(&(
+        requester.contact_actor_id(),
+        idempotency_key.as_str(),
+    ))?;
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one("SELECT to_jsonb(i) FROM idempotency_keys i WHERE authenticated_actor=$1 AND operation_id=$2 AND idempotency_key=$3", &[&actor, &OP, &key])?;
@@ -114,6 +119,7 @@ async fn send(
     receiver: &ArkretServer,
     source: &ArkretServer,
     body: &PeerContactSubmitRequestBody,
+    expected_status: reqwest::StatusCode,
 ) -> Result<Value> {
     let raw = arkret_canonical::canonical_json_bytes(body)?;
     let request = receiver.signed_peer_post_request_with_idempotency_key(
@@ -123,6 +129,10 @@ async fn send(
         receiver.service_id(),
         None,
     )?;
+    ensure!(
+        !request.headers().contains_key("idempotency-key"),
+        "the signed peer Contact operation carries its key only in the body"
+    );
     let frozen = request
         .try_clone()
         .context("actual buffered peer Contact request")?;
@@ -135,7 +145,7 @@ async fn send(
         &raw,
     )?;
     ensure!(
-        status == reqwest::StatusCode::OK,
+        status == expected_status,
         "native peer Contact: {status} {}",
         String::from_utf8_lossy(&raw)
     );
@@ -234,7 +244,7 @@ pub(super) async fn exercise(
             },
         ),
     };
-    let response = send(target, source, &request).await?;
+    let response = send(target, source, &request, reqwest::StatusCode::OK).await?;
     let after = original(target, alice, bob).await?;
     let control = control_original(target, alice, &request).await?;
     ensure!(
@@ -242,7 +252,7 @@ pub(super) async fn exercise(
             && control["request_hash"] == arkret_canonical::canonical_sha256(&request)?,
         "native Contact control has no exact durable result"
     );
-    let replay = send(target, source, &request).await?;
+    let replay = send(target, source, &request, reqwest::StatusCode::OK).await?;
     ensure!(
         response == replay,
         "peer Contact exact replay changed its frozen native original"
@@ -252,6 +262,19 @@ pub(super) async fn exercise(
     ensure!(
         after == after_replay && control == control_replay,
         "native Contact retry changed its stored source or frozen control original"
+    );
+    let mut changed = request.clone();
+    let PeerContactSubmitRequestBody::CurrentRefresh { known_version, .. } = &mut changed else {
+        anyhow::bail!("native Contact test did not build CurrentRefresh");
+    };
+    *known_version = known_version.checked_add(1).context("Contact version overflow")?;
+    let refusal = send(target, source, &changed, reqwest::StatusCode::CONFLICT).await?;
+    let refusal: arkret_wire::Problem = serde_json::from_value(refusal)?;
+    ensure!(refusal.code() == "duplicate_conflict" && refusal.status == 409);
+    ensure!(
+        original(target, alice, bob).await? == after
+            && control_original(target, alice, &request).await? == control,
+        "reusing the same Body idempotency key with changed signed bytes modified the original"
     );
     let source_original = original(source, alice, bob).await?;
     let actual: ContactPrivateState = serde_json::from_value(after["current_state"].clone())?;
