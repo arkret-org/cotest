@@ -47,7 +47,6 @@ const SESSION_GRANT_REQUEST_SCHEMA: &str =
     "schemas/service-operation-dtos.schema.json#/$defs/SessionGrantRequestBody";
 const SESSION_GRANT_OUTCOME_SCHEMA: &str =
     "schemas/service-operation-dtos.schema.json#/$defs/SessionGrantResponseBody";
-const SELF_EVENTS_SUBMIT_OPERATION: &str = "ak.self.events.command.submit.v1";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

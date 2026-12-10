@@ -17,8 +17,6 @@ use arkret_signatures::http_signature::{
 };
 use ed25519_dalek::{SigningKey, VerifyingKey};
 
-const OPERATION_ID: &str = "ak.self.events.command.submit.v1";
-
 struct SignedRequest {
     method: String,
     target_uri: String,
