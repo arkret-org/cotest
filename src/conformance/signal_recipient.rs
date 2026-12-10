@@ -253,7 +253,7 @@ async fn signal_peer_client_requires_registered_empty_http_204() {
         let raw = server.join().unwrap();
         let head = String::from_utf8_lossy(&raw).to_ascii_lowercase();
         assert!(head.starts_with("post /_arkret/peer/signal http/1.1"));
-        assert!(head.contains("arkret-operation: ak.peer.signal.command.relay.v1"));
+        assert!(!head.contains("arkret-operation:"));
         assert!(!head.contains("idempotency-key:"));
     }
 }

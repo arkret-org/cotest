@@ -477,14 +477,12 @@ test.describe("key backup + restore", () => {
       await unlockMlsAccountSecret(deviceB.page, recoveryKey);
       const successfulUnlock =
         await expectSuccessfulUnlockWithHolderProof(deviceBTrace);
-      expect(successfulUnlock.operationSelector).not.toBe("");
 
       const nakedUnlock = await deviceB.page.request.post(
         successfulUnlock.url,
         {
           headers: {
             authorization: `Bearer ${successfulUnlock.grantJwt}`,
-            "arkret-operation": successfulUnlock.operationSelector,
             "content-type": "application/json",
           },
           data: JSON.parse(successfulUnlock.postData),
@@ -861,7 +859,6 @@ type HolderProofRequest = {
   authorization: string;
   grantJwt: string;
   postData: string;
-  operationSelector: string;
 };
 
 type KeyBackupUnlockRequest = HolderProofRequest & {
@@ -926,7 +923,6 @@ function collectSessionGrantHolderProofTrace(
       authorization,
       grantJwt: authorization.replace(/^DPoP\s+/i, ""),
       postData,
-      operationSelector: headers["arkret-operation"] ?? "",
     };
     trace.authorizedSelfRequests.push(hit);
     if (

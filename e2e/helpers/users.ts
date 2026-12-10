@@ -62,7 +62,7 @@ import {
 } from "./provisioning-cache";
 import { deviceSuffix, newDeviceId } from "./ids";
 import { base58btcEncode } from "./encoding";
-import { withOperationSelectors } from "./arkret-test";
+import { withArkretRequestDiagnostics } from "./arkret-test";
 import { SessionDiagnostics, accountViewerHandleDiagnostic } from "./session-diagnostics";
 import { observeBrowserSessionRefresh } from "./browser-session-refresh";
 import { revealTimelineEvent } from "./timeline-visibility";
@@ -611,8 +611,6 @@ export class JointUserPage {
           const response = await this.page.request.get(grantsUrl.toString(), {
             headers: {
               ...this.selfPathHeaders("GET", grantsUrl.toString()),
-              "Arkret-Operation":
-                "ak.self.authz.grants.read.effective.v1",
             },
           });
           if (response.status() !== 200) return false;
@@ -1201,7 +1199,6 @@ export class JointUserPage {
         `${this.serverUrl.replace(/\/$/, "")}/_arkret/describe`,
         {
           headers: {
-            "Arkret-Operation": "ak.server.read.describe.v1",
           },
         },
       );
@@ -1283,7 +1280,6 @@ export class JointUserPage {
       const response = await this.session.context.request.get(href, {
         headers: {
           ...this.selfPathHeaders("GET", href),
-          "Arkret-Operation": "ak.self.account_data.read.list.v1",
         },
       });
       if (response.status() !== 200) return false;
@@ -1578,7 +1574,7 @@ export async function ensureRegistered(
     let provisioning = provisionedPrincipals.get(key);
     if (!provisioning) {
       provisioning = (async (): Promise<ProvisionedPrincipal> => {
-        const accountRequest = withOperationSelectors(
+        const accountRequest = withArkretRequestDiagnostics(
           await playwrightRequest.newContext({
             ignoreHTTPSErrors: process.env.COTEST_IGNORE_HTTPS === "1",
           }),
@@ -1735,7 +1731,7 @@ export async function createDpopUserSession(
   // `request` fixture is often shared by parallel user creation in one scenario;
   // isolating each flow prevents one account's Set-Cookie from switching the
   // other flow onto the wrong identity-creation lease.
-  const accountRequest = withOperationSelectors(
+  const accountRequest = withArkretRequestDiagnostics(
     await playwrightRequest.newContext({
       ignoreHTTPSErrors: process.env.COTEST_IGNORE_HTTPS === "1",
     }),
@@ -2113,7 +2109,7 @@ export async function pairSiblingDeviceSession(
     throw new Error("X25519 key generation returned no public key");
   }
   const deviceSeed = dpopDeviceSeedB64url(deviceKey);
-  const candidate = withOperationSelectors(
+  const candidate = withArkretRequestDiagnostics(
     await playwrightRequest.newContext({
       ignoreHTTPSErrors: process.env.COTEST_IGNORE_HTTPS === "1",
     }),
@@ -2688,7 +2684,7 @@ export async function openUser(
   // Invented history and a local wall-clock timestamp poison anti-rollback checks.
   let resolution: PublicPrincipalResolution["resolution_projection"] | undefined;
   if (!opts.neutralLoginConfig) {
-    const lookup = withOperationSelectors(await playwrightRequest.newContext({
+    const lookup = withArkretRequestDiagnostics(await playwrightRequest.newContext({
       ignoreHTTPSErrors: process.env.COTEST_IGNORE_HTTPS === "1",
     }));
     try {

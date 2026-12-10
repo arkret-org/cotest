@@ -372,7 +372,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
                     &arkret_models_collaboration::objects::blob::BlobPresignRequestBody {
                         blob_ref: blob_ref.parse()?,
                         realm_id: None,
-                        max_age_seconds: None,
+                        max_age_ms: None,
                         purpose: Some("download".to_owned()),
                     },
                 ),

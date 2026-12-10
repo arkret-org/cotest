@@ -1391,7 +1391,6 @@ export async function listInvitesApi(
   const response = await request.get(href, {
     headers: {
       ...authHeaders(token, "GET", href),
-      "Arkret-Operation": "ak.self.account_data.read.list.v1",
     },
   });
   return inviteDeliveryEntries(
@@ -3295,7 +3294,7 @@ function signedFederationPushHeaders(
   const selector = operationSelector(method, targetUri);
   if (!selector) {
     throw new Error(
-      `federation request has no registered operation selector: ${method} ${targetUri}`,
+      `federation request has no registered operation: ${method} ${targetUri}`,
     );
   }
   const bodyBytes = Buffer.from(canonicalJson(body), "utf8");
@@ -3314,7 +3313,7 @@ function signedFederationPushHeaders(
   );
   const keyid = `${sourceKey ? colandServiceDid(sourceKey) : serviceCoreIdToDid(sourceServiceId)}#federation-fanout-key`;
   const signatureParams =
-    `("@method" "@target-uri" "@authority" "content-digest" "arkret-operation" "source-service-id" ` +
+    `("@method" "@target-uri" "@authority" "content-digest" "source-service-id" ` +
     `"destination-service-id" "source-trust-domain" "destination-trust-domain"` +
     `);created=${created};expires=${expires};keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
@@ -3322,7 +3321,6 @@ function signedFederationPushHeaders(
     `"@target-uri": ${targetUri}`,
     `"@authority": ${new URL(targetUri).host}`,
     `"content-digest": ${contentDigest}`,
-    `"arkret-operation": ${selector}`,
     `"source-service-id": ${sourceServiceId}`,
     `"destination-service-id": ${destinationServiceId}`,
     `"source-trust-domain": ${sourceTrustDomain}`,
@@ -3337,7 +3335,6 @@ function signedFederationPushHeaders(
   return {
     "content-type": "application/json",
     "content-digest": contentDigest,
-    "arkret-operation": selector,
     "source-service-id": sourceServiceId,
     "destination-service-id": destinationServiceId,
     "source-trust-domain": sourceTrustDomain,

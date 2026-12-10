@@ -268,7 +268,6 @@ export async function captureSignalEnvelopes<T>(
       headers: {
         ...authHeaders(token, "GET", url.toString()),
         accept: "application/x-ndjson",
-        "Arkret-Operation": "ak.self.signal.stream.subscribe.v1",
       },
       signal: controller.signal,
     });

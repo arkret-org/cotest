@@ -136,10 +136,6 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
     for retired_command in ["announce", "withdraw"] {
         let response = http
             .post(directory.url(&format!("/_arkret/find/directory/{retired_command}")))
-            .header(
-                "Arkret-Operation",
-                format!("ak.find.directory.command.{retired_command}.v1"),
-            )
             .json(&NonProtocolTestBody::new(serde_json::json!({})))
             .send()
             .await?;
@@ -234,9 +230,10 @@ async fn get_json_with_operation(
     url: String,
     operation_id: &str,
 ) -> Result<JsonValue> {
+    let target = url::Url::parse(&url)?;
+    assert_eq!(ServiceOperationId::from_http_request("GET", target.path()).map(|operation| operation.as_str()), Some(operation_id));
     let response = http
         .get(&url)
-        .header("Arkret-Operation", operation_id)
         .send()
         .await
         .with_context(|| format!("GET {url}"))?;

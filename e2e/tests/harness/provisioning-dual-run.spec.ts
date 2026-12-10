@@ -91,7 +91,6 @@ test.describe("provisioning dual run @fully-implemented", () => {
           method: "GET",
           url: legacyUrl,
         }),
-        "arkret-operation": SELF_ACCOUNT_VIEWER,
       },
     });
     const legacyText = await legacyResponse.text();

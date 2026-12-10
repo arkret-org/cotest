@@ -118,7 +118,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(60),
+                ttl_ms: Some(60_000),
                 one_time_use: Some(false),
                 display_hint: Some(hint.clone()),
             },
@@ -187,7 +187,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             rotate_path,
             &InviteLocatorRotateRequestBody {
                 locator_id: issued.locator_id.clone(),
-                ttl_seconds: None,
+                ttl_ms: None,
                 one_time_use: None,
                 display_hint: None,
             },
@@ -236,12 +236,12 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             && fingerprint(resolve(station, &rotated.locator_token).await?).await? == missing,
         "locator revoke was not idempotent or disclosed secret history"
     );
-    for ttl in [59, 3601] {
+    for ttl in [59_000, 3_601_000] {
         let response = command(
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(ttl),
+                ttl_ms: Some(ttl),
                 ..Default::default()
             },
         )
@@ -256,7 +256,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(120),
+                ttl_ms: Some(120_000),
                 display_hint: Some(PrincipalLocatorDisplayHint {
                     display_name_hint: Some("Clear me".into()),
                     avatar_blob_ref: None,
@@ -273,7 +273,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             rotate_path,
             &InviteLocatorRotateRequestBody {
                 locator_id: fresh.locator_id,
-                ttl_seconds: Some(60),
+                ttl_ms: Some(60_000),
                 one_time_use: Some(true),
                 display_hint: Some(None),
             },

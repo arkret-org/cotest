@@ -208,7 +208,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
 
   const tusBytes = randomBytes(51);
   const tusHeaders = (method: string, url: string) => ({
-    ...headers(method, url), "arkret-operation": "ak.self.blob.upload.create.v1", "tus-resumable": "1.0.0",
+    ...headers(method, url), "tus-resumable": "1.0.0",
   });
   for (const classification of [undefined, "{}", JSON.stringify({ scheme: "unknown" })]) {
     const rejected = await request.post(tusUrl, { headers: {

@@ -206,9 +206,7 @@ impl ArkretServer {
         .await?;
         let mut retained = client.clone();
         retained.base_url = self.base_url.clone();
-        retained.http = OperationSelectingHttpClient {
-            inner: self.http_client.clone(),
-        };
+        retained.http = self.http_client.clone();
         retained.sdk = fresh.sdk;
         retained.session = fresh.session;
         Ok(retained)

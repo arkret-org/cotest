@@ -26,7 +26,6 @@ use super::event_builder::{
     event_envelope_for_device, event_signing_identity_for_device,
     realm_bootstrap_event_batch_for_device,
 };
-use super::server::OperationSelectingHttpClient;
 use super::{
     member_transition_payload, message_create_text_payload, next_typed_id,
     realm_create_payload_for_station, refresh_typed_event_proof_with_signing_seed,
@@ -36,7 +35,7 @@ mod event_submit_retry;
 
 #[derive(Clone)]
 pub struct TestActorClient {
-    pub(super) http: OperationSelectingHttpClient,
+    pub(super) http: reqwest::Client,
     pub(super) sdk: SdkClient,
     pub(super) base_url: Url,
     pub(super) service_id: String,

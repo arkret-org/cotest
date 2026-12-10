@@ -325,10 +325,7 @@ fn sign_self_request(request: SelfRequestSigning<'_>) -> Result<SignedRequest> {
         expires,
     } = request;
     let mut applicable_components = Vec::new();
-    let mut headers = vec![(
-        "arkret-operation".to_owned(),
-        SELF_EVENTS_SUBMIT_OPERATION.to_owned(),
-    )];
+    let mut headers = Vec::new();
     let mut signed_headers = headers.clone();
     let digest = if body.is_empty() {
         None

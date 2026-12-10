@@ -90,8 +90,8 @@ function Invoke-RestMethod {
 Get-JointFlagonDescription -BaseUrl 'https://directory.example/' | Out-Null
 if ($script:directoryDescribeRequest.uri -cne 'https://directory.example/_arkret/find/directory/describe' -or
     $script:directoryDescribeRequest.method -cne 'Get' -or
-    $script:directoryDescribeRequest.headers['Arkret-Operation'] -cne 'ak.find.directory.read.describe.v1') {
-    throw 'Directory startup description must use its registered path and exact selector'
+    ($null -ne $script:directoryDescribeRequest.headers -and $script:directoryDescribeRequest.headers.ContainsKey('Arkret-Operation'))) {
+    throw 'Directory startup description must use its registered path without the retired header'
 }
 Write-Host 'joint-flagon-readiness.tests.ps1: PASS (real exited process, exact public-file route, did:web paths, real hosts lifecycle, Directory binding)'
 } finally {

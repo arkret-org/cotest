@@ -254,13 +254,6 @@ impl FoundingDeviceKey {
     }
 }
 
-/// Registered operation ids for the gate calls in this module.
-///
-/// Every canonical Arkret endpoint requires `Arkret-Operation`; the TypeScript
-/// helper derives the value from the spec's operation registry by matching
-/// method and path. These are named directly because there are few of them and
-/// the mapping is stable. If this list grows past a handful, read the registry
-/// rather than adding constants.
 const CREATE_HANDOFF_OPERATION_ID: &str = "ak.gate.account.exchange.create_handoff.v1";
 
 /// An account handoff, accepted by the Account Authority.
@@ -353,7 +346,6 @@ async fn exchange_account_handoff(
     );
     let request = http
         .post(&url)
-        .header("Arkret-Operation", CREATE_HANDOFF_OPERATION_ID)
         .header("DPoP", device_key.dpop_header("POST", &url)?)
         .json(&body);
     let observed_request = crate::operation_observation::freeze_request(&request)?;
@@ -568,7 +560,6 @@ fn restore_device_hpke_custody(
 const ISSUE_BINDING_CHALLENGE_OPERATION_ID: &str =
     "ak.gate.account.command.issue_identity_binding_challenge.v1";
 const GATE_REGISTER_OPERATION_ID: &str = "ak.gate.account.command.register.v1";
-const SELF_ACCOUNT_VIEWER_OPERATION_ID: &str = "ak.self.account.read.viewer.v1";
 
 /// The outcome of a session-grant-authorized read.
 ///
@@ -616,7 +607,6 @@ pub async fn read_self_account_viewer(
         .map_err(|error| anyhow::anyhow!("build DPoP proof for GET {url}: {error}"))?;
     let response = http
         .get(&url)
-        .header("Arkret-Operation", SELF_ACCOUNT_VIEWER_OPERATION_ID)
         .header("Authorization", format!("DPoP {session_grant}"))
         .header("DPoP", proof)
         .send()
@@ -1105,7 +1095,6 @@ impl AccountHandoff {
                 .map_err(|error| anyhow::anyhow!("build DPoP proof for POST {url}: {error}"))?;
         let request = http
             .post(url)
-            .header("Arkret-Operation", operation_id)
             .header(
                 "Authorization",
                 format!("DPoP {}", self.account_handoff_grant),

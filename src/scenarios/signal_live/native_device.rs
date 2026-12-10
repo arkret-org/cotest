@@ -31,7 +31,6 @@ async fn post<T: Serialize, U: DeserializeOwned>(
     let response = deployment
         .http
         .post(url)
-        .header("Arkret-Operation", operation)
         .header("Authorization", format!("DPoP {token}"))
         .header("DPoP", proof)
         .json(body)

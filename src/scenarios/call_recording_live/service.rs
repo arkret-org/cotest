@@ -325,10 +325,7 @@ impl RecorderService {
                 "destination-trust-domain".into(),
                 station.trust_domain().to_string(),
             ),
-            (
-                "arkret-operation".into(),
-                arkret_wire::ServiceOperationId::PEER_EVENTS_COMMAND_SUBMIT_V1.into(),
-            ),
+
             (
                 "idempotency-key".into(),
                 arkret_identifiers::new_prefixed_uuid7("ak:request:"),
@@ -343,7 +340,6 @@ impl RecorderService {
             Component::Header("destination-service-id".into()),
             Component::Header("source-trust-domain".into()),
             Component::Header("destination-trust-domain".into()),
-            Component::Header("arkret-operation".into()),
             Component::Header("idempotency-key".into()),
         ];
         let now = chrono::Utc::now().timestamp();
@@ -369,7 +365,6 @@ impl RecorderService {
             "signature".into(),
             format!("sig1=:{}:", sign_message(&base, &self.signing_key)),
         ));
-        // The selector already belongs to the signed header list.
         let raw: &reqwest::Client = &station.http();
         let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {
@@ -415,10 +410,7 @@ impl RecorderService {
                 "destination-trust-domain".into(),
                 station.trust_domain().to_string(),
             ),
-            (
-                "arkret-operation".into(),
-                arkret_wire::ServiceOperationId::SELF_APPLET_AUTHORITY_READ_MATERIAL_V1.into(),
-            ),
+
         ];
         let signed = sign_http_message_for_scenario(
             &SignedRequestParts {
@@ -436,7 +428,6 @@ impl RecorderService {
             chrono::Utc::now().timestamp(),
             &self.signing_key,
         )?;
-        // The selector already belongs to the signed header list.
         let raw: &reqwest::Client = &station.http();
         let mut request = raw.post(target).body(bytes);
         for (name, value) in headers {

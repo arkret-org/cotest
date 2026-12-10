@@ -179,10 +179,10 @@ impl Relay {
                 .as_str(),
         )?;
         let body = req.payload_with_max_size(16 * 1024 * 1024).await?.to_vec();
-        let recorded = if req
-            .headers()
-            .get("arkret-operation")
-            .and_then(|v| v.to_str().ok())
+        let recorded = if arkret_wire::ServiceOperationId::from_http_request(
+            req.method().as_str(), req.uri().path(),
+        )
+            .map(arkret_wire::ServiceOperationId::as_str)
             .is_some_and(|operation| {
                 matches!(
                     operation,

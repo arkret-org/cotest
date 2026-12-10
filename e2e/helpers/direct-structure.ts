@@ -171,7 +171,7 @@ async function verifyStructureSnapshotAuthority(request: APIRequestContext, real
   const authorityRequest = { realm_id: realm, nonce: randomBytes(32).toString("base64url") };
   const [authority, resolution] = await Promise.all([
     request.post(`${colandBaseUrl(candidate)}/_arkret/open/realm-authority/bundle`, {
-      headers: { "content-type": "application/json", "arkret-operation": "ak.open.realm_authority.read.bundle.v1" }, data: canonicalJson(authorityRequest) }),
+      headers: { "content-type": "application/json" }, data: canonicalJson(authorityRequest) }),
     request.get(colandServiceResolution(candidate).resolution_url),
   ]);
   expect(authority.status(), "candidate must supply the actual nonce-bound authority bundle").toBe(200);

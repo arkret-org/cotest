@@ -571,7 +571,6 @@ async function submitSignedAppletTransaction({
   controlCreation = false,
 }) {
   const target = `${String(colandBase).replace(/\/$/, "")}${controlCreation ? "/_arkret/self/events" : "/_arkret/edge/applet/transactions"}`;
-  const operation = controlCreation ? "ak.self.events.command.submit.v1" : "ak.edge.applet.command.transaction.v1";
   const targetUrl = new URL(target);
   const transaction = controlCreation ? {event} : {
     applet_id: packageInfo.appletId,
@@ -585,7 +584,7 @@ async function submitSignedAppletTransaction({
   const created = Math.floor(Date.now() / 1000);
   const expires = created + 60;
   const signatureParams =
-    `("@method" "@target-uri" "@authority" "content-digest" "arkret-operation" ` +
+    `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "idempotency-key");` +
     `created=${created};expires=${expires};keyid="${packageInfo.verificationMethod}";` +
     `alg="ed25519"`;
@@ -594,7 +593,6 @@ async function submitSignedAppletTransaction({
     `"@target-uri": ${target}\n` +
     `"@authority": ${targetUrl.host}\n` +
     `"content-digest": ${contentDigest}\n` +
-    `"arkret-operation": ${operation}\n` +
     `"source-service-id": ${packageInfo.serviceId}\n` +
     `"destination-service-id": ${destinationServiceId}\n` +
     `"idempotency-key": ${idempotencyKey}\n` +
@@ -607,7 +605,6 @@ async function submitSignedAppletTransaction({
   return await fetch(target, {
     method: "POST",
     headers: {
-      "arkret-operation": operation,
       "content-type": "application/json",
       "content-digest": contentDigest,
       "source-service-id": packageInfo.serviceId,

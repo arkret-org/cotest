@@ -139,7 +139,6 @@ export async function accountSubscribeFramesApi(
         ...opts.headers,
         ...(opts.waitFor ? { "X-Arkret-Wait-For": opts.waitFor } : {}),
         accept: "application/x-ndjson",
-        "Arkret-Operation": "ak.self.account.stream.subscribe.v1",
       },
       signal: controller.signal,
     });

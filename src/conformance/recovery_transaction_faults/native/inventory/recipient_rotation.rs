@@ -15,7 +15,7 @@ fn policy_event(
     let mut policy = prior.clone();
     policy.supersedes_id = Some(prior.policy_id.clone());
     policy.policy_id = arkret_identifiers::new_prefixed_uuid7("ak:policy:").parse()?;
-    policy.version += 1;
+    policy.policy_revision += 1;
     policy.issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     policy.methods = vec![RecoveryMethod::RecoveryUnlock { keys }];
     policy.signature_proof.verification_method = member.method.clone();
@@ -221,7 +221,7 @@ pub(in super::super) async fn run(
             recipient_key_ref: recipient.clone(),
             recovery_policy_ref: RecoveryPolicyRef {
                 policy_id: overlap.policy_id.clone(),
-                policy_version: overlap.version,
+                policy_revision: overlap.policy_revision,
             },
             domain_separation: material.packet.domain_separation.clone(),
             series_id: series.clone(),

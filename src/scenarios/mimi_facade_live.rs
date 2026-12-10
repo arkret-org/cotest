@@ -165,7 +165,7 @@ pub(super) fn provider_sdk(
     provider: &str,
 ) -> Result<arkret_http_client::Client> {
     arkret_http_client::Client::builder(server.url("/").parse()?)
-        .http_client(std::ops::Deref::deref(&server.http()).clone())
+        .http_client(server.http())
         .allow_insecure_localhost()
         .build()?
         .with_mimi_provider_http_signer(
@@ -245,10 +245,8 @@ pub(crate) async fn signed_post_from(
         None => url.host_str().context("host")?.to_owned(),
     };
     let digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
-    let operation = arkret_wire::ServiceOperationId::from_http_request("POST", path)
-        .context("MIMI operation")?;
     let mut headers = vec![
-        ("arkret-operation".into(), operation.as_str().to_owned()),
+
         ("content-type".into(), "application/json".into()),
         ("content-digest".into(), digest.clone()),
         ("provider-id".into(), provider.to_owned()),
@@ -265,7 +263,6 @@ pub(crate) async fn signed_post_from(
         Component::Method,
         Component::TargetUri,
         Component::Authority,
-        Component::Header("arkret-operation".into()),
         Component::Header("content-digest".into()),
         Component::Header("provider-id".into()),
         Component::Header("source-service-id".into()),
@@ -326,10 +323,6 @@ pub(crate) async fn signed_post_from(
     let duplicate_digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
     let mut request = server.http().post(target).body(body);
     for (name, value) in headers {
-        // The operation-selecting client already installs the signed selector.
-        if name == "arkret-operation" {
-            continue;
-        }
         if name == "content-digest" && tamper == Some("missing_digest") {
             continue;
         }

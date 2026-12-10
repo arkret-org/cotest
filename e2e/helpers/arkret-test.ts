@@ -60,7 +60,7 @@ export function operationSelector(method: string, url: string): string | undefin
   )?.operationId;
 }
 
-export function withOperationSelectors(
+export function withArkretRequestDiagnostics(
   request: APIRequestContext,
 ): APIRequestContext {
   const methods = new Set(["delete", "get", "head", "patch", "post", "put"]);
@@ -75,18 +75,8 @@ export function withOperationSelectors(
           const method =
             typeof options.method === "string" ? options.method.toUpperCase() : "GET";
           const selector = operationSelector(method, url);
-          const headers = {
-            ...((options.headers as Record<string, string> | undefined) ?? {}),
-          };
-          if (selector &&
-            !Object.keys(headers).some(
-              (name) => name.toLowerCase() === "arkret-operation",
-            )
-          ) {
-            headers["Arkret-Operation"] = selector;
-          }
           try {
-            return await call.call(target, url, { ...options, headers });
+            return await call.call(target, url, options);
           } catch (error) {
             throw publicRequestFailure(error, method, selector);
           }
@@ -102,18 +92,8 @@ export function withOperationSelectors(
           options?: Record<string, unknown>,
         ) => Promise<unknown>;
         const selector = operationSelector(property.toUpperCase(), url);
-        const headers = {
-          ...((options.headers as Record<string, string> | undefined) ?? {}),
-        };
-        if (selector &&
-          !Object.keys(headers).some(
-            (name) => name.toLowerCase() === "arkret-operation",
-          )
-        ) {
-          headers["Arkret-Operation"] = selector;
-        }
         try {
-          return await call.call(target, url, { ...options, headers });
+          return await call.call(target, url, options);
         } catch (error) {
           throw publicRequestFailure(error, property.toUpperCase(), selector);
         }
@@ -124,6 +104,6 @@ export function withOperationSelectors(
 
 export const test = playwrightTest.extend({
   request: async ({ request }, use) => {
-    await use(withOperationSelectors(request));
+    await use(withArkretRequestDiagnostics(request));
   },
 });

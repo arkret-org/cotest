@@ -249,10 +249,6 @@ impl ManagedAppletHost {
                     );
                     let response = http
                         .get(owned.launch.origin.join("_arkret/describe")?)
-                        .header(
-                            "arkret-operation",
-                            arkret_wire::ServiceOperationId::SERVER_READ_DESCRIBE_V1,
-                        )
                         .send()
                         .await?;
                     ensure!(

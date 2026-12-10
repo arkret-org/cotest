@@ -87,7 +87,7 @@ pub async fn prepare_device(
     ensure!(
         policy.account_id == account
             && policy.policy_id == custody.recovery_policy_ref.policy_id
-            && policy.version == custody.recovery_policy_ref.policy_version,
+            && policy.policy_revision == custody.recovery_policy_ref.policy_revision,
         "backup policy changed"
     );
     let body = policy

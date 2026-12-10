@@ -268,10 +268,6 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
             http.post(format!(
                 "{issuer_url}/_arkret/gate/account/session-grants/revoke"
             ))
-            .header(
-                "Arkret-Operation",
-                "ak.gate.account.command.revoke_session.v1",
-            )
             .json(&json!({})),
         )?
         .send()

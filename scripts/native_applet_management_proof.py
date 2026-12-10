@@ -35,7 +35,6 @@ def check(e, *, require, digest, decode):
         require(bool(found), 'Applet management lacks an exact real exchange for ' + operation)
         for row in found:
             require(200 <= row['response_status'] < 300 and
-                    row['explicit_request_headers']['arkret-operation'] == operation and
                     decode(row['request_json_base64url']) == row['request_body'] and
                     decode(row['decoded_response_bytes_base64url']) == row['response_body'],
                     'Applet operation changed its actual request/response originals')

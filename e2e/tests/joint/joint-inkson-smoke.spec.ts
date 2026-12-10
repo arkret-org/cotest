@@ -492,7 +492,6 @@ async function listInvitesForDpop(
   const response = await request.get(href, {
     headers: {
       ...selfPathHeadersForDpopSession(session, "GET", href),
-      "Arkret-Operation": "ak.self.account_data.read.list.v1",
     },
   });
   expect(response.ok(), "read holder-private invite delivery").toBeTruthy();

@@ -35,7 +35,7 @@ pub(super) async fn run() -> Result<()> {
                 &arkret_signatures::dpop::DpopProofRequest::new("POST", &url).access_token(&completed.handoff.account_handoff_grant),
                 &completed.handoff.device_key.signing_key(),
             )?.proof_jwt;
-            Ok(http.post(&url).header("Arkret-Operation", SCOPE[5]).header("Authorization", format!("DPoP {}", completed.handoff.account_handoff_grant)).header("DPoP", proof).json(&completed.request))
+            Ok(http.post(&url).header("Authorization", format!("DPoP {}", completed.handoff.account_handoff_grant)).header("DPoP", proof).json(&completed.request))
         };
         let issued = cotest_test_support::operation_observation::send_json_exchange(SCOPE[5], issue()?).await?;
         let replay = cotest_test_support::operation_observation::send_json_exchange(SCOPE[5], issue()?).await?;

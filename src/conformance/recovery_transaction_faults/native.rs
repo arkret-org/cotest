@@ -126,10 +126,6 @@ fn issuer_request(
     .proof_jwt;
     http.post(url)
         .header(
-            "Arkret-Operation",
-            "ak.gate.account.command.issue_recovery_completion_grant.v1",
-        )
-        .header(
             "Authorization",
             format!("DPoP {}", completed.handoff.account_handoff_grant),
         )

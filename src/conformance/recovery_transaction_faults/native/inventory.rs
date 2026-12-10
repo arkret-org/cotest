@@ -265,7 +265,7 @@ pub(super) async fn provision(
         recipient_key_ref: agreement.key_agreement_ref.to_string(),
         recovery_policy_ref: RecoveryPolicyRef {
             policy_id: policy.policy_id,
-            policy_version: policy.version,
+            policy_revision: policy.policy_revision,
         },
         domain_separation: KeyBackupDomainSeparation {
             subdomain: "content_epoch_root".into(),

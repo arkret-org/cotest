@@ -100,7 +100,7 @@ def fixture():
         exchanges.append({'operation_id': operation, 'request_body': copy.deepcopy(request),
                           'response_body': copy.deepcopy(response), 'response_status': 200,
                           'request_json_base64url': encode(request), 'decoded_response_bytes_base64url': encode(response),
-                          'url': origin + operation, 'explicit_request_headers': {'arkret-operation': operation,
+                          'url': origin + operation, 'explicit_request_headers': {
                           'source-service-id': source_id, 'destination-service-id': destination}})
     e = {'scope': operations, 'realm_id': realm, 'governor': governor, 'account_station': station,
          'installed': install, 'package': package, 'administrator': administrator,

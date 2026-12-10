@@ -22,7 +22,7 @@ function request(path, { origin, method = 'GET', preflight = false } = {}) {
     if (origin) headers.Origin = origin;
     if (preflight) {
       headers['Access-Control-Request-Method'] = path.includes('search') ? 'POST' : 'GET';
-      headers['Access-Control-Request-Headers'] = 'Arkret-Operation, Content-Type';
+      headers['Access-Control-Request-Headers'] = 'Content-Type';
     }
     const req = https.request({ hostname: 'localhost', family: 4, port: Number(port), path, method, headers, ca }, res => {
       const chunks = [];
@@ -45,7 +45,7 @@ for (const origin of origins) {
     assert.match(result.headers.vary, /(?:^|,\s*)Origin(?:,|$)/);
     assert.equal(result.headers['access-control-allow-credentials'], undefined);
     assert.equal(result.headers['access-control-allow-methods'], 'GET, POST, OPTIONS');
-    assert.equal(result.headers['access-control-allow-headers'], 'Arkret-Operation, Content-Type');
+    assert.equal(result.headers['access-control-allow-headers'], 'Content-Type');
   }
   for (const path of paths.slice(0, 3)) {
     const result = await request(path, { origin, method: 'OPTIONS', preflight: true });

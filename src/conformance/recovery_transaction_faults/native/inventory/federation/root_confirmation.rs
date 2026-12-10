@@ -192,7 +192,7 @@ pub(super) fn recipient(
     Ok((
         RecoveryPolicyRef {
             policy_id: policy.policy_id.clone(),
-            policy_version: policy.version,
+            policy_revision: policy.policy_revision,
         },
         recipient.backup_hpke.key_agreement_ref.to_string(),
         keys,

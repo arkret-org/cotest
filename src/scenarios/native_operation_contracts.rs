@@ -494,7 +494,6 @@ fn verify_native_station_http_request(
         Component::Method,
         Component::TargetUri,
         Component::Authority,
-        Component::Header("arkret-operation".into()),
         Component::Header("content-digest".into()),
         Component::Header("source-service-id".into()),
         Component::Header("destination-service-id".into()),
@@ -530,8 +529,8 @@ fn verify_native_station_http_request(
     let source = arkret_identifiers::project_did_to_core_id(&did)?;
     ensure!(
         field("source-service-id")? == source.as_str()
-            && field("arkret-operation")? == exchange.operation_id.as_str(),
-        "native transport substituted its accepted source or selector"
+            && arkret_wire::ServiceOperationId::from_http_request(&exchange.method, url.path()) == Some(exchange.operation_id),
+        "native transport substituted its accepted source or route binding"
     );
     let created =
         chrono::DateTime::from_timestamp(input.created, 0).context("native signing time")?;
@@ -667,7 +666,6 @@ async fn replay_original(
     let mut request = deployment
         .http
         .post(&original.url)
-        .header("Arkret-Operation", original.operation_id.as_str())
         .header("Content-Type", "application/json")
         .header("DPoP", proof)
         .body(arkret_canonical::base64url_decode(
@@ -746,7 +744,6 @@ pub async fn account_identity_creation() -> Result<()> {
             deployment
                 .http
                 .get(url)
-                .header("Arkret-Operation", ACCOUNT_CREATION[3])
                 .header("Authorization", authorization)
                 .header("DPoP", proof),
         ),

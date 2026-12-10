@@ -97,14 +97,8 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set);
     let retired_path = format!("/_arkret/self/account_data/{key}");
     for request in [
-        actor.get("/_arkret/self/account_data").header(
-            arkret_http_client::HEADER_OPERATION,
-            "ak.self.account_data.read.list.v1",
-        ),
-        actor.get(&retired_path).header(
-            arkret_http_client::HEADER_OPERATION,
-            "ak.self.account_data.resource.get.v1",
-        ),
+        actor.get("/_arkret/self/account_data"),
+        actor.get(&retired_path),
         actor.put(&retired_path).json(&body),
     ] {
         crate::harness::expect_api_error(request, StatusCode::NOT_FOUND, "unrecognized_endpoint")

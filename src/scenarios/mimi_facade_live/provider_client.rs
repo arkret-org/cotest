@@ -80,7 +80,6 @@ pub(super) async fn run(
         ("missing_signature", "http_signature_required"),
         ("missing_digest", "http_signature_invalid"),
         ("duplicate_digest", "http_signature_invalid"),
-        ("missing-header:arkret-operation", "http_signature_invalid"),
         ("missing-header:source-service-id", "http_signature_invalid"),
         (
             "missing-header:destination-service-id",

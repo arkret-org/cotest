@@ -496,7 +496,7 @@ async fn a_canonical_session_authorizes_a_caller_built_request() {
     let response = session
         .authorize(
             http.get(&url)
-                .header("Arkret-Operation", "ak.self.account.read.viewer.v1"),
+                ,
         )
         .expect("authorize the request")
         .send()
@@ -530,7 +530,7 @@ async fn a_canonical_session_authorizes_a_caller_built_request() {
     let refused = impostor
         .authorize(
             http.get(&url)
-                .header("Arkret-Operation", "ak.self.account.read.viewer.v1"),
+                ,
         )
         .expect("authorize with the wrong key")
         .send()

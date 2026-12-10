@@ -611,7 +611,7 @@ async fn issued_locator(member: &Member) -> Result<PrincipalLocator> {
             .client
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(900),
+                ttl_ms: Some(900_000),
                 ..Default::default()
             }),
         StatusCode::OK,

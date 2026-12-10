@@ -784,7 +784,6 @@ test.describe("kanban end-to-end", () => {
         const response = await request.get(spacesUrl, {
           headers: {
             ...selfPathHeadersForDpopSession(aliceFlow.session, "GET", spacesUrl),
-            "Arkret-Operation": "ak.self.space.read.list.v1",
           },
         });
         expect(response.status()).toBe(200);

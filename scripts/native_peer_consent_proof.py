@@ -36,7 +36,6 @@ def check(e, *, require, decode, digest):
         path = dict(zip(OPERATIONS, ("current", "proxy", "effects")))[x["operation_id"]]
         require(x["method"] == "POST" and x["response_status"] == 200 and
                 headers["source-service-id"] == source and headers["destination-service-id"] == destination and
-                headers["arkret-operation"] == x["operation_id"] and
                 target.scheme == "https" and target.netloc == origins[destination].netloc and
                 target.path == "/_arkret/peer/consent/" + path and not target.query and not target.fragment and
                 all(headers.get(k) for k in ("signature", "signature-input", "content-digest")) and

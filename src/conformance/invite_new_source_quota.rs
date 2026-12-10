@@ -119,10 +119,10 @@ struct Runner {
 
 #[derive(Debug, Deserialize)]
 struct SpecificationDefaults {
-    window_seconds: u64,
+    window_ms: u64,
     default_source_count_per_window: u64,
     max_source_count_per_window: u64,
-    retention_seconds: u64,
+    retention_ms: u64,
     default_source_count_per_retention: u64,
     max_source_count_per_retention: u64,
 }
@@ -160,9 +160,9 @@ struct EffectiveBoundsExpectation {
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct ExpectedEffective {
-    window_seconds: u64,
+    window_ms: u64,
     source_count_per_window: u64,
-    retention_seconds: u64,
+    retention_ms: u64,
     source_count_per_retention: u64,
 }
 
@@ -299,7 +299,7 @@ struct LedgerContract {
     is_account_data_result: bool,
     holder_observable_surface: String,
     source_column_storage: String,
-    retention_seconds_is_both_ledger_lifetime_and_long_window: bool,
+    retention_ms_is_both_ledger_lifetime_and_long_window: bool,
     account_erasure_deletes_the_whole_ledger: bool,
     consent_revoke_touches_the_ledger: bool,
     source_allow_or_deny_list_change_touches_the_ledger: bool,
@@ -351,8 +351,8 @@ impl CanonicalAdmissionCase {
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_WINDOW_SECONDS",
                 constraints
-                    .window_seconds
-                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_WINDOW_SECONDS),
+                    .window_ms
+                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_WINDOW_MS) / 1000,
             ),
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_DEFAULT_PER_WINDOW",
@@ -369,8 +369,8 @@ impl CanonicalAdmissionCase {
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_RETENTION_SECONDS",
                 constraints
-                    .retention_seconds
-                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_RETENTION_SECONDS),
+                    .retention_ms
+                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_RETENTION_MS) / 1000,
             ),
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_DEFAULT_PER_RETENTION",
@@ -478,12 +478,12 @@ pub fn run_invite_new_source_quota_suite() -> Result<()> {
 /// would become a second, drifting source for them.
 fn check_specification_defaults(defaults: &SpecificationDefaults) -> Result<()> {
     ensure!(
-        defaults.window_seconds == NewSourceQuotaConstraints::DEFAULT_WINDOW_SECONDS
+        defaults.window_ms == NewSourceQuotaConstraints::DEFAULT_WINDOW_MS
             && defaults.default_source_count_per_window
                 == NewSourceQuotaConstraints::DEFAULT_NEW_SOURCES_PER_WINDOW
             && defaults.max_source_count_per_window
                 == NewSourceQuotaConstraints::MAX_NEW_SOURCES_PER_WINDOW
-            && defaults.retention_seconds == NewSourceQuotaConstraints::DEFAULT_RETENTION_SECONDS
+            && defaults.retention_ms == NewSourceQuotaConstraints::DEFAULT_RETENTION_MS
             && defaults.default_source_count_per_retention
                 == NewSourceQuotaConstraints::DEFAULT_NEW_SOURCES_PER_RETENTION
             && defaults.max_source_count_per_retention
@@ -557,9 +557,9 @@ fn run_effective_bounds_cases(fixture: &Fixture) -> Result<()> {
 
 fn observed_effective(effective: &EffectiveNewSourceQuota) -> ExpectedEffective {
     ExpectedEffective {
-        window_seconds: effective.window_seconds,
+        window_ms: effective.window_ms,
         source_count_per_window: effective.source_count_per_window,
-        retention_seconds: effective.retention_seconds,
+        retention_ms: effective.retention_ms,
         source_count_per_retention: effective.source_count_per_retention,
     }
 }
@@ -803,7 +803,7 @@ fn evaluate_admission(
 ) -> Decision {
     // Step 1: rows at or beyond the retention horizon are both ignored and
     // physically removed.
-    let retention_floor = now - Duration::seconds(quota.retention_seconds as i64);
+    let retention_floor = now - Duration::milliseconds(quota.retention_ms as i64);
     ledger.retain(|_, first_admitted_at| *first_admitted_at > retention_floor);
 
     // Step 2: membership precedes both ceilings, and a seen source is neither
@@ -813,7 +813,7 @@ fn evaluate_admission(
     }
 
     // Step 3: both sliding windows are counted straight off the timestamps.
-    let window_floor = now - Duration::seconds(quota.window_seconds as i64);
+    let window_floor = now - Duration::milliseconds(quota.window_ms as i64);
     let rate = ledger
         .values()
         .filter(|first_admitted_at| **first_admitted_at > window_floor)
@@ -962,8 +962,8 @@ fn check_ledger_contract(contract: &LedgerContract) -> Result<()> {
         "the source column stores a server-private keyed digest, because membership only needs equality"
     );
     ensure!(
-        contract.retention_seconds_is_both_ledger_lifetime_and_long_window,
-        "retention_seconds is one parameter serving as both the ledger lifetime and the long counting window"
+        contract.retention_ms_is_both_ledger_lifetime_and_long_window,
+        "retention_ms is one parameter serving as both the ledger lifetime and the long counting window"
     );
     ensure!(
         contract.account_erasure_deletes_the_whole_ledger

@@ -7,7 +7,7 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     // The harness has already accepted this Station's TLS/service identity.
     // Exercise the ordinary client boundary without fetching remote DID history.
     let http = arkret_http_client::Client::builder(server.base_url())
-        .http_client(std::ops::Deref::deref(&server.http()).clone())
+        .http_client(server.http())
         .auth(arkret_http_client::Auth::Dpop(
             arkret_http_client::DpopAuth::with_dpop_token("must-not-leak", |_| {
                 panic!("public directory must not sign an account request")

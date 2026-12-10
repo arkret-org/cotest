@@ -74,11 +74,13 @@ pub fn record_response_at(
     let Some(request) = request else {
         return Ok(());
     };
-    let Some(operation) = request.headers().get("arkret-operation") else {
+    let Some(operation) = arkret_wire::ServiceOperationId::from_http_request(
+        request.method().as_str(), request.url().path(),
+    ) else {
         return Ok(());
     };
     record_json_exchange_at(
-        operation.to_str()?,
+        operation.as_str(),
         Some(request),
         status,
         std::str::from_utf8(body)?,
@@ -140,22 +142,12 @@ fn record_json_exchange_at(
     let method = request.method().as_str();
     let url = request.url().as_str();
     ensure!(
-        request.headers().get_all("arkret-operation").iter().count() == 1
-            && request
-                .headers()
-                .get("arkret-operation")
-                .context("request selector absent")?
-                .to_str()?
-                == operation_id.as_str(),
-        "actual request did not select the exact operation once"
-    );
-    ensure!(
         (200..300).contains(&response_status),
         "a refusal is not a successful exchange"
     );
     let parsed_url = url::Url::parse(url)?;
     ensure!(
-        operation_id.matches_http_request(method, parsed_url.path()),
+        arkret_wire::ServiceOperationId::from_http_request(method, parsed_url.path()) == Some(operation_id),
         "observed request differs from its operation binding"
     );
     let response_body: Value = if operation_id.descriptor().success_shape_kind == "empty_response" {
@@ -239,10 +231,6 @@ mod tests {
         let (_, observed) = observe(async {
             let request = reqwest::Client::new()
                 .post("https://station.example/_arkret/self/keys/backups/ak:backup:test/delete")
-                .header(
-                    "arkret-operation",
-                    "ak.self.keys.backups.command.delete.v1",
-                )
                 .json(&json!({"transport_test":true}))
                 .build()
                 .unwrap();
@@ -266,7 +254,6 @@ mod tests {
             .unwrap();
             let typed = reqwest::Client::new()
                 .get("https://issuer.example/_arkret/gate/account/onboarding")
-                .header("arkret-operation", "ak.gate.account.read.onboarding.v1")
                 .build()
                 .unwrap();
             assert!(
@@ -313,10 +300,6 @@ mod tests {
                     .post(format!(
                         "https://issuer.example/_arkret/gate/account/{path}"
                     ))
-                    .header(
-                        "arkret-operation",
-                        "ak.gate.account.exchange.create_handoff.v1",
-                    )
                     .json(&json!({}))
                     .build()
                     .unwrap();
@@ -341,7 +324,6 @@ mod tests {
         let (_, observed) = observe(async {
             let request = reqwest::Client::new()
                 .get("https://issuer.example/_arkret/gate/account/onboarding")
-                .header("arkret-operation", "ak.gate.account.read.onboarding.v1")
                 .build()
                 .unwrap();
             record_json_exchange(
@@ -364,10 +346,6 @@ mod tests {
         let (_, first) = observe(async {
             let request = reqwest::Client::new()
                 .post("https://issuer.example/_arkret/gate/account/authentication-handoffs")
-                .header(
-                    "arkret-operation",
-                    "ak.gate.account.exchange.create_handoff.v1",
-                )
                 .json(&json!({"test_input":true}))
                 .build()
                 .unwrap();

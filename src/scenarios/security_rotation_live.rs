@@ -2356,7 +2356,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
         requesting_device_public_key_did: session.requesting_device_public_key_did.clone(),
         trust_domain: session.trust_domain.clone(),
         policy_id: session.policy_id.clone(),
-        policy_version: session.policy_version,
+        policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         identity_model: session.identity_model,
         model_generation_ref: session.current_device_generation_ref,

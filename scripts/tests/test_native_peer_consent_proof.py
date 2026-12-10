@@ -47,7 +47,7 @@ def component():
         e["observations"]["exchanges"].append({"operation_id": op, "method": "POST",
             "url": "https://" + destination.lower() + ".example/_arkret/peer/consent/" + path,
             "response_status": 200, "explicit_request_headers": {"source-service-id": source,
-                "destination-service-id": destination, "arkret-operation": op,
+                "destination-service-id": destination,
                 "signature": "component", "signature-input": "component", "content-digest": "component"},
             "request_body": request, "request_json_base64url": encoded(request),
             "response_body": response, "decoded_response_bytes_base64url": encoded(response)})

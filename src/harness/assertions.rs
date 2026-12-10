@@ -319,9 +319,9 @@ pub(crate) async fn send_recorded(builder: RequestBuilder) -> Result<RecordedRes
     let body = body.to_vec();
     let registered_empty = native_request
         .as_ref()
-        .and_then(|request| request.headers().get("arkret-operation"))
-        .and_then(|value| value.to_str().ok())
-        .and_then(arkret_wire::ServiceOperationId::from_wire)
+        .and_then(|request| arkret_wire::ServiceOperationId::from_http_request(
+            request.method().as_str(), request.url().path(),
+        ))
         .is_some_and(|operation| operation.descriptor().success_shape_kind == "empty_response");
     if registered_empty
         || headers

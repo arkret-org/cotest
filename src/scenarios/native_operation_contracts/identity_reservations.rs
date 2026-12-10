@@ -82,7 +82,6 @@ async fn post(
     cotest_test_support::operation_observation::send_json_exchange(
         operation,
         http.post(url)
-            .header("Arkret-Operation", operation)
             .header(
                 "Authorization",
                 format!("DPoP {}", handoff.account_handoff_grant),

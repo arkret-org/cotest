@@ -22,7 +22,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
 use chrono::Utc;
 pub use public_base::HistoricalOriginHost;
-use reqwest::{Client as HttpClient, IntoUrl, Method, RequestBuilder, StatusCode};
+use reqwest::{Client as HttpClient, StatusCode};
 pub use scan_gap_relay::{ScanGapControl, ScanGapRelay};
 use serde_json::Value;
 pub use service_route_relay::{ServiceRouteControl, ServiceRouteRelay, ServiceRouteSigner};
@@ -67,84 +67,6 @@ pub struct CanonicalClientRequest<'a> {
     pub display_name: &'a str,
 }
 
-#[derive(Clone)]
-pub struct OperationSelectingHttpClient {
-    inner: HttpClient,
-}
-
-impl OperationSelectingHttpClient {
-    fn request_with_selector<U>(&self, method: Method, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        let builder = self.inner.request(method.clone(), url);
-        let operation = builder
-            .try_clone()
-            .and_then(|candidate| candidate.build().ok())
-            .and_then(|request| {
-                arkret_wire::ServiceOperationId::from_http_request(
-                    method.as_str(),
-                    request.url().path(),
-                )
-            });
-        match operation {
-            Some(operation) => {
-                builder.header(arkret_http_client::HEADER_OPERATION, operation.as_str())
-            }
-            None => builder,
-        }
-    }
-
-    pub fn request<U>(&self, method: Method, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(method, url)
-    }
-
-    pub fn delete<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::DELETE, url)
-    }
-
-    pub fn get<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::GET, url)
-    }
-
-    pub fn head<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::HEAD, url)
-    }
-
-    pub fn patch<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::PATCH, url)
-    }
-
-    pub fn post<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::POST, url)
-    }
-
-    pub fn put<U>(&self, url: U) -> RequestBuilder
-    where
-        U: IntoUrl,
-    {
-        self.request_with_selector(Method::PUT, url)
-    }
-}
-
 impl ArkretServer {
     /// Identify the actual owned executable; an attached or mock endpoint is insufficient.
     pub(crate) fn native_process_identity(&self) -> Result<Value> {
@@ -160,14 +82,6 @@ impl ArkretServer {
             "executable":config.bin_path,
             "sha256":arkret_canonical::sha256_digest(std::fs::read(&config.bin_path)?),
         }))
-    }
-}
-
-impl std::ops::Deref for OperationSelectingHttpClient {
-    type Target = HttpClient;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
     }
 }
 
@@ -1192,10 +1106,8 @@ impl ArkretServer {
         ServiceMetricsClient::new(MeteredService::Coland, base_url).map(Some)
     }
 
-    pub fn http(&self) -> OperationSelectingHttpClient {
-        OperationSelectingHttpClient {
-            inner: self.http_client.clone(),
-        }
+    pub fn http(&self) -> HttpClient {
+        self.http_client.clone()
     }
 
     /// The Ed25519 key this harness configured as the Station's notary and
@@ -1354,10 +1266,6 @@ impl ArkretServer {
             Component::Header("source-trust-domain".to_owned()),
             Component::Header("destination-trust-domain".to_owned()),
         ];
-        if let Some(operation) = arkret_wire::ServiceOperationId::from_http_request(method, path) {
-            headers.push(("arkret-operation".to_owned(), operation.as_str().to_owned()));
-            covered.push(Component::Header("arkret-operation".to_owned()));
-        }
         if let Some(key) = idempotency_key {
             headers.push(("idempotency-key".to_owned(), key.to_owned()));
             covered.push(Component::Header("idempotency-key".to_owned()));
@@ -2907,7 +2815,6 @@ async fn fetch_service_identity(
     let url = base_url.join("/_arkret/describe")?;
     let response = probe_http_client(tls)?
         .get(url.clone())
-        .header("arkret-operation", "ak.server.read.describe.v1")
         .send()
         .await
         .with_context(|| format!("fetch service describe from {url}"))?

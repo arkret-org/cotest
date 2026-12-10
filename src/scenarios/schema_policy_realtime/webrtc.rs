@@ -95,8 +95,8 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         serde_json::to_value(account_actor(&alice, &alice_core)?)?
     );
     assert_eq!(ice["device_id"], alice.device_id);
-    assert_eq!(ice["ttl_seconds"], 300);
-    assert_eq!(ice["refresh_lead_seconds"], 75);
+    assert_eq!(ice["ttl_ms"], 300_000);
+    assert_eq!(ice["refresh_lead_ms"], 75_000);
     assert!(
         ice.get("turn_required").is_none(),
         "the default false value is omitted from the canonical response"
@@ -181,7 +181,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         let (expiry, tag) = username.split_once(':').unwrap();
         assert_eq!(
             expiry.parse::<i64>()?,
-            outcome.issued_at.timestamp() + i64::from(outcome.ttl_seconds)
+            (outcome.issued_at + chrono::Duration::milliseconds(i64::try_from(outcome.ttl_ms)?)).timestamp()
         );
         let tag = tag.strip_prefix("ak_pseudonym_call_").unwrap();
         assert_eq!(

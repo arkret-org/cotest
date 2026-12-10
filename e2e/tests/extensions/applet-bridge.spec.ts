@@ -2297,10 +2297,10 @@ function signedAppletTransactionHeaders(args: {
   const keyid = args.keyId ?? `${args.sourceServiceId}#applet-service-key`;
   const selector = operationSelector("POST", args.targetUri);
   if (!selector) {
-    throw new Error(`applet transaction has no registered operation selector: ${args.targetUri}`);
+    throw new Error(`applet transaction has no registered operation: ${args.targetUri}`);
   }
   const signatureParams =
-    `("@method" "@target-uri" "@authority" "content-digest" "arkret-operation" ` +
+    `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "idempotency-key");` +
     `created=${created};expires=${expires};keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
@@ -2308,7 +2308,6 @@ function signedAppletTransactionHeaders(args: {
     `"@target-uri": ${args.targetUri}`,
     `"@authority": ${new URL(args.targetUri).host}`,
     `"content-digest": ${contentDigest}`,
-    `"arkret-operation": ${selector}`,
     `"source-service-id": ${args.sourceServiceId}`,
     `"destination-service-id": ${args.destinationServiceId}`,
     `"idempotency-key": ${args.idempotencyKey}`,
@@ -2322,7 +2321,6 @@ function signedAppletTransactionHeaders(args: {
   return {
     "content-type": "application/json",
     "content-digest": contentDigest,
-    "arkret-operation": selector,
     "source-service-id": args.sourceServiceId,
     "destination-service-id": args.destinationServiceId,
     "idempotency-key": args.idempotencyKey,

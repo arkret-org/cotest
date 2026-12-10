@@ -147,7 +147,7 @@ pub(crate) async fn prepare_native(
         account_id: session.account_id.clone(),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
-        recovery_policy_version: session.policy_version,
+        recovery_policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         previous_device_generation: session.current_device_generation_ref,
         new_device_generation: next,
@@ -190,7 +190,7 @@ pub(crate) async fn prepare_native(
         session_grant_ref: session.session_grant_ref.clone(),
         session_grant_cnf_jkt: session.session_grant_cnf_jkt.clone(),
         policy_id: session.policy_id.clone(),
-        policy_version: session.policy_version,
+        policy_revision: session.policy_revision,
         trust_domain: session.trust_domain.clone(),
         new_device_id: custody.device_id.clone(),
         identity_model: RecoveryIdentityModel::PcrPolicy,
@@ -247,8 +247,8 @@ impl PreparedCandidate {
             .context("signed RecoveryReceipt must be an object")?
             .remove("signature_proof")
             .context("RecoveryReceipt signature proof is absent")?;
-        receipt["policy_version"] =
-            serde_json::json!(self.create.recovery_receipt.policy_version + 1);
+        receipt["policy_revision"] =
+            serde_json::json!(self.create.recovery_receipt.policy_revision + 1);
         // Sign structurally valid bytes with conflicting policy bindings. The
         // normal signer rejects the mismatch before constructing its transcript.
         let mut transcript = b"ak.identity.recovery_receipt.signature.v1\n".to_vec();

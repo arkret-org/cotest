@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use arkret_models_discovery::DirectoryResolveRealmRequestBody;
-use arkret_wire::{Problem, RealmId, ServiceOperationId};
+use arkret_wire::{Problem, RealmId};
 
 use crate::scenarios::_helpers::external_binary::{FLAGON_SPEC, spawn_required};
 
@@ -22,10 +22,6 @@ pub async fn flagon_resolve_realm_unknown_is_blinded_run() -> Result<()> {
 
     let response = client
         .post(&url)
-        .header(
-            "Arkret-Operation",
-            ServiceOperationId::FIND_DIRECTORY_READ_RESOLVE_REALM_V1,
-        )
         .json(&request)
         .send()
         .await?;
@@ -50,10 +46,6 @@ pub async fn flagon_resolve_realm_unknown_is_blinded_run() -> Result<()> {
     })?;
     let missing = client
         .post(&url)
-        .header(
-            "Arkret-Operation",
-            ServiceOperationId::FIND_DIRECTORY_READ_RESOLVE_REALM_V1,
-        )
         .json(&missing_realm_id)
         .send()
         .await?;

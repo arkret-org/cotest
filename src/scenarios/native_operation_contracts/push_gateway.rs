@@ -117,7 +117,7 @@ pub(super) fn client(
     source: &ArkretServer,
     gateway: &NativeFloria,
 ) -> Result<arkret_http_client::Client> {
-    let transport: reqwest::Client = (*source.http()).clone();
+    let transport = source.http();
     Ok(
         arkret_http_client::Client::builder(gateway.server.base_url.parse()?)
             .http_client(transport)

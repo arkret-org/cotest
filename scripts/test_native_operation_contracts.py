@@ -625,12 +625,12 @@ def push_gateway_component_fixture():
     def actual(name, operation, body, result, status=200, sender=source):
         path = "/_arkret/edge/push/registrations/apply" if operation.endswith("apply_registration.v1") else "/_arkret/edge/push/notify"
         url = gateway_process["origin"] + path
-        headers = {"host":"127.0.0.1:1234","arkret-operation":operation,"source-service-id":sender,
+        headers = {"host":"127.0.0.1:1234","source-service-id":sender,
                    "destination-service-id":destination,"signature":f"component-signature-{name}",
                    "signature-input":f"component-signature-input-{name}"}
         if operation.endswith("notify.v1"):
             headers["idempotency-key"] = value["notify_key"]
-        ingress = {"public_target":url,"private_request_target":url,"request_headers":[[key,base64.b64encode(item.encode()).decode()] for key,item in headers.items()],
+        ingress = {"public_target":url,"private_request_target":url,"method":"POST","request_headers":[[key,base64.b64encode(item.encode()).decode()] for key,item in headers.items()],
                    "received_at":"2026-11-16T00:00:00.000Z","observed_at":"2026-11-16T00:00:41.000Z",
                    "request_body_base64":encoded(body),"response_body_base64":encoded(result),"response_status":status}
         value[name] = [{"ingress":ingress,"request":copy.deepcopy(body),"response":copy.deepcopy(result),"status":status}]

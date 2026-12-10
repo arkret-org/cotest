@@ -2016,7 +2016,12 @@ def push_gateway_actual(evidence, name, operation, request, response, status=200
     require(datetime.fromisoformat(ingress["received_at"].replace("Z", "+00:00")) <=
             datetime.fromisoformat(ingress["observed_at"].replace("Z", "+00:00")),
             "Gateway response precedes the observed request arrival")
-    require(headers["arkret-operation"] == operation and headers["destination-service-id"] == evidence["gateway"]["gateway_resolution"]["service_id"] and
+    expected_path = {
+        "ak.edge.push.command.apply_registration.v1": "/_arkret/edge/push/registrations/apply",
+        "ak.edge.push.command.notify.v1": "/_arkret/edge/push/notify",
+    }[operation]
+    require(ingress["method"] == "POST" and urlsplit(ingress["public_target"]).path == expected_path and
+            headers["destination-service-id"] == evidence["gateway"]["gateway_resolution"]["service_id"] and
             bool(headers["signature"]) and bool(headers["signature-input"]) and
             ingress["private_request_target"] == ingress["public_target"] and
             urlsplit(ingress["public_target"]).scheme == "https" and
@@ -2494,8 +2499,7 @@ def evidence_coverage(document, directory: Path, execution: Path):
                             process["origin"].rstrip("/") == f"{url.scheme}://{url.netloc}"
                             for process in processes) == 1,
                         "Edge authoring/configuration/completion did not reach its exact owned production host")
-            require(exchange["explicit_request_headers"]["arkret-operation"] == operation and
-                    200 <= exchange["response_status"] < 300, "refused or wrong operation is not coverage")
+            require(200 <= exchange["response_status"] < 300, "refused or wrong operation is not coverage")
             if binding["request_schema_ref"] is None:
                 require(exchange["request_json_base64url"] == "" and exchange["request_body"] is None,
                         "bodyless operation carried invented request JSON")

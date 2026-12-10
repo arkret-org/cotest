@@ -1762,7 +1762,7 @@ function Invoke-JointFlagonIdentity {
 
 function Get-JointFlagonDescription {
     param([Parameter(Mandatory=$true)][string]$BaseUrl)
-    $options = @{ Headers = @{ 'Arkret-Operation' = 'ak.find.directory.read.describe.v1' } }
+    $options = @{}
     if (([Uri]$BaseUrl).Scheme -eq 'https' -and $env:COTEST_RUN_SCOPED_CA_PEM) { $options.SkipCertificateCheck = $true }
     return Invoke-RestMethod -Uri "$($BaseUrl.TrimEnd('/'))/_arkret/find/directory/describe" -Method Get -NoProxy:(Test-JointLoopbackUrl -Url $BaseUrl) -TimeoutSec 10 -ErrorAction Stop @options
 }
@@ -1819,7 +1819,7 @@ function Write-JointCaddyConfig {
                 $lines += "`t`tAccess-Control-Allow-Origin `"{http.request.header.Origin}`""
                 $lines += "`t`t+Vary Origin"
                 $lines += "`t`tAccess-Control-Allow-Methods `"GET, POST, OPTIONS`""
-                $lines += "`t`tAccess-Control-Allow-Headers `"Arkret-Operation, Content-Type`""
+                $lines += "`t`tAccess-Control-Allow-Headers `"Content-Type`""
                 $lines += "`t}"
             }
             # Only the exact public SDK originals are served; there is no
@@ -2591,7 +2591,6 @@ function Get-DescribedServiceId {
                 $requestOptions.SkipCertificateCheck = $true
             }
             $requestOptions.Headers = @{
-                "Arkret-Operation" = "ak.server.read.describe.v1"
             }
             $describe = Invoke-RestMethod -Uri $url -NoProxy:(Test-JointLoopbackUrl -Url $url) -Method Get -TimeoutSec 10 -ErrorAction Stop @requestOptions
             $serviceId = [string]$describe.service_id
@@ -2624,7 +2623,6 @@ function Get-DescribedServiceDid {
                 $requestOptions.SkipCertificateCheck = $true
             }
             $requestOptions.Headers = @{
-                "Arkret-Operation" = "ak.server.read.describe.v1"
             }
             $describe = Invoke-RestMethod -Uri $url -NoProxy:(Test-JointLoopbackUrl -Url $url) -Method Get -TimeoutSec 10 -ErrorAction Stop @requestOptions
             $did = [string]$describe.service_resolution.did

@@ -104,15 +104,15 @@ const SERVED_BY_ACCOUNT_AUTHORITY: &[arkret_wire::ServiceOperationId] = &[
     arkret_wire::ServiceOperationId::GateAccountCommandRevokeSessionV1,
 ];
 
-/// How the live router answered one unauthenticated, selector-carrying probe.
+/// How the live router answered one unauthenticated HTTP route probe.
 #[derive(Debug, PartialEq, Eq)]
 enum ProbeOutcome {
-    /// Dispatched to a handler (any refusal after the selector gate).
+    /// Dispatched to a handler (including business admission failures).
     Dispatched,
     /// No route: `unrecognized_endpoint` or `method_not_allowed`.
     Unmounted,
-    /// Routed, but the selector refused the advertised operation id.
-    SelectorRefused,
+    /// The server still requires a retired HTTP selector.
+    LegacySelectorRequired,
 }
 
 async fn probe_operation(
@@ -136,13 +136,10 @@ async fn probe_operation(
         .collect::<Vec<_>>()
         .join("/");
     let method = reqwest::Method::from_bytes(descriptor.http_method.as_bytes())?;
-    // The raw client: the probe names its own exact selector instead of the
-    // path-derived one the selecting wrapper would add.
     let http = server.http();
     let raw: &reqwest::Client = &http;
     let mut request = raw
-        .request(method.clone(), server.url(&path))
-        .header(arkret_http_client::HEADER_OPERATION, operation.as_str());
+        .request(method.clone(), server.url(&path));
     if !matches!(method.as_str(), "GET" | "HEAD" | "DELETE") {
         request = request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -163,7 +160,7 @@ async fn probe_operation(
     Ok(match code.as_str() {
         "unrecognized_endpoint" | "method_not_allowed" => ProbeOutcome::Unmounted,
         "unsupported_operation_version" | "operation_selector_required" => {
-            ProbeOutcome::SelectorRefused
+            ProbeOutcome::LegacySelectorRequired
         }
         _ if status == StatusCode::NOT_FOUND && body.is_empty() => ProbeOutcome::Unmounted,
         _ => ProbeOutcome::Dispatched,
@@ -197,14 +194,14 @@ pub async fn advertised_operations_are_mounted_and_selectable() -> Result<()> {
             match probe_operation(server, member.operation_id).await? {
                 ProbeOutcome::Dispatched => {}
                 ProbeOutcome::Unmounted => unmounted.push(member.operation_id),
-                ProbeOutcome::SelectorRefused => refused.push(member.operation_id),
+                ProbeOutcome::LegacySelectorRequired => refused.push(member.operation_id),
             }
         }
     }
     unmounted.sort_by_key(|operation| operation.as_str());
     anyhow::ensure!(
         refused.is_empty(),
-        "advertised operations refused by the live selector: {refused:?}"
+        "advertised HTTP routes still require a retired selector: {refused:?}"
     );
     anyhow::ensure!(
         unmounted.is_empty(),

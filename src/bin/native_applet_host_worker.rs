@@ -45,10 +45,8 @@ impl ProductionAdapter {
             .payload_with_max_size(arkret_bridge_runtime::web::MAX_APPLET_TRANSACTION_BODY_BYTES)
             .await?
             .to_vec();
-        let selected =
-            headers
-                .get("arkret-operation")
-                .and_then(|h| h.to_str().ok())
+        let selected = arkret_wire::ServiceOperationId::from_http_request(method.as_str(), url.path())
+                .map(arkret_wire::ServiceOperationId::as_str)
                 .is_some_and(|op| {
                     [arkret_wire::ServiceOperationId::EDGE_APPLET_MANAGED_ACTOR_COMMAND_AUTHOR_V1,
                 arkret_wire::ServiceOperationId::EDGE_APPLET_CONFIGURATION_COMMAND_EXECUTE_V1,

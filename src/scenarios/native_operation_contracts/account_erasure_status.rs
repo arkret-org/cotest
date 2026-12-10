@@ -212,7 +212,6 @@ async fn exercise() -> Result<Value> {
         source
             .http
             .post(&path)
-            .header("Arkret-Operation", SCOPE[0])
             .json(&request),
         reqwest::StatusCode::OK,
     )
@@ -264,7 +263,6 @@ async fn exercise() -> Result<Value> {
         source
             .http
             .post(&path)
-            .header("Arkret-Operation", SCOPE[0])
             .json(&request),
         reqwest::StatusCode::UNAUTHORIZED,
     )

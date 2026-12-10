@@ -14,7 +14,7 @@ use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, SignedRequestParts, sign_http_message_for_scenario,
 };
 use arkret_signatures::{PublicKeyMaterial, verify_ed25519_detached_jws_payload_proof};
-use arkret_wire::{Did, DidCoreId, ServiceOperationId};
+use arkret_wire::{Did, DidCoreId};
 use ed25519_dalek::SigningKey;
 use floria::AppState;
 use floria::auth::{DESTINATION_SERVICE_ID_HEADER, SOURCE_SERVICE_ID_HEADER};
@@ -435,14 +435,13 @@ async fn signed_http_response(
     let body = arkret_canonical::canonical::canonical_json_bytes(req)?;
     let digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
     let url = "http://127.0.0.1/_arkret/edge/push/registrations/apply";
-    let operation = ServiceOperationId::EDGE_PUSH_COMMAND_APPLY_REGISTRATION_V1;
     let parts = SignedRequestParts {
         method: "POST".to_owned(),
         target_uri: url.to_owned(),
         authority: "127.0.0.1".to_owned(),
         path: "/_arkret/edge/push/registrations/apply".to_owned(),
         headers: vec![
-            ("arkret-operation".into(), operation.into()),
+
             ("source-service-id".into(), source.as_str().into()),
             ("destination-service-id".into(), destination.as_str().into()),
             ("idempotency-key".into(), idempotency.into()),
@@ -460,7 +459,6 @@ async fn signed_http_response(
         signing,
     )?;
     Ok(TestClient::post(url)
-        .add_header("Arkret-Operation", operation, true)
         .add_header(SOURCE_SERVICE_ID_HEADER, source.as_str(), true)
         .add_header(DESTINATION_SERVICE_ID_HEADER, destination.as_str(), true)
         .add_header("Idempotency-Key", idempotency, true)
@@ -669,7 +667,7 @@ mod tests {
     #[tokio::test]
     async fn notify_unknown_target_expands_formal_fixture_across_all_devices() {
         let operation = "ak.edge.push.command.notify.v1";
-        assert_eq!(operation, ServiceOperationId::EDGE_PUSH_COMMAND_NOTIFY_V1);
+        assert_eq!(operation, arkret_wire::ServiceOperationId::EDGE_PUSH_COMMAND_NOTIFY_V1);
         let fixture: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixture_path()).unwrap()).unwrap();
         let request: PushNotifyRequestBody =
@@ -710,7 +708,7 @@ mod tests {
             authority: "127.0.0.1".to_owned(),
             path: "/_arkret/edge/push/notify".to_owned(),
             headers: vec![
-                ("arkret-operation".into(), operation.into()),
+
                 ("source-service-id".into(), source.as_str().into()),
                 ("destination-service-id".into(), gateway.as_str().into()),
                 ("idempotency-key".into(), "unknown-target-fixture".into()),
@@ -729,7 +727,6 @@ mod tests {
         )
         .unwrap();
         let mut response = TestClient::post(url)
-            .add_header("Arkret-Operation", operation, true)
             .add_header(SOURCE_SERVICE_ID_HEADER, source.as_str(), true)
             .add_header(DESTINATION_SERVICE_ID_HEADER, gateway.as_str(), true)
             .add_header("Idempotency-Key", "unknown-target-fixture", true)

@@ -66,7 +66,7 @@ def check(e, *, require, digest, decode):
             exchange["request_body"] == e["request"] == decode(exchange["request_json_base64url"]) and
             exchange["response_body"] == e["response"] == decode(exchange["decoded_response_bytes_base64url"]) and
             urlsplit(exchange["url"]).path == rows[0]["relative_path"] and
-            headers["arkret-operation"] == OPERATION and headers["provider-id"] == provider and
+            headers["provider-id"] == provider and
             headers["source-service-id"] == headers["destination-service-id"] == station and
             headers["mimi-room-uri"] == room and bool(headers["signature"]) and bool(headers["signature-input"]),
             "proxy substituted an unsigned source, unadvertised route or invented response")

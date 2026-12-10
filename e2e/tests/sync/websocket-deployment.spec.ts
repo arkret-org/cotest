@@ -10,7 +10,6 @@ test("public HTTPS deployment delivers the same-origin WSS challenge @fully-impl
       const base = new URL(colandBaseUrl(station));
       expect(base.protocol).toBe("https:");
       const response = await request.get(new URL("/_arkret/describe", base).href, {
-        headers: { "Arkret-Operation": "ak.server.read.describe.v1" },
       });
       expect(response.status()).toBe(200);
       const description = await response.json();

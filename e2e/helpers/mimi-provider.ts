@@ -52,14 +52,13 @@ export function signedMimiProviderHeaders(
   const expires = created + 300;
   const roomComponent = opts.roomUri === undefined ? "" : ' "mimi-room-uri"';
   const signatureParams =
-    `("@method" "@target-uri" "@authority" "arkret-operation" "content-digest" ` +
+    `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "provider-id"${roomComponent});` +
     `created=${created};expires=${expires};keyid="${provider.identity.verificationMethod}";alg="ed25519"`;
   const signatureBase = [
     `"@method": ${method}`,
     `"@target-uri": ${targetUri}`,
     `"@authority": ${new URL(targetUri).host}`,
-    `"arkret-operation": ${selector}`,
     `"content-digest": ${contentDigest}`,
     `"source-service-id": ${provider.sourceServiceId}`,
     `"destination-service-id": ${destinationServiceId}`,
@@ -77,7 +76,6 @@ export function signedMimiProviderHeaders(
     headers: {
       "content-type": "application/json",
       "content-digest": contentDigest,
-      "arkret-operation": selector,
       "source-service-id": provider.sourceServiceId,
       "destination-service-id": destinationServiceId,
       "provider-id": provider.providerId,

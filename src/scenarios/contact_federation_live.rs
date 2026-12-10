@@ -89,7 +89,7 @@ async fn issued_locator_with_ttl(
         holder
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(ttl_seconds),
+                ttl_ms: Some(u64::from(ttl_seconds) * 1000),
                 ..Default::default()
             }),
         StatusCode::OK,

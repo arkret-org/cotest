@@ -61,7 +61,7 @@ pub(super) async fn run() -> Result<()> {
         let uploaded:BlobUploadResponseBody=serde_json::from_value(upload_value.clone())?;
         ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref.as_str().ends_with(arkret_canonical::sha256_digest(&content).trim_start_matches("sha256:")),"blob receipt does not bind the actual uploaded bytes");
         let receipt=uploaded.upload_receipt.as_ref().context("native upload receipt absent")?;
-        let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),realm_id:Some(realm.clone()),max_age_seconds:Some(90),purpose:Some("download".into())};
+        let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),realm_id:Some(realm.clone()),max_age_ms:Some(90_000),purpose:Some("download".into())};
         let before=chrono::Utc::now();
         let value=expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::OK).await?;
         let issued:BlobPresignResponseBody=serde_json::from_value(value.clone())?;

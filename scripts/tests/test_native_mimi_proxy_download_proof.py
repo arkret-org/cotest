@@ -78,7 +78,7 @@ def component():
     exchange = {"operation_id": proof.OPERATION, "method": "POST", "url": "https://component.example/_arkret/open/mimi/proxy-download",
                 "response_status": 200, "request_body": request, "request_json_base64url": encoded(request),
                 "response_body": response, "decoded_response_bytes_base64url": encoded(response),
-                "explicit_request_headers": {"arkret-operation": proof.OPERATION, "provider-id": provider,
+                "explicit_request_headers": {"provider-id": provider,
                                              "source-service-id": station, "destination-service-id": station,
                                              "mimi-room-uri": room, "signature": "component", "signature-input": "component"}}
     failures = []

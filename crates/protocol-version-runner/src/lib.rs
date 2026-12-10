@@ -1,7 +1,6 @@
 //! Executable protocol-version bootstrap vectors.
 //!
-//! The runner drives the SDK's public typed carriers and operation selector
-//! matcher. Rejected input is compared against the complete durable consumer
+//! The runner drives the SDK's public typed carriers. Rejected input is compared against the complete durable consumer
 //! state, while the supported ServiceDescribe control installs its decoded
 //! route in a real map.
 
@@ -11,7 +10,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, ensure};
 use arkret_models_discovery::{ServiceDescribe, TransportBinding};
 use arkret_models_integration::AppletPingResponseBody;
-use arkret_wire::{Did, ErrorCode, ServiceKind, ServiceOperationId, TrustDomainId};
+use arkret_wire::{Did, ErrorCode, ServiceKind, TrustDomainId};
 use serde_json::{Value, json};
 
 pub const PROTOCOL_VERSION_ENTRYPOINT: &str = "ak.suite.service.protocol_version_bootstrap.v1";
@@ -60,13 +59,6 @@ impl Carrier {
         }
     }
 
-    fn route(self) -> Option<(&'static str, &'static str)> {
-        match self {
-            Self::ServiceDescribe => Some(("GET", "/_arkret/describe")),
-            Self::AppletPing => Some(("GET", "/_arkret/edge/applet/ping")),
-            Self::IdentityServiceDescribe => None,
-        }
-    }
 }
 
 fn spec_artifacts_root() -> PathBuf {
@@ -127,20 +119,6 @@ fn carrier_value(carrier: Carrier) -> Result<Value> {
             "protocol_version": "1.0"
         })),
     }
-}
-
-fn validate_operation_selector(carrier: Carrier, case: &Value) -> Option<&'static str> {
-    let expected = case.pointer("/expected/outcome").and_then(Value::as_str)?;
-    let Some(selector) = case.get("arkret_operation").and_then(Value::as_str) else {
-        return (expected == "operation_selector_required")
-            .then_some("operation_selector_required");
-    };
-    let Some((method, path)) = carrier.route() else {
-        return Some("unsupported_operation_version");
-    };
-    let matches_route = ServiceOperationId::from_wire(selector)
-        .is_some_and(|operation| operation.matches_http_request(method, path));
-    (!matches_route).then_some("unsupported_operation_version")
 }
 
 fn classify_decode_error(case_id: &str, message: &str) -> Result<&'static str> {
@@ -247,13 +225,8 @@ pub fn run_protocol_version_suite() -> Result<ProtocolVersionExecution> {
             .with_context(|| format!("{case_id} has no expected outcome"))?;
         let mut state = ConsumerState::default();
         let before = state.clone();
-        let mut body_parse_trace = Vec::new();
-        let outcome = if let Some(selector_outcome) = validate_operation_selector(carrier, case) {
-            selector_outcome
-        } else {
-            body_parse_trace.push(case_id.to_owned());
-            decode_and_consume(case_id, carrier, value, &mut state)?
-        };
+        let body_parse_trace = [case_id.to_owned()];
+        let outcome = decode_and_consume(case_id, carrier, value, &mut state)?;
 
         ensure!(outcome == expected, "{case_id}: {outcome} != {expected}");
         let expected_route_writes = case["expected"]["route_cache_writes"]
@@ -273,7 +246,7 @@ pub fn run_protocol_version_suite() -> Result<ProtocolVersionExecution> {
                         .as_u64()
                         .context("body_parse_attempts must be an integer")?
                         as usize,
-                "{case_id} parsed a typed body before selector admission"
+                "{case_id} typed body parse count differs from fixture"
             );
         }
         let rejected = outcome != "continue_typed_validation";
@@ -340,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn positive_control_reaches_route_cache_and_selector_rejections_skip_parse() -> Result<()> {
+    fn positive_control_reaches_route_cache() -> Result<()> {
         let execution = run_protocol_version_suite()?;
         let describe = execution
             .cases
@@ -348,14 +321,7 @@ mod tests {
             .find(|case| case.case_id == "describe_supported")
             .context("missing describe positive control")?;
         assert_eq!(describe.route_cache_entries, 1);
-        for case in execution.cases.iter().filter(|case| {
-            matches!(
-                case.outcome.as_str(),
-                "operation_selector_required" | "unsupported_operation_version"
-            )
-        }) {
-            assert_eq!(case.body_parse_attempts, 0, "{}", case.case_id);
-        }
+        assert_eq!(describe.body_parse_attempts, 1);
         Ok(())
     }
 }

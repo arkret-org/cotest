@@ -39,7 +39,7 @@ fn sign_self_request(
     expires: i64,
 ) -> SignedRequest {
     let mut applicable_components = Vec::new();
-    let mut headers = vec![("arkret-operation".to_owned(), OPERATION_ID.to_owned())];
+    let mut headers = Vec::new();
     let digest = if body.is_empty() {
         None
     } else {
@@ -75,7 +75,7 @@ fn sign_self_request(
         target_uri: URI.to_owned(),
         authority: AUTHORITY.to_owned(),
         path: PATH.to_owned(),
-        headers: vec![("arkret-operation".to_owned(), OPERATION_ID.to_owned())],
+        headers: Vec::new(),
         body_digest: digest,
     };
     let canonical = canonical_message(&parts, &signature_input).expect("canonical");
