@@ -18,19 +18,26 @@ pub fn run_release_blocking_event_behavior_suite() -> Result<()> {
         .nth(5)
         .context("resolve the Spec checkout for the release-blocking Event fixture")?;
     ensure!(
-        spec.join("tools/test_release_blocking_event_behavior.py").is_file(),
+        spec.join("tools/test_release_blocking_event_behavior.py")
+            .is_file(),
         "Spec checkout does not include the release-blocking Event reference runner"
     );
     let python = std::env::var_os("COTEST_PYTHON_BIN").unwrap_or_else(|| "python".into());
     let output = std::process::Command::new(python)
-        .args(["-B", "-m", "unittest", "tools.test_release_blocking_event_behavior"])
+        .args([
+            "-B",
+            "-m",
+            "unittest",
+            "tools.test_release_blocking_event_behavior",
+        ])
         .current_dir(spec)
         .output()
         .context("execute the release-blocking Event reference vectors")?;
     let report = String::from_utf8_lossy(&output.stderr);
     ensure!(
         output.status.success() && report.lines().any(|line| line.trim() == "OK"),
-        "reference runner did not execute successfully: {}\n{report}", output.status
+        "reference runner did not execute successfully: {}\n{report}",
+        output.status
     );
     Ok(())
 }

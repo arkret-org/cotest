@@ -80,7 +80,9 @@ async fn control_original(
         .owned_database_url()
         .context("owned Contact control database")?
         .to_owned();
-    let actor = json!(arkret_wire::ActorId::service(alice.account.station_id.clone()));
+    let actor = json!(arkret_wire::ActorId::service(
+        alice.account.station_id.clone()
+    ));
     let PeerContactSubmitRequestBody::CurrentRefresh {
         idempotency_key,
         requester,
@@ -267,7 +269,9 @@ pub(super) async fn exercise(
     let PeerContactSubmitRequestBody::CurrentRefresh { known_version, .. } = &mut changed else {
         anyhow::bail!("native Contact test did not build CurrentRefresh");
     };
-    *known_version = known_version.checked_add(1).context("Contact version overflow")?;
+    *known_version = known_version
+        .checked_add(1)
+        .context("Contact version overflow")?;
     let refusal = send(target, source, &changed, reqwest::StatusCode::CONFLICT).await?;
     let refusal: arkret_wire::Problem = serde_json::from_value(refusal)?;
     ensure!(refusal.code() == "duplicate_conflict" && refusal.status == 409);

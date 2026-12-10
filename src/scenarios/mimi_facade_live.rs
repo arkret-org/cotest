@@ -461,7 +461,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             &arkret_wire::StrandId::new(strand.as_str())?,
             &serde_json::from_value(body.clone())?,
         )
-            .await?,
+        .await?,
     )?;
     provider_client::run(
         server,

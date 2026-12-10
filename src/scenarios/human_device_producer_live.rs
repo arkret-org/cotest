@@ -1435,8 +1435,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     };
 
     let deployment =
-        actual_agent_deployment_configured("plaintext-poll-revision", false, Some(10), &[])
-            .await?;
+        actual_agent_deployment_configured("plaintext-poll-revision", false, Some(10), &[]).await?;
     let station = &deployment.station;
     let alice = deployment.controller.clone();
     let account = deployment.account.clone();
@@ -1444,7 +1443,11 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     let realm = create_public_realm(&alice, "Durable poll revisions", &[station]).await?;
     let bob = additional_controller(&deployment, "poll-revision-bob", SECOND_MEMBER_DEVICE).await?;
     let bob_account = AccountId::new(
-        bob.principal.as_ref().context("poll participant principal")?.core_id.clone(),
+        bob.principal
+            .as_ref()
+            .context("poll participant principal")?
+            .core_id
+            .clone(),
         station.service_id().clone(),
     );
     let join = bob
@@ -1460,8 +1463,14 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )
         .await?;
     submit_and_expect_commit(&bob, &bob_account, SECOND_MEMBER_DEVICE, &join).await?;
-    grant_realm_actions(&alice, station, &realm, &bob_account, &[EventKind::PollClose.as_str()])
-        .await?;
+    grant_realm_actions(
+        &alice,
+        station,
+        &realm,
+        &bob_account,
+        &[EventKind::PollClose.as_str()],
+    )
+    .await?;
     let strand = alice.default_strand_id(&realm)?;
     let definition = alice
         .author_event(
@@ -1502,8 +1511,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             response_payload(json!(["a"]), json!([])),
         )
         .await?;
-    let first_commit =
-        submit_and_expect_commit(&alice, &account, alice_device, &first).await?;
+    let first_commit = submit_and_expect_commit(&alice, &account, alice_device, &first).await?;
     let replacement = alice
         .author_event(
             &realm,
@@ -1595,8 +1603,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             response_payload(json!(["a"]), json!([])),
         )
         .await?;
-    let last_commit =
-        submit_and_expect_commit(&alice, &account, alice_device, &last).await?;
+    let last_commit = submit_and_expect_commit(&alice, &account, alice_device, &last).await?;
     ensure!(first_commit.stream_position == original_commit.stream_position + 1);
     ensure!(replacement_commit.stream_position == first_commit.stream_position + 1);
     ensure!(
@@ -1617,7 +1624,10 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     )
     .await?;
     ensure!(
-        problem.extensions.get("reason_code").and_then(Value::as_str)
+        problem
+            .extensions
+            .get("reason_code")
+            .and_then(Value::as_str)
             == Some("poll_close_not_creator"),
         "the non-creator close did not reach the poll creator check"
     );
@@ -1743,7 +1753,10 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         )?;
         set.insert(response)?;
     }
-    let database_url = station.owned_database_url().context("native Poll database")?.to_owned();
+    let database_url = station
+        .owned_database_url()
+        .context("native Poll database")?
+        .to_owned();
     let poll_event_id = definition.event_id.to_string();
     let last_event_id = last.event_id.to_string();
     let last_commit_id = last_commit.commit_id.to_string();

@@ -25,8 +25,8 @@ pub use agent_vectors_production::{
 };
 mod applet_device_scopes;
 mod applet_install;
-mod release_blocking_event_behavior;
 mod approval_signature_production;
+mod release_blocking_event_behavior;
 pub use applet_device_scopes::{APPLET_DEVICE_SCOPES_ENTRYPOINT, run_applet_device_scopes_suite};
 pub use approval_signature_production::{
     APPROVAL_SIGNATURE_ENTRYPOINT, run_approval_signature_production_suite,
