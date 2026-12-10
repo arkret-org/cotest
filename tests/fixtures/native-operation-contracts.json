@@ -87,7 +87,7 @@
     },
     "applet_managed_configuration": {
       "target": "native_operation_contracts",
-      "test": "applet_managed_configuration_retains_review_originals_and_native_route",
+      "test": "applet_managed_configuration_retains_bot_originals_and_native_route",
       "artifact": "applet-managed-configuration.json"
     },
     "account_erasure_status": {
@@ -336,10 +336,6 @@
       "native_case": "applet_installations"
     },
     {
-      "operation_id": "ak.self.applet.ghost.command.prepare.v1",
-      "native_case": "applet_managed_configuration"
-    },
-    {
       "operation_id": "ak.self.applet.install.command.prepare.v1",
       "native_case": "applet_installations"
     },
@@ -421,15 +417,15 @@
     },
     {
       "operation_id": "ak.self.management_review.command.request.v1",
-      "native_case": "applet_managed_configuration"
+      "native_case": null
     },
     {
       "operation_id": "ak.self.management_review.command.decide.v1",
-      "native_case": "applet_managed_configuration"
+      "native_case": null
     },
     {
       "operation_id": "ak.self.management_review.read.status.v1",
-      "native_case": "applet_managed_configuration"
+      "native_case": null
     },
     {
       "operation_id": "ak.self.call.invitation.command.send.v1",
@@ -450,14 +446,6 @@
     {
       "operation_id": "ak.peer.consent.read.current.v1",
       "native_case": "peer_consent"
-    },
-    {
-      "operation_id": "ak.self.strand.watch.command.audit_read.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.peer.strand.watch.command.audit_read.v1",
-      "native_case": "peer_keypackage_claims"
     },
     {
       "operation_id": "ak.peer.consent.command.proxy.v1",

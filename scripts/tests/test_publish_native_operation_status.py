@@ -52,7 +52,7 @@ class NativeOperationStatusTests(unittest.TestCase):
 
     def full_log(self):
         lines = [f"test {name} ... \x1b[32mok\x1b[0m" for name in (*publisher.REQUIRED, *publisher.META)]
-        lines += [PRIVATE, "test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
+        lines += [PRIVATE, "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
         (self.run / "native.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def publish(self, label="public"):
@@ -69,7 +69,7 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertFalse(result["coverage"]["acceptance"])
         self.assertEqual(result["coverage"]["uncovered_operations"], sorted(self.unmapped))
-        self.assertEqual(len(result["tests"]), 22)
+        self.assertEqual(len(result["tests"]), 21)
         self.assertEqual(len(result["meta_tests"]), 2)
         for name in ("native-result.json", "native-sources.json", "native.log", "coverage.json"):
             self.assertEqual(result["hashes"][name], hashlib.sha256((self.run / name).read_bytes()).hexdigest())
@@ -82,14 +82,14 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(json.loads((self.root / "complete-cli/summary.json").read_text())["coverage"]["acceptance"])
 
-    def test_all_twenty_two_registered_cases_and_two_meta_are_required(self):
+    def test_all_twenty_one_registered_cases_and_two_meta_are_required(self):
         # Independent declaration names and fixed meta anchors prevent a dropped
         # REQUIRED/META entry from making the positive oracle self-fulfilling.
         document = json.loads(self.declarations.read_text(encoding="utf-8"))
-        self.assertEqual(len(document["cases"]), 22)
-        self.assertEqual(len(document["operations"]), 91)
-        self.assertEqual(len(self.scope), 91)
-        self.assertEqual(len(self.unmapped), 1)
+        self.assertEqual(len(document["cases"]), 21)
+        self.assertEqual(len(document["operations"]), 94)
+        self.assertEqual(len(self.scope), 94)
+        self.assertEqual(len(self.unmapped), 11)
         anchors = {
             "account_device_pairing": "account_device_pairing_retains_real_target_and_admitted_original",
             "account_device_sessions": "account_device_sessions_preserve_issuer_originals_and_real_consumer",
@@ -108,17 +108,17 @@ class NativeOperationStatusTests(unittest.TestCase):
             "applet_installations": "applet_installations_retain_original_sources_and_exact_fenced_replays",
             "call_invitation": "call_invitation_retains_real_recipient_and_fresh_holder_verdict",
             "push_gateway": "push_gateway_retains_native_registration_receipt_and_provider_dispatch",
-            "applet_managed_configuration": "applet_managed_configuration_retains_review_originals_and_native_route",
+            "applet_managed_configuration": "applet_managed_configuration_retains_bot_originals_and_native_route",
             "account_erasure_status": "account_erasure_retains_native_terminal_intent_and_physical_receipt",
             "mimi_proxy_download": "mimi_proxy_download_retains_public_object_current_policy_and_provider_originals",
-            "peer_consent": "peer_consent_retains_real_hosting_current_proxy_and_worker_effects",
+            "peer_consent": "peer_consent_retains_real_hosting_current_request_and_worker_effects",
         }
         for identifier, name in anchors.items():
             self.assertEqual(document["cases"][identifier]["test"], name)
         names = [case["test"] for case in document["cases"].values()]
-        self.assertEqual(len(set(names)), 22)
+        self.assertEqual(len(set(names)), 21)
         self.assertEqual(set(names), set(publisher.REQUIRED))
-        self.assertEqual(len(publisher.REQUIRED), 22)
+        self.assertEqual(len(publisher.REQUIRED), 21)
         meta = (
             "mls_interop_entry_future_keeps_large_child_state_on_the_heap",
             "all_native_operation_schema_references_resolve_once",
@@ -126,28 +126,28 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.assertEqual(publisher.META, meta)
         lines = [f"test {name} ... ok" for name in (*names, *meta)]
         complete = "\n".join(lines + [
-            "test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"
+            "test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"
         ]) + "\n"
         (self.run / "native.log").write_text(complete, encoding="utf-8")
-        result = self.publish("all-twenty-two")
+        result = self.publish("all-twenty-one")
         self.assertTrue(result["export_complete"])
         self.assertTrue(result["native_execution_complete"])
         self.assertEqual({row["test"] for row in result["tests"]}, set(names))
         self.assertEqual({row["test"] for row in result["meta_tests"]}, set(meta))
         self.assertTrue(all(row["status"] == "passed" for row in result["tests"] + result["meta_tests"]))
-        # Full execution is not full acceptance: 1 of the original 91 operation
+        # Full execution is not full acceptance: 11 of the current 94 operation
         # obligations still lack a driver. Synthetic logs earn no native proof.
         self.assertFalse(result["coverage"]["acceptance"])
-        self.assertEqual(result["coverage"]["native_covered"], 90)
-        self.assertEqual(result["coverage"]["remaining"], 1)
+        self.assertEqual(result["coverage"]["native_covered"], 83)
+        self.assertEqual(result["coverage"]["remaining"], 11)
         self.assertEqual(result["coverage"]["uncovered_operations"], sorted(self.unmapped))
         self.assertEqual(result["status"], "failed")
         for name in (*names, *meta):
             exact = f"test {name} ... ok\n"
             self.assertEqual(complete.count(exact), 1)
-            omitted = complete.replace(exact, "").replace("24 passed;", "23 passed;")
+            omitted = complete.replace(exact, "").replace("23 passed;", "22 passed;")
             ignored = complete.replace(exact, f"test {name} ... ignored\n").replace(
-                "24 passed; 0 failed; 0 ignored;", "23 passed; 0 failed; 1 ignored;")
+                "23 passed; 0 failed; 0 ignored;", "22 passed; 0 failed; 1 ignored;")
             duplicate = complete.replace(exact, exact + exact)
             for kind, log in (("absent", omitted), ("ignored", ignored), ("duplicate", duplicate)):
                 with self.subTest(test=name, kind=kind):
@@ -159,7 +159,7 @@ class NativeOperationStatusTests(unittest.TestCase):
 
     def test_declaration_cannot_drop_any_registered_case(self):
         document = json.loads(self.declarations.read_text(encoding="utf-8"))
-        self.assertEqual(len(document["cases"]), 22)
+        self.assertEqual(len(document["cases"]), 21)
         for identifier in document["cases"]:
             changed = json.loads(json.dumps(document))
             changed["cases"].pop(identifier)
@@ -187,7 +187,7 @@ class NativeOperationStatusTests(unittest.TestCase):
                 lines += [f"test {name} ... {PRIVATE}", PRIVATE, "\x1b[32mok\x1b[0m"]
             else:
                 lines += [f"test {name} ... ok"]
-        lines += ["test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
+        lines += ["test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
         (self.run / "native.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
         result = self.publish()
         self.assertTrue(result["export_complete"])
@@ -331,7 +331,7 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.assertFalse(result["native_execution_complete"])
         for field in ("native", "counts", "coverage"):
             self.assertIsNone(result[field])
-        self.assertEqual([row["status"] for row in result["tests"]], ["not_observed"] * 22)
+        self.assertEqual([row["status"] for row in result["tests"]], ["not_observed"] * 21)
         self.assertEqual([row["status"] for row in result["meta_tests"]], ["not_observed"] * 2)
 
     def test_preflight_failure_exports_only_typed_facts_and_hashes(self):
@@ -431,7 +431,7 @@ class NativeOperationStatusTests(unittest.TestCase):
     def failed_mls_log(self):
         names = (*publisher.REQUIRED, *publisher.META)
         lines = [f"test {name} ... {'FAILED' if name == publisher.MLS_CASE else 'ok'}" for name in names]
-        lines += [PRIVATE, "test result: FAILED. 23 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
+        lines += [PRIVATE, "test result: FAILED. 22 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s"]
         (self.run / "native.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
         result = json.loads((self.run / "native-result.json").read_text())
         self.write("native-result.json", dict(result, exit_code=101))
@@ -442,12 +442,12 @@ class NativeOperationStatusTests(unittest.TestCase):
         self.write("diagnostics/mls-interop.json", phase)
         result = self.publish()
         self.assertEqual(result["failure_phases"], [phase])
-        self.assertEqual(result["counts"], {"passed": 23, "failed": 1, "ignored": 0, "measured": 0, "filtered_out": 0})
+        self.assertEqual(result["counts"], {"passed": 22, "failed": 1, "ignored": 0, "measured": 0, "filtered_out": 0})
         self.assertEqual(result["status"], "failed")
         self.assertFalse(result["export_complete"])
         self.assertFalse(result["native_execution_complete"])
         self.assertIsNone(result["coverage"])
-        self.assertEqual(len(result["tests"]), 22)
+        self.assertEqual(len(result["tests"]), 21)
         self.assertEqual(len(result["meta_tests"]), 2)
         real_publish = publisher.publish
         def isolated(run_root, output_dir):

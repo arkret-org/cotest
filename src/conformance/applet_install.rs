@@ -185,12 +185,17 @@ pub fn run_applet_install_authoring_suite() -> Result<()> {
     }
 
     let creation = arkret_schema::capability_action_descriptor(
-        arkret_wire::CapabilityActionId::AppletGhostProvision,
+        arkret_wire::CapabilityActionId::RealmGhostCreate,
     );
-    if creation.target_event_kinds != [arkret_wire::event_kind_str::REALM_ACTOR_CREATE]
+    if creation.target_event_kinds != [arkret_wire::event_kind_str::REALM_GHOST_CREATE]
         || creation.approver_capability_action != Some(arkret_wire::CapabilityActionId::RealmAdmin)
+        || !creation
+            .required_constraints
+            .contains(&"ghost_external_namespace")
     {
-        bail!("Ghost creation must use one RealmActor create with explicit Realm admin approval");
+        bail!(
+            "Ghost creation must use one lightweight Realm Ghost Event, bind its namespace and retain the Realm admin approval carrier"
+        );
     }
 
     record_vector_event(
@@ -204,13 +209,13 @@ pub fn run_applet_install_authoring_suite() -> Result<()> {
             "canonical_constraint": true,
             "unregistered_constraint_kind_rejected": true,
             "exact_scope_required": true,
-            "single_realm_actor_create": true,
+            "single_realm_ghost_create": true,
         }),
         &json!({
             "canonical_constraint": valid,
             "unregistered_constraint_kind_rejected": true,
             "exact_scope_required": true,
-            "single_realm_actor_create": true,
+            "single_realm_ghost_create": true,
         }),
     );
     Ok(())

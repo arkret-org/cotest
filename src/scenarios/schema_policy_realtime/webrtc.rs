@@ -1,6 +1,6 @@
 use anyhow::Result;
 use arkret_models_collaboration::objects::media::{MediaIceConfigurationRequestBody, MediaIceMode};
-use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
+use arkret_wire::{AccountId, ActorId, CallId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -35,7 +35,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(realm_id.clone())?,
-                call_id: call_id.to_owned(),
+                call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&carol, &carol_core)?,
                 device_id: DeviceId::new(carol.device_id.clone())?,
                 mode: MediaIceMode::P2p,
@@ -65,7 +65,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(realm_id.clone())?,
-                call_id: call_id.to_owned(),
+                call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&carol, &carol_core)?,
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 mode: MediaIceMode::P2p,
@@ -80,7 +80,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(realm_id.clone())?,
-                call_id: call_id.to_owned(),
+                call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&alice, &alice_core)?,
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 mode: MediaIceMode::P2p,
@@ -144,7 +144,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     // for simultaneous requests, even before a Call has been established.
     let repeated = MediaIceConfigurationRequestBody {
         realm_id: RealmId::new(realm_id.clone())?,
-        call_id: call_id.to_owned(),
+        call_id: CallId::new(call_id)?,
         actor_id: account_actor(&alice, &alice_core)?,
         device_id: DeviceId::new(alice.device_id.clone())?,
         mode: MediaIceMode::P2p,
@@ -232,7 +232,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(realm_id.clone())?,
-                call_id: "ak:call:AYVFZWhohYwHaEnPNmKhgMBK35WYy2igGfoeZIIOtwAy".to_owned(),
+                call_id: CallId::new("ak:call:AYVFZWhohYwHaEnPNmKhgMBK35WYy2igGfoeZIIOtwAy")?,
                 actor_id: account_actor(&alice, &alice_core)?,
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 mode: MediaIceMode::Turn,

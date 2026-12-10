@@ -111,7 +111,7 @@ async fn push_gateway_retains_native_registration_receipt_and_provider_dispatch(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn applet_managed_configuration_retains_review_originals_and_native_route()
+async fn applet_managed_configuration_retains_bot_originals_and_native_route()
 -> anyhow::Result<()> {
     cotest::scenarios::native_operation_contracts::applet_managed_configuration().await
 }

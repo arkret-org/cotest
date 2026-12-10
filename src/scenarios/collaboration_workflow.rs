@@ -199,7 +199,9 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
     let ice_request =
         arkret_models_collaboration::objects::media::MediaIceConfigurationRequestBody {
             realm_id: arkret_wire::RealmId::new(realm)?,
-            call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it".to_owned(),
+            call_id: arkret_wire::CallId::new(
+                "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
+            )?,
             actor_id: arkret_wire::ActorId::account(arkret_wire::AccountId::new(
                 arkret_wire::project_did_to_core_id(&arkret_wire::Did::new(bob.actor.clone())?)?,
                 server.service_id().clone(),

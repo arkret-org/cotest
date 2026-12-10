@@ -1,12 +1,7 @@
-//! Native Applet custody, current review and a two-Station configuration route.
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::governance::operation_wire::AppletPolicyTarget;
+//! Native Bot custody and a two-Station Applet configuration route.
 use arkret_models_integration::*;
 use arkret_wire::{
-    ActorId, ApprovalContext, ApprovalSignature, ApprovalSignatureInput, ApprovalSignatureProof,
-    ApprovalSignatureProofKind, ApprovalTarget, CapabilityActionId, Event,
-    EventAdmissionSubmission, EventKind, Hash, ManagementOperation, RealmId, ScopeRef,
-    ServiceOperationId,
+    ActorId, CapabilityActionId, Event, EventKind, RealmId, ScopeRef, ServiceOperationId,
 };
 
 use super::*;
@@ -17,83 +12,18 @@ mod effects;
 mod service;
 use service::ManagedService;
 
-const SCOPE: [&str; 10] = [
-    "ak.self.applet.ghost.command.prepare.v1",
+const SCOPE: [&str; 6] = [
     "ak.self.applet.bot.command.prepare.v1",
     "ak.edge.applet.managed_actor.command.author.v1",
     "ak.self.applet.configuration.command.submit.v1",
     "ak.peer.applet.configuration.command.submit.v1",
     "ak.edge.applet.configuration.command.execute.v1",
     "ak.edge.applet.command.transaction.v1",
-    "ak.self.management_review.command.request.v1",
-    "ak.self.management_review.command.decide.v1",
-    "ak.self.management_review.read.status.v1",
 ];
 
 fn op(name: &str) -> Result<ServiceOperationId> {
     ServiceOperationId::from_wire(name)
         .with_context(|| format!("unregistered native operation: {name}"))
-}
-
-fn vote(
-    member: &Member,
-    request: &ManagementReviewRequestBody,
-    event: &Event,
-) -> Result<(ApprovalSignature, [u8; 32])> {
-    let principal = member
-        .client
-        .principal
-        .as_ref()
-        .context("accepted native approver absent")?;
-    // The approval belongs to the principal's WebVH update-key history.
-    let authority = ed25519_dalek::SigningKey::from_bytes(&principal.root_key_seed);
-    let public_key = authority.verifying_key().to_bytes();
-    let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key);
-    let method = arkret_wire::DidUrl::new(format!("did:key:{multibase}#{multibase}"))
-        .map_err(anyhow::Error::msg)?;
-    let mut signature = ApprovalSignature {
-        input: ApprovalSignatureInput {
-            approval_context: ApprovalContext::Management {
-                request_id: request.request_id.clone(),
-                management_operation: request.management_operation,
-                effective_scope: request.effective_scope.clone(),
-            },
-            approval_target: ApprovalTarget::Event {
-                event_id: event.event_id.clone(),
-            },
-            request_canonical_digest: Hash::new(arkret_canonical::canonical_sha256(event)?)?,
-            operation: ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1.into(),
-            action: CapabilityActionId::AppletGhostProvision,
-            realm_id: event.realm_id.clone(),
-            initiating_actor_id: event.actual_signer().clone(),
-            approver_did: principal.did.clone(),
-            approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-            nonce: format!(
-                "{}{}",
-                uuid::Uuid::now_v7().simple(),
-                uuid::Uuid::now_v7().simple()
-            ),
-        },
-        proof: ApprovalSignatureProof {
-            kind: ApprovalSignatureProofKind::DetachedJws,
-            verification_method: method.clone(),
-            jws: String::new(),
-        },
-    };
-    signature.proof.jws =
-        arkret_signatures::Ed25519DetachedJwsSigner::new(authority, method.as_str())
-            .sign_detached_jws(
-                &arkret_signatures::approval_signature::approval_signature_signing_bytes(
-                    &signature,
-                )?,
-            );
-    arkret_signatures::approval_signature::verify_event_approval_signature_with_verified_controller(
-        &signature, event, ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-        CapabilityActionId::AppletGhostProvision, chrono::Utc::now(),
-        &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes:public_key.to_vec() },
-        Some(&principal.core_id),
-    )?;
-    Ok((signature, public_key))
 }
 
 fn verify_preview(
@@ -105,31 +35,17 @@ fn verify_preview(
     grant: &Event,
 ) -> Result<()> {
     preview.validate_bindings()?;
-    let (applet, scope, registration_ref, authorization_ref, epoch, digest) = match &preview.basis {
-        AppletManagedActorAuthoringBasis::ProvisionBot(basis) => (
-            &basis.applet_id,
-            &basis.effective_scope,
-            &basis.registration_event_ref,
-            &basis.authorization_ref,
-            &basis.registration_epoch_evidence,
-            &basis.package_digest,
-        ),
-        AppletManagedActorAuthoringBasis::ProvisionGhost(basis) => (
-            &basis.applet_id,
-            &basis.effective_scope,
-            &basis.registration_event_ref,
-            &basis.authorization_ref,
-            &basis.registration_epoch_evidence,
-            &basis.package_digest,
-        ),
-    };
+    let basis = preview
+        .basis
+        .bot()
+        .context("expected a Bot authoring preview")?;
     ensure!(
-        applet == &install.applet_id
-            && scope == expected_scope
-            && registration_ref == &registration.event_id
-            && authorization_ref == &arkret_wire::GrantId::from_event_id(&grant.event_id)
-            && epoch == &service.epoch
-            && Some(digest) == service.package.package_digest.as_ref()
+        basis.applet_id == install.applet_id
+            && &basis.effective_scope == expected_scope
+            && basis.registration_event_ref == registration.event_id
+            && basis.authorization_ref == arkret_wire::GrantId::from_event_id(&grant.event_id)
+            && basis.registration_epoch_evidence == service.epoch
+            && Some(&basis.package_digest) == service.package.package_digest.as_ref()
             && preview.basis.service_id() == &service.package.service_id
             && preview.governance_station_id == service.governor_resolution.service_id,
         "preview substituted another installation, epoch, original grant or governor"
@@ -160,7 +76,7 @@ async fn source_event(
             service.governor_request(
                 governor,
                 "/_arkret/edge/applet/managed-actors/author",
-                op(SCOPE[2])?,
+                op(SCOPE[1])?,
                 &body,
                 None,
             )?,
@@ -171,35 +87,6 @@ async fn source_event(
     let event = response.create_event;
     effects::verify_creation(service, &event)?;
     Ok(event)
-}
-
-async fn submit_creation(
-    service: &ManagedService,
-    governor: &ArkretServer,
-    event: &Event,
-    votes: &[ApprovalSignature],
-    key: &str,
-) -> Result<(u16, Value)> {
-    let submission = SelfAuthoritySubmitRequestBody::Event(EventAdmissionSubmission {
-        recovery_policy_approval: None,
-        mls_group_state_material: None,
-        mls_join_admission_receipt: None,
-        membership_compensation_delegation: None,
-        event: event.clone(),
-        approval_signatures: (!votes.is_empty()).then(|| votes.to_vec()),
-    });
-    let response = service
-        .service_request(
-            governor,
-            "/_arkret/self/events",
-            op(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1)?,
-            &submission,
-            Some(key),
-        )?
-        .send()
-        .await?;
-    let status = response.status().as_u16();
-    Ok((status, response.json().await?))
 }
 
 async fn configure(
@@ -339,35 +226,6 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     );
     let before_previews =
         effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    let ghost_request = GhostPreviewRequestBody {
-        effective_scope: effective_scope.clone(),
-        external_ref: GhostExternalTuple {
-            protocol: "fixture".into(),
-            instance_id: "native-instance".into(),
-            external_id: format!("native-ghost-{}", uuid::Uuid::now_v7().simple()),
-        },
-        display_name: Some("Native original Ghost".into()),
-    };
-    let ghost: GhostPreviewResponseBody = serde_json::from_value(
-        expect_json(
-            service.service_request(
-                &governor.station,
-                &format!(
-                    "/_arkret/self/applets/{}/ghosts/provision/prepare",
-                    installed.applet_id
-                ),
-                op(SCOPE[0])?,
-                &ghost_request,
-                None,
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        ghost.existing_managed_actor.is_none(),
-        "fresh Ghost was already mapped"
-    );
     let bot_request = AppletBotPreviewRequestBody {
         service_id: service.package.service_id.clone(),
         effective_scope: effective_scope.clone(),
@@ -384,7 +242,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
                     "/_arkret/self/applets/{}/bots/provision/prepare",
                     installed.applet_id
                 ),
-                op(SCOPE[1])?,
+                op(SCOPE[0])?,
                 &bot_request,
                 None,
             )?,
@@ -394,23 +252,15 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     )?;
     verify_preview(
         &service,
-        &ghost.authoring_request,
-        &installed,
-        &effective_scope,
-        &registration_event,
-        &grant_event,
-    )?;
-    verify_preview(
-        &service,
         &bot.authoring_request,
         &installed,
         &effective_scope,
         &registration_event,
         &grant_event,
     )?;
-    let bot_event = source_event(&service, &governor.station, &bot.authoring_request).await?;
+    let preview_event = source_event(&service, &governor.station, &bot.authoring_request).await?;
     let candidate: arkret_models_integration::RealmActorCreatePayload =
-        serde_json::from_value(serde_json::to_value(&bot_event.payload)?)?;
+        serde_json::from_value(serde_json::to_value(&preview_event.payload)?)?;
     ensure!(
         bot.authoring_request
             .basis
@@ -420,11 +270,11 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             && candidate.creation_transcript().request_id == candidate.request_id,
         "Bot create candidate did not preserve its original signed preview request ID"
     );
-    let ghost_event = source_event(&service, &governor.station, &ghost.authoring_request).await?;
-    let ghost_replay = source_event(&service, &governor.station, &ghost.authoring_request).await?;
+    let bot_author_replay =
+        source_event(&service, &governor.station, &bot.authoring_request).await?;
     let after_previews = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
     ensure!(
-        ghost_replay == ghost_event && before_previews == after_previews,
+        bot_author_replay == preview_event && before_previews == after_previews,
         "preview/author accepted business history or changed the frozen Service Event"
     );
 
@@ -435,156 +285,11 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         return Ok((
             json!({
                 "installed": installed, "registration": registration, "grant": grant,
-                "ghost_preview": ghost, "bot_preview": bot, "source_event": ghost_event,
+                "bot_preview": bot, "source_event": preview_event, "source_event_replay": bot_author_replay,
             }),
             NativeOperationObservations::default(),
         ));
     }
-
-    let policy_id = format!("ak:policy:{}", uuid::Uuid::now_v7());
-    let target = AppletPolicyTarget::Installation {
-        applet_id: installed.applet_id.clone(),
-        service_id: installed.service_id.clone(),
-        effective_scope: effective_scope.clone(),
-    };
-    let policy=owner.client.author_event(realm.as_str(),EventKind::PolicySet.as_str(),json!({
-        "policy_id":policy_id,"expected_commit_id":null,"value":{"schema":"ak.schema.policy.v1","id":policy_id,"realm_id":realm,"policy_kind":"applet","default_effect":"allow","created_by":owner.actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),
-        "rules":[{"rule_id":"native_map_ghost_review","kind":"applet","effect":"require_review","applet_target":target,"applet_operations":["map_ghost"],"review_requirement":{"approver_actor_ids":[owner.actor],"min_approver_count":1,"max_age_seconds":3600}}]}})).await?;
-    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-        &owner.client,
-        &owner.account,
-        owner.device.as_str(),
-        &policy,
-    )
-    .await?;
-    let policy = accepted_full_view(&owner.client, &policy.event_id).await?;
-    let before_pending = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    let rejected = submit_creation(
-        &service,
-        &governor.station,
-        &ghost_event,
-        &[],
-        &uuid::Uuid::now_v7().to_string(),
-    )
-    .await?;
-    ensure!(
-        rejected.0 == 403,
-        "current require_review admitted an unapproved candidate: {rejected:?}"
-    );
-    ensure!(
-        effects::snapshot(&governor.station, &realm, &installed.applet_id).await? == before_pending,
-        "unapproved candidate wrote business effects"
-    );
-    let review = ManagementReviewRequestBody {
-        request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-        effective_scope: effective_scope.clone(),
-        management_operation: ManagementOperation::MapGhost,
-        requester_actor_id: ActorId::service(installed.service_id.clone()),
-        target: ManagementReviewTarget::Event {
-            event: Box::new(ghost_event.clone()),
-        },
-        configuration_ref: None,
-    };
-    review.validate()?;
-    let pending: ManagementReviewResponseBody = serde_json::from_value(
-        expect_json(
-            service.service_request(
-                &governor.station,
-                "/_arkret/self/management-reviews/requests",
-                op(SCOPE[7])?,
-                &review,
-                Some(&review.request_id),
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        pending.status == ManagementReviewStatus::Pending
-            && pending.target_digest == review.target.canonical_target_digest()?,
-        "review lost its exact unaccepted target"
-    );
-    let pending_rows = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    effects::same_canonical(&before_pending, &pending_rows)?;
-    let lookup = ManagementReviewLookupRequestBody {
-        request_id: review.request_id.clone(),
-    };
-    let pending_status: ManagementReviewResponseBody = serde_json::from_value(
-        expect_json(
-            service.service_request(
-                &governor.station,
-                "/_arkret/self/management-reviews/status",
-                op(SCOPE[9])?,
-                &lookup,
-                None,
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        pending.expires_at > ghost.authoring_request.expires_at
-            && pending_status.status == ManagementReviewStatus::Pending
-            && pending_status.target_digest == pending.target_digest,
-        "status changed the target or exposed approval"
-    );
-    let (approval, approval_public_key) = vote(&owner, &review, &ghost_event)?;
-    let decision = ManagementReviewDecisionRequestBody {
-        request_id: review.request_id.clone(),
-        expected_status: ManagementReviewStatus::Pending,
-        decision: ManagementReviewDecision::Approve,
-        approval_signatures: vec![approval.clone()],
-    };
-    let approved: ManagementReviewResponseBody = serde_json::from_value(
-        expect_json(
-            owner
-                .client
-                .post("/_arkret/self/management-reviews/decisions")
-                .header("idempotency-key", &review.request_id)
-                .json(&decision),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        approved.status == ManagementReviewStatus::Approved
-            && approved.target_digest == pending.target_digest
-            && approved.approval_signatures == vec![approval.clone()],
-        "decision substituted its exact vote or target"
-    );
-    let approved_rows = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    effects::same_canonical(&pending_rows, &approved_rows)?;
-    let admission_key = uuid::Uuid::now_v7().to_string();
-    let admitted = submit_creation(
-        &service,
-        &governor.station,
-        &ghost_event,
-        std::slice::from_ref(&approval),
-        &admission_key,
-    )
-    .await?;
-    ensure!(
-        admitted.0 == 200,
-        "approved native creation refused: {admitted:?}"
-    );
-    let consumed: ManagementReviewResponseBody = serde_json::from_value(
-        expect_json(
-            service.service_request(
-                &governor.station,
-                "/_arkret/self/management-reviews/status",
-                op(SCOPE[9])?,
-                &lookup,
-                None,
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    ensure!(
-        consumed.status == ManagementReviewStatus::Consumed
-            && consumed.target_digest == pending.target_digest,
-        "accepted target did not consume its review"
-    );
 
     let mut configuration = AppletConfigurationRequestBody {
         command: AppletConfigurationCommand::Recover,
@@ -627,20 +332,10 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         &governor.station,
         &realm,
         &installed.applet_id,
-        &[&ghost_event, &bot_event],
+        &[&bot_event],
     )
     .await?;
-    let ghost_committed = effects::delivered_original(&service, &ghost_event, &completed)?;
     let bot_committed = effects::delivered_original(&service, &bot_event, &completed)?;
-    let arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } =
-        serde_json::from_value(admitted.1.clone())?
-    else {
-        anyhow::bail!("approved Ghost admission did not return an accepted Commit");
-    };
-    ensure!(
-        commit == ghost_committed.commit,
-        "delivered Ghost Commit differs from its accepted submission"
-    );
     let replay = configure(&administrator, &service, &configuration).await?;
     ensure!(
         replay == configured,
@@ -651,28 +346,6 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     ensure!(
         recover == configured,
         "Recover changed the exact accepted original outcome"
-    );
-    let accepted_replay = submit_creation(
-        &service,
-        &governor.station,
-        &ghost_event,
-        std::slice::from_ref(&approval),
-        &admission_key,
-    )
-    .await?;
-    ensure!(
-        accepted_replay.0 == 200,
-        "authenticated creation replay failed: {accepted_replay:?}"
-    );
-    let arkret_wire::AuthoritySubmitResponseBody::Accepted {
-        commit: replayed, ..
-    } = serde_json::from_value(accepted_replay.1.clone())?
-    else {
-        anyhow::bail!("authenticated creation replay returned no accepted outcome");
-    };
-    ensure!(
-        replayed == ghost_committed.commit,
-        "creation replay changed the original accepted Commit"
     );
     let before_conflict =
         effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
@@ -716,7 +389,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             .exchanges
             .iter()
             .find(|row| {
-                row.operation_id.as_str() == SCOPE[5]
+                row.operation_id.as_str() == SCOPE[4]
                     && row.request_body["command"] == "configure"
                     && row.response_body == source_value
             })
@@ -735,7 +408,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         )?,
     )?;
     let cold = service.cold_restart(&governor.station).await?;
-    effects::require_cold_originals(&cold, &[&ghost_committed, &bot_committed])?;
+    effects::require_cold_originals(&cold, &[&bot_committed])?;
     let (cold_source_request, cold_source_response) = service
         .replay_source(&governor.station, &source_execution)
         .await?;
@@ -758,18 +431,12 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     for observed in service.host.observations()? {
         additional.exchanges.extend(observed.exchanges);
     }
-    let originals = vec![
-        registration.clone(),
-        grant.clone(),
-        policy.clone(),
-        ghost_committed.clone(),
-        bot_committed.clone(),
-    ];
-    let artifact = json!({"realm_id":realm,"governor":governor.station.service_id(),"account_station":account_station.station.service_id(),"administrator":administrator.actor,"approver":owner.actor,"approver_method":approval.proof.verification_method,"approver_public_key_base64url":arkret_canonical::base64url_encode(approval_public_key),
+    let originals = vec![registration.clone(), grant.clone(), bot_committed.clone()];
+    let artifact = json!({"realm_id":realm,"governor":governor.station.service_id(),"account_station":account_station.station.service_id(),"administrator":administrator.actor,
         "package":service.package,"service_resolution":service.identity.resolution,"governor_resolution":service.governor_resolution,"installed":installed,"registration":registration,"grant":grant,"permissions":permissions,"originals":originals,
-        "ghost_preview_request":ghost_request,"ghost_preview":ghost,"bot_preview_request":bot_request,"bot_preview":bot,"ghost_event":ghost_event,"ghost_author_replay":ghost_replay,"review_request":review,"pending":pending,"pending_status":pending_status,"decision":decision,"approved":approved,"consumed":consumed,"unapproved":{ "status":rejected.0,"problem":rejected.1 },"admitted":admitted.1,"admission_replay":accepted_replay.1,"ghost_committed":ghost_committed,
+        "bot_preview_request":bot_request,"bot_preview":bot,"preview_event":preview_event,"preview_event_replay":bot_author_replay,
         "configuration_request":configuration,"source_execution":source_execution,"not_started":not_started,"configured":configured,"replay":replay,"recover":recover,"bot_committed":bot_committed,"conflict":{"status":conflict_status,"problem":conflict},"cold":cold,"cold_recover":cold_recover,"cold_source_request":cold_source_request,"cold_source_response":cold_source_response,
-        "snapshots":{"before_previews":before_previews,"after_previews":after_previews,"before_pending":before_pending,"pending":pending_rows,"approved":approved_rows,"completed":completed,"before_conflict":before_conflict,"after_conflict":after_conflict,"after_cold_recover":after_cold_recover},
+        "snapshots":{"before_previews":before_previews,"after_previews":after_previews,"completed":completed,"before_conflict":before_conflict,"after_conflict":after_conflict,"after_cold_recover":after_cold_recover},
         "processes":[governor.coauth.server.native_process_identity()?,governor.station.native_process_identity()?,account_station.coauth.server.native_process_identity()?,account_station.station.native_process_identity()?,source_process]});
     Ok((artifact, additional))
 }
@@ -781,7 +448,7 @@ pub(super) async fn signed_previews() -> Result<()> {
     .await;
     retain_attempt("applet-managed-signed-previews", &observations)?;
     let (artifact, _) = result?;
-    validate_exchange_schemas(&observations, &SCOPE[..3])?;
+    validate_exchange_schemas(&observations, &SCOPE[..2])?;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         std::fs::write(
             std::path::PathBuf::from(directory).join("applet-managed-signed-previews.json"),

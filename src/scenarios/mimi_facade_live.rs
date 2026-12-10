@@ -457,7 +457,10 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let sdk = provider_sdk(server, provider)?
         .with_mimi_room(arkret_wire::MimiRoomUri::new(room.clone()).map_err(anyhow::Error::msg)?)?;
     let result = serde_json::to_value(
-        sdk.mimi_submit_message(&strand, &serde_json::from_value(body.clone())?)
+        sdk.mimi_submit_message(
+            &arkret_wire::StrandId::new(strand.as_str())?,
+            &serde_json::from_value(body.clone())?,
+        )
             .await?,
     )?;
     provider_client::run(

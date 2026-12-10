@@ -271,7 +271,9 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
                 realm_id: RealmId::new(media_realm_id)?,
-                call_id: "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it".to_owned(),
+                call_id: arkret_wire::CallId::new(
+                    "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
+                )?,
                 actor_id: ActorId::account(deployment.account.clone()),
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 mode: MediaIceMode::P2p,

@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[1]
 ARTIFACTS = REPO / "artifacts"
 DECLARATIONS = REPO / "tests/fixtures/native-operation-contracts.json"
 REQUIRED = (
-    "applet_managed_configuration_retains_review_originals_and_native_route",
+    "applet_managed_configuration_retains_bot_originals_and_native_route",
     "push_gateway_retains_native_registration_receipt_and_provider_dispatch",
     "applet_installations_retain_original_sources_and_exact_fenced_replays",
     "account_identity_creation_preserves_native_issuer_and_pcr_originals",
@@ -41,7 +41,7 @@ REQUIRED = (
     "call_invitation_retains_real_recipient_and_fresh_holder_verdict",
     "account_erasure_retains_native_terminal_intent_and_physical_receipt",
     "mimi_proxy_download_retains_public_object_current_policy_and_provider_originals",
-    "peer_consent_retains_real_hosting_current_proxy_and_worker_effects",
+    "peer_consent_retains_real_hosting_current_request_and_worker_effects",
 )
 META = (
     "mls_interop_entry_future_keeps_large_child_state_on_the_heap",
