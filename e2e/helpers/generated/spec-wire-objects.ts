@@ -8627,7 +8627,7 @@ export type EventAdmissionSubmission = {
         "issuer_station_id": string;
         "issued_at": string;
         "expires_at": string;
-        "post_join_claim_limit"?: 1;
+        "post_join_claim_max_count"?: 1;
         "signature": {
           "kid": string;
           "signature_algorithm"?: "Ed25519";
@@ -8764,6 +8764,35 @@ export type EventAdmissionSubmission = {
       "verification_method": string;
     };
     "signature": string;
+  };
+  "agent_runtime_key_claim"?: {
+    "agent_account_id": {
+      "principal_id": string;
+      "station_id": string;
+    };
+    "controller_account_id": {
+      "principal_id": string;
+      "station_id": string;
+    };
+    "principal_control_realm_id": string;
+    "public_key": {
+      "kty": "OKP";
+      "algorithm": "Ed25519";
+      "key": string;
+    };
+    "runtime_attestation"?: {
+      "kind": "self_asserted";
+      "software"?: string;
+      "version"?: string;
+      "attestation_ref"?: string;
+      "recipient_hpke_key_base64url"?: string;
+    };
+    "proof_of_possession": {
+      "signature_algorithm": "Ed25519";
+      "expires_at": string;
+      "created_at": string;
+      "signature": string;
+    };
   };
 };
 
