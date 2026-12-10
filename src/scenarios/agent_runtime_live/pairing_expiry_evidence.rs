@@ -131,8 +131,8 @@ pub(super) async fn replacement_material_with_scope(
         &authorization.public_key,
         None,
     )?;
-    let digest = agent_key_pairing_request_binding_digest(
-        ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+    let _digest = agent_key_pairing_request_binding_digest(
+        "ak.gate.account.command.pair_agent_key.v1",
         &account.principal_id,
         &agent.agent_account.principal_id,
         &bootstrap.pairing_request_id,
@@ -141,13 +141,6 @@ pub(super) async fn replacement_material_with_scope(
         station.service_id(),
         &binding,
     )?;
-    authorization.approval_evidence = AgentKeyApprovalEvidence {
-        kind: AgentKeyApprovalEvidenceKind::PairingRequest,
-        evidence_ref: None,
-        request_canonical_digest: Some(digest),
-        pairing_request_id: Some(bootstrap.pairing_request_id.clone()),
-        approved_by: Some(account.principal_id.clone()),
-    };
     let event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &authorization,
@@ -264,10 +257,6 @@ pub async fn run_agent_pairing_expiry_production()
     )
     .await?;
     let (body, expires) = replacement(station, &controller, &account, &agent).await?;
-    ensure!(
-        ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1
-            == "ak.gate.account.command.pair_agent_key.v1"
-    );
     let mut observations = Vec::new();
     let mut invalid = body.clone();
     let proof = invalid

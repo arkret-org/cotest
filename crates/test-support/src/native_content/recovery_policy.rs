@@ -44,7 +44,7 @@ pub fn controller_history_custody(
         summary.account_id == *account
             && policy.account_id == *account
             && policy.policy_id == summary.policy_id
-            && policy.version == summary.version
+            && policy.policy_revision == summary.policy_revision
             && policy.not_before.is_none_or(|at| at <= now)
             && policy.expires_at.is_none_or(|at| at > now),
         "controller policy mismatch"
@@ -80,7 +80,7 @@ pub fn controller_history_custody(
         custodian_actor_id: ActorId::account(account.clone()),
         recovery_policy_ref: RecoveryPolicyRef {
             policy_id: summary.policy_id.clone(),
-            policy_version: summary.version,
+            policy_revision: summary.policy_revision,
         },
         recipient_key_ref: recipient.backup_hpke.key_agreement_ref.clone(),
     })
@@ -134,14 +134,14 @@ pub async fn ensure_controller_recovery_policy(
     let proof_ref = DidUrl::new(format!("{did}#recovery-proof-0")).map_err(anyhow::Error::msg)?;
     let backup_ref = DidUrl::new(format!("{did}#backup-hpke-0")).map_err(anyhow::Error::msg)?;
     let policy_id = arkret::new_prefixed_uuid7("ak:policy:");
-    let version = previous
+    let revision = previous
         .as_ref()
-        .map(|policy| policy.version.checked_add(1))
+        .map(|policy| policy.policy_revision.checked_add(1))
         .unwrap_or(Some(1))
-        .context("recovery policy version exhausted")?;
+        .context("recovery policy revision exhausted")?;
     let mut policy: RecoveryPolicy = serde_json::from_value(json!({
         "schema":"ak.schema.recovery_policy.v1", "policy_id":policy_id,
-        "account_id":account, "version":version,
+        "account_id":account, "policy_revision":revision,
         "supersedes_id":previous.as_ref().map(|policy| &policy.policy_id),
         "trust_domain":trust_domain, "issued_at":issued_wire,
         "signature_proof":{"verification_method":device_method,
@@ -214,7 +214,7 @@ pub async fn ensure_controller_recovery_policy(
         .as_ref()
         .context("accepted recovery policy absent")?;
     ensure!(
-        active.policy_id.to_string() == policy_id && active.version == version
+        active.policy_id.to_string() == policy_id && active.policy_revision == revision
             && active.acceptance_basis_ref == published.commit_id,
         "recovery policy changed after publication"
     );

@@ -558,7 +558,6 @@ pub(super) fn build_runtime_session_request(
             .collect(),
         authorization.clone(),
         scope_request,
-        None,
         SessionGrantDpopBindingProof {
             proof_jwt: binding.proof_jwt,
         },

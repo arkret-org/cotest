@@ -851,7 +851,7 @@ mod tests {
         let fixture = load_fixture()?;
         let execution = run_realm_join_candidate_suite()?;
         assert_eq!(execution.entrypoint, REALM_JOIN_CANDIDATE_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 36);
+        assert_eq!(execution.cases.len(), 35);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         let declared = fixture
             .rejected_additional_members

@@ -877,7 +877,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           }
           await route.continue();
         };
-        await inkson.route("**/_arkret/self/agent-sidecars:ensure", ensureCutFault);
+        await inkson.route("**/_arkret/self/agent-sidecars/ensure", ensureCutFault);
         const privateSourceStrand = decodeURIComponent(new URL(inkson.url()).pathname).split("/task/")[1]?.split("/")[0];
         expect(privateSourceStrand).toMatch(/^ak:strand:/);
         // Ensure acceptance establishes the scope; it is not acceptance of
@@ -901,7 +901,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           ]);
           expect(ensureCutFaults).toBe(1);
         } finally {
-          await inkson.unroute("**/_arkret/self/agent-sidecars:ensure", ensureCutFault);
+          await inkson.unroute("**/_arkret/self/agent-sidecars/ensure", ensureCutFault);
         }
         expect(ensured.sidecar_id).toMatch(/^ak:sidecar:/);
         await assertSidecarNonDisclosure(

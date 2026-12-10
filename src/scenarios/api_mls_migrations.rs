@@ -132,10 +132,6 @@ async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
                             || content.notification_kind != OrdinaryNotificationKind::Mention,
                         "Station classified an encrypted mention without the plaintext"
                     ),
-                    Some(NotificationData::AgentRuntimeApproval(_)) => ensure!(
-                        !serialized.contains(message.event_ref.as_str()),
-                        "ordinary source Event entered the Agent approval branch"
-                    ),
                     _ => {}
                 }
             }

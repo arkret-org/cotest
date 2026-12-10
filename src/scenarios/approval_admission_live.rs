@@ -221,6 +221,7 @@ pub async fn approval_admission_run() -> Result<()> {
         membership_compensation_delegation: None,
         event: target.clone(),
         approval_signatures: Some(vec![vote]),
+        agent_runtime_key_claim: None,
     };
     let (status, outcome) = submit(&alice, &submitted).await?;
     ensure!(

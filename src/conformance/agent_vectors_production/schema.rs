@@ -8,22 +8,20 @@ use serde_json::Value;
 
 use crate::conformance::{CaseExecutionResult, load_fixture_value, spec_artifacts_root};
 
-pub(crate) const REVIEWED_SCHEMA_CASES: [&str; 15] = [
-    "agent_runtime_approval_controller_projection_valid",
-    "agent_runtime_approval_controller_projection_rejects_pairing_code",
-    "agent_runtime_approval_controller_projection_rejects_controller_material",
-    "agent_runtime_approval_controller_projection_rejects_open_pop",
+pub(crate) const REVIEWED_SCHEMA_CASES: [&str; 13] = [
     "agent_provision_prepare_outcome_omits_unavailable_pcr_id",
     "agent_provision_prepare_outcome_rejects_future_pcr_id",
     "agent_provision_commit_outcome_requires_declared_pcr_id",
-    "agent_provision_pcr_acceptance_waits_for_did_binding",
+    "agent_provision_accepted_genesis_completes_without_pairing",
     "agent_provision_payload_single_event_valid",
     "agent_provision_payload_rejects_nested_proof",
     "agent_readiness_closed_blockers_valid",
     "agent_presence_requires_expiry_and_refresh",
     "generic_agent_projection_rejects_runtime_state_fourth_axis",
     "generic_key_state_rejects_status_and_runtime_state",
-    "pairing_poll_keeps_operation_local_runtime_state",
+    "target_bound_runtime_key_claim",
+    "runtime_claim_rejects_key_id",
+    "runtime_claim_requires_target_account",
 ];
 
 fn decode<T: DeserializeOwned>(instance: &Value) -> Result<(), String> {
@@ -37,8 +35,8 @@ fn decode<T: DeserializeOwned>(instance: &Value) -> Result<(), String> {
 
 fn consume(schema_ref: &str, instance: &Value) -> Result<Result<(), String>> {
     Ok(match schema_ref {
-        "schemas/agent-operations.schema.json#/$defs/agent_runtime_approval_controller_projection" => {
-            decode::<AgentRuntimeApprovalControllerProjection>(instance)
+        "schemas/agent-operations.schema.json#/$defs/agent_runtime_key_claim" => {
+            decode::<arkret_wire::AgentRuntimeKeyClaim>(instance)
         }
         "schemas/agent-operations.schema.json#/$defs/agent_provision_response_body" => {
             let union = decode::<AgentProvisionResponseBody>(instance);
@@ -80,14 +78,6 @@ fn consume(schema_ref: &str, instance: &Value) -> Result<Result<(), String>> {
             decode::<AgentProjection>(instance)
         }
         "schemas/agent-operations.schema.json#/$defs/key_state" => decode::<KeyState>(instance),
-        "schemas/agent-operations.schema.json#/$defs/agent_runtime_approval_status_response_body" => {
-            decode::<AgentRuntimeApprovalStatusResponseBody>(instance).and_then(|()| {
-                serde_json::from_value::<AgentRuntimeApprovalStatusResponseBody>(instance.clone())
-                    .map_err(|error| error.to_string())?
-                    .validate_signer_evidence_delivery()
-                    .map_err(|error| error.to_string())
-            })
-        }
         _ => return Err(anyhow!("unreviewed Agent schema consumer {schema_ref}")),
     })
 }

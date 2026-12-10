@@ -623,7 +623,7 @@ def push_gateway_component_fixture():
              "revoked_notify":rejected,"processes":[{"component":str(index)} for index in range(4)]+[gateway_process],
              "observations":{"issuer_bindings":[{"component":"A"},{"component":"B"}],"exchanges":[]}}
     def actual(name, operation, body, result, status=200, sender=source):
-        path = "/_arkret/edge/push/registrations:apply" if operation.endswith("apply_registration.v1") else "/_arkret/edge/push/notify"
+        path = "/_arkret/edge/push/registrations/apply" if operation.endswith("apply_registration.v1") else "/_arkret/edge/push/notify"
         url = gateway_process["origin"] + path
         headers = {"host":"127.0.0.1:1234","arkret-operation":operation,"source-service-id":sender,
                    "destination-service-id":destination,"signature":f"component-signature-{name}",
@@ -683,7 +683,7 @@ class NativePushGatewayProofGates(unittest.TestCase):
         def lose_source_identity(value):
             value["registered"].pop("registration_id")
         def swap_private_target(value):
-            value["apply"][0]["ingress"]["private_request_target"] = "http://127.0.0.1:1234/_arkret/edge/push/registrations:apply"
+            value["apply"][0]["ingress"]["private_request_target"] = "http://127.0.0.1:1234/_arkret/edge/push/registrations/apply"
         def mutate_actual_bytes(value):
             value["apply"][0]["ingress"]["request_body_base64"] = base64.b64encode(b"{}").decode()
         def borrow_other_station(value):

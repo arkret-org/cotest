@@ -424,7 +424,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
                     && value.get("realm_id").and_then(Value::as_str) == Some(expected_realm.as_str())
                     && value.get("executed_by") == Some(&expected_executor)
                     && value.get("reason_code").and_then(Value::as_str)
-                        == Some(arkret_wire::ReasonCode::SUPERSEDED_BY_REPAIRING)
+                        == Some("superseded_by_repairing")
             }),
             "replacement lacks its unique exact-set superseded_by_repairing reducer audit"
         );

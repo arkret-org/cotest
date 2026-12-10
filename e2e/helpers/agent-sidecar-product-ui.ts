@@ -297,7 +297,7 @@ export async function submitSidecarComposerDraft(card: Locator, agent: AccountId
   const observe = (request: Request) => {
     if (request.method() !== "POST") return;
     const path = new URL(request.url()).pathname;
-    if (path === "/_arkret/self/agent-sidecars:ensure") started = true;
+    if (path === "/_arkret/self/agent-sidecars/ensure") started = true;
     if (path === EVENTS_SUBMIT_PATH) {
       for (const event of eventSubmissions(request.postData())) {
         if (event.kind !== "ak.message.create") continue;
@@ -367,7 +367,7 @@ export async function waitForSidecarEnsureAcceptance(
       const outgoing = candidate.request();
       if (
         outgoing.method() !== "POST" ||
-        new URL(candidate.url()).pathname !== "/_arkret/self/agent-sidecars:ensure"
+        new URL(candidate.url()).pathname !== "/_arkret/self/agent-sidecars/ensure"
       ) return false;
       const phase = outgoing.postDataJSON()?.phase;
       if (phase === "commit" || phase === "attach") {

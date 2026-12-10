@@ -30,7 +30,7 @@ use arkret_models_collaboration::agent_operations::{
 };
 use arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure;
 use arkret_models_collaboration::events_payloads::agent::{
-    AgentKeyApprovalEvidence, AgentKeyApprovalEvidenceKind, AgentKeyAuthorizePayload, AgentKeyScope,
+    AgentKeyAuthorizePayload, AgentKeyScope,
 };
 use arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding;
 use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
@@ -365,8 +365,8 @@ impl UnpairedAgent {
             runtime.proof_of_possession.runtime_key_binding_digest == runtime_key_binding_digest,
             "runtime possession proof differs from the first pairing candidate"
         );
-        let request_digest = agent_key_pairing_request_binding_digest(
-            ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+        let _request_digest = agent_key_pairing_request_binding_digest(
+            "ak.gate.account.command.pair_agent_key.v1",
             &controller_account.principal_id,
             agent_id,
             &bootstrap.pairing_request_id,
@@ -387,16 +387,10 @@ impl UnpairedAgent {
             audience: vec![station.to_string()],
             issued_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
             expires_at: None,
-            approval_evidence: AgentKeyApprovalEvidence {
-                kind: AgentKeyApprovalEvidenceKind::PairingRequest,
-                evidence_ref: None,
-                request_canonical_digest: Some(request_digest),
-                pairing_request_id: Some(bootstrap.pairing_request_id.clone()),
-                approved_by: Some(controller_account.principal_id.clone()),
-            },
             supersedes: Vec::new(),
             revocation_check_ref: None,
             runtime_attestation: runtime.runtime_attestation.clone(),
+            expected_control_commit_id: arkret_wire::RealmCommitId::from_digest([42; 32]),
         };
         let authorize = sign(
             arkret_event_draft::build_agent_key_authorize_intent(
@@ -1297,7 +1291,7 @@ fn requested_scope_disclosure(
         controller_principal_id: controller_account.principal_id.clone(),
         requested_scope: scope.clone(),
         verifier_id: station.clone(),
-        audience: NonEmptyString::new(ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1)
+        audience: NonEmptyString::new("ak.gate.account.command.pair_agent_key.v1")
             .map_err(anyhow::Error::msg)?,
         challenge: NonEmptyString::new(pairing_request_id.as_str()).map_err(anyhow::Error::msg)?,
         issued_at,

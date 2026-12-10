@@ -434,13 +434,13 @@ async fn signed_http_response(
     let service = salvo::Service::new(build_router(Arc::new(state)));
     let body = arkret_canonical::canonical::canonical_json_bytes(req)?;
     let digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
-    let url = "http://127.0.0.1/_arkret/edge/push/registrations:apply";
+    let url = "http://127.0.0.1/_arkret/edge/push/registrations/apply";
     let operation = ServiceOperationId::EDGE_PUSH_COMMAND_APPLY_REGISTRATION_V1;
     let parts = SignedRequestParts {
         method: "POST".to_owned(),
         target_uri: url.to_owned(),
         authority: "127.0.0.1".to_owned(),
-        path: "/_arkret/edge/push/registrations:apply".to_owned(),
+        path: "/_arkret/edge/push/registrations/apply".to_owned(),
         headers: vec![
             ("arkret-operation".into(), operation.into()),
             ("source-service-id".into(), source.as_str().into()),

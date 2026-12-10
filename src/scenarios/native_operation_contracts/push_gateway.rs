@@ -55,7 +55,7 @@ pub(super) fn record_forwarded(gateway: &NativeFloria, cursor: &mut usize) -> Re
             .parse()?;
         if !matches!(
             url.path(),
-            "/_arkret/edge/push/registrations:apply" | "/_arkret/edge/push/notify"
+            "/_arkret/edge/push/registrations/apply" | "/_arkret/edge/push/notify"
         ) {
             continue;
         }

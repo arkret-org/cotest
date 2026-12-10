@@ -251,6 +251,7 @@ pub(super) async fn create(
         membership_compensation_delegation: None,
         event,
         approval_signatures: Some(vec![vote]),
+        agent_runtime_key_claim: None,
     };
     arkret_identity::organization_pcr_genesis::verify_organization_pcr_genesis_authority(
         &original,

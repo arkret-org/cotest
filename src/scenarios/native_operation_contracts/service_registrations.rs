@@ -37,7 +37,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(accepted.registration_receipt.service_id==*deployment.station.service_id() && accepted.did_document.id==*deployment.station.service_did() && before["registration"]["outcome"]["registration_receipt"]==found["registration_receipt"] && before["registration"]["outcome"]["did_document"]==found["did_document"] && found["created"]==false,"public get differs from the actual native service identity");
         let inception:ServiceWebvhInceptionOperation=serde_json::from_value(before["inception_operation"].clone())?;
         let request=ServiceRegistrationEnsureRequestBody::new(key.clone(),inception,format!("native-registry-{}",arkret_identifiers::new_prefixed_uuid7("ak:request:")),Some(accepted.registration_receipt.clone()))?;
-        let send=||deployment.station.http().post(deployment.station.url("/_arkret/root/identity/service-registrations:ensure")).bearer_auth(&deployment.webvh_registration_bearer).json(&request);
+        let send=||deployment.station.http().post(deployment.station.url("/_arkret/root/identity/service-registrations/ensure")).bearer_auth(&deployment.webvh_registration_bearer).json(&request);
         let ensured=expect_json(send(),reqwest::StatusCode::OK).await?;
         let replay=expect_json(send(),reqwest::StatusCode::OK).await?;
         let typed:ServiceRegistrationResponseBody=serde_json::from_value(ensured.clone())?;

@@ -312,33 +312,18 @@ pub fn run_agent_provision_vector() -> Result<()> {
 // ─── VECT-AG-2 — pairing_expiry ────────────────────────────────────────────
 
 pub fn run_agent_pairing_expiry_vector() -> Result<()> {
-    if arkret_wire::ReasonCode::PAIRING_REQUEST_EXPIRED != "pairing_request_expired" {
-        bail!(
-            "arkret_wire::ReasonCode::PAIRING_REQUEST_EXPIRED spelling drifted: pairing_request_expired"
-        );
-    }
-    if arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1
-        != "ak.gate.account.command.pair_agent_key.v1"
-    {
-        bail!(
-            "arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1 spelling drifted: arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1"
-        );
-    }
-    // The error-response matrix for the key-pair endpoint MUST
+    // The error-response matrix for direct key authorization MUST
     // include `verification_method_principal_mismatch`,
-    // `pairing_request_expired`, `proof_invalid`, `agent_deactivated`
-    // (see §0.8). The DID-match check happens BEFORE the proof
-    // validator (fail-closed-before-validator); we pin the canonical
-    // error-code spellings here.
+    // `proof_invalid`, `agent_deactivated`, `agent_key_authorization_expired`.
     let required = [
         arkret_wire::ReasonCode::VERIFICATION_METHOD_PRINCIPAL_MISMATCH,
-        arkret_wire::ReasonCode::PAIRING_REQUEST_EXPIRED,
         arkret_wire::ReasonCode::PROOF_INVALID,
         arkret_wire::ReasonCode::AGENT_DEACTIVATED,
+        arkret_wire::ReasonCode::AGENT_KEY_AUTHORIZATION_EXPIRED,
     ];
     for code in required {
         if code.is_empty() || !code.chars().all(|c| c == '_' || c.is_ascii_lowercase()) {
-            bail!("agent_key_pair error code corrupted: `{code}`");
+            bail!("agent authorization error code corrupted: `{code}`");
         }
     }
     Ok(())
@@ -514,7 +499,7 @@ pub fn run_agent_runtime_key_binding_vector() -> Result<()> {
         "controller_principal_id": controller_principal_id,
         "expires_at": canonical_pairing_expires_at,
         "kind": "ak.agent.key_pairing_request_binding.v1",
-        "operation_id": arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+        "operation_id": "ak.gate.account.command.pair_agent_key.v1",
         "pairing_request_id": pairing_request_id,
         "approval_request_id": approval_request_id,
         "runtime_key_binding_digest": binding,
@@ -535,7 +520,7 @@ pub fn run_agent_runtime_key_binding_vector() -> Result<()> {
             .ok_or_else(|| anyhow!("pairing expiry input must be a string"))?;
         let digest =
             arkret_models_collaboration::agent_operations::agent_key_pairing_request_binding_digest(
-            arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+            "ak.gate.account.command.pair_agent_key.v1",
             &controller_principal_id,
             &pairing_agent_id,
             &typed_pairing_request_id,
@@ -562,46 +547,12 @@ pub fn run_agent_runtime_key_binding_vector() -> Result<()> {
         (&typed_pairing_request_id, &other_approval),
     ] {
         let changed = arkret_models_collaboration::agent_operations::agent_key_pairing_request_binding_digest(
-            arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+            "ak.gate.account.command.pair_agent_key.v1",
             &controller_principal_id, &pairing_agent_id, handle, approval,
             canonical_pairing_expires_at.parse()?, &DidCoreId::new(audience)?, &binding,
         )?;
         if changed.as_str() == expected_pairing_digest {
             bail!("changed pairing handle or approval instance retained the old approval digest");
-        }
-    }
-    // The approval popup is a closed candidate projection. Scope belongs to the
-    // controller-signed authorize Event and private disclosure (pinned by the
-    // provision vector); it cannot be smuggled into this candidate identity.
-    let projection = serde_json::json!({
-        "pairing_request_id": typed_pairing_request_id,
-        "approval_request_id": approval_request_id,
-        "agent_id": pairing_agent_id,
-        "verification_method": typed_verification_method,
-        "public_key": typed_public_key,
-        "runtime_key_binding_digest": binding,
-    });
-    let _: arkret_models_collaboration::agent_operations::AgentRuntimeApprovalControllerProjection =
-        serde_json::from_value(projection.clone())?;
-    for (field, value) in [
-        ("pairing_code", serde_json::json!(pairing_code)),
-        (
-            "proof_of_possession",
-            serde_json::to_value(&refreshed_proof)?,
-        ),
-        (
-            "requested_scope",
-            serde_json::json!({"actions": ["ak.event.read"]}),
-        ),
-    ] {
-        let mut changed = projection.clone();
-        changed[field] = value;
-        if serde_json::from_value::<
-            arkret_models_collaboration::agent_operations::AgentRuntimeApprovalControllerProjection,
-        >(changed)
-        .is_ok()
-        {
-            bail!("controller candidate projection accepted forbidden field {field}");
         }
     }
     for expires_at in rejected_expiry_inputs {
@@ -772,18 +723,6 @@ fn renew_pairing_gate(status: &str) -> std::result::Result<&'static str, &'stati
 }
 
 pub fn run_agent_repairing_supersede_vector() -> Result<()> {
-    if arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1
-        != "ak.self.agent.command.renew_pairing.v1"
-    {
-        bail!(
-            "arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1 spelling drifted: arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1"
-        );
-    }
-    if arkret_wire::ReasonCode::SUPERSEDED_BY_REPAIRING != "superseded_by_repairing" {
-        bail!(
-            "arkret_wire::ReasonCode::SUPERSEDED_BY_REPAIRING spelling drifted: superseded_by_repairing"
-        );
-    }
     // Gate: every non-terminal status renews; deactivated is terminal.
     for (status, expected) in [
         ("pending_runtime_key", "bootstrap_reopen"),
@@ -854,10 +793,7 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
         },
         "audience": ["did:web:coland.example"],
         "issued_at": "2026-07-12T00:00:00.000Z",
-        "approval_evidence": {
-            "kind": "approval_event",
-            "evidence_ref": "ak:event:AYz83T5m9wlxPZajbMTo2434KPasrefi0JLVQGx6gO0W"
-        }
+        "expected_control_commit_id": arkret_wire::RealmCommitId::from_digest([42; 32])
     });
     let decoded: arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload =
         serde_json::from_value(payload)
@@ -925,7 +861,6 @@ pub fn run_agent_controller_lifecycle_vector() -> Result<()> {
     for op in [
         arkret_wire::ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-        arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_SIDECAR_COMMAND_ENSURE_V1,
     ] {
         if !op.starts_with("ak.agent.")

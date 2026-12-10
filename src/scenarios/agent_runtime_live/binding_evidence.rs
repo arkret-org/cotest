@@ -314,8 +314,8 @@ async fn approval_body(
         binding == runtime.proof_of_possession.runtime_key_binding_digest,
         "actual runtime binding differs from source bytes"
     );
-    let digest = agent_key_pairing_request_binding_digest(
-        ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
+    let _digest = agent_key_pairing_request_binding_digest(
+        "ak.gate.account.command.pair_agent_key.v1",
         &account.principal_id,
         &runtime.agent_id,
         &bootstrap.pairing_request_id,
@@ -324,13 +324,6 @@ async fn approval_body(
         station.service_id(),
         &binding,
     )?;
-    payload.approval_evidence = AgentKeyApprovalEvidence {
-        kind: AgentKeyApprovalEvidenceKind::PairingRequest,
-        evidence_ref: None,
-        request_canonical_digest: Some(digest),
-        pairing_request_id: Some(bootstrap.pairing_request_id.clone()),
-        approved_by: Some(account.principal_id.clone()),
-    };
     let principal = controller.principal.as_ref().context("controller")?;
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
@@ -485,9 +478,7 @@ pub async fn run_agent_runtime_binding_admission()
     )?;
     let pending = serde_json::to_value(
         view.key_state
-            .context("actual authenticated key state")?
-            .pending_runtime_key_request
-            .context("authenticated pending projection")?,
+            .context("actual authenticated key state")?,
     )?;
     for key in [
         "pairing_code",
@@ -621,9 +612,7 @@ pub async fn run_agent_runtime_binding_admission()
     .await?;
     let mut bad = frozen.clone();
     let mut payload = AgentKeyAuthorizePayload::try_from(&bad.authorize_event.event)?;
-    payload.approval_evidence.request_canonical_digest = Some(
-        arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64))).map_err(anyhow::Error::msg)?,
-    );
+    payload.expected_control_commit_id = arkret_wire::RealmCommitId::from_digest([0; 32]);
     bad.authorize_event =
         arkret_wire::EventAdmissionSubmission::new(author(controller, account, &agent, &payload)?);
     refused_approval(

@@ -169,7 +169,7 @@ pub async fn seal_device_message(
     ensure!(
         policy.account_id == *account
             && policy.policy_id == custody.recovery_policy_ref.policy_id
-            && policy.version == custody.recovery_policy_ref.policy_version,
+            && policy.policy_revision == custody.recovery_policy_ref.policy_revision,
         "content recovery policy changed before freezing the intent"
     );
     let policy_body = policy

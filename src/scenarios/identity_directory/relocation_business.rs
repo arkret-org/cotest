@@ -103,6 +103,7 @@ fn resolution_submission(
         membership_compensation_delegation: None,
         event,
         approval_signatures: None,
+        agent_runtime_key_claim: None,
     })
 }
 
@@ -376,6 +377,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
                 membership_compensation_delegation: None,
                 event: forged.clone(),
                 approval_signatures: None,
+                agent_runtime_key_claim: None,
             })?,
         StatusCode::FORBIDDEN,
         "capability_denied",
@@ -393,6 +395,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
                 membership_compensation_delegation: None,
                 event: forged,
                 approval_signatures: None,
+                agent_runtime_key_claim: None,
             })?,
         StatusCode::FORBIDDEN,
         "capability_denied",

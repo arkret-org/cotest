@@ -425,7 +425,6 @@ fn registry_bindings() -> Result<()> {
         .context("normative operation registry")?;
     for token in [
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
-        ServiceOperationId::SELF_AGENT_COMMAND_RENEW_PAIRING_V1,
         ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
         ServiceOperationId::SELF_AGENT_SIDECAR_COMMAND_ENSURE_V1,
