@@ -18,7 +18,8 @@ use arkret_canonical::base64url::base64url_encode;
 use arkret_event_draft::ProjectedEventOperation;
 use arkret_identifiers::{CallId, DeviceId, Did, DidCoreId, OperationId, RealmId};
 use arkret_models_collaboration::events_payloads::call::{
-    CallCaptureFailureReasonCode, CallLifecycleState, CallStateTransition,
+    CallCaptureFailureReasonCode, CallCreatePayload, CallInitialState, CallLifecycleState,
+    CallStateTransition,
 };
 use arkret_models_collaboration::objects::media::{
     CallMediaParticipantBinding, CallMediaTokenExchangeRequestBody,
@@ -55,7 +56,6 @@ const VECTOR_IDS: &[&str] = &[
 ];
 const TERMINAL: &[&str] = &["ended", "missed", "failed", "cancelled"];
 const STATES: &[&str] = &[
-    "scheduled",
     "ringing",
     "connecting",
     "active",
@@ -65,11 +65,6 @@ const STATES: &[&str] = &[
     "cancelled",
 ];
 const EDGES: &[(&str, &str)] = &[
-    ("scheduled", "ringing"),
-    ("scheduled", "connecting"),
-    ("scheduled", "cancelled"),
-    ("scheduled", "missed"),
-    ("scheduled", "failed"),
     ("ringing", "connecting"),
     ("ringing", "active"),
     ("ringing", "missed"),
@@ -388,38 +383,43 @@ fn participant_case() -> Result<(usize, usize)> {
 fn initial_case() -> Result<(usize, usize)> {
     let hlc = ServerHlc::new("cotest");
     let mut effects = 0;
-    for (sequence, initial) in ["scheduled", "ringing", "connecting"].iter().enumerate() {
+    let initial = [
+        (CallInitialState::Ringing, "ringing"),
+        (CallInitialState::Connecting, "connecting"),
+    ];
+    for (sequence, (initial_state, wire)) in initial.into_iter().enumerate() {
         let mut state = ProjectionState::new();
-        let op = operation(
-            EventKind::CallCreate,
-            json!({"initial_state": initial}),
-            100 + sequence as u64,
-        );
+        let payload = serde_json::to_value(CallCreatePayload { initial_state })?;
+        ensure!(payload == json!({"initial_state": wire}));
+        let op = operation(EventKind::CallCreate, payload, 100 + sequence as u64);
         let call_id = CallId::from_event_id(&op.context.event_id).to_string();
         expect_projected(apply(&mut state, &op, &hlc), &call_id)?;
-        ensure!(facet_value(&state, facet::CALL_STATE, &call_id) == Some(json!(initial)));
+        ensure!(facet_value(&state, facet::CALL_STATE, &call_id) == Some(json!(wire)));
         effects += 1;
     }
 
-    let mut rejected = 0;
-    for (sequence, initial) in ["active", "ended", "missed", "failed", "cancelled"]
-        .iter()
-        .enumerate()
-    {
+    // These payloads are intentionally not authored through the closed type.
+    let invalid = [
+        json!({"initial_state": "active"}),
+        json!({"initial_state": "ended"}),
+        json!({"initial_state": "missed"}),
+        json!({"initial_state": "failed"}),
+        json!({"initial_state": "cancelled"}),
+        json!({"initial_state": "scheduled"}),
+        json!({"initial_state": "ringing", "schedule_binding": null}),
+    ];
+    let rejected = invalid.len();
+    for (sequence, payload) in invalid.into_iter().enumerate() {
         let mut state = ProjectionState::new();
-        let op = operation(
-            EventKind::CallCreate,
-            json!({"initial_state": initial}),
-            110 + sequence as u64,
-        );
+        ensure!(serde_json::from_value::<CallCreatePayload>(payload.clone()).is_err());
+        let op = operation(EventKind::CallCreate, payload, 110 + sequence as u64);
         let call_id = CallId::from_event_id(&op.context.event_id).to_string();
         let before = call_snapshot(&state, &call_id);
         expect_rejected(
             apply(&mut state, &op, &hlc),
-            arkret_wire::ReasonCode::CALL_STATE_TRANSITION_INVALID,
+            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
         )?;
         ensure!(call_snapshot(&state, &call_id) == before);
-        rejected += 1;
     }
     Ok((effects, rejected))
 }
@@ -437,8 +437,8 @@ fn transition_matrix_case() -> Result<(usize, usize)> {
     }
 
     let invalid = [
-        ("scheduled", "active"),
-        ("ringing", "scheduled"),
+        ("ringing", "ended"),
+        ("connecting", "ringing"),
         ("connecting", "cancelled"),
         ("active", "ringing"),
     ];
@@ -453,7 +453,25 @@ fn transition_matrix_case() -> Result<(usize, usize)> {
         )?;
         ensure!(call_snapshot(&state, CALL) == before);
     }
-    Ok((effects, invalid.len()))
+    // A retired state is not a known lifecycle variant, even before the
+    // reducer evaluates the legal edges or an individual Call's current head.
+    let retired = [("scheduled", "ringing"), ("ringing", "scheduled")];
+    for (sequence, (from, to)) in retired.into_iter().enumerate() {
+        let mut state = ProjectionState::new();
+        set_head(&mut state, CALL, "ringing");
+        let before = call_snapshot(&state, CALL);
+        let op = operation(
+            EventKind::CallState,
+            json!({"call_id": CALL, "state_transition": {"from": from, "to": to}}),
+            230 + sequence as u64,
+        );
+        expect_rejected(
+            apply(&mut state, &op, &hlc),
+            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+        )?;
+        ensure!(call_snapshot(&state, CALL) == before);
+    }
+    Ok((effects, invalid.len() + retired.len()))
 }
 
 fn terminal_case() -> Result<(usize, usize)> {
@@ -525,14 +543,14 @@ fn competing_case() -> Result<(usize, usize)> {
 fn axis_case() -> Result<(usize, usize)> {
     let hlc = ServerHlc::new("cotest");
     let mut state = ProjectionState::new();
-    set_head(&mut state, CALL, "scheduled");
+    set_head(&mut state, CALL, "ringing");
     let participant = json!({
         "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:participant.example","station_id":"ak:did_core:web:station.example"}},
         "device_id": "ak:device:01904100-0000-7000-8000-d00000000001"
     });
     let combined_payload = json!({
         "call_id": CALL,
-        "state_transition": {"from": "scheduled", "to": "ringing"},
+        "state_transition": {"from": "ringing", "to": "connecting"},
         "focus": {"mode": "sfu", "session_focus": "fra-1"},
         "roster_delta": {"operation": "join", "participant": participant}
     });
@@ -542,7 +560,7 @@ fn axis_case() -> Result<(usize, usize)> {
     .context("axis split positive CallState payload")?;
     let combined = operation(EventKind::CallState, combined_payload, 600);
     expect_projected(apply(&mut state, &combined, &hlc), CALL)?;
-    ensure!(facet_value(&state, facet::CALL_STATE, CALL) == Some(json!("ringing")));
+    ensure!(facet_value(&state, facet::CALL_STATE, CALL) == Some(json!("connecting")));
     ensure!(
         facet_value(&state, facet::CALL_FOCUS, CALL).context("focus missing")?["session_focus"]
             == "fra-1"
@@ -552,7 +570,7 @@ fn axis_case() -> Result<(usize, usize)> {
             == combined.context.event_id.as_str()
     );
 
-    let stale = transition_operation("scheduled", "connecting", 601);
+    let stale = transition_operation("ringing", "active", 601);
     let before = call_snapshot(&state, CALL);
     expect_rejected(
         apply(&mut state, &stale, &hlc),
@@ -705,7 +723,7 @@ mod tests {
     fn executes_all_cases_through_production_paths() {
         let execution = run_call_state_core_suite().unwrap();
         assert_eq!(execution.cases.len(), 7);
-        assert_eq!(execution.committed_effects, 24);
+        assert_eq!(execution.committed_effects, 18);
         assert_eq!(execution.rejected_zero_effects, 46);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
         println!(

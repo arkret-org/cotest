@@ -6,7 +6,7 @@ mod token_release;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
-use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallLifecycleState};
+use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallInitialState};
 use arkret_models_collaboration::events_payloads::{ConsentPermission, RealmMediaServicePayload};
 use arkret_wire::{ActorId, ConsentScope, EventAdmissionSubmission, EventKind, ScopeRef};
 use cotest::scenarios::mls_lifecycle_live::{Member, MlsClientObserver};
@@ -726,8 +726,7 @@ fn run_call_cases<'a>(
                     realm.as_str(),
                     EventKind::CallCreate.as_str(),
                     serde_json::to_value(CallCreatePayload {
-                        initial_state: CallLifecycleState::Ringing,
-                        schedule_binding: None,
+                        initial_state: CallInitialState::Ringing,
                     })?,
                 )
                 .await?;

@@ -2672,9 +2672,7 @@ pub(crate) async fn observe_ordinary_call_invite(
     holder_group: &arkret::ArkretMlsGroup,
     observe_receipt: bool,
 ) -> Result<()> {
-    use arkret_models_collaboration::events_payloads::call::{
-        CallCreatePayload, CallLifecycleState,
-    };
+    use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallInitialState};
 
     use crate::scenarios::human_device_producer_live::{
         grant_realm_actions, submit_and_expect_commit,
@@ -2696,8 +2694,7 @@ pub(crate) async fn observe_ordinary_call_invite(
         (None, None)
     } else {
         let payload = CallCreatePayload {
-            initial_state: CallLifecycleState::Ringing,
-            schedule_binding: None,
+            initial_state: CallInitialState::Ringing,
         };
         payload.validate().map_err(anyhow::Error::msg)?;
         let create = sender

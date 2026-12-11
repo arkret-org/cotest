@@ -20,8 +20,7 @@ pub(super) async fn run(
             realm.as_str(),
             EventKind::CallCreate.as_str(),
             serde_json::to_value(CallCreatePayload {
-                initial_state: CallLifecycleState::Ringing,
-                schedule_binding: None,
+                initial_state: CallInitialState::Ringing,
             })?,
         )
         .await?;
