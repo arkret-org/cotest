@@ -2697,6 +2697,7 @@ pub(crate) async fn observe_ordinary_call_invite(
     } else {
         let payload = CallCreatePayload {
             initial_state: CallLifecycleState::Ringing,
+            schedule_binding: None,
         };
         payload.validate().map_err(anyhow::Error::msg)?;
         let create = sender

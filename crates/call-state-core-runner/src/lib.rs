@@ -240,6 +240,7 @@ fn transition_payload(from: &str, to: &str) -> CallStateTransition {
             CallCaptureFailureReasonCode::new(arkret_wire::ReasonCode::MEDIA_NEGOTIATION_TIMEOUT)
                 .expect("registered fixture failure reason")
         }),
+        timeout_basis: None,
     }
 }
 

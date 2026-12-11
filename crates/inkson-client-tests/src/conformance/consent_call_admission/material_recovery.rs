@@ -21,6 +21,7 @@ pub(super) async fn run(
             EventKind::CallCreate.as_str(),
             serde_json::to_value(CallCreatePayload {
                 initial_state: CallLifecycleState::Ringing,
+                schedule_binding: None,
             })?,
         )
         .await?;
