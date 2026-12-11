@@ -805,22 +805,6 @@ fn write_minimal_artifacts(
     write_json(
         &artifacts_root
             .join("reports")
-            .join("operation-completeness-report.json"),
-        &json!({
-            "version": "test",
-            "operations": registry_operations
-                .iter()
-                .map(|(operation_id, http, _, _, _)| json!({
-                    "operation_id": operation_id,
-                    "http": http
-                }))
-                .collect::<Vec<_>>()
-        }),
-    )?;
-
-    write_json(
-        &artifacts_root
-            .join("reports")
             .join("operation-schema-index.json"),
         &json!({
             "version": "test",

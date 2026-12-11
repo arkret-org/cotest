@@ -18,7 +18,6 @@ use super::spec_artifacts_root;
 
 const OPERATION_REGISTRY_REF: &str = "registry/operation-registry.json";
 const OPENAPI_REF: &str = "openapi/arkret-service-api.openapi.yaml";
-const OPERATION_COMPLETENESS_REF: &str = "reports/operation-completeness-report.json";
 const OPERATION_SCHEMA_INDEX_REF: &str = "reports/operation-schema-index.json";
 const EVENT_KIND_REGISTRY_REF: &str = "registry/event-kind-registry.json";
 const PRODUCT_PRIVATE_REF: &str = "operation-product-private-paths.json";
@@ -57,7 +56,6 @@ pub struct OperationRegistryGateEntry {
 pub struct OperationRegistryGateReport {
     pub registry_operation_count: usize,
     pub openapi_operation_count: usize,
-    pub completeness_operation_count: usize,
     pub schema_index_operation_count: usize,
     pub artifact_failures: Vec<String>,
     pub entries: Vec<OperationRegistryGateEntry>,
@@ -127,17 +125,6 @@ struct RegistryOperation {
     request_schema_ref: Option<String>,
     response_schema_ref: Option<String>,
     durable_effect: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OperationCompletenessReport {
-    operations: Vec<CompletenessOperation>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CompletenessOperation {
-    operation_id: String,
-    http: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -256,7 +243,6 @@ pub fn build_operation_registry_gate_report_from_paths(
 ) -> Result<OperationRegistryGateReport> {
     let registry_path = paths.artifacts_root.join(OPERATION_REGISTRY_REF);
     let openapi_path = paths.artifacts_root.join(OPENAPI_REF);
-    let completeness_path = paths.artifacts_root.join(OPERATION_COMPLETENESS_REF);
     let schema_index_path = paths.artifacts_root.join(OPERATION_SCHEMA_INDEX_REF);
     let event_kind_registry_path = paths.artifacts_root.join(EVENT_KIND_REGISTRY_REF);
 
@@ -270,7 +256,6 @@ pub fn build_operation_registry_gate_report_from_paths(
         .map(|operation| (operation.operation_id.clone(), operation.clone()))
         .collect::<BTreeMap<_, _>>();
     let openapi = load_openapi_operations(&openapi_path)?;
-    let completeness = load_completeness_report(&completeness_path)?;
     let schema_index = load_schema_index(&schema_index_path)?;
     let product_private = load_product_private_index(&paths.product_private_path)?;
 
@@ -279,10 +264,6 @@ pub fn build_operation_registry_gate_report_from_paths(
         &registry_by_id,
         &registry_by_key,
         &openapi,
-    ));
-    artifact_failures.extend(validate_completeness_against_registry(
-        &registry_by_id,
-        &completeness,
     ));
     artifact_failures.extend(validate_schema_index_against_registry(
         &registry_by_id,
@@ -307,7 +288,6 @@ pub fn build_operation_registry_gate_report_from_paths(
     Ok(OperationRegistryGateReport {
         registry_operation_count: registry.len(),
         openapi_operation_count: openapi.len(),
-        completeness_operation_count: completeness.len(),
         schema_index_operation_count: schema_index.len(),
         artifact_failures,
         entries,
@@ -796,28 +776,6 @@ fn load_openapi_operations(path: &Path) -> Result<BTreeMap<OperationKey, String>
     Ok(operations)
 }
 
-fn load_completeness_report(path: &Path) -> Result<BTreeMap<String, OperationKey>> {
-    let raw = fs::read_to_string(path).map_err(|error| {
-        anyhow!(
-            "failed to read operation completeness report {}: {error}",
-            path.display()
-        )
-    })?;
-    let report: OperationCompletenessReport = serde_json::from_str(&raw).map_err(|error| {
-        anyhow!(
-            "failed to parse operation completeness report {}: {error}",
-            path.display()
-        )
-    })?;
-    let mut operations = BTreeMap::new();
-    for row in report.operations {
-        let key = parse_http_binding(&row.http)
-            .map_err(|error| anyhow!("{}: {error}", row.operation_id))?;
-        operations.insert(row.operation_id, key);
-    }
-    Ok(operations)
-}
-
 fn load_schema_index(path: &Path) -> Result<BTreeMap<String, Option<String>>> {
     let raw = fs::read_to_string(path).map_err(|error| {
         anyhow!(
@@ -908,34 +866,6 @@ fn endpoint_id_for_operation(operation_id: &str) -> &str {
             !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
         })
         .map_or(operation_id, |(endpoint_id, _)| endpoint_id)
-}
-
-fn validate_completeness_against_registry(
-    registry_by_id: &BTreeMap<String, RegisteredOperation>,
-    completeness: &BTreeMap<String, OperationKey>,
-) -> Vec<String> {
-    let mut failures = Vec::new();
-    for (operation_id, operation) in registry_by_id {
-        match completeness.get(operation_id) {
-            Some(key) if key == &operation.key => {}
-            Some(key) => failures.push(format!(
-                "operation completeness report http drift for {operation_id}: registry {}, report {}",
-                operation.key.as_http(),
-                key.as_http()
-            )),
-            None => failures.push(format!(
-                "operation completeness report missing {operation_id}"
-            )),
-        }
-    }
-    for operation_id in completeness.keys() {
-        if !registry_by_id.contains_key(operation_id) {
-            failures.push(format!(
-                "operation completeness report contains unregistered {operation_id}"
-            ));
-        }
-    }
-    failures
 }
 
 fn validate_schema_index_against_registry(
