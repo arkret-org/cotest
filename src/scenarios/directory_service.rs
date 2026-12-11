@@ -1,6 +1,11 @@
 use anyhow::{Context, Result};
+use arkret_models_discovery::{
+    DirectoryRealmSearchResponseBody, DirectoryResolveRealmRequestBody,
+    DirectorySearchRealmsRequestBody,
+};
 use arkret_wire::{
-    BindingKind, OperationBindingPair, ServiceOperationId, operation_bundle_descriptor,
+    BindingKind, OperationBindingPair, Problem, RealmId, ServiceOperationId,
+    operation_bundle_descriptor,
 };
 use reqwest::{Client, StatusCode};
 use serde_json::Value as JsonValue;
@@ -93,45 +98,7 @@ pub async fn flagon_directory_service_profile_is_discoverable() -> Result<()> {
     assert!(describe.get("ingest_modes").is_none());
     assert!(describe.get("x_flagon_limitations").is_none());
 
-    let openapi = get_json(&http, directory.url("/.well-known/arkret/openapi.json")).await?;
-    for (path, method, operation_id) in [
-        (
-            "/_arkret/find/directory/describe",
-            "get",
-            ServiceOperationId::FIND_DIRECTORY_READ_DESCRIBE_V1,
-        ),
-        (
-            "/_arkret/find/directory/search-realms",
-            "post",
-            ServiceOperationId::FIND_DIRECTORY_READ_SEARCH_REALMS_V1,
-        ),
-        (
-            "/_arkret/find/directory/resolve-realm",
-            "post",
-            ServiceOperationId::FIND_DIRECTORY_READ_RESOLVE_REALM_V1,
-        ),
-    ] {
-        assert_eq!(
-            openapi["paths"][path][method]["operationId"], operation_id,
-            "OpenAPI operation mismatch for {path}"
-        );
-    }
-    let mut directory_paths = openapi["paths"]
-        .as_object()
-        .context("OpenAPI paths must be an object")?
-        .keys()
-        .filter(|path| path.starts_with("/_arkret/find/directory/"))
-        .map(String::as_str)
-        .collect::<Vec<_>>();
-    directory_paths.sort_unstable();
-    assert_eq!(
-        directory_paths,
-        vec![
-            "/_arkret/find/directory/describe",
-            "/_arkret/find/directory/resolve-realm",
-            "/_arkret/find/directory/search-realms",
-        ]
-    );
+    verify_public_queries(&http, directory.base_url()).await?;
 
     for retired_command in ["announce", "withdraw"] {
         let response = http
@@ -231,7 +198,11 @@ async fn get_json_with_operation(
     operation_id: &str,
 ) -> Result<JsonValue> {
     let target = url::Url::parse(&url)?;
-    assert_eq!(ServiceOperationId::from_http_request("GET", target.path()).map(|operation| operation.as_str()), Some(operation_id));
+    assert_eq!(
+        ServiceOperationId::from_http_request("GET", target.path())
+            .map(|operation| operation.as_str()),
+        Some(operation_id)
+    );
     let response = http
         .get(&url)
         .send()
@@ -276,28 +247,8 @@ pub(crate) async fn verify_consent_discovery_exclusions() -> Result<()> {
     )
     .await?;
     assert_array_exact(&describe, "resource_kinds", &["realm"]);
-    let openapi = get_json(
-        &http,
-        format!("{}/.well-known/arkret/openapi.json", directory.base_url),
-    )
-    .await?;
-    let mut advertised = openapi["paths"]
-        .as_object()
-        .context("actual Directory OpenAPI paths")?
-        .keys()
-        .filter(|path| path.starts_with("/_arkret/find/directory/"))
-        .cloned()
-        .collect::<Vec<_>>();
-    advertised.sort();
-    anyhow::ensure!(
-        advertised
-            == [
-                "/_arkret/find/directory/describe",
-                "/_arkret/find/directory/resolve-realm",
-                "/_arkret/find/directory/search-realms"
-            ],
-        "actual Directory advertised another current-v1 operation"
-    );
+    assert_current_v1_registry_contract()?;
+    verify_public_queries(&http, &directory.base_url).await?;
     let before = directory_index_digest(&db.connect_url).await?;
     for path in [
         "/_arkret/find/directory/search-users",
@@ -324,6 +275,49 @@ pub(crate) async fn verify_consent_discovery_exclusions() -> Result<()> {
     );
     eprintln!(
         "[consent-exclusion] actual_directory_operations=3 excluded_calls=5 index_changed=0 psi_rotation=0"
+    );
+    Ok(())
+}
+
+/// Exercise the real public binding, not optional runtime documentation.
+/// The generated bundle and Describe declare support; the actual wire proves
+/// search succeeds and resolve reaches its blinded ordinary not-found path.
+async fn verify_public_queries(http: &Client, base_url: &str) -> Result<()> {
+    let base = base_url.trim_end_matches('/');
+    let search_path = ServiceOperationId::FindDirectoryReadSearchRealmsV1
+        .descriptor()
+        .http_path;
+    let response = http
+        .post(format!("{base}{search_path}"))
+        .json(&DirectorySearchRealmsRequestBody {
+            query: None,
+            cursor: None,
+            limit: None,
+        })
+        .send()
+        .await?
+        .error_for_status()?;
+    let _: DirectoryRealmSearchResponseBody = response.json().await?;
+
+    let resolve_path = ServiceOperationId::FindDirectoryReadResolveRealmV1
+        .descriptor()
+        .http_path;
+    let probe = DirectoryResolveRealmRequestBody {
+        realm_id: RealmId::new("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?,
+    };
+    let response = http
+        .post(format!("{base}{resolve_path}"))
+        .json(&probe)
+        .send()
+        .await?;
+    anyhow::ensure!(
+        response.status() == StatusCode::NOT_FOUND,
+        "unknown Directory realm must be blinded with a 404"
+    );
+    let problem: Problem = response.json().await?;
+    anyhow::ensure!(
+        problem.code().contains("not_found"),
+        "resolve did not reach its public blinded not-found handling"
     );
     Ok(())
 }
