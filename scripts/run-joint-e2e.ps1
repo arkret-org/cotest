@@ -210,10 +210,8 @@ function Get-JointInksonBuildPlan {
         [string]$BuildScript = "scripts/build_web.py"
     )
     $features = "web,wasm-localstorage-secrets-test"
-    if ($StartMockAppletRegistry) { $features += ",experimental-applets" }
     [pscustomobject]@{
-        # Source/content stamps do not record the Cargo feature selection.
-        # Always build the Applet lane rather than reuse a feature-ambiguous bundle.
+        # Keep the Applet registry lane on a freshly built client bundle.
         ShouldBuild = $StartMockAppletRegistry -or -not $ArtifactFresh -or -not $TestFeaturePresent
         Command = "& {0} {1} --profile joint-e2e --features {2}" -f `
             (Quote-PsLiteral $PythonExecutable), (Quote-PsLiteral $BuildScript), (Quote-PsLiteral $features)

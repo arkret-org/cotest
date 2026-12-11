@@ -77,7 +77,7 @@ foreach ($fresh in @($false, $true)) {
         Assert-Equal "& 'python' 'scripts/build_web.py' --profile joint-e2e --features 'web,wasm-localstorage-secrets-test'" $standard.Command "standard lane must not add Applet UI features"
         $applet = Get-JointInksonBuildPlan -StartMockAppletRegistry $true -ArtifactFresh $fresh -TestFeaturePresent $marker
         Assert-Equal $true $applet.ShouldBuild "Applet lane must build even with source-fresh bytes and the session marker"
-        Assert-Equal "& 'python' 'scripts/build_web.py' --profile joint-e2e --features 'web,wasm-localstorage-secrets-test,experimental-applets'" $applet.Command "Applet lane must compile the actual UI feature"
+        Assert-Equal $standard.Command $applet.Command "Applet topology uses the same supported client features"
     }
 }
 # Bind that tested decision to the real managed WASM preparation path.
