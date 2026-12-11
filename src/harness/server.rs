@@ -1553,6 +1553,39 @@ impl ArkretServer {
         self.restart_with_federation_peers(endpoints).await
     }
 
+    pub(crate) async fn restart_with_internal_authority_shared_secret(
+        &mut self,
+        secret: &str,
+    ) -> Result<()> {
+        let config = self
+            .external_restart
+            .as_mut()
+            .context("owned external Station")?;
+        config
+            .extra_env
+            .retain(|(key, _)| key != "COLAND_INTERNAL_AUTHORITY_SHARED_SECRET");
+        config.extra_env.push((
+            "COLAND_INTERNAL_AUTHORITY_SHARED_SECRET".to_owned(),
+            secret.to_owned(),
+        ));
+        self.restart_external_process().await
+    }
+
+    pub(crate) async fn restart_with_account_authority_url(&mut self, url: &str) -> Result<()> {
+        let config = self
+            .external_restart
+            .as_mut()
+            .context("owned external Station")?;
+        config
+            .extra_env
+            .retain(|(key, _)| key != "COLAND_ACCOUNT_AUTHORITY_URL");
+        config
+            .extra_env
+            .push(("COLAND_ACCOUNT_AUTHORITY_URL".to_owned(), url.to_owned()));
+        self.account_authority_origin = url.to_owned();
+        self.restart_external_process().await
+    }
+
     /// Change the deployment mode of this owned process while retaining its
     /// database, identity, keys and ports. Fixture bootstrap may precede the
     /// switch; subsequent observations run against the requested real mode.

@@ -77,6 +77,7 @@ mod content_policy_evidence;
 mod content_session_evidence;
 mod content_sidecar_evidence;
 pub(crate) use content_sidecar_evidence::ensure_controller_sidecar;
+pub(crate) mod controller_gate_forward;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
 mod direct_mls_evidence;
@@ -143,6 +144,11 @@ pub use content_sidecar_evidence::{
     run_agent_first_sidecar_publication, run_agent_membership_discovery,
     run_cross_station_project_history, run_home_sidecar_offline, run_personal_readmission,
     run_personal_sidecar_history_window,
+};
+pub use controller_gate_forward::{
+    run_controller_gate_actual_issuance_and_cross_station_forward,
+    run_controller_gate_substituted_controller_rejected_at_origin_and_governance,
+    run_controller_gate_wrong_internal_secret_refuses_with_zero_writes,
 };
 pub use cross_station_agent_join::{
     run_cross_station_agent_join, run_cross_station_expired_session,
@@ -310,7 +316,7 @@ struct AgentPairedPrincipal {
     authorization: AgentKeyAuthorizePayload,
 }
 
-enum AgentSessionIssuer<'a> {
+pub(super) enum AgentSessionIssuer<'a> {
     Fixture(&'a MockCoauthIntrospectionServer),
     Coauth {
         base: &'a str,
@@ -558,6 +564,141 @@ impl AgentRuntimeSession {
         .await
     }
 
+    pub(super) async fn establish_direct_observed(
+        server: &ArkretServer,
+        issuer: AgentSessionIssuer<'_>,
+        controller: &TestActorClient,
+        controller_account: &AccountId,
+        label: &str,
+        scope: AgentKeyScope,
+    ) -> Result<Self> {
+        let principal = controller
+            .principal
+            .as_ref()
+            .context("the controller carries its provisioned principal")?;
+        let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+            .map_err(anyhow::Error::msg)?;
+        let device_seed = principal.device_signing_key.to_bytes();
+        let bound = Box::pin(provision_bound_agent(
+            server,
+            (controller, controller_account),
+            label,
+            &scope,
+            None,
+        ))
+        .await?;
+        let agent_id = &bound.agent_account.principal_id;
+        let view: arkret_models_collaboration::agent_operations::AgentGetResponseBody =
+            serde_json::from_value(
+                expect_json(
+                    controller.get(&format!("/_arkret/self/agents/{agent_id}")),
+                    StatusCode::OK,
+                )
+                .await?,
+            )?;
+        let arkret_models_collaboration::agent_operations::AgentGetResponseBody::Controller(
+            ctrl_view,
+        ) = view
+        else {
+            bail!("expected controller Agent projection for {agent_id}");
+        };
+        let control_commit_id = ctrl_view.key_state.control_commit_id;
+        let runtime_seed: [u8; 32] = arkret_canonical::sha256_bytes(
+            format!("{}:{RUNTIME_FRAGMENT}", bound.local_id).as_bytes(),
+        );
+        let runtime_key = SigningKey::from_bytes(&runtime_seed);
+        let verification_method =
+            DidUrl::new(format!("{}#{RUNTIME_FRAGMENT}", bound.agent_did.as_str()))
+                .map_err(anyhow::Error::msg)?;
+        let key_b64 = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            runtime_key.verifying_key().as_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+        let public_key = arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+            kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
+            kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+            algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+            key: key_b64,
+            key_digest: None,
+        };
+        let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+        let authorization = AgentKeyAuthorizePayload {
+            agent_id: agent_id.clone(),
+            key_id: NonEmptyString::new(verification_method.as_str())
+                .map_err(anyhow::Error::msg)?,
+            verification_method: verification_method.clone(),
+            public_key,
+            accountable_principal_id: controller_account.principal_id.clone(),
+            agent_key_scope: scope,
+            audience: vec![server.service_id().to_string()],
+            issued_at: now,
+            expires_at: None,
+            supersedes: Vec::new(),
+            revocation_check_ref: None,
+            runtime_attestation: None,
+            expected_control_commit_id: control_commit_id,
+        };
+        let authorize = sign(
+            arkret_event_draft::build_agent_key_authorize_intent(
+                &authorization,
+                ScopeRef::Realm {
+                    realm_id: bound.agent_pcr.clone(),
+                },
+                ActorId::account(bound.agent_account.clone()),
+                ActorId::account(controller_account.clone()),
+                bound.delegation.clone(),
+                now,
+            )?
+            .author_with_digest_suite(arkret::canonical::DigestSuite::Sha256)?,
+            &device_method,
+            device_seed,
+        )?;
+        let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
+            &runtime_key,
+            bound.agent_account.clone(),
+            controller_account.clone(),
+            bound.agent_pcr.clone(),
+            None,
+            now,
+            now + chrono::Duration::minutes(5),
+        )?;
+        let admission = arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+            authorize.clone(),
+            claim,
+        );
+        let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
+            expect_json(
+                controller.post("/_arkret/self/events").json(&admission),
+                StatusCode::OK,
+            )
+            .await?,
+        )?;
+        let AuthoritySubmitResponseBody::Accepted { status, commit } = outcome else {
+            bail!("direct ak.agent.key.authorize was not accepted: {outcome:?}");
+        };
+        ensure!(
+            status == AuthorityCommitStatus::Committed && commit.event_ref == authorize.event_id,
+            "direct ak.agent.key.authorize was not committed"
+        );
+        let history_recipient_public =
+            approved_recipient(controller, controller_account, &bound.history_custody).await?;
+        let paired = AgentPairedPrincipal {
+            history_custody: bound.history_custody,
+            custody_authorization: bound.custody_authorization,
+            history_recipient_public,
+            controller_account: controller_account.clone(),
+            agent_did: bound.agent_did,
+            agent_account: bound.agent_account,
+            agent_pcr: bound.agent_pcr,
+            delegation: bound.delegation,
+            runtime_key,
+            verification_method,
+            key_authorization: authorize.event_id,
+            authorization,
+        };
+        crate::harness::heap_future(|| Self::issue_paired(server, issuer, paired)).await
+    }
+
     async fn provision_for_initial_pairing(
         server: &ArkretServer,
         (controller, controller_account): (&TestActorClient, &AccountId),
@@ -566,271 +707,15 @@ impl AgentRuntimeSession {
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
         bootstrap: Option<&mut Option<pcr_backup::InitialBackup>>,
     ) -> Result<UnpairedAgent> {
-        let principal = controller
-            .principal
-            .as_ref()
-            .context("the controller carries its provisioned principal")?;
-        let station = server.service_id().clone();
-        let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-            .map_err(anyhow::Error::msg)?;
-        let device_seed = principal.device_signing_key.to_bytes();
-
-        // The controller's recovery policy is a provisioning prerequisite.
-        let history_custody = ensure_controller_recovery_policy(
-            controller,
-            controller_account,
-            principal,
-            &device_method,
-            server.trust_domain(),
-        )
-        .await?;
-
-        // 1. The PCR-independent inception, controller-signed.
-        let local_id = format!("{label}-{}", unique_uuid7());
-        let root_seed: [u8; 32] = arkret_canonical::sha256_bytes(local_id.as_bytes());
-        let binding_seed: [u8; 32] =
-            arkret_canonical::sha256_bytes(format!("{local_id}:binding").as_bytes());
-        let successor_seed: [u8; 32] =
-            arkret_canonical::sha256_bytes(format!("{local_id}:successor").as_bytes());
-        let endpoint = url::Url::parse(&server.url("/"))?;
-        let inception = arkret_signatures::webvh::prepare_agent_inception(
-            &arkret_signatures::webvh::AgentInceptionInput {
-                principal_endpoint: &endpoint,
-                local_id: &local_id,
-                controller_principal_id: &controller_account.principal_id,
-                // WebVH entries carry second-granularity versionTime and each
-                // entry must be strictly later than its predecessor.
-                version_created_at: Utc::now() - chrono::Duration::seconds(5),
-                root_seed: &root_seed,
-                next_root_public_key_multibase:
-                    &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-                        SigningKey::from_bytes(&binding_seed)
-                            .verifying_key()
-                            .as_bytes(),
-                    ),
-            },
-        )?;
-        submit_did_operation(server, &inception.submit_body).await?;
-        let agent_did = Did::new(inception.did.clone())?;
-
-        // 2. Prepare pins the accepted inception.
-        let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?;
-        let idempotency_key = IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?;
-        let slug = label.to_owned();
-        if let Some(evidence) = evidence.as_deref_mut() {
-            evidence
-                .reject_wrong_station(
-                    controller,
-                    &AgentProvisionPrepareRequestBody {
-                        phase: AgentProvisionPreparePhase::Prepare,
-                        operation_id: operation_id.clone(),
-                        idempotency_key: idempotency_key.clone(),
-                        did: agent_did.clone(),
-                        slug: slug.clone(),
-                        requested_scope: scope.clone(),
-                        pairing_ttl_ms: None,
-                        controller_station_id: controller_account.principal_id.clone(),
-                    },
-                )
-                .await?;
-        }
-        let prepare_before = match evidence.as_deref() {
-            Some(evidence) => Some(evidence.snapshot().await?),
-            None => None,
-        };
-        let prepared = provision(
-            controller,
-            &AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
-                phase: AgentProvisionPreparePhase::Prepare,
-                operation_id: operation_id.clone(),
-                idempotency_key: idempotency_key.clone(),
-                did: agent_did.clone(),
-                slug: slug.clone(),
-                requested_scope: scope.clone(),
-                pairing_ttl_ms: None,
-                controller_station_id: station.clone(),
-            }),
-            StatusCode::OK,
-        )
-        .await?;
-        if let (Some(evidence), Some(before)) = (evidence.as_deref_mut(), prepare_before) {
-            evidence.prepare_zero_writes(before).await?;
-        }
-        let AgentProvisionResponseBody::AwaitingControllerEvent(prepared) = prepared else {
-            bail!("prepare must await the controller-authored provision");
-        };
-        ensure!(
-            prepared.initial_resolution.did == agent_did
-                && prepared.initial_resolution.version_id == inception.version_id
-                && prepared.initial_resolution.method_history_head
-                    == arkret_canonical::canonical_sha256(&inception.log_entry)?.as_str(),
-            "prepare did not pin the submitted inception"
-        );
-        let agent_id = prepared.agent_id.clone();
-        let agent_account = AccountId::new(agent_id.clone(), station.clone());
-        let delegation = prepared.controller_authorization_ref.clone();
-        let requested_scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
-            &agent_id,
-            &controller_account.principal_id,
+        let bound = Box::pin(provision_bound_agent(
+            server,
+            (controller, controller_account),
+            label,
             scope,
-        )?;
-
-        // 3. The controller freezes the Agent PCR genesis locally.
-        let genesis = sign(
-            arkret_bootstrap::build_agent_pcr_create(arkret_bootstrap::AgentPcrCreateEventInput {
-                payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
-                    agent_id: agent_id.clone(),
-                    governance_station_id: station.clone(),
-                    initial_resolution: prepared.initial_resolution.clone(),
-                    genesis_salt: arkret_wire::GenesisSalt::generate()?,
-                    trust_domain: server.trust_domain().clone(),
-                    initial_join_rule: arkret_wire::JoinRule::Closed,
-                    initial_history_access: arkret_wire::HistoryAccess::SinceJoin,
-                    initial_discoverability: arkret_wire::Discoverability::Secret,
-                },
-                executed_by: ActorId::account(controller_account.clone()),
-                authorization_ref: arkret_wire::AuthorizationRef::new(delegation.as_str())
-                    .map_err(anyhow::Error::msg)?,
-                created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
-            })?,
-            &device_method,
-            device_seed,
-        )?;
-        let agent_pcr = genesis.realm_id.clone();
-
-        if let Some(evidence) = evidence.as_deref_mut() {
-            evidence
-                .prepared(server, controller, &prepared, &genesis)
-                .await?;
-        }
-
-        // 4. The provision forward-declares that genesis and commits alone.
-        let provision_event = sign(
-            arkret_bootstrap::build_agent_provision_intent(
-                &controller_account.principal_id,
-                &prepared.controller_realm_id,
-                &agent_id,
-                &agent_pcr,
-                &delegation,
-                &slug,
-                &requested_scope_digest,
-                arkret_models_identity::handle::HandleVisibility::Private,
-                None,
-                arkret_bootstrap::AgentProvisionIntentOptions {
-                    controller_station_id: station.clone(),
-                    created_at: Utc::now(),
-                },
-            )?,
-            &device_method,
-            device_seed,
-        )?;
-        let commit_body = AgentProvisionRequestBody::Commit(AgentProvisionCommitRequestBody {
-            phase: AgentProvisionCommitPhase::Commit,
-            operation_id,
-            idempotency_key,
-            agent_id: agent_id.clone(),
-            did: agent_did.clone(),
-            principal_control_realm_id: agent_pcr.clone(),
-            slug,
-            requested_scope: scope.clone(),
-            allocation_handle: prepared.allocation_handle.clone(),
-            provision_event: arkret_wire::EventAdmissionSubmission::new(provision_event.clone()),
-            pairing_ttl_ms: None,
-        });
-        if let Some(evidence) = evidence.as_deref_mut() {
-            evidence
-                .reject_proof_substitutes(server, controller, &commit_body)
-                .await?;
-            evidence
-                .late_projection_fault(controller, &commit_body)
-                .await?;
-        }
-        let awaiting = provision(controller, &commit_body, StatusCode::OK).await?;
-        ensure!(
-            matches!(awaiting, AgentProvisionResponseBody::AwaitingPcrGenesis(_)),
-            "an accepted provision awaits its PCR genesis: {awaiting:?}"
-        );
-        if let Some(evidence) = evidence.as_deref_mut() {
-            evidence
-                .declared(
-                    server,
-                    controller,
-                    &commit_body,
-                    &awaiting,
-                    &genesis,
-                    &provision_event,
-                )
-                .await?;
-        }
-
-        // 5. The genesis is its own submission; the Station finds the declaration by
-        //    retype(event_id).
-        let founded: AuthoritySubmitResponseBody = serde_json::from_value(
-            expect_json(
-                controller
-                    .post("/_arkret/self/events")
-                    .json(&arkret_wire::EventAdmissionSubmission::new(genesis.clone())),
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
-        let AuthoritySubmitResponseBody::Accepted { status, commit } = founded else {
-            bail!("the Agent PCR genesis was not accepted: {founded:?}");
-        };
-        ensure!(
-            status == AuthorityCommitStatus::Committed
-                && commit.realm_id == agent_pcr
-                && commit.stream_position == 0,
-            "the Agent PCR genesis is not position zero of its own stream"
-        );
-        let awaiting = provision(controller, &commit_body, StatusCode::OK).await?;
-        ensure!(
-            matches!(awaiting, AgentProvisionResponseBody::AwaitingDidBinding(_)),
-            "an accepted genesis awaits the DID binding update: {awaiting:?}"
-        );
-        if let Some(evidence) = evidence.as_deref_mut() {
-            evidence
-                .founded(
-                    server,
-                    controller,
-                    &commit_body,
-                    &awaiting,
-                    &genesis,
-                    &commit,
-                )
-                .await?;
-        }
-
-        // 6. The continuous DID update binds the create-locked tuple.
-        let update = arkret_signatures::webvh::prepare_agent_binding_update(
-            &arkret_signatures::webvh::AgentBindingUpdateInput {
-                did: agent_did.as_str(),
-                local_id: &local_id,
-                previous_entries: std::slice::from_ref(&inception.log_entry),
-                version_created_at: Utc::now(),
-                current_root_seed: &binding_seed,
-                next_root_public_key_multibase:
-                    &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-                        SigningKey::from_bytes(&successor_seed)
-                            .verifying_key()
-                            .as_bytes(),
-                    ),
-                controller_principal_id: &controller_account.principal_id,
-                principal_control_realm_id: &agent_pcr,
-                requested_scope_digest: &requested_scope_digest,
-            },
-        )?;
-        submit_did_operation(server, &update.submit_body).await?;
-        let complete = provision(controller, &commit_body, StatusCode::CREATED).await?;
-        let AgentProvisionResponseBody::Complete(complete) = complete else {
-            bail!("the bound Agent completes provisioning: {complete:?}");
-        };
-        if let Some(evidence) = evidence {
-            evidence
-                .bound(server, controller, &complete, &commit_body)
-                .await?;
-        }
+            evidence.as_deref_mut(),
+        ))
+        .await?;
+        let complete = bound.complete;
         let pairing_code = complete
             .pairing_code
             .clone()
@@ -842,16 +727,16 @@ impl AgentRuntimeSession {
 
         if let Some(output) = bootstrap {
             let subject = pcr_backup::Subject {
-                agent_account: agent_account.clone(),
-                agent_pcr: agent_pcr.clone(),
-                delegation: delegation.clone(),
+                agent_account: bound.agent_account.clone(),
+                agent_pcr: bound.agent_pcr.clone(),
+                delegation: bound.delegation.clone(),
                 controller_account: controller_account.clone(),
-                history_custody: history_custody.clone(),
-                custody_authorization: provision_event.event_id.clone(),
+                history_custody: bound.history_custody.clone(),
+                custody_authorization: bound.custody_authorization.clone(),
                 history_recipient_public: approved_recipient(
                     controller,
                     controller_account,
-                    &history_custody,
+                    &bound.history_custody,
                 )
                 .await?,
             };
@@ -891,13 +776,13 @@ impl AgentRuntimeSession {
         );
         ensure!(bootstrap.pairing_expires_at == complete.expires_at);
         Ok(UnpairedAgent {
-            local_id,
-            agent_did,
-            agent_account,
-            agent_pcr,
-            delegation,
-            history_custody,
-            custody_authorization: provision_event.event_id,
+            local_id: bound.local_id,
+            agent_did: bound.agent_did,
+            agent_account: bound.agent_account,
+            agent_pcr: bound.agent_pcr,
+            delegation: bound.delegation,
+            history_custody: bound.history_custody,
+            custody_authorization: bound.custody_authorization,
             bootstrap,
         })
     }
@@ -1188,6 +1073,299 @@ impl AgentRuntimeSession {
             issuer_request,
         })
     }
+}
+
+struct BoundAgentProvision {
+    local_id: String,
+    agent_did: Did,
+    agent_account: AccountId,
+    agent_pcr: RealmId,
+    delegation: DidUrl,
+    history_custody: cotest_test_support::native_content::AgentHistoryCustody,
+    custody_authorization: EventId,
+    complete: arkret_models_collaboration::agent_operations::AgentProvisionComplete,
+}
+
+async fn provision_bound_agent(
+    server: &ArkretServer,
+    (controller, controller_account): (&TestActorClient, &AccountId),
+    label: &str,
+    scope: &AgentKeyScope,
+    mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
+) -> Result<BoundAgentProvision> {
+    let principal = controller
+        .principal
+        .as_ref()
+        .context("the controller carries its provisioned principal")?;
+    let station = server.service_id().clone();
+    let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let device_seed = principal.device_signing_key.to_bytes();
+
+    // The controller's recovery policy is a provisioning prerequisite.
+    let history_custody = ensure_controller_recovery_policy(
+        controller,
+        controller_account,
+        principal,
+        &device_method,
+        server.trust_domain(),
+    )
+    .await?;
+
+    // 1. The PCR-independent inception, controller-signed.
+    let local_id = format!("{label}-{}", unique_uuid7());
+    let root_seed: [u8; 32] = arkret_canonical::sha256_bytes(local_id.as_bytes());
+    let binding_seed: [u8; 32] =
+        arkret_canonical::sha256_bytes(format!("{local_id}:binding").as_bytes());
+    let successor_seed: [u8; 32] =
+        arkret_canonical::sha256_bytes(format!("{local_id}:successor").as_bytes());
+    let endpoint = url::Url::parse(&server.url("/"))?;
+    let inception = arkret_signatures::webvh::prepare_agent_inception(
+        &arkret_signatures::webvh::AgentInceptionInput {
+            principal_endpoint: &endpoint,
+            local_id: &local_id,
+            controller_principal_id: &controller_account.principal_id,
+            // WebVH entries carry second-granularity versionTime and each
+            // entry must be strictly later than its predecessor.
+            version_created_at: Utc::now() - chrono::Duration::seconds(5),
+            root_seed: &root_seed,
+            next_root_public_key_multibase: &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+                SigningKey::from_bytes(&binding_seed)
+                    .verifying_key()
+                    .as_bytes(),
+            ),
+        },
+    )?;
+    submit_did_operation(server, &inception.submit_body).await?;
+    let agent_did = Did::new(inception.did.clone())?;
+
+    // 2. Prepare pins the accepted inception.
+    let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
+        .map_err(anyhow::Error::msg)?;
+    let idempotency_key = IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?;
+    let slug = label.to_owned();
+    if let Some(evidence) = evidence.as_deref_mut() {
+        evidence
+            .reject_wrong_station(
+                controller,
+                &AgentProvisionPrepareRequestBody {
+                    phase: AgentProvisionPreparePhase::Prepare,
+                    operation_id: operation_id.clone(),
+                    idempotency_key: idempotency_key.clone(),
+                    did: agent_did.clone(),
+                    slug: slug.clone(),
+                    requested_scope: scope.clone(),
+                    pairing_ttl_ms: None,
+                    controller_station_id: controller_account.principal_id.clone(),
+                },
+            )
+            .await?;
+    }
+    let prepare_before = match evidence.as_deref() {
+        Some(evidence) => Some(evidence.snapshot().await?),
+        None => None,
+    };
+    let prepared = provision(
+        controller,
+        &AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
+            phase: AgentProvisionPreparePhase::Prepare,
+            operation_id: operation_id.clone(),
+            idempotency_key: idempotency_key.clone(),
+            did: agent_did.clone(),
+            slug: slug.clone(),
+            requested_scope: scope.clone(),
+            pairing_ttl_ms: None,
+            controller_station_id: station.clone(),
+        }),
+        StatusCode::OK,
+    )
+    .await?;
+    if let (Some(evidence), Some(before)) = (evidence.as_deref_mut(), prepare_before) {
+        evidence.prepare_zero_writes(before).await?;
+    }
+    let AgentProvisionResponseBody::AwaitingControllerEvent(prepared) = prepared else {
+        bail!("prepare must await the controller-authored provision");
+    };
+    ensure!(
+        prepared.initial_resolution.did == agent_did
+            && prepared.initial_resolution.version_id == inception.version_id
+            && prepared.initial_resolution.method_history_head
+                == arkret_canonical::canonical_sha256(&inception.log_entry)?.as_str(),
+        "prepare did not pin the submitted inception"
+    );
+    let agent_id = prepared.agent_id.clone();
+    let agent_account = AccountId::new(agent_id.clone(), station.clone());
+    let delegation = prepared.controller_authorization_ref.clone();
+    let requested_scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
+        &agent_id,
+        &controller_account.principal_id,
+        scope,
+    )?;
+
+    // 3. The controller freezes the Agent PCR genesis locally.
+    let genesis = sign(
+        arkret_bootstrap::build_agent_pcr_create(arkret_bootstrap::AgentPcrCreateEventInput {
+            payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+                agent_id: agent_id.clone(),
+                governance_station_id: station.clone(),
+                initial_resolution: prepared.initial_resolution.clone(),
+                genesis_salt: arkret_wire::GenesisSalt::generate()?,
+                trust_domain: server.trust_domain().clone(),
+                initial_join_rule: arkret_wire::JoinRule::Closed,
+                initial_history_access: arkret_wire::HistoryAccess::SinceJoin,
+                initial_discoverability: arkret_wire::Discoverability::Secret,
+            },
+            executed_by: ActorId::account(controller_account.clone()),
+            authorization_ref: arkret_wire::AuthorizationRef::new(delegation.as_str())
+                .map_err(anyhow::Error::msg)?,
+            created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+        })?,
+        &device_method,
+        device_seed,
+    )?;
+    let agent_pcr = genesis.realm_id.clone();
+
+    if let Some(evidence) = evidence.as_deref_mut() {
+        evidence
+            .prepared(server, controller, &prepared, &genesis)
+            .await?;
+    }
+
+    // 4. The provision forward-declares that genesis and commits alone.
+    let provision_event = sign(
+        arkret_bootstrap::build_agent_provision_intent(
+            &controller_account.principal_id,
+            &prepared.controller_realm_id,
+            &agent_id,
+            &agent_pcr,
+            &delegation,
+            &slug,
+            &requested_scope_digest,
+            arkret_models_identity::handle::HandleVisibility::Private,
+            None,
+            arkret_bootstrap::AgentProvisionIntentOptions {
+                controller_station_id: station.clone(),
+                created_at: Utc::now(),
+            },
+        )?,
+        &device_method,
+        device_seed,
+    )?;
+    let commit_body = AgentProvisionRequestBody::Commit(AgentProvisionCommitRequestBody {
+        phase: AgentProvisionCommitPhase::Commit,
+        operation_id,
+        idempotency_key,
+        agent_id: agent_id.clone(),
+        did: agent_did.clone(),
+        principal_control_realm_id: agent_pcr.clone(),
+        slug,
+        requested_scope: scope.clone(),
+        allocation_handle: prepared.allocation_handle.clone(),
+        provision_event: arkret_wire::EventAdmissionSubmission::new(provision_event.clone()),
+        pairing_ttl_ms: None,
+    });
+    if let Some(evidence) = evidence.as_deref_mut() {
+        evidence
+            .reject_proof_substitutes(server, controller, &commit_body)
+            .await?;
+        evidence
+            .late_projection_fault(controller, &commit_body)
+            .await?;
+    }
+    let awaiting = provision(controller, &commit_body, StatusCode::OK).await?;
+    ensure!(
+        matches!(awaiting, AgentProvisionResponseBody::AwaitingPcrGenesis(_)),
+        "an accepted provision awaits its PCR genesis: {awaiting:?}"
+    );
+    if let Some(evidence) = evidence.as_deref_mut() {
+        evidence
+            .declared(
+                server,
+                controller,
+                &commit_body,
+                &awaiting,
+                &genesis,
+                &provision_event,
+            )
+            .await?;
+    }
+
+    // 5. The genesis is its own submission; the Station finds the declaration by retype(event_id).
+    let founded: AuthoritySubmitResponseBody = serde_json::from_value(
+        expect_json(
+            controller
+                .post("/_arkret/self/events")
+                .json(&arkret_wire::EventAdmissionSubmission::new(genesis.clone())),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AuthoritySubmitResponseBody::Accepted { status, commit } = founded else {
+        bail!("the Agent PCR genesis was not accepted: {founded:?}");
+    };
+    ensure!(
+        status == AuthorityCommitStatus::Committed
+            && commit.realm_id == agent_pcr
+            && commit.stream_position == 0,
+        "the Agent PCR genesis is not position zero of its own stream"
+    );
+    let awaiting = provision(controller, &commit_body, StatusCode::OK).await?;
+    ensure!(
+        matches!(awaiting, AgentProvisionResponseBody::AwaitingDidBinding(_)),
+        "an accepted genesis awaits the DID binding update: {awaiting:?}"
+    );
+    if let Some(evidence) = evidence.as_deref_mut() {
+        evidence
+            .founded(
+                server,
+                controller,
+                &commit_body,
+                &awaiting,
+                &genesis,
+                &commit,
+            )
+            .await?;
+    }
+
+    // 6. The continuous DID update binds the create-locked tuple.
+    let update = arkret_signatures::webvh::prepare_agent_binding_update(
+        &arkret_signatures::webvh::AgentBindingUpdateInput {
+            did: agent_did.as_str(),
+            local_id: &local_id,
+            previous_entries: std::slice::from_ref(&inception.log_entry),
+            version_created_at: Utc::now(),
+            current_root_seed: &binding_seed,
+            next_root_public_key_multibase: &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+                SigningKey::from_bytes(&successor_seed)
+                    .verifying_key()
+                    .as_bytes(),
+            ),
+            controller_principal_id: &controller_account.principal_id,
+            principal_control_realm_id: &agent_pcr,
+            requested_scope_digest: &requested_scope_digest,
+        },
+    )?;
+    submit_did_operation(server, &update.submit_body).await?;
+    let complete = provision(controller, &commit_body, StatusCode::CREATED).await?;
+    let AgentProvisionResponseBody::Complete(complete) = complete else {
+        bail!("the bound Agent completes provisioning: {complete:?}");
+    };
+    if let Some(evidence) = evidence {
+        evidence
+            .bound(server, controller, &complete, &commit_body)
+            .await?;
+    }
+
+    Ok(BoundAgentProvision {
+        local_id,
+        agent_did,
+        agent_account,
+        agent_pcr,
+        delegation,
+        history_custody,
+        custody_authorization: provision_event.event_id,
+        complete,
+    })
 }
 
 async fn approved_recipient(
