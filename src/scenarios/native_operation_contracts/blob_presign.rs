@@ -1,13 +1,18 @@
 //! Real classified blob, accepted policy and usable read-only native bearer URL.
+use arkret_models_collaboration::governance::erasure::{ErasureReceipt, ErasureReceiptProof};
 use arkret_models_collaboration::governance::realm_lifecycle::RealmAssetPrivacyPolicyPayload;
 use arkret_models_collaboration::objects::blob::{
     BlobPresignEnvelope, BlobPresignRequestBody, BlobPresignResponseBody, BlobUploadResponseBody,
 };
-use arkret_wire::{EventKind, RealmId};
+use arkret_wire::{ErrorCode, EventKind, RealmId};
 
 use super::*;
-use crate::harness::expect_json;
+use crate::harness::{expect_api_error, expect_json, send_recorded};
 const SCOPE: [&str; 1] = ["ak.self.blob.command.presign.v1"];
+const VECTORS: [&str; 2] = [
+    "ak.vector.blob.presign_revocation_at_delivery.v1",
+    "ak.vector.blob.direct_download.v1",
+];
 
 async fn policy(
     actor: &crate::harness::TestActorClient,
@@ -50,6 +55,326 @@ async fn originals(database: &str, blob: &str) -> Result<Value> {
     .await?
 }
 
+async fn deny_presigned_download(http: &reqwest::Client, url: &reqwest::Url) -> Result<()> {
+    for (method, range) in [
+        (reqwest::Method::GET, None),
+        (reqwest::Method::HEAD, None),
+        (reqwest::Method::GET, Some("bytes=0-3")),
+    ] {
+        let head = method == reqwest::Method::HEAD;
+        let request = http.request(method, url.clone());
+        let response = if let Some(range) = range {
+            request.header(reqwest::header::RANGE, range).send().await?
+        } else {
+            request.send().await?
+        };
+        ensure!(
+            response.status() == reqwest::StatusCode::NOT_FOUND,
+            "revoked or unconfirmed presign returned {}",
+            response.status()
+        );
+        for header in [
+            "content-disposition",
+            "content-range",
+            "accept-ranges",
+            "digest",
+            "etag",
+            "location",
+        ] {
+            ensure!(
+                !response.headers().contains_key(header),
+                "Blob denial disclosed {header}"
+            );
+        }
+        if head {
+            ensure!(
+                response.bytes().await?.is_empty(),
+                "Blob HEAD denial had a body"
+            );
+        } else {
+            let problem: Value = response.json().await?;
+            ensure!(
+                problem["type"] == "https://arkret.org/problems/not_found",
+                "Blob denial was not a missing-resource Problem"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn allow_presigned_download(
+    http: &reqwest::Client,
+    url: &reqwest::Url,
+    content: &[u8],
+) -> Result<()> {
+    let get = http.get(url.clone()).send().await?;
+    ensure!(get.status() == reqwest::StatusCode::OK);
+    ensure!(!get.headers().contains_key(reqwest::header::LOCATION));
+    ensure!(get.bytes().await?.as_ref() == content);
+
+    let head = http.head(url.clone()).send().await?;
+    ensure!(head.status() == reqwest::StatusCode::OK);
+    ensure!(!head.headers().contains_key(reqwest::header::LOCATION));
+    ensure!(head.bytes().await?.is_empty());
+
+    let range = http
+        .get(url.clone())
+        .header(reqwest::header::RANGE, "bytes=0-3")
+        .send()
+        .await?;
+    ensure!(range.status() == reqwest::StatusCode::PARTIAL_CONTENT);
+    ensure!(!range.headers().contains_key(reqwest::header::LOCATION));
+    ensure!(range.bytes().await?.as_ref() == &content[..4]);
+    Ok(())
+}
+
+async fn verify_mint_rejection(
+    response: crate::harness::RecordedResponse,
+    allowed: &[ErrorCode],
+) -> Result<()> {
+    let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
+    ensure!(
+        allowed.iter().any(|code| {
+            code.as_str() == problem.code()
+                && code.http_status() == response.status.as_u16()
+                && problem.status == response.status.as_u16()
+        }),
+        "presign unexpectedly returned {} with {}",
+        response.status,
+        problem.code()
+    );
+    Ok(())
+}
+
+async fn set_hold(database: &str, blob: &str, hold: bool) -> Result<()> {
+    let database = database.to_owned();
+    let blob = blob.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        ensure!(
+            db.execute(
+                "UPDATE blobs SET legal_hold=$2 WHERE id=$1",
+                &[&blob, &hold]
+            )? == 1
+        );
+        Ok(())
+    })
+    .await?
+}
+
+async fn hold_before_delivery(
+    database: &str,
+    blob: &str,
+    http: &reqwest::Client,
+    url: &reqwest::Url,
+) -> Result<()> {
+    let db_url = database.to_owned();
+    let reference = blob.to_owned();
+    let (ready, locked) = tokio::sync::oneshot::channel::<()>();
+    let (release, proceed) = std::sync::mpsc::channel::<()>();
+    let writer = tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
+        let mut transaction = db.transaction()?;
+        transaction.batch_execute("LOCK TABLE blobs IN ACCESS EXCLUSIVE MODE")?;
+        ready
+            .send(())
+            .map_err(|_| anyhow::anyhow!("hold probe cancelled"))?;
+        proceed.recv_timeout(std::time::Duration::from_secs(10))?;
+        ensure!(
+            transaction.execute(
+                "UPDATE blobs SET legal_hold=true WHERE id=$1",
+                &[&reference]
+            )? == 1
+        );
+        transaction.commit()?;
+        Ok(())
+    });
+    locked.await?;
+    let request = http
+        .get(url.clone())
+        .header(reqwest::header::RANGE, "bytes=0-3");
+    let read = tokio::spawn(async move { request.send().await });
+    let db_url = database.to_owned();
+    let blocked = tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut observer = postgres::Client::connect(&db_url, postgres::NoTls)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let waiting: bool = observer.query_one("SELECT EXISTS(SELECT 1 FROM pg_stat_activity \
+                 WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FROM blobs WHERE id%')", &[])?.get(0);
+            if waiting { return Ok(()); }
+            ensure!(std::time::Instant::now() < deadline, "Range request did not reach its blocked Blob lookup");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }).await?;
+    release
+        .send(())
+        .map_err(|_| anyhow::anyhow!("hold writer lost its transaction"))?;
+    writer.await??;
+    blocked?;
+    let response = read.await??;
+    ensure!(
+        response.status() == reqwest::StatusCode::NOT_FOUND,
+        "in-flight Range crossed effective hold"
+    );
+    ensure!(
+        !response
+            .headers()
+            .contains_key(reqwest::header::CONTENT_RANGE)
+    );
+    Ok(())
+}
+
+async fn remove_moderation_projection(
+    database: &str,
+    realm: &RealmId,
+    blob: &arkret_wire::BlobRef,
+) -> Result<Value> {
+    let database = database.to_owned();
+    let realm = realm.to_string();
+    let blob = blob.to_string();
+    tokio::task::spawn_blocking(move || -> Result<Value> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let row = db.query_one("DELETE FROM moderation_state_current_states m WHERE realm_id=$1 AND target_ref=$2 RETURNING to_jsonb(m)", &[&realm,&blob])?;
+        Ok(row.get(0))
+    }).await?
+}
+
+async fn restore_moderation_projection(database: &str, row: Value) -> Result<()> {
+    let database = database.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        ensure!(db.execute("INSERT INTO moderation_state_current_states SELECT (jsonb_populate_record(NULL::moderation_state_current_states,$1)).*", &[&row])? == 1);
+        Ok(())
+    }).await?
+}
+
+async fn revoke_nonce(
+    database: &str,
+    payload: &arkret_models_collaboration::objects::blob::BlobPresignPayload,
+) -> Result<()> {
+    let database = database.to_owned();
+    let issuer = payload.issuer_id.to_string();
+    let nonce = payload.nonce.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        ensure!(
+            db.execute(
+                "INSERT INTO blob_presign_revocations (issuer_id,nonce) VALUES ($1,$2)",
+                &[&issuer, &nonce]
+            )? == 1
+        );
+        Ok(())
+    })
+    .await?
+}
+
+async fn commit_blob_governance(
+    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+    realm: &RealmId,
+    kind: EventKind,
+    payload: Value,
+) -> Result<arkret_wire::CommittedEventFullView> {
+    let controller = &deployment.controller;
+    let event = controller
+        .author_event(realm.as_str(), kind.as_str(), payload)
+        .await?;
+    crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        controller,
+        &deployment.account,
+        &controller.device_id,
+        &event,
+    )
+    .await?;
+    crate::scenarios::mls_lifecycle_live::accepted_full_view(controller, &event.event_id).await
+}
+
+async fn seed_verified_receipt(
+    station: &crate::harness::ArkretServer,
+    database: &str,
+    reference: &arkret_wire::BlobRef,
+    realm: &RealmId,
+    trigger: &arkret_wire::EventId,
+    outcome: &str,
+    storage_boundary: &str,
+) -> Result<()> {
+    let id = arkret_identifiers::new_prefixed_uuid7("ak:receipt:");
+    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let subject = json!({"kind":"blob","subject_ref":reference});
+    let scope = json!({"storage_boundary":storage_boundary,"realm_id":realm});
+    let trigger = json!({"kind":"event","event_id":trigger});
+    let mut stub = json!({
+        "stub_schema":"ak.schema.erasure_verification_stub.v1",
+        "trigger":trigger,"subject":subject,"scope":scope,"receipt_id":id,"completed_at":now
+    });
+    let erased_classes = match (outcome, storage_boundary) {
+        ("blocked_by_legal_hold", _) => json!([]),
+        (_, "blob_store") => json!(["blob_bytes"]),
+        _ => json!(["projection_rows"]),
+    };
+    if outcome == "blocked_by_legal_hold" {
+        stub["legal_hold_ref"] = json!(arkret_identifiers::new_prefixed_uuid7("ak:policy:"));
+    }
+    let mut receipt: ErasureReceipt = serde_json::from_value(json!({
+        "schema":ErasureReceipt::SCHEMA,"receipt_id":id,"issuer_id":station.service_id(),
+        "trigger":trigger,"subject":subject,"scope":scope,"completed_at":now,
+        "outcome":outcome,"erased_classes":erased_classes,
+        "retained_stub_digest":arkret_canonical::canonical_sha256(&stub)?,"proofs":[],
+        "legal_hold_ref":stub["legal_hold_ref"]
+    }))?;
+    let key = station.federation_signing_key()?;
+    let input = receipt.canonical_proof_input()?;
+    receipt.proofs.push(ErasureReceiptProof {
+        verification_method: arkret_wire::DidUrl::new(format!(
+            "{}#notary-key",
+            station.service_did()
+        ))
+        .map_err(anyhow::Error::msg)?,
+        payload_digest: receipt.canonical_payload_digest()?,
+        signature: arkret_signatures::jws::sign_jws_ed25519(&input, &key)
+            .map_err(anyhow::Error::msg)?,
+        extra: Default::default(),
+    });
+    receipt.validate_proof_payload_digests()?;
+    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
+        &receipt.proofs[0].signature,
+        &input,
+        &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+            bytes: key.verifying_key().to_bytes().to_vec(),
+        },
+    )?;
+    let database = database.to_owned();
+    let actor = arkret_wire::ActorId::service(station.service_id().clone());
+    let actor_key = actor.canonical_key()?;
+    let actor_value = serde_json::to_value(&actor)?;
+    let lookup = format!("erasure-receipt:lookup:{id}");
+    let body = json!({"package":{"receipt":receipt,"retained_stub":stub},"acceptance":{"status":"accepted"}});
+    let digest = arkret_canonical::canonical_sha256(&body)?;
+    // Fault fixture: retain live object bytes while installing the durable,
+    // locally verified issuer record. Only the delivery decision can withhold them.
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        ensure!(db.execute("INSERT INTO idempotency_keys \
+            (actor_key, authenticated_actor, operation_id, idempotency_key, request_hash, response_status, response_body, expires_at, created_at) \
+            VALUES ($1,$2,'coland://internal/idempotency',$3,$4,200,$5,now()+interval '1 day',now())",
+            &[&actor_key,&actor_value,&lookup,&digest,&body])? == 1);
+        Ok(())
+    }).await?
+}
+
+async fn temporarily_hide_nonce_index(database: &str, hidden: bool) -> Result<()> {
+    let database = database.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        db.batch_execute(if hidden {
+            "ALTER TABLE blob_presign_revocations RENAME TO fixture_hidden_presign_revocations"
+        } else {
+            "ALTER TABLE fixture_hidden_presign_revocations RENAME TO blob_presign_revocations"
+        })?;
+        Ok(())
+    })
+    .await?
+}
+
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
         let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-blob-presign").await?;
@@ -75,8 +400,78 @@ pub(super) async fn run() -> Result<()> {
         let get=deployment.station.http().get(issued.url.clone()).send().await?;ensure!(get.status()==reqwest::StatusCode::OK,"native bearer URL was unusable: {}",get.status());let fetched=get.bytes().await?;ensure!(fetched.as_ref()==content,"native URL did not return the actual accepted blob");
         let repeated=deployment.station.http().get(issued.url.clone()).send().await?.error_for_status()?.bytes().await?;ensure!(repeated.as_ref()==content,"ordinary media URL was consumed as a single-use nonce");
         let head=deployment.station.http().head(issued.url.clone()).send().await?.error_for_status()?;let head_length=head.headers().get("content-length").context("HEAD length absent")?.to_str()?.parse::<usize>()?;ensure!(head_length==content.len() && head.bytes().await?.is_empty(),"HEAD did not preserve the exact object metadata");
+        let database=deployment.station.owned_database_url().context("native blob storage absent")?;
+        let http=deployment.station.http();
+        let ranged=http.get(url.clone()).header(reqwest::header::RANGE,"bytes=0-3").send().await?;
+        ensure!(ranged.status()==reqwest::StatusCode::PARTIAL_CONTENT);
+        ensure!(ranged.headers()[reqwest::header::CONTENT_RANGE].to_str()?==format!("bytes 0-3/{}",content.len()));
+        ensure!(ranged.bytes().await?.as_ref()==&content[..4]);
+        let head_with_range=http.head(url.clone()).header(reqwest::header::RANGE,"bytes=0-3").send().await?;
+        ensure!(head_with_range.status()==reqwest::StatusCode::OK && !head_with_range.headers().contains_key(reqwest::header::CONTENT_RANGE));
+        ensure!(head_with_range.headers()[reqwest::header::CONTENT_LENGTH].to_str()?.parse::<usize>()?==content.len());
+        ensure!(head_with_range.bytes().await?.is_empty());
+        let mut in_tolerance=envelope.clone();
+        let now=chrono::Utc::now();
+        in_tolerance.payload.issued_at=arkret_canonical::normalize_timestamp_canonical(now-chrono::Duration::seconds(61));
+        in_tolerance.payload.expires_at=arkret_canonical::normalize_timestamp_canonical(now-chrono::Duration::seconds(1));
+        in_tolerance.proof.jws=arkret_signatures::jws::sign_jws_ed25519(
+            &arkret_canonical::canonical_json_bytes(&in_tolerance.payload)?,&deployment.station.federation_signing_key()?,
+        ).map_err(anyhow::Error::msg)?;
+        let tolerance_token=arkret_canonical::base64url_encode(&arkret_canonical::canonical_json_bytes(&in_tolerance)?);
+        let mut tolerance_url=url.clone();
+        tolerance_url.query_pairs_mut().clear().extend_pairs(pairs.iter().map(|(key,value)| {
+            (key.as_str(),if key == "presign" { tolerance_token.as_str() } else { value.as_str() })
+        }));
+        ensure!(http.get(tolerance_url.clone()).send().await?.error_for_status()?.bytes().await?.as_ref()==content);
+        hold_before_delivery(database, uploaded.blob_ref.as_str(), &http, &url).await?;
+        deny_presigned_download(&http, &url).await?;
+        let hold_mint=send_recorded(deployment.controller.post("/_arkret/self/blob/presign").json(&request)).await?;
+        verify_mint_rejection(hold_mint,&[ErrorCode::NotFound,ErrorCode::FailedPrecondition]).await?;
+        set_hold(database, uploaded.blob_ref.as_str(), false).await?;
+        ensure!(http.get(url.clone()).send().await?.error_for_status()?.bytes().await?.as_ref()==content);
+        revoke_nonce(database,payload).await?;
+        deny_presigned_download(&http, &url).await?;
+        deny_presigned_download(&http, &tolerance_url).await?;
+        let moderated:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::OK).await?)?;
+        let moderated_url:reqwest::Url=moderated.url.parse()?;
+        let issuer=deployment.account.principal_id.as_str();
+        let decision=commit_blob_governance(&deployment,&realm,EventKind::ModerationDecision,json!({
+            "target_ref":uploaded.blob_ref,
+            "decision":"hard_deny",
+            "issuer_id":issuer,
+            "request_canonical_digest":arkret_canonical::sha256_digest(&content),
+        })).await?;
+        deny_presigned_download(&http,&moderated_url).await?;
+        expect_api_error(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::NOT_FOUND,"not_found").await?;
+        let current=remove_moderation_projection(database,&realm,&uploaded.blob_ref).await?;
+        let stale=deny_presigned_download(&http,&moderated_url).await;
+        restore_moderation_projection(database,current).await?;
+        stale?;
+        let lifted=commit_blob_governance(&deployment,&realm,EventKind::ModerationDecisionLift,json!({
+            "target_ref":uploaded.blob_ref,
+            "decision_ref":decision.event.event_id,
+            "expected_commit_id":decision.commit.commit_id,
+        })).await?;
+        allow_presigned_download(&http,&moderated_url,&content).await?;
+        let other_content=[content.as_slice(),b"\n"].concat();
+        let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("realm_id",realm.to_string())),reqwest::StatusCode::OK).await?)?;
+        let to_redact_request=BlobPresignRequestBody{blob_ref:to_redact.blob_ref.clone(),..request.clone()};
+        let to_redact_url:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&to_redact_request),reqwest::StatusCode::OK).await?)?;
+        let redaction=commit_blob_governance(&deployment,&realm,EventKind::Redaction,json!({"target_ref":to_redact.blob_ref})).await?;
+        deny_presigned_download(&http,&to_redact_url.url.parse()?).await?;
+        let redaction_mint=send_recorded(deployment.controller.post("/_arkret/self/blob/presign").json(&to_redact_request)).await?;
+        verify_mint_rejection(redaction_mint,&[ErrorCode::NotFound,ErrorCode::FailedPrecondition]).await?;
+        let policy_issued:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::OK).await?)?;
+        let policy_url:reqwest::Url=policy_issued.url.parse()?;
+        temporarily_hide_nonce_index(database,true).await?;
+        let unavailable=deny_presigned_download(&http,&policy_url).await;
+        let unavailable_mint=send_recorded(deployment.controller.post("/_arkret/self/blob/presign").json(&request)).await;
+        temporarily_hide_nonce_index(database,false).await?;
+        unavailable?;
+        verify_mint_rejection(unavailable_mint?,&[ErrorCode::NotFound]).await?;
         let tightened=policy(&deployment.controller,&realm,false).await?;
-        let denied=deployment.station.http().get(issued.url.clone()).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");
+        deny_presigned_download(&http,&policy_url).await?;
+        let denied=deployment.station.http().get(policy_issued.url).send().await?;let denied_status=denied.status();let denied_body:Value=denied.json().await?;ensure!(denied_status==reqwest::StatusCode::NOT_FOUND,"issued URL survived accepted policy tightening");
         let mut missing_url = url.clone();
         missing_url.query_pairs_mut().clear().extend_pairs(
             pairs.iter().map(|(key, val)| match key.as_str() {
@@ -98,9 +493,25 @@ pub(super) async fn run() -> Result<()> {
             head_errors.push(response.status().as_u16());
             ensure!(response.bytes().await?.is_empty(), "HEAD 404 returned a body");
         }
-        let database=deployment.station.owned_database_url().context("native blob storage absent")?;
         let durable=originals(database,uploaded.blob_ref.as_str()).await?;
-        Ok::<_,anyhow::Error>(json!({"realm_id":realm,"realm_genesis":realm_genesis,"allowed":allowed,"tightened":tightened,"upload":uploaded,"upload_receipt":receipt,"content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),"request":request,"issued":issued,"envelope":envelope,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),"repeated_base64url":arkret_canonical::base64url_encode(&repeated),"head_length":head_length,"head_errors":head_errors,"denied_status":denied_status.as_u16(),"denied":denied_body,"originals":durable,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        policy(&deployment.controller,&realm,true).await?;
+        let erasure_issued:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::OK).await?)?;
+        let erasure_url:reqwest::Url=erasure_issued.url.parse()?;
+        for (outcome,boundary) in [("partially_completed","blob_store"),("completed","projection_store")] {
+            seed_verified_receipt(&deployment.station,database,&uploaded.blob_ref,&realm,&redaction.event.event_id,outcome,boundary).await?;
+            allow_presigned_download(&http,&erasure_url,&content).await?;
+        }
+        seed_verified_receipt(&deployment.station,database,&to_redact.blob_ref,&realm,&redaction.event.event_id,"completed","blob_store").await?;
+        allow_presigned_download(&http,&erasure_url,&content).await?;
+        seed_verified_receipt(&deployment.station,database,&uploaded.blob_ref,&realm,&redaction.event.event_id,"blocked_by_legal_hold","blob_store").await?;
+        set_hold(database,uploaded.blob_ref.as_str(),true).await?;
+        deny_presigned_download(&http,&erasure_url).await?;
+        set_hold(database,uploaded.blob_ref.as_str(),false).await?;
+        allow_presigned_download(&http,&erasure_url,&content).await?;
+        seed_verified_receipt(&deployment.station,database,&uploaded.blob_ref,&realm,&redaction.event.event_id,"completed","blob_store").await?;
+        deny_presigned_download(&http,&erasure_url).await?;
+        expect_api_error(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::NOT_FOUND,"not_found").await?;
+        Ok::<_,anyhow::Error>(json!({"realm_id":realm,"realm_genesis":realm_genesis,"allowed":allowed,"tightened":tightened,"moderation_decision":decision,"moderation_lift":lifted,"redaction":redaction,"upload":uploaded,"upload_receipt":receipt,"content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),"request":request,"issued":issued,"envelope":envelope,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),"repeated_base64url":arkret_canonical::base64url_encode(&repeated),"head_length":head_length,"head_errors":head_errors,"denied_status":denied_status.as_u16(),"denied":denied_body,"originals":durable,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;
     retain_attempt("blob-presign", &observations)?;
     let mut artifact = result?;
@@ -137,10 +548,17 @@ pub(super) async fn run() -> Result<()> {
         &arkret_canonical::canonical_json_bytes(&envelope.payload)?,
         &key,
     )?;
-    let views = ["realm_genesis", "allowed", "tightened"]
-        .into_iter()
-        .map(|name| serde_json::from_value(artifact[name].clone()))
-        .collect::<std::result::Result<Vec<arkret_wire::CommittedEventFullView>, _>>()?;
+    let views = [
+        "realm_genesis",
+        "allowed",
+        "moderation_decision",
+        "moderation_lift",
+        "redaction",
+        "tightened",
+    ]
+    .into_iter()
+    .map(|name| serde_json::from_value(artifact[name].clone()))
+    .collect::<std::result::Result<Vec<arkret_wire::CommittedEventFullView>, _>>()?;
     verify_native_station_commits(&observations, &views)?;
     for view in &views {
         ensure!(
@@ -153,7 +571,7 @@ pub(super) async fn run() -> Result<()> {
         );
     }
     artifact["case"] = json!("blob_presign");
-
+    artifact["vectors"] = json!(VECTORS);
     artifact["scope"] = json!(SCOPE);
     artifact["observations"] = serde_json::to_value(observations)?;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {

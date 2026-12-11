@@ -238,6 +238,7 @@ impl HarnessTls {
             .connect_timeout(HARNESS_CONNECT_TIMEOUT)
             .timeout(HARNESS_HTTP_TIMEOUT)
             .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .context("build Cotest TLS client")
     }
@@ -1653,7 +1654,9 @@ impl ArkretServer {
     pub fn sdk(&self) -> Result<SdkClient> {
         let builder = self.scoped_sdk_builder()?;
         Ok(if self._tls.is_some() {
-            builder.http_client(self.http_client.clone()).build()?
+            builder
+                .http_client_without_redirects(self.http_client.clone())
+                .build()?
         } else {
             builder
                 .allow_insecure_localhost()
@@ -2160,7 +2163,7 @@ impl ArkretServer {
             // The owned Coauth fixture binds HTTP on loopback even when the Station uses TLS.
             builder
                 .allow_insecure_localhost()
-                .http_client(self.http_client.clone())
+                .http_client_without_redirects(self.http_client.clone())
                 .build()?
         } else {
             builder
