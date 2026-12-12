@@ -9,9 +9,8 @@ async fn controller_signed_agent_profile_uses_its_own_pcr() -> anyhow::Result<()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn issued_agent_can_upload_only_its_own_pcr_roots_until_key_revocation() -> anyhow::Result<()>
-{
-    cotest::scenarios::agent_runtime_live::run_agent_pcr_backup().await
+async fn controller_reads_its_agent_authorization_and_revocation_originals() -> anyhow::Result<()> {
+    cotest::scenarios::agent_runtime_live::run_agent_pcr_originals().await
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn paired_replacement_reads_its_original_agent_preparation() -> anyhow::Result<()> {

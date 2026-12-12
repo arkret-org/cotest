@@ -88,9 +88,9 @@ mod lifecycle_evidence;
 mod longevity_conjunction;
 mod longevity_evidence;
 mod pairing_expiry_evidence;
-mod pcr_backup;
 mod pcr_evidence;
-pub use pcr_backup::run_agent_pcr_backup;
+mod pcr_originals;
+pub use pcr_originals::run_agent_pcr_originals;
 mod recovery_preparation;
 mod recovery_roster;
 pub use recovery_preparation::{
@@ -562,7 +562,6 @@ impl AgentRuntimeSession {
                 label,
                 scope,
                 evidence,
-                None,
             )
         })
         .await
@@ -709,7 +708,6 @@ impl AgentRuntimeSession {
         label: &str,
         scope: &AgentKeyScope,
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
-        bootstrap: Option<&mut Option<pcr_backup::InitialBackup>>,
     ) -> Result<UnpairedAgent> {
         let bound = Box::pin(provision_bound_agent(
             server,
@@ -728,29 +726,6 @@ impl AgentRuntimeSession {
             pairing_code.len() == 8 && pairing_code.bytes().all(|byte| byte.is_ascii_digit()),
             "the live Station must mint an eight-digit decimal Agent pairing code"
         );
-
-        if let Some(output) = bootstrap {
-            let subject = pcr_backup::Subject {
-                agent_account: bound.agent_account.clone(),
-                agent_pcr: bound.agent_pcr.clone(),
-                delegation: bound.delegation.clone(),
-                controller_account: controller_account.clone(),
-                history_custody: bound.history_custody.clone(),
-                custody_authorization: bound.custody_authorization.clone(),
-                history_recipient_public: approved_recipient(
-                    controller,
-                    controller_account,
-                    &bound.history_custody,
-                )
-                .await?,
-            };
-            *output = Some(
-                crate::harness::heap_future(|| {
-                    pcr_backup::initial_backup(server, controller, &subject)
-                })
-                .await?,
-            );
-        }
 
         // 7. Resolve the pairing handle before the receiving runtime chooses its key.
         let pairing_token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
@@ -798,7 +773,6 @@ impl AgentRuntimeSession {
         label: &str,
         scope: AgentKeyScope,
         mut evidence: Option<&mut provision_evidence::ProvisionEvidence>,
-        bootstrap: Option<&mut Option<pcr_backup::InitialBackup>>,
     ) -> Result<AgentPairedPrincipal> {
         let agent = Box::pin(Self::provision_for_initial_pairing(
             server,
@@ -806,7 +780,6 @@ impl AgentRuntimeSession {
             label,
             &scope,
             evidence.as_deref_mut(),
-            bootstrap,
         ))
         .await?;
         let bootstrap = &agent.bootstrap;

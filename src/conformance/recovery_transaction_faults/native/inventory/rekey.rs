@@ -9,9 +9,14 @@ use crate::scenarios::call_recording_live::material_request;
 mod series;
 pub(super) use series::read_active_package;
 
-// The private PCR has no ordinary Realm snapshot. The replacement proposes
-// against the exact state frozen by preparation, then advances only on its
-// returned originals. PostgreSQL is an independent assertion, never client input.
+pub(in super::super) struct RecoveredEpoch {
+    pub(super) root: ContentRootBackupEntry,
+    pub(super) sender: String,
+    pub(super) producer: ContentEndpoint,
+}
+
+// Both Realm groups are at their accepted Genesis in this scenario.
+// PostgreSQL is an independent assertion, never client input.
 pub(super) async fn check_current(
     database: &str,
     expected: &arkret_wire::MlsGroupValue,
@@ -129,7 +134,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
     database: &str,
     generation: u64,
     old_message: &Event,
-) -> Result<(Value, Vec<ContentRootBackupEntry>)> {
+) -> Result<(Value, Vec<RecoveredEpoch>)> {
     let preparation: ContentRecoveryPreparation =
         serde_json::from_value(ready["preparation"].clone())?;
     let reference = preparation
@@ -165,7 +170,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
             Err(error) => failures.push(format!(
                 "{}: {error:#}",
                 if entry.genesis_event_ref == material.event.event_id {
-                    "PCR"
+                    "backed-up Realm"
                 } else {
                     "empty Realm"
                 }
@@ -194,7 +199,7 @@ async fn rekey_group(
     entry: &ContentRecoveryInventoryEntry,
     database: &str,
     generation: u64,
-) -> Result<(Value, ContentRootBackupEntry)> {
+) -> Result<(Value, RecoveredEpoch)> {
     let client = &member.client;
     let base = accepted_full_view(client, &entry.genesis_event_ref).await?;
     verify_original(&base, &material.owner)?;
@@ -378,7 +383,7 @@ async fn rekey_group(
     ensure!(counts == (2, 2));
     Ok((
         json!({
-            "group_kind": if entry.genesis_event_ref == material.event.event_id { "personal_pcr" } else { "empty_realm" },
+            "group_kind": if entry.genesis_event_ref == material.event.event_id { "business_realm" } else { "empty_realm" },
             "scope": entry.effective_scope,
             "base_epoch": current.epoch,
             "join": joined.commit.commit_id,
@@ -389,7 +394,11 @@ async fn rekey_group(
             "database_counts": {"events": counts.0, "commits": counts.1},
             "result": terminal,
         }),
-        exported,
+        RecoveredEpoch {
+            root: exported,
+            sender: group.local_content_sender_domain()?,
+            producer: group.local_content_endpoint()?,
+        },
     ))
 }
 

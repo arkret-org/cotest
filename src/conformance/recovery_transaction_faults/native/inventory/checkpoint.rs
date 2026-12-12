@@ -75,8 +75,16 @@ pub(in super::super) async fn start(
     let pending = CommittedEventFullView { event, commit };
     verify_original(&pending, &member)?;
     super::coverage::verify_history_download(client, &pcr, &coverage, material).await?;
-    let verified = inventory.pcr_cut.stream_position + 1;
-    ensure!(verified == inventory.pcr_cut.stream_position + 1);
+    ensure!(
+        coverage.inventory == inventory
+            && coverage.inventory_blob_ref == checkpoint.inventory_blob_ref
+    );
+    let verified = coverage
+        .inventory
+        .pcr_cut
+        .stream_position
+        .checked_add(1)
+        .context("PCR control prefix length overflow")?;
     Ok(Progress {
         checkpoint,
         inventory,

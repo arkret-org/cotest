@@ -49,7 +49,7 @@ async fn pending(
         ensure!(
             read.state == ContentRecoveryPreparationState::Pending
                 && read.inventory_blob_ref.is_none(),
-            "partial preparation while disconnected or before Add"
+            "inventory preparation lacks its retained predecessor"
         );
         tokio::time::sleep(Duration::from_secs(6)).await;
     }
@@ -65,6 +65,99 @@ async fn pending(
         "a pending episode published a partial inventory"
     );
     Ok(())
+}
+
+struct ClaimObservation {
+    preparation: ContentRecoveryPreparation,
+    document: Option<Vec<u8>>,
+}
+
+// A signed claim is itself an obligation. Its destination need not be
+// reachable when the home already has the group's unique Genesis.
+async fn observe_claim(
+    client: &TestActorClient,
+    cut: &arkret_wire::CommittedEventRef,
+    database: &str,
+    originals: [&CommittedEventFullView; 3],
+) -> Result<ClaimObservation> {
+    let remote = originals[2];
+    let scope = json!(remote.event.scope_ref);
+    let genesis = json!(remote.event.event_id);
+    let mut first = None;
+    loop {
+        let scope = scope.clone();
+        let authorization = cut.event_id.to_string();
+        let observation = preparation(client, cut).await?;
+        let (coordinates, published): (Vec<Value>, i64) = query(database, move |db| {
+            let rows = db.query(
+                "SELECT e.envelope->'event_id' FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk
+                 WHERE e.kind='ak.mls.genesis' AND e.scope_ref=$1 AND c.stream_ref=$1 AND e.state='committed'
+                 UNION SELECT value->'genesis_event_ref' FROM mls_group_current_states WHERE value->'effective_scope'=$1
+                 UNION SELECT value->'genesis_event_ref' FROM replica_authorization_rows
+                   WHERE selector->>'kind'='mls_group' AND selector->'scope_ref'=$1",
+                &[&scope],
+            )?;
+            let published = db.query_one(
+                "SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1",
+                &[&authorization],
+            )?.get(0);
+            Ok((rows.into_iter().map(|r|r.get(0)).collect(),published))
+        }).await?;
+        if !coordinates.is_empty() {
+            ensure!(
+                coordinates.as_slice() == std::slice::from_ref(&genesis),
+                "home coordinates differ from the governor's original MLS Genesis"
+            );
+            wait_prepared(client, cut).await?;
+            let (ready, bytes) = read_document(client, cut).await?;
+            let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
+            ensure!(
+                inventory.pcr_cut == *cut
+                    && inventory.actor_id == ready.replacement.actor_id
+                    && inventory.replacement == ready.replacement
+                    && inventory.entries.len() == originals.len()
+                    && originals.iter().all(|original| inventory
+                        .entries
+                        .iter()
+                        .any(|entry| entry.effective_scope == original.event.scope_ref
+                            && entry.genesis_event_ref == original.event.event_id))
+            );
+            return Ok(ClaimObservation {
+                preparation: ready,
+                document: Some(bytes),
+            });
+        }
+        ensure!(
+            observation.state == ContentRecoveryPreparationState::Pending
+                && observation.inventory_blob_ref.is_none()
+                && published == 0,
+            "home published a partial inventory without remote Genesis"
+        );
+        if let Some(before) = first {
+            ensure!(observation == before, "claim changed its fixed cut");
+            return Ok(ClaimObservation {
+                preparation: observation,
+                document: None,
+            });
+        }
+        first = Some(observation);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+    }
+}
+
+async fn wait_for_replica(database: &str, event: &arkret_wire::EventId) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let event = event.to_string();
+            let present: bool = query(database, move |db| {
+                Ok(db.query_one("SELECT EXISTS (SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1 AND state='committed')",&[&event])?.get(0))
+            }).await?;
+            if present {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    }).await.context("home did not replicate the winning MLS Commit")?
 }
 
 async fn read_document(
@@ -470,6 +563,7 @@ async fn run_at_stations(
         })
         .await;
     }
+    let originals = [&side, &dm, &project_original];
     let (ancestor, candidate) = if case == "federated_successor_inventory" {
         // Supersede one episode while the original Add is still unresolved.
         let early = candidate.submit_native().await?;
@@ -479,8 +573,7 @@ async fn run_at_stations(
             .completion
             .completion_attestation
             .device_authorization_event_ref;
-        pending(&fixture.client, cut, &h_db).await?;
-        let frozen = preparation(&fixture.client, cut).await?;
+        let frozen = observe_claim(&fixture.client, cut, &h_db, originals).await?;
         (
             Some(frozen),
             recovery::prepare_native(&fixture, &keys.method, keys.seed).await?,
@@ -513,7 +606,7 @@ async fn run_at_stations(
         frozen_count == 1,
         "native episode did not freeze the exact unresolved remote claim"
     );
-    pending(&client, cut, &h_db)
+    let online = observe_claim(&client, cut, &h_db, originals)
         .await
         .context("unresolved claim with both Stations online")?;
     fixture.server.stop_external_process().await?;
@@ -526,12 +619,21 @@ async fn run_at_stations(
     ensure!(accepted.commit == winner);
     governor.station.stop_external_process().await?;
     fixture.server.start_external_process().await?;
-    pending(&client, cut, &h_db)
+    let offline = observe_claim(&client, cut, &h_db, originals)
         .await
         .context("remote winner still unreachable after H restart")?;
     governor.station.start_external_process().await?;
+    wait_for_replica(&h_db, &event.event_id).await?;
     wait_prepared(&client, cut).await?;
     let document = read_document(&client, cut).await?;
+    for observation in [&online, &offline] {
+        if let Some(bytes) = &observation.document {
+            ensure!(
+                observation.preparation == document.0 && bytes == &document.1,
+                "the winning Add changed an already prepared inventory"
+            );
+        }
+    }
     let event_id = event.event_id.to_string();
     let (replica_event, replica_commit): (Value, Value) = query(&h_db, move |db| {
         let row = db.query_one(
@@ -631,7 +733,7 @@ async fn run_at_stations(
     ensure!(transitions == ["pending", "prepared"] && documents == 1);
     if let Some(dir) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         let evidence = json!({
-            "groups": groups, "pending_online": true, "pending_offline": true,
+            "groups": groups, "pending_online": online.document.is_none(), "pending_offline": offline.document.is_none(),
             "transitions": transitions, "documents": documents,
             "revoked_device_welcomes": queued, "revoked_device_welcome_bindings": bound,
             "preparation": document.0, "inventory_byte_length": document.1.len(),
@@ -663,6 +765,7 @@ async fn run_at_stations(
         .await?;
         governor.station.stop_external_process().await?;
         fixture.server.start_external_process().await?;
+        let held = successor::withhold_predecessor(&h_db, &document.0).await?;
         let next = next.submit_native().await?;
         let grant = issue(&http, &origin, &next).await?;
         let next_client = accepted_client(&fixture, &next, &grant)?;
@@ -676,6 +779,7 @@ async fn run_at_stations(
                 .completion_attestation
                 .device_authorization_event_ref,
             &document,
+            held,
             &ancestor,
             &accepted,
             &removed,

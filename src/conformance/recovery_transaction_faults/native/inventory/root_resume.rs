@@ -12,6 +12,19 @@ pub(in super::super) async fn publish(material: &Material) -> Result<Vec<KeyBack
     let first = &material.packet;
     let mut packets = vec![first.clone()];
     let sdk = owner.client.sdk();
+    // Only the first package is named by the original. Every further package
+    // must be a signed substitute in the Account's active series.
+    let basis = sdk
+        .list_key_backups(&Default::default())
+        .await?
+        .active_series;
+    ensure!(basis.control_realm_id == material.profile.require_realm_id()?);
+    let generation = first
+        .source_commit_ref
+        .as_ref()
+        .context("original root authority cut")?
+        .device_generation_ref;
+    super::recipient_rotation::select_series(owner, generation, &first.series_id, basis).await?;
     for sequence in 1..65 {
         let prior = packets.last().context("predecessor")?;
         let packet = ContentRootBackupDraft {
@@ -116,7 +129,9 @@ pub(in super::super) async fn restore(
                 .context("root policy")?,
         )
         .await?;
-    let origin = pcr.read_original(&material.profile.event_id).await?;
+    let origin = pcr
+        .read_content_history_original(&material.message.event_id)
+        .await?;
     let mut query = arkret_models_crypto::KeyBackupsListQuery {
         series_id: Some(material.packet.series_id.clone()),
         limit: Some(16),
@@ -128,6 +143,8 @@ pub(in super::super) async fn restore(
         let page = sdk.list_key_backups(&query).await?;
         ensure!(
             page.active_series.account_id == material.owner.account
+                && page.active_series.secret_storage.series_id()
+                    == Some(&material.packet.series_id)
                 && page.active_series.control_realm_id
                     == material.profile.require_realm_id().expect("Realm event")
         );

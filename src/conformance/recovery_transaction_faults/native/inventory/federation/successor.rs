@@ -88,6 +88,38 @@ pub(super) async fn remove_old_leaf(
     Ok(accepted)
 }
 
+pub(super) struct HeldPredecessor {
+    release: std::sync::mpsc::Sender<()>,
+    barrier: tokio::task::JoinHandle<Result<()>>,
+}
+
+// Acquire the existing predecessor read fault before submitting the successor.
+// Reaching G is not required to prepare an already identified local inventory.
+pub(super) async fn withhold_predecessor(
+    database: &str,
+    previous: &ContentRecoveryPreparation,
+) -> Result<HeldPredecessor> {
+    // Withhold only the retained predecessor document. The remote original can
+    // converge normally while this test-owned transaction holds the row.
+    let (locked, acquired) = tokio::sync::oneshot::channel();
+    let (release, held) = std::sync::mpsc::channel();
+    let url = database.to_owned();
+    let predecessor = previous.pcr_cut.event_id.to_string();
+    let barrier = tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        let mut tx = db.transaction()?;
+        tx.query_one("SELECT blob_ref FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1 FOR UPDATE", &[&predecessor])?;
+        locked
+            .send(())
+            .map_err(|_| anyhow::anyhow!("predecessor lock observer left"))?;
+        held.recv_timeout(Duration::from_secs(180))?;
+        tx.rollback()?;
+        Ok(())
+    });
+    acquired.await?;
+    Ok(HeldPredecessor { release, barrier })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn verify(
     home: &mut ArkretServer,
@@ -96,7 +128,8 @@ pub(super) async fn verify(
     client: &TestActorClient,
     cut: &CommittedEventRef,
     first: &(ContentRecoveryPreparation, Vec<u8>),
-    ancestor: &ContentRecoveryPreparation,
+    held: HeldPredecessor,
+    ancestor: &ClaimObservation,
     add: &CommittedEventFullView,
     remove: &CommittedEventFullView,
 ) -> Result<()> {
@@ -108,7 +141,7 @@ pub(super) async fn verify(
     );
     pending(client, cut, database)
         .await
-        .context("successor with governor offline")?;
+        .context("successor with predecessor unavailable and governor offline")?;
     let previous_id = previous.pcr_cut.event_id.to_string();
     let next_id = cut.event_id.to_string();
     let remove_id = remove.event.event_id.to_string();
@@ -128,44 +161,13 @@ pub(super) async fn verify(
             && link["replacement"] == json!(previous.replacement)
             && link["pcr_cut"] == json!(previous.pcr_cut)
     );
-    // Withhold only the retained predecessor document. The remote original can
-    // converge normally while this test-owned transaction holds the row.
-    let (locked, acquired) = tokio::sync::oneshot::channel();
-    let (release, held) = std::sync::mpsc::channel();
-    let url = database.to_owned();
-    let predecessor = previous.pcr_cut.event_id.to_string();
-    let barrier = tokio::task::spawn_blocking(move || -> Result<()> {
-        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-        let mut tx = db.transaction()?;
-        tx.query_one("SELECT blob_ref FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1 FOR UPDATE", &[&predecessor])?;
-        locked
-            .send(())
-            .map_err(|_| anyhow::anyhow!("predecessor lock observer left"))?;
-        held.recv_timeout(Duration::from_secs(100))?;
-        tx.rollback()?;
-        Ok(())
-    });
-    acquired.await?;
     governor.start_external_process().await?;
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            let event = remove.event.event_id.to_string();
-            let present: bool = query(database, move |db| {
-                Ok(db.query_one("SELECT EXISTS (SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1 AND state='committed')",&[&event])?.get(0))
-            }).await?;
-            if present {
-                return Ok::<_, anyhow::Error>(());
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-    })
-    .await
-    .context("home did not replicate the winning Remove")??;
+    wait_for_replica(database, &remove.event.event_id).await?;
     pending(client, cut, database)
         .await
         .context("predecessor original still unavailable after replication")?;
-    release.send(())?;
-    barrier.await??;
+    held.release.send(())?;
+    held.barrier.await??;
     wait_prepared(client, cut).await?;
     let current = read_document(client, cut).await?;
     let original: ContentRecoveryInventory = serde_json::from_slice(&first.1)?;
@@ -210,11 +212,11 @@ pub(super) async fn verify(
             && commit == json!(remove.commit)
     );
     ensure!(read_document(client, cut).await? == current);
-    let pending_id = ancestor.pcr_cut.event_id.to_string();
+    let ancestor_id = ancestor.preparation.pcr_cut.event_id.to_string();
     let prepared_id = previous.pcr_cut.event_id.to_string();
     let successor_id = cut.event_id.to_string();
-    let ancestor_link = json!({"authorization_event_ref":ancestor.pcr_cut.event_id,
-        "replacement":ancestor.replacement,"pcr_cut":ancestor.pcr_cut});
+    let ancestor_link = json!({"authorization_event_ref":ancestor.preparation.pcr_cut.event_id,
+        "replacement":ancestor.preparation.replacement,"pcr_cut":ancestor.preparation.pcr_cut});
     let (linked, unpublished, new_admissions): (i64, bool, i64) = query(database,move |db| {
         let row=db.query_one("SELECT
             (SELECT count(*) FROM content_recovery_census_sources WHERE source_kind='predecessor'
@@ -223,17 +225,23 @@ pub(super) async fn verify(
              AND p.state='pending' AND p.security_completed_at IS NULL AND p.inventory_blob_ref IS NULL
              AND NOT EXISTS (SELECT 1 FROM content_recovery_inventory_blobs i WHERE i.authorization_event_ref=$1)),
             (SELECT count(*) FROM content_endpoint_admission_history WHERE binding->>'authorization_event_ref' IN ($1,$2,$3))",
-            &[&pending_id,&prepared_id,&successor_id,&ancestor_link])?;
+            &[&ancestor_id,&prepared_id,&successor_id,&ancestor_link])?;
         Ok((row.get(0),row.get(1),row.get(2)))
     }).await?;
     ensure!(
-        linked == 2 && unpublished && new_admissions == 0,
-        "superseded pending episode or its frozen obligations changed"
+        linked == 2 && unpublished == ancestor.document.is_none() && new_admissions == 0,
+        "superseded episode or its frozen obligations changed"
     );
     home.restart_external_process().await?;
     governor.restart_external_process().await?;
     ensure!(read_document(client, cut).await? == current);
-    for (state, bytes) in [first, &current] {
+    let mut prepared = vec![(&first.0, &first.1), (&current.0, &current.1)];
+    if let Some(bytes) = &ancestor.document {
+        let ancestor_inventory: ContentRecoveryInventory = serde_json::from_slice(bytes)?;
+        ensure!(ancestor_inventory.entries == original.entries);
+        prepared.push((&ancestor.preparation, bytes));
+    }
+    for (state, bytes) in prepared {
         let id = state.pcr_cut.event_id.to_string();
         let (history, stored, open): (Vec<String>,Vec<u8>,bool) = query(database, move |db| {
             let row = db.query_one("SELECT i.canonical_bytes, e.security_completed_at IS NULL FROM content_recovery_inventory_blobs i
@@ -250,7 +258,7 @@ pub(super) async fn verify(
     }
     if let Some(dir) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         let evidence = json!({
-            "pending_ancestor": ancestor, "predecessor": previous, "successor": current.0,
+            "ancestor": ancestor.preparation, "predecessor": previous, "successor": current.0,
             "replacement_group_admissions": new_admissions,
             "frozen_predecessor":link, "original_add":admission,"winning_remove":remove.commit,
             "first_entries":original.entries, "successor_entries":next.entries,

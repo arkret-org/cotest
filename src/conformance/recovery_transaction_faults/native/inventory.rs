@@ -1,4 +1,4 @@
-//! A real registered Human, accepted PCR MLS Genesis and sealed root.
+//! A real registered Human, accepted business Realm MLS Genesis and sealed root.
 use arkret_crypto::content_history::{ContentRootBackupAuthor, ContentRootBackupDraft};
 use arkret_models_crypto::*;
 use arkret_wire::{ActorId, EventKind, ScopeRef};
@@ -17,6 +17,8 @@ use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, accepted_full_v
 pub(super) struct Material {
     event: arkret_wire::Event,
     profile: arkret_wire::Event,
+    message: arkret_wire::Event,
+    message_grant: String,
     header: EventContentPreEncryptionHeader,
     empty_group: arkret_wire::Event,
     leaf: arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority,
@@ -25,7 +27,7 @@ pub(super) struct Material {
     owner: Member,
     recovery_words: zeroize::Zeroizing<String>,
     recipient_public: [u8; 32],
-    old_pcr_state: zeroize::Zeroizing<Vec<u8>>,
+    old_group_state: zeroize::Zeroizing<Vec<u8>>,
 }
 
 impl Material {
@@ -60,7 +62,7 @@ fn private_event(
     kind: EventKind,
     payload: Value,
 ) -> arkret_wire::Event {
-    // The Human's own PCR admits its actual current Device, without a Realm owner's delegation.
+    // Sign with the actual Device retained by the original or replacement Member.
     crate::harness::event_envelope_with_signing_identity(
         &owner.client.actor,
         realm.as_str(),
@@ -100,19 +102,9 @@ pub(crate) async fn activate(
         "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree), "governance_binding":binding,
         "creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     });
-    let event = if &client
-        .principal
-        .as_ref()
-        .context("registered Human")?
-        .pcr_realm_id
-        == realm
-    {
-        private_event(owner, realm, EventKind::MlsGenesis, payload)
-    } else {
-        client
-            .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)
-            .await?
-    };
+    let event = client
+        .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)
+        .await?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         client,
         account,
@@ -126,42 +118,32 @@ pub(crate) async fn activate(
     Ok((group, event, leaf, accepted))
 }
 
-const PROFILE_FIELDS: &[u8] = br#"{"profile_fields":{"biography":"PCR recovery inventory"}}"#;
+const ORIGINAL_MESSAGE: &str = "Recovery inventory";
 const PROFILE_AVATAR: &[u8] = b"original PCR profile avatar";
 
 async fn publish_profile(
     owner: &Member,
-    leaf: &arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority,
-    root: &ContentRootBackupEntry,
-    packet: &KeyBackup,
+    realm: &arkret_wire::RealmId,
     include_avatar: bool,
-) -> Result<(arkret_wire::Event, EventContentPreEncryptionHeader)> {
-    let basis = &root.root_context;
-    let realm = basis.effective_scope.realm_id().context("profile PCR")?;
+) -> Result<(arkret_wire::Event, arkret_wire::StreamCommit)> {
     let mut object = json!({"principal_id":owner.account.principal_id,"actor_kind":"user","display_name":"Inventory recovery"});
     if include_avatar {
         object["avatar_blob_ref"] = upload(&owner.client, PROFILE_AVATAR).await?;
     }
-    let mut event = private_event(
+    let event = private_event(
         owner,
         realm,
         EventKind::ProfileCreate,
         json!({"object":object}),
     );
-    let producer = ContentEndpoint {
-        actor_id: owner.actor.clone(),
-        endpoint: leaf.endpoint.clone(),
-        authorization_event_ref: leaf.authorization_event_ref.clone(),
-        signature_key_base64url: leaf.leaf_signature_key_base64url.to_string(),
-    };
-    let header = crate::scenarios::_helpers::private_profile::seal(
-        &mut event,
-        producer,
-        root,
-        packet,
-        PROFILE_FIELDS,
-    )?;
-    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, owner.key.to_bytes())?;
+    let commit = submit_original(owner, &event).await?;
+    Ok((event, commit))
+}
+
+async fn submit_original(
+    owner: &Member,
+    event: &arkret_wire::Event,
+) -> Result<arkret_wire::StreamCommit> {
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let accepted = expect_json(
         owner
@@ -175,8 +157,41 @@ async fn publish_profile(
     commit.validate_content_address()?;
     ensure!(
         commit.event_ref == event.event_id,
-        "account profile committed a different original"
+        "admitted a different original"
     );
+    Ok(commit)
+}
+
+async fn publish_message(
+    member: &Member,
+    (strand, grant): (&str, &str),
+    producer: ContentEndpoint,
+    root: &ContentRootBackupEntry,
+    packet: &KeyBackup,
+    text: &str,
+    sender: String,
+) -> Result<(arkret_wire::Event, EventContentPreEncryptionHeader)> {
+    let realm = root.root_context.effective_scope.require_realm_id()?;
+    let content = arkret::ContentBlock::text(text);
+    let clear = arkret_canonical::canonical_json_bytes(&content)?;
+    let mut event = private_event(
+        member,
+        realm,
+        EventKind::MessageCreate,
+        json!({"strand_id":strand, "track_name":"discussion","content":content}),
+    );
+    event.semantic_refs = vec![arkret_wire::SemanticRef::new(
+        grant.to_owned(),
+        arkret_wire::SEMANTIC_REF_ROLE_AUTHORIZED_BY,
+    )];
+    let header = crate::scenarios::_helpers::encrypted_message::seal(
+        &mut event, producer, root, packet, &clear, sender,
+    )?;
+    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
+    let commit = submit_original(member, &event).await?;
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    ensure!(original.event == event && original.commit == commit);
+    verify_original(&original, member)?;
     Ok((event, header))
 }
 
@@ -193,9 +208,26 @@ pub(super) async fn provision(
         .as_account_id()
         .context("Human recovery policy")?;
     let owner = Member::from_client(client.clone(), account.clone())?;
-    let realm = &principal.pcr_realm_id;
-    let (group, event, leaf, accepted) =
-        crate::harness::heap_future(|| activate(&owner, realm)).await?;
+    let (profile, profile_commit) = crate::harness::heap_future(|| {
+        publish_profile(&owner, &principal.pcr_realm_id, include_avatar)
+    })
+    .await?;
+    let realm = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
+        client,
+        "Recovery inventory message Realm",
+        "public",
+        &[&fixture.server],
+    )
+    .await?;
+    let realm = arkret_wire::RealmId::new(realm)?;
+    let (message_grant, _) = client
+        .grant_realm_actions_to(
+            realm.as_str(),
+            &client.actor,
+            &[arkret_wire::CapabilityActionId::MESSAGE_CREATE],
+        )
+        .await?;
+    let (group, event, leaf, _) = crate::harness::heap_future(|| activate(&owner, &realm)).await?;
     let empty_realm = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
         client,
         "Recovery inventory empty MLS Realm",
@@ -206,20 +238,11 @@ pub(super) async fn provision(
     let empty_realm = arkret_wire::RealmId::new(empty_realm)?;
     let (_, empty_group, ..) =
         crate::harness::heap_future(|| activate(&owner, &empty_realm)).await?;
-    let scope = event.scope_ref.clone();
-    let context = ContentRootContext {
-        effective_scope: scope,
-        genesis_event_ref: event.event_id.clone(),
-        epoch: group.epoch(),
-        group_state_ref: event.event_id.clone(),
-        cipher_suite: ACTIVE_SUITE.into(),
-        encryption_backup_strategy: arkret_wire::EncryptionBackupStrategy::EpochContentRoots,
-        backup_strategy_ref: realm.event_id(),
-    };
+    let context = crate::harness::content::root_context(client, &group, &event.event_id).await?;
     let secret = group.export_content_root(&context)?;
     let root = ContentRootBackupEntry {
         item_kind: ContentRootItemKind::ContentEpochRoot,
-        secret_id: "recovery_inventory_pcr".into(),
+        secret_id: "recovery_inventory_message".into(),
         root_ref: arkret_crypto::content_history::content_root_ref(&secret, &context)?,
         root_context: context,
         root_base64url: secret,
@@ -255,7 +278,7 @@ pub(super) async fn provision(
                 device_authorize_event_id: owner.authorize_event_id.clone(),
             },
             source: KeyBackupSourceCommitRef {
-                stream_commit_id: accepted.commit.commit_id,
+                stream_commit_id: profile_commit.commit_id,
                 device_generation_ref: 1,
             },
         },
@@ -286,15 +309,30 @@ pub(super) async fn provision(
             &format!("arkret-key-backup-{}", packet.backup_id),
         )
         .await
-        .context("upload actual Human PCR root")?;
+        .context("upload actual business Realm root")?;
     ensure!(stored.ciphertext_digest == packet.ciphertext_digest);
-    let (profile, header) = crate::harness::heap_future(|| {
-        publish_profile(&owner, &leaf, &root, &packet, include_avatar)
+    let producer = group.local_content_endpoint()?;
+    let strand = client.default_strand_id(realm.as_str())?;
+    let sender = group.local_content_sender_domain()?;
+    let (message, header) = crate::harness::heap_future(|| {
+        publish_message(
+            &owner,
+            (&strand, &message_grant),
+            producer,
+            &root,
+            &packet,
+            ORIGINAL_MESSAGE,
+            sender,
+        )
     })
     .await?;
     Ok(Material {
-        old_pcr_state: zeroize::Zeroizing::new(serde_json::to_vec(&group.export_state_record()?)?),
+        old_group_state: zeroize::Zeroizing::new(serde_json::to_vec(
+            &group.export_state_record()?,
+        )?),
         profile,
+        message,
+        message_grant,
         header,
         empty_group,
         event,
@@ -444,7 +482,7 @@ pub(super) async fn verify(
     ensure!(denied.status().is_client_error());
     ensure!(
         inventory.entries.len() == 2,
-        "expected exactly an empty Realm and the backed-up PCR"
+        "expected exactly an empty Realm and the backed-up business Realm"
     );
     let empty = inventory
         .entries
@@ -489,7 +527,7 @@ pub(super) async fn verify(
         .entries
         .iter()
         .find(|entry| entry.genesis_event_ref == material.event.event_id)
-        .context("missing original PCR")?;
+        .context("missing original business Realm")?;
     ensure!(
         entry.effective_scope == material.event.scope_ref
             && entry.genesis_event_ref == material.event.event_id
@@ -500,6 +538,9 @@ pub(super) async fn verify(
     let profile = accepted_full_view(client, &material.profile.event_id).await?;
     ensure!(profile.event == material.profile);
     verify_original(&profile, &material.owner)?;
+    let message = accepted_full_view(client, &material.message.event_id).await?;
+    ensure!(message.event == material.message && message.event.scope_ref == entry.effective_scope);
+    verify_original(&message, &material.owner)?;
     let replacement = client
         .principal
         .as_ref()
@@ -516,10 +557,10 @@ pub(super) async fn verify(
                 custody_authorization_ref: None,
                 content_history: Some(ContentHistoryBackupAccess {
                     source: arkret_wire::CommittedEventRef {
-                        event_id: profile.event.event_id.clone(),
-                        commit_id: profile.commit.commit_id.clone(),
-                        stream_ref: profile.commit.stream_ref.clone(),
-                        stream_position: profile.commit.stream_position,
+                        event_id: message.event.event_id.clone(),
+                        commit_id: message.commit.commit_id.clone(),
+                        stream_ref: message.commit.stream_ref.clone(),
+                        stream_position: message.commit.stream_position,
                     },
                     root_refs: vec![material.root.root_ref.clone()],
                 }),
@@ -586,9 +627,8 @@ pub(super) async fn verify(
     ensure!(
         matches!(bag.items.as_slice(),[SecretStorageEntry::ContentRoot(root)] if root==&material.root)
     );
-    let envelope: EncryptedEnvelope = serde_json::from_value(
-        profile.event.payload["object"]["encrypted_private_fields"].clone(),
-    )?;
+    let envelope: EncryptedEnvelope =
+        serde_json::from_value(message.event.payload["encrypted_content"].clone())?;
     let SecretStorageEntry::ContentRoot(restored) = &bag.items[0] else {
         anyhow::bail!("missing recovered root")
     };
@@ -597,12 +637,14 @@ pub(super) async fn verify(
             &restored.root_base64url,
             &material.header,
             &envelope.ciphertext
-        )? == PROFILE_FIELDS
+        )? == arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
+            ORIGINAL_MESSAGE
+        ))?
     );
-    let profile_id = profile.event.event_id.to_string();
+    let message_id = message.event.event_id.to_string();
     let authorization = cut.event_id.to_string();
     let (covered,stored_digest,stored_bytes,stored_ref):(Value,String,Vec<u8>,String)=query(database,move|db|{
-        let row=db.query_one("SELECT o.coverage,i.inventory_digest,i.canonical_bytes,e.inventory_blob_ref FROM content_originals o JOIN content_recovery_episodes e ON e.authorization_event_ref=$2 JOIN content_recovery_inventory_blobs i USING(authorization_event_ref) WHERE o.event_id=$1 AND o.retain_full_history AND e.state='prepared' AND i.blob_ref=e.inventory_blob_ref",&[&profile_id,&authorization])?;
+        let row=db.query_one("SELECT o.coverage,i.inventory_digest,i.canonical_bytes,e.inventory_blob_ref FROM content_originals o JOIN content_recovery_episodes e ON e.authorization_event_ref=$2 JOIN content_recovery_inventory_blobs i USING(authorization_event_ref) WHERE o.event_id=$1 AND NOT o.retain_full_history AND e.state='prepared' AND i.blob_ref=e.inventory_blob_ref",&[&message_id,&authorization])?;
         Ok((row.get(0),row.get(1),row.get(2),row.get(3)))
     }).await?;
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -618,13 +660,19 @@ pub(super) async fn verify(
         .transpose()?
         .into_iter()
         .collect();
+    let public_blobs = arkret_event_draft::pcr_public_blob_dependencies(&profile.event)?;
+    ensure!(public_blobs.into_iter().collect::<Vec<_>>() == expected_blobs);
+    for avatar in expected_blobs {
+        let bytes = client.sdk().blob_download(&avatar, None).await?;
+        ensure!(bytes.as_slice() == PROFILE_AVATAR);
+    }
     ensure!(
-        coverage.source.event_id == profile.event.event_id
-            && coverage.source.commit_id == profile.commit.commit_id
-            && coverage.source.stream_ref == profile.commit.stream_ref
-            && coverage.source.stream_position == profile.commit.stream_position
+        coverage.source.event_id == message.event.event_id
+            && coverage.source.commit_id == message.commit.commit_id
+            && coverage.source.stream_ref == message.commit.stream_ref
+            && coverage.source.stream_position == message.commit.stream_position
             && coverage.root_refs.as_slice() == std::slice::from_ref(&restored.root_ref)
-            && coverage.blob_refs == expected_blobs
+            && coverage.blob_refs.is_empty()
     );
     ensure!(
         stored_bytes == body.as_ref()
@@ -632,7 +680,7 @@ pub(super) async fn verify(
             && stored_ref == reference.as_str()
     );
     Ok(
-        json!({"transitions":transitions,"preparation":preparation,"inventory_digest":digest,"entry":entry,"empty_realm_entry":empty,"genesis_commit":original.commit.commit_id,"profile_event":profile.event.event_id,"profile_commit":profile.commit.commit_id,"coverage":coverage,"backup_id":packet.backup_id,"root_ref":material.root.root_ref,"range":206,"old_device_status":denied.status().as_u16()}),
+        json!({"transitions":transitions,"preparation":preparation,"inventory_digest":digest,"entry":entry,"empty_realm_entry":empty,"genesis_commit":original.commit.commit_id,"profile_event":profile.event.event_id,"profile_commit":profile.commit.commit_id,"message_event":message.event.event_id,"message_commit":message.commit.commit_id,"coverage":coverage,"backup_id":packet.backup_id,"root_ref":material.root.root_ref,"range":206,"old_device_status":denied.status().as_u16()}),
     )
 }
 

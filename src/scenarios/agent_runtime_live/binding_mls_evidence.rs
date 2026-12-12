@@ -138,7 +138,6 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
             "savfox-receiving-agent",
             &scope,
             None,
-            None,
         )
     })
     .await?;

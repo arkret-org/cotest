@@ -150,7 +150,9 @@ pub(super) async fn verify_root_packet(
         .as_ref()
         .context("registered recovery policy")?;
     let policy = pcr.read_root_policy(coverage, policy_ref).await?;
-    let original = pcr.read_original(&material.profile.event_id).await?;
+    let original = pcr
+        .read_content_history_original(&material.message.event_id)
+        .await?;
     let signed = |bytes: &[u8]| Ok(device.device_signing_key.sign(bytes).to_bytes().to_vec());
     let public = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
         bytes: device
@@ -166,7 +168,7 @@ pub(super) async fn verify_root_packet(
         Ok(garth::SdkKeyStoreSecureAdapter::new(
             arkret_keystore::EncryptedFileKeyStore::new(
                 dir.path().join("recovered"),
-                "pcr-history",
+                "content-history",
                 master,
             )?,
         ))

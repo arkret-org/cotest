@@ -1,5 +1,5 @@
-//! Seal the registered private Profile slot against its original signed outer fields.
-use anyhow::{Context as _, Result};
+//! Seal business history against the accepted group state and the enrolled leaf.
+use anyhow::Result;
 use arkret_crypto::content_history as crypto;
 use arkret_models_crypto::*;
 use arkret_wire::Event;
@@ -10,8 +10,13 @@ pub(crate) fn seal(
     root: &ContentRootBackupEntry,
     packet: &KeyBackup,
     plain: &[u8],
+    sender: String,
 ) -> Result<EventContentPreEncryptionHeader> {
     let basis = &root.root_context;
+    anyhow::ensure!(
+        event.kind == arkret_wire::EventKind::MessageCreate
+            && event.scope_ref == basis.effective_scope
+    );
     let context = ContentContext {
         root_context: basis.clone(),
         root_ref: root.root_ref.clone(),
@@ -30,13 +35,13 @@ pub(crate) fn seal(
     };
     let header = EventContentPreEncryptionHeader::reconstruct(
         "1.0",
-        "application/json",
+        "application/vnd.arkret.message+json",
         context.encryption_scheme.clone(),
         basis.effective_scope.clone(),
         event.kind.as_str(),
         basis.epoch,
         basis.group_state_ref.clone(),
-        arkret_canonical::canonical_json_string(event.actual_signer())?,
+        sender,
         EventContentRoutingContext::None,
         EventContentMaterial {
             content_context: context.clone(),
@@ -47,7 +52,7 @@ pub(crate) fn seal(
     )?;
     let encrypted = serde_json::to_value(EncryptedEnvelope {
         version: "1.0".into(),
-        content_type: "application/json".into(),
+        content_type: "application/vnd.arkret.message+json".into(),
         encryption_scheme: context.encryption_scheme,
         encryption_context: EncryptedEnvelopeEncryptionContext::EpochContent {
             epoch: basis.epoch,
@@ -60,23 +65,7 @@ pub(crate) fn seal(
         },
         ciphertext: crypto::seal_content(&root.root_base64url, &header, plain)?,
     })?;
-    match event.kind {
-        arkret_wire::EventKind::ProfileCreate => {
-            event
-                .payload
-                .get_mut("object")
-                .context("profile definition")?["encrypted_private_fields"] = encrypted;
-        }
-        arkret_wire::EventKind::ProfileUpdate => {
-            let mut patch: arkret_wire::Patch = serde_json::from_value(
-                event.payload.get("patch").context("profile patch")?.clone(),
-            )?;
-            patch.insert("encrypted_private_fields", encrypted)?;
-            event
-                .payload
-                .insert("patch".into(), serde_json::to_value(patch)?);
-        }
-        _ => anyhow::bail!("private Profile encryption requires create or update"),
-    }
+    event.payload.remove("content");
+    event.payload.insert("encrypted_content".into(), encrypted);
     Ok(header)
 }

@@ -49,8 +49,6 @@ async fn exercise(
         ServiceOperationId::SELF_MLS_CONTENT_RECOVERY_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_GET_V1,
         ServiceOperationId::SELF_BLOB_RESOURCE_HEAD_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
     ];
     let mut ops = private_operations.to_vec();
     if remote.is_some() {
@@ -66,7 +64,6 @@ async fn exercise(
             json!({"kind":"realm","realm_id":remote.realm}),
         )?);
     }
-    let mut initial = None;
     let paired = crate::harness::heap_future(|| {
         AgentRuntimeSession::establish_with_bootstrap(
             station,
@@ -75,15 +72,13 @@ async fn exercise(
             "recover-agent",
             approved.clone(),
             None,
-            Some(&mut initial),
         )
     })
     .await
-    .context("provision original Agent, create its PCR and back up its first root")?;
+    .context("provision original Agent and authorize its first runtime in the control PCR")?;
     let mut first =
         crate::harness::heap_future(|| AgentRuntimeSession::issue_paired(station, issuer, paired))
             .await?;
-    let initial = initial.context("first Agent root was not established")?;
     let remote = match remote {
         Some(remote) => {
             Some(crate::harness::heap_future(|| remote.join(&deployment, &mut first, &ops)).await?)
@@ -378,99 +373,17 @@ async fn exercise(
             && originals.committed_events.contains(&accepted),
         "custodian did not retain the original signed Agent authorization"
     );
-    let controller_key = deployment
-        .controller
-        .principal
-        .as_ref()
-        .context("controller signer")?
-        .device_signing_key
-        .verifying_key();
-    let plain = crate::harness::heap_future(|| {
-        super::content_sidecar_evidence::recover_on_new_device(
-            &deployment.controller,
-            &initial.profile,
-            &deployment.controller_recovery_words,
-            initial.producer.clone(),
-            None,
-            Some((&initial.packet.actor_id, &first.custody_authorization)),
-            &controller_key,
-        )
-    })
-    .await
-    .context("controller opens the original Agent Profile from its own signed custody grant")?;
+    let first_authorization = sdk.committed_event_get(&first.key_authorization).await?;
+    let original = first_authorization
+        .reducer_input()
+        .context("first Agent authorization original")?;
+    let prior = AgentKeyAuthorizePayload::try_from(original)?;
     ensure!(
-        plain.len() == 1
-            && plain[0] == super::pcr_backup::PRIVATE_FIELDS
-            && originals.committed_events.contains(&initial.profile)
-    );
-    let genesis = initial
-        .packet
-        .contents
-        .iter()
-        .find_map(|item| item.root_context.as_ref())
-        .context("original Agent root has no Genesis reference")?;
-    let arkret_wire::CommittedEventView::Full(genesis) =
-        sdk.committed_event_get(&genesis.genesis_event_ref).await?
-    else {
-        anyhow::bail!("Agent MLS Genesis was withheld from its custodian")
-    };
-    let public = arkret_event_draft::pcr_public_blob_dependencies(&genesis.event)?;
-    ensure!(
-        public.len() == 2,
-        "Agent Genesis did not bind both public MLS originals"
-    );
-    for blob in public {
-        let data = sdk.blob_download(&blob, None).await?;
-        ensure!(blob.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&data)));
-        ensure!(
-            outsider
-                .get("/_arkret/self/blob/get")
-                .query(&[("blob_ref", blob.as_str())])
-                .send()
-                .await?
-                .status()
-                == StatusCode::NOT_FOUND,
-            "unrelated account could read Agent MLS material"
-        );
-    }
-    let metadata = sdk
-        .list_key_backups(&arkret_models_crypto::KeyBackupsListQuery {
-            agent_id: Some(first.agent_account.principal_id.clone()),
-            ..Default::default()
-        })
-        .await?;
-    ensure!(
-        metadata.active_series.account_id == first.agent_account
-            && metadata.active_series.control_realm_id == first.agent_pcr
-            && metadata
-                .backups
-                .iter()
-                .any(|b| b.backup_id == initial.packet.backup_id
-                    && b.ciphertext_digest == initial.packet.ciphertext_digest)
-            && metadata
-                .backups
-                .iter()
-                .all(|b| b.actor_id == initial.packet.actor_id),
-        "custodian list did not select only the Agent root series"
-    );
-    for selector in [None, Some(first.agent_account.principal_id.as_str())] {
-        let mut request = replacement.get("/_arkret/self/keys/backups");
-        if let Some(id) = selector {
-            request = request.query(&[("agent_id", id)]);
-        }
-        let own: arkret_models_crypto::KeysBackupsPage =
-            serde_json::from_value(expect_json(request, StatusCode::OK).await?)?;
-        ensure!(own.active_series == metadata.active_series && own.backups == metadata.backups);
-    }
-    ensure!(
-        replacement
-            .get("/_arkret/self/keys/backups")
-            .query(&[("agent_id", deployment.account.principal_id.as_str())])
-            .send()
-            .await?
-            .status()
-            == StatusCode::NOT_FOUND,
-        "runtime could select its controller's backup catalog"
+        originals.committed_events.contains(&first_authorization)
+            && prior.agent_id == first.agent_account.principal_id
+            && prior.verification_method == first.verification_method
+            && prior.public_key.key.as_str()
+                == arkret_canonical::base64url_encode(first.runtime_key.verifying_key().as_bytes())
     );
     ensure!(
         outsider
@@ -481,15 +394,8 @@ async fn exercise(
             .send()
             .await?
             .status()
-            == StatusCode::NOT_FOUND
-            && outsider
-                .get("/_arkret/self/keys/backups")
-                .query(&[("agent_id", first.agent_account.principal_id.as_str())])
-                .send()
-                .await?
-                .status()
-                == StatusCode::NOT_FOUND,
-        "a different controller could distinguish an Agent original or its backup catalog"
+            == StatusCode::NOT_FOUND,
+        "a different controller could distinguish an Agent original"
     );
     ensure!(
         inventory.actor_id == observed.replacement.actor_id

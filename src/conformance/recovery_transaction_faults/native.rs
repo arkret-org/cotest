@@ -611,7 +611,9 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             } else {
                 client
             };
-            let material = material.as_ref().context("missing accepted PCR material")?;
+            let material = material
+                .as_ref()
+                .context("missing PCR profile and business MLS originals")?;
             let first = crate::harness::heap_future(|| {
                 inventory::verify(
                     &client,
@@ -778,7 +780,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     rekeyed
                 }
             } else if many.is_some() {
-                json!({"inventory": second,"coverage":coverage.context("combined resume requires the complete PCR coverage")?,"root_blocks":65,"distinct_original_roots":1,"meta_pages":5,"before_restart":32,"after_restart":33,"fault_injection":"expire the completed identity recovery session before restart; use the issued replacement device for the remaining reads"})
+                json!({"inventory": second,"coverage":coverage.context("combined resume requires the verified PCR control prefix")?,"root_blocks":65,"distinct_original_roots":1,"meta_pages":5,"before_restart":32,"after_restart":33,"fault_injection":"expire the completed identity recovery session before restart; use the issued replacement device for the remaining reads"})
             } else if let Some(coverage) = coverage {
                 json!({"inventory":second,"coverage":coverage})
             } else {

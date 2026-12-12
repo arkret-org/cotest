@@ -51,10 +51,10 @@ async fn accepted_policy(member: &Member, event: &Event) -> Result<()> {
     verify_original(&original, member)
 }
 
-async fn verify_new_profile(
+async fn verify_new_originals(
     member: &Member,
     material: &Material,
-    root: &ContentRootBackupEntry,
+    epoch: &rekey::RecoveredEpoch,
     packet: &KeyBackup,
 ) -> Result<arkret_wire::EventId> {
     use arkret_event_draft::EventContentEnvelopesExt as _;
@@ -72,60 +72,103 @@ async fn verify_new_profile(
         expected_state_digest: Some(ActorProfileUpdatePayload::state_digest(&prior)?),
         patch,
     };
-    let mut event = private_event(
+    let event = private_event(
         member,
         &material.profile.require_realm_id().expect("Realm event"),
         EventKind::ProfileUpdate,
         serde_json::to_value(update)?,
     );
-    let endpoint = ContentEndpoint {
-        actor_id: member.actor.clone(),
-        endpoint: arkret_wire::EndpointId::Device {
-            device_id: member.device.clone(),
-        },
-        authorization_event_ref: member.authorize_event_id.clone(),
-        signature_key_base64url: arkret_canonical::base64url_encode(
-            member.key.verifying_key().to_bytes(),
-        ),
-    };
-    let clear = br#"{"note":"created after recipient rotation"}"#;
-    let header = crate::scenarios::_helpers::private_profile::seal(
-        &mut event, endpoint, root, packet, clear,
-    )?;
-    crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
-    let response = expect_json(
-        member
-            .client
-            .post("/_arkret/self/events")
-            .canonical_json(&arkret_wire::EventAdmissionSubmission::new(event.clone()))?,
-        reqwest::StatusCode::OK,
-    )
-    .await
-    .context("admit the replacement device's encrypted Profile update")?;
-    let commit: arkret_wire::StreamCommit = serde_json::from_value(response["commit"].clone())?;
-    commit.validate_content_address()?;
+    let commit = submit_original(member, &event)
+        .await
+        .context("admit the replacement device's public Profile update")?;
     let original = accepted_full_view(&member.client, &event.event_id).await?;
-    ensure!(
-        original.event == event && original.commit == commit && commit.event_ref == event.event_id
-    );
+    ensure!(original.event == event && original.commit == commit);
     verify_original(&original, member)?;
-    let slots = original.event.event_content_envelopes()?;
+    let root = &epoch.root;
+    let text = "Created after recipient rotation";
+    let clear = arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(text))?;
+    let strand = material.message.payload["strand_id"]
+        .as_str()
+        .context("original discussion Strand")?;
+    let (message, header) = publish_message(
+        member,
+        (strand, &material.message_grant),
+        epoch.producer.clone(),
+        root,
+        packet,
+        text,
+        epoch.sender.clone(),
+    )
+    .await?;
+    let slots = message.event_content_envelopes()?;
     let [slot] = slots.as_slice() else {
-        anyhow::bail!("missing original encrypted Profile update");
+        anyhow::bail!("missing original encrypted Message");
     };
     let open = |secret: &ContentRootSecret| {
         arkret_crypto::content_history::open_content(secret, &header, &slot.envelope.ciphertext)
     };
     ensure!(open(&root.root_base64url)? == clear);
     let old = arkret::ArkretMlsGroup::restore_from_state_record(&serde_json::from_slice(
-        &material.old_pcr_state,
+        &material.old_group_state,
     )?)?;
     let old_root = old.export_content_root(&material.root.root_context)?;
     ensure!(old_root == material.root.root_base64url);
     ensure!(open(&old_root).is_err());
     ensure!(old.export_content_root(&root.root_context).is_err());
     ensure!(open(&ContentRootSecret::new(material.owner.key.to_bytes())).is_err());
-    Ok(original.event.event_id)
+    Ok(message.event_id)
+}
+
+pub(super) async fn select_series(
+    member: &Member,
+    generation: u64,
+    series: &BackupSeriesId,
+    basis: BackupActiveSeriesState,
+) -> Result<()> {
+    ensure!(basis.account_id == member.account);
+    let (version, previous) = match basis.secret_storage {
+        BackupActiveSeriesPointer::Absent {} => (1, vec![]),
+        BackupActiveSeriesPointer::Active {
+            active_series_id,
+            series_pointer_version,
+        } => (series_pointer_version + 1, vec![active_series_id]),
+    };
+    let pointer = UnsignedKeyBackupActiveSeries::new(
+        member.actor.clone(),
+        BackupKind::SecretStorage,
+        series.clone(),
+        version,
+        previous,
+        basis.authority_commit_id,
+        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        member.method.clone(),
+        ControllerBackupTrustAnchor {
+            authorize_event_id: member.authorize_event_id.clone(),
+            generation_ref: generation,
+        },
+    )?;
+    let sig = member.key.sign(&pointer.signing_payload_bytes()?);
+    let pointer = pointer.attach_signature(
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
+            .map_err(anyhow::Error::msg)?,
+    )?;
+    let event = private_event(
+        member,
+        &basis.control_realm_id,
+        EventKind::KeyBackupActiveSeries,
+        serde_json::to_value(pointer)?,
+    );
+    let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        &member.client,
+        &member.account,
+        member.device.as_str(),
+        &event,
+    )
+    .await
+    .context("select the signed content root series")?;
+    let original = accepted_full_view(&member.client, &event.event_id).await?;
+    ensure!(original.commit == commit && original.event == event);
+    verify_original(&original, member)
 }
 
 pub(in super::super) async fn run(
@@ -134,7 +177,7 @@ pub(in super::super) async fn run(
     cut: &CommittedEventRef,
     generation: u64,
     authority: &recovery::RecoveryAuthority,
-    exported: &[ContentRootBackupEntry],
+    exported: &[rekey::RecoveredEpoch],
     station: &mut crate::harness::ArkretServer,
 ) -> Result<Value> {
     let sdk = member.client.sdk();
@@ -176,22 +219,25 @@ pub(in super::super) async fn run(
     accepted_policy(member, &event)
         .await
         .context("publish both recovery recipients")?;
-    let mut pcr = vec![material.root.clone()];
-    let mut other = Vec::new();
-    for root in exported {
-        if root.root_context.effective_scope == material.root.root_context.effective_scope {
-            pcr.push(root.clone());
-        } else {
-            other.push(root.clone());
-        }
-    }
+    let backed = exported
+        .iter()
+        .find(|e| e.root.root_context.genesis_event_ref == material.event.event_id)
+        .context("missing recovered message group")?;
+    let empty = exported
+        .iter()
+        .find(|e| e.root.root_context.genesis_event_ref == material.empty_group.event_id)
+        .context("missing recovered empty group")?;
+    let epochs = [material.root.clone(), backed.root.clone()];
     ensure!(
-        pcr.len() == 2 && other.len() == 1 && pcr[0].root_context.epoch < pcr[1].root_context.epoch
+        exported.len() == 2
+            && epochs[0].root_context.effective_scope == epochs[1].root_context.effective_scope
+            && epochs[0].root_context.epoch < epochs[1].root_context.epoch
+            && empty.root.root_context.effective_scope == material.empty_group.scope_ref
     );
     let series: BackupSeriesId =
         arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?;
     let mut packets: Vec<KeyBackup> = Vec::new();
-    for entries in [&pcr, &other] {
+    for entries in [epochs.as_slice(), std::slice::from_ref(&empty.root)] {
         let supersedes = match packets.last() {
             Some(previous) => Some((
                 previous.backup_id.clone(),
@@ -279,49 +325,11 @@ pub(in super::super) async fn run(
         .list_key_backups(&Default::default())
         .await?
         .active_series;
-    let BackupActiveSeriesPointer::Active {
-        active_series_id,
-        series_pointer_version,
-    } = basis.secret_storage
-    else {
-        anyhow::bail!("rekey did not select a current series");
-    };
-    let pointer = UnsignedKeyBackupActiveSeries::new(
-        member.actor.clone(),
-        BackupKind::SecretStorage,
-        series.clone(),
-        series_pointer_version + 1,
-        vec![active_series_id],
-        basis.authority_commit_id,
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-        member.method.clone(),
-        ControllerBackupTrustAnchor {
-            authorize_event_id: member.authorize_event_id.clone(),
-            generation_ref: generation,
-        },
-    )?;
-    let sig = member.key.sign(&pointer.signing_payload_bytes()?);
-    let pointer = pointer.attach_signature(
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
-            .map_err(anyhow::Error::msg)?,
-    )?;
-    let event = private_event(
-        member,
-        realm,
-        EventKind::KeyBackupActiveSeries,
-        serde_json::to_value(pointer)?,
+    ensure!(
+        basis.control_realm_id == *realm && basis.secret_storage.series_id().is_some(),
+        "rekey did not select a current series"
     );
-    let commit = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
-        &member.client,
-        &member.account,
-        member.device.as_str(),
-        &event,
-    )
-    .await
-    .context("select the complete replacement series")?;
-    let original = accepted_full_view(&member.client, &event.event_id).await?;
-    ensure!(original.commit == commit && original.event == event);
-    verify_original(&original, member)?;
+    select_series(member, generation, &series, basis).await?;
     let (_, final_event) = policy_event(member, &overlap, vec![new_key], realm)?;
     accepted_policy(member, &final_event)
         .await
@@ -360,8 +368,8 @@ pub(in super::super) async fn run(
         let list = sdk.list_key_backups(&Default::default()).await?;
         ensure!(list.active_series.secret_storage.series_id() == Some(&series));
     }
-    let protected = verify_new_profile(member, material, &pcr[1], &packets[0]).await?;
+    let protected = verify_new_originals(member, material, backed, &packets[0]).await?;
     Ok(
-        json!({"original_cut":cut,"rotated_series":series,"original_roots":3,"compacted_pcr_roots":2,"final_policy":final_event.event_id,"cold_reads":2,"protected_profile":protected,"old_snapshot_excluded":true}),
+        json!({"original_cut":cut,"rotated_series":series,"original_roots":3,"compacted_business_roots":2,"final_policy":final_event.event_id,"cold_reads":2,"protected_message":protected,"old_snapshot_excluded":true}),
     )
 }
