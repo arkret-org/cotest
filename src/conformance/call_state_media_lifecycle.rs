@@ -311,6 +311,7 @@ fn ready_call_state_payload(artifact: Option<CallRecordingArtifact>) -> CallStat
             from: CallRecordingState::Stopped,
             to: CallRecordingState::Ready,
             expected_commit_id: Some(pending_artifact_commit_id()),
+            timeout_basis: None,
             capture_metadata: Some(
                 artifact
                     .map(CallRecordingMetadata::ready)
@@ -613,6 +614,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
             from: CallTranscriptState::Stopped,
             to: CallTranscriptState::Ready,
             expected_commit_id: Some(pending_artifact_commit_id()),
+            timeout_basis: None,
             capture_metadata: Some(CallTranscriptMetadata {
                 artifact: Some(transcript_artifact),
                 key_ref: None,
