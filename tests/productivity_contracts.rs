@@ -80,7 +80,7 @@ fn productivity_registry_entries_are_present_and_exact() {
         "ak.snooze.v1:<target_key>",
         "ak.saved.v1:<collection_key>:<target_key>",
         "ak.draft.v1:<kind>:<target_key>:<slot_key>",
-        "ak.search.index_manifest.v1:<realm_key>",
+        "ak.search.index_manifest.v1:<scope_key>",
     ] {
         assert!(
             key_patterns.contains(expected),
@@ -218,7 +218,8 @@ fn private_account_data_keys_do_not_leak_raw_refs() {
         snooze_account_data_key(ns, target_ref).unwrap(),
         saved_account_data_key(ns, "Inbox", target_ref).unwrap(),
         draft_account_data_key(ns, DraftKind::Message, target_ref, "main").unwrap(),
-        search_index_manifest_account_data_key(ns, &realm_id).unwrap(),
+        search_index_manifest_account_data_key(ns, &arkret_wire::ScopeRef::Realm { realm_id })
+            .unwrap(),
     ];
     for key in keys {
         validate_private_account_data_key(&key).unwrap();
