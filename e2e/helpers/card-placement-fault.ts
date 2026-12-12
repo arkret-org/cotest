@@ -1,7 +1,7 @@
 import { readOutboundVaults } from "./outbound-vault";
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, retypeEventDerivedId } from "./coland-api";
-import { decodeIngressEvents } from "./event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "./event-ingress";
 
 export type CardPlacementFault = "card-before-send" | "card-create-response-lost" | "card-move-response-lost";
 
@@ -18,7 +18,7 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
   const selected = (request: Request) => {
     if (request.method() !== "POST" || !submit(new URL(request.url()))) return [];
     return decodeIngressEvents(request.postData(), { context: "card placement recovery" }).filter(event => {
-      if (event.realm_id !== realm) return false;
+      if (!eventIsInRealm(event, realm)) return false;
       if (event.kind === "ak.strand.create") {
         const object = event.payload?.object as { tracks?: { synthesis?: { profile?: string } } } | undefined;
         if (object?.tracks?.synthesis?.profile !== "kanban_card") return false;

@@ -11,7 +11,7 @@ import type { Page, Locator, APIRequestContext, Request, Route } from "../../hel
 import { coauthBaseUrl, colandBaseUrl, mockEmailBaseUrl, requiredEnv } from "../../helpers/env";
 import { grantInviteConsentArkret, deliverInviteWithConsentGrant } from "../../helpers/contact-api";
 import { assertAuthoritySubmitOutcome, buildCapabilityGrantEnvelope, canonicalJson, grantCapabilityEventApi, rawSubmitSignedEventApi, refreshEventEnvelopeProof, resolveDefaultStrandId, retypeEventDerivedId, signedEventEnvelope, wireErrCode } from "../../helpers/coland-api";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { openDpopUserPageFromSession, registeredSubjectIdentityControl, type JointUserPage } from "../../helpers/users";
 import { createHash } from "node:crypto";
 import { ProvisioningBridge } from "../../helpers/provisioning-bridge";
@@ -96,7 +96,7 @@ async function confirm(page: Page, panel: Locator, realm: string, account: unkno
   const published = page.waitForResponse(response => {
     const request = response.request();
     if (request.method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
-    return decodeIngressEvents(request.postData()).some(event => event.realm_id === realm && event.kind === "ak.capability.grant");
+    return decodeIngressEvents(request.postData()).some(event => eventIsInRealm(event, realm) && event.kind === "ak.capability.grant");
   }, { timeout: 180_000 });
   await panel.locator(".owned-agent-confirm-authority").click();
   const response = await published;
@@ -354,7 +354,7 @@ async function savePolicyEditor(user: JointUserPage, editor: Locator, realm: str
   const response = user.page.waitForResponse(response => {
     if (response.request().method() !== "POST" || new URL(response.url()).pathname !== "/_arkret/self/events") return false;
     return decodeIngressEvents(response.request().postData()).some(event =>
-      event.kind === "ak.policy.set" && event.realm_id === realm && event.payload?.policy_id === id);
+      event.kind === "ak.policy.set" && eventIsInRealm(event, realm) && event.payload?.policy_id === id);
   }, { timeout: 180_000 });
   await expect(editor.locator(".agent-policy-save")).toBeEnabled();
   await editor.locator(".agent-policy-save").click();

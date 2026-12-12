@@ -10,7 +10,7 @@ import type { JointUserPage } from "./users";
 import { expect, test, operationSelector, isDirectAdmissionOutcomeReason } from "./arkret-test";
 import type { Page, Response, Request, APIRequestContext } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, authHeaders, canonicalJson, readCommitStreamHeadApi, readCommitStreamCutApi, scanRealmStreamApi, sdkEventDerivedIds, sha256CanonicalJson, rawSignedEventEnvelope, wireErrCode } from "./coland-api";
-import { decodeEventIngressBody, ingressEvents, type IngressEvent } from "./event-ingress";
+import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents, type IngressEvent } from "./event-ingress";
 import { readFile, writeFile, rename, rm } from "node:fs/promises";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -72,7 +72,7 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
     if (request.method() !== "POST" || url.pathname !== "/_arkret/self/events" || url.origin !== new URL(source.station).origin) return;
     const body = request.postDataJSON();
     const rows = decodeEventIngressBody(body, { context: "Direct Chat send diagnostic" });
-    const selected = rows.map(row => row.event).filter(event => event.kind === "ak.message.create" && event.realm_id === realm && event.payload?.strand_id === strandId);
+    const selected = rows.map(row => row.event).filter(event => event.kind === "ak.message.create" && eventIsInRealm(event, realm) && event.payload?.strand_id === strandId);
     if (!selected.length) return;
     require(selected.length === 1 && rows.length === 1 && body.event && !body.unit_kind && !body.commit_event,
       "message_submission_branch_mismatch");
@@ -117,7 +117,7 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
       const commit = outcome.commit as Record<string, unknown>;
       const keys = ["commit_id", "realm_id", "stream_ref", "stream_position", "previous_commit_ref", "event_ref", "governance_generation", "authority_ref", "committed_at", "signature"];
       require(keys.every(key => key in commit) && Object.keys(commit).every(key => keys.includes(key) || key === "producer_signer_fact_digest"), "commit_closed_shape_mismatch");
-      require(commit.realm_id === realm && commit.event_ref === event.event_id && canonicalJson(commit.stream_ref) === canonicalJson({ kind: "realm", realm_id: realm }), "accepted_scope_pairing_failed");
+      require(commit.event_ref === event.event_id && canonicalJson(commit.stream_ref) === canonicalJson({ kind: "realm", realm_id: realm }), "accepted_scope_pairing_failed");
       require(typeof commit.stream_position === "number" && Number.isSafeInteger(commit.stream_position) && commit.stream_position >= 0, "accepted_integer_pairing_failed");
       uint64Decimal(commit.governance_generation);
       require(sdkEventDerivedIds(event).event_id === event.event_id, "event_content_id_mismatch");
@@ -682,7 +682,7 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
     const replaced = await replacing;
     expect(replaced.ok(), "selected Chat participation must be accepted").toBeTruthy();
     const request = replaced.request().postDataJSON();
-    expect(request.target_scope).toEqual({ kind: "strand", realm_id: created.realm_id, strand_id: id });
+    expect(request.target_scope).toEqual({ kind: "strand", realm_id: requireEventRealmId(created), strand_id: id });
     expect(request.expected_version).toBe("0");
     expect(request.selection).toEqual({
       message_creation_allowed: true, reaction_addition_allowed: false, reaction_removal_allowed: false,
@@ -896,7 +896,7 @@ type DirectStructureProof = { request: APIRequestContext; token: string; agentId
 export async function rejectDirectStructureEvent(proof: DirectStructureProof, template: IngressEvent,
   name: string, kind: string, payload: Record<string, unknown>, reason?: string,
   sender?: { token: string; server?: ColandKey; actor?: ActorId; scope?: Record<string, unknown>; currentToken?: () => Promise<string> }) {
-  const realm = template.realm_id!;
+  const realm = requireEventRealmId(template);
   const snapshot = () => readDirectCurrentSnapshot(proof, realm);
   const beforeHead = await readCommitStreamHeadApi(proof.request, proof.token, realm);
   expect(beforeHead, "refusal must have a real observer's accepted head").toBeDefined();
@@ -984,7 +984,7 @@ export async function directStructureLifecycleGate(alice: Page, bob: Page, proof
     expect(accepted.payload?.space_id).toBe(topicId);
     await test.info().attach("direct-positive-active-participant-after-peer-leave", {
       body: Buffer.from(JSON.stringify({ event_id: accepted.event_id, actor_id: accepted.actor_id,
-        realm_id: accepted.realm_id, target_space_id: topicId, inactive_participant: chat.actor_id,
+        realm_id: requireEventRealmId(accepted), target_space_id: topicId, inactive_participant: chat.actor_id,
         actor_membership_active_join: true, stable_pair_retained_after_peer_leave: true })),
       contentType: "application/json",
     });
@@ -1014,7 +1014,7 @@ async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: str
     expect(outcome.status).toBe("committed");
     assertAuthoritySubmitOutcome(outcome, event, `watch ${level}`);
     const commit = outcome.commit as Record<string, unknown>;
-    expect(commit.stream_ref).toEqual({ kind: "realm", realm_id: event.realm_id });
+    expect(commit.stream_ref).toEqual(event.scope_ref);
     expect(typeof commit.commit_id).toBe("string");
     acceptedCut = { stream_ref: commit.stream_ref as CommitStreamHead["stream_ref"],
       stream_position: commit.stream_position as number, commit_id: commit.commit_id as string };
@@ -1409,7 +1409,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   const watchViewers = [{ token: proof!.token, server: undefined }, ...(proof!.peer ? [proof!.peer] : [])];
   const observedWatchCuts = await Promise.all(watchViewers.map(viewer =>
     waitForAcceptedDirectCut(() => readCommitStreamCutApi(
-      proof!.request, viewer.token, chat.realm_id!, watchCut.commit_id, { server: viewer.server }), watchCut)));
+      proof!.request, viewer.token, requireEventRealmId(chat), watchCut.commit_id, { server: viewer.server }), watchCut)));
   await test.info().attach("signal-baseline-after-accepted-watch", {
     body: JSON.stringify({ watch_event_id: bobWatch.event_id, observed_cuts: observedWatchCuts,
       acknowledged_cut_observed: true }), contentType: "application/json",
@@ -1453,7 +1453,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
       });
     });
   }
-  await assertWrongPlaintextStrand(alice, bob, chat.realm_id!, chatId, proof!);
+  await assertWrongPlaintextStrand(alice, bob, requireEventRealmId(chat), chatId, proof!);
   const classified = await structureWrite(alice, "place", "ak.strand.update", undefined, topicId);
   expect(classified.payload?.strand_id).toBe(chatId);
   expect(classified.payload?.expected_state_digest).toMatch(/^sha256:[a-f0-9]{64}$/);
@@ -1529,7 +1529,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     await expect(option).toContainText(secondTopicName);
     await expect(option).not.toContainText("(archived)");
   }
-  const rawEntries = (await readDirectCurrentSnapshot(proof!, migrated.realm_id!)).current_state_entries as Array<{ selector: { kind: string; strand_id?: string }; value: unknown }>;
+  const rawEntries = (await readDirectCurrentSnapshot(proof!, requireEventRealmId(migrated))).current_state_entries as Array<{ selector: { kind: string; strand_id?: string }; value: unknown }>;
   const exactChat = rawEntries.filter(row => row.selector.kind === "strand" && row.selector.strand_id === chatId);
   expect(exactChat).toHaveLength(1);
   await rejectDirectStructureEvent(proof!, migrated, "classify-archived-topic", "ak.strand.update", {
@@ -1662,7 +1662,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     if (sender === alice) {
       await expect(bob.locator(".direct-structure").getByRole("combobox", { name: "Chat", exact: true })
         .locator(`option[value=${JSON.stringify(chatId)}]`)).toContainText(/\d+ unread/, { timeout: 90_000 });
-      await openDirectChatNotification(bob, chat.realm_id!, chatId);
+      await openDirectChatNotification(bob, requireEventRealmId(chat), chatId);
     }
     await expect(recipient.locator(".chat-message").filter({ hasText: text })).toBeVisible({ timeout: 90_000 });
     for (const device of extraDevices) {

@@ -8,7 +8,7 @@ import { test, expect, type JointUsersFixture } from "../../helpers/joint-fixtur
 import type { APIRequestContext, Browser, Page, Response } from "@playwright/test";
 import { requestContactArkret, respondContactArkret, resolvePrincipalLocator, tombstoneContactArkret } from "../../helpers/contact-api";
 import { accountActorId, assertAuthoritySubmitOutcome, canonicalJson, createRealmApi, resolveDefaultStrandId, scanRealmStreamApi, sdkEventDerivedObjectId, signedEventEnvelope, submitSignedEventApi } from "../../helpers/coland-api";
-import { decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, requireEventRealmId, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
 
 import { approvePairingLinkOnAuthorizedDevice, createDpopUserSession, selfPathHeadersForDpopSession } from "../../helpers/users";
@@ -651,7 +651,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         const request = response.request();
         if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return undefined;
         return ingressEvents(decodeEventIngressBody(request.postDataJSON())).find(event =>
-          event.kind === "ak.message.create" && event.realm_id === exchangeRealm && event.payload?.strand_id === exchangeStrand);
+          event.kind === "ak.message.create" && eventIsInRealm(event, exchangeRealm) && event.payload?.strand_id === exchangeStrand);
       };
       let frozenSubmission: string | undefined;
       const [response] = await Promise.all([
@@ -725,7 +725,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         expect(withdrawn.state).toBe("tombstoned");
       } else {
         const event = signedEventEnvelope({ actorId: author.actor_id as ReturnType<typeof accountActorId>,
-          realmId: author.realm_id!, kind: "ak.member.state",
+          realmId: requireEventRealmId(author), kind: "ak.member.state",
           authorizationRef: author.authorization_ref as string, semanticRefs: author.semantic_refs as Array<Record<string, unknown>>,
           proofVerificationMethod: (author.producer_proof as { verification_method: string }).verification_method,
           payload: { member_id: author.actor_id, membership: "leave", reason: "self_leave" },

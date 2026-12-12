@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, test, type Page, type Browser, type APIRequestContext, type TestInfo } from "../../helpers/arkret-test";
 import { accountActorId, assertAuthoritySubmitOutcome, canonicalJson, sdkEventDerivedObjectId, wireErrCode } from "../../helpers/coland-api";
-import { decodeIngressEvents, type IngressEvent } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents, type IngressEvent } from "../../helpers/event-ingress";
 import { colandServiceId, configuredServerCount, type ColandKey } from "../../helpers/env";
 import { prepareBrowserNetworkOutage } from "../../helpers/browser-network-outage";
 import { openRegisteredUserPage } from "../../helpers/users";
@@ -31,13 +31,13 @@ type Cut = { members: Set<string>; covered: boolean; epoch: string; revision: st
 async function admitted(page: Page, kind: string, realm: string, action: () => Promise<unknown>) {
   const pending = page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/_arkret/self/events"
-    && decodeIngressEvents(response.request().postData()).some(event => event.kind === kind && event.realm_id === realm),
+    && decodeIngressEvents(response.request().postData()).some(event => event.kind === kind && eventIsInRealm(event, realm)),
   { timeout: 240_000 });
   const [response] = await Promise.all([pending, action()]);
   const outcome = await response.json();
   expect(response.status(), `${kind} refusal=${wireErrCode(outcome) || "none"}`).toBe(200);
   expect(outcome.status).toBe("committed");
-  const event = decodeIngressEvents(response.request().postData()).find(event => event.kind === kind && event.realm_id === realm)!;
+  const event = decodeIngressEvents(response.request().postData()).find(event => event.kind === kind && eventIsInRealm(event, realm))!;
   assertAuthoritySubmitOutcome(outcome, event, `cross-station relief ${kind}`);
   return event;
 }
@@ -110,7 +110,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
           page.on("request", request => {
             if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return;
             for (const event of decodeIngressEvents(request.postData())) {
-              if (event.kind === invitationAcceptKind && event.realm_id === realm) invitationIntents.add(String(event.event_id));
+              if (event.kind === invitationAcceptKind && eventIsInRealm(event, realm)) invitationIntents.add(String(event.event_id));
             }
           });
           const transport = await prepareBrowserNetworkOutage(page);
@@ -250,7 +250,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
     const held = new Promise<boolean>(resolve => { releaseHeld = resolve; });
     let armed = true;
     await bob.page.page.route(url => url.pathname === "/_arkret/self/events", async route => {
-      const event = decodeIngressEvents(route.request().postData()).find(event => event.kind === "ak.message.create" && event.realm_id === realm);
+      const event = decodeIngressEvents(route.request().postData()).find(event => event.kind === "ak.message.create" && eventIsInRealm(event, realm));
       if (!armed || !event) { await route.continue(); return; }
       armed = false; heldEvent = event; captureHeld();
       if (await held) await route.continue(); else await route.abort("aborted");

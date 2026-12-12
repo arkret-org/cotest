@@ -1,3 +1,4 @@
+import { eventIsInRealm } from "../../helpers/event-ingress";
 import { expect, test, type Page, type Response } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 // The mock_email delivery boundary supplies the verification code; registration stays in the UI.
@@ -228,7 +229,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
               if (faultKind === event.kind) interruptedRequests.push(outgoing.postData()!);
             }
           }
-          if (event?.realm_id !== realmId) return;
+          if (!event || !eventIsInRealm(event, realmId)) return;
           if (["ak.strand.create", "ak.realm.set_default_strand", "ak.mls.genesis"].includes(String(event.kind))) {
             initializationRequests.push({ kind: String(event.kind), raw: outgoing.postData()!, event });
           }
@@ -242,7 +243,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
             const event = primaryEvent(body);
             const matchesRealm = event?.kind === "ak.realm.create"
               ? String(event.event_id).replace(/^ak:event:/, "ak:realm:") === realmId
-              : event?.realm_id === realmId;
+              : eventIsInRealm(event, realmId);
             if (event?.kind !== faultKind || !matchesRealm) { await route.continue(); return; }
             if (!lostResponse) {
               const accepted = await route.fetch();

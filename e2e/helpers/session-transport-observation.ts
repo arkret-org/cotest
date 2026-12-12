@@ -141,11 +141,11 @@ export function assertAcceptedRealmScanAlignment(
   for (const [position, event] of scan.events.entries()) {
     const commit = scan.commits[position];
     const stream = commit?.stream_ref as Record<string, unknown> | null | undefined;
-    let eventRealm = event?.realm_id;
+    const scope = event?.scope_ref as Record<string, unknown> | null | undefined;
+    let eventRealm = scope?.kind === "realm" ? scope.realm_id : undefined;
     if (event?.kind === "ak.realm.create") {
       // Realm genesis cannot name itself in its digest preimage. The existing
       // SDK oracle reconstructs the typed Event and derives both exact ids.
-      const scope = event.scope_ref as Record<string, unknown> | null | undefined;
       if (position !== 0 || Object.hasOwn(event, "realm_id")
         || !scope || typeof scope !== "object"
         || Object.keys(scope).join(",") !== "kind" || scope.kind !== "realm_genesis") {
@@ -159,7 +159,7 @@ export function assertAcceptedRealmScanAlignment(
     }
     if (!event || !commit || typeof event.event_id !== "string" || typeof commit.commit_id !== "string"
       || eventIds.has(event.event_id) || commitIds.has(commit.commit_id)
-      || eventRealm !== realm || commit.realm_id !== realm
+      || eventRealm !== realm
       || commit.event_ref !== event.event_id || commit.stream_position !== position
       || !stream || typeof stream !== "object"
       || Object.keys(stream).sort().join(",") !== "kind,realm_id"

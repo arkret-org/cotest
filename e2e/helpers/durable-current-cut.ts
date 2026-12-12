@@ -11,6 +11,7 @@ export async function waitForDurableCurrentCut(page: Page, acknowledged: CommitS
       || !Number.isSafeInteger(acknowledged.stream_position) || acknowledged.stream_position < 0) {
     throw new Error("durable current readiness requires an acknowledged Realm head");
   }
+  const realm = acknowledged.stream_ref.realm_id;
   let observed: CommitStreamHead | null = null;
   await expect.poll(async () => {
     // Validate and project inside the browser. No arbitrary hook output leaves
@@ -42,7 +43,7 @@ export async function waitForDurableCurrentCut(page: Page, acknowledged: CommitS
           || head.stream_position < 0) return null;
       return { stream_ref: { kind: "realm" as const, realm_id: realm },
         stream_position: head.stream_position, commit_id: head.commit_id };
-    }, { realm: acknowledged.stream_ref.realm_id });
+    }, { realm });
     if (observed === null || observed.stream_position < acknowledged.stream_position) return false;
     // A verified later head covers this accepted prefix in the same ordered
     // stream. Equal positions must retain the exact original Commit identity.

@@ -365,7 +365,6 @@ async function grantManagedActorActions(request: APIRequestContext, token: strin
   expect(material.current_states).toHaveLength(parentIds.length);
   for (const current of material.current_states) {
     expect(current.status).toBe("present");
-    expect(current.realm_id).toBe(realmId);
     expect(uint64Value(current.governance_generation)).toBeGreaterThanOrEqual(0n);
     expect(current.effective_stream_head.stream_ref).toEqual(effectiveScope);
     expect(current.current_state.source_stream_ref).toEqual(effectiveScope);
@@ -389,7 +388,7 @@ async function grantManagedActorActions(request: APIRequestContext, token: strin
       ...(expiries.length ? [{constraint_kind:"temporal" as const,constraint_subkind:"window" as const,effect:"allow" as const,evaluation_class:"stateless" as const,not_before:createdAt,expires_at:expiries.sort()[0]}] : []),
     ],
   };
-  const unsigned={actor_id:service,realm_id:realmId,kind:"ak.capability.grant",created_at:canonicalEventTimestamp(),scope_ref:effectiveScope,applet_id:signed.applet_package.applet_id,authorization_ref:parentIds[0],payload:{grant}};
+  const unsigned={actor_id:service,kind:"ak.capability.grant",created_at:canonicalEventTimestamp(),scope_ref:effectiveScope,applet_id:signed.applet_package.applet_id,authorization_ref:parentIds[0],payload:{grant}};
   const event={...unsigned,event_id:sdkEventDerivedIds(unsigned).event_id};
   const signedEvent={...event,producer_proof:appletEventProof(appletProducerKeyRef(signed),event,signed.service_signing_private_key)};
   const outcome=await deliverAppletEvents(request,signed,[signedEvent],typedId("operation"));
@@ -409,7 +408,6 @@ function serviceProxyManagedActorEvent(args: {
 }): Record<string, unknown> {
   const unidentified = {
     kind: args.kind,
-    realm_id: args.realmId,
     scope_ref: { kind: "realm", realm_id: args.realmId },
     actor_id: args.actorId,
     executed_by: serviceActorId(args.signed.applet_package.service_id),
@@ -503,7 +501,7 @@ async function submitManagedActorCreation(
   expect(response.status(),text).toBe(200);
   const outcome=JSON.parse(text);
   expect(["committed","duplicate"],text).toContain(outcome.status);
-  expect(outcome.commit).toMatchObject({event_ref:event.event_id,realm_id:event.realm_id,stream_ref:event.scope_ref});
+  expect(outcome.commit).toMatchObject({event_ref:event.event_id,stream_ref:event.scope_ref});
   return outcome.commit;
 }
 

@@ -1,3 +1,4 @@
+import { eventIsInRealm } from "../../helpers/event-ingress";
 // Real product attachment selection, durable preparation, upload, send and receive.
 import { createHash } from "node:crypto";
 import { publicScreenshot } from "../../helpers/screenshots";
@@ -393,7 +394,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       if (req.method() !== "POST" || new URL(req.url()).pathname !== "/_arkret/self/events") return;
       const body = req.postDataJSON();
       const event = body.event ?? body.submission?.event;
-      if (event?.kind === "ak.message.create" && event.realm_id === realm) create = event;
+      if (event?.kind === "ak.message.create" && eventIsInRealm(event, realm)) create = event;
     });
     await alice.sendTimelineMessage(realm, marker);
     await expect.poll(() => create?.payload?.blob_refs ?? [], {timeout: 60_000}).toContain(before.blobRef);

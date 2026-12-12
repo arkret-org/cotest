@@ -1,5 +1,5 @@
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { contactMessage } from "../../helpers/contact-product-ui";
 // Contact graph across Stations (server1/server2 federation).
 //
@@ -74,7 +74,7 @@ async function sendCrossStationEncrypted(user: JointUserPage, recoveryKey: strin
   await expect(page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });
   const realm = new URL(page.url()).pathname.split("/").map(decodeURIComponent).find(value => value.startsWith("ak:realm:"));
   expect(realm).toBeTruthy();
-  const isOriginal = (event: { kind?: string; realm_id?: string }) => event.kind === "ak.message.create" && event.realm_id === realm;
+  const isOriginal = (event: { kind?: string }) => event.kind === "ak.message.create" && !!realm && eventIsInRealm(event, realm);
   const submitted = page.waitForResponse(response => {
     const outgoing = response.request();
     return outgoing.method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"

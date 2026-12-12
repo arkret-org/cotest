@@ -2415,7 +2415,7 @@ async function verifyAcceptedSiblingAuthorization(
   const view = await expectJsonOk<{
     event?: {
       kind?: string;
-      realm_id?: string;
+      scope_ref?: { kind: string; realm_id?: string };
       actor_id?: { kind?: string; account_id?: unknown };
       payload?: Record<string, unknown>;
       producer_proof?: { verification_method?: string };
@@ -2428,7 +2428,7 @@ async function verifyAcceptedSiblingAuthorization(
   const payload = event?.payload ?? {};
   const proof = args.targetProof;
   expect(event?.kind).toBe("ak.device.authorize");
-  expect(event?.realm_id).toBe(args.principalControlRealmId);
+  expect(event?.scope_ref).toEqual({ kind: "realm", realm_id: args.principalControlRealmId });
   expect(event?.actor_id?.kind).toBe("account");
   expect(canonicalJson(event?.actor_id?.account_id ?? null)).toBe(
     canonicalJson(proof.account_id),

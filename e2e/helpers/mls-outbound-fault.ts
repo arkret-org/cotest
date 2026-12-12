@@ -1,5 +1,5 @@
 import { expect, type Page, type Request, type Route } from "@playwright/test";
-import { decodeIngressEvents } from "./event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "./event-ingress";
 
 export type MlsOutboundFault = "commit-response-lost" | "welcome-before-durable" | "welcome-response-lost" | "retryable-unavailable";
 
@@ -23,7 +23,7 @@ export async function installMlsOutboundFault(
   const selected = (request: Request) => {
     if (request.method() !== "POST" || !isSubmit(new URL(request.url()))) return [];
     const events = decodeIngressEvents(request.postData(), { context: "MLS outbound fault" })
-      .filter((event) => event.realm_id === realmId && event.kind === kind);
+      .filter((event) => eventIsInRealm(event, realmId) && event.kind === kind);
     if (events.length > 0) {
       const submission = request.postDataJSON();
       expect(submission.commit_event).toBeTruthy();

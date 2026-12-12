@@ -181,7 +181,7 @@ export async function discoverRealmAuthorityRootRef(
   }
   expect(genesis.kind).toBe("ak.realm.create");
   expect(sdkEventDerivedIds(genesis).realm_id).toBe(realmId);
-  expect(commit.realm_id).toBe(realmId);
+  expect(commit.stream_ref).toEqual({ kind: "realm", realm_id: realmId });
   expect(commit.stream_position).toBe(0);
   assertAuthoritySubmitOutcome({ status: "committed", commit }, genesis,
     "resolve capability grant Realm genesis");
@@ -3267,20 +3267,16 @@ function peerCommittedReplicationBody(
   return { branch: "committed_replication", replications };
 }
 
-// realm-and-space.md §2.5.0: the genesis `ak.realm.create` omits the envelope
-// `realm_id` and carries `scope_ref = {"kind":"realm_genesis"}`; its Realm is
-// `retype(event_id, "realm")`. Every other Event names its Realm explicitly.
 function replicatedEventRealmId(event: Record<string, unknown>): unknown {
-  const scopeRef = event.scope_ref as { kind?: unknown } | undefined;
+  const scopeRef = event.scope_ref as { kind?: unknown; realm_id?: unknown } | undefined;
   if (
     event.kind === "ak.realm.create" &&
-    event.realm_id === undefined &&
     scopeRef?.kind === "realm_genesis" &&
     typeof event.event_id === "string"
   ) {
     return retypeEventDerivedId(event.event_id, "realm");
   }
-  return event.realm_id;
+  return scopeRef?.kind === "realm" || scopeRef?.kind === "realm_control" ? scopeRef.realm_id : undefined;
 }
 
 function signedFederationPushHeaders(

@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, type Response } from "@playwright/test";
 import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from "./coland-api";
-import { decodeEventIngressBody, ingressEvents } from "./event-ingress";
+import { eventIsInRealm, decodeEventIngressBody, ingressEvents } from "./event-ingress";
 
 export function newBoardTrigger(page: Page): Locator {
   return page.locator(".realm-row-actions-panel:visible").getByRole("button", { name: "New Board", exact: true });
@@ -159,7 +159,7 @@ export async function addBoardList(page: Page, title: string): Promise<Locator> 
     const request = response.request();
     if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return undefined;
     return ingressEvents(decodeEventIngressBody(request.postDataJSON())).find(event =>
-      event.kind === "ak.space.create" && event.realm_id === realmId
+      event.kind === "ak.space.create" && eventIsInRealm(event, realmId)
       && (event.payload?.object as Record<string, unknown> | undefined)?.kind === "list");
   };
   let frozenSubmission: string | undefined;

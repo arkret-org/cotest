@@ -1,3 +1,4 @@
+import { eventIsInRealm } from "./event-ingress";
 import { isDeepStrictEqual } from "node:util";
 import type { scanRealmStreamApi } from "./coland-api";
 
@@ -33,7 +34,7 @@ export function contentHistoryProof(
       && event.event_id === granted.recipient_key_event_ref);
     if (!originalRequest) continue;
     const requested = originalRequest.payload as Record<string, any>;
-    requireFact([source, originalRequest, grant].every(event => event.realm_id === expected.realmId),
+    requireFact([source, originalRequest, grant].every(event => eventIsInRealm(event, expected.realmId)),
       "Content history originals must belong to the exact Realm");
     requireFact(isDeepStrictEqual(originalRequest.actor_id, expected.recipientActor)
       && isDeepStrictEqual(grant.actor_id, expected.issuerActor), "Content history request and grant must have the exact authors");

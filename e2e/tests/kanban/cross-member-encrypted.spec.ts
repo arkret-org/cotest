@@ -10,7 +10,7 @@ import { observeRequestCost } from "../../helpers/request-cost";
 import { acceptPrivateRealmInvitation } from "../../helpers/private-realm-invitation";
 import { waitForDurableCurrentCut } from "../../helpers/durable-current-cut";
 import type { CommitStreamHead } from "../../helpers/generated/spec-wire-objects";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { installSubscriptionCut, isHttpSubscriptionPath } from "../../helpers/subscription-cut";
 import os from "node:os";
 import { readFileSync } from "node:fs";
@@ -334,7 +334,7 @@ async function waitForOriginalCreatorReady(
     expect(readyIndex.length).toBe(1);
     expect(canonicalJson(readyIndex[0]) === canonicalJson(receipt)).toBe(true);
     const winners = record.queue_items.filter((item: Record<string, any>) =>
-      item.submission.request.event?.kind === "ak.mls.genesis" && item.submission.request.event.realm_id === realmId);
+      item.submission.request.event?.kind === "ak.mls.genesis" && eventIsInRealm(item.submission.request.event, realmId));
     expect(winners.length, "one original Genesis queue winner").toBe(1);
     expect(winners[0].submission.event_id === genesis.event_id).toBe(true);
     expect(winners[0].status).toBe("committed");
@@ -833,9 +833,9 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       const payload = route.request().postDataJSON() as Record<string, any>;
       const create = payload.events?.[0]?.event;
       if (payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.realm_id.replace("ak:realm:", "ak:event:"))) {
+        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
         const record = (await readCreatorRecords(creator.page)).find(
-          (value) => value.intent.effective_scope.realm_id === payload.event.realm_id,
+          (value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id,
         );
         expect(record, "Genesis submission must retain its formal durable creator record").toBeDefined();
         submittedGenesisIds.add(payload.event.event_id);
@@ -866,22 +866,22 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         expect(creatorDeviceAuthority.projection.authorized_generation_ref).toEqual(expect.any(Number));
         expect(creatorDeviceAuthority.projection.authorized_generation_ref).toBe(creatorDeviceAuthority.generation.current_device_generation_ref);
         expect(pin.genesis_absence.current_state_entries.some(
-          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.realm_id,
+          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(false);
         expect(record!.accepted_create.accepted_event).toEqual(record!.intent.signed_scope_create_unit.events[0].event);
         expect(record!.accepted_create.covering_commit.event_ref).toBe(record!.intent.scope_create_event_id);
-        expect(record!.genesis_absence.realm_id).toBe(payload.event.realm_id);
+        expect(record!.genesis_absence.realm_id).toBe(payload.event.scope_ref.realm_id);
         expect(record!.genesis_absence.visible_stream_heads.some(
-          (head: Record<string, any>) => head.stream_ref.kind === "realm" && head.stream_ref.realm_id === payload.event.realm_id,
+          (head: Record<string, any>) => head.stream_ref.kind === "realm" && head.stream_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(true);
         expect(record!.genesis_absence.current_state_entries.some(
-          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.realm_id,
+          (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(false);
       }
       if (rejectionActive && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.realm_id.replace("ak:realm:", "ak:event:"))) {
-        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.realm_id)!;
-        cutRealmId = payload.event.realm_id;
+        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
+        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
+        cutRealmId = payload.event.scope_ref.realm_id;
         intentAtCut = record.intent;
         epochUnitAtCut = record.epoch_zero;
         signedGenesisAtCut = record.queued_genesis;
@@ -894,9 +894,9 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         return;
       }
       if (competingGenesisWins && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.realm_id.replace("ak:realm:", "ak:event:"))) {
-        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.realm_id)!;
-        cutRealmId = payload.event.realm_id;
+        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
+        const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
+        cutRealmId = payload.event.scope_ref.realm_id;
         intentAtCut = record.intent;
         epochUnitAtCut = record.epoch_zero;
         signedGenesisAtCut = record.queued_genesis;
@@ -914,15 +914,15 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         return;
       }
       if (genesisCutActive && payload.event?.kind === "ak.mls.genesis"
-        && submittedCreateIds.has(payload.event.realm_id.replace("ak:realm:", "ak:event:"))) {
+        && submittedCreateIds.has(payload.event.scope_ref.realm_id.replace("ak:realm:", "ak:event:"))) {
         submittedGenesisIds.add(payload.event.event_id);
         if (!acceptedGenesisAtCut) {
-          const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.realm_id)!;
+          const record = (await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === payload.event.scope_ref.realm_id)!;
           const response = await route.fetch();
           expect(response.ok()).toBe(true);
           acceptedGenesisAtCut = await response.json();
           assertAuthoritySubmitOutcome(acceptedGenesisAtCut!, payload.event, "accepted Genesis response loss");
-          cutRealmId = payload.event.realm_id;
+          cutRealmId = payload.event.scope_ref.realm_id;
           intentAtCut = record.intent;
           epochUnitAtCut = record.epoch_zero;
           signedGenesisAtCut = record.queued_genesis;
@@ -930,7 +930,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         await route.abort("connectionfailed");
         return;
       }
-      if (payload.event?.kind === "ak.mls.genesis" && payload.event.realm_id === cutRealmId) {
+      if (payload.event?.kind === "ak.mls.genesis" && payload.event.scope_ref.realm_id === cutRealmId) {
         submittedGenesisIds.add(payload.event.event_id);
       }
       if (create?.kind === "ak.realm.create") {
@@ -1639,13 +1639,13 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             const request = response.request();
             if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
             const event = request.postDataJSON()?.event;
-            return event?.realm_id === realmId && event?.kind === "ak.space.create" && event.payload?.object?.kind === "board";
+            return eventIsInRealm(event, realmId) && event?.kind === "ak.space.create" && event.payload?.object?.kind === "board";
           }, { timeout: 120_000 });
           const listReceipt = alicePage.page.waitForResponse(response => {
             const request = response.request();
             if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
             const event = request.postDataJSON()?.event;
-            return event?.realm_id === realmId && event?.kind === "ak.space.create" && event.payload?.object?.kind === "list";
+            return eventIsInRealm(event, realmId) && event?.kind === "ak.space.create" && event.payload?.object?.kind === "list";
           }, { timeout: 120_000 });
           const boardId = await buildEncryptedBoardListCard(alicePage.page, realmId,
             `Retained board ${stamp}`, `Retained list ${stamp}`, "unused", false);
@@ -1852,7 +1852,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           if (!(fault === "history-after-501" || requestCase) || request.method() !== "POST"
               || new URL(request.url()).pathname !== "/_arkret/self/events") return;
           const event = request.postDataJSON()?.event;
-          if (event?.realm_id === realmId && event?.kind === "ak.strand.create"
+          if (eventIsInRealm(event, realmId) && event?.kind === "ak.strand.create"
               && event.payload?.object?.tracks?.synthesis?.profile === "kanban_card") {
             expect(latestCardEventId === undefined || latestCardEventId === event.event_id).toBe(true);
             latestCardEventId = event.event_id;
@@ -2124,7 +2124,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             if (response.request().method() !== "POST" ||
                 new URL(response.url()).pathname !== "/_arkret/self/events") return false;
             const event = response.request().postDataJSON()?.event;
-            return event?.realm_id === realmId && event?.kind === "ak.strand.update";
+            return eventIsInRealm(event, realmId) && event?.kind === "ak.strand.update";
           }, {timeout: 120_000});
           await editor.locator(".card-detail-save-button").click();
           const response = await write;
@@ -2391,7 +2391,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               if (response.status() >= 300 || request.method() !== "POST"
                   || new URL(request.url()).pathname !== "/_arkret/self/events") return false;
               const event = request.postDataJSON()?.event;
-              return event?.realm_id === realmId && event?.kind === "ak.message.create";
+              return eventIsInRealm(event, realmId) && event?.kind === "ak.message.create";
             }, { timeout: 90_000 });
             const [response] = await Promise.all([
               receipt,

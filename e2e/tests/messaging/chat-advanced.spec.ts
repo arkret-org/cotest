@@ -11,7 +11,7 @@ import { expect, test, type APIRequestContext } from "../../helpers/arkret-test"
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 import { eventIdFromMessage } from "../../helpers/message-evidence";
 import { submitOrdinaryComposerDraft } from "../../helpers/composer-handoff";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { colandBaseUrl } from "../../helpers/env";
 import {
   acceptInviteViaApi,
@@ -116,14 +116,14 @@ async function reactionProjectionDiagnostic(page: JointUserPage, realmId: string
           { name: "AES-GCM", iv: Uint8Array.from(entry.iv).buffer }, key, Uint8Array.from(entry.ct).buffer,
         );
         const state = JSON.parse(new TextDecoder().decode(plaintext));
-        const matches = (ref: Record<string, unknown>) => ref?.realm_id === realm;
+        const matches = (ref: Record<string, unknown>) => ref?.kind === "realm" && ref.realm_id === realm;
         const messages = (state.verified_message_commits ?? []).filter(
           (row: Record<string, any>) => matches(row.accepted_ref?.stream_ref),
         ).map((row: Record<string, any>) => ({
           accepted_ref: row.accepted_ref, scope_ref: row.scope_ref,
         }));
         const reactions = (state.verified_reaction_assertions ?? []).filter(
-          (row: Record<string, any>) => row.event?.realm_id === realm,
+          (row: Record<string, any>) => matches(row.event?.scope_ref),
         ).map((row: Record<string, any>) => ({
           accepted_ref: row.accepted_ref, kind: row.event.kind,
           target_ref: row.event.payload?.target_ref, scope_ref: row.event.scope_ref,
@@ -626,7 +626,7 @@ test.describe("chat advanced", () => {
       await gotoChat(alicePage, realmId);
       const submission = alicePage.page.waitForRequest(request => request.method() === "POST"
         && new URL(request.url()).pathname === "/_arkret/self/events"
-        && decodeIngressEvents(request.postData()).some(event => event.kind === "ak.message.create" && event.realm_id === realmId));
+        && decodeIngressEvents(request.postData()).some(event => event.kind === "ak.message.create" && eventIsInRealm(event, realmId)));
       await alicePage.sendTimelineMessage(realmId, `default discussion ${Date.now()}`);
       const event = decodeIngressEvents((await submission).postData()).find(event => event.kind === "ak.message.create")!;
       expect(event.payload?.strand_id).toBe(defaultStrandId);
@@ -1125,7 +1125,7 @@ test.describe("chat advanced", () => {
         const [response] = await Promise.all([
           client.page.waitForResponse(candidate => candidate.request().method() === "POST"
             && new URL(candidate.url()).pathname === "/_arkret/self/events"
-            && decodeIngressEvents(candidate.request().postData()).some(event => event.kind === kind && event.realm_id === realm),
+            && decodeIngressEvents(candidate.request().postData()).some(event => event.kind === kind && eventIsInRealm(event, realm)),
             { timeout: 90_000 }),
           click(),
         ]);

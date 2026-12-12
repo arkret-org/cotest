@@ -1,6 +1,6 @@
 import { boardSwitcher, openNewBoard, prepareBoardTitle, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
 import { clickCardSave } from "../../helpers/card-save";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { cotestWire } from "../../helpers/coland-api/wire-client";
 import { assertAuthoritySubmitOutcome, authHeaders } from "../../helpers/coland-api";
 import { readCreatorRecords } from "../../helpers/creator-bootstrap";
@@ -1194,12 +1194,12 @@ async function writeAndExpectContentRootBackup(
     response.ok() && response.request().method() === "POST"
     && new URL(response.url()).pathname === "/_arkret/self/events"
     && decodeIngressEvents(response.request().postData()).some(event =>
-      event.realm_id === realmId && event.kind === kind), { timeout: 120_000 });
+      eventIsInRealm(event, realmId) && event.kind === kind), { timeout: 120_000 });
   void accepted.catch(() => {});
   await write();
   const response = await accepted;
   const event = decodeIngressEvents(response.request().postData())
-    .find(event => event.realm_id === realmId && event.kind === kind)!;
+    .find(event => eventIsInRealm(event, realmId) && event.kind === kind)!;
   assertAuthoritySubmitOutcome(await response.json(), event, "recoverable encrypted write");
   await expect.poll(() => {
     const backups = keyBackupPuts.filter(hit => hit.status === 200)

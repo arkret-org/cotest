@@ -12,10 +12,12 @@
 // — once, in one place — instead of turning into a silently
 // empty result set in whichever scenario happened to look first.
 
+import type { EventAdmissionSubmission } from "./generated/spec-wire-objects";
+
 export type IngressEvent = Record<string, unknown> & {
   event_id?: string;
   kind?: string;
-  realm_id?: string;
+  scope_ref?: EventAdmissionSubmission["event"]["scope_ref"];
   actor_id?: unknown;
   payload?: Record<string, unknown>;
 };
@@ -31,6 +33,17 @@ export type IngressDecodeOptions = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function requireEventRealmId(event: IngressEvent): string {
+  if (event.scope_ref?.kind !== "realm") throw new Error("Expected a Realm-scoped Event");
+  return event.scope_ref.realm_id;
+}
+
+export function eventIsInRealm(event: unknown, realmId: string | undefined): boolean {
+  if (!realmId || !isRecord(event)) return false;
+  const scope = event.scope_ref;
+  return isRecord(scope) && scope.kind === "realm" && scope.realm_id === realmId;
 }
 
 function decodeSubmission(

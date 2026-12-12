@@ -1,4 +1,4 @@
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { sdkEventDerivedIds, assertAuthoritySubmitOutcome } from "../../helpers/coland-api";
 import { boardSwitcher, openNewBoard, openBoardOptions, openBoardManagementActions, addBoardList, fillCardNarrative, submitBoardCardDraft } from "../../helpers/kanban-product-ui";
 // Sprint planning workflow — tech lead + two engineers commit to stories
@@ -599,7 +599,7 @@ test.describe("workflow: sprint planning", () => {
       meiPage.page.on("request", outgoing => {
         if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
         for (const event of decodeIngressEvents(outgoing.postData())) {
-          if (event.realm_id !== realmId) continue;
+          if (!eventIsInRealm(event, realmId)) continue;
           const object = event.payload?.object as Record<string, any> | undefined;
           if ((event.kind === "ak.space.create" && [boardTitle, column].includes(object?.title))
             || (event.kind === "ak.strand.create" && cards.includes(object?.metadata?.title))) {
@@ -612,7 +612,7 @@ test.describe("workflow: sprint planning", () => {
       meiPage.page.on("response", response => {
         const outgoing = response.request();
         if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
-        const event = decodeIngressEvents(outgoing.postData()).find(event => event.realm_id === realmId
+        const event = decodeIngressEvents(outgoing.postData()).find(event => eventIsInRealm(event, realmId)
           && (event.kind === "ak.space.archive" || event.kind === "ak.strand.archive"));
         if (!event) return;
         const check = (async () => {

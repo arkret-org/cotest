@@ -15,7 +15,7 @@ import {
   type Locator,
   type Page,
 } from "../../helpers/arkret-test";
-import { decodeIngressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
 import { readOrdinaryHistoryDiagnostic } from "../../helpers/ordinary-history-diagnostics";
 import { colandBaseUrl } from "../../helpers/env";
 import { stepShot } from "../../helpers/screenshots";
@@ -1086,10 +1086,10 @@ test.describe("kanban end-to-end", () => {
       const messageCreate = alicePage.page.waitForResponse(response =>
         response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
         && decodeIngressEvents(response.request().postData()).some(event =>
-          event.kind === "ak.message.create" && event.realm_id === realmId), { timeout: 60_000 });
+          event.kind === "ak.message.create" && eventIsInRealm(event, realmId)), { timeout: 60_000 });
       const [response] = await Promise.all([messageCreate, discussion.locator(".send-chat-button").click()]);
       const original = decodeIngressEvents(response.request().postData()).find(event =>
-        event.kind === "ak.message.create" && event.realm_id === realmId)!;
+        event.kind === "ak.message.create" && eventIsInRealm(event, realmId))!;
       expect(response.ok()).toBe(true);
       expect(original.event_id).toBeTruthy();
       expect(original.payload?.encrypted_content).toBeTruthy();

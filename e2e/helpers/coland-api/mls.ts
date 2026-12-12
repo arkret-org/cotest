@@ -80,7 +80,7 @@ const admissionKey = (realm: string, actor: unknown) => `${realm}\0${canonicalJs
 
 export async function prepareFixtureMlsMembership(request: APIRequestContext, event: Record<string, any>,
   targetToken: string, targetServer: ColandKey | undefined, governanceGeneration: unknown, committer?: MlsDevice) {
-  const candidates = [...realmMlsCreators].filter(([key]) => key.split("\0")[1] === canonicalJson({ kind: "realm", realm_id: event.realm_id }));
+  const candidates = [...realmMlsCreators].filter(([key]) => key.split("\0")[1] === canonicalJson(event.scope_ref));
   if (candidates.length > 1) throw new Error("private admission needs one exact fixture-owned MLS group");
   const owner = committer ?? candidates[0]?.[1].owner;
   if (!owner) return undefined;
@@ -92,7 +92,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const signer = (device: MlsDevice, authorization: string) => ({ actor_id: accountActorId(device.id, device.server),
     endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_ref: authorization,
     verification_method: deviceSigner(device).verificationMethod });
-  const group = await readScopeMlsGroupCurrentApi(request, owner.token, event.realm_id, undefined, owner.server);
+  const group = await readScopeMlsGroupCurrentApi(request, owner.token, event.scope_ref.realm_id, undefined, owner.server);
   if (!group) return undefined;
   const reservation = cotestWire<Record<string, any>>("mls-join-reservation", {
     event, group, governance_generation: String(governanceGeneration), admission_id: uuidV7(),
@@ -120,7 +120,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const submission = cotestWire<Record<string, any>>("mls-join-confirm", { submission: delegated.delivery.submission,
     station_ack: stationAck, executor_ack: delegated.executor_ack });
   const pending = { receipt: issued.admission_receipt, claimRequestId, membershipCommitId: undefined as string | undefined };
-  privateAdmissions.set(admissionKey(event.realm_id, event.actor_id), pending);
+  privateAdmissions.set(admissionKey(event.scope_ref.realm_id, event.actor_id), pending);
   return { submission, accepted: (commitId: string) => { pending.membershipCommitId = commitId; } };
 }
 

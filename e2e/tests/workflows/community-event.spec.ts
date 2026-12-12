@@ -7,7 +7,7 @@ import { observeMessageSendAction } from "../../helpers/action-evidence";
 import { writeFileSync } from "node:fs";
 import { expect, test, type Page, type Locator } from "../../helpers/arkret-test";
 import { accountActorId, canonicalJson, assertAuthoritySubmitOutcome, sdkEventDerivedObjectId, wireErrCode } from "../../helpers/coland-api";
-import { decodeIngressEvents, type IngressEvent } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeIngressEvents, type IngressEvent } from "../../helpers/event-ingress";
 import { colandServiceId } from "../../helpers/env";
 import { openNewBoard, addBoardList, fillCardNarrative, filterCardAssignee } from "../../helpers/kanban-product-ui";
 import { openRegisteredUserPage } from "../../helpers/users";
@@ -19,12 +19,12 @@ async function committed(page: Page, kind: string, realmId: string, action: () =
   const response = page.waitForResponse(response => {
     const request = response.request();
     return request.method() === "POST" && new URL(request.url()).pathname === "/_arkret/self/events"
-      && decodeIngressEvents(request.postData()).some(event => event.kind === kind && event.realm_id === realmId);
+      && decodeIngressEvents(request.postData()).some(event => event.kind === kind && eventIsInRealm(event, realmId));
   }, { timeout: 120_000 });
   const [accepted] = await Promise.all([response, action()]);
   const outcome = await accepted.json();
   expect(accepted.status(), `${kind} admission succeeds; refusal=${wireErrCode(outcome) || "none"}`).toBe(200);
-  const event = decodeIngressEvents(accepted.request().postData()).find(event => event.kind === kind && event.realm_id === realmId)!;
+  const event = decodeIngressEvents(accepted.request().postData()).find(event => event.kind === kind && eventIsInRealm(event, realmId))!;
   expect(outcome.status, `${kind} commits at the authority`).toBe("committed");
   assertAuthoritySubmitOutcome(outcome, event, `community project ${kind}`);
   return event;

@@ -97,8 +97,10 @@ function signContactDraft(
   expect(`sha256:${sha256CanonicalJson(draft)}`).toBe(prepared.event_draft.event_digest);
   expect(draft.kind).toBe(expectedKind);
   expect(draft.actor_id).toEqual(actor);
-  expect(draft.realm_id).toBe(principalControlRealmForId(actor.account_id.principal_id));
-  expect(draft.scope_ref).toEqual({ kind: "realm", realm_id: draft.realm_id });
+  expect(draft.scope_ref).toEqual({
+    kind: "realm",
+    realm_id: principalControlRealmForId(actor.account_id.principal_id),
+  });
   expect(draft.payload.peer).toEqual(peer);
   const signedEvent = signPreparedEventDraft(draft);
   expect(signedEvent.producer_proof.event_digest).toBe(prepared.event_draft.event_digest);

@@ -1,7 +1,7 @@
 import { expect, test } from "../../helpers/arkret-test";
 import { assertAuthoritySubmitOutcome, replaceAccountDataApi } from "../../helpers/coland-api";
 import { readScopeMlsGroupCurrentApi } from "../../helpers/coland-api/mls";
-import { decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
+import { eventIsInRealm, decodeEventIngressBody, ingressEvents } from "../../helpers/event-ingress";
 import { observeRequestCost } from "../../helpers/request-cost";
 import { openDpopUserPage } from "../../helpers/users";
 
@@ -45,7 +45,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
       page.waitForResponse(response => response.request().method() === "POST"
         && new URL(response.url()).pathname === "/_arkret/self/events"
         && ingressEvents(decodeEventIngressBody(response.request().postDataJSON()))
-          .some(event => event.realm_id === last && event.kind === "ak.message.create")),
+          .some(event => eventIsInRealm(event, last) && event.kind === "ak.message.create")),
       holder.sendTimelineMessage(last, `stable Realm message ${stamp}`),
     ]);
     const event = ingressEvents(decodeEventIngressBody(accepted.request().postDataJSON()))

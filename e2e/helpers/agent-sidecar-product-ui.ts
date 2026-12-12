@@ -1,4 +1,4 @@
-import { accountActorId, canonicalJson } from "./coland-api";
+import { accountActorId, canonicalJson, retypeEventDerivedId } from "./coland-api";
 import { selectProductOptionByLabel, selectProductOptionByReference } from "./product-select";
 import { boardSwitcher, openNewBoard, addBoardList, prepareBoardTitle, submitBoardCardDraft } from "./kanban-product-ui";
 import { accountRow, actorRow, ownedAgentAuthorityCard } from "./product-locators";
@@ -6,8 +6,8 @@ import { enterSecretText } from "./secret-input";
 // Shared product UI actions; no session or protocol outcome is injected.
 import { expect, test, type Page, type Route, type Request, type TestInfo, type Locator } from './arkret-test';
 import { assertAuthoritySubmitOutcome, sdkEventDerivedIds, wireErrCode } from './coland-api';
-import { decodeIngressEvents, type IngressEvent as SubmittedEvent } from './event-ingress';
-import type { SidecarEnsureAcceptedResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
+import { eventIsInRealm, decodeIngressEvents, type IngressEvent as SubmittedEvent } from './event-ingress';
+import type { SidecarEnsureRequestBody, SidecarEnsureResponseBody, AccountId, ActorId } from './generated/spec-wire-objects';
 export type PairingHandle={agentId:string;pairingRequestId:string;pairingCode:string};
 export const PRIVATE_COMPOSER_SCOPE_LABEL = "Private · You and your authorized agents";
 const AGENT_LIST_PATH='/_arkret/self/agents';
@@ -248,7 +248,7 @@ export async function joinAgentToRealm(
     await expect(available).toBeVisible({ timeout: 120_000 });
     const isTargetJoin = (event: SubmittedEvent) => {
       const member = event.payload?.member_id as { kind?: string; account_id?: AccountId } | undefined;
-      return event.kind === "ak.member.state" && event.realm_id === realmId
+      return event.kind === "ak.member.state" && eventIsInRealm(event, realmId)
         && event.payload?.membership === "join" && member?.kind === "account"
         && member.account_id?.principal_id === agentId;
     };
@@ -360,7 +360,7 @@ export async function submitSidecarComposerDraft(card: Locator, agent: AccountId
 export async function waitForSidecarEnsureAcceptance(
   page: Page,
   testInfo: TestInfo,
-): Promise<SidecarEnsureAcceptedResponseBody> {
+): Promise<string> {
   let frozenSubmission: string | undefined;
   const response = await page.waitForResponse(
     async (candidate) => {
@@ -369,45 +369,51 @@ export async function waitForSidecarEnsureAcceptance(
         outgoing.method() !== "POST" ||
         new URL(candidate.url()).pathname !== "/_arkret/self/sidecars/ensure"
       ) return false;
-      const phase = outgoing.postDataJSON()?.phase;
-      if (phase === "commit" || phase === "attach") {
-        const body = outgoing.postData()!;
-        if (frozenSubmission === undefined) frozenSubmission = body;
-        expect(body, "Sidecar ensure retry must retain every frozen request byte").toBe(frozenSubmission);
-        if (candidate.status() === 503) {
-          const problem = await candidate.json().catch(() => undefined);
-          if (wireErrCode(problem) === "temporarily_unavailable") return false;
-        }
+      const body = outgoing.postData()!;
+      if (frozenSubmission === undefined) frozenSubmission = body;
+      expect(body === frozenSubmission, "Sidecar ensure retry must retain every frozen request byte").toBe(true);
+      if (candidate.status() === 503) {
+        const problem = await candidate.json().catch(() => undefined);
+        if (wireErrCode(problem) === "temporarily_unavailable") return false;
       }
-      return phase === "commit" || phase === "attach" ||
-        (phase === "prepare" && candidate.status() >= 400);
+      return true;
     },
     { timeout: 120_000 },
   );
-  const text = await response.text();
-  const submitted = response.request().postDataJSON();
+  const { create_event: create, context_attach_event: attach } =
+    response.request().postDataJSON() as SidecarEnsureRequestBody;
   if (response.status() !== 200) {
-    // Keep only the source selection and complete controller identity. Request
-    // headers, credentials, proofs and private signed drafts are excluded.
     await testInfo.attach("sidecar-ensure-failure", {
       body: Buffer.from(JSON.stringify({
-        phase: submitted.phase,
         status: response.status(),
-        ...(submitted.phase === "prepare" ? {
-          source_realm_id: submitted.source_realm_id,
-          controller_account_id: submitted.controller_account_id,
-          context_ref: submitted.context_ref,
-        } : {}),
+        source_realm_id: create.payload.source_realm_id,
+        controller_account_id: create.actor_id.kind === "account" ? create.actor_id.account_id : undefined,
       }, null, 2)),
       contentType: "application/json",
     });
   }
-  expect(response.status(), text).toBe(200);
-  const accepted = JSON.parse(text) as SidecarEnsureAcceptedResponseBody;
-  expect(accepted.status).toBe("accepted");
-  expect(accepted.accepted_phase).toBe(submitted.phase);
-  expect(accepted.operation_id).toBe(submitted.operation_id);
-  return accepted;
+  expect(response.status()).toBe(200);
+  const accepted = await response.json() as SidecarEnsureResponseBody;
+  if (accepted.outcome === "existing") {
+    const { sidecar } = accepted.existing;
+    expect(sidecar.source_realm_id).toBe(create.payload.source_realm_id);
+    expect(create.actor_id).toEqual({ kind: "account", account_id: sidecar.controller_account_id });
+    return sidecar.id;
+  }
+  expect(["committed", "duplicate"]).toContain(accepted.outcome);
+  expect(create.scope_ref).toEqual({ kind: "sidecar_genesis" });
+  const sidecarId = retypeEventDerivedId(create.event_id, "sidecar");
+  const stream = { kind: "sidecar", sidecar_id: sidecarId };
+  expect(attach.scope_ref).toEqual(stream);
+  expect(accepted.committed_event_refs).toHaveLength(2);
+  for (const [position, event] of [create, attach].entries()) {
+    expect(accepted.committed_event_refs[position]).toMatchObject({
+      event_id: event.event_id,
+      stream_ref: stream,
+      stream_position: position,
+    });
+  }
+  return sidecarId;
 }
 
 
@@ -518,7 +524,7 @@ export async function createSidecarSourceCard(
     const outgoing = response.request();
     if (outgoing.method() !== "POST" || new URL(response.url()).pathname !== EVENTS_SUBMIT_PATH) return false;
     const event = eventSubmissions(outgoing.postData()).find(event =>
-      event.kind === "ak.space.create" && event.realm_id === realmId
+      event.kind === "ak.space.create" && eventIsInRealm(event, realmId)
       && (event.payload?.object as Record<string, unknown> | undefined)?.kind === "board");
     if (!event) return false;
     const body = outgoing.postData()!;
@@ -531,7 +537,7 @@ export async function createSidecarSourceCard(
     return true;
   }, { timeout: 120_000 }).then(async response => {
     const event = eventSubmissions(response.request().postData()).find(event =>
-      event.kind === "ak.space.create" && event.realm_id === realmId)!;
+      event.kind === "ak.space.create" && eventIsInRealm(event, realmId))!;
     expect(response.ok(), "the new source Board must have an actual accepted response").toBe(true);
     assertAuthoritySubmitOutcome(await response.json(), event, "Sidecar source Board");
     const id = sdkEventDerivedIds(event).object_id;
