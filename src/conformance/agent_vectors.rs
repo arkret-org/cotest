@@ -2,10 +2,10 @@
 //!
 //! 11 vectors:
 //!   - `ak.vector.agent.provision.v1`
-//!   - `ak.vector.agent.pairing_expiry.v1`
-//!   - `ak.vector.agent.runtime_key_binding.v1`
+//!   - `ak.vector.agent.pcr_genesis_declaration.v1`
+//!   - `ak.vector.agent.runtime_key_authorization.v1`
 //!   - `ak.vector.agent.pcr_separation.v1`
-//!   - `ak.vector.agent.repairing_supersede.v1`
+//!   - `ak.vector.agent.requested_scope_privacy.v1`
 //!   - `ak.vector.agent.longevity_no_expiry.v1`
 //!   - `ak.vector.agent.controller_lifecycle.v1`
 //!   - `ak.vector.agent.acting_on_behalf_allowed.v1`
@@ -18,23 +18,23 @@
 //! matrix, replay-cache) land in coland P2-impl; this suite hard-fails
 //! on any registry-side drift today.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use arkret_identifiers::DidCoreId;
 use arkret_models_collaboration::agent_scope::agent_requested_scope_digest;
 use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
-use arkret_models_collaboration::sync_frames::account_subscribe::{
-    NotificationDelta, NotificationDeltaAction,
-};
 use arkret_wire::{AgentHumanApprovalProblemExtensions, CapabilityActionId, Problem};
 use serde_json::Value;
 
 pub const VECTOR_ID_AGENT_PROVISION: &str = "ak.vector.agent.provision.v1";
-pub const VECTOR_ID_AGENT_PAIRING_EXPIRY: &str = "ak.vector.agent.pairing_expiry.v1";
-pub const VECTOR_ID_AGENT_RUNTIME_KEY_BINDING: &str = "ak.vector.agent.runtime_key_binding.v1";
+pub const VECTOR_ID_AGENT_PCR_GENESIS_DECLARATION: &str =
+    "ak.vector.agent.pcr_genesis_declaration.v1";
+pub const VECTOR_ID_AGENT_RUNTIME_KEY_AUTHORIZATION: &str =
+    "ak.vector.agent.runtime_key_authorization.v1";
 pub const VECTOR_ID_AGENT_PCR_SEPARATION: &str = "ak.vector.agent.pcr_separation.v1";
-pub const VECTOR_ID_AGENT_REPAIRING_SUPERSEDE: &str = "ak.vector.agent.repairing_supersede.v1";
+pub const VECTOR_ID_AGENT_REQUESTED_SCOPE_PRIVACY: &str =
+    "ak.vector.agent.requested_scope_privacy.v1";
 pub const VECTOR_ID_AGENT_LONGEVITY_NO_EXPIRY: &str = "ak.vector.agent.longevity_no_expiry.v1";
 pub const VECTOR_ID_AGENT_CONTROLLER_LIFECYCLE: &str = "ak.vector.agent.controller_lifecycle.v1";
 pub const VECTOR_ID_AGENT_ACT_ON_BEHALF: &str = "ak.vector.agent.acting_on_behalf_allowed.v1";
@@ -47,10 +47,10 @@ pub const VECTOR_ID_AGENT_SESSION_CONTENT_AUTHORITY: &str =
 
 pub const ALL_AGENT_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_AGENT_PROVISION,
-    VECTOR_ID_AGENT_PAIRING_EXPIRY,
-    VECTOR_ID_AGENT_RUNTIME_KEY_BINDING,
+    VECTOR_ID_AGENT_PCR_GENESIS_DECLARATION,
+    VECTOR_ID_AGENT_RUNTIME_KEY_AUTHORIZATION,
     VECTOR_ID_AGENT_PCR_SEPARATION,
-    VECTOR_ID_AGENT_REPAIRING_SUPERSEDE,
+    VECTOR_ID_AGENT_REQUESTED_SCOPE_PRIVACY,
     VECTOR_ID_AGENT_LONGEVITY_NO_EXPIRY,
     VECTOR_ID_AGENT_CONTROLLER_LIFECYCLE,
     VECTOR_ID_AGENT_ACT_ON_BEHALF,
@@ -175,6 +175,32 @@ pub fn run_agent_provision_vector() -> Result<()> {
             })
         })
         .ok_or_else(|| anyhow!("agent provision vector case is missing"))?;
+    for row in fixture["schema_validation_cases"]
+        .as_array()
+        .context("missing provision examples")?
+        .iter()
+        .filter(|row| {
+            row["expect_valid"] == true
+                && row["schema_ref"]
+                    == "schemas/agent-operations.schema.json#/$defs/agent_provision_response_body"
+        })
+    {
+        let item = &row["instance"];
+        let did: arkret_wire::Did = serde_json::from_value(item["did"].clone())?;
+        let agent = arkret_wire::project_did_to_core_id(&did)?;
+        anyhow::ensure!(
+            item["initial_resolution"]["did"] == item["did"] && item["agent_id"] == agent.as_str(),
+            "Agent birth identity differs from its resolution"
+        );
+        if item["status"] == "complete" {
+            let account: arkret_wire::AccountId =
+                serde_json::from_value(item["agent_account_id"].clone())?;
+            anyhow::ensure!(
+                account.principal_id == agent,
+                "Agent birth account differs from its DID"
+            );
+        }
+    }
     let commitment = vector
         .get("requested_scope_commitment")
         .ok_or_else(|| anyhow!("agent provision vector commitment is missing"))?;
@@ -309,344 +335,92 @@ pub fn run_agent_provision_vector() -> Result<()> {
     Ok(())
 }
 
-// ─── VECT-AG-2 — pairing_expiry ────────────────────────────────────────────
+fn agent_case(vector_id: &str) -> Result<Value> {
+    let fixture = super::load_fixture_value(AGENT_VECTORS_FIXTURE_FILE)?;
+    fixture["cases"]
+        .as_array()
+        .context("missing Agent cases")?
+        .iter()
+        .find(|entry| entry["vector_id"] == vector_id && entry["runner"].is_string())
+        .cloned()
+        .with_context(|| format!("missing Agent vector {vector_id}"))
+}
 
-pub fn run_agent_pairing_expiry_vector() -> Result<()> {
-    // The error-response matrix for direct key authorization MUST
-    // include `verification_method_principal_mismatch`,
-    // `proof_invalid`, `agent_deactivated`, `agent_key_authorization_expired`.
-    let required = [
-        arkret_wire::ReasonCode::VERIFICATION_METHOD_PRINCIPAL_MISMATCH,
-        arkret_wire::ReasonCode::PROOF_INVALID,
-        arkret_wire::ReasonCode::AGENT_DEACTIVATED,
-        arkret_wire::ReasonCode::AGENT_KEY_AUTHORIZATION_EXPIRED,
-    ];
-    for code in required {
-        if code.is_empty() || !code.chars().all(|c| c == '_' || c.is_ascii_lowercase()) {
-            bail!("agent authorization error code corrupted: `{code}`");
-        }
+pub fn run_agent_pcr_genesis_declaration_vector() -> Result<()> {
+    let case = agent_case(VECTOR_ID_AGENT_PCR_GENESIS_DECLARATION)?;
+    let kat = super::load_fixture_value("content-bound-event-id-fixture.json")?;
+    let original = |field: &str| -> Result<&Value> {
+        let name = case[field]["kat_case_ref"]
+            .as_str()
+            .and_then(|reference| reference.strip_prefix("content-bound-event-id-fixture.json#"))
+            .context("invalid Agent genesis original reference")?;
+        let row = kat["cases"]
+            .as_array()
+            .context("missing Event cases")?
+            .iter()
+            .find(|row| row["name"] == name)
+            .context("missing Agent genesis original")?;
+        anyhow::ensure!(
+            case[field]["derived_event_id"] == row["derived_event_id"],
+            "Agent original identity differs"
+        );
+        Ok(row)
+    };
+    let genesis = original("frozen_genesis")?;
+    let declaration = original("declared_in_provision")?;
+    let event: arkret_wire::EventId = serde_json::from_value(genesis["derived_event_id"].clone())?;
+    let realm = arkret_wire::RealmId::from_event_id(&event);
+    let preimage: Value = serde_json::from_str(
+        declaration["digest_preimage_canonical_bytes_utf8"]
+            .as_str()
+            .context("missing declaration preimage")?,
+    )?;
+    for id in [
+        &genesis["derived_realm_id"],
+        &case["frozen_genesis"]["derived_realm_id"],
+        &case["declared_in_provision"]["principal_control_realm_id"],
+        &declaration["declared_principal_control_realm_id"],
+        &preimage["payload"]["principal_control_realm_id"],
+    ] {
+        anyhow::ensure!(
+            id.as_str() == Some(realm.as_str()),
+            "Agent declaration differs from frozen PCR"
+        );
     }
     Ok(())
 }
 
-// ─── VECT-AG-2b — repairing_supersede ──────────────────────────────────────
+pub fn run_agent_requested_scope_privacy_vector() -> Result<()> {
+    let case = agent_case(VECTOR_ID_AGENT_REQUESTED_SCOPE_PRIVACY)?;
+    let disclosure: arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure =
+        serde_json::from_value(case["disclosure"].clone())?;
+    disclosure.validate()?;
+    for proof in &disclosure.proofs {
+        disclosure.canonical_proof_binding_bytes(proof)?;
+    }
+    Ok(())
+}
 
-pub fn run_agent_runtime_key_binding_vector() -> Result<()> {
-    let fixture = super::load_fixture_value(AGENT_VECTORS_FIXTURE_FILE)?;
-    let case = fixture["cases"]
-        .as_array()
-        .and_then(|cases| {
-            cases.iter().find(|case| {
-                case.get("vector_id").and_then(Value::as_str)
-                    == Some(VECTOR_ID_AGENT_RUNTIME_KEY_BINDING)
-            })
-        })
-        .ok_or_else(|| anyhow!("runtime-key-binding vector case missing"))?;
-    let binding_input = case
-        .get("pairing_request_binding_input")
-        .ok_or_else(|| anyhow!("pairing_request_binding_input missing"))?;
-    let agent_id_str = binding_input
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("pairing agent_id missing"))?;
-    let runtime_method = binding_input
-        .get("verification_method")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("pairing verification_method missing"))?;
-    let agent_id = DidCoreId::new(agent_id_str)?;
-    let public_key = case
-        .get("source_public_key")
-        .ok_or_else(|| anyhow!("runtime-key-binding source_public_key missing"))?;
-    let attestation = case
-        .get("source_runtime_attestation")
-        .filter(|value| !value.is_null());
-    let public_digest = arkret_signatures::agent::agent_runtime_public_key_digest(public_key)?;
-    let attestation_digest =
-        arkret_signatures::agent::agent_runtime_attestation_digest(attestation)?;
-    let typed_public_key: arkret_models_collaboration::governance::agent_artifacts::PublicKey =
-        serde_json::from_value(public_key.clone())?;
-    let typed_pairing_request_id =
-        arkret_wire::OpaqueLocalId::new("pairing_request:01964137-0000-7000-8000-000000000000")
-            .map_err(|error| anyhow!(error))?;
-    let typed_verification_method =
-        arkret_wire::DidUrl::new(runtime_method).map_err(|error| anyhow!(error))?;
-    let binding = arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest(
-        &agent_id,
-        &typed_pairing_request_id,
-        &typed_verification_method,
-        &typed_public_key,
-        None,
+pub fn run_agent_runtime_key_authorization_vector() -> Result<()> {
+    let case = agent_case(VECTOR_ID_AGENT_RUNTIME_KEY_AUTHORIZATION)?;
+    let claim: arkret_wire::AgentRuntimeKeyClaim = serde_json::from_value(case["claim"].clone())?;
+    let (_, key) = arkret_signatures::agent::verify_agent_runtime_key_claim(
+        &claim,
+        claim.proof_of_possession.created_at,
     )?;
-    for (actual, expected_key) in [
-        (public_digest.as_str(), "expected_public_key_digest"),
-        (attestation_digest.as_str(), "expected_attestation_digest"),
-        (binding.as_str(), "expected_binding_digest"),
-    ] {
-        if case.get(expected_key).and_then(Value::as_str) != Some(actual) {
-            bail!("runtime-key-binding {expected_key} drifted: {actual}");
-        }
-    }
-    let canonical = serde_json::json!({
-        "agent_id": agent_id,
-        "attestation_digest": attestation_digest,
-        "kind": "ak.agent.runtime_key_binding.v1",
-        "pairing_request_id": "pairing_request:01964137-0000-7000-8000-000000000000",
-        "public_key_digest": public_digest,
-        "verification_method": runtime_method,
-    });
-    let canonical = String::from_utf8(arkret_canonical::canonical_json_bytes(&canonical)?)?;
-    if case.get("canonical_binding_json").and_then(Value::as_str) != Some(canonical.as_str()) {
-        bail!("runtime-key-binding canonical JSON drifted");
-    }
-
-    let pairing = case
-        .get("pairing_request_binding_input")
-        .and_then(Value::as_object)
-        .ok_or_else(|| anyhow!("pairing_request_binding_input missing"))?;
-    let controller_principal_id = DidCoreId::new(
-        pairing
-            .get("controller_principal_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("pairing controller_principal_id missing"))?,
+    let transcript = arkret_signatures::agent::agent_runtime_key_claim_proof_transcript(
+        &claim.agent_account_id,
+        &claim.controller_account_id,
+        &claim.principal_control_realm_id,
+        &key,
+        claim.runtime_attestation.as_ref(),
+        claim.proof_of_possession.created_at,
+        claim.proof_of_possession.expires_at,
     )?;
-    let pairing_agent_id = DidCoreId::new(
-        pairing
-            .get("agent_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("pairing agent_id missing"))?,
-    )?;
-    // The fixture separates the one canonical wire spelling from equivalent
-    // timestamps that are rejected before digest verification.
-    let accepted_expiry_inputs = pairing
-        .get("pairing_expires_at_inputs")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("pairing_expires_at_inputs missing"))?;
-    let rejected_expiry_inputs = pairing
-        .get("rejected_noncanonical_pairing_expires_at_inputs")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("rejected_noncanonical_pairing_expires_at_inputs missing"))?;
-    if accepted_expiry_inputs.is_empty() || rejected_expiry_inputs.len() < 2 {
-        bail!(
-            "pairing timestamp normalization vector needs canonical, microsecond and offset inputs"
-        );
-    }
-    let expected_pairing_digest = case
-        .get("expected_pairing_request_binding_digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("expected pairing request binding digest missing"))?;
-    let pairing_request_id = pairing
-        .get("pairing_request_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("pairing_request_id missing"))?;
-    let approval_request_id = arkret_wire::OpaqueLocalId::new(
-        pairing
-            .get("approval_request_id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("approval_request_id missing"))?,
-    )
-    .map_err(anyhow::Error::msg)?;
-    let typed_pairing_request_id =
-        arkret_wire::OpaqueLocalId::new(pairing_request_id).map_err(anyhow::Error::msg)?;
-    let pairing_code = pairing
-        .get("pairing_code")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("pairing_code missing"))?;
-    let audience = pairing
-        .get("audience_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("pairing audience missing"))?;
-    let canonical_pairing_expires_at = case
-        .get("canonical_pairing_expires_at")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("canonical pairing expiry missing"))?;
-    let proof: arkret_models_collaboration::agent_scope::AgentRuntimeKeyPossessionProof =
-        serde_json::from_value(
-            case.get("proof_of_possession")
-                .cloned()
-                .ok_or_else(|| anyhow!("proof_of_possession missing"))?,
-        )?;
-    let transcript = proof.canonical_transcript_bytes(pairing_code)?;
-    let canonical_transcript = String::from_utf8(transcript.clone())?;
-    if case
-        .get("canonical_possession_transcript_json")
-        .and_then(Value::as_str)
-        != Some(canonical_transcript.as_str())
-    {
-        bail!("runtime possession transcript canonical JSON drifted");
-    }
-    let expected_transcript_digest = case
-        .get("expected_possession_transcript_digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("expected possession transcript digest missing"))?;
-    if proof.transcript_digest.as_str() != expected_transcript_digest {
-        bail!(
-            "runtime possession transcript digest drifted: {}",
-            proof.transcript_digest
-        );
-    }
-    // PoP freshness is checked separately. Its wire digest is not approval identity.
-    let mut refreshed_proof = proof.clone();
-    refreshed_proof.created_at += chrono::Duration::seconds(1);
-    refreshed_proof.transcript_digest = arkret_wire::Hash::new(arkret_canonical::sha256_digest(
-        &refreshed_proof.canonical_transcript_bytes(pairing_code)?,
-    ))?;
-    if refreshed_proof.wire_digest()? == proof.wire_digest()? {
-        bail!("PoP refresh did not change the proof material");
-    }
-    let canonical_pairing_binding = serde_json::json!({
-        "agent_id": pairing_agent_id,
-        "audience_id": audience,
-        "controller_principal_id": controller_principal_id,
-        "expires_at": canonical_pairing_expires_at,
-        "kind": "ak.agent.key_pairing_request_binding.v1",
-        "operation_id": "ak.gate.account.command.pair_agent_key.v1",
-        "pairing_request_id": pairing_request_id,
-        "approval_request_id": approval_request_id,
-        "runtime_key_binding_digest": binding,
-    });
-    let canonical_pairing_binding = String::from_utf8(arkret_canonical::canonical_json_bytes(
-        &canonical_pairing_binding,
-    )?)?;
-    if case
-        .get("canonical_pairing_request_binding_json")
-        .and_then(Value::as_str)
-        != Some(canonical_pairing_binding.as_str())
-    {
-        bail!("pairing request binding canonical JSON drifted");
-    }
-    for expires_at in accepted_expiry_inputs {
-        let expires_at = expires_at
-            .as_str()
-            .ok_or_else(|| anyhow!("pairing expiry input must be a string"))?;
-        let digest =
-            arkret_models_collaboration::agent_operations::agent_key_pairing_request_binding_digest(
-            "ak.gate.account.command.pair_agent_key.v1",
-            &controller_principal_id,
-            &pairing_agent_id,
-            &typed_pairing_request_id,
-            &approval_request_id,
-            expires_at.parse()?,
-            &DidCoreId::new(audience)?,
-            &binding,
-        )?;
-        if digest.as_str() != expected_pairing_digest {
-            bail!(
-                "pairing request binding timestamp normalization drifted for {expires_at}: {}",
-                digest.as_str()
-            );
-        }
-    }
-    // A new handle or approval popup is a different authorization instance even
-    // when the runtime key is unchanged. Both must invalidate the old approval.
-    let renewed_handle = arkret_wire::OpaqueLocalId::new(format!("{pairing_request_id}-renewed"))
-        .map_err(anyhow::Error::msg)?;
-    let other_approval = arkret_wire::OpaqueLocalId::new(format!("{approval_request_id}-other"))
-        .map_err(anyhow::Error::msg)?;
-    for (handle, approval) in [
-        (&renewed_handle, &approval_request_id),
-        (&typed_pairing_request_id, &other_approval),
-    ] {
-        let changed = arkret_models_collaboration::agent_operations::agent_key_pairing_request_binding_digest(
-            "ak.gate.account.command.pair_agent_key.v1",
-            &controller_principal_id, &pairing_agent_id, handle, approval,
-            canonical_pairing_expires_at.parse()?, &DidCoreId::new(audience)?, &binding,
-        )?;
-        if changed.as_str() == expected_pairing_digest {
-            bail!("changed pairing handle or approval instance retained the old approval digest");
-        }
-    }
-    for expires_at in rejected_expiry_inputs {
-        let expires_at = expires_at
-            .as_str()
-            .ok_or_else(|| anyhow!("rejected pairing expiry must be a string"))?;
-        if arkret_canonical::validate_timestamp_canonical(expires_at).is_ok() {
-            bail!("noncanonical pairing expiry unexpectedly accepted: {expires_at}");
-        }
-    }
-
-    let first_ids = (
-        approval_request_id.as_str(),
-        "ak:notification:01964137-0000-7000-8000-000000000001",
+    anyhow::ensure!(
+        case["canonical_transcript_json"].as_str() == Some(std::str::from_utf8(&transcript)?),
+        "Agent claim target transcript differs"
     );
-    let restart_binding = arkret_signatures::agent::agent_runtime_key_binding_digest(
-        &agent_id,
-        "pairing_request:01964137-0000-7000-8000-000000000000",
-        runtime_method,
-        public_key,
-        attestation,
-    )?;
-    let retry_ids = if restart_binding == binding {
-        first_ids
-    } else {
-        bail!("persisted runtime key changed its binding across restart")
-    };
-    if retry_ids != first_ids {
-        bail!("same binding retry changed stable projection ids");
-    }
-    let different_key = serde_json::json!({
-        "algorithm": "Ed25519",
-        "key": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-        "kid": "runtime-1",
-        "kty": "OKP"
-    });
-    let different = arkret_signatures::agent::agent_runtime_key_binding_digest(
-        &agent_id,
-        "pairing_request:01964137-0000-7000-8000-000000000000",
-        runtime_method,
-        &different_key,
-        None,
-    )?;
-    if different == binding {
-        bail!("different runtime key was not classified as a binding conflict");
-    }
-
-    let delta = |action: &str| -> Result<NotificationDelta> {
-        let data = if action == "remove" {
-            serde_json::json!({
-                "reason": "approved"
-            })
-        } else {
-            serde_json::json!({
-                "approval_request_id": "agent_runtime_approval:01964137-0000-7000-8000-000000000000",
-                "agent_id": agent_id_str,
-                "requested_at": "2026-07-13T10:00:00.000Z",
-                "expires_at": "2026-07-13T10:15:00.000Z"
-            })
-        };
-        Ok(serde_json::from_value(serde_json::json!({
-            "id": "ak:notification:01964137-0000-7000-8000-000000000001",
-            "action": action,
-            "data": data
-        }))?)
-    };
-    let mut account_a = BTreeMap::<String, NotificationDelta>::new();
-    let account_b = BTreeMap::<String, NotificationDelta>::new();
-    let item = delta("upsert")?;
-    account_a.insert(item.id.as_str().to_owned(), item);
-    if account_a.len() != 1
-        || account_a.values().next().map(|item| item.action)
-            != Some(NotificationDeltaAction::Upsert)
-        || !account_b.is_empty()
-    {
-        bail!("account-scoped upsert projection did not converge or leaked across accounts");
-    }
-    let removed = delta("remove")?;
-    account_a.remove(removed.id.as_str());
-    if !account_a.is_empty() {
-        bail!("remove projection did not converge after a missed wake");
-    }
-    account_a.insert("stale".to_owned(), delta("upsert")?);
-    let authoritative_baseline_ids = BTreeSet::<String>::new();
-    account_a.retain(|id, _| authoritative_baseline_ids.contains(id));
-    if !account_a.is_empty() {
-        bail!("initial baseline did not remove a stale open approval");
-    }
-    let mut pending_binding = Some(binding.as_str());
-    let first_consumer = pending_binding.take();
-    let second_consumer = pending_binding.take();
-    if first_consumer.is_none() || second_consumer.is_some() {
-        bail!("multi-device approval race consumed the pairing handle more than once");
-    }
     Ok(())
 }
 
@@ -705,60 +479,6 @@ pub fn run_agent_pcr_separation_vector() -> Result<()> {
             })
     {
         bail!("Agent genesis initial lifecycle transition drifted");
-    }
-    Ok(())
-}
-
-/// Minimal model of the renew-pairing state gate + supersede filter
-/// (key-management.md §3.6.1): every non-terminal status may re-open pairing;
-/// only bootstrap re-opens change status; pair completion supersedes every
-/// prior key except the freshly authorized one.
-fn renew_pairing_gate(status: &str) -> std::result::Result<&'static str, &'static str> {
-    match status {
-        "pending_runtime_key" | "pairing_expired" => Ok("bootstrap_reopen"),
-        "active" | "paused" => Ok("runtime_replacement"),
-        "deactivated" => Err(arkret_wire::ReasonCode::AGENT_DEACTIVATED),
-        _ => Err("reject"),
-    }
-}
-
-pub fn run_agent_repairing_supersede_vector() -> Result<()> {
-    // Gate: every non-terminal status renews; deactivated is terminal.
-    for (status, expected) in [
-        ("pending_runtime_key", "bootstrap_reopen"),
-        ("pairing_expired", "bootstrap_reopen"),
-        ("active", "runtime_replacement"),
-        ("paused", "runtime_replacement"),
-    ] {
-        match renew_pairing_gate(status) {
-            Ok(mode) if mode == expected => {}
-            other => bail!("renew gate for `{status}` yielded {other:?}, expected {expected}"),
-        }
-    }
-    if renew_pairing_gate("deactivated") != Err(arkret_wire::ReasonCode::AGENT_DEACTIVATED) {
-        bail!("renewing a deactivated agent must fail with agent_deactivated");
-    }
-    // Runtime replacement is not a lifecycle transition, so the ordered
-    // status value is unchanged by opening a handle.
-    // Supersede filter: every prior key except the freshly authorized one is
-    // revoked; re-authorizing the SAME key id is the same-key
-    // re-authorization override and revokes nothing.
-    let prior: BTreeSet<&str> = ["key-1", "key-2"].into();
-    let superseded: BTreeSet<&str> = prior
-        .iter()
-        .copied()
-        .filter(|key| *key != "key-3")
-        .collect();
-    if superseded != prior {
-        bail!("a fresh key id must supersede every prior key");
-    }
-    let same_key: BTreeSet<&str> = prior
-        .iter()
-        .copied()
-        .filter(|key| *key != "key-1")
-        .collect();
-    if same_key.contains("key-1") || same_key.len() != 1 {
-        bail!("re-authorizing an existing key id must not revoke it");
     }
     Ok(())
 }
@@ -1594,10 +1314,11 @@ pub fn run_agent_vector_suite() -> Result<()> {
         );
     }
     run_agent_provision_vector().context("agent provision vector")?;
-    run_agent_pairing_expiry_vector().context("agent pairing expiry vector")?;
-    run_agent_runtime_key_binding_vector().context("agent runtime key binding vector")?;
+    run_agent_pcr_genesis_declaration_vector().context("agent pcr genesis declaration vector")?;
+    run_agent_runtime_key_authorization_vector()
+        .context("agent runtime key authorization vector")?;
     run_agent_pcr_separation_vector().context("Agent PCR separation vector")?;
-    run_agent_repairing_supersede_vector().context("agent repairing supersede vector")?;
+    run_agent_requested_scope_privacy_vector().context("agent requested scope privacy vector")?;
     run_agent_longevity_no_expiry_vector().context("agent longevity vector")?;
     run_agent_controller_lifecycle_vector().context("agent controller lifecycle vector")?;
     run_agent_act_on_behalf_vector().context("agent act-on-behalf vector")?;
