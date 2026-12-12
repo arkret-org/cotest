@@ -10,9 +10,11 @@ use arkret::{
 };
 use arkret_http_client::Client as SdkClient;
 use arkret_identifiers::{Did, DidCoreId, EventId, Hash, RealmId, project_did_to_core_id};
+use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::events_payloads::{
     CapabilityRevokePayload, RealmSetDefaultStrandPayload, StrandCreatePayload,
 };
+use arkret_models_collaboration::governance::agent_participation::AgentParticipationResponseBody;
 use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::objects::profiles::StrandTrack;
 use arkret_models_collaboration::objects::strand::Strand;
@@ -1121,6 +1123,49 @@ impl TestActorClient {
         };
         request.validate_shape()?;
         Ok(request)
+    }
+
+    /// Sign a private selection with the controller device and read its accepted revision at H.
+    pub async fn set_agent_participation(
+        &self,
+        payload: &AgentParticipationSetPayload,
+    ) -> Result<AgentParticipationResponseBody> {
+        payload.validate()?;
+        let event = event_envelope_for_device(
+            &self.actor,
+            &self.device_id,
+            &DidCoreId::new(self.service_id.clone())?,
+            payload.target_scope.realm_id().as_str(),
+            arkret_wire::EventKind::AgentParticipationSet.as_str(),
+            serde_json::to_value(payload)?,
+        );
+        let event_id = event.event_id.clone();
+        let request =
+            self.verify_publication(arkret_wire::ActorPrivateEventSubmitRequestBody::new(event))?;
+        let sdk = self.sdk();
+        let arkret_wire::ActorPrivateEventSubmitResponseBody::AgentParticipationSet {
+            accepted_event_id,
+            revision,
+        } = sdk.submit_actor_private_event(&request).await?
+        else {
+            anyhow::bail!("unexpected participation outcome");
+        };
+        anyhow::ensure!(
+            accepted_event_id == event_id && revision == payload.expected_server_revision + 1
+        );
+        let current = sdk
+            .agent_participation_get(payload.agent_id.as_str())
+            .await?;
+        anyhow::ensure!(
+            current.agent_id == payload.agent_id
+                && current.participation_entries.iter().any(|entry| {
+                    entry.target_scope == payload.target_scope
+                        && entry.selection == payload.selection
+                        && entry.version == revision
+                }),
+            "participation readback differs from the controller's signed selection"
+        );
+        Ok(current)
     }
 
     /// Author and submit one actor-private `ak.read_cursor.advance`.

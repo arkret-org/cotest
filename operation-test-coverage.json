@@ -3,7 +3,6 @@
     "ak.peer.mls.command.reconcile_recovery_scope.v1",
     "ak.peer.mls.read.claim_finality.v1",
     "ak.self.agent.participation.resource.get.v1",
-    "ak.self.agent.participation.resource.replace.v1",
     "ak.self.sidecar.read.list.v1",
     "ak.self.sidecar.resource.get.v1",
     "ak.self.contact.command.reject.v1",

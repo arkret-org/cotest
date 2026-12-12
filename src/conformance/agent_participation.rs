@@ -34,6 +34,8 @@ pub const VECTOR_ID_AGENT_PARTICIPATION_EFFECTIVE_INTERSECTION: &str =
     "ak.vector.agent.participation.effective_intersection.v1";
 pub const VECTOR_ID_AGENT_PARTICIPATION_SELECTION_CAS: &str =
     "ak.vector.agent.participation.selection_cas.v1";
+pub const VECTOR_ID_AGENT_PARTICIPATION_SET_PRIVATE_EVENT: &str =
+    "ak.vector.agent.participation_set_private_event.v1";
 pub const VECTOR_ID_AGENT_PARTICIPATION_SESSION_OVERLAY: &str =
     "ak.vector.agent.participation.session_overlay.v1";
 pub const VECTOR_ID_AGENT_PARTICIPATION_THIRD_PARTY_MENTION_GATE: &str =
@@ -47,6 +49,7 @@ pub const ALL_AGENT_PARTICIPATION_VECTOR_IDS: &[&str] = &[
     VECTOR_ID_AGENT_PARTICIPATION_CEILING_TIGHTEN,
     VECTOR_ID_AGENT_PARTICIPATION_EFFECTIVE_INTERSECTION,
     VECTOR_ID_AGENT_PARTICIPATION_SELECTION_CAS,
+    VECTOR_ID_AGENT_PARTICIPATION_SET_PRIVATE_EVENT,
     VECTOR_ID_AGENT_PARTICIPATION_SESSION_OVERLAY,
     VECTOR_ID_AGENT_PARTICIPATION_THIRD_PARTY_MENTION_GATE,
 ];
@@ -1156,14 +1159,12 @@ pub fn run_agent_interaction_mode_vector() -> Result<()> {
 }
 
 pub fn run_agent_participation_fixture_suite() -> Result<()> {
-    validate_extended_contracts(&participation_fixture()?)?;
-    if ALL_AGENT_PARTICIPATION_VECTOR_IDS.len() != 7 {
-        bail!(
-            "expected 7 agent participation vector ids, got {}",
-            ALL_AGENT_PARTICIPATION_VECTOR_IDS.len()
-        );
-    }
-
+    let fixture = participation_fixture()?;
+    validate_extended_contracts(&fixture)?;
+    super::actor_private_events_submit::submit_participation_selection(case(
+        &fixture,
+        VECTOR_ID_AGENT_PARTICIPATION_SET_PRIVATE_EVENT,
+    )?)?;
     run_agent_interaction_mode_vector()?;
     run_agent_selector_label_known_account_vector()?;
     run_agent_participation_ceiling_tighten_vector()?;

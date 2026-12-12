@@ -491,6 +491,20 @@ impl AccountSubscribeTransport for RecoveryRail {
     }
 }
 
+async fn sidecar_source_realm(
+    controller: &Member,
+    scope: &ScopeRef,
+) -> Result<arkret_wire::RealmId> {
+    let sidecar = scope
+        .sidecar_id()
+        .context("expected private stream scope")?;
+    let view = controller.client.sdk().sidecar_get(sidecar).await?;
+    ensure!(
+        view.sidecar.id == *sidecar && view.sidecar.controller_account_id == controller.account
+    );
+    Ok(view.sidecar.source_realm_id)
+}
+
 impl Probe {
     async fn queue_cases(
         &self,
@@ -867,7 +881,7 @@ impl Probe {
             controller.account.clone(),
             controller.device.clone(),
             inkson::LocalStateStore::with_path(path.clone()),
-            genesis.scope_ref.realm_id().clone(),
+            sidecar_source_realm(controller, &genesis.scope_ref).await?,
         )
         .await
         .context("open reconnect host")?;
@@ -875,7 +889,7 @@ impl Probe {
         let bytes = serde_json::to_vec(&record)?;
         let secret = "cursor-recovery-fixture-checkpoint-secret";
         let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-            genesis.scope_ref.realm_id().as_str(),
+            genesis.scope_ref.effective_scope_key()?,
             &record.group_id,
             record.epoch,
             &bytes,
@@ -1176,21 +1190,25 @@ impl SidecarSyncObserver for Probe {
     }
 
     async fn before_genesis(&self, controller: &Member, scope: &ScopeRef) -> Result<()> {
+        let project = sidecar_source_realm(controller, scope).await?;
         let host = NativeAccountHost::new_for_realm(
             controller.client.sdk(),
             controller.account.clone(),
             controller.device.clone(),
             inkson::LocalStateStore::with_path(self.directory.path().join("state.json")),
-            scope.realm_id().clone(),
+            project.clone(),
         )
         .await?;
-        host.catch_up_selected_realm_until_complete(scope.realm_id())
+        host.catch_up_selected_realm_until_complete(&project)
             .await
             .context("Sidecar pre-Genesis production baseline")?;
         let (snapshot, history) =
             inkson::conformance::retained_sidecar_cut(&host.state_store(), scope)?;
         ensure!(
-            history.len() == 1 && history[0].commit.stream_position == 0,
+            history.len() == 2
+                && history[0].event.scope_ref == ScopeRef::SidecarGenesis
+                && history[0].commit.stream_position == 0
+                && history[1].commit.stream_position == 1,
             "the prior cut must contain exactly the accepted Sidecar context unit"
         );
         ensure!(
@@ -1198,17 +1216,17 @@ impl SidecarSyncObserver for Probe {
             "baseline has no durable Account checkpoint"
         );
         ensure!(
-            history[0].event.scope_ref == *scope
+            history[1].event.scope_ref == *scope
                 && matches!(
-                    history[0].commit.stream_ref,
+                    history[1].commit.stream_ref,
                     arkret_wire::StreamRef::Sidecar { .. }
                 )
                 && snapshot
                     .visible_stream_heads
                     .iter()
-                    .any(|head| head.stream_ref == history[0].commit.stream_ref
-                        && head.stream_position == 0
-                        && head.commit_id == history[0].commit.commit_id),
+                    .any(|head| head.stream_ref == history[1].commit.stream_ref
+                        && head.stream_position == 1
+                        && head.commit_id == history[1].commit.commit_id),
             "private context did not install its independent authenticated Sidecar head"
         );
         self.results.borrow_mut().push(super::CaseExecutionResult {
@@ -1329,35 +1347,36 @@ impl SidecarSyncObserver for Probe {
         });
 
         drop(host);
+        let project = sidecar_source_realm(controller, &genesis.scope_ref).await?;
         let host = NativeAccountHost::new_for_realm(
             controller.client.sdk(),
             controller.account.clone(),
             controller.device.clone(),
             inkson::LocalStateStore::with_path(self.directory.path().join("state.json")),
-            genesis.scope_ref.realm_id().clone(),
+            project.clone(),
         )
         .await?;
         ensure!(
             host.state_store().sync_cursor().as_deref() == Some(old_cursor.as_str()),
             "host reopen lost the old checkpoint"
         );
-        host.catch_up_selected_realm_until_complete(genesis.scope_ref.realm_id())
+        host.catch_up_selected_realm_until_complete(&project)
             .await?;
         let (snapshot, history) =
             inkson::conformance::retained_sidecar_cut(&host.state_store(), &genesis.scope_ref)?;
         ensure!(
-            history.len() == 2
-                && history[1].event == *genesis
-                && history[1].commit.stream_position == 1,
+            history.len() == 3
+                && history[2].event == *genesis
+                && history[2].commit.stream_position == 2,
             "the repaired driver did not install the exact continuous private prefix"
         );
         ensure!(
             snapshot
                 .visible_stream_heads
                 .iter()
-                .any(|head| head.stream_ref == history[1].commit.stream_ref
-                    && head.stream_position == 1
-                    && head.commit_id == history[1].commit.commit_id),
+                .any(|head| head.stream_ref == history[2].commit.stream_ref
+                    && head.stream_position == 2
+                    && head.commit_id == history[2].commit.commit_id),
             "private current and history have different cuts"
         );
         let cursor = host.state_store().sync_cursor().context("new checkpoint")?;
@@ -2193,7 +2212,7 @@ impl Probe {
         let cut = inkson::conformance::retained_realm_current(
             &host.state_store(),
             &controller.account,
-            stream.realm_id(),
+            &other_realm,
         )
         .await?;
         let cursor = host
@@ -2381,7 +2400,7 @@ impl Probe {
         let cut = inkson::conformance::retained_realm_current(
             &host.state_store(),
             &controller.account,
-            stream.realm_id(),
+            &other_realm,
         )
         .await?;
         ensure!(
@@ -2407,7 +2426,7 @@ impl Probe {
                 && inkson::conformance::retained_realm_current(
                     &reopened,
                     &controller.account,
-                    stream.realm_id()
+                    &other_realm
                 )
                 .await?
                     == cut,
@@ -2593,7 +2612,7 @@ impl Probe {
         let cut = inkson::conformance::retained_realm_current(
             &host.state_store(),
             &controller.account,
-            stream.realm_id(),
+            other_realm,
         )
         .await?;
         ensure!(
@@ -2650,7 +2669,7 @@ impl Probe {
         let cut = inkson::conformance::retained_realm_current(
             &host.state_store(),
             &controller.account,
-            stream.realm_id(),
+            other_realm,
         )
         .await?;
         let cursor = host.state_store().sync_cursor().context("pre-gap cursor")?;
@@ -2725,7 +2744,7 @@ impl Probe {
                 && inkson::conformance::retained_realm_current(
                     &host.state_store(),
                     &controller.account,
-                    stream.realm_id()
+                    other_realm
                 )
                 .await?
                     == cut,
@@ -2786,7 +2805,7 @@ impl Probe {
         let recovered_cut = inkson::conformance::retained_realm_current(
             &host.state_store(),
             &controller.account,
-            stream.realm_id(),
+            other_realm,
         )
         .await?;
         let recovered_cursor = host

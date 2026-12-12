@@ -1654,7 +1654,7 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
             .client
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
-                ttl_seconds: Some(900),
+                ttl_ms: Some(900_000),
                 ..Default::default()
             }),
         StatusCode::OK,
@@ -2033,7 +2033,13 @@ pub(crate) async fn observe_dm_retained_receipt(
     .await
     .context("unblocked DM automatic ReadReceipt submission")?
     .context("visible retained DM Message did not emit a receipt")?;
-    ensure!(outcome.accepted && outcome.realm_id == *realm);
+    ensure!(
+        outcome.accepted
+            && outcome.scope_ref
+                == arkret_wire::ScopeRef::Realm {
+                    realm_id: realm.clone()
+                }
+    );
     let received = next_admitted_signal(
         &mut stream,
         &sender_host,
@@ -2694,7 +2700,6 @@ pub(crate) async fn observe_ordinary_call_invite(
         let payload = CallCreatePayload {
             initial_state: CallInitialState::Ringing,
         };
-        payload.validate().map_err(anyhow::Error::msg)?;
         let create = sender
             .client
             .author_event(
@@ -2887,7 +2892,7 @@ pub(crate) async fn observe_ordinary_call_invite(
                 .await
                 .context("unblocked Native automatic ReadReceipt submission")?
                 .context("visible retained Message did not emit an automatic receipt")?;
-                ensure!(receipt.accepted && receipt.realm_id == *realm);
+                ensure!(receipt.accepted && receipt.scope_ref == scope);
                 let mut receipt_receiver = garth::signal::SignalReceiver::new();
                 let received = next_admitted_signal(
                     &mut receipt_stream,
@@ -2938,10 +2943,6 @@ pub(crate) async fn observe_ordinary_call_invite(
             sequence,
             signal: arkret::CallSignalData::Invite(arkret::CallInviteSignalData {
                 lifetime_ms: 30_000,
-                offer: arkret::SessionDescription {
-                    sdp_type: arkret::SessionDescriptionType::Offer,
-                    sdp: "v=0".to_owned(),
-                },
                 media: arkret::CallMediaSelection {
                     audio: true,
                     video: false,

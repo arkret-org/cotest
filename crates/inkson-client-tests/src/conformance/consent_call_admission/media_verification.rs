@@ -16,13 +16,13 @@ pub(super) fn verify<'a>(
 
 pub(super) async fn binding(
     holder: &Member,
-    realm: &arkret_wire::RealmId,
+    scope: &ScopeRef,
 ) -> Result<arkret_models_identity::MediaServiceBindingResponseBody> {
     // This fixture's accepted ak.realm.media_service explicitly names the
     // holder Station as media service; never take this anchor from the token.
     let query = arkret_models_identity::MediaServiceBindingRequestBody {
         request_id: format!("ak:request:{}", fresh_uuid_v7()).parse()?,
-        realm_id: realm.clone(),
+        scope_ref: scope.clone(),
     };
     let binding = holder
         .client
@@ -47,7 +47,7 @@ async fn verify_inner(
     binding: &arkret_models_identity::MediaServiceBindingResponseBody,
 ) -> Result<()> {
     ensure!(
-        binding.realm_id == request.realm_id && binding.is_reusable_at(chrono::Utc::now()),
+        binding.scope_ref == request.scope_ref && binding.is_reusable_at(chrono::Utc::now()),
         "media binding does not cover the token cut"
     );
     let mut anchors = arkret_signatures::media::MediaServiceAnchors::new([(
@@ -124,10 +124,10 @@ pub(super) fn reject_changed_admission_requests<'a>(
                 "subject" => delivery.request.subject_actor_id = sender.actor.clone(),
                 "device" => {
                     ensure!(
-                        delivery.request.subject_device_id != sender.device,
+                        delivery.request.subject_endpoint != member_endpoint(sender),
                         "ringing mutation requires distinct registered Devices"
                     );
-                    delivery.request.subject_device_id = sender.device.clone();
+                    delivery.request.subject_endpoint = member_endpoint(sender);
                 }
                 _ => unreachable!(),
             }
@@ -146,6 +146,6 @@ pub(super) async fn verify_actual_outcome(
     request: &arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody,
     outcome: &arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody,
 ) -> Result<()> {
-    let accepted = binding(holder, &request.realm_id).await?;
+    let accepted = binding(holder, &request.scope_ref).await?;
     verify(holder, request, outcome, &accepted).await
 }

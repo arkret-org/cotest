@@ -207,15 +207,7 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
     assert_eq!(strand_row(&alice, &realm_id, &card_strand_id).await?, moved);
     let scan = alice
         .sdk()
-        .scan_commit_stream_to_head(
-            card_move_envelope.realm_id.clone(),
-            arkret_wire::StreamRef::from_scope(
-                &card_move_envelope.scope_ref,
-                Some(card_move_envelope.realm_id.clone()),
-            )?,
-            None,
-            1000,
-        )
+        .scan_commit_stream_to_head(card_move_envelope.stream_ref()?, None, 1000)
         .await?;
     assert!(
         scan.committed_events
@@ -298,13 +290,9 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
             .ok_or_else(|| anyhow!("holder's authored {kind} Event was withheld"))?;
         assert_eq!(accepted_event, envelope);
         assert_eq!(accepted_event.kind.as_str(), kind);
-        let stream_ref = arkret_wire::StreamRef::from_scope(
-            &envelope.scope_ref,
-            Some(envelope.realm_id.clone()),
-        )?;
         let scan = alice
             .sdk()
-            .scan_commit_stream_to_head(envelope.realm_id.clone(), stream_ref, None, 1000)
+            .scan_commit_stream_to_head(envelope.stream_ref()?, None, 1000)
             .await?;
         assert_eq!(
             scan.committed_events

@@ -1,3 +1,4 @@
+import type { ActorPrivateEventSubmitResponseBody, AgentParticipationResponseBody, AgentParticipationSetPayload } from "./generated/spec-wire-objects";
 import { prepareDirectStructureForm } from "./direct-structure-form";
 import { eventIdFromMessage, expectPlaintextMessage } from "./message-evidence";
 import { revealTimelineEvent } from "./timeline-visibility";
@@ -635,7 +636,51 @@ export async function structureWrite(page: Page, action: string, kind: string, t
   }
 }
 
-export async function agentTopicChats(page: Page, receiptPath: string, proof: DirectStructureProof) {
+export async function allowDirectChatReplies(page: Page, agentId: string, realmId: string, strandId: string) {
+  const panel = page.locator(".direct-structure");
+  const preference = panel.locator(".direct-agent-reply-preference");
+  await expect(preference).toBeVisible();
+  const chat = panel.getByRole("combobox", { name: "Chat", exact: true });
+  if (await chat.count()) {
+    await expect(chat).toHaveValue(strandId);
+  }
+  let submitted = false;
+  const [saved, readback] = await Promise.all([
+    page.waitForResponse(response => {
+      if (response.request().method() !== "POST" ||
+          new URL(response.url()).pathname !== "/_arkret/self/actor-private-events") return false;
+      const event = response.request().postDataJSON()?.event;
+      if (event?.kind !== "ak.agent.participation.set" || event.payload?.agent_id !== agentId ||
+          event.payload?.target_scope?.strand_id !== strandId) return false;
+      submitted = true;
+      return true;
+    }),
+    page.waitForResponse(response => submitted && response.request().method() === "GET" &&
+      decodeURIComponent(new URL(response.url()).pathname) === `/_arkret/self/agents/${agentId}/participation`),
+    preference.getByRole("button", { name: "Allow Agent replies in this Chat", exact: true }).click(),
+  ]);
+  const { event } = saved.request().postDataJSON();
+  const payload: AgentParticipationSetPayload = event.payload;
+  expect(event.actor_id.kind).toBe("account");
+  expect(event.scope_ref).toEqual({ kind: "realm", realm_id: realmId });
+  expect(event.producer_proof).toBeDefined();
+  expect(payload.target_scope).toEqual({ kind: "strand", realm_id: realmId, strand_id: strandId });
+  expect(payload.selection.message_creation_allowed).toBe(true);
+  expect(saved.ok(), "the Station must accept the owner's preference").toBe(true);
+  const outcome: ActorPrivateEventSubmitResponseBody = await saved.json();
+  const revision = payload.expected_server_revision + 1;
+  expect(outcome).toEqual({ event_kind: event.kind, accepted_event_id: event.event_id, revision });
+  expect(readback.ok()).toBe(true);
+  const current: AgentParticipationResponseBody = await readback.json();
+  expect(current.agent_id).toBe(agentId);
+  expect(current.participation_entries).toContainEqual(expect.objectContaining({
+    target_scope: payload.target_scope, selection: payload.selection, revision: String(revision),
+  }));
+  await expect(preference.getByRole("status")).toHaveText("Reply preference saved for this Chat");
+  return payload;
+}
+
+export async function agentTopicChats(page: Page, receiptPath: string, proof: DirectStructureProof & { agentId: string }) {
   structuralBoundaries.set(page, proof);
   expect(receiptPath, "actual runtime model receipt path").not.toBe("");
   const panel = page.locator(".direct-structure");
@@ -673,26 +718,12 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
     }
     await choose.selectOption(id);
     await structureWrite(page, "place", "ak.strand.update", undefined, topicId);
-    const preference = panel.locator(".direct-agent-reply-preference");
-    await expect(preference).toBeVisible();
-    const replacing = page.waitForResponse(response => response.request().method() === "PUT"
-      && /^\/_arkret\/self\/agents\/[^/]+\/participation$/.test(new URL(response.url()).pathname)
-      && response.request().postDataJSON()?.target_scope?.strand_id === id);
-    await preference.getByRole("button", { name: "Allow Agent replies in this Chat", exact: true }).click();
-    const replaced = await replacing;
-    expect(replaced.ok(), "selected Chat participation must be accepted").toBeTruthy();
-    const request = replaced.request().postDataJSON();
-    expect(request.target_scope).toEqual({ kind: "strand", realm_id: requireEventRealmId(created), strand_id: id });
-    expect(request.expected_version).toBe("0");
+    const request = await allowDirectChatReplies(page, proof.agentId, requireEventRealmId(created), id);
+    expect(request.expected_server_revision).toBe(0);
     expect(request.selection).toEqual({
       message_creation_allowed: true, reaction_addition_allowed: false, reaction_removal_allowed: false,
       third_party_mention_delivery_allowed: false, acting_on_behalf_allowed: false,
     });
-    const outcome = await replaced.json();
-    expect(outcome.participation_entries).toEqual(expect.arrayContaining([
-      expect.objectContaining({ target_scope: request.target_scope, selection: request.selection, version: "1" }),
-    ]));
-    await expect(preference.getByRole("status")).toHaveText("Reply preference saved for this Chat");
     chats.push(id);
   }
   const markerA = `isolated-chat-a-${suffix}`;

@@ -8,6 +8,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use arkret_models_collaboration::authority_commit::{
     AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody, PeerAuthoritySubmitRequestBody,
 };
+use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
 use arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope;
 use arkret_models_identity::AgentProducerEvidence;
@@ -204,35 +205,19 @@ impl CrossStationAgentFixture {
         let grant_id =
             arkret_identifiers::GrantId::from_event_id(&grant_event.event_id).to_string();
 
-        let participation_event = home
-            .controller
-            .author_event(
-                realm.as_str(),
-                EventKind::AgentParticipationSet.as_str(),
-                serde_json::to_value(
-                    arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload {
-                        agent_id: agent.agent_account.principal_id.clone(),
-                        target_scope: arkret_models_identity::ParticipationScope::Realm {
-                            realm_id: realm.clone(),
-                        },
-                        selection: arkret_models_identity::ParticipationBits {
-                            message_creation_allowed: true,
-                            ..arkret_models_identity::ParticipationBits::NONE
-                        },
-                        expected_server_revision: 0,
-                    },
-                )?,
-            )
+        home.controller
+            .set_agent_participation(&AgentParticipationSetPayload {
+                agent_id: agent.agent_account.principal_id.clone(),
+                target_scope: arkret_models_identity::ParticipationScope::Realm {
+                    realm_id: realm.clone(),
+                },
+                selection: arkret_models_identity::ParticipationBits {
+                    message_creation_allowed: true,
+                    ..arkret_models_identity::ParticipationBits::NONE
+                },
+                expected_server_revision: 0,
+            })
             .await?;
-        crate::harness::expect_json(
-            home.controller
-                .post("/_arkret/self/actor-private-events")
-                .json(&arkret_wire::ActorPrivateEventSubmitRequestBody::new(
-                    participation_event,
-                )),
-            StatusCode::OK,
-        )
-        .await?;
 
         let (outcome, request) = issue_runtime_session_outcome(
             &home.station,

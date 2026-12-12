@@ -25,6 +25,9 @@ use super::{
 
 const FIXTURE: &str = "webrtc-media-plaintext-fixture.json";
 pub const WEBRTC_MEDIA_PLAINTEXT_ENTRYPOINT: &str = "ak.suite.webrtc.media_plaintext_downgrade.v1";
+const REALM_ID: &str = "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs";
+const CALL_ID: &str = "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz";
+const CALL_EPOCH: u64 = 7;
 const PARTICIPANT_ID: &str = "ak:rtc_participant:00000000-0000-7000-8000-000000000001";
 
 struct CountingExporter {
@@ -44,6 +47,24 @@ impl CountingExporter {
 }
 
 impl MlsExporterSource for CountingExporter {
+    fn verify_call_epoch(
+        &self,
+        parent: &arkret_wire::ScopeRef,
+        call: &arkret_wire::CallId,
+        epoch: u64,
+    ) -> arkret_crypto::Result<()> {
+        if matches!(parent, arkret_wire::ScopeRef::Realm { realm_id } if realm_id.as_str() == REALM_ID)
+            && call.as_str() == CALL_ID
+            && epoch == CALL_EPOCH
+        {
+            Ok(())
+        } else {
+            Err(arkret_crypto::Error::Protocol(
+                "media exporter scope differs from the fixture Call epoch".into(),
+            ))
+        }
+    }
+
     fn export_secret(
         &self,
         _label: &str,
@@ -185,17 +206,19 @@ fn media_join_request(
     service_allowlisted: bool,
     warning_acknowledged: bool,
 ) -> Result<MediaJoinRequest> {
-    let realm_id = arkret_wire::RealmId::new(
-        "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
+    let realm_id = arkret_wire::RealmId::new(REALM_ID.to_owned())?;
+    let call_scope = arkret_wire::ScopeRef::call(
+        arkret_wire::ScopeRef::Realm { realm_id },
+        arkret_wire::CallId::new(CALL_ID.to_owned())?,
     )?;
-    let governance_binding = MlsGovernanceBindingPayload::realm(
-        realm_id,
+    let governance_binding = MlsGovernanceBindingPayload::new(
+        call_scope,
         Some(arkret_wire::EventId::from_digest(
             arkret_canonical::DigestSuite::Sha256,
             [0x42; 32],
         )),
-        6,
-        7,
+        CALL_EPOCH - 1,
+        CALL_EPOCH,
         3,
     )?;
     let policy_bundle_payload = Some(serde_json::json!({
@@ -232,12 +255,12 @@ fn media_join_request(
                 },
             },
         )),
-        realm_id: "ak:realm:AVxu7KCm9qmiOqakDKBXUia9rbZ3NBurP875XbqG1rbs".to_owned(),
-        call_id: "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz".to_owned(),
+        realm_id: REALM_ID.to_owned(),
+        call_id: CALL_ID.to_owned(),
         actor_id: "ak:did_core:web:alice.example".to_owned(),
         device_id: "ak:device:01904100-0000-7000-8000-000000000005".to_owned(),
         focus_id: "fra-1".to_owned(),
-        epoch_id: 7,
+        epoch_id: CALL_EPOCH,
         desired_media: DesiredMedia::audio_video(),
         media_service_ids: vec!["ak:did_core:web:media.example".to_owned()],
         verified_media_bindings: Vec::new(),

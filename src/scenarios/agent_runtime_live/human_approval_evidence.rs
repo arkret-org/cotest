@@ -99,19 +99,16 @@ pub async fn run_agent_human_approval_production()
         interaction_mode:arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public, expected_commit_id:None,
     })?).await?;
     controller
-        .sdk()
-        .agent_participation_replace(
-            agent.agent_account.principal_id.as_str(),
-            &arkret::ParticipationReplaceRequestBody {
-                target_scope: arkret::ParticipationScope::Realm {
-                    realm_id: realm.clone(),
-                },
-                selection: arkret::ParticipationBits {
-                    ..arkret::ParticipationBits::NONE
-                },
-                expected_version: 0,
+        .set_agent_participation(&AgentParticipationSetPayload {
+            agent_id: agent.agent_account.principal_id.clone(),
+            target_scope: arkret::ParticipationScope::Realm {
+                realm_id: realm.clone(),
             },
-        )
+            selection: arkret::ParticipationBits {
+                ..arkret::ParticipationBits::NONE
+            },
+            expected_server_revision: 0,
+        })
         .await?;
     let url = format!(
         "{}/_arkret/gate/account/session-grants",
@@ -151,20 +148,17 @@ pub async fn run_agent_human_approval_production()
             && before_station == acceptance_rows_with_agent_stores(&database, true).await?
     );
     controller
-        .sdk()
-        .agent_participation_replace(
-            agent.agent_account.principal_id.as_str(),
-            &arkret::ParticipationReplaceRequestBody {
-                target_scope: arkret::ParticipationScope::Realm {
-                    realm_id: realm.clone(),
-                },
-                selection: arkret::ParticipationBits {
-                    message_creation_allowed: true,
-                    ..arkret::ParticipationBits::NONE
-                },
-                expected_version: 1,
+        .set_agent_participation(&AgentParticipationSetPayload {
+            agent_id: agent.agent_account.principal_id.clone(),
+            target_scope: arkret::ParticipationScope::Realm {
+                realm_id: realm.clone(),
             },
-        )
+            selection: arkret::ParticipationBits {
+                message_creation_allowed: true,
+                ..arkret::ParticipationBits::NONE
+            },
+            expected_server_revision: 1,
+        })
         .await?;
     let first = coauth_session_evidence::fresh_session_request(&intent, &url, &agent.runtime_key)?;
     let before_station = acceptance_rows_with_agent_stores(&database, true).await?;

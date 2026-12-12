@@ -16,6 +16,12 @@ use super::account_blocklist_projection::{
 };
 use super::consent_set::PermissionWrite;
 
+pub(super) fn member_endpoint(member: &Member) -> arkret_wire::EndpointId {
+    arkret_wire::EndpointId::Device {
+        device_id: member.device.clone(),
+    }
+}
+
 pub async fn run_legal_three_cut_calls() -> Result<()> {
     let observer = CallAdmissionObserver::default();
     Box::pin(
@@ -142,7 +148,7 @@ impl CallAdmissionObserver {
             media_verification::verify_actual_outcome(holder, &request, &response).await?;
             ensure!(
                 response.actor_id == request.actor_id
-                    && response.device_id == request.device_id
+                    && response.endpoint == request.endpoint
                     && &response.participant_id == original,
                 "restart changed the exact subject or accepted media leg"
             );
@@ -384,10 +390,10 @@ async fn exercise_token_invitation_mismatches(
             }
             "subject_device" => {
                 ensure!(
-                    request.device_id != sender.device,
+                    request.endpoint != member_endpoint(sender),
                     "device mutation requires distinct registered Devices"
                 );
-                request.device_id = sender.device.clone();
+                request.endpoint = member_endpoint(sender);
             }
             _ => unreachable!(),
         }
@@ -757,10 +763,6 @@ fn run_call_cases<'a>(
                 sequence,
                 signal: arkret::CallSignalData::Invite(arkret::CallInviteSignalData {
                     lifetime_ms: 60_000,
-                    offer: arkret::SessionDescription {
-                        sdp_type: arkret::SessionDescriptionType::Offer,
-                        sdp: "v=0".into(),
-                    },
                     media: arkret::CallMediaSelection {
                         audio: true,
                         video,
@@ -857,10 +859,12 @@ fn run_call_cases<'a>(
             drop(stream);
             let request =
                 arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody {
-                    realm_id: realm.clone(),
+                    scope_ref: ScopeRef::Realm {
+                        realm_id: realm.clone(),
+                    },
                     call_id: call.clone(),
                     actor_id: holder.actor.clone(),
-                    device_id: holder.device.clone(),
+                    endpoint: member_endpoint(holder),
                     focus_id: "consent-native".into(),
                     capability_refs: None,
                     desired_media: Some(
@@ -872,7 +876,7 @@ fn run_call_cases<'a>(
                     ),
                     join_context: join,
                 };
-            let binding = media_verification::binding(holder, realm).await?;
+            let binding = media_verification::binding(holder, &request.scope_ref).await?;
             let response: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody =
             serde_json::from_value(
                 cotest::harness::expect_json(
@@ -884,7 +888,7 @@ fn run_call_cases<'a>(
             ensure!(
                 response.call_id == call
                     && response.actor_id == holder.actor
-                    && response.device_id == holder.device
+                    && response.endpoint == member_endpoint(holder)
                     && !response.participant_binding.signature.is_empty(),
                 "actual media token did not bind the holder participant"
             );
@@ -904,7 +908,7 @@ fn run_call_cases<'a>(
             .context("unestablished refresh must not bypass first-contact admission")?;
             media_verification::verify_actual_outcome(holder, &request, &response).await?;
             ensure!(
-                response.actor_id == holder.actor && response.device_id == holder.device,
+                response.actor_id == holder.actor && response.endpoint == member_endpoint(holder),
                 "durable roster coordinates differ from the authenticated full subject"
             );
             let established = holder.client.author_event(
@@ -920,7 +924,7 @@ fn run_call_cases<'a>(
                 roster_delta: Some(arkret_models_collaboration::events_payloads::call::CallRosterDelta::Join {
                     participant: arkret_models_collaboration::events_payloads::call::CallParticipant {
                         answer_invitation: None,
-                        actor_id: response.actor_id.clone(), device_id: response.device_id.to_string(),
+                        actor_id: response.actor_id.clone(), endpoint: response.endpoint.clone(),
                         joined_at: None, foci_preferred: None,
                         participant_id: Some(response.participant_id.clone()),
                         participant_binding: Some(serde_json::from_value(
@@ -1728,7 +1732,7 @@ async fn exercise_independent_holder(
     );
     let mut token = granted_request.clone();
     token.actor_id = denied.actor.clone();
-    token.device_id = denied.device.clone();
+    token.endpoint = member_endpoint(denied);
     token_precondition(
         denied,
         &token,
@@ -1871,8 +1875,11 @@ async fn read_complete_roster(
     expected_source: &arkret_wire::EventId,
 ) -> Result<arkret_wire::CurrentRevision> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
     loop {
-        if let Ok(snapshot) = member.client.sdk().realm_state_snapshot_head(realm).await {
+        if let Ok(snapshot) = member.client.sdk().realm_state_snapshot_head(&stream).await {
             for row in &snapshot.current_state_entries {
                 let arkret_wire::CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::CallRoster { call_id },
@@ -1888,9 +1895,13 @@ async fn read_complete_roster(
                 }
                 let current: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue =
                     serde_json::from_value(value.clone())?;
+                ensure!(
+                    source_stream_ref == &stream,
+                    "roster belongs to another stream"
+                );
                 current.validate_for_axis(source_stream_ref, revision)?;
                 if &current.last_source.source_commit.event_ref == expected_source {
-                    arkret::verify_call_roster_bindings(realm, call, &current)?;
+                    arkret::verify_call_roster_bindings(&stream.scope_ref(), call, &current)?;
                     ensure!(
                         current.effective_participants()?.len() == 1,
                         "complete roster lost the active full-actor leg"
@@ -1944,7 +1955,7 @@ async fn exercise_complete_roster_leave_and_rejoin(
             serde_json::json!({
                 "call_id":call,"roster_delta":{"operation":"leave",
                     "actor_id":member.actor,
-                    "device_id":member.device,
+                    "endpoint":member_endpoint(member),
                     "expected_commit_id":revision.commit_id
                 }
             }),

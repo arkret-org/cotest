@@ -39,7 +39,7 @@ impl RevokeAfterIssuance {
             .context("real history basis")?;
         let original = self
             .http
-            .realm_state_snapshot_by_ref(&self.issued.realm_id, &basis.snapshot_ref)
+            .realm_state_snapshot_by_ref(&window.stream_ref, &basis.snapshot_ref)
             .await?;
         original.validate_purpose()?;
         let signed = original
@@ -227,7 +227,16 @@ async fn run() -> Result<()> {
         .await?,
     )?;
     let independent = RealmId::new(author.create_realm("Readable after withdrawal").await?)?;
-    let target_original = author.sdk().realm_state_snapshot_head(&independent).await?;
+    let independent_stream = StreamRef::Realm {
+        realm_id: independent.clone(),
+    };
+    let revoked = StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let target_original = author
+        .sdk()
+        .realm_state_snapshot_head(&independent_stream)
+        .await?;
     let principal = author.principal.as_ref().context("founder")?;
     let account_id = arkret_wire::AccountId::new(
         principal.core_id.clone(),
@@ -266,7 +275,7 @@ async fn run() -> Result<()> {
     )
     .await?;
     host.catch_up_selected_realm_until_complete(&realm).await?;
-    let issued = author.sdk().realm_state_snapshot_head(&realm).await?;
+    let issued = author.sdk().realm_state_snapshot_head(&revoked).await?;
     for index in 0..20 {
         let payload = cotest::harness::message_create_text_payload_for_strand(
             arkret_wire::StrandId::new(strand_id.clone())?,
@@ -306,9 +315,7 @@ async fn run() -> Result<()> {
         leave,
         account_id: account_id.clone(),
         issued: issued.clone(),
-        revoked: StreamRef::Realm {
-            realm_id: realm.clone(),
-        },
+        revoked,
         held: Default::default(),
     };
     let refused = host.catch_up_with_conformance_transport(&rail).await;
@@ -336,7 +343,7 @@ async fn run() -> Result<()> {
         .context("held actual Account frame")?;
     let still_readable = rail
         .http
-        .realm_state_snapshot_by_ref(&independent, &target_original.snapshot_id)
+        .realm_state_snapshot_by_ref(&independent_stream, &target_original.snapshot_id)
         .await?;
     cotest::scenarios::protocol_payloads::snapshot_head_disclosure::ensure_same_object(
         &target_original,
@@ -344,12 +351,12 @@ async fn run() -> Result<()> {
     )?;
     let revoked_read = rail
         .http
-        .realm_state_snapshot_by_ref(&realm, &revoked_original.snapshot_id)
+        .realm_state_snapshot_by_ref(&rail.revoked, &revoked_original.snapshot_id)
         .await
         .map_err(garth::Error::from);
     let full_read = rail
         .http
-        .realm_state_snapshot_by_ref(&realm, &issued.snapshot_id)
+        .realm_state_snapshot_by_ref(&rail.revoked, &issued.snapshot_id)
         .await
         .map_err(garth::Error::from);
     ensure!(
@@ -358,7 +365,10 @@ async fn run() -> Result<()> {
                 if error.error_code() == Some(arkret_wire::ErrorCode::CapabilityDenied))),
         "the revoked history original and its covered full recovery original must both be wholly unavailable"
     );
-    let current = author.sdk().realm_state_snapshot_head(&independent).await?;
+    let current = author
+        .sdk()
+        .realm_state_snapshot_head(&independent_stream)
+        .await?;
     ensure!(current.visible_stream_heads.iter().any(
         |head| matches!(&head.stream_ref, StreamRef::Realm { realm_id } if realm_id == &independent)
     ));

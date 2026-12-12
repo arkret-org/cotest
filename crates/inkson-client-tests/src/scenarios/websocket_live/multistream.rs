@@ -240,17 +240,17 @@ pub async fn run_busy_cut() -> Result<()> {
 
 async fn wait_member_snapshot(
     client: &cotest::harness::TestActorClient,
-    realm: &RealmId,
+    stream: &StreamRef,
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     loop {
-        match client.sdk().realm_state_snapshot_head(realm).await {
+        match client.sdk().realm_state_snapshot_head(stream).await {
             Ok(snapshot) => {
-                let repeated = client.sdk().realm_state_snapshot_head(realm).await?;
+                let repeated = client.sdk().realm_state_snapshot_head(stream).await?;
                 for emitted in [&snapshot, &repeated] {
                     let retained = client
                         .sdk()
-                        .realm_state_snapshot_by_ref(realm, &emitted.snapshot_id)
+                        .realm_state_snapshot_by_ref(stream, &emitted.snapshot_id)
                         .await?;
                     ensure!(
                         arkret_canonical::canonical_json_bytes(&serde_json::to_value(emitted)?)?
@@ -408,11 +408,11 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
     eprintln!(
         "[2133-multistream-session] distinct_mock_issuer_grant_pairs={reissues} native_observation_session_fresh=1 predecessor_expiry_unchanged=1"
     );
-    let prepared = wait_member_snapshot(&bob, &realm_id).await?;
-    ensure!(prepared.visible_stream_heads.len() == initial_streams);
     let target = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
+    let prepared = wait_member_snapshot(&bob, &target).await?;
+    ensure!(prepared.visible_stream_heads.len() == initial_streams);
     let streams = bob
         .sdk()
         .realm_streams_page(&realm_id, None, 500)
@@ -439,7 +439,7 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
         "principal_control_realm_id":current.principal_control_realm_id,
         "resolution":current.resolution_projection,"device_id":principal.device_id,"server_url":server.base_url()
     }))?;
-    let initial = alice.sdk().realm_state_snapshot_head(&realm_id).await?;
+    let initial = alice.sdk().realm_state_snapshot_head(&target).await?;
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("native-state.json");
     let mut local = inkson::LocalStateStore::with_path(&path);
@@ -635,7 +635,7 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
         let final_cut = writer
             .client
             .sdk()
-            .realm_state_snapshot_head(&realm_id)
+            .realm_state_snapshot_head(&target)
             .await?;
         ensure!(
             final_cut.visible_stream_heads.len() == 1

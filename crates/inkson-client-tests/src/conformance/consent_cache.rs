@@ -14,6 +14,7 @@ use cotest::scenarios::consent_call_context::ConsentCallContext;
 use cotest::scenarios::mls_lifecycle_live::Member;
 use reqwest::StatusCode;
 
+use super::consent_call_admission::member_endpoint;
 use super::consent_set::PermissionWrite;
 
 pub const CONSENT_CACHE_ENTRYPOINT: &str = "ak.suite.consent.cache_invalidation.v1";
@@ -129,11 +130,19 @@ async fn prepare_invitation_with_plaintext(
     )
     .await?
     .commit_id;
-    let plaintext=CallSignalPlaintext::new(sequence,call.clone(),sequence,CallSignalData::Invite(CallInviteSignalData {
-        lifetime_ms:60_000,
-        offer:SessionDescription{sdp_type:SessionDescriptionType::Offer,sdp:"v=0\r\no=- 2141 1 IN IP4 127.0.0.1\r\ns=Arkret conformance\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=sendrecv\r\n".to_owned()},
-        media:CallMediaSelection{audio:media.audio,video:media.video,screen:Some(media.screen)},
-    }))?;
+    let plaintext = CallSignalPlaintext::new(
+        sequence,
+        call.clone(),
+        sequence,
+        CallSignalData::Invite(CallInviteSignalData {
+            lifetime_ms: 60_000,
+            media: CallMediaSelection {
+                audio: media.audio,
+                video: media.video,
+                screen: Some(media.screen),
+            },
+        }),
+    )?;
     let plaintext = match mutation {
         Some(0) => CallSignalPlaintext::new(
             sequence,
@@ -183,6 +192,8 @@ async fn prepare_invitation_with_plaintext(
         Some(arkret_models_collaboration::signal_plaintext::seal_signal_plaintext(&plaintext)?),
     )?;
     let mut invitation = CallInvitationEnvelope {
+        holder_admission_generation: None,
+        inviter_admission_generation: None,
         inviter_actor_id: context.caller.actor.clone(),
         holder_account_id: holder.clone(),
         scope_ref: envelope.scope_ref.clone(),
@@ -231,10 +242,10 @@ fn invited_token(
     media: CallInvitationMedia,
 ) -> CallMediaTokenExchangeRequestBody {
     CallMediaTokenExchangeRequestBody {
-        realm_id: context.realm.clone(),
+        scope_ref: request.invitation.scope_ref.clone(),
         call_id: request.invitation.call_id.clone(),
         actor_id: context.holder.actor.clone(),
-        device_id: context.holder.device.clone(),
+        endpoint: member_endpoint(&context.holder),
         focus_id: "consent-focus".to_owned(),
         capability_refs: None,
         desired_media: Some(CallMediaDesiredMedia {
@@ -331,7 +342,7 @@ async fn verify_token(
     );
     let anchors = inkson::media::rtc::verified_binding_anchors(
         &member.account,
-        &context.realm,
+        &request.scope_ref,
         &[station.service_id().clone()],
         &[binding],
     )
@@ -342,7 +353,7 @@ async fn verify_token(
         &anchors,
         Utc::now(),
     )?;
-    ensure!(outcome.actor_id == request.actor_id && outcome.device_id == request.device_id);
+    ensure!(outcome.actor_id == request.actor_id && outcome.endpoint == request.endpoint);
     Ok(())
 }
 
@@ -487,7 +498,7 @@ async fn accept_roster(
 ) -> Result<Event> {
     let event=holder.client.author_event(context.realm.as_str(),EventKind::CallState.as_str(),serde_json::json!({
         "call_id":outcome.call_id,"roster_delta":{"operation":"join","participant":{
-            "actor_id":outcome.actor_id,"device_id":outcome.device_id,
+            "actor_id":outcome.actor_id,"endpoint":outcome.endpoint,
             "joined_at":arkret_canonical::format_timestamp_canonical(chrono::DateTime::<Utc>::from_timestamp(Utc::now().timestamp().div_euclid(300)*300,0).unwrap()),
             "media":outcome.media,"focus_id":outcome.focus_id,
             "participant_id":outcome.participant_id,"participant_binding":outcome.participant_binding
@@ -738,7 +749,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     verify_token(&context, &refresh(&token, &outcome), &refreshed).await?;
     ensure!(
         refreshed.actor_id == outcome.actor_id
-            && refreshed.device_id == outcome.device_id
+            && refreshed.endpoint == outcome.endpoint
             && refreshed.participant_id == outcome.participant_id
     );
     let old_read =
@@ -1163,7 +1174,7 @@ async fn sfu_media(
     );
     let mut peer_token = invited_token(context, &peer_invite, media);
     peer_token.actor_id = context.denied_holder.actor.clone();
-    peer_token.device_id = context.denied_holder.device.clone();
+    peer_token.endpoint = member_endpoint(&context.denied_holder);
     let peer_outcome = exchange(&context.denied_holder, &peer_token).await?;
     verify_token(context, &peer_token, &peer_outcome).await?;
     accept_roster(context, &context.holder, &holder_outcome).await?;
@@ -1192,9 +1203,13 @@ async fn sfu_media(
             context.stations.server(1).service_id(),
         )
         .await?;
+        ensure!(
+            session.device_id == member.device.as_str()
+                && request.endpoint == member_endpoint(member)
+        );
         let event=member.client.author_event(context.realm.as_str(),EventKind::CallState.as_str(),serde_json::json!({
             "call_id":request.call_id,"roster_delta":{"operation":"join","participant":{
-                "actor_id":session.actor_id,"device_id":session.device_id,
+                "actor_id":session.actor_id,"endpoint":request.endpoint,
                 "focus_id":session.focus_id,"participant_id":session.participant_id,
                 "participant_binding":session.participant_binding,"media":{"audio":session.desired_media.audio,"video":session.desired_media.video,"screen":session.desired_media.screen}
             }}
@@ -1374,11 +1389,11 @@ async fn independent_holders(
     );
     let mut denied_token = invited_token(context, &request, media);
     denied_token.actor_id = context.denied_holder.actor.clone();
-    denied_token.device_id = context.denied_holder.device.clone();
+    denied_token.endpoint = member_endpoint(&context.denied_holder);
     reject_token(context, &context.denied_holder, &denied_token).await?;
     let mut borrowed = token;
     borrowed.actor_id = context.denied_holder.actor.clone();
-    borrowed.device_id = context.denied_holder.device.clone();
+    borrowed.endpoint = member_endpoint(&context.denied_holder);
     reject_token(context, &context.denied_holder, &borrowed).await?;
     revoke(&context.holder, &permission).await?;
     Ok(())
@@ -1449,7 +1464,7 @@ async fn relation_mutations(
                 invited.invitation.envelope_digest =
                     arkret_canonical::sha256_digest(b"different ciphertext")
             }
-            7 => changed.device_id = context.denied_holder.device.clone(),
+            7 => changed.endpoint = member_endpoint(&context.denied_holder),
             8 => {
                 invited.envelope.proof.audience = Some(arkret_wire::Audience::Single(
                     context.stations.server(2).service_id().to_string(),
@@ -2294,7 +2309,9 @@ async fn original_roster_replication(
         .holder
         .client
         .sdk()
-        .realm_state_snapshot_head(&context.realm)
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: context.realm.clone(),
+        })
         .await?;
     let row = snapshot.current_state_entries.iter().find(|row| matches!(row,
         arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::CallRoster { call_id }, .. } if call_id == call
@@ -2304,7 +2321,7 @@ async fn original_roster_replication(
         serde_json::from_value(value.clone())?;
     let entry = roster.entries.iter().find(|entry| matches!(&entry.value,
         arkret_models_collaboration::events_payloads::call::CallRosterDelta::Join { participant }
-        if participant.actor_id == context.holder.actor && participant.device_id == context.holder.device.as_str()
+        if participant.actor_id == context.holder.actor && participant.endpoint == member_endpoint(&context.holder)
     )).context("accepted exact holder participant")?;
     let frozen = entry
         .participant_signing_key
@@ -2375,7 +2392,9 @@ async fn replay_roster_after_issuer_rotation(
         .holder
         .client
         .sdk()
-        .realm_state_snapshot_head(&context.realm)
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: context.realm.clone(),
+        })
         .await?;
     let row = snapshot.current_state_entries.iter().find(|row| matches!(row,
         arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::CallRoster { call_id }, .. } if call_id == call
@@ -2398,7 +2417,7 @@ async fn direct_actor_refresh_matrix(
 ) -> Result<()> {
     ensure!(
         issued_refresh.actor_id == accepted.actor_id
-            && issued_refresh.device_id == accepted.device_id
+            && issued_refresh.endpoint == accepted.endpoint
             && issued_refresh.participant_id == accepted.participant_id,
         "renewal must retain the accepted full subject and participant leg"
     );
@@ -2413,7 +2432,7 @@ async fn direct_actor_refresh_matrix(
         let mut request = refresh(token, accepted);
         match mutation {
             0 => request.actor_id = context.denied_holder.actor.clone(),
-            1 => request.device_id = context.denied_holder.device.clone(),
+            1 => request.endpoint = member_endpoint(&context.denied_holder),
             2 => {
                 let mut account = context.holder.account.clone();
                 account.station_id = context.stations.server(0).service_id().clone();

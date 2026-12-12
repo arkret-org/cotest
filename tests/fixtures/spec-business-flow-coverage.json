@@ -811,6 +811,7 @@
       "status": "implemented",
       "surfaces": [
         "agent_runtime",
+        "actor_private_events",
         "agent_pairing_handoff",
         "events_sync"
       ],
@@ -858,9 +859,9 @@
           ]
         },
         {
-          "operation_id": "ak.self.agent.participation.resource.replace.v1",
+          "operation_id": "ak.self.actor_private_events.command.submit.v1",
           "surfaces": [
-            "agent_runtime"
+            "actor_private_events"
           ]
         },
         {

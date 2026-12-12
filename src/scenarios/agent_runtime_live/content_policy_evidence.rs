@@ -118,12 +118,13 @@ async fn current_reply_selection(
 ) -> Result<()> {
     use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
     let controller = &scene.deployment.controller;
-    let selection = arkret::ParticipationReplaceRequestBody {
+    let selection = AgentParticipationSetPayload {
+        agent_id: scene.agent.agent_account.principal_id.clone(),
         target_scope: arkret::ParticipationScope::Realm {
             realm_id: scene.realm.clone(),
         },
         selection: arkret::ParticipationBits::NONE,
-        expected_version: 1,
+        expected_server_revision: 1,
     };
     let author_reply = |text: &str| -> Result<_> {
         let message =
@@ -152,10 +153,7 @@ async fn current_reply_selection(
     let message = author_reply("Reply queued before revocation")?;
     let submission = arkret_wire::EventAdmissionSubmission::new(message.clone());
     // Freeze while allowed, then revoke without notifying the existing runtime.
-    let changed = controller
-        .sdk()
-        .agent_participation_replace(scene.agent.agent_account.principal_id.as_str(), &selection)
-        .await?;
+    let changed = controller.set_agent_participation(&selection).await?;
     ensure!(changed.participation_entries.len() == 1);
     let entry = &changed.participation_entries[0];
     ensure!(
@@ -187,18 +185,15 @@ async fn current_reply_selection(
     );
     scene.read_exact(read).await?;
     let restored = controller
-        .sdk()
-        .agent_participation_replace(
-            scene.agent.agent_account.principal_id.as_str(),
-            &arkret::ParticipationReplaceRequestBody {
-                target_scope: selection.target_scope,
-                selection: arkret::ParticipationBits {
-                    message_creation_allowed: true,
-                    ..arkret::ParticipationBits::NONE
-                },
-                expected_version: 2,
+        .set_agent_participation(&AgentParticipationSetPayload {
+            agent_id: scene.agent.agent_account.principal_id.clone(),
+            target_scope: selection.target_scope,
+            selection: arkret::ParticipationBits {
+                message_creation_allowed: true,
+                ..arkret::ParticipationBits::NONE
             },
-        )
+            expected_server_revision: 2,
+        })
         .await?;
     ensure!(
         restored.participation_entries.len() == 1

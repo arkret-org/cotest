@@ -4,7 +4,6 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::conformance::account_blocklist_projection::native_account_session;
-use crate::harness::expect_json;
 
 fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Result<()> {
     use arkret_wire::{CurrentSelector, CurrentState};
@@ -43,7 +42,7 @@ fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Resul
         "calendar source differs from its paired Strand cut"
     );
     let source: arkret_wire::CalendarScheduleSourceValue = serde_json::from_value(value.clone())?;
-    source.validate_for_current(stream.realm_id(), stream, revision)?;
+    source.validate_for_current(stream.require_realm_id()?, stream, revision)?;
     ensure!(
         source.source.is_none() && source.metadata_context.is_none(),
         "discussion Strand calendar source must retain its empty schedule intent"
@@ -78,14 +77,11 @@ async fn ensure_history_basis_from_issued_cut(
             && basis.snapshot_ref != issued.snapshot_id,
         "the window must name an independent history original for the exact issued cut"
     );
-    let original: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            by_ref_request(author, &basis.snapshot_ref, issued.realm_id.as_str()),
-            StatusCode::OK,
-        )
-        .await?,
-    )
-    .context("the referenced history original is a closed signed snapshot")?;
+    let original = author
+        .sdk()
+        .realm_state_snapshot_by_ref(&window.stream_ref, &basis.snapshot_ref)
+        .await
+        .context("the referenced history original is a closed signed snapshot")?;
     original.validate_purpose()?;
     let account = arkret_wire::AccountId::new(
         arkret_wire::DidCoreId::new(cotest::harness::actor_core_id(&author.actor)?)?,
@@ -359,16 +355,14 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .as_str()
         .context("realm_id")?
         .to_owned();
-    let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            author
-                .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
-            StatusCode::OK,
-        )
-        .await?,
-    )
-    .context("issued head must be a closed signed snapshot")?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: arkret_wire::RealmId::new(realm_id.clone())?,
+    };
+    let issued = author
+        .sdk()
+        .realm_state_snapshot_head(&stream)
+        .await
+        .context("issued head must be a closed signed snapshot")?;
     ensure!(
         issued.visible_stream_heads.len() == 1
             && issued.visible_stream_heads[0].stream_position == 6,
@@ -401,10 +395,6 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
     let verified = inkson::realm_events_engine::verify_account_frame_commits(&http, &frame)
         .await
         .context("a StrandCreate/default-Strand tail must verify, not fail the frame")?;
-    let typed_realm = arkret_wire::RealmId::new(realm_id.clone())?;
-    let stream = arkret_wire::StreamRef::Realm {
-        realm_id: typed_realm.clone(),
-    };
     ensure!(
         verified.preview_streams().is_empty(),
         "the snapshot window settles as exact"
@@ -453,15 +443,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         )),
         "the fold must carry the new Strand and the default pointer"
     );
-    let at_head: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            author
-                .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let at_head = author.sdk().realm_state_snapshot_head(&stream).await?;
     ensure!(
         at_head.current_state_entries.len() == folded.len()
             && folded
@@ -541,16 +523,14 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
     else {
         anyhow::bail!("the anchor message must be an accepted ordinary Event");
     };
-    let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            author
-                .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
-            StatusCode::OK,
-        )
-        .await?,
-    )
-    .context("issued head must be a closed signed snapshot")?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: arkret_wire::RealmId::new(realm_id.clone())?,
+    };
+    let issued = author
+        .sdk()
+        .realm_state_snapshot_head(&stream)
+        .await
+        .context("issued head must be a closed signed snapshot")?;
     ensure!(
         issued.visible_stream_heads[0].stream_position == 10
             && issued.visible_stream_heads[0].stream_position == anchor_commit.stream_position
@@ -615,15 +595,7 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         realm_detail(&product_frame, &realm_id)?.current == entry.current,
         "the verified window keeps the Station's same-cut current"
     );
-    let at_head: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            author
-                .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let at_head = author.sdk().realm_state_snapshot_head(&stream).await?;
     ensure!(
         at_head.visible_stream_heads[0].stream_position == 30
             && at_head.current_state_entries == current.entries,
@@ -712,16 +684,14 @@ pub async fn restricted_join_policy_floor_verifies_through_inkson() -> Result<()
         .as_str()
         .context("realm_id")?
         .to_owned();
-    let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
-        expect_json(
-            author
-                .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
-            StatusCode::OK,
-        )
-        .await?,
-    )
-    .context("a restricted founder cut must be a signed snapshot")?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: arkret_wire::RealmId::new(realm_id.clone())?,
+    };
+    let issued = author
+        .sdk()
+        .realm_state_snapshot_head(&stream)
+        .await
+        .context("a restricted founder cut must be a signed snapshot")?;
     ensure!(
         issued.visible_stream_heads[0].stream_position == 6
             && issued.current_state_entries.iter().any(|row| matches!(

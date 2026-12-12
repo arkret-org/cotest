@@ -30,7 +30,7 @@ use arkret_models_collaboration::agent_operations::{
 };
 use arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure;
 use arkret_models_collaboration::events_payloads::agent::{
-    AgentKeyAuthorizePayload, AgentKeyScope,
+    AgentKeyAuthorizePayload, AgentKeyScope, AgentParticipationSetPayload,
 };
 use arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding;
 use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
@@ -2964,7 +2964,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     .await?;
     // Resolve the controller's current selection before isolating missing
     // message authority. A session overlay is not this action-time selection.
-    let selection = arkret::ParticipationReplaceRequestBody {
+    let selection = AgentParticipationSetPayload {
+        agent_id: agent.agent_account.principal_id.clone(),
         target_scope: arkret::ParticipationScope::Realm {
             realm_id: joined_realm.clone(),
         },
@@ -2972,12 +2973,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             message_creation_allowed: true,
             ..arkret::ParticipationBits::NONE
         },
-        expected_version: 0,
+        expected_server_revision: 0,
     };
-    let selected = controller
-        .sdk()
-        .agent_participation_replace(agent.agent_account.principal_id.as_str(), &selection)
-        .await?;
+    let selected = controller.set_agent_participation(&selection).await?;
     ensure!(
         selected
             .participation_entries

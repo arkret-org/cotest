@@ -34,6 +34,7 @@ pub async fn run_with_genesis_observer(
 }
 
 pub struct PrivateAgentReadyContext<'a> {
+    pub source_realm_id: &'a RealmId,
     pub coauth: &'a MockCoauthIntrospectionServer,
     pub database_url: &'a str,
 }
@@ -593,6 +594,7 @@ async fn run_with_options(
                     &mut agent_group,
                     &accepted,
                     PrivateAgentReadyContext {
+                        source_realm_id: &project,
                         coauth: &coauth,
                         database_url: &database.connect_url,
                     },

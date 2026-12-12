@@ -58,10 +58,6 @@ pub(super) async fn run(
         sequence: 301,
         signal: arkret::CallSignalData::Invite(arkret::CallInviteSignalData {
             lifetime_ms: 60_000,
-            offer: arkret::SessionDescription {
-                sdp_type: arkret::SessionDescriptionType::Offer,
-                sdp: "v=0".into(),
-            },
             media: arkret::CallMediaSelection {
                 audio: true,
                 video: true,
@@ -164,10 +160,12 @@ pub(super) async fn run(
     );
     drop(rail);
     let token = arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody {
-        realm_id: realm.clone(),
+        scope_ref: ScopeRef::Realm {
+            realm_id: realm.clone(),
+        },
         call_id: call,
         actor_id: holder.actor.clone(),
-        device_id: holder.device.clone(),
+        endpoint: member_endpoint(holder),
         focus_id: "consent-native".into(),
         capability_refs: None,
         desired_media: Some(

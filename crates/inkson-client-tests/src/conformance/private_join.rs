@@ -390,7 +390,13 @@ async fn admit_member(
         .sdk()
         .committed_event_get(&event.event_id)
         .await?;
-    ensure!(accepted.commit().event_ref == event.event_id && accepted.commit().realm_id == *realm);
+    ensure!(
+        accepted.commit().event_ref == event.event_id
+            && accepted.commit().stream_ref
+                == arkret_wire::StreamRef::Realm {
+                    realm_id: realm.clone()
+                }
+    );
     let device = Device::open(committer)?;
     Box::pin(host.catch_up_selected_realm_until_complete(realm)).await?;
     Box::pin(client::admit_joined_members(host, realm)).await?;

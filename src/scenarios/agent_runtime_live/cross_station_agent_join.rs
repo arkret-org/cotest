@@ -626,20 +626,17 @@ async fn check_cross_station_messages(
     let grant = arkret_identifiers::GrantId::from_event_id(&owner_grant.event_id).to_string();
     println!("[cross-station-agent-grant] G committed the controller's terminal grant");
     home.controller
-        .sdk()
-        .agent_participation_replace(
-            agent.agent_account.principal_id.as_str(),
-            &arkret::ParticipationReplaceRequestBody {
-                target_scope: arkret::ParticipationScope::Realm {
-                    realm_id: realm.clone(),
-                },
-                selection: arkret::ParticipationBits {
-                    message_creation_allowed: true,
-                    ..arkret::ParticipationBits::NONE
-                },
-                expected_version: 0,
+        .set_agent_participation(&AgentParticipationSetPayload {
+            agent_id: agent.agent_account.principal_id.clone(),
+            target_scope: arkret::ParticipationScope::Realm {
+                realm_id: realm.clone(),
             },
-        )
+            selection: arkret::ParticipationBits {
+                message_creation_allowed: true,
+                ..arkret::ParticipationBits::NONE
+            },
+            expected_server_revision: 0,
+        })
         .await?;
     let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
         &home.station,

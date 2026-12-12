@@ -6559,6 +6559,111 @@ export type SidecarEnsureResponseBody = {
   };
 };
 
+/** `event-payload.schema.json#/$defs/agent_participation_set_payload` — closed object schema. */
+export type AgentParticipationSetPayload = {
+  "agent_id": string;
+  "target_scope": {
+    "kind": "realm";
+    "realm_id": string;
+  } | {
+    "kind": "strand";
+    "realm_id": string;
+    "strand_id": string;
+  };
+  "selection": {
+    "message_creation_allowed": boolean;
+    "reaction_addition_allowed": boolean;
+    "reaction_removal_allowed": boolean;
+    "third_party_mention_delivery_allowed": boolean;
+    "acting_on_behalf_allowed": boolean;
+  };
+  "expected_server_revision": number;
+};
+
+/** `agent-operations.schema.json#/$defs/agent_participation_response_body` — closed object schema. */
+export type AgentParticipationResponseBody = {
+  "agent_id": string;
+  "participation_entries": Array<{
+    "target_scope": {
+      "kind": "realm";
+      "realm_id": string;
+    } | {
+      "kind": "strand";
+      "realm_id": string;
+      "strand_id": string;
+    };
+    "selection": {
+      "message_creation_allowed": boolean;
+      "reaction_addition_allowed": boolean;
+      "reaction_removal_allowed": boolean;
+      "third_party_mention_delivery_allowed": boolean;
+      "acting_on_behalf_allowed": boolean;
+    };
+    "revision": string;
+    "next_replace_input"?: {
+      "expected_server_revision": string;
+    };
+  }>;
+};
+
+/** `service-operation-dtos.schema.json#/$defs/ActorPrivateEventSubmitResponseBody` — closed object schema. */
+export type ActorPrivateEventSubmitResponseBody = {
+  "event_kind": "ak.device.push_route";
+  "accepted_event_id": string;
+  "revision": number;
+} | {
+  "event_kind": "ak.agent.action_reject" | "ak.agent.action_request";
+  "accepted_event_id": string;
+} | {
+  "event_kind": "ak.account_data.set";
+  "accepted_event_id": string;
+  "revision": number;
+  "updated_at": string;
+} | {
+  "event_kind": "ak.read_cursor.advance";
+  "accepted_event_id": string;
+  "marker": {
+    "realm_id": string;
+    "actor_id": {
+      "kind": "account";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+    } | {
+      "kind": "service";
+      "service_id": string;
+    } | {
+      "kind": "realm";
+      "realm_actor_id": {
+        "realm_id": string;
+        "principal_id": string;
+      };
+    } | {
+      "kind": "ghost";
+      "realm_ghost_id": {
+        "realm_id": string;
+        "ghost_id": string;
+      };
+    };
+    "device_id": string;
+    "read_scope": {
+      "kind": "realm" | "space" | "strand" | "thread";
+      "container_ref"?: string;
+      "track_name"?: string;
+    };
+    "position": {
+      "event_id": string;
+      "hlc": string;
+    };
+    "updated_at": string;
+  };
+} | {
+  "event_kind": "ak.agent.participation.set";
+  "accepted_event_id": string;
+  "revision": number;
+};
+
 /** `agent-operations.schema.json#/$defs/sidecar_view` — closed object schema. */
 export type SidecarView = {
   "sidecar": {

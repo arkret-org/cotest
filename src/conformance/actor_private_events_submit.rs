@@ -23,7 +23,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
 use arkret_models_collaboration::events_payloads::account_data::AccountDataSetPayload;
 use arkret_models_collaboration::events_payloads::agent::{
-    AgentActionRejectPayload, AgentActionRequestPayload,
+    AgentActionRejectPayload, AgentActionRequestPayload, AgentParticipationSetPayload,
 };
 use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadMarkerResponseBody};
 use arkret_models_identity::device_push_route::{
@@ -464,6 +464,18 @@ impl World {
     /// Author and sign one Event exactly as a client would: the id is bound
     /// to the content and the producer proof is attached last.
     fn author(&self, variant: &Value) -> Result<Authored> {
+        let base = self
+            .payloads
+            .get(required_str(variant, "payload_from")?)
+            .context("payload_from names no schema case")?;
+        let payload = match variant.get("payload_mutations") {
+            Some(mutations) => apply_mutations(base, mutations)?,
+            None => base.clone(),
+        };
+        self.author_payload(variant, payload)
+    }
+
+    fn author_payload(&self, variant: &Value, payload: Value) -> Result<Authored> {
         let kind = required_str(variant, "event_kind")?;
         let signer = self.signer(required_str(variant, "signer")?)?;
         let station = match variant.get("signer_station").and_then(Value::as_str) {
@@ -478,14 +490,6 @@ impl World {
             None => self.local_station.clone(),
         };
         let account = AccountId::new(signer.principal_id.clone(), station);
-        let base = self
-            .payloads
-            .get(required_str(variant, "payload_from")?)
-            .context("payload_from names no schema case")?;
-        let payload = match variant.get("payload_mutations") {
-            Some(mutations) => apply_mutations(base, mutations)?,
-            None => base.clone(),
-        };
         let created_at = self.station_time - Duration::minutes(1);
         let unsigned = arkret_wire::test_support::raw_event_for_actor_at(
             kind,
@@ -602,6 +606,7 @@ type RegisterKey = (String, String, String);
 struct Station {
     ledger: BTreeMap<String, LedgerRow>,
     push_routes: BTreeMap<RegisterKey, PushRouteRow>,
+    participation: BTreeMap<RegisterKey, (u64, arkret_models_identity::ParticipationBits)>,
     requests: BTreeMap<RegisterKey, RequestRow>,
     rejections: BTreeMap<RegisterKey, String>,
     pending_intents: BTreeMap<RegisterKey, PendingIntentRow>,
@@ -621,7 +626,7 @@ enum Decoded {
     PushRoute(DevicePushRoutePayload),
     ActionRequest(AgentActionRequestPayload),
     ActionReject(AgentActionRejectPayload),
-
+    Participation(AgentParticipationSetPayload),
     AccountData(AccountDataSetPayload),
     ReadCursor(ReadCursor),
 }
@@ -636,7 +641,7 @@ fn decode_payload(event: &Event) -> Result<Decoded, ErrorCode> {
         EventKind::DevicePushRoute => Decoded::PushRoute(decode(event)?),
         EventKind::AgentActionRequest => Decoded::ActionRequest(decode(event)?),
         EventKind::AgentActionReject => Decoded::ActionReject(decode(event)?),
-
+        EventKind::AgentParticipationSet => Decoded::Participation(decode(event)?),
         EventKind::AccountDataSet => Decoded::AccountData(decode(event)?),
         EventKind::ReadCursorAdvance => Decoded::ReadCursor(decode(event)?),
         _ => return Err(ErrorCode::SchemaViolation),
@@ -795,6 +800,26 @@ impl Station {
                     marker: winner,
                 }
             }
+            Decoded::Participation(payload) => {
+                let key = (
+                    owner_key,
+                    payload.agent_id.to_string(),
+                    arkret_canonical::canonical_json_string(&payload.target_scope)
+                        .map_err(|_| ErrorCode::SchemaViolation)?,
+                );
+                let current = self.participation.get(&key).map(|(revision, _)| *revision);
+                let ServerRevisionCasDecision::Accepted { next_revision } =
+                    decide_server_revision_cas(current, payload.expected_server_revision)
+                else {
+                    return Err(ErrorCode::CasConflict);
+                };
+                self.participation
+                    .insert(key, (next_revision, payload.selection));
+                ActorPrivateEventSubmitResponseBody::AgentParticipationSet {
+                    accepted_event_id: event.event_id.clone(),
+                    revision: next_revision,
+                }
+            }
             Decoded::PushRoute(payload) => {
                 let scope = payload.scope();
                 let key = (
@@ -885,6 +910,40 @@ impl Station {
     }
 }
 
+/// Execute the participation fixture against the shared private-write transaction.
+pub(super) fn submit_participation_selection(case: &Value) -> Result<()> {
+    let world = World::load(&load_fixture_value(FIXTURE)?, BTreeMap::new())?;
+    let payload = required_field(case, "payload")?.clone();
+    let selection: AgentParticipationSetPayload = serde_json::from_value(payload.clone())?;
+    let authored = world.author_payload(case, payload)?;
+    let mut station = Station::default();
+    let operation = required_str(case, "operation_id")?;
+    let submit = |station: &mut Station| {
+        station.submit(&world, operation, &authored.caller, &authored.event)
+    };
+    let observed = submit(&mut station)?;
+    let Ok(Observed::Accepted(outcome)) = observed else {
+        bail!("controller participation write was not accepted: {observed:?}");
+    };
+    ensure!(matches!(submit(&mut station)?, Ok(Observed::Replayed(retry)) if retry == outcome));
+    outcome.validate_for_request(&ActorPrivateEventSubmitRequestBody::new(authored.event))?;
+    let ActorPrivateEventSubmitResponseBody::AgentParticipationSet { revision, .. } = outcome
+    else {
+        bail!("unexpected private selection outcome");
+    };
+    ensure!(revision == super::expected_u64(case, "revision")?);
+    ensure!(
+        station
+            .participation
+            .values()
+            .copied()
+            .eq([(revision, selection.selection)])
+    );
+    ensure!(station.private_transactions == super::expected_u64(case, "private_writes")?);
+    ensure!(station.stream_commits == super::expected_u64(case, "stream_commits")?);
+    Ok(())
+}
+
 /// Resolve the kind's registered `storage_owner.account_id_source`.
 fn select_owner(world: &World, event: &Event) -> Result<AccountId, ErrorCode> {
     let source = world
@@ -963,6 +1022,14 @@ fn admit_branch(
         }
         Decoded::ReadCursor(cursor) => {
             if signer != owner || event.realm_id().as_ref() != Some(&cursor.realm_id) {
+                return Err(ErrorCode::ParamInvalid);
+            }
+        }
+        Decoded::Participation(payload) => {
+            payload.validate().map_err(|_| ErrorCode::SchemaViolation)?;
+            controller_of(&payload.agent_id)?;
+            if signer != owner || event.realm_id().as_ref() != Some(payload.target_scope.realm_id())
+            {
                 return Err(ErrorCode::ParamInvalid);
             }
         }

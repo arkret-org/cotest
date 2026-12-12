@@ -85,7 +85,8 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             serde_json::to_value(mode)?,
         )
         .await?;
-    let selection = arkret::ParticipationReplaceRequestBody {
+    let selection = AgentParticipationSetPayload {
+        agent_id: agent.agent_account.principal_id.clone(),
         target_scope: arkret::ParticipationScope::Realm {
             realm_id: realm.clone(),
         },
@@ -94,12 +95,9 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             reaction_addition_allowed: true,
             ..arkret::ParticipationBits::NONE
         },
-        expected_version: 0,
+        expected_server_revision: 0,
     };
-    let selected = controller
-        .sdk()
-        .agent_participation_replace(agent.agent_account.principal_id.as_str(), &selection)
-        .await?;
+    let selected = controller.set_agent_participation(&selection).await?;
     ensure!(
         selected
             .participation_entries
@@ -548,18 +546,16 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         &participation_target,
     )
     .await?;
-    let closed = arkret::ParticipationReplaceRequestBody {
+    let closed = AgentParticipationSetPayload {
+        agent_id: agent.agent_account.principal_id.clone(),
         target_scope: selection.target_scope.clone(),
         selection: arkret::ParticipationBits {
             acting_on_behalf_allowed: false,
             ..selection.selection
         },
-        expected_version: 1,
+        expected_server_revision: 1,
     };
-    let changed = controller
-        .sdk()
-        .agent_participation_replace(agent.agent_account.principal_id.as_str(), &closed)
-        .await?;
+    let changed = controller.set_agent_participation(&closed).await?;
     ensure!(
         changed
             .participation_entries
@@ -579,14 +575,11 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         refused.detail.contains("agent_act_on_behalf_not_permitted"),
         "another gate concealed private participation: {refused:?}"
     );
-    let restored = arkret::ParticipationReplaceRequestBody {
-        expected_version: 2,
+    let restored = AgentParticipationSetPayload {
+        expected_server_revision: 2,
         ..selection.clone()
     };
-    controller
-        .sdk()
-        .agent_participation_replace(agent.agent_account.principal_id.as_str(), &restored)
-        .await?;
+    controller.set_agent_participation(&restored).await?;
     let before_sidecar = acceptance_rows_with_agent_stores(database, true).await?;
     let illegal_sidecar = runtime
         .sidecar_unit(&realm, &strand, &unique_uuid7().to_string())

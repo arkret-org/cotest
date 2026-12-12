@@ -1,5 +1,6 @@
 //! Accepted private runtime reply recovered by one bounded Account attempt.
 
+use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::sidecar::{
     SidecarEventExchangeBinding, SidecarExchangeRequestContext, SidecarExchangeRole,
     SidecarExchangeStatus, SidecarSourceTrackRef,
@@ -26,6 +27,7 @@ struct HealingRail {
     fault: cotest::harness::ScanGapControl,
     path: std::path::PathBuf,
     scope: ScopeRef,
+    source_realm_id: arkret_wire::RealmId,
     account: arkret_wire::AccountId,
     before: Value,
     before_cut: (
@@ -40,7 +42,6 @@ struct HealingRail {
     business_before: String,
     requests: Mutex<Vec<AccountSubscribeParameters>>,
     initial_scans: Mutex<Vec<arkret_wire::StreamScanRequestBody>>,
-    dependencies: Mutex<Vec<Vec<arkret_wire::CommittedEventRef>>>,
 }
 
 const BUSINESS: &str = "SELECT jsonb_build_object(\
@@ -152,7 +153,7 @@ impl AccountSubscribeTransport for HealingRail {
                     serde_json::to_value(inkson::sidecar::cached_sidecar_exchange_projections(
                         &store,
                         &self.account,
-                        self.scope.realm_id().as_str()
+                        self.source_realm_id.as_str()
                     )?)? == self.before_projection,
                     "missing reply changed the original discussion projection"
                 );
@@ -178,18 +179,21 @@ impl AccountSubscribeTransport for HealingRail {
         let batch = self.http.account_subscribe_batch(request).await?;
         let stream = arkret_wire::StreamRef::from_scope(&self.scope, None)
             .map_err(|error| garth::Error::Protocol(error.to_string()))?;
-        self.dependencies.lock().unwrap().push(
-            batch
-                .frames
-                .iter()
-                .flat_map(|frame| &frame.realms)
-                .flat_map(|realms| realms.entries.values())
-                .flat_map(|entry| entry.streams.iter().flatten())
-                .filter(|window| window.stream_ref == stream)
-                .filter_map(|window| window.window_start_basis.as_ref())
-                .flat_map(|basis| basis.accepted_dependency_refs.iter().flatten().cloned())
-                .collect(),
-        );
+        for basis in batch
+            .frames
+            .iter()
+            .flat_map(|frame| &frame.realms)
+            .flat_map(|realms| realms.entries.values())
+            .flat_map(|entry| entry.streams.iter().flatten())
+            .filter(|window| window.stream_ref == stream)
+            .filter_map(|window| window.window_start_basis.as_ref())
+        {
+            if basis.accepted_dependency_refs.as_deref() != Some(&[]) {
+                return Err(garth::Error::Protocol(
+                    "private window must carry an empty cross-stream dependency list".into(),
+                ));
+            }
+        }
         Ok(AccountSubscribeReadAction::Batch(batch))
     }
 }
@@ -261,8 +265,9 @@ impl SidecarSyncObserver for PrivateReplyProbe {
     ) -> Result<()> {
         let PrivateAgentReadyContext { database_url, .. } = context;
         let scope = &accepted.event.scope_ref;
-        let realm = scope.realm_id();
-        let selection = arkret::ParticipationReplaceRequestBody {
+        let realm = context.source_realm_id;
+        let selection = AgentParticipationSetPayload {
+            agent_id: agent.agent_account.principal_id.clone(),
             target_scope: arkret::ParticipationScope::Realm {
                 realm_id: realm.clone(),
             },
@@ -270,12 +275,11 @@ impl SidecarSyncObserver for PrivateReplyProbe {
                 message_creation_allowed: true,
                 ..arkret::ParticipationBits::NONE
             },
-            expected_version: 0,
+            expected_server_revision: 0,
         };
         let selected = controller
             .client
-            .sdk()
-            .agent_participation_replace(agent.agent_account.principal_id.as_str(), &selection)
+            .set_agent_participation(&selection)
             .await?;
         ensure!(
             selected
@@ -319,7 +323,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             "runtime join did not preserve the actual accepted Add epoch"
         );
         let mut checkpoint = garth::mls::checkpoint::encrypt_state(
-            realm.as_str(),
+            scope.effective_scope_key()?,
             &record.group_id,
             record.epoch,
             &serde_json::to_vec(&record)?,
@@ -504,8 +508,9 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             .sdk()
             .own_station_result_client()?
             .context("runtime own-Station capability")?;
-        let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
-        replica.install_bound_snapshot(&own.snapshot_head(realm).await?)?;
+        let stream = &accepted.commit.stream_ref;
+        let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
+        replica.install_bound_snapshot(&own.snapshot_head(stream).await?)?;
         let head = arkret_wire::CommitStreamHead {
             stream_ref: accepted.commit.stream_ref.clone(),
             stream_position: accepted.commit.stream_position,
@@ -688,6 +693,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             fault: fault.clone(),
             path: path.clone(),
             scope: scope.clone(),
+            source_realm_id: realm.clone(),
             account: controller.account.clone(),
             before: before.clone(),
             before_cut,
@@ -699,7 +705,6 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             business_before: business_evidence(database_url)?,
             requests: Default::default(),
             initial_scans: Default::default(),
-            dependencies: Default::default(),
         };
         host.catch_up_with_conformance_transport(&rail).await?;
         ensure!(
@@ -714,33 +719,15 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         let recovery_scans = scans
             .strip_prefix(initial_scans.as_slice())
             .context("automatic retry changed its original scan observations")?;
-        let dependencies = rail.dependencies.lock().unwrap().clone();
         ensure!(
-            dependencies.len() == 2,
-            "missing original and retry dependency observations"
-        );
-        window_dependencies::assert_only_tail_and_dependency_scans(
-            recovery_scans,
-            &reply_accepted.commit.stream_ref,
-            &dependencies[1],
-        )?;
-        ensure!(
-            dependencies[0].iter().all(|reference| initial_scans
-                .iter()
-                .any(|scan| window_dependencies::is_exact_dependency_scan(scan, reference))),
-            "initial private attempt skipped an issued dependency original"
-        );
-        let initial_progress_scans = initial_scans
-            .iter()
-            .filter(|scan| {
-                !dependencies[0]
+            !recovery_scans.is_empty()
+                && recovery_scans
                     .iter()
-                    .any(|reference| window_dependencies::is_exact_dependency_scan(scan, reference))
-            })
-            .collect::<Vec<_>>();
-        for scan in initial_progress_scans
+                    .all(|scan| scan.stream_ref == reply_accepted.commit.stream_ref),
+            "private recovery must read the missing tail on its own stream"
+        );
+        for scan in initial_scans
             .iter()
-            .copied()
             .filter(|scan| scan.stream_ref != reply_accepted.commit.stream_ref)
         {
             let head = before["verified_commit_stream_cursors"]
@@ -757,7 +744,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
                                 .as_u64()
                                 .context("original position")?
                         ))
-                    && initial_progress_scans
+                    && initial_scans
                         .iter()
                         .filter(|other| other.stream_ref == scan.stream_ref)
                         .count()

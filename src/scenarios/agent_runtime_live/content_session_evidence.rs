@@ -327,7 +327,8 @@ pub async fn run_agent_session_content_production()
         None,
     )
     .await?;
-    let selection = arkret::ParticipationReplaceRequestBody {
+    let selection = AgentParticipationSetPayload {
+        agent_id: agent.agent_account.principal_id.clone(),
         target_scope: arkret::ParticipationScope::Realm {
             realm_id: realm.clone(),
         },
@@ -335,12 +336,9 @@ pub async fn run_agent_session_content_production()
             message_creation_allowed: true,
             ..arkret::ParticipationBits::NONE
         },
-        expected_version: 0,
+        expected_server_revision: 0,
     };
-    let selected = controller
-        .sdk()
-        .agent_participation_replace(agent.agent_account.principal_id.as_str(), &selection)
-        .await?;
+    let selected = controller.set_agent_participation(&selection).await?;
     ensure!(selected.participation_entries.len() == 1);
     let entry = &selected.participation_entries[0];
     ensure!(

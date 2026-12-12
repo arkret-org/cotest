@@ -6,6 +6,7 @@ struct DependencyReadFaultRail {
     http: arkret_http_client::Client,
     stream: arkret_wire::StreamRef,
     control: cotest::harness::ScanGapControl,
+    private_create: Option<arkret_wire::CommittedEventRef>,
     withheld: bool,
     injected: Mutex<Option<(arkret_wire::CommittedEventRef, usize)>>,
 }
@@ -36,16 +37,15 @@ impl AccountSubscribeTransport for DependencyReadFaultRail {
                     .iter()
                     .flatten()
                     .any(|row| row.commit().stream_ref == self.stream);
-                nonempty
-                    .then_some(window.window_start_basis.as_ref()?)?
-                    .accepted_dependency_refs
-                    .as_ref()?
-                    .first()
-                    .cloned()
+                let basis = nonempty.then_some(window.window_start_basis.as_ref()?)?;
+                if let Some(create) = &self.private_create {
+                    return Some(create.clone());
+                }
+                basis.accepted_dependency_refs.as_ref()?.first().cloned()
             })
             .ok_or_else(|| {
                 garth::Error::Protocol(
-                    "Station did not issue nonempty dependencies with a real tail".into(),
+                    "Station did not issue an authenticated basis with a real tail".into(),
                 )
             })?;
         let mut injected = self.injected.lock().unwrap();
@@ -82,11 +82,21 @@ pub(super) async fn assert_dependency_reads_keep_checkpoint(
     let committed =
         serde_json::to_value(host.state_store().conformance_committed_account_state()?)?;
     let token = host.state_store().conformance_account_checkpoint_token()?;
+    // The Sidecar definition is the first same-stream commit. Its original
+    // is read from the signed definition, outside the cross-stream ref list.
+    let private_create = if matches!(stream, arkret_wire::StreamRef::Sidecar { .. }) {
+        let (snapshot, _) =
+            inkson::conformance::retained_sidecar_cut(&host.state_store(), &stream.scope_ref())?;
+        Some(snapshot.sidecar_history_definition()?.0)
+    } else {
+        None
+    };
     for withheld in [true, false] {
         let rail = DependencyReadFaultRail {
             http: http.clone(),
             stream: stream.clone(),
             control: control.clone(),
+            private_create: private_create.clone(),
             withheld,
             injected: Default::default(),
         };
@@ -144,16 +154,31 @@ pub(super) fn assert_issued_dependencies(
         .filter(|window| &window.stream_ref == stream && window.window_start_basis.is_some())
         .collect::<Vec<_>>();
     ensure!(
-        !windows.is_empty()
-            && windows.iter().all(|window| window
-                .window_start_basis
-                .as_ref()
-                .and_then(|basis| basis.accepted_dependency_refs.as_ref())
-                .is_some_and(|refs| !refs.is_empty()
-                    && refs.iter().all(|reference| &reference.stream_ref != stream
-                        && reference.stream_ref.realm_id() == stream.realm_id()))),
-        "actual Station did not issue exact cross-stream authorization dependencies"
+        !windows.is_empty(),
+        "Station omitted the issued window basis"
     );
+    for window in windows {
+        let refs = window
+            .window_start_basis
+            .as_ref()
+            .and_then(|basis| basis.accepted_dependency_refs.as_ref())
+            .context("issued window omitted its dependency list")?;
+        if matches!(stream, arkret_wire::StreamRef::Sidecar { .. }) {
+            ensure!(
+                refs.is_empty(),
+                "the private creation is on the same stream"
+            );
+        } else {
+            ensure!(
+                !refs.is_empty()
+                    && refs.iter().all(|reference| {
+                        &reference.stream_ref != stream
+                            && reference.stream_ref.realm_id() == stream.realm_id()
+                    }),
+                "Station omitted exact cross-stream authorization dependencies"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -180,8 +205,7 @@ pub(super) fn is_exact_dependency_scan(
     scan: &arkret_wire::StreamScanRequestBody,
     reference: &arkret_wire::CommittedEventRef,
 ) -> bool {
-    scan.realm_id == *reference.stream_ref.realm_id()
-        && scan.stream_ref == reference.stream_ref
+    scan.stream_ref == reference.stream_ref
         && scan.limit == 1
         && reference
             .stream_position

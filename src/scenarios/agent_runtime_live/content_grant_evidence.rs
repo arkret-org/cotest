@@ -141,20 +141,17 @@ impl GrantFixture {
                 expected_commit_id:None,
             })?).await?)?;
         controller
-            .sdk()
-            .agent_participation_replace(
-                agent.agent_account.principal_id.as_str(),
-                &arkret::ParticipationReplaceRequestBody {
-                    target_scope: arkret::ParticipationScope::Realm {
-                        realm_id: realm.clone(),
-                    },
-                    selection: arkret::ParticipationBits {
-                        message_creation_allowed: true,
-                        ..arkret::ParticipationBits::NONE
-                    },
-                    expected_version: 0,
+            .set_agent_participation(&AgentParticipationSetPayload {
+                agent_id: agent.agent_account.principal_id.clone(),
+                target_scope: arkret::ParticipationScope::Realm {
+                    realm_id: realm.clone(),
                 },
-            )
+                selection: arkret::ParticipationBits {
+                    message_creation_allowed: true,
+                    ..arkret::ParticipationBits::NONE
+                },
+                expected_server_revision: 0,
+            })
             .await?;
         let message = controller
             .author_event(

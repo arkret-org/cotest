@@ -12,7 +12,7 @@ import { PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussio
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
-import { agentTopicChats, setOwnedAgentLifecycleViaAdmin } from "../../helpers/direct-structure";
+import { agentTopicChats, allowDirectChatReplies, setOwnedAgentLifecycleViaAdmin } from "../../helpers/direct-structure";
 import { revealTimelineEvent } from "../../helpers/timeline-visibility";
 import {
   expect,
@@ -90,30 +90,6 @@ const EVENTS_SUBMIT_PATH = "/_arkret/self/events";
 const MLS_TRANSACTION_KINDS = ["ak.mls.commit"];
 
 const isEventsSubmit = ({ pathname }: URL) => pathname === EVENTS_SUBMIT_PATH;
-
-async function allowDirectChatReplies(page: Page, agentId: string, realmId: string, strandId: string) {
-  const panel = page.locator(".direct-structure");
-  const preference = panel.locator(".direct-agent-reply-preference");
-  await expect(preference).toBeVisible();
-  const chat = panel.getByRole("combobox", { name: "Chat", exact: true });
-  if (await chat.count()) {
-    await expect(chat).toHaveValue(strandId);
-  }
-  const [saved] = await Promise.all([
-    page.waitForResponse(response => response.request().method() === "PUT"
-      && decodeURIComponent(new URL(response.url()).pathname) === `${AGENT_LIST_PATH}/${agentId}/participation`),
-    preference.getByRole("button", { name: "Allow Agent replies in this Chat", exact: true }).click(),
-  ]);
-  const target = { kind: "strand", realm_id: realmId, strand_id: strandId };
-  const request = saved.request().postDataJSON();
-  expect(request.target_scope).toEqual(target);
-  expect(request.selection.message_creation_allowed).toBe(true);
-  expect(saved.ok(), "the Station must accept the owner's preference").toBe(true);
-  expect((await saved.json()).participation_entries).toContainEqual(expect.objectContaining({
-    target_scope: target, selection: request.selection,
-  }));
-  await expect(preference.getByRole("status")).toHaveText("Reply preference saved for this Chat");
-}
 
 type PairingHandle = {
   agentId: string;
