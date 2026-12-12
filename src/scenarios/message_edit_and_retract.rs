@@ -1,19 +1,19 @@
 //! S5 — a Message author edits and then retracts a plaintext Message through
-//! the single Event/RealmCommit carrier (`zh/models/strand-and-message.md`
+//! the single Event/StreamCommit carrier (`zh/models/strand-and-message.md`
 //! §9.5, `zh/sync/current-state.md` `message_revision` / `object_redaction`).
 //!
 //! The scenario proves, against a live Coland:
 //!
 //! 1. Bob joins Alice's Realm by accepting her directed Invite;
-//! 2. Alice's `ak.message.revise` of her Message is accepted with a RealmCommit on the Realm
+//! 2. Alice's `ak.message.revise` of her Message is accepted with a StreamCommit on the Realm
 //!    stream, and an exact replay is the stored `duplicate` outcome naming the same Commit;
 //! 3. the same edit from Bob, a joined member holding no edit action, and from an account outside
-//!    the Realm is `capability_denied` and appends no RealmCommit;
+//!    the Realm is `capability_denied` and appends no StreamCommit;
 //! 4. Bob's own scan discloses the create and the revise in full, so the latest version he reads is
 //!    the revise body;
 //! 5. `ak.message.redact` is accepted, after which Bob's scan keeps the create and revise Commit
 //!    slots as withheld branches while the redaction itself stays disclosed;
-//! 6. a revise of the retracted Message is refused and appends no RealmCommit.
+//! 6. a revise of the retracted Message is refused and appends no StreamCommit.
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::governance::membership_invite::{
@@ -36,7 +36,7 @@ async fn committed_stream(
     client: &TestActorClient,
     realm_id: &str,
 ) -> Result<Vec<(String, Option<Value>)>> {
-    let scanned = client.realm_committed_tail(realm_id).await?;
+    let scanned = client.stream_committed_tail(realm_id).await?;
     scanned["committed_events"]
         .as_array()
         .ok_or_else(|| anyhow!("committed stream scan missing events: {scanned}"))?
@@ -193,7 +193,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         );
         ensure!(
             committed_stream(&author, &realm_id).await? == before,
-            "a refused {label} revise must append no RealmCommit"
+            "a refused {label} revise must append no StreamCommit"
         );
     }
 
@@ -260,7 +260,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
     );
     ensure!(
         committed_stream(&member, &realm_id).await? == after,
-        "a refused revise must append no RealmCommit"
+        "a refused revise must append no StreamCommit"
     );
     Ok(())
 }

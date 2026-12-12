@@ -887,7 +887,7 @@ fn agent_approval_requires_exact_approved_event_id() {
     assert!(approval(bound.clone()).is_ok());
 
     // Decision 0106: `approved_at` is removed; the window is `expires_at`
-    // judged against the covering RealmCommit only.
+    // judged against the covering StreamCommit only.
     let mut retired = bound;
     retired["approved_at"] = serde_json::json!("2026-05-27T07:02:00.000Z");
     assert!(approval(retired).is_err());

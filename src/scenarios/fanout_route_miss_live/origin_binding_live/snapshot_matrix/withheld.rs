@@ -69,7 +69,7 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
         ensure!(tombstones.get(&record.event_id).await?.is_some());
     }
     let realm = RealmId::new(fixture.realm.clone())?;
-    let stream = CommitStreamRef::Realm {
+    let stream = StreamRef::Realm {
         realm_id: realm.clone(),
     };
     for peer in [false, true] {
@@ -79,7 +79,6 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
             let mut rows = Vec::new();
             loop {
                 let request = StreamScanRequestBody {
-                    realm_id: realm.clone(),
                     stream_ref: stream.clone(),
                     limit: 2,
                     direction: if backwards {

@@ -25,7 +25,7 @@ pub(super) async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
         let mut result=serde_json::Map::new();
-        for table in ["canonical_events","realm_commits","projection_events","message_reactions_current_states","current_state_heads","realm_authorities","event_approval_private_audit"] {
+        for table in ["canonical_events","stream_commits","projection_events","message_reactions_current_states","current_state_heads","realm_authorities","event_approval_private_audit"] {
             let sql=format!("SELECT jsonb_build_object('count',count(*),'rows_sha256',encode(sha256(convert_to(coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text,'UTF8')),'hex')) FROM {table} t WHERE realm_id=$1");
             result.insert(table.into(),db.query_one(&sql,&[&realm])?.get(0));
         }
@@ -114,12 +114,12 @@ fn request(transaction: coland_storage::AuthorityCommitTransaction) -> Result<Ev
             .to_string(),
         authorization_ref: fact.key.authorization_ref.clone(),
     };
-    let suite = event.realm_id.digest_suite_code().digest_suite();
+    let suite = event.event_id.digest_suite_code().digest_suite();
     let canonical_bytes = arkret_canonical::canonical_json_bytes(&event.digest_payload()?)?;
     let record = coland_storage::CanonicalEventRecord {
         event_id: event.event_id.to_string(),
         actor_id: event.actor_id.to_string(),
-        realm_id: Some(event.realm_id.to_string()),
+        realm_id: Some(event.require_realm_id()?.to_string()),
         kind: event.kind.as_str().into(),
         schema_id: arkret_wire::SchemaId::EVENT_V1.into(),
         digest_suite: suite,
@@ -130,7 +130,7 @@ fn request(transaction: coland_storage::AuthorityCommitTransaction) -> Result<Ev
     };
     let projection = coland_storage::ProjectionEventRecord {
         event_id: event.event_id.to_string(),
-        realm_id: event.realm_id.to_string(),
+        realm_id: event.require_realm_id()?.to_string(),
         event_kind: event.kind.as_str().into(),
         operation_kind: "create".into(),
         operation_id: None,
@@ -140,6 +140,7 @@ fn request(transaction: coland_storage::AuthorityCommitTransaction) -> Result<Ev
         received_at: transaction.commit.committed_at,
     };
     Ok(EventCommitRequest {
+        verified_livekit_stop: None,
         verified_media_participant: None,
         self_producer_guard: Some(coland_storage::SelfProducerCommitGuard::HumanDevice(
             selector,
@@ -530,7 +531,12 @@ pub(super) async fn run() -> Result<()> {
         .own_station_result_client()?
         .context("native own-Station source absent")?;
     let exact = source
-        .snapshot_by_ref(&realm, &snapshot.snapshot_id)
+        .snapshot_by_ref(
+            &arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            },
+            &snapshot.snapshot_id,
+        )
         .await?;
     ensure!(
         arkret_canonical::canonical_json_bytes(exact.value()?)? == bytes,

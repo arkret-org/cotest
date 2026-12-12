@@ -150,7 +150,7 @@ pub(super) async fn run() -> Result<()> {
         let creation=prepared.register_body.identity_creation.as_ref().context("frozen creation absent")?;
         let before=ledger(&deployment.coauth.pg.connect_url).await?;
         let station_database=deployment.station.owned_database_url().context("native Station database absent")?;
-        let absent_before=pcr_count(station_database,&creation.pcr_genesis_unit.create().realm_id).await?;
+        let absent_before=pcr_count(station_database,&creation.pcr_genesis_unit.create().require_realm_id().expect("Realm event")).await?;
         ensure!(absent_before==0,"abandonment candidate already has accepted PCR state");
         provisioning::coauth_account::login(&bob,deployment.coauth.base_url(),"bob","1amTester!").await?;
         let fresh=handoff(&deployment,&bob,holder).await?;
@@ -164,7 +164,7 @@ pub(super) async fn run() -> Result<()> {
         let replay=post(&bob,deployment.coauth.base_url(),&fresh,SCOPE[0],"/_arkret/gate/account/identity-abandonments",&abandon).await?;
         ensure!(replay==abandoned,"abandonment retry did not return its original terminal result");
         let after=ledger(&deployment.coauth.pg.connect_url).await?;
-        let absent_after=pcr_count(station_database,&creation.pcr_genesis_unit.create().realm_id).await?;
+        let absent_after=pcr_count(station_database,&creation.pcr_genesis_unit.create().require_realm_id().expect("Realm event")).await?;
         ensure!(absent_after==0 && after["identity_orphan_anchor_tombstones"].as_array().context("tombstones absent")?.iter().filter(|r|r["principal_id"]==json!(abandon.principal_id) && r["did_version_id"]==abandon.did_version_id).count()==1,"abandonment lacks its unique real tombstone or changed PCR state");
         ensure!(!after["identity_creation_leases"].as_array().unwrap().iter().any(|r|r["lease_id"]==abandon.identity_creation_lease_id),"abandoned lease remains usable");
 

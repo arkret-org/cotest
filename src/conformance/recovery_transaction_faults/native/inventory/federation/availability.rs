@@ -50,7 +50,7 @@ pub(super) async fn join_and_add(
         owner,
         target,
         base,
-        base.effective_scope.realm_id(),
+        base.effective_scope.require_realm_id()?,
         None,
     )
     .await?;
@@ -69,7 +69,7 @@ pub(super) async fn join_and_add(
 }
 
 pub(super) enum AdmissionBasis<'a> {
-    Preactivation(&'a arkret_wire::RealmCommit),
+    Preactivation(&'a arkret_wire::StreamCommit),
     Reserved(&'a admission::Admission, Option<&'a std::path::Path>),
 }
 
@@ -229,7 +229,7 @@ async fn prepare_leaf_change(
     let event = owner
         .client
         .author_event(
-            base.effective_scope.realm_id().as_str(),
+            base.effective_scope.require_realm_id()?.as_str(),
             EventKind::MlsCommit.as_str(),
             serde_json::to_value(payload)?,
         )
@@ -266,7 +266,7 @@ pub(super) async fn occurrences(db: &str, event: &EventId) -> Result<(i64, i64)>
     query(db, move |db| {
         let row = db.query_one(
             "SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1 AND state='committed'),
-                    (SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk
+                    (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk
                      WHERE e.envelope->>'event_id'=$1)",
             &[&id],
         )?;
@@ -295,14 +295,14 @@ async fn no_governing_event(db: &str, event: &EventId) -> Result<()> {
 pub(super) async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Result<()> {
     use arkret_event_draft::EventPayloadExt as _;
     ensure!(occurrences(db, &item.event.event_id).await? == (1, 1));
-    let realm = item.event.realm_id.to_string();
+    let realm = item.event.require_realm_id()?.to_string();
     let base = item
         .event
         .as_mls_commit()?
         .base_group_state_ref()
         .to_string();
     let count: i64 = query(db, move |db| Ok(db.query_one(
-        "SELECT count(*) FROM realm_commits c JOIN canonical_events e ON c.event_pk=e.pk
+        "SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk
          WHERE c.realm_id=$1 AND e.kind='ak.mls.commit' AND e.envelope->'payload'->>'base_group_state_ref'=$2",
         &[&realm,&base],
     )?.get(0))).await?;
@@ -350,7 +350,7 @@ async fn remove_candidate(
     let event = author
         .client
         .author_event(
-            base.effective_scope.realm_id().as_str(),
+            base.effective_scope.require_realm_id()?.as_str(),
             EventKind::MlsCommit.as_str(),
             serde_json::to_value(payload)?,
         )
@@ -369,7 +369,7 @@ pub(super) async fn join(
     member: &ActualAgentDeployment,
     governor: &ActualAgentDeployment,
     realm: &RealmId,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let accepted = cross_station_agent_join::controller_join(member, governor, realm).await?;
     governor
         .controller

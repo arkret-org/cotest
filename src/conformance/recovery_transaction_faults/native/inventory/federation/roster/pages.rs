@@ -93,7 +93,7 @@ pub(in super::super) async fn run(
     let mut members = vec![owner, replacement];
     for (ordinal, member) in newcomers.iter().enumerate() {
         members.push(member);
-        let base = availability::current(owner, &head.event.realm_id).await?;
+        let base = availability::current(owner, &head.event.require_realm_id()?).await?;
         ensure!(base.current_mls_commit_event_ref == head.event.event_id);
         let (_, accepted) =
             availability::join_and_add(owner, governor, member, home, owner_group, &base, &members)

@@ -209,7 +209,7 @@ test.describe("offline sync + conflict repair", () => {
   }) => {
     // spec: sync/federation.md §3 — recovery reads each authorized stream
     // through ak.peer.committed_event.read.scan.v1 and replicates the exact
-    // (RealmCommit, Event) pairs through committed_replication; QUERY
+    // (StreamCommit, Event) pairs through committed_replication; QUERY
     // peer/events is not a v1 read surface.
     test.skip(
       !hasServerCount(2),
@@ -251,7 +251,7 @@ test.describe("offline sync + conflict repair", () => {
       { server: "server1" },
     );
     // bob joins through his own Station, which forwards the exact Event to
-    // the governance Station and answers with its RealmCommit.
+    // the governance Station and answers with its StreamCommit.
     await resolveDefaultStrandId(request, aliceToken, realmId, { server: "server1" });
     const invitation = await waitForInviteDeliveryApi(request, bobToken, bob.id, realmId, "server2");
     await acceptPreparedInviteApi(request, bobToken, bob.id, realmId, invitation.id, { server: "server2" });
@@ -431,7 +431,7 @@ async function submitRealmTitleUpdate(
   );
 }
 
-/// Titles of the committed `ak.realm.profile` Events in RealmCommit stream
+/// Titles of the committed `ak.realm.profile` Events in StreamCommit stream
 /// order, restricted to the titles this fixture authored.
 function realmProfileTitles(
   events: Array<Record<string, unknown>>,

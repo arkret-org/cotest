@@ -9,7 +9,7 @@
 //
 // Peer surfaces exercised (spec v1):
 //   - POST /_arkret/peer/events, `committed_replication` branch: exact
-//     source-committed (RealmCommit, Event) pairs, per-item stored|duplicate|
+//     source-committed (StreamCommit, Event) pairs, per-item stored|duplicate|
 //     rejected outcomes (authority-commit-operations.schema.json)
 //   - POST /_arkret/peer/streams/scan: per-stream replication read
 //     (ak.peer.committed_event.read.scan.v1); QUERY peer/events is not v1

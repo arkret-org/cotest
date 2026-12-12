@@ -30,9 +30,9 @@ use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::{sign_detached_object, verify_detached_object_signature};
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, DetachedSignatureAlgorithm, DetachedSignatureContext,
-    DeviceId, DidCoreId, DidUrl, ErrorCode, Event, EventAdmissionSubmission, EventId, EventKind,
-    Hash, KeypackageClaimId, MlsCommitSubmission, MlsWelcomeDelivery, MlsWelcomeDeliveryId,
-    MlsWelcomeRecipientEndpoint, RealmCommit, RealmId, ScopeRef, UuidV7,
+    DeviceId, DidCoreId, DidUrl, EndpointId, ErrorCode, Event, EventAdmissionSubmission, EventId,
+    EventKind, Hash, KeypackageClaimId, MlsCommitSubmission, MlsWelcomeDelivery,
+    MlsWelcomeDeliveryId, RealmId, ScopeRef, StreamCommit, UuidV7,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
@@ -425,11 +425,10 @@ impl World {
             welcome_id: MlsWelcomeDeliveryId::new(
                 member.welcome_id.clone().context("recipient Welcome id")?,
             )?,
-            realm_id: event.realm_id.clone(),
             effective_scope: event.scope_ref.clone(),
             commit_event_ref: event.event_id.clone(),
             recipient_actor_id: ActorId::account(member.account.clone()),
-            recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+            recipient_endpoint: EndpointId::Device {
                 device_id: member.device_id.clone(),
             },
             keypackage_claim_ref: KeypackageClaimId::new(
@@ -470,24 +469,23 @@ impl World {
         Ok(welcomes)
     }
 
-    /// The governance Station's RealmCommit of `event`.
-    fn source_commit(&self, event: &Event, committed_at: &str) -> Result<RealmCommit> {
+    /// The governance Station's StreamCommit of `event`.
+    fn source_commit(&self, event: &Event, committed_at: &str) -> Result<StreamCommit> {
         let commit_id = format!(
-            "ak:realm_commit:{}",
+            "ak:stream_commit:{}",
             event.event_id.as_str().trim_start_matches("ak:event:")
         );
         Ok(serde_json::from_value(json!({
             "commit_id": commit_id,
-            "realm_id": event.realm_id,
-            "stream_ref": event.scope_ref,
+            "stream_ref": event.stream_ref()?,
             "stream_position": 7,
-            "previous_commit_ref": "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
+            "previous_commit_ref": "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
             "event_ref": event.event_id,
             "governance_generation": "0",
             "authority_ref": event.event_id,
             "committed_at": committed_at,
             "signature": {
-                "context": "ak.realm_commit_signature.v1",
+                "context": "ak.stream_commit_signature.v1",
                 "signature_algorithm": "Ed25519",
                 "verification_method": "did:web:governance-x.example#authority",
                 "signed_digest": format!("sha256:{}", "4".repeat(64)),
@@ -713,7 +711,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
             "decision": "reject",
             "error_code": code.as_str(),
             "reason_code": null,
-            "realm_commits": 0,
+            "stream_commits": 0,
             "local_queue": [],
             "claim_bindings": [],
             "replication_intents": {},
@@ -816,7 +814,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
     Ok(json!({
         "decision": "accept",
         "status": "committed",
-        "realm_commits": 1,
+        "stream_commits": 1,
         "local_queue": queues.welcomes(),
         "claim_bindings": bindings,
         "replication_intents": intents,
@@ -1180,7 +1178,7 @@ impl MemberStation {
         let Some(claim) = self.claims.get(welcome.keypackage_claim_ref.as_str()) else {
             return false;
         };
-        let MlsWelcomeRecipientEndpoint::Device { device_id } = &welcome.recipient_endpoint else {
+        let EndpointId::Device { device_id } = &welcome.recipient_endpoint else {
             return false;
         };
         match &claim.bound_welcome {

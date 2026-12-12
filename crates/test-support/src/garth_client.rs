@@ -415,7 +415,7 @@ impl GarthClientHandle {
                 arkret_models_collaboration::events_payloads::RealmCreatePayload::new(object),
             )?,
         )?;
-        let realm_id = genesis.realm_id.clone();
+        let realm_id = genesis.require_realm_id()?;
         let genesis_id = genesis.event_id.clone();
         let scope = ScopeRef::Realm {
             realm_id: realm_id.clone(),
@@ -597,14 +597,13 @@ impl GarthClientHandle {
         let keys = garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
         let mut replica = garth::RealmReplica::new(realm_id.clone());
         replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: realm_id.clone(),
         };
         let mut after = None;
         let mut messages = Vec::new();
         loop {
             let scan = arkret_wire::StreamScanRequestBody {
-                realm_id: realm_id.clone(),
                 stream_ref: stream.clone(),
                 direction: arkret_wire::StreamScanDirection::After(after),
                 limit: 100,
@@ -706,7 +705,7 @@ impl TransportProvider for BoundedProvider {
             after,
             filter: self.realm_id.as_ref().map(|realm_id| garth::AccountFilter {
                 realm_ids: Some(vec![realm_id.clone()]),
-                stream_refs: Some(vec![arkret_wire::CommitStreamRef::Realm {
+                stream_refs: Some(vec![arkret_wire::StreamRef::Realm {
                     realm_id: realm_id.clone(),
                 }]),
                 max_window_event_count: Some(100),

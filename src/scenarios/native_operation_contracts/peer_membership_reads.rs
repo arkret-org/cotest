@@ -114,7 +114,7 @@ pub(super) async fn exercise(
     let answer: PeerRealmJoinBootstrapResponseBody = serde_json::from_value(bootstrap.clone())?;
     ensure!(
         answer.request_id == bootstrap_request.request_id
-            && answer.snapshot.realm_id == *realm
+            && answer.snapshot.realm_id.as_ref() == Some(realm)
             && !answer.visible_stream_heads.is_empty(),
         "bootstrap lost its admitted member or actual stream heads"
     );
@@ -188,7 +188,11 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
     ensure!(
         bundle.current_generation == 0
             && bundle.authority_transitions.is_empty()
-            && bundle.genesis_event.realm_id == request.realm_id
+            && bundle
+                .genesis_event
+                .require_realm_id()
+                .expect("Realm event")
+                == request.realm_id
             && membership.commit.commit_id == request.membership_commit_id,
         "native member bootstrap substituted its actual authority closure"
     );

@@ -137,7 +137,13 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
     let snapshot = expect_json(
         alice
             .get("/_arkret/self/realm-state-snapshot/head")
-            .query(&[("realm_id", realm_id.as_str())]),
+            .query(&[(
+                "stream_ref",
+                arkret_canonical::canonical::canonical_json_string(
+                    &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
+                )
+                .expect("serializable Realm stream"),
+            )]),
         StatusCode::OK,
     )
     .await?;
@@ -198,7 +204,7 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
     let realm = bob.create_realm("Revoked ICE identity").await?;
     let ice_request =
         arkret_models_collaboration::objects::media::MediaIceConfigurationRequestBody {
-            realm_id: arkret_wire::RealmId::new(realm)?,
+            scope_ref: arkret_wire::ScopeRef::realm(arkret_wire::RealmId::new(realm)?),
             call_id: arkret_wire::CallId::new(
                 "ak:call:AbhvODyrIRCskAIoS9IXLjMfD-Zsr8lwDpiCU_zLR4it",
             )?,
@@ -206,7 +212,9 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
                 arkret_wire::project_did_to_core_id(&arkret_wire::Did::new(bob.actor.clone())?)?,
                 server.service_id().clone(),
             )),
-            device_id: arkret_wire::DeviceId::new(bob.device_id.clone())?,
+            endpoint: arkret_wire::EndpointId::Device {
+                device_id: arkret_wire::DeviceId::new(bob.device_id.clone())?,
+            },
             mode: arkret_models_collaboration::objects::media::MediaIceMode::Turn,
         };
     expect_json(
@@ -288,12 +296,7 @@ async fn committed_events(client: &TestActorClient, realm_id: &str) -> Result<Ve
     let realm = arkret_wire::RealmId::new(realm_id.to_owned())?;
     let scanned = client
         .sdk()
-        .scan_commit_stream_to_head(
-            realm.clone(),
-            arkret_wire::CommitStreamRef::Realm { realm_id: realm },
-            None,
-            200,
-        )
+        .scan_commit_stream_to_head(arkret_wire::StreamRef::Realm { realm_id: realm }, None, 200)
         .await?;
     scanned
         .committed_events

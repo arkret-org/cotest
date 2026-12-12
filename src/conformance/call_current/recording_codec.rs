@@ -23,16 +23,19 @@ fn open(
     let key_ref = &artifact["encryption"]["key_ref"];
     ensure!(key_ref == &start["payload"]["capture_metadata"]["key_ref"]);
     ensure!(key_ref["group_state_ref"] == source["group_state_event_ref"]);
-    ensure!(source["effective_scope"] == start["scope_ref"]);
     ensure!(
-        artifact["realm_id"] == start["realm_id"]
+        source["effective_scope"]
+            == json!({"kind":"call","parent_scope":start["scope_ref"],"call_id":artifact["call_id"]})
+    );
+    ensure!(
+        artifact["scope_ref"] == start["scope_ref"]
             && artifact["recording_start_event_id"] == start["event_id"]
     );
     ensure!(
         artifact["call_id"] == start["payload"]["call_id"]
             && artifact["recording_id"] == start["payload"]["recording_id"]
     );
-    ensure!(artifact["produced_by"] == start["payload"]["recording_agent_id"]);
+    ensure!(artifact["produced_by"] == start["payload"]["capture_producer"]);
     let artifact: CallRecordingArtifact = serde_json::from_value(artifact)?;
     let key = arkret::mls::mls_exporter_from_secret(
         &bytes(&source["exporter_secret"])?,

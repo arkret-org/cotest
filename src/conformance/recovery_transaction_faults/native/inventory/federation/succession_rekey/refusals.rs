@@ -17,7 +17,7 @@ pub(super) async fn accepted(db: &str, event: &Event) -> Result<(i64, i64, i64)>
     query(db, move |db| {
         let row = db.query_one(
             "SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1 AND state='committed'),
-             (SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.envelope->>'event_id'=$1),
+             (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.envelope->>'event_id'=$1),
              (SELECT count(*) FROM content_recovery_group_commits WHERE event_ref=$1)",
             &[&id],
         )?;
@@ -31,7 +31,7 @@ async fn totals(db: &str, scope: &ScopeRef) -> Result<(i64, i64, i64)> {
         let row = db.query_one(
             "SELECT count(*) FILTER (WHERE e.state='committed'), count(c.commit_id),
          (SELECT count(*) FROM content_recovery_group_commits WHERE scope_key=$1)
-         FROM canonical_events e LEFT JOIN realm_commits c ON c.event_pk=e.pk
+         FROM canonical_events e LEFT JOIN stream_commits c ON c.event_pk=e.pk
          WHERE e.scope_ref=($1::text)::jsonb AND e.kind='ak.mls.commit'",
             &[&scope],
         )?;
@@ -214,7 +214,7 @@ pub(super) async fn run(
             .query_one(
                 "SELECT f.recovery_source_json FROM authority_forward_attempts f
              JOIN canonical_events e ON e.pk=f.event_pk
-             JOIN realm_commits c ON c.event_pk=e.pk
+             JOIN stream_commits c ON c.event_pk=e.pk
              WHERE e.envelope->>'event_id'=$1 AND f.terminal_outcome_json->'commit'=c.commit_json",
                 &[&id],
             )?

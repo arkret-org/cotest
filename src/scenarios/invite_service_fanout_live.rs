@@ -428,7 +428,7 @@ pub(crate) async fn grant_invite_consent(
 pub(crate) async fn read_consent_set(
     holder: &TestActorClient,
     peer: &ConsentPeer,
-) -> Result<(Option<arkret_wire::RealmCommitId>, Vec<ConsentPermission>)> {
+) -> Result<(Option<arkret_wire::StreamCommitId>, Vec<ConsentPermission>)> {
     use arkret_models_collaboration::call_invitation::{
         ConsentCurrentReadRequestBody, ConsentCurrentReadState,
     };
@@ -1272,7 +1272,7 @@ async fn verify_full_set_concurrent_replacement(
             );
             winner = Some((
                 index,
-                serde_json::from_value::<arkret_wire::RealmCommit>(body["commit"].clone())?,
+                serde_json::from_value::<arkret_wire::StreamCommit>(body["commit"].clone())?,
             ));
         } else {
             ensure!(

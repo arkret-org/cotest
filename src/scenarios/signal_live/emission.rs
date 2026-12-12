@@ -186,7 +186,7 @@ fn verify_plaintext(
     signal: &SignalEnvelope,
     authority: &SignalDeliveryAuthority,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     sequence: u64,
 ) -> Result<()> {
     authority.validate_for_envelope(signal)?;
@@ -202,7 +202,7 @@ fn verify_candidate_plaintext(
     signal: &SignalEnvelope,
     key: &arkret_wire::StationSigningKey,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     sequence: u64,
 ) -> Result<()> {
     key.validate()?;
@@ -232,7 +232,7 @@ async fn transition(
     bob: &Member,
     realm: &RealmId,
     boundary: Boundary,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
     use arkret_models_collaboration::governance::realm_lifecycle::RealmTombstonePayload;
     let (author, kind, payload) = match boundary {
@@ -293,7 +293,7 @@ pub(super) async fn exercise(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     x: &ArkretServer,
     y: &ArkretServer,
     urls: &[&str; 2],
@@ -391,11 +391,11 @@ pub(super) async fn exercise(
     wait_for_replica_cut(urls[1], &commit).await?;
     let url = urls[1].to_owned();
     let id = commit.commit_id.to_string();
-    let held: arkret_wire::RealmCommit = tokio::task::spawn_blocking(move || -> Result<_> {
+    let held: arkret_wire::StreamCommit = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut conn = postgres::Client::connect(&url, postgres::NoTls)?;
         Ok(serde_json::from_value(
             conn.query_one(
-                "SELECT commit_json FROM realm_commits WHERE commit_id=$1",
+                "SELECT commit_json FROM stream_commits WHERE commit_id=$1",
                 &[&id],
             )?
             .get(0),
@@ -451,7 +451,7 @@ pub(super) async fn exercise(
     Ok(())
 }
 
-async fn wait_for_delivery(url: &str, commit: &arkret_wire::RealmCommit) -> Result<()> {
+async fn wait_for_delivery(url: &str, commit: &arkret_wire::StreamCommit) -> Result<()> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
         let url = url.to_owned();

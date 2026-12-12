@@ -230,7 +230,7 @@ mod tests {
                 }
             },
             "sender_device_id": "ak:device:019f3b1c-76c8-7000-8000-000000000001",
-            "authority_commit_id": "ak:realm_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
+            "authority_commit_id": "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
             "signal_class": "session",
             "sent_at": "2026-07-07T00:00:00.000Z",
             "expires_at": "2026-07-07T00:00:30.000Z",

@@ -96,8 +96,8 @@ pub(super) async fn run(
                 let delivered: bool = query(gdb,move |db| Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM federation_outbox WHERE peer_id=$1 AND state='delivered' AND payload_json::jsonb->'replications'->0->'source_commit'->>'commit_id'=$2)",&[&h_id,&id])?.get(0))).await?;
                 ensure!(delivered);
                 let shape: (i64,i64,i64) = query(hdb,move |db| {
-                    let row=db.query_one("SELECT (SELECT count(*) FROM own_membership_terminal_originals WHERE commit_id=$1 AND event_json=$2 AND commit_json=$3 AND producer_signer_fact IS NOT NULL AND retired_join_commit_id IS NOT DISTINCT FROM $4::text), (SELECT count(*) FROM realm_commits WHERE commit_id=$1), (SELECT count(*) FROM replica_stream_anchors WHERE realm_id=$5)",
-                    &[&l.commit_id.as_str(),&json!(event),&json!(l),&pending.then(||j.commit_id.to_string()),&l.realm_id.as_str()])?;
+                    let row=db.query_one("SELECT (SELECT count(*) FROM own_membership_terminal_originals WHERE commit_id=$1 AND event_json=$2 AND commit_json=$3 AND producer_signer_fact IS NOT NULL AND retired_join_commit_id IS NOT DISTINCT FROM $4::text), (SELECT count(*) FROM stream_commits WHERE commit_id=$1), (SELECT count(*) FROM replica_stream_anchors WHERE realm_id=$5)",
+                    &[&l.commit_id.as_str(),&json!(event),&json!(l),&pending.then(||j.commit_id.to_string()),&l.require_realm_id().expect("Realm commit").clone().as_str()])?;
                     Ok((row.get(0),row.get(1),row.get(2)))
                 }).await?;
                 ensure!(shape==(1,0,0),"unexpected private, canonical or anchor counts: {shape:?}");
@@ -123,7 +123,7 @@ pub(super) async fn run(
         let retained: bool = query(h.station.owned_database_url().context("restarted H database")?, move |db| {
             Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM own_membership_terminal_originals WHERE commit_id=$1)
                 AND NOT EXISTS(SELECT 1 FROM replica_stream_anchors WHERE realm_id=$2)
-                AND NOT EXISTS(SELECT 1 FROM realm_commits WHERE commit_id=$1)", &[&commit_id, &realm_id])?.get(0))
+                AND NOT EXISTS(SELECT 1 FROM stream_commits WHERE commit_id=$1)", &[&commit_id, &realm_id])?.get(0))
         }).await?;
         ensure!(
             retained,

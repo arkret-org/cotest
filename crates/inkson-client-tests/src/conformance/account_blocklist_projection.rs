@@ -906,7 +906,7 @@ async fn retained_shared_history(
     let http = holder.sdk();
     let authority = garth::AuthorityClient::new(http.clone());
     let realm_id = arkret_wire::RealmId::new(realm.clone())?;
-    let stream = arkret_wire::CommitStreamRef::Realm {
+    let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     let nonce = arkret_wire::Base64UrlString::new(
@@ -977,7 +977,6 @@ async fn retained_shared_history(
     let mut after = None;
     loop {
         let scan = arkret_wire::StreamScanRequestBody {
-            realm_id: realm_id.clone(),
             stream_ref: stream.clone(),
             direction: arkret_wire::StreamScanDirection::After(after),
             limit: 64,
@@ -2064,7 +2063,7 @@ async fn ingest_retained_realm(
     use sha2::{Digest, Sha256};
     let http = holder.sdk();
     let authority = garth::AuthorityClient::new(http.clone());
-    let stream = arkret_wire::CommitStreamRef::Realm {
+    let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -2111,7 +2110,6 @@ async fn ingest_retained_realm(
         let mut newer_cut_required = false;
         loop {
             let scan = arkret_wire::StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream.clone(),
                 direction: arkret_wire::StreamScanDirection::After(after),
                 limit: 64,

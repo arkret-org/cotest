@@ -31,7 +31,7 @@ async fn footprint(station: &ArkretServer, include_signal: bool) -> Result<Value
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let mut value = serde_json::Map::new();
-        let mut tables = vec!["canonical_events", "realm_commits", "consent_current_states", "consent_result_versions", "current_state_heads", "current_state_versions", "capability_grant_current_states", "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions", "call_state_current_states", "call_component_current_states", "call_participant_issuer_sources", "call_voluntary_join_nonces", "actor_private_events", "account_datas"];
+        let mut tables = vec!["canonical_events", "stream_commits", "consent_current_states", "consent_result_versions", "current_state_heads", "current_state_versions", "capability_grant_current_states", "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions", "call_state_current_states", "call_component_current_states", "call_participant_issuer_sources", "call_voluntary_join_nonces", "actor_private_events", "account_datas"];
         if include_signal { tables.extend(["signal_relay", "signal_relay_position", "signal_relay_watermark"]); }
         for table in tables {
             let row = db.query_one(&format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r"), &[])?;
@@ -155,7 +155,7 @@ pub(crate) async fn mls_pair(
     alice: &Member,
     bob: &Member,
     realm: &arkret_wire::RealmId,
-    membership: &arkret_wire::RealmCommit,
+    membership: &arkret_wire::StreamCommit,
 ) -> Result<(ArkretMlsGroup, ArkretMlsGroup, MlsPairOriginals)> {
     use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
     use arkret_models_crypto::KeyPackagesClaimRequestBody;
@@ -317,9 +317,11 @@ async fn invitation(
     arkret_wire::CommitStreamHead,
     Value,
 )> {
-    let snapshot =
-        crate::scenarios::strand_watch_live::signed_snapshot(&alice.client, &call.event.realm_id)
-            .await?;
+    let snapshot = crate::scenarios::strand_watch_live::signed_snapshot(
+        &alice.client,
+        &call.event.require_realm_id()?,
+    )
+    .await?;
     let head = snapshot
         .visible_stream_heads
         .iter()
@@ -332,10 +334,7 @@ async fn invitation(
         sequence,
         CallSignalData::Invite(CallInviteSignalData {
             lifetime_ms: 30_000,
-            offer: SessionDescription {
-                sdp_type: SessionDescriptionType::Offer,
-                sdp: "v=0\r\n".into(),
-            },
+
             media: CallMediaSelection {
                 audio: true,
                 video: false,
@@ -346,11 +345,11 @@ async fn invitation(
     .canonical_plaintext()?;
     let strand = alice
         .client
-        .default_strand_id(call.event.realm_id.as_str())?;
+        .default_strand_id(call.event.require_realm_id()?.as_str())?;
     let envelope = crate::scenarios::signal_live::scoped_envelope_with_payload(
         alice,
         group,
-        &call.event.realm_id,
+        &call.event.require_realm_id()?,
         &strand,
         state,
         &head.commit_id,
@@ -360,6 +359,8 @@ async fn invitation(
         Some(plaintext.clone()),
     )?;
     let mut invitation = CallInvitationEnvelope {
+        holder_admission_generation: None,
+        inviter_admission_generation: None,
         inviter_actor_id: alice.actor.clone(),
         holder_account_id: bob.account.clone(),
         scope_ref: call.event.scope_ref.clone(),
@@ -457,7 +458,7 @@ fn verify_original(
     arkret_signatures::detached_object::verify_detached_object_signature(
         &full.commit.signature,
         &arkret_canonical::canonical::unsigned_value(&full.commit, &["signature"])?,
-        arkret_wire::DetachedSignatureContext::RealmCommit,
+        arkret_wire::DetachedSignatureContext::StreamCommit,
         &key,
     )?;
     Ok(())
@@ -470,7 +471,7 @@ async fn receive(
     request: &CallInvitationSendRequestBody,
     alice: &Member,
     recipient: (&Member, &mut ArkretMlsGroup),
-    basis: (&arkret_wire::EventId, &arkret_wire::RealmCommitId),
+    basis: (&arkret_wire::EventId, &arkret_wire::StreamCommitId),
     expected: &[u8],
     admitted: bool,
 ) -> Result<Value> {

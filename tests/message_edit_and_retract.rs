@@ -1,4 +1,4 @@
-//! S5 — live Message edit and retraction on the Event/RealmCommit carrier.
+//! S5 — live Message edit and retraction on the Event/StreamCommit carrier.
 
 use anyhow::Result;
 use cotest::transcripts::init_transcript_writer;

@@ -111,7 +111,7 @@ SELECT format('SELECT json_build_object(''table'',%L,''rows'',COALESCE(jsonb_agg
     table_name, '{realm}')
 FROM information_schema.columns
 WHERE table_schema='public' AND column_name='realm_id'
-  AND (table_name IN ('canonical_events','realm_commits','notifications')
+  AND (table_name IN ('canonical_events','stream_commits','notifications')
        OR right(table_name,length('_current_states'))='_current_states')
 ORDER BY table_name
 \\gexec
@@ -132,7 +132,7 @@ JOIN public.federation_outbox f ON f.id=x.outbox_id WHERE e.realm_id='{realm}') 
     if candidate:
         sql += f"""SELECT json_build_object('candidate_absence',json_build_object(
 'canonical_events',(SELECT count(*) FROM public.canonical_events WHERE envelope->>'event_id'='{candidate}'),
-'realm_commits',(SELECT count(*) FROM public.realm_commits WHERE commit_json->>'event_ref'='{candidate}'),
+'stream_commits',(SELECT count(*) FROM public.stream_commits WHERE commit_json->>'event_ref'='{candidate}'),
 'notifications',(SELECT count(*) FROM public.notifications WHERE source_event_id='{candidate}'),
 'event_notification_relay',(SELECT count(*) FROM public.event_notification_relay WHERE strpos(payload,'{candidate}')>0),
 'event_federation_outbox',(SELECT count(*) FROM public.event_federation_outbox x JOIN public.canonical_events e ON e.pk=x.event_pk WHERE e.envelope->>'event_id'='{candidate}'),
@@ -146,7 +146,7 @@ JOIN public.federation_outbox f ON f.id=x.outbox_id WHERE e.realm_id='{realm}') 
         sql += f"""SELECT json_build_object('stream_successors',COALESCE(jsonb_agg(
 jsonb_build_object('commit',c.commit_json,'event_id',e.envelope->>'event_id','event_kind',e.kind)
 ORDER BY c.stream_position),'[]'::jsonb))::text
-FROM public.realm_commits c JOIN public.canonical_events e ON e.pk=c.event_pk
+FROM public.stream_commits c JOIN public.canonical_events e ON e.pk=c.event_pk
 WHERE c.realm_id='{realm}' AND c.stream_ref=jsonb_build_object('kind','realm','realm_id','{realm}')
 AND c.stream_position>{stream_after} AND c.stream_position<={stream_end}
 AND e.state='committed' AND e.kind=e.envelope->>'kind'
@@ -157,7 +157,7 @@ AND c.commit_json->>'event_ref'=e.envelope->>'event_id';
 'event_id',e.envelope->>'event_id','purpose',e.envelope#>>'{{payload,object,purpose}}',
 'governance_station_id',e.envelope#>>'{{payload,object,governance_station_id}}',
 'commit',c.commit_json)),'[]'::jsonb))::text
-FROM public.canonical_events e JOIN public.realm_commits c ON c.event_pk=e.pk
+FROM public.canonical_events e JOIN public.stream_commits c ON c.event_pk=e.pk
 WHERE c.realm_id='{realm}' AND c.stream_ref=jsonb_build_object('kind','realm','realm_id','{realm}')
 AND c.stream_position=0 AND c.governance_generation=0 AND c.previous_commit_ref IS NULL
 AND e.state='committed' AND e.kind='ak.realm.create' AND c.commit_json->>'event_ref'=e.envelope->>'event_id';
@@ -229,7 +229,7 @@ def summarize(output, direct_source=None, realm=None, stream_after=None, stream_
         canonical_rows = sorted(json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False) for x in rows)
         digest = hashlib.sha256(json.dumps(canonical_rows, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
         tables[table] = {"count": len(rows), "sha256": digest}
-    required = {"canonical_events", "realm_commits", "notifications", "capability_grant_current_states",
+    required = {"canonical_events", "stream_commits", "notifications", "capability_grant_current_states",
                 "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions",
                 "event_federation_outbox_business"}
     if not required.issubset(tables):

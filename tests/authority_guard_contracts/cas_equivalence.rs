@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use anyhow::{Context, Result, ensure};
-use arkret_wire::RealmCommit;
+use arkret_wire::StreamCommit;
 use jsonschema::{Registry, Resource};
 use serde_json::{Value, json};
 
@@ -37,7 +37,7 @@ fn guard_paths(node: &Value, pointer: &str, output: &mut Vec<String>) {
 /// Exercise the exact 43 converted slots against actual native accepted
 /// Commit bodies. The functional dependency is the proof, not a second copy
 /// of each domain's business predicate: verified ID -> full body -> position.
-pub(super) fn assert_registered_guard_equivalence(commits: &[RealmCommit]) -> Result<()> {
+pub(super) fn assert_registered_guard_equivalence(commits: &[StreamCommit]) -> Result<()> {
     ensure!(commits.len() >= 3, "oracle needs the native A/B/A chain");
     let mut identities = BTreeMap::new();
     for commit in commits {

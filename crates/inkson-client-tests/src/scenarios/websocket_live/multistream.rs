@@ -1,6 +1,6 @@
 //! A native follower observes one Realm stream across independent Chat timelines.
 
-use arkret_wire::{CommitStreamRef, EventKind, RealmId, StrandId};
+use arkret_wire::{EventKind, RealmId, StrandId, StreamRef};
 use cotest::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, membership_payload, prepare_join, station_env,
     submit_and_expect_commit, wait_for_committed,
@@ -282,7 +282,7 @@ async fn wait_member_snapshot(
                         .retention_and_history_floor
                         .stream_floors
                         .iter()
-                        .filter(|floor| matches!(floor.stream_ref, CommitStreamRef::Realm { .. }))
+                        .filter(|floor| matches!(floor.stream_ref, StreamRef::Realm { .. }))
                         .all(|floor| floor.oldest_position > 0),
                     "the remote member must retain its since-join Realm floor"
                 );
@@ -410,7 +410,7 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
     );
     let prepared = wait_member_snapshot(&bob, &realm_id).await?;
     ensure!(prepared.visible_stream_heads.len() == initial_streams);
-    let target = CommitStreamRef::Realm {
+    let target = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     let streams = bob

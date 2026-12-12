@@ -538,7 +538,12 @@ async fn require_invite_lifecycle(
     expected: &str,
 ) -> Result<()> {
     let realm = arkret_wire::RealmId::new(realm)?;
-    let snapshot = inviter.sdk().realm_state_snapshot_head(&realm).await?;
+    let snapshot = inviter
+        .sdk()
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     anyhow::ensure!(
         snapshot.current_state_entries.iter().any(|row| matches!(
             row,

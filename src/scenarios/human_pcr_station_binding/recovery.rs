@@ -485,7 +485,7 @@ async fn prepare_word_policy(
         matches!(replay, arkret_wire::AuthoritySubmitResponseBody::Accepted {
         status: arkret_wire::AuthorityCommitStatus::Duplicate, commit: original
     } if original == commit),
-        "exact replay did not preserve the original signed RealmCommit"
+        "exact replay did not preserve the original signed StreamCommit"
     );
     Ok(RecoveryAuthority {
         method,
@@ -619,7 +619,7 @@ pub(super) async fn verify_recovery_generation_boundary(
     .await?;
     ensure!(
         original.commit.governance_generation == 0
-            && original.commit.realm_id == custody.pcr_realm_id,
+            && original.commit.realm_id() == Some(&custody.pcr_realm_id),
         "native recovery changed Human PCR tenure or lost its accepted history"
     );
     println!(

@@ -204,7 +204,7 @@ impl Joined {
         let governor = &self.realm.governor;
         let scope = self.add.event.scope_ref.clone();
         let actor = ActorId::account(agent.agent_account.clone());
-        let entry = inventory
+        inventory
             .entries
             .iter()
             .find(|e| e.effective_scope == scope)
@@ -335,7 +335,8 @@ impl Joined {
             ),
         ] {
             let req = arkret::MlsMemberRosterAuthorityReadRequestBody {
-                realm_id: self.realm.realm.clone(),
+                installation_nonce: None,
+                full_manifest_digest: None,
                 effective_scope: scope.clone(),
                 mls_group_id: scope.canonical_mls_group_id()?,
                 target_commit_event_ref: removed.event.event_id.clone(),

@@ -698,7 +698,7 @@ impl GovernanceStation {
         }
     }
 
-    fn realm_commits(&self) -> usize {
+    fn stream_commits(&self) -> usize {
         self.transactions.len()
     }
 
@@ -956,19 +956,19 @@ impl World {
             .map_err(|error| anyhow!("{error}"))?,
         )?;
         let body = json!({
-            "realm_id": pcr, "stream_ref": arkret_wire::CommitStreamRef::Realm { realm_id: pcr.clone() },
-            "stream_position": 1, "previous_commit_ref": arkret_wire::RealmCommitId::from_digest([0x62; 32]),
+            "realm_id": pcr, "stream_ref": arkret_wire::StreamRef::Realm { realm_id: pcr.clone() },
+            "stream_position": 1, "previous_commit_ref": arkret_wire::StreamCommitId::from_digest([0x62; 32]),
             "event_ref": event.event_id, "governance_generation": "0",
             "authority_ref": genesis_ref, "committed_at": arkret_canonical::format_timestamp_canonical(at + Duration::seconds(1)),
         });
-        let commit_id = arkret_wire::RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+        let commit_id = arkret_wire::StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
             &arkret_canonical::canonical_json_bytes(&body)?,
         ));
         let mut body = body;
         body["commit_id"] = json!(commit_id);
         let signature = arkret_signatures::detached_object::sign_detached_object(
             &body,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             self.station_a.method.clone(),
             at + Duration::seconds(1),
             &self.station_a.signing_key,
@@ -976,7 +976,7 @@ impl World {
         arkret_signatures::detached_object::verify_detached_object_signature(
             &signature,
             &body,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &PublicKeyMaterial::Ed25519Raw {
                 bytes: self
                     .station_a
@@ -988,7 +988,7 @@ impl World {
         )?;
         let mut value = body;
         value["signature"] = serde_json::to_value(signature)?;
-        let commit: arkret_wire::RealmCommit = serde_json::from_value(value)?;
+        let commit: arkret_wire::StreamCommit = serde_json::from_value(value)?;
         commit.validate_content_address()?;
         Ok(arkret_wire::CommittedEventFullView { event, commit })
     }
@@ -1224,8 +1224,7 @@ fn original_authorization(
     ensure!(original.event.event_id == device.authorize_event_id);
     ensure!(original.event.actual_signer() == &ActorId::account(device.account_id.clone()));
     ensure!(
-        original.commit.stream_ref
-            != arkret_wire::CommitStreamRef::from_scope(&event.scope_ref, None)?
+        original.commit.stream_ref != arkret_wire::StreamRef::from_scope(&event.scope_ref, None)?
     );
     Ok(AccountDeviceEventAuthorization {
         event_id: event.event_id.clone(),
@@ -1346,7 +1345,7 @@ fn same_station_accepted(world: &World, variant: &Value) -> Result<Value> {
     Ok(json!({
         "decision": "accept",
         "resolution_source": station.transactions[index].resolution.as_str(),
-        "realm_commits": station.realm_commits(),
+        "stream_commits": station.stream_commits(),
     }))
 }
 
@@ -1410,7 +1409,7 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
         "evidence_signed_fresh_for_this_attempt": fresh,
         "evidence_and_ref_persisted_by_a_before_send": persisted_before_send,
         "evidence_and_ref_persisted_by_b_in_acceptance_transaction": retained_in_acceptance,
-        "realm_commits": governance.realm_commits(),
+        "stream_commits": governance.stream_commits(),
     }))
 }
 
@@ -1479,7 +1478,7 @@ fn mls_forward(world: &World) -> Result<Value> {
     ));
     Ok(json!({
         "decision": "accept",
-        "realm_commits": governance.realm_commits(),
+        "stream_commits": governance.stream_commits(),
     }))
 }
 
@@ -1508,7 +1507,7 @@ fn exact_replay_after_expiry(world: &World, variant: &Value) -> Result<Value> {
     else {
         bail!("the first attempt was not committed");
     };
-    let commits_before = governance.realm_commits();
+    let commits_before = governance.stream_commits();
     let replay = body.clone();
     ensure!(
         arkret_canonical::canonical_json_bytes(&replay)?
@@ -1535,7 +1534,7 @@ fn exact_replay_after_expiry(world: &World, variant: &Value) -> Result<Value> {
     Ok(json!({
         "decision": "original_outcome",
         "evidence_freshness_checked_after_duplicate_detection": freshness_after_duplicate,
-        "additional_realm_commits": governance.realm_commits() - commits_before,
+        "additional_stream_commits": governance.stream_commits() - commits_before,
     }))
 }
 
@@ -1552,7 +1551,7 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     else {
         bail!("the first attempt was not committed");
     };
-    let commits_before = governance.realm_commits();
+    let commits_before = governance.stream_commits();
 
     let second_attempt_at = world.setup.now + Duration::seconds(30);
     let second = account.forward_event(event, second_attempt_at)?;
@@ -1579,7 +1578,7 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     );
     Ok(json!({
         "decision": "original_outcome",
-        "additional_realm_commits": governance.realm_commits() - commits_before,
+        "additional_stream_commits": governance.stream_commits() - commits_before,
     }))
 }
 

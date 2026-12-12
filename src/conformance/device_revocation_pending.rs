@@ -4,8 +4,8 @@ use anyhow::{Result, bail};
 use arkret_wire::{
     AccountDeviceRevocationAdmissionAssessment, AccountDeviceRevocationAdmissionDecision,
     AccountDeviceRevocationAdmissionInput, AccountDeviceRevocationAdmissionRecord, AccountId,
-    DeviceId, DeviceRevocationDeniedAction, DidCoreId, EventId, Hash, RealmCommitId,
-    SessionGrantAdmission, SessionGrantAdmissionBlockReason,
+    DeviceId, DeviceRevocationDeniedAction, DidCoreId, EventId, Hash, SessionGrantAdmission,
+    SessionGrantAdmissionBlockReason, StreamCommitId,
 };
 use chrono::{DateTime, Duration, TimeZone as _, Utc};
 
@@ -123,7 +123,7 @@ fn result(
             linearization_seq: 9,
             linearized_at: at(1)?,
             expires_at: at(1)? + Duration::seconds(30),
-            accepted_commit_id: revoked.then(|| RealmCommitId::from_digest([9_u8; 32])),
+            accepted_commit_id: revoked.then(|| StreamCommitId::from_digest([9_u8; 32])),
         },
     })
 }

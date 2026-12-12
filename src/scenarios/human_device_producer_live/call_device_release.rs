@@ -65,10 +65,12 @@ pub(super) async fn run(
         .as_ref()
         .context("the actual founding PCR")?;
     let mut request = CallMediaTokenExchangeRequestBody {
-        realm_id: realm.parse()?,
+        scope_ref: arkret_wire::ScopeRef::realm(realm.parse()?),
         call_id,
         actor_id: ActorId::account(account.clone()),
-        device_id: DEVICE_C.parse()?,
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: DEVICE_C.parse()?,
+        },
         focus_id: "device-final-cut".into(),
         capability_refs: None,
         desired_media: None,

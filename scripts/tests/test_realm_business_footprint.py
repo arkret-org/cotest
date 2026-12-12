@@ -19,11 +19,11 @@ GENESIS = "ak:event:genesis"
 
 class DirectOriginalOracleTests(unittest.TestCase):
     def setUp(self):
-        self.commit = {"commit_id": "ak:realm_commit:original", "realm_id": REALM,
+        self.commit = {"commit_id": "ak:stream_commit:original", "realm_id": REALM,
                        "stream_ref": {"kind": "realm", "realm_id": REALM}, "stream_position": 37,
                        "event_ref": "ak:event:withheld", "signature": {"signature": "disclosed-original"}}
         self.source = {"service_id": SERVICE, "genesis_event_id": GENESIS,
-                       "genesis_commit": {"commit_id": "ak:realm_commit:genesis", "stream_position": 0},
+                       "genesis_commit": {"commit_id": "ak:stream_commit:genesis", "stream_position": 0},
                        "expected_commits": [self.commit]}
         self.origin = [{"event_id": GENESIS, "purpose": "direct_conversation",
                         "governance_station_id": SERVICE, "commit": self.source["genesis_commit"]}]
@@ -46,7 +46,7 @@ class DirectOriginalOracleTests(unittest.TestCase):
 
     def test_genesis_commit_tampering_is_rejected(self):
         self.origin[0] = copy.deepcopy(self.origin[0])
-        self.origin[0]["commit"]["commit_id"] = "ak:realm_commit:changed"
+        self.origin[0]["commit"]["commit_id"] = "ak:stream_commit:changed"
         with self.assertRaises(ValueError): self.validate()
 
     def test_missing_accepted_genesis_is_rejected(self):
@@ -85,7 +85,7 @@ class DirectOriginalOracleTests(unittest.TestCase):
         self.assertIn("e.kind='ak.realm.create'", direct)
 
     def test_summarize_validates_binding_before_exporting_public_metadata(self):
-        tables = ["canonical_events", "realm_commits", "notifications", "capability_grant_current_states",
+        tables = ["canonical_events", "stream_commits", "notifications", "capability_grant_current_states",
                   "capability_quota_counters", "capability_quota_buckets", "capability_quota_consumptions",
                   "event_federation_outbox_business"]
         lines = [{"table": t, "rows": []} for t in tables]

@@ -80,7 +80,9 @@ fn producer_and_consumer_self_heal_then_bind_direct_final() {
     let (mut producer, initial) = MessageStreamProducer::start(
         1,
         event_id.clone(),
-        strand(),
+        arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+            strand_id: strand(),
+        },
         0,
         stream_id(),
         MessageStreamFormat::Markdown,
@@ -100,7 +102,9 @@ fn producer_and_consumer_self_heal_then_bind_direct_final() {
     let gap = MessageStreamFrame::Delta(
         MessageStreamDelta::new(
             2,
-            strand(),
+            arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                strand_id: strand(),
+            },
             message_id.clone(),
             0,
             stream_id(),
@@ -119,7 +123,9 @@ fn producer_and_consumer_self_heal_then_bind_direct_final() {
     let recovery = MessageStreamFrame::Keyframe(
         MessageStreamKeyframe::new(
             3,
-            strand(),
+            arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                strand_id: strand(),
+            },
             message_id.clone(),
             0,
             stream_id(),
@@ -143,6 +149,7 @@ fn producer_and_consumer_self_heal_then_bind_direct_final() {
             &arkret::SignalSequenceEndpoint::AccountDevice {
                 device_id: device(),
             },
+            None,
         )
         .unwrap()
         .expect("matching direct final removes preview");

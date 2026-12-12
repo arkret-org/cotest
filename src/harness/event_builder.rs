@@ -445,7 +445,10 @@ fn realm_bootstrap_event_batch_with_signing_identity(
     // The genesis carries no realm_id; the SDK resolved it from the Event, and
     // every follow-up in this batch MUST name that derived value or admission
     // reports `out_of_order_bootstrap`.
-    let derived_realm_id = realm_event.realm_id.to_string();
+    let derived_realm_id = realm_event
+        .require_realm_id()
+        .expect("Realm event")
+        .to_string();
     let mut events = vec![realm_event];
     let mut push_followup = |kind: &str, payload: Value| -> Result<EventId> {
         let event = realm_bootstrap_followup_event(
@@ -875,6 +878,7 @@ fn member_payload_at_station(
         .transpose()
         .map_err(|error| anyhow!("invalid membership invite ref: {error}"))?;
     MembershipPayload {
+        cleanup: None,
         membership,
         strand_id: None,
         realm_id: Some(RealmId::new(realm_id.to_owned()).map_err(|err| anyhow!("{err}"))?),

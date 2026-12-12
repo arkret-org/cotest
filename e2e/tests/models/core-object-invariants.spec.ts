@@ -85,9 +85,9 @@ async function createStrandApi(
 }
 
 /// The Realm's accepted commit head, as the probe for "did accepted state
-/// advance". A rejected Event produces no RealmCommit, so the head is
+/// advance". A rejected Event produces no StreamCommit, so the head is
 /// unchanged by construction.
-async function fetchRealmCommitHead(
+async function fetchStreamCommitHead(
   request: APIRequestContext,
   token: string,
   realmId: string,
@@ -247,7 +247,7 @@ test.describe("core object invariants", () => {
     const staleExpectedListId = await createSpace("list", `CAS wrong preimage ${stamp}`, boardSpaceId);
     const targetListId = await createSpace("list", `CAS target ${stamp}`, boardSpaceId);
 
-    const initialHead = await fetchRealmCommitHead(
+    const initialHead = await fetchStreamCommitHead(
       request,
       aliceToken,
       realmId,
@@ -268,13 +268,13 @@ test.describe("core object invariants", () => {
     });
 
     await expect
-      .poll(() => fetchRealmCommitHead(request, aliceToken, realmId), {
+      .poll(() => fetchStreamCommitHead(request, aliceToken, realmId), {
         message:
           "the initial Strand position move advances the Realm commit head",
         timeout: 30_000,
       })
       .not.toEqual(initialHead);
-    const acceptedHead = await fetchRealmCommitHead(
+    const acceptedHead = await fetchStreamCommitHead(
       request,
       aliceToken,
       realmId,
@@ -296,7 +296,7 @@ test.describe("core object invariants", () => {
     expect(staleMove.status(), await staleMove.text()).toBe(409);
     expect(wireErrCode(await staleMove.json())).toBe("failed_precondition");
 
-    const headAfterReject = await fetchRealmCommitHead(
+    const headAfterReject = await fetchStreamCommitHead(
       request,
       aliceToken,
       realmId,
@@ -318,7 +318,7 @@ test.describe("core object invariants", () => {
     await submitSignedEventApi(request, aliceToken, freshMove, {
       context: "fresh Strand position CAS after stale rejection",
     });
-    const headAfterFresh = await fetchRealmCommitHead(request, aliceToken, realmId);
+    const headAfterFresh = await fetchStreamCommitHead(request, aliceToken, realmId);
     expect(headAfterFresh).not.toEqual(acceptedHead);
 
     // The accepted fresh move really replaced the durable position. A stale
@@ -341,7 +341,7 @@ test.describe("core object invariants", () => {
     const rejectedReturn = await rawSubmitSignedEventApi(request, aliceToken, staleReturn);
     expect(rejectedReturn.status(), await rejectedReturn.text()).toBe(409);
     expect(wireErrCode(await rejectedReturn.json())).toBe("failed_precondition");
-    expect(await fetchRealmCommitHead(request, aliceToken, realmId)).toEqual(headAfterFresh);
+    expect(await fetchStreamCommitHead(request, aliceToken, realmId)).toEqual(headAfterFresh);
     const freshReturn = returnMove({ list_space_id: targetListId, rank: "z" });
     await submitSignedEventApi(request, aliceToken, freshReturn, {
       context: "current position CAS returns to the source List",
@@ -398,7 +398,7 @@ test.describe("core object invariants", () => {
       return [parentSpaceId, childSpaceId].map(id => body.spaces.find(row => row.space_id === id)?.state);
     };
     const refuse = async (kind: SignedEvent["kind"], spaceId: string, reason: string, extra: Record<string, unknown> = {}) => {
-      const head = await fetchRealmCommitHead(request, aliceToken, realmId);
+      const head = await fetchStreamCommitHead(request, aliceToken, realmId);
       const event = signedEventEnvelope({ actorId: alice.id, realmId, kind,
         payload: { space_id: spaceId, ...extra } });
       const response = await rawSubmitSignedEventApi(request, aliceToken, event);
@@ -406,7 +406,7 @@ test.describe("core object invariants", () => {
       const problem = await response.json();
       expect(wireErrCode(problem)).toBe("failed_precondition");
       expect(problem.reason_code).toBe(reason);
-      expect(await fetchRealmCommitHead(request, aliceToken, realmId)).toEqual(head);
+      expect(await fetchStreamCommitHead(request, aliceToken, realmId)).toEqual(head);
       rejected.push(event);
     };
 
@@ -501,23 +501,23 @@ test.describe("core object invariants", () => {
     expect(originalPlacement.value).toEqual({ list_space_id: list, rank: "m" });
     expect((originalCard.value as Record<string, unknown>).state).toBe("active");
     const retry = async (event: Record<string, unknown>, accepted: Record<string, unknown>) => {
-      const beforeHead = await fetchRealmCommitHead(request, token, realmId);
+      const beforeHead = await fetchStreamCommitHead(request, token, realmId);
       const beforeRows = await snapshotEntries();
       const outcome = await submit(event, `exact replay ${String(event.kind)}`);
       expect(outcome.status).toBe("duplicate");
       expect(outcome.commit).toEqual(accepted.commit);
-      expect(await fetchRealmCommitHead(request, token, realmId)).toEqual(beforeHead);
+      expect(await fetchStreamCommitHead(request, token, realmId)).toEqual(beforeHead);
       expect(await snapshotEntries()).toEqual(beforeRows);
     };
     const refuse = async (event: Record<string, unknown>, reason: string) => {
-      const beforeHead = await fetchRealmCommitHead(request, token, realmId);
+      const beforeHead = await fetchStreamCommitHead(request, token, realmId);
       const beforeRows = await snapshotEntries();
       const result = await rawSubmitSignedEventApi(request, token, event);
       expect(result.status(), await result.text()).toBe(409);
       const problem = await result.json() as Record<string, unknown>;
       expect(wireErrCode(problem)).toBe("failed_precondition");
       expect(problem.reason_code).toBe(reason);
-      expect(await fetchRealmCommitHead(request, token, realmId)).toEqual(beforeHead);
+      expect(await fetchStreamCommitHead(request, token, realmId)).toEqual(beforeHead);
       expect(await snapshotEntries()).toEqual(beforeRows);
       return String(event.event_id);
     };
@@ -649,11 +649,11 @@ test.describe("core object invariants", () => {
     await submitSignedEventApi(request, aliceToken, belongsTo(firstParent), {
       context: `belongs_to -> ${firstParent}`,
     });
-    const headBeforeSecond = await fetchRealmCommitHead(request, aliceToken, realmId);
+    const headBeforeSecond = await fetchStreamCommitHead(request, aliceToken, realmId);
     const second = await postEvent(belongsTo(secondParent));
     expect(second.status(), await second.text()).toBe(409);
     expect(wireErrCode(await second.json())).toBe("failed_precondition");
-    expect(await fetchRealmCommitHead(request, aliceToken, realmId)).toEqual(
+    expect(await fetchStreamCommitHead(request, aliceToken, realmId)).toEqual(
       headBeforeSecond,
     );
 

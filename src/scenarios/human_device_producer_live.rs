@@ -37,9 +37,9 @@ use arkret_models_crypto::{
     SecurityRotationTransaction, SecurityTransaction,
 };
 use arkret_wire::{
-    AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommitStreamRef,
-    CommittedEventView, DidCoreId, DidUrl, ErrorCode, Event, EventId, EventKind, RealmCommit,
-    RealmId, RequestId,
+    AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventView,
+    DidCoreId, DidUrl, ErrorCode, Event, EventId, EventKind, RealmId, RequestId, StreamCommit,
+    StreamRef,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -685,7 +685,7 @@ pub async fn grant_realm_actions(
     realm_id: &str,
     member: &AccountId,
     actions: &[&str],
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let realm = RealmId::new(realm_id.to_owned())?;
     let controller_account = AccountId::new(
         controller
@@ -810,7 +810,7 @@ pub async fn submit_and_expect_commit(
     account: &AccountId,
     device: &str,
     event: &Event,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     submit_original(
         client,
         account,
@@ -826,7 +826,7 @@ pub async fn submit_genesis_and_expect_commit(
     device: &str,
     event: &Event,
     material: &arkret_wire::MlsGroupStateMaterial,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let submission = arkret_wire::EventAdmissionSubmission::with_genesis_material(
         event.clone(),
         material.clone(),
@@ -839,7 +839,7 @@ async fn submit_original(
     account: &AccountId,
     device: &str,
     submission: arkret_wire::EventAdmissionSubmission,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let event = &submission.event;
     ensure_human_producer(event, account, device)?;
     ensure!(
@@ -893,7 +893,7 @@ async fn submit_message_with_lost_response_and_native_reopen(
     client: &TestActorClient,
     account: &AccountId,
     event: &Event,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let principal = client
         .principal
         .as_ref()
@@ -924,7 +924,7 @@ async fn submit_frozen_message_with_lost_response_and_native_reopen(
     client: &TestActorClient,
     account: &AccountId,
     mut frozen: garth::FrozenMessageSubmission,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     use garth::OutboundQueueStore;
     let event = frozen.request().submission.event.clone();
     ensure_human_producer(
@@ -989,7 +989,7 @@ async fn submit_frozen_message_with_lost_response_and_native_reopen(
     };
     ensure!(
         *commit == original_commit,
-        "exact replay allocated another RealmCommit"
+        "exact replay allocated another StreamCommit"
     );
     let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
         submission,
@@ -1004,15 +1004,10 @@ async fn submit_frozen_message_with_lost_response_and_native_reopen(
     ensure!(restored.state() == garth::MessageSubmissionState::Queued);
     ensure!(restored.apply_outcome(replay)?.is_none());
     ensure!(restored.state() == garth::MessageSubmissionState::Committed);
-    let realm_id = event.realm_id.clone();
+    let realm_id = event.require_realm_id()?.clone();
     let observed = client
         .sdk()
-        .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm { realm_id },
-            None,
-            1000,
-        )
+        .scan_commit_stream_to_head(StreamRef::Realm { realm_id }, None, 1000)
         .await?;
     ensure!(
         observed
@@ -1026,27 +1021,27 @@ async fn submit_frozen_message_with_lost_response_and_native_reopen(
     Ok(original_commit)
 }
 
-/// The RealmCommit is the governance Station's own signature.
-pub fn ensure_commit_signed_by(commit: &RealmCommit, governance: &ArkretServer) -> Result<()> {
+/// The StreamCommit is the governance Station's own signature.
+pub fn ensure_commit_signed_by(commit: &StreamCommit, governance: &ArkretServer) -> Result<()> {
     let signer = commit
         .signature
         .verification_method
         .as_str()
         .split_once('#')
         .map(|(did, _)| did)
-        .context("RealmCommit signature method has no fragment")?;
+        .context("StreamCommit signature method has no fragment")?;
     ensure!(
         signer == governance.service_did().as_str(),
-        "RealmCommit for {} was signed by {signer}, not the governance Station",
+        "StreamCommit for {} was signed by {signer}, not the governance Station",
         commit.event_ref
     );
     Ok(())
 }
 
-pub fn ensure_same_commit(submitted: &RealmCommit, observed: &CommittedEventView) -> Result<()> {
+pub fn ensure_same_commit(submitted: &StreamCommit, observed: &CommittedEventView) -> Result<()> {
     ensure!(
         observed.commit() == submitted,
-        "the governance Station holds a different RealmCommit for {}",
+        "the governance Station holds a different StreamCommit for {}",
         submitted.event_ref
     );
     Ok(())
@@ -1070,7 +1065,13 @@ pub(crate) async fn wait_for_member_snapshot(
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
     loop {
-        match client.sdk().realm_state_snapshot_head(realm).await {
+        match client
+            .sdk()
+            .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            })
+            .await
+        {
             Ok(snapshot) => return Ok(snapshot),
             Err(arkret_http_client::Error::Api { status: 503, error })
                 if error.error_code()
@@ -1093,7 +1094,7 @@ pub async fn wait_for_signed_member_cut(
     owner: &TestActorClient,
     governor: &arkret_wire::DidCoreId,
     realm: &str,
-    commit: &arkret_wire::RealmCommit,
+    commit: &arkret_wire::StreamCommit,
 ) -> Result<()> {
     let realm = arkret_wire::RealmId::new(realm)?;
     let snapshot = wait_for_member_snapshot(member, &realm).await?;
@@ -1101,7 +1102,7 @@ pub async fn wait_for_signed_member_cut(
     crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
         .await?;
     ensure!(
-        snapshot.realm_id == realm
+        snapshot.realm_id.as_ref() == Some(&realm)
             && snapshot
                 .visible_stream_heads
                 .iter()
@@ -1163,12 +1164,7 @@ async fn ensure_absent_from_stream(
     let realm_id = RealmId::new(realm_id.to_owned())?;
     let outcome = client
         .sdk()
-        .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm { realm_id },
-            None,
-            1000,
-        )
+        .scan_commit_stream_to_head(StreamRef::Realm { realm_id }, None, 1000)
         .await?;
     ensure!(
         outcome
@@ -1341,7 +1337,7 @@ async fn run_durable_account_round(
     account: &AccountId,
     realm: &str,
     path: &std::path::Path,
-    expected: Option<(&EventId, &RealmCommit)>,
+    expected: Option<(&EventId, &StreamCommit)>,
 ) -> Result<garth::AccountCursorCheckpoint> {
     use arkret_models_collaboration::sync_frames::account_subscribe::{
         AccountSubscribeBatch, AccountSubscribeParameters,
@@ -1352,7 +1348,7 @@ async fn run_durable_account_round(
     };
     struct Projector {
         control: garth::SubscriptionControl,
-        expected: Option<(EventId, RealmCommit)>,
+        expected: Option<(EventId, StreamCommit)>,
         observed: std::sync::atomic::AtomicBool,
     }
     impl AccountBatchProjector for Projector {
@@ -1374,7 +1370,7 @@ async fn run_durable_account_round(
                 view.validate_shape()?;
                 if view.commit() != commit || view.reducer_input().is_none() {
                     return Err(garth::Error::Protocol(
-                        "Account readback does not bind exact Event and RealmCommit".to_owned(),
+                        "Account readback does not bind exact Event and StreamCommit".to_owned(),
                     ));
                 }
                 self.observed
@@ -1641,7 +1637,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         close_commit.stream_position == last_commit.stream_position + 1,
         "the refused close advanced the authority stream"
     );
-    let stream_ref = CommitStreamRef::Realm {
+    let stream_ref = StreamRef::Realm {
         realm_id: RealmId::new(realm.clone())?,
     };
     use sha2::Digest as _;
@@ -1665,7 +1661,6 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     let mut replica = garth::RealmReplica::new(request.realm_id.clone());
     replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;
     let scan = arkret_wire::StreamScanRequestBody {
-        realm_id: request.realm_id.clone(),
         stream_ref: stream_ref.clone(),
         direction: arkret_wire::StreamScanDirection::After(None),
         limit: 1000,
@@ -1803,7 +1798,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
 pub async fn original_human_signer_fact(
     client: &TestActorClient,
     event: &Event,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
 ) -> Result<arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact> {
     use arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact;
     use arkret_models_identity::{
@@ -1834,7 +1829,9 @@ pub async fn original_human_signer_fact(
             "ak:request:{}",
             crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
         ))?,
-        realm_id: event.realm_id.clone(),
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: event.require_realm_id()?.clone(),
+        },
         recipient_account_id: Some(recipient_account),
         recipient_actor_id: None,
         queries: vec![SignerKeyQuerySelector::HistoricalEvent {

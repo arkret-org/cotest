@@ -204,7 +204,7 @@ pub(super) async fn run(
         let counts:(i64,i64,i64)=query(db,move |db|{
             let row=db.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),
                 (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=ANY($2) AND state='committed'),
-                (SELECT count(*) FROM realm_commits WHERE commit_id=ANY($3))",&[&denied,&events,&commits])?;
+                (SELECT count(*) FROM stream_commits WHERE commit_id=ANY($3))",&[&denied,&events,&commits])?;
             Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
         }).await?;
         ensure!(
@@ -251,7 +251,7 @@ pub(super) async fn run(
         source.validate_original_binding(&winner.event, winner.commit.committed_at, &fact)?;
         fact.validate_commit_binding(
             winner,
-            winner.event.realm_id.digest_suite_code().digest_suite(),
+            winner.event.event_id.digest_suite_code().digest_suite(),
         )?;
         arkret_identity::content_scope_cleanup::verify_mls_recovery_source(&source)?;
         sources.push(arkret_canonical::canonical_sha256(&source)?);

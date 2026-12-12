@@ -8,7 +8,7 @@ use arkret_models_identity::{
     RecoveryCompletionGrantRequestBody,
 };
 use arkret_signatures::PublicKeyMaterial;
-use arkret_wire::{Base64UrlString, DidUrl, Hash, RealmCommit};
+use arkret_wire::{Base64UrlString, DidUrl, Hash, StreamCommit};
 use chrono::Duration;
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::json;
@@ -19,7 +19,7 @@ struct CompletionVector {
     request: RecoveryCompletionGrantRequestBody,
     outcome: IssueRecoveryCompletionGrantResponseBody,
     completed: RecoveryTransactionCompletion,
-    commits: [RealmCommit; 2],
+    commits: [StreamCommit; 2],
     candidate_method: DidUrl,
     candidate_key: PublicKeyMaterial,
     station_method: DidUrl,
@@ -44,7 +44,7 @@ fn completion_vector() -> Result<CompletionVector> {
         .clone();
     let completed: RecoveryTransactionCompletion =
         serde_json::from_value(kat["expected_outcome"].clone())?;
-    let commits: [RealmCommit; 2] = serde_json::from_value(kat["native_commits"].clone())?;
+    let commits: [StreamCommit; 2] = serde_json::from_value(kat["native_commits"].clone())?;
     let mut request: RecoveryCompletionGrantRequestBody =
         serde_json::from_value(kat["completion_request"].clone())?;
     let outcome: IssueRecoveryCompletionGrantResponseBody =
@@ -279,7 +279,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
     next.completed
         .completion_attestation
         .reanchor_event_ref
-        .commit_id = arkret_identifiers::RealmCommitId::from_digest([0x99; 32]);
+        .commit_id = arkret_identifiers::StreamCommitId::from_digest([0x99; 32]);
     cases.push(("reanchor accepting Commit", next));
     let mut next = vector.clone();
     next.completed

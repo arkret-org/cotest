@@ -77,7 +77,7 @@ pub fn actor_core_id(actor: &str) -> Result<String> {
 /// Read the one canonical Event id from a single-Event submit outcome.
 ///
 /// First admission and exact replay both bind the Event through the accepted
-/// RealmCommit. The retired accepted/duplicate Event arrays are not recognized.
+/// StreamCommit. The retired accepted/duplicate Event arrays are not recognized.
 pub fn submitted_event_id(outcome: &Value) -> Result<arkret_identifiers::EventId> {
     let parsed: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(outcome.clone())?;
     parsed.validate_shape()?;

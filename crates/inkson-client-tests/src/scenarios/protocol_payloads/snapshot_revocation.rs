@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
-    ActorId, CommitStreamRef, CurrentSelector, CurrentState, Event, EventKind, RealmId,
-    RealmSnapshotPurpose, RealmStateSnapshot,
+    ActorId, CurrentSelector, CurrentState, Event, EventKind, RealmId, RealmSnapshotPurpose,
+    RealmStateSnapshot, StreamRef,
 };
 use cotest::harness::TestActorClient;
 use cotest::scenarios::human_device_producer_live::{
@@ -23,7 +23,7 @@ struct RevokeAfterIssuance {
     leave: Event,
     account_id: arkret_wire::AccountId,
     issued: RealmStateSnapshot,
-    revoked: CommitStreamRef,
+    revoked: StreamRef,
     held: Mutex<Option<(AccountSubscribeBatch, RealmStateSnapshot)>>,
 }
 
@@ -149,7 +149,7 @@ impl AccountSubscribeTransport for RevokeAfterIssuance {
         arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeReadAction,
     > {
         let batch = self.http.account_subscribe_batch(request).await?;
-        let window = |stream: &CommitStreamRef| {
+        let window = |stream: &StreamRef| {
             batch
                 .frames
                 .iter()
@@ -306,7 +306,7 @@ async fn run() -> Result<()> {
         leave,
         account_id: account_id.clone(),
         issued: issued.clone(),
-        revoked: CommitStreamRef::Realm {
+        revoked: StreamRef::Realm {
             realm_id: realm.clone(),
         },
         held: Default::default(),
@@ -359,7 +359,9 @@ async fn run() -> Result<()> {
         "the revoked history original and its covered full recovery original must both be wholly unavailable"
     );
     let current = author.sdk().realm_state_snapshot_head(&independent).await?;
-    ensure!(current.visible_stream_heads.iter().any(|head| matches!(&head.stream_ref, CommitStreamRef::Realm { realm_id } if realm_id == &independent)));
+    ensure!(current.visible_stream_heads.iter().any(
+        |head| matches!(&head.stream_ref, StreamRef::Realm { realm_id } if realm_id == &independent)
+    ));
     drop(host);
     let host = NativeAccountHost::new_for_realm(
         native.client(),

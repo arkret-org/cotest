@@ -200,7 +200,6 @@ pub fn compare_shared_sender_observations(
     };
     ensure!(
         blocked_status == unblocked_status
-            && blocked_commit.realm_id == unblocked_commit.realm_id
             && blocked_commit.stream_ref == unblocked_commit.stream_ref
             && blocked_commit.governance_generation == unblocked_commit.governance_generation,
         "private block changed the sender's accepted authority result"
@@ -216,7 +215,7 @@ pub fn compare_shared_sender_observations(
         "blocklist shared sender paired transport: actor={}, operation={}, realm={}, protocol={}, status={}, content_type={}, response_shape_digest={}, outcome=committed/no_problem_reason, blocked_start_to_full_response_ns={}, unblocked_start_to_full_response_ns={}; durations are regression observations without a pass threshold",
         blocked.sender_actor,
         blocked.event_kind.as_str(),
-        blocked_commit.realm_id,
+        blocked_commit.require_realm_id()?,
         blocked.transport_protocol,
         blocked.status,
         blocked.content_type,

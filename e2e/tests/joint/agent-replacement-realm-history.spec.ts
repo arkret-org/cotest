@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { test } from "../../helpers/joint-fixture";
-import { addAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/agent-sidecar-product-ui";
+import { addAgentToRealm, openSavfoxArkretChannel, pairManagedSavfoxAgent, provisionAgent } from "../../helpers/sidecar-product-ui";
 import { scanRealmStreamApi } from "../../helpers/coland-api";
 
 // Only a fresh gateway seeing the old plaintext counts as a successful read.

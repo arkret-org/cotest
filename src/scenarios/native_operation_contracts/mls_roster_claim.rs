@@ -6,7 +6,7 @@ use arkret_models_collaboration::mls_roster_authority::{
     MlsRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
 };
 use arkret_models_crypto::KeyPackagesClaimResponseBody;
-use arkret_wire::{EventKind, MlsCommitSubmission, MlsWelcomeRecipientEndpoint, ScopeRef};
+use arkret_wire::{EndpointId, EventKind, MlsCommitSubmission, ScopeRef};
 
 use super::*;
 use crate::harness::ArkretServer;
@@ -33,7 +33,7 @@ pub(super) async fn start_group(
     };
     let creator_authority = MlsGenesisCreatorLeafAuthority {
         leaf_signature_key_base64url: creator.signature_key.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device {
+        endpoint: EndpointId::Device {
             device_id: alice.device.clone(),
         },
         authorization_event_ref: alice.authorize_event_id.clone(),
@@ -76,7 +76,7 @@ pub(super) async fn exercise(
     );
     let (mut group, accepted_genesis) = roster;
     let genesis = &accepted_genesis.event;
-    let realm = &genesis.realm_id;
+    let realm = &genesis.require_realm_id().expect("Realm event");
     let scope = genesis.scope_ref.clone();
     let group_id = scope.canonical_mls_group_id()?;
     ensure!(
@@ -154,7 +154,8 @@ pub(super) async fn exercise(
         "recipient did not restore its actual durable Add state"
     );
     let request = MlsRosterAuthorityReadRequestBody {
-        realm_id: realm.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: scope,
         mls_group_id: group_id,
         genesis_event_ref: genesis.event_id.clone(),

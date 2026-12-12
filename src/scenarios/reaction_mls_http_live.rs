@@ -113,7 +113,11 @@ async fn snapshot(member: &Member, realm: &RealmId) -> Result<RealmStateSnapshot
         .sdk()
         .own_station_result_client()?
         .context("native own-Station source absent")?;
-    let response = source.snapshot_head(realm).await?;
+    let response = source
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     source.check_session()?;
     let value = response.value()?.clone();
     let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
@@ -196,6 +200,7 @@ async fn genesis(
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
+        encryption_backup_strategy: None,
         cipher_suite: arkret_wire::NonEmptyString::new(lifecycle::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::from_bytes(&info),
@@ -203,7 +208,7 @@ async fn genesis(
         creator_leaf_authority:
             arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
                 leaf_signature_key_base64url: leaf.signature_key,
-                endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+                endpoint: arkret_wire::EndpointId::Device {
                     device_id: member.device.clone(),
                 },
                 authorization_event_ref: member.authorize_event_id.clone(),
@@ -286,7 +291,7 @@ async fn seal(
     let mut event = member
         .client
         .author_event(
-            scope.realm_id().as_str(),
+            scope.require_realm_id()?.as_str(),
             kind.as_str(),
             json!({"target_ref":arkret_wire::MessageId::from_event_id(domain.target),"key":key}),
         )

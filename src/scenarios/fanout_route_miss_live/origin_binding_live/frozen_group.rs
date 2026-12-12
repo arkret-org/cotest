@@ -4,16 +4,16 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use postgres::{Client, IsolationLevel, NoTls, Transaction};
 
-use super::{ArkretServer, RealmCommit};
+use super::{ArkretServer, StreamCommit};
 
 const REALM: &str = "current_setting('cotest.handoff_realm')";
-const ORIGINALS: &str = "SELECT c.commit_id FROM realm_commits c WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm'";
+const ORIGINALS: &str = "SELECT c.commit_id FROM stream_commits c WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm'";
 /// Both harness-owned databases belong to the participants in the signed transfer.
 /// The ordinary member replica, device inventory and personal Realms have separate custody.
 pub(super) async fn install(
     old: &ArkretServer,
     new: &ArkretServer,
-    change: &RealmCommit,
+    change: &StreamCommit,
 ) -> Result<()> {
     let source = old
         .owned_database_url()
@@ -29,7 +29,7 @@ pub(super) async fn install(
     let destination_blobs = new
         .owned_object_store_root()
         .context("incoming blob store")?;
-    let realm = change.stream_ref.realm_id().to_string();
+    let realm = change.stream_ref.require_realm_id()?.to_string();
     let cut = change.commit_id.to_string();
     let outgoing = old.service_id().to_string();
     let incoming = new.service_id().to_string();
@@ -42,20 +42,20 @@ pub(super) async fn install(
         for tx in [&mut src, &mut dst] {
             tx.query_one("SELECT set_config('cotest.handoff_realm',$1,true)", &[&realm])?;
         }
-        let authorized: bool = src.query_one("SELECT EXISTS(SELECT 1 FROM realm_commits c
+        let authorized: bool = src.query_one("SELECT EXISTS(SELECT 1 FROM stream_commits c
             JOIN canonical_events e ON e.pk=c.event_pk JOIN ordinary_realm_bootstrap_units b ON b.realm_id=c.realm_id
             JOIN realm_authorities a ON a.realm_id=c.realm_id AND a.generation=c.governance_generation
             WHERE c.realm_id=$1 AND c.commit_id=$2 AND a.service_id=$3 AND current_device_inventory_station()=$3
               AND e.state='committed' AND e.kind='ak.realm.governance_station.change'
               AND e.envelope#>>'{payload,new_governance_station_id}'=$4
-              AND NOT EXISTS(SELECT 1 FROM realm_commits n WHERE n.stream_key=c.stream_key AND n.stream_position>c.stream_position))",
+              AND NOT EXISTS(SELECT 1 FROM stream_commits n WHERE n.stream_key=c.stream_key AND n.stream_position>c.stream_position))",
             &[&realm,&cut,&outgoing,&incoming])?.get(0);
         let destination_matches: bool = dst.query_one("SELECT current_device_inventory_station() IS NOT DISTINCT FROM $1::text", &[&incoming])?.get(0);
         ensure!(authorized && destination_matches, "frozen ordinary Realm transfer participants or source head differ");
         copy_public_material(&mut src, &mut dst, &source_blobs, &destination_blobs)?;
         copy_table(&mut src, &mut dst, "canonical_realms", "SELECT * FROM canonical_realms WHERE wire_id=@realm", false)?;
-        copy_table(&mut src, &mut dst, "canonical_events", "SELECT e.* FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm' AND e.state='committed'", false)?;
-        copy_table(&mut src, &mut dst, "realm_commits", "SELECT * FROM realm_commits WHERE realm_id=@realm AND stream_ref->>'kind'='realm'", false)?;
+        copy_table(&mut src, &mut dst, "canonical_events", "SELECT e.* FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm' AND e.state='committed'", false)?;
+        copy_table(&mut src, &mut dst, "stream_commits", "SELECT * FROM stream_commits WHERE realm_id=@realm AND stream_ref->>'kind'='realm'", false)?;
         for table in ["agent_producer_signer_keys", "forwarded_producer_device_evidence"] {
             copy_table(&mut src, &mut dst, table, &format!("SELECT * FROM {table} WHERE commit_id IN ({ORIGINALS})"), false)?;
         }
@@ -92,7 +92,7 @@ fn copy_public_material(
     let query = format!(
         "SELECT (e.envelope->'actor_id')::text,c.committed_at::text,refs.id,
             b.sha256,b.storage_key,b.size_bytes
-        FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk
+        FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk
         CROSS JOIN LATERAL (VALUES (e.envelope#>>'{{payload,group_info_ref}}'),
                                    (e.envelope#>>'{{payload,ratchet_tree_ref}}')) refs(id)
         LEFT JOIN blobs b ON b.id=refs.id AND NOT b.redacted AND b.storage_backend='local'
@@ -203,7 +203,7 @@ fn copy_table(
             "ON CONFLICT(id) DO UPDATE SET state=EXCLUDED.state,committed_at=EXCLUDED.committed_at,rejection_reason=NULL
                 WHERE canonical_events.state='queued' AND canonical_events.canonical_bytes=EXCLUDED.canonical_bytes".to_owned()
         }
-        "realm_commits" => {
+        "stream_commits" => {
             dst.batch_execute(&format!("UPDATE {stage} s SET event_pk=(SELECT e.pk FROM canonical_events e
                 WHERE e.realm_id=s.realm_id AND e.envelope->>'event_id'=s.commit_json->>'event_ref')"))?;
             let missing: bool = dst
@@ -213,7 +213,7 @@ fn copy_table(
                 )?
                 .get(0);
             ensure!(!missing, "shared frozen Commit has no incoming Event");
-            "ON CONFLICT(commit_id) DO UPDATE SET event_pk=EXCLUDED.event_pk WHERE realm_commits.event_pk IS NULL AND realm_commits.commit_json=EXCLUDED.commit_json".to_owned()
+            "ON CONFLICT(commit_id) DO UPDATE SET event_pk=EXCLUDED.event_pk WHERE stream_commits.event_pk IS NULL AND stream_commits.commit_json=EXCLUDED.commit_json".to_owned()
         }
         _ if current => {
             let keys: Vec<&str> = rows

@@ -122,7 +122,7 @@ pub async fn run_removed_origin_binding_replay_live() -> Result<()> {
 async fn activate_successor(
     fixture: &mut CurrentOriginFixture,
     new_url: &str,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     let (old, new) = fixture.group.server_pair_mut(0, 2);
     activate_realm_successor(
         old,
@@ -144,7 +144,7 @@ pub(crate) async fn activate_realm_successor(
     realm: &str,
     old_url: &str,
     new_url: &str,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     activate_successor_from_material(
         old,
         new,
@@ -165,7 +165,7 @@ pub(crate) async fn activate_member_successor(
     owner: &TestActorClient,
     owner_account: &AccountId,
     realm: &str,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     let outgoing = old
         .owned_database_url()
         .context("outgoing governor database")?
@@ -197,7 +197,7 @@ async fn activate_successor_from_material(
     old_url: &str,
     new_url: &str,
     holds_member_replica: bool,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     let typed_realm: RealmId = realm.parse()?;
     let mut nonce_bytes = [0u8; 32];
     getrandom::fill(&mut nonce_bytes).map_err(anyhow::Error::msg)?;

@@ -324,7 +324,9 @@ pub async fn finish(socket: &mut Socket) -> Result<()> {
 pub fn events(realm: &str, after: Option<String>) -> Result<WebSocketOpenParameters> {
     Ok(WebSocketOpenParameters::Events(
         WebSocketEventsOpenParameters {
-            realm_ids: Some(vec![arkret_wire::RealmId::new(realm)?]),
+            stream_refs: Some(vec![arkret_wire::StreamRef::Realm {
+                realm_id: arkret_wire::RealmId::new(realm)?,
+            }]),
             actor_ids: None,
             catchup: after.as_ref().map(|_| true),
             after,
@@ -761,7 +763,9 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
                 .committed_event()
                 .context("formal committed view")?
                 .commit()
-                .realm_id
+                .require_realm_id()
+                .expect("Realm commit")
+                .clone()
                 .as_str()
                 == realm
         );

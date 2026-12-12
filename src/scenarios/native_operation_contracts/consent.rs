@@ -55,7 +55,7 @@ async fn originals(database: &str, holder: &arkret_wire::AccountId) -> Result<Va
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
         let current=db.query("SELECT to_jsonb(c) FROM consent_current_states c WHERE holder_account_id=$1",&[&account])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
-        let versions=db.query("SELECT to_jsonb(v) FROM consent_result_versions v JOIN realm_commits c ON c.commit_id=v.commit_id JOIN consent_current_states s ON s.realm_id=c.realm_id WHERE s.holder_account_id=$1 ORDER BY c.stream_position",&[&account])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
+        let versions=db.query("SELECT to_jsonb(v) FROM consent_result_versions v JOIN stream_commits c ON c.commit_id=v.commit_id JOIN consent_current_states s ON s.realm_id=c.realm_id WHERE s.holder_account_id=$1 ORDER BY c.stream_position",&[&account])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         let quarantine=db.query("SELECT to_jsonb(a) FROM account_datas a WHERE actor_id=$1 AND account_data_key=$2 AND NOT tombstone AND account_data_source_current(actor_id,account_data_key)",&[&actor,&arkret_wire::AccountDataKey::ACCOUNT_HOLDER_QUARANTINE])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         Ok(json!({"current":current,"versions":versions,"quarantine":quarantine}))
     }).await?

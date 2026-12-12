@@ -371,7 +371,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
                 alice.post("/_arkret/self/blob/presign").json(
                     &arkret_models_collaboration::objects::blob::BlobPresignRequestBody {
                         blob_ref: blob_ref.parse()?,
-                        realm_id: None,
+                        scope_ref: None,
                         max_age_ms: None,
                         purpose: Some("download".to_owned()),
                     },
@@ -439,10 +439,10 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     let blob = expect_json(
         alice
             .authorize(server.http().post(server.url("/_arkret/self/blob/upload")))
-            .multipart(
-                blob_upload_form(b"encrypted-bytes", "text/plain")?
-                    .text("realm_id", realm_id.clone()),
-            ),
+            .multipart(blob_upload_form(b"encrypted-bytes", "text/plain")?.text(
+                "scope_ref",
+                serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),
+            )),
         StatusCode::OK,
     )
     .await?;

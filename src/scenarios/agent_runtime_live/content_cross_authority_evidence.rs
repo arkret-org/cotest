@@ -92,7 +92,7 @@ pub async fn run_agent_content_cross_authority_production()
             ensure!(row.get::<_,String>(0) == governor && row.get::<_,i64>(1) == 1,
                 "normal handoff did not install exact successor authority");
             let retained: serde_json::Value = connection.query_one(
-                "SELECT e.envelope FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1 AND e.state='committed'",
+                "SELECT e.envelope FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1 AND e.state='committed'",
                 &[&original.event_id.as_str()],
             )?.get(0);
             ensure!(retained == serde_json::to_value(original)?, "handoff changed accepted original");

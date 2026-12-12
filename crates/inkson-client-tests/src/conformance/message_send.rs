@@ -29,7 +29,7 @@ async fn message_footprint(
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one(
             "SELECT (SELECT count(*) FROM canonical_events WHERE realm_id=$1 AND envelope->>'kind'='ak.message.create'), \
-             (SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.realm_id=$1 AND e.envelope->>'kind'='ak.message.create')",
+             (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.realm_id=$1 AND e.envelope->>'kind'='ak.message.create')",
             &[&realm],
         )?;
         Ok((row.get(0), row.get(1)))

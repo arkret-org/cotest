@@ -8,14 +8,14 @@ use super::terminal_restart_live::{ensure_same_intent, fanout, sql, tombstone};
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;
 
-async fn commit_row(url: &str, commit: &RealmCommit) -> Result<Option<Value>> {
+async fn commit_row(url: &str, commit: &StreamCommit) -> Result<Option<Value>> {
     let url = url.to_owned();
     let id = commit.commit_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut connection = postgres::Client::connect(&url, postgres::NoTls)?;
         Ok(connection
             .query_opt(
-                "SELECT to_jsonb(r) FROM realm_commits r WHERE commit_id=$1",
+                "SELECT to_jsonb(r) FROM stream_commits r WHERE commit_id=$1",
                 &[&id],
             )?
             .map(|row| row.get(0)))
@@ -23,7 +23,7 @@ async fn commit_row(url: &str, commit: &RealmCommit) -> Result<Option<Value>> {
     .await?
 }
 
-async fn wait_commit(url: &str, commit: &RealmCommit) -> Result<Value> {
+async fn wait_commit(url: &str, commit: &StreamCommit) -> Result<Value> {
     let deadline = Instant::now() + HELD_WINDOW;
     loop {
         if let Some(row) = commit_row(url, commit).await? {
@@ -40,16 +40,21 @@ async fn wait_commit(url: &str, commit: &RealmCommit) -> Result<Value> {
 }
 
 /// Fault only writes above the admitted stage, never the admission decision.
-async fn gate_through(url: &str, commit: &RealmCommit, position: u64, install: bool) -> Result<()> {
+async fn gate_through(
+    url: &str,
+    commit: &StreamCommit,
+    position: u64,
+    install: bool,
+) -> Result<()> {
     let stream = arkret_canonical::canonical_json_string(&commit.stream_ref)?;
     sql(url, &format!(
         "CREATE OR REPLACE FUNCTION gate_gap_recovery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.realm_id='{}' AND NEW.stream_ref='{}'::jsonb AND NEW.stream_position>{position} THEN RAISE EXCEPTION 'test-owned gap recovery write fault'; END IF; RETURN NEW; END $$; {}",
-        commit.realm_id, stream,
-        if install { "CREATE TRIGGER gate_gap_recovery BEFORE INSERT ON realm_commits FOR EACH ROW EXECUTE FUNCTION gate_gap_recovery()" } else { "" }
+        commit.require_realm_id().expect("Realm commit").clone(), stream,
+        if install { "CREATE TRIGGER gate_gap_recovery BEFORE INSERT ON stream_commits FOR EACH ROW EXECUTE FUNCTION gate_gap_recovery()" } else { "" }
     )).await
 }
 
-async fn pending_gap(url: &str, commit: &RealmCommit, prior_attempts: i64) -> Result<Value> {
+async fn pending_gap(url: &str, commit: &StreamCommit, prior_attempts: i64) -> Result<Value> {
     let deadline = Instant::now() + HELD_WINDOW;
     loop {
         let rows = fanout(url, commit).await?;
@@ -109,12 +114,12 @@ async fn scan(
     Ok(page)
 }
 
-fn withheld_effect(before: &Value, after: &Value, commit: &RealmCommit) -> Result<()> {
+fn withheld_effect(before: &Value, after: &Value, commit: &StreamCommit) -> Result<()> {
     let mut expected = before.clone();
-    let old = before["realm_commits"]
+    let old = before["stream_commits"]
         .as_array()
         .context("old held chain")?;
-    let new = after["realm_commits"]
+    let new = after["stream_commits"]
         .as_array()
         .context("new held chain")?;
     ensure!(new.len() == old.len() + 1 && old.iter().all(|row| new.contains(row)));
@@ -124,7 +129,7 @@ fn withheld_effect(before: &Value, after: &Value, commit: &RealmCommit) -> Resul
             && additions[0]["event_pk"].is_null()
             && additions[0]["commit_json"] == serde_json::to_value(commit)?
     );
-    expected["realm_commits"] = after["realm_commits"].clone();
+    expected["stream_commits"] = after["stream_commits"].clone();
     // A continuity-only node cannot preserve the old authorization cut.
     let old_cuts = before["replica_authorization_cuts"]
         .as_array()
@@ -135,7 +140,7 @@ fn withheld_effect(before: &Value, after: &Value, commit: &RealmCommit) -> Resul
     ensure!(new_cuts.iter().all(|row| old_cuts.contains(row)));
     for row in old_cuts.iter().filter(|row| !new_cuts.contains(row)) {
         ensure!(
-            row["realm_id"] == commit.realm_id.as_str()
+            row["realm_id"] == commit.require_realm_id()?.as_str()
                 && row["source_stream_ref"] == serde_json::to_value(&commit.stream_ref)?
                 && row["head_stream_position"]
                     .as_u64()
@@ -167,7 +172,7 @@ fn no_terminal_label(rows: &Value, realm: &str) -> Result<()> {
 async fn closure_checks(
     fixture: &mut CurrentOriginFixture,
     target: &Event,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
     body: &[u8],
     departure: Option<bool>,
 ) -> Result<Value> {
@@ -223,7 +228,6 @@ async fn closure_checks(
         ensure!(fanout(&source_url, &after.1).await?.is_empty());
         ensure!(fanout(&source_url, &terminal_commit).await?.is_empty());
         let request = StreamScanRequestBody {
-            realm_id: commit.realm_id.clone(),
             stream_ref: commit.stream_ref.clone(),
             direction: StreamScanDirection::After(Some(commit.stream_position)),
             limit: 128,
@@ -381,8 +385,8 @@ pub async fn recover(departure: Option<bool>) -> Result<()> {
     );
     // Finish the opening join before freezing every new outbox schedule.
     let initial = acceptance_rows(&receiver_url).await?;
-    let head: RealmCommit = serde_json::from_value(
-        initial["realm_commits"]
+    let head: StreamCommit = serde_json::from_value(
+        initial["stream_commits"]
             .as_array()
             .context("initial chain")?
             .iter()
@@ -464,7 +468,6 @@ pub async fn recover(departure: Option<bool>) -> Result<()> {
     let body = replication_body(&fixture.alice, &target, &target_commit).await?;
     ensure!(frozen[0]["payload_json"].as_str().map(str::as_bytes) == Some(body.as_slice()));
     let request = StreamScanRequestBody {
-        realm_id: target_commit.realm_id.clone(),
         stream_ref: target_commit.stream_ref.clone(),
         direction: StreamScanDirection::After(Some(head.stream_position)),
         limit: 128,
@@ -534,7 +537,7 @@ pub async fn recover(departure: Option<bool>) -> Result<()> {
     );
     sql(
         &receiver_url,
-        "DROP TRIGGER gate_gap_recovery ON realm_commits; DROP FUNCTION gate_gap_recovery()",
+        "DROP TRIGGER gate_gap_recovery ON stream_commits; DROP FUNCTION gate_gap_recovery()",
     )
     .await?;
     release(

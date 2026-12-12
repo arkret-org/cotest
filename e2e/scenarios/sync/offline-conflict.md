@@ -5,7 +5,7 @@
 ## 规范依据
 
 - `sync/client-sync.md` §2：客户端同步与游标。
-- `sync/operations-sync.md` §9、`authz/event-auth-state-resolution.md` §6/§8：唯一 authority 的 stream_position、typed current 与 RealmCommit finality。
+- `sync/operations-sync.md` §9、`authz/event-auth-state-resolution.md` §6/§8：唯一 authority 的 stream_position、typed current 与 StreamCommit finality。
 - `models/realm-and-space.md` §2.3.A：`ak.realm.profile` 为完整 profile 单例替换。
 - `sync/federation.md` §3/§4.1.1：逐流 peer scan、exact pair复制与成员获准区间。
 - `sync/service-http-binding.md` §3.1：本站授权 stream scan，读区间不可证时失败关闭。

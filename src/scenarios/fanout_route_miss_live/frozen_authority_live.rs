@@ -28,7 +28,7 @@ pub(super) async fn release(url: &str, row: &Value) -> Result<()> {
     }).await?
 }
 
-pub(super) async fn settled(url: &str, commit: &RealmCommit, state: &str) -> Result<Value> {
+pub(super) async fn settled(url: &str, commit: &StreamCommit, state: &str) -> Result<Value> {
     let deadline = Instant::now() + ROUTE_MISS_WINDOW;
     loop {
         let rows = fanout(url, commit).await?;
@@ -142,7 +142,7 @@ fn cancellation_effect(
     Ok(())
 }
 
-async fn withdraw_bytes(url: &str, event: &Event, commit: &RealmCommit) -> Result<()> {
+async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Result<()> {
     let expired_at = commit.committed_at + chrono::Duration::seconds(1);
     while chrono::Utc::now() < expired_at {
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -152,6 +152,8 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &RealmCommit) -> Resul
     let db = Db::connect(
         Some(url),
         PoolTuning {
+            delivery_acquire_timeout_ms: None,
+            delivery_max_concurrent: None,
             max_size: Some(1),
             acquire_timeout_seconds: Some(10),
         },
@@ -162,7 +164,7 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &RealmCommit) -> Resul
     };
     let record = RetentionTombstoneRecord {
         event_id: event.event_id.to_string(),
-        realm_id: event.realm_id.to_string(),
+        realm_id: event.require_realm_id()?.to_string(),
         reason: "expired".to_owned(),
         policy_ttl_seconds: 1,
         expired_at,
@@ -274,7 +276,8 @@ pub async fn terminal_disclosure(withdraw: bool) -> Result<()> {
                 .iter()
                 .filter(|row| {
                     row["state_family"] == "realm_tombstone"
-                        && row["realm_id"] == commit.realm_id.as_str()
+                        && row["realm_id"]
+                            == commit.require_realm_id().expect("Realm fixture").as_str()
                         && row["current_commit_id"] == commit.commit_id.as_str()
                 })
                 .collect();
@@ -300,7 +303,7 @@ async fn carol_join(
     carol: &TestActorClient,
     account: &AccountId,
     request: &str,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     prepare_join(
         carol,
         &fixture.realm,
@@ -335,7 +338,7 @@ async fn leave(
     client: &TestActorClient,
     account: &AccountId,
     device: &str,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let event = client
         .author_event(
             &fixture.realm,

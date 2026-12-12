@@ -1,7 +1,7 @@
 //! Run-PKI HTTP fault boundary; accepted originals and the database stay intact.
 
 use anyhow::ensure;
-use arkret_wire::{CommitStreamRef, StreamScanRequestBody, StreamScanResponseBody};
+use arkret_wire::{StreamRef, StreamScanRequestBody, StreamScanResponseBody};
 use salvo::conn::rustls::{Keycert, RustlsConfig};
 use salvo::conn::{Listener, TcpListener as HttpListener};
 use salvo::prelude::*;
@@ -17,7 +17,7 @@ struct GapState {
     withheld_event_get_counts: std::collections::BTreeMap<arkret_wire::EventId, usize>,
     unavailable_paths: std::collections::BTreeSet<String>,
     unavailable_requests: std::collections::BTreeMap<String, usize>,
-    stream: Option<CommitStreamRef>,
+    stream: Option<StreamRef>,
     position: u64,
     observations: Vec<StreamScanResponseBody>,
     scan_requests: Vec<StreamScanRequestBody>,
@@ -126,11 +126,11 @@ impl ScanGapControl {
             .copied()
             .unwrap_or(0)
     }
-    pub fn omit_position_one(&self, stream: CommitStreamRef) {
+    pub fn omit_position_one(&self, stream: StreamRef) {
         self.omit_position(stream, 1);
     }
 
-    pub fn omit_position(&self, stream: CommitStreamRef, position: u64) {
+    pub fn omit_position(&self, stream: StreamRef, position: u64) {
         let mut state = self.0.lock().unwrap();
         state.stream = Some(stream);
         state.position = position;

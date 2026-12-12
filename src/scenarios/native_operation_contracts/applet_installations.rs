@@ -58,7 +58,7 @@ pub(super) async fn originals(
         result.insert("idempotency".into(),json!(rows.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>()));
         let rows = db.query("SELECT to_jsonb(e) FROM canonical_events e WHERE e.realm_id=$1 AND $2<>'' ORDER BY e.id", &[&realm,&applet])?;
         result.insert("events".into(),json!(rows.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>()));
-        let rows = db.query("SELECT e.envelope,c.commit_json FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE c.realm_id=$1 AND $2<>'' ORDER BY c.stream_key,c.stream_position", &[&realm,&applet])?;
+        let rows = db.query("SELECT e.envelope,c.commit_json FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.realm_id=$1 AND $2<>'' ORDER BY c.stream_key,c.stream_position", &[&realm,&applet])?;
         result.insert("committed".into(), json!(rows.into_iter().map(|r| json!({"event":r.get::<_,Value>(0),"commit":r.get::<_,Value>(1)})).collect::<Vec<_>>()));
         Ok(Value::Object(result))
     }).await?

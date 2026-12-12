@@ -19,7 +19,7 @@ nodes AS (
                AND c.commit_json->'stream_ref'=c.stream_ref
                AND (c.commit_json->>'stream_position')::bigint=c.stream_position
                AND c.commit_json->>'realm_id'=c.realm_id, false) AS full
-    FROM realm_commits c CROSS JOIN stream
+    FROM stream_commits c CROSS JOIN stream
     LEFT JOIN canonical_events e ON e.pk=c.event_pk
     WHERE c.realm_id=:'realm' AND c.stream_ref=stream.ref
 ), snapshots AS (

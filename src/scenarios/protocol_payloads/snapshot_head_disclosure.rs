@@ -114,7 +114,13 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     );
     let head_path = "/_arkret/self/realm-state-snapshot/head";
     let genesis_snapshot = expect_json(
-        author.get(head_path).query(&[("realm_id", realm_id)]),
+        author.get(head_path).query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(
+                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
+            )
+            .expect("serializable Realm stream"),
+        )]),
         StatusCode::OK,
     )
     .await?;
@@ -134,14 +140,20 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     ensure_same_object(&genesis_typed, &genesis_by_ref)?;
     author.create_default_strand(realm_id).await?;
     let snapshot = expect_json(
-        author.get(head_path).query(&[("realm_id", realm_id)]),
+        author.get(head_path).query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(
+                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
+            )
+            .expect("serializable Realm stream"),
+        )]),
         StatusCode::OK,
     )
     .await?;
     let typed: arkret_wire::RealmStateSnapshot = serde_json::from_value(snapshot.clone())
         .context("head must be the complete signed wire snapshot")?;
     ensure!(
-        typed.realm_id.as_str() == realm_id,
+        typed.realm_id.as_ref().map(|id| id.as_str()) == Some(realm_id),
         "wrong Realm in snapshot: {snapshot}"
     );
     ensure!(
@@ -224,9 +236,13 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     // The optional plaintext-services facet is a disclosed Realm singleton:
     // eight bootstrap Commits plus the Strand pair are a complete cut.
     let facet_snapshot = expect_json(
-        author
-            .get(head_path)
-            .query(&[("realm_id", with_plaintext_id)]),
+        author.get(head_path).query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(
+                &serde_json::json!({"kind":"realm","realm_id":with_plaintext_id}),
+            )
+            .expect("serializable Realm stream"),
+        )]),
         StatusCode::OK,
     )
     .await?;
@@ -257,9 +273,13 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         .await?;
     let with_message: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
-            author
-                .get(head_path)
-                .query(&[("realm_id", with_plaintext_id)]),
+            author.get(head_path).query(&[(
+                "stream_ref",
+                arkret_canonical::canonical::canonical_json_string(
+                    &serde_json::json!({"kind":"realm","realm_id":with_plaintext_id}),
+                )
+                .expect("serializable Realm stream"),
+            )]),
             StatusCode::OK,
         )
         .await?,
@@ -326,7 +346,13 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         expect_json(
             author
                 .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm)]),
+                .query(&[(
+                    "stream_ref",
+                    arkret_canonical::canonical::canonical_json_string(
+                        &serde_json::json!({"kind":"realm","realm_id":realm}),
+                    )
+                    .expect("serializable Realm stream"),
+                )]),
             StatusCode::OK,
         )
         .await?,
@@ -550,7 +576,13 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         expect_json(
             author
                 .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
+                .query(&[(
+                    "stream_ref",
+                    arkret_canonical::canonical::canonical_json_string(
+                        &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
+                    )
+                    .expect("serializable Realm stream"),
+                )]),
             StatusCode::OK,
         )
         .await?,
@@ -664,7 +696,13 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         expect_json(
             author
                 .get("/_arkret/self/realm-state-snapshot/head")
-                .query(&[("realm_id", realm_id.as_str())]),
+                .query(&[(
+                    "stream_ref",
+                    arkret_canonical::canonical::canonical_json_string(
+                        &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
+                    )
+                    .expect("serializable Realm stream"),
+                )]),
             StatusCode::OK,
         )
         .await?,
@@ -773,7 +811,13 @@ pub fn by_ref_request(
             "/_arkret/self/realm-state-snapshot/{}",
             snapshot_id.as_str()
         ))
-        .query(&[("realm_id", realm_id)])
+        .query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(
+                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
+            )
+            .expect("serializable Realm stream"),
+        )])
 }
 
 pub async fn read_by_ref(
@@ -789,7 +833,8 @@ pub async fn read_by_ref(
     let snapshot: arkret_wire::RealmStateSnapshot =
         serde_json::from_value(body).context("by-ref body must be a closed signed snapshot")?;
     ensure!(
-        &snapshot.snapshot_id == snapshot_id && snapshot.realm_id.as_str() == realm_id,
+        &snapshot.snapshot_id == snapshot_id
+            && snapshot.realm_id.as_ref().map(|id| id.as_str()) == Some(realm_id),
         "by-ref response IDs differ from the request"
     );
     verify_test_notary_snapshot(&snapshot)?;

@@ -75,7 +75,7 @@ export function buildSignalEnvelope(args: {
     sender_actor_id: accountActorId(args.actorId),
     sender_device_id: args.deviceId,
     authority_commit_id:
-      "ak:realm_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
+      "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
     signal_class: signalClass,
     sent_at: canonicalTimestamp(sentAt),
     expires_at: canonicalTimestamp(expiresAt),

@@ -67,7 +67,7 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
     let permission: CommittedEventFullView = serde_json::from_value(evidence["grant"].clone())?;
     let initiator = arkret_wire::GrantId::from_event_id(&permission.event.event_id);
     ensure!(
-        artifact.recording_initiator_capability_ref == initiator
+        artifact.recording_initiator_capability_ref.as_ref() == Some(&initiator)
             && start
                 .event
                 .authorization_ref
@@ -105,6 +105,12 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
         serde_json::from_value(evidence["registration_event"].clone())?;
     let producer_grant: arkret_wire::Event =
         serde_json::from_value(evidence["service_grant_event"].clone())?;
+    let arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
+        service_id: producer,
+    } = &artifact.produced_by
+    else {
+        anyhow::bail!("service capture expected")
+    };
     ensure!(
         fact.key.registration_ref.event_id == registration.event_id
             && fact.key.authorization_ref.event_id == producer_grant.event_id
@@ -115,7 +121,7 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
                     .as_ref()
                     .context("ready Applet source absent")?
             && ready.event.executed_by.as_ref()
-                == Some(&arkret_wire::ActorId::service(artifact.produced_by.clone())),
+                == Some(&arkret_wire::ActorId::service(producer.clone())),
         "ready borrowed another Service installation or grant"
     );
     for source in [&fact.key.registration_ref, &fact.key.authorization_ref] {
@@ -136,7 +142,7 @@ fn verify(evidence: &Value, observations: &NativeOperationObservations) -> Resul
         serde_json::from_value(evidence["service_resolution"].clone())?;
     let document = arkret_identity::authenticated_service_document_at(
         &resolution,
-        &artifact.produced_by,
+        producer,
         ready.commit.committed_at,
     )?;
     let method = &ready

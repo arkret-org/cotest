@@ -22,11 +22,11 @@ use arkret_models_identity::DidDocument;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
-    Base64UrlString, CommitStreamHead, CommitStreamRef, DetachedObjectSignature,
-    DetachedSignatureAlgorithm, DetachedSignatureContext, Did, DidCoreId, DidUrl, Event, EventId,
-    EventKind, Hash, RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
-    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmCommit, RealmCommitAuthorityRef,
-    RealmCommitId, RealmId, RealmSnapshotId, ScopeRef, project_did_to_core_id,
+    Base64UrlString, CommitStreamHead, DetachedObjectSignature, DetachedSignatureAlgorithm,
+    DetachedSignatureContext, Did, DidCoreId, DidUrl, Event, EventId, EventKind, Hash,
+    RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
+    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef,
+    StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
@@ -562,11 +562,12 @@ fn core_id(did: &str) -> Result<DidCoreId> {
 fn realm_id() -> RealmId {
     event(EventKind::RealmCreate, 0)
         .expect("fixed genesis fixture")
-        .realm_id
+        .require_realm_id()
+        .expect("fixed Realm genesis")
 }
 
-fn realm_stream() -> CommitStreamRef {
-    CommitStreamRef::Realm {
+fn realm_stream() -> StreamRef {
+    StreamRef::Realm {
         realm_id: realm_id(),
     }
 }
@@ -610,8 +611,8 @@ fn event(kind: EventKind, seconds: i64) -> Result<Event> {
     )?)
 }
 
-fn seal_commit(mut commit: RealmCommit, did: &str, key: &SigningKey) -> Result<RealmCommit> {
-    commit.commit_id = RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+fn seal_commit(mut commit: StreamCommit, did: &str, key: &SigningKey) -> Result<StreamCommit> {
+    commit.commit_id = StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
         canonical::canonical_json_bytes(&canonical::unsigned_value(
             &commit,
             &["commit_id", "signature"],
@@ -620,7 +621,7 @@ fn seal_commit(mut commit: RealmCommit, did: &str, key: &SigningKey) -> Result<R
     let unsigned = canonical::unsigned_value(&commit, &["signature"])?;
     commit.signature = sign_detached_object(
         &unsigned,
-        DetachedSignatureContext::RealmCommit,
+        DetachedSignatureContext::StreamCommit,
         method(did)?,
         issued_at(),
         key,
@@ -632,17 +633,16 @@ fn seal_commit(mut commit: RealmCommit, did: &str, key: &SigningKey) -> Result<R
 fn commit(
     seed: u8,
     stream_position: u64,
-    previous: Option<RealmCommitId>,
+    previous: Option<StreamCommitId>,
     event_ref: &EventId,
     generation: u64,
-    authority_ref: RealmCommitAuthorityRef,
+    authority_ref: StreamCommitAuthorityRef,
     did: &str,
     key: &SigningKey,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     seal_commit(
-        RealmCommit {
-            commit_id: RealmCommitId::from_digest([seed; 32]),
-            realm_id: realm_id(),
+        StreamCommit {
+            commit_id: StreamCommitId::from_digest([seed; 32]),
             stream_ref: realm_stream(),
             stream_position,
             previous_commit_ref: previous,
@@ -651,7 +651,7 @@ fn commit(
             authority_ref,
             committed_at: issued_at(),
             producer_signer_fact_digest: None,
-            signature: placeholder_signature(DetachedSignatureContext::RealmCommit)?,
+            signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
         },
         did,
         key,
@@ -740,7 +740,7 @@ fn signed_chain() -> Result<SignedChain> {
         None,
         &genesis_event.event_id,
         0,
-        RealmCommitAuthorityRef::GenesisOrChangeEvent(genesis_event.event_id.clone()),
+        StreamCommitAuthorityRef::GenesisOrChangeEvent(genesis_event.event_id.clone()),
         STATION_A,
         &key_a,
     )?;
@@ -760,7 +760,7 @@ fn signed_chain() -> Result<SignedChain> {
         Some(genesis_commit.commit_id.clone()),
         &change_event.event_id,
         0,
-        RealmCommitAuthorityRef::GenesisOrChangeEvent(genesis_event.event_id.clone()),
+        StreamCommitAuthorityRef::GenesisOrChangeEvent(genesis_event.event_id.clone()),
         STATION_A,
         &key_a,
     )?;

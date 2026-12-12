@@ -95,7 +95,7 @@ Station 在接纳 target `membership=join` 的同一个 durable transaction 中�
 生产验收必须覆盖：
 
 1. target 对每个 source 都有 current active `join_gate_from` link；缺任一个 link 时返回统一
-   `gate_check_failed`，Event、RealmCommit 与 target `member_state` 均零写入；
+   `gate_check_failed`，Event、StreamCommit 与 target `member_state` 均零写入；
 2. source 与 target 的 verified current authority-tenure `service_id` 逐字相同；每个 Realm 自己的
    `governance_generation` 分别为 current，不跨 Realm 比较 generation，也不用 capability `authority_generation`；
 3. 按 RealmId canonical bytes 锁 authority-tenure／handoff、target policy／links 与 source member rows；全部依赖可验证，

@@ -35,7 +35,7 @@ async fn target_original(station: &ArkretServer, event: &arkret_wire::EventId) -
     let event = event.to_string();
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let rows = db.query("SELECT to_jsonb(e),to_jsonb(c) FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1", &[&event])?;
+        let rows = db.query("SELECT to_jsonb(e),to_jsonb(c) FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1", &[&event])?;
         let [row] = rows.as_slice() else { anyhow::bail!("native forward has no unique accepted governor original") };
         Ok(json!({"event":row.get::<_,Value>(0),"commit":row.get::<_,Value>(1)}))
     }).await?
@@ -107,12 +107,12 @@ pub(super) async fn exercise(
             )?,
         );
         let digest = authority_forward_body_digest(&request)?;
-        let Ok(fact) = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact(&evidence, &accepted.event, origin.service_id(), target.service_id(), &digest, accepted.event.realm_id.digest_suite_code().digest_suite(), at) else { continue };
+        let Ok(fact) = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact(&evidence, &accepted.event, origin.service_id(), target.service_id(), &digest, accepted.event.event_id.digest_suite_code().digest_suite(), at) else { continue };
         if fact
             .into_fact()
             .validate_commit_binding(
                 accepted,
-                accepted.event.realm_id.digest_suite_code().digest_suite(),
+                accepted.event.event_id.digest_suite_code().digest_suite(),
             )
             .is_ok()
         {
@@ -190,7 +190,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     let origin = serde_json::from_value(evidence["origin_service_id"].clone())?;
     let target = serde_json::from_value(evidence["target_service_id"].clone())?;
     let full: CommittedEventFullView = serde_json::from_value(evidence["accepted"].clone())?;
-    let suite = full.event.realm_id.digest_suite_code().digest_suite();
+    let suite = full.event.event_id.digest_suite_code().digest_suite();
     let digest = authority_forward_body_digest(&request)?;
     let key = native_station_key(
         observations,

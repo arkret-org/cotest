@@ -1135,7 +1135,7 @@ pub fn run_agent_interaction_mode_vector() -> Result<()> {
             };
             match agent_interaction_from_verified_exact_read(
                 &outcome,
-                &request.realm_id,
+                request.stream_ref.require_realm_id()?,
                 &selector.agent_account_id,
                 owner,
                 if status == "stale" { 5 } else { 4 },

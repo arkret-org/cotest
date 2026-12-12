@@ -13,7 +13,7 @@ async fn canonical_originals(database: &str, realm: &arkret_wire::RealmId) -> Re
     tokio::task::spawn_blocking(move || -> Result<Vec<Value>> {
         let mut database = postgres::Client::connect(&database, postgres::NoTls)?;
         Ok(database.query(
-            "SELECT jsonb_build_object('event',e.envelope,'commit',c.commit_json) FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.realm_id=$1 AND e.state='committed' ORDER BY c.stream_ref::text,c.stream_position",
+            "SELECT jsonb_build_object('event',e.envelope,'commit',c.commit_json) FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE e.realm_id=$1 AND e.state='committed' ORDER BY c.stream_ref::text,c.stream_position",
             &[&realm],
         )?.into_iter().map(|row| row.get(0)).collect())
     }).await?
@@ -54,7 +54,11 @@ pub(super) async fn exercise(
         !before.is_empty(),
         "notification has no actual canonical originals"
     );
-    let options = arkret_http_client::CommittedEventSubscribeOptions::new().realm(realm.clone());
+    let options = arkret_http_client::CommittedEventSubscribeOptions::new().stream(
+        arkret_wire::StreamRef::Realm {
+            realm_id: realm.clone(),
+        },
+    );
     let mut subscription = recipient
         .client
         .sdk()

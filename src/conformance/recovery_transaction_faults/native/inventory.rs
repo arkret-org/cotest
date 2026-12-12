@@ -137,10 +137,7 @@ async fn publish_profile(
     include_avatar: bool,
 ) -> Result<(arkret_wire::Event, EventContentPreEncryptionHeader)> {
     let basis = &root.root_context;
-    let realm = basis
-        .effective_scope
-        .realm_id_opt()
-        .context("profile PCR")?;
+    let realm = basis.effective_scope.realm_id().context("profile PCR")?;
     let mut object = json!({"principal_id":owner.account.principal_id,"actor_kind":"user","display_name":"Inventory recovery"});
     if include_avatar {
         object["avatar_blob_ref"] = upload(&owner.client, PROFILE_AVATAR).await?;
@@ -174,7 +171,7 @@ async fn publish_profile(
         reqwest::StatusCode::OK,
     )
     .await?;
-    let commit: arkret_wire::RealmCommit = serde_json::from_value(accepted["commit"].clone())?;
+    let commit: arkret_wire::StreamCommit = serde_json::from_value(accepted["commit"].clone())?;
     commit.validate_content_address()?;
     ensure!(
         commit.event_ref == event.event_id,
@@ -258,7 +255,7 @@ pub(super) async fn provision(
                 device_authorize_event_id: owner.authorize_event_id.clone(),
             },
             source: KeyBackupSourceCommitRef {
-                realm_commit_id: accepted.commit.commit_id,
+                stream_commit_id: accepted.commit.commit_id,
                 device_generation_ref: 1,
             },
         },
@@ -315,7 +312,7 @@ fn verify_original(view: &arkret_wire::CommittedEventFullView, owner: &Member) -
     view.commit.validate_content_address()?;
     let event = &view.event;
     event.verify_event_id_matches_content_with_digest_suite(
-        event.realm_id.digest_suite_code().digest_suite(),
+        event.event_id.digest_suite_code().digest_suite(),
     )?;
     let proof = event
         .producer_proof
@@ -329,7 +326,7 @@ fn verify_original(view: &arkret_wire::CommittedEventFullView, owner: &Member) -
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: owner.key.verifying_key().to_bytes().to_vec(),
         },
-        event.realm_id.digest_suite_code().digest_suite(),
+        event.event_id.digest_suite_code().digest_suite(),
     )?;
     Ok(())
 }
@@ -644,7 +641,10 @@ pub(super) async fn freeze_old_message(
     station: &crate::harness::ArkretServer,
 ) -> Result<arkret_wire::Event> {
     let owner = &material.owner;
-    let realm = &material.empty_group.realm_id;
+    let realm = &material
+        .empty_group
+        .require_realm_id()
+        .expect("Realm event");
     crate::scenarios::human_device_producer_live::grant_message_create(
         &owner.client,
         station,

@@ -68,7 +68,7 @@ async fn submit(
     controller: &TestActorClient,
     event: &Event,
     material: Option<arkret_wire::MlsGroupStateMaterial>,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -188,7 +188,7 @@ pub(super) async fn send_controller_add(
     let creator_authority =
         arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
             leaf_signature_key_base64url: creator.signature_key.clone(),
-            endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            endpoint: arkret_wire::EndpointId::Device {
                 device_id: principal.device_id.clone(),
             },
             authorization_event_ref: principal.founding_authorize_event_id.clone(),
@@ -225,7 +225,7 @@ pub(super) async fn send_controller_add(
         "target_agent_id":recipient.account.principal_id,
         "target_agent_verification_method":recipient.method,
         "target_agent_key_authorize_event_id":recipient.authorization,
-        "intended_realm_id":realm,"effective_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
+        "intended_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
         "claim_purpose":"realm_membership","required_capabilities":["ak.content.v1"],
         "target_keypackage_ref":package_ref,
         "expires_at":arkret_canonical::format_timestamp_canonical(Utc::now()+chrono::Duration::minutes(4)),
@@ -307,11 +307,11 @@ pub(super) async fn send_controller_add(
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(u64::try_from(
             Utc::now().timestamp_millis(),
         )?),
-        realm_id: realm.clone(),
+
         effective_scope: scope.clone(),
         commit_event_ref: commit.event_id.clone(),
         recipient_actor_id: ActorId::account(recipient.account.clone()),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
             verification_method: recipient.method.clone(),
         },
         keypackage_claim_ref: add.welcome.keypackage_claim_ref.clone(),
@@ -453,7 +453,7 @@ pub(super) async fn join(
     garth::mls::verify_welcome_claim(
         &welcome,
         &garth::mls::LocalMlsEndpoint::agent_runtime(
-            realm.clone(),
+            arkret_wire::ScopeRef::realm(realm.clone()),
             ActorId::account(agent_session.agent_account.clone()),
             agent_session.verification_method.clone(),
         ),
@@ -474,7 +474,8 @@ pub(super) async fn join(
     let mut agent =
         ArkretMlsGroup::join_from_verified_welcome_delivery(restored, &welcome, &accepted)?;
     let roster = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: realm.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: commit.event_id.clone(),
@@ -541,7 +542,7 @@ pub(super) async fn join(
                 agent_key_authorize_event_id: agent_session.key_authorization.clone(),
             },
             recipient_id: station.service_id().clone(),
-            realm_id: realm.clone(),
+            effective_scope: arkret_wire::ScopeRef::realm(realm.clone()),
             mls_group_id: request.mls_group_id.clone(),
             mls_epoch: 1,
             welcome_ref: welcome.welcome_id.clone(),

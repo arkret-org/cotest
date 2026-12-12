@@ -200,7 +200,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         .await?,
     )?;
     ensure!(
-        matches!(accepted, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id == agent.agent_pcr && commit.event_ref == event.event_id),
+        matches!(accepted, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id() == Some(&agent.agent_pcr) && commit.event_ref == event.event_id),
         "delegated profile did not commit in the Agent PCR"
     );
     let frozen =
@@ -239,9 +239,9 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     );
     let db_url = database.connect_url.clone();
     let realm = agent.agent_pcr.to_string();
-    let head: arkret_wire::RealmCommit = tokio::task::spawn_blocking(move || -> Result<_> {
+    let head: arkret_wire::StreamCommit = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
-        let value: serde_json::Value = db.query_one("SELECT commit_json FROM realm_commits WHERE realm_id=$1 AND stream_ref->>'kind'='realm' ORDER BY stream_position DESC LIMIT 1", &[&realm])?.get(0);
+        let value: serde_json::Value = db.query_one("SELECT commit_json FROM stream_commits WHERE realm_id=$1 AND stream_ref->>'kind'='realm' ORDER BY stream_position DESC LIMIT 1", &[&realm])?.get(0);
         Ok(serde_json::from_value(value)?)
     }).await??;
     ensure!(
@@ -380,7 +380,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         .await?,
     )?;
     ensure!(
-        matches!(result, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id == agent.agent_pcr && commit.event_ref == updated.event_id),
+        matches!(result, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id() == Some(&agent.agent_pcr) && commit.event_ref == updated.event_id),
         "Agent profile update did not use its own PCR"
     );
     let db_url = database.connect_url.clone();
@@ -581,8 +581,8 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         let events: Vec<Event> = rows.into_iter().map(|row| serde_json::from_value(row.get(0))).collect::<std::result::Result<_,_>>()?;
         let genesis = events.iter().find(|event| event.kind == arkret_wire::EventKind::RealmCreate).context("actual Agent genesis")?;
         ensure!(genesis.actor_id == agent_actor && genesis.executed_by.as_ref() == Some(&controller_actor), "genesis creator is not the Agent under controller execution");
-        ensure!(events.iter().filter(|event| event.kind == arkret_wire::EventKind::RealmCreate).count() == 1 && genesis.realm_id == RealmId::from_event_id(&genesis.event_id), "Agent PCR lacks one exact event-derived genesis");
-        let genesis_commit: arkret_wire::RealmCommit = serde_json::from_value(db.query_one("SELECT commit_json FROM realm_commits WHERE realm_id=$1 AND stream_position=0", &[&agent_realm.as_str()])?.get(0))?;
+        ensure!(events.iter().filter(|event| event.kind == arkret_wire::EventKind::RealmCreate).count() == 1 && genesis.require_realm_id().expect("Realm event") == RealmId::from_event_id(&genesis.event_id), "Agent PCR lacks one exact event-derived genesis");
+        let genesis_commit: arkret_wire::StreamCommit = serde_json::from_value(db.query_one("SELECT commit_json FROM stream_commits WHERE realm_id=$1 AND stream_position=0", &[&agent_realm.as_str()])?.get(0))?;
         ensure!(genesis_commit.event_ref == genesis.event_id && genesis_commit.governance_generation == 0, "genesis lacks its generation-zero covering Commit");
         ensure!(genesis.payload["object"]["governance_station_id"] == station_id.as_str(), "genesis names another generation-zero governance Station");
         ensure!(genesis.payload["object"]["purpose"] == "agent_control" && genesis.payload["object"]["initial_history_access"] == "since_join" && genesis.payload["object"].get("founding_device_descriptor").is_none(), "Agent genesis does not use the shared control Realm policy");
@@ -609,9 +609,9 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         ensure!(provisions.len() == 1, "Agent has more than one accepted provision");
         let provision: serde_json::Value = provisions[0].get(0);
         let provision: Event = serde_json::from_value(provision)?;
-        ensure!(provision.realm_id == controller_realm && provision.actor_id == controller_actor, "provision did not land in controller PCR");
+        ensure!(provision.require_realm_id().expect("Realm event") == controller_realm && provision.actor_id == controller_actor, "provision did not land in controller PCR");
         for (table, predicate) in [("agent_provisioning_current_states", "agent_id=$2"), ("identity_accountability_current_states", "subject_id=$2"), ("agent_selector_claim_current_states", "value->'subject_account_id'->>'principal_id'=$2")] {
-            let rows = db.query(&format!("SELECT c.commit_json->>'event_ref' FROM {table} p JOIN realm_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND {predicate}"), &[&controller_realm.as_str(), &agent_id])?;
+            let rows = db.query(&format!("SELECT c.commit_json->>'event_ref' FROM {table} p JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND {predicate}"), &[&controller_realm.as_str(), &agent_id])?;
             ensure!(rows.len() == 1 && rows[0].get::<_,String>(0) == provision.event_id.as_str(), "{table} is not the exact provision-owned controller PCR result");
         }
         println!("[agent-pcr] independent_binding=1 generation_zero_agent_creator=1 pre_mls_encryption_absent=1 controller_tuple_verified=1 profile_key_lifecycle_in_agent_pcr=1 exact_provision_currents_in_controller_pcr=1");
@@ -632,7 +632,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         .await?;
     ensure!(
         before["canonical_events"] == after["canonical_events"]
-            && before["realm_commits"] == after["realm_commits"],
+            && before["stream_commits"] == after["stream_commits"],
         "pairing candidate or approval notification entered PCR history"
     );
     println!("[agent-pcr] pairing_and_notifications_in_neither_pcr=1 assertions=9");

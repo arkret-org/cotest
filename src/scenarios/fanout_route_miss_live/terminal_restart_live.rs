@@ -15,7 +15,7 @@ pub(super) async fn sql(url: &str, statement: &str) -> Result<()> {
     .await?
 }
 
-pub(super) async fn fanout(url: &str, commit: &RealmCommit) -> Result<Vec<Value>> {
+pub(super) async fn fanout(url: &str, commit: &StreamCommit) -> Result<Vec<Value>> {
     let url = url.to_owned();
     let event = commit.event_ref.to_string();
     tokio::task::spawn_blocking(move || -> Result<_> {
@@ -99,7 +99,7 @@ pub(super) async fn release_outbox_progress(connection: postgres::Client) -> Res
     Ok(())
 }
 
-async fn wait_delivered_intent(url: &str, commit: &RealmCommit) -> Result<()> {
+async fn wait_delivered_intent(url: &str, commit: &StreamCommit) -> Result<()> {
     let deadline = Instant::now() + HELD_WINDOW;
     loop {
         let rows = fanout(url, commit).await?;
@@ -119,7 +119,7 @@ async fn wait_delivered_intent(url: &str, commit: &RealmCommit) -> Result<()> {
     }
 }
 
-pub(super) async fn tombstone(fixture: &CurrentOriginFixture) -> Result<(Event, RealmCommit)> {
+pub(super) async fn tombstone(fixture: &CurrentOriginFixture) -> Result<(Event, StreamCommit)> {
     let successor = fixture
         .alice
         .create_realm("Terminal restart successor")
@@ -230,7 +230,7 @@ pub(super) fn ensure_same_intent(before: &Value, after: &Value) -> Result<()> {
 
 pub(super) async fn qualified_ordinary_candidate(
     fixture: &CurrentOriginFixture,
-) -> Result<(Event, RealmCommit, Event)> {
+) -> Result<(Event, StreamCommit, Event)> {
     let principal = fixture.bob.principal.as_ref().context("member principal")?;
     let account = AccountId::new(
         principal.core_id.clone(),

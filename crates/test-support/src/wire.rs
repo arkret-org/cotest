@@ -200,7 +200,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     let control = signing_key_from_seed(&input.control_seed_b64url)?;
     let scope: arkret_wire::ScopeRef = serde_json::from_value(basis["effective_scope"].clone())?;
     let actor = arkret_wire::ActorId::realm(arkret_wire::RealmActorId::new(
-        scope.realm_id().clone(),
+        scope.require_realm_id()?.clone(),
         project_did_to_core_id(&document.id)?,
     ));
     let recipient = arkret_identity::realm_actor_content_backup_recipient_from_document(
@@ -611,7 +611,7 @@ struct CanonicalInput {
 #[serde(deny_unknown_fields)]
 struct HistoricalHumanQueryInput {
     event: Event,
-    commit: arkret_wire::RealmCommit,
+    commit: arkret_wire::StreamCommit,
     recipient_account_id: AccountId,
 }
 
@@ -619,14 +619,14 @@ struct HistoricalHumanQueryInput {
 #[serde(deny_unknown_fields)]
 struct HistoricalHumanFactInput {
     event: Event,
-    commit: arkret_wire::RealmCommit,
+    commit: arkret_wire::StreamCommit,
     query: arkret_models_identity::SignerKeysQueryRequestBody,
     outcome: arkret_models_identity::SignerKeyQueryResponseBody,
 }
 
 fn historical_human_selector(
     event: &Event,
-    commit: &arkret_wire::RealmCommit,
+    commit: &arkret_wire::StreamCommit,
 ) -> Result<arkret_models_identity::SignerKeyQuerySelector> {
     use arkret_models_identity::{HistoricalSignerKeyQuerySender, SignerKeyQuerySelector};
     arkret_wire::CommittedEventFullView {
@@ -635,7 +635,7 @@ fn historical_human_selector(
     }
     .validate_shape()?;
     let producer = event
-        .verify_producer_proof_self_consistency(event.realm_id.digest_suite_code().digest_suite())?
+        .verify_producer_proof_self_consistency(event.event_id.digest_suite_code().digest_suite())?
         .context("historical target has no Human device producer")?;
     let proof = event
         .producer_proof
@@ -666,7 +666,7 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
     );
     let query = arkret_models_identity::SignerKeysQueryRequestBody {
         request_id: arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64),
-        realm_id: input.event.realm_id.clone(),
+        stream_ref: input.event.stream_ref()?,
         recipient_account_id: Some(input.recipient_account_id),
         recipient_actor_id: None,
         queries: vec![historical_human_selector(&input.event, &input.commit)?],
@@ -683,7 +683,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
     let input: HistoricalHumanFactInput = serde_json::from_value(input)?;
     let selector = historical_human_selector(&input.event, &input.commit)?;
     ensure!(
-        input.query.realm_id == input.event.realm_id && input.query.queries == [selector],
+        input.query.stream_ref == input.event.stream_ref()? && input.query.queries == [selector],
         "historical query names another target"
     );
     input.outcome.validate_for_request(&input.query)?;
@@ -713,7 +713,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         key: key.clone(),
         accepted_at: *accepted_at,
     };
-    let suite = input.event.realm_id.digest_suite_code().digest_suite();
+    let suite = input.event.event_id.digest_suite_code().digest_suite();
     fact.validate_commit_binding(
         &arkret_wire::CommittedEventFullView {
             event: input.event.clone(),
@@ -1444,7 +1444,7 @@ fn build_pcr_genesis_unit(
     let mut authorize =
         arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::DeviceAuthorize>::new(
             arkret::ScopeRef::Realm {
-                realm_id: create.realm_id.clone(),
+                realm_id: create.require_realm_id()?,
             },
             create.actor_id.clone(),
             authorize_payload,
@@ -2326,17 +2326,11 @@ pub fn event_derived_id(event: Value) -> Result<Value> {
     // This helper serves the existing fixed SHA-256 conformance fixtures.
     // Dynamic-suite protocol paths use the SDK authoring APIs with an explicit
     // replay-derived suite instead of this test-only command.
-    let mut event = Event::from_digest_payload_bytes(
+    let event = Event::from_digest_payload_bytes(
         &digest_payload_bytes,
         arkret_canonical::DigestSuite::Sha256,
     )
     .context("derive SDK Event identity from digest payload")?;
-    // A Realm genesis names no Realm, so its `realm_id` is a function of the
-    // Event that creates it and can only be computed once the Event has its
-    // own id. Callers get both back because neither is theirs to choose.
-    if event.scope_ref.realm_id_opt().is_none() {
-        event.realm_id = arkret_wire::derive_genesis_realm_id(&event.event_id);
-    }
     let object_id = arkret_schema::derived_object_id_for_kind(event.kind.as_str(), &event.event_id);
     let event_digest = event
         .event_digest_with_digest_suite(arkret_canonical::DigestSuite::Sha256)
@@ -2344,7 +2338,7 @@ pub fn event_derived_id(event: Value) -> Result<Value> {
     Ok(serde_json::json!({
         "event_id": event.event_id.to_string(),
         "event_digest": event_digest,
-        "realm_id": event.realm_id.to_string(),
+        "realm_id": event.realm_id(),
         "object_id": object_id,
     }))
 }
@@ -2413,7 +2407,7 @@ mod tests {
     }
 
     fn stream_projection_fixture(second_position: u64) -> Result<Value> {
-        use arkret_wire::{CommitStreamRef, EventId, RealmId, ScopeRef};
+        use arkret_wire::{EventId, RealmId, ScopeRef, StreamRef};
         let at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")?.with_timezone(&Utc);
         let genesis = EventId::from_digest(canonical::DigestSuite::Sha256, [61; 32]);
         let realm = RealmId::from_event_id(&genesis);
@@ -2461,7 +2455,7 @@ mod tests {
         )?;
         // Shape/disclosure vectors only; this fixture does not prove live admission.
         Ok(json!({
-            "request": {"realm_id":realm,"stream_ref":CommitStreamRef::Realm { realm_id: first.realm_id.clone() },"after_position":null,"limit":256},
+            "request": {"realm_id":realm,"stream_ref":StreamRef::Realm { realm_id: first.realm_id.clone() },"after_position":null,"limit":256},
             "outcome": {"committed_events":[
                 {"commit":first_commit,"event":first},
                 {"commit":second_commit,"event_disclosure":{"status":"withheld"}}
@@ -2614,7 +2608,7 @@ mod tests {
             "realm_id":realm,
             "governance_generation":"0",
             "effective_stream_head":{"stream_ref":{"kind":"realm","realm_id":realm},
-                "stream_position":2,"commit_id":arkret_wire::RealmCommitId::from_digest([47;32])},
+                "stream_position":2,"commit_id":arkret_wire::StreamCommitId::from_digest([47;32])},
             "current":{"state":"never_written"},
             "evaluated_at":canonical::format_timestamp_canonical(now),
             "expires_at":canonical::format_timestamp_canonical(now+chrono::Duration::seconds(30)),

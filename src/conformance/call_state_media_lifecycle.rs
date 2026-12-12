@@ -25,7 +25,7 @@
 
 use anyhow::{Result, bail};
 use arkret_identifiers::{
-    BlobRef, CallId, DidCoreId, EventId, GrantId, Hash, PolicyId, RealmCommitId, RealmId,
+    BlobRef, CallId, DidCoreId, EventId, GrantId, Hash, PolicyId, RealmId, StreamCommitId,
 };
 use arkret_models_collaboration::events_payloads::call::{
     CallRecordingArtifact, CallRecordingDeletionAudit, CallRecordingDeletionStatus,
@@ -216,8 +216,8 @@ fn start_event_id() -> EventId {
 
 // Symbolic source coordinates for pure wire vectors, not accepted native facts.
 // The result guard names the pending artifact axis, not the stop FSM axis.
-fn pending_artifact_commit_id() -> RealmCommitId {
-    RealmCommitId::from_digest([0x71; 32])
+fn pending_artifact_commit_id() -> StreamCommitId {
+    StreamCommitId::from_digest([0x71; 32])
 }
 
 fn stop_event_id() -> EventId {
@@ -233,7 +233,7 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
         CallRecordingId::new("rtc-recording-019a7360-0000-7000-8000-000000000002").unwrap();
     CallRecordingArtifact {
         schema: arkret_wire::SchemaId::CALL_RECORDING_ARTIFACT_V1.to_owned(),
-        realm_id: realm_id(),
+        scope_ref: arkret_wire::ScopeRef::realm(realm_id()),
         call_id: call_id(),
         recording_id: recording_id.clone(),
         recording_start_event_id: start_event_id(),
@@ -250,11 +250,11 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
                 CallRecordingEncryptionAlgorithm::MlsExporterAeadXchacha20poly1305Stream,
             exporter_label: ExporterLabelId::RTC_RECORDING_KEY_V1.to_owned(),
             context: CallRecordingEncryptionContext {
-                realm_id: realm_id(),
+                scope_ref: arkret_wire::ScopeRef::realm(realm_id()),
                 call_id: call_id(),
-                focus_id: "fra-1".to_owned(),
+
                 recording_id,
-                media_service_id: DidCoreId::new("ak:did_core:web:recorder.example").unwrap(),
+                origin:arkret_models_collaboration::events_payloads::call::CaptureOrigin::MediaService{focus_id:"fra-1".into(),media_service_id:DidCoreId::new("ak:did_core:web:recorder.example").unwrap()},
                 recording_start_event_id: start_event_id(),
             },
             key_ref: EncryptedAttachmentKeyRef {
@@ -278,11 +278,11 @@ fn valid_recording_artifact() -> CallRecordingArtifact {
             audit_lock: Some(false),
             consent_confirmed: Some(true),
         },
-        produced_by: DidCoreId::new("ak:did_core:web:recorder.example").unwrap(),
-        recording_initiator_capability_ref: GrantId::new(
+        produced_by: arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService{service_id:DidCoreId::new("ak:did_core:web:recorder.example").unwrap()},
+        recording_initiator_capability_ref: Some(GrantId::new(
             "ak:grant:AY8a0-KhSVbHOk2IStjbvFlEdGofW0ZyqMsOoZu6_Cqv",
         )
-        .unwrap(),
+        .unwrap()),
         created_at: ts("2026-06-19T00:00:00.000Z"),
         deletion_audit: Some(CallRecordingDeletionAudit {
             trigger: CallRecordingDeletionTrigger::RetentionExpiry,
@@ -501,14 +501,16 @@ fn transcript_key_source_ok(
 }
 
 pub fn run_transcribe_lifecycle_vector() -> Result<()> {
+    let reference = valid_recording_artifact();
     let start_value = json!({
         "call_id": call_id().to_string(),
         "recording_id": "transcript-019a7360-0000-7000-8000-000000000002",
-        "recording_agent_id": "ak:did_core:web:recorder.example",
+        "capture_producer":{"kind":"media_service","service_id":"ak:did_core:web:recorder.example"},
         "capture_kind": "transcript",
         "mode": "audio",
         "visible_notice": true,
         "capture_metadata": {
+            "key_ref": reference.encryption.key_ref,
             "retention": {
                 "consent_confirmed": true
             }
@@ -556,7 +558,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
 
     // Step 3 — dedicated label + full Context is accepted.
     let transcript_context = [
-        "realm_id",
+        "scope_ref",
         "call_id",
         "focus_id",
         "recording_id",
@@ -566,6 +568,40 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
     transcript_key_source_ok(ExporterLabelId::RTC_TRANSCRIPT_KEY_V1, &transcript_context)
         .map_err(|code| anyhow::anyhow!("control transcript key unexpectedly rejected: {code}"))?;
 
+    use arkret_models_collaboration::events_payloads::call::{
+        CallTranscriptArtifact, CallTranscriptEncryption, CallTranscriptEncryptionContext,
+    };
+    let transcript_artifact = CallTranscriptArtifact {
+        schema: CallTranscriptArtifact::SCHEMA.into(),
+        scope_ref: reference.scope_ref.clone(),
+        call_id: reference.call_id.clone(),
+        recording_id: start_payload.recording_id.clone(),
+        transcript_start_event_id: start_event_id(),
+        blob_ref: reference.blob_ref,
+        size_bytes: reference.size_bytes,
+        media_type: "text/vtt".into(),
+        language: Some("en-US".into()),
+        encryption: CallTranscriptEncryption {
+            encryption_algorithm: reference.encryption.encryption_algorithm,
+            exporter_label: ExporterLabelId::RTC_TRANSCRIPT_KEY_V1.into(),
+            context: CallTranscriptEncryptionContext {
+                scope_ref: reference.scope_ref,
+                call_id: reference.call_id,
+                origin: reference.encryption.context.origin,
+                recording_id: start_payload.recording_id.clone(),
+                transcript_start_event_id: start_event_id(),
+            },
+            key_ref: reference.encryption.key_ref,
+            nonce_prefix: reference.encryption.nonce_prefix,
+            segment_bytes: reference.encryption.segment_bytes,
+        },
+        retention_policy_id: reference.retention_policy_id,
+        retention: reference.retention,
+        produced_by: reference.produced_by,
+        transcript_initiator_capability_ref: reference.recording_initiator_capability_ref,
+        created_at: reference.created_at,
+        deletion_audit: None,
+    };
     let ready = CallStatePayload {
         call_id: call_id(),
         state_transition: None,
@@ -578,20 +614,11 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
             to: CallTranscriptState::Ready,
             expected_commit_id: Some(pending_artifact_commit_id()),
             capture_metadata: Some(CallTranscriptMetadata {
-                content_digest: Some(hash('c')),
-                media_type: Some("text/vtt".to_owned()),
-                language: Some("en-US".to_owned()),
-                retention_policy_id: Some(
-                    PolicyId::new("ak:policy:019a7360-0000-7000-8000-000000000005").unwrap(),
-                ),
-                retention: Some(CallRecordingRetention {
-                    retention_expires_at: Some(ts("2026-06-20T00:00:00.000Z")),
-                    deletion_trigger: Some(CallRecordingDeletionTrigger::RetentionExpiry),
-                    audit_lock: Some(false),
-                    consent_confirmed: Some(true),
-                }),
-                transcript_start_event_id: Some(start_event_id()),
-                transcript_stop_event_id: Some(stop_event_id()),
+                artifact: Some(transcript_artifact),
+                key_ref: None,
+                retention: None,
+                transcript_start_event_id: None,
+                transcript_stop_event_id: None,
                 failure_reason_code: None,
             }),
         }),

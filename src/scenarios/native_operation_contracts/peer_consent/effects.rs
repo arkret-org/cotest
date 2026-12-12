@@ -38,13 +38,13 @@ pub(super) async fn snapshot(
         result.insert("accounts".into(),rows(&mut db,"SELECT jsonb_build_object('principal_id',principal_id,'station_id',station_id,'display_name',display_name,'disabled_at',disabled_at) FROM accounts WHERE principal_id=$1 AND station_id=$2",&[&account.principal_id.as_str(),&account.station_id.as_str()])?);
         for (key,sql) in [
             ("events","SELECT to_jsonb(e) FROM canonical_events e WHERE realm_id=$1 ORDER BY pk"),
-            ("commits","SELECT to_jsonb(c) FROM realm_commits c WHERE realm_id=$1 ORDER BY stream_position"),
+            ("commits","SELECT to_jsonb(c) FROM stream_commits c WHERE realm_id=$1 ORDER BY stream_position"),
             ("authority","SELECT to_jsonb(a) FROM realm_authorities a WHERE realm_id=$1"),
             ("typed_resolution","SELECT to_jsonb(p) FROM principal_resolution_current_states p WHERE pcr_realm_id=$1"),
             ("g_sources","SELECT jsonb_build_object('realm_id',realm_id,'principal_id',principal_id,'station_id',station_id,'source_service_id',source_service_id,'accepted_commit_id',accepted_commit_id,'original_submission',peer_request_json->'event_submission','result',result_json) FROM organization_pcr_genesis_sources WHERE realm_id=$1"),
             ("g_approval_audit","SELECT jsonb_build_object('approval_context',approval_context,'approver_did',approver_did,'nonce',nonce,'event_id',event_id,'accepted_commit_id',accepted_commit_id,'evidence',evidence) FROM event_approval_private_audit WHERE realm_id=$1 ORDER BY nonce"),
             ("h_original","SELECT to_jsonb(f) FROM authority_forward_attempts f JOIN canonical_events e ON e.pk=f.event_pk WHERE e.realm_id=$1 ORDER BY e.pk"),
-            ("facts","SELECT jsonb_build_object('commit_id',k.commit_id,'fact',k.producer_source_fact) FROM agent_producer_signer_keys k JOIN realm_commits c ON c.commit_id=k.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position"),
+            ("facts","SELECT jsonb_build_object('commit_id',k.commit_id,'fact',k.producer_source_fact) FROM agent_producer_signer_keys k JOIN stream_commits c ON c.commit_id=k.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position"),
         ] {result.insert(key.into(),rows(&mut db,sql,&[&realm])?);}
         for (key,sql) in [
             ("consents","SELECT to_jsonb(c) FROM consent_current_states c WHERE holder_account_id=$1 ORDER BY peer_id::text"),

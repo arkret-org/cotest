@@ -382,11 +382,11 @@ pub(super) async fn run() -> Result<()> {
         let realm_genesis=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,realm.digest_bytes())).await?;
         let allowed=policy(&deployment.controller,&realm,true).await?;
         let content=arkret_canonical::canonical_json_bytes(&json!({"message":"Actual native presigned object","realm_id":realm,"request_id":arkret_identifiers::new_prefixed_uuid7("ak:request:")}))?;
-        let upload_value=expect_json(deployment.controller.post("/_arkret/self/blob/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&content,"application/json")?.text("realm_id",realm.to_string())),reqwest::StatusCode::OK).await?;
+        let upload_value=expect_json(deployment.controller.post("/_arkret/self/blob/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?;
         let uploaded:BlobUploadResponseBody=serde_json::from_value(upload_value.clone())?;
         ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref.as_str().ends_with(arkret_canonical::sha256_digest(&content).trim_start_matches("sha256:")),"blob receipt does not bind the actual uploaded bytes");
         let receipt=uploaded.upload_receipt.as_ref().context("native upload receipt absent")?;
-        let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),realm_id:Some(realm.clone()),max_age_ms:Some(90_000),purpose:Some("download".into())};
+        let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),scope_ref:Some(arkret_wire::ScopeRef::realm(realm.clone())),max_age_ms:Some(90_000),purpose:Some("download".into())};
         let before=chrono::Utc::now();
         let value=expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&request),reqwest::StatusCode::OK).await?;
         let issued:BlobPresignResponseBody=serde_json::from_value(value.clone())?;
@@ -396,7 +396,7 @@ pub(super) async fn run() -> Result<()> {
         let encoded=pairs.get("presign").context("native URL omitted its real envelope")?;
         let envelope:BlobPresignEnvelope=serde_json::from_slice(&arkret_canonical::base64url_decode(encoded)?)?;
         let payload=&envelope.payload;
-        ensure!(envelope.proof.kind=="detached_jws" && payload.blob_ref==uploaded.blob_ref && payload.realm_id.as_ref()==Some(&realm) && payload.issuer_id==*deployment.station.service_id() && payload.purpose=="download" && payload.scheme=="ak.blob.presign.v1" && payload.access_scope.method==["GET","HEAD"] && payload.access_scope.byte_range.is_none() && payload.issued_at>=before-chrono::Duration::seconds(1) && payload.issued_at<=after && payload.expires_at==issued.expires_at && payload.expires_at-payload.issued_at==chrono::Duration::seconds(90) && arkret_canonical::base64url_decode(&payload.nonce)?.len()>=16,"native envelope lost its actual object, authority, freshness or read-only scope");
+        ensure!(envelope.proof.kind=="detached_jws" && payload.blob_ref==uploaded.blob_ref && payload.scope_ref==request.scope_ref && payload.issuer_id==*deployment.station.service_id() && payload.purpose=="download" && payload.scheme=="ak.blob.presign.v1" && payload.access_scope.method==["GET","HEAD"] && payload.access_scope.byte_range.is_none() && payload.issued_at>=before-chrono::Duration::seconds(1) && payload.issued_at<=after && payload.expires_at==issued.expires_at && payload.expires_at-payload.issued_at==chrono::Duration::seconds(90) && arkret_canonical::base64url_decode(&payload.nonce)?.len()>=16,"native envelope lost its actual object, authority, freshness or read-only scope");
         let get=deployment.station.http().get(issued.url.clone()).send().await?;ensure!(get.status()==reqwest::StatusCode::OK,"native bearer URL was unusable: {}",get.status());let fetched=get.bytes().await?;ensure!(fetched.as_ref()==content,"native URL did not return the actual accepted blob");
         let repeated=deployment.station.http().get(issued.url.clone()).send().await?.error_for_status()?.bytes().await?;ensure!(repeated.as_ref()==content,"ordinary media URL was consumed as a single-use nonce");
         let head=deployment.station.http().head(issued.url.clone()).send().await?.error_for_status()?;let head_length=head.headers().get("content-length").context("HEAD length absent")?.to_str()?.parse::<usize>()?;ensure!(head_length==content.len() && head.bytes().await?.is_empty(),"HEAD did not preserve the exact object metadata");
@@ -454,7 +454,7 @@ pub(super) async fn run() -> Result<()> {
         })).await?;
         allow_presigned_download(&http,&moderated_url,&content).await?;
         let other_content=[content.as_slice(),b"\n"].concat();
-        let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("realm_id",realm.to_string())),reqwest::StatusCode::OK).await?)?;
+        let to_redact:BlobUploadResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/upload").multipart(crate::scenarios::delivery_media::blob_upload_form(&other_content,"application/json")?.text("scope_ref",serde_json::json!({"kind":"realm","realm_id":realm}).to_string())),reqwest::StatusCode::OK).await?)?;
         let to_redact_request=BlobPresignRequestBody{blob_ref:to_redact.blob_ref.clone(),..request.clone()};
         let to_redact_url:BlobPresignResponseBody=serde_json::from_value(expect_json(deployment.controller.post("/_arkret/self/blob/presign").json(&to_redact_request),reqwest::StatusCode::OK).await?)?;
         let redaction=commit_blob_governance(&deployment,&realm,EventKind::Redaction,json!({"target_ref":to_redact.blob_ref})).await?;
@@ -564,7 +564,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(
             view.commit.governance_generation == 0
                 && view.commit.authority_ref
-                    == arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                    == arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                         views[0].event.event_id.clone()
                     ),
             "blob policy changed its accepted Realm governor"

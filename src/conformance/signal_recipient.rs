@@ -239,7 +239,12 @@ async fn signal_peer_client_requires_registered_empty_http_204() {
         });
         let signal = envelope().unwrap();
         let request = arkret_wire::SignalRelayRequestBody {
-            realm_id: signal.realm_id.clone(),
+            realm_id: signal
+                .scope_ref
+                .require_realm_id()
+                .expect("Realm signal")
+                .clone()
+                .clone(),
             signals: vec![signal],
         };
         let client = arkret_http_client::Client::builder(
@@ -310,7 +315,12 @@ async fn signal_peer_uncertain_http_outcome_is_not_retried() {
         });
         let signal = envelope().unwrap();
         let request = arkret_wire::SignalRelayRequestBody {
-            realm_id: signal.realm_id.clone(),
+            realm_id: signal
+                .scope_ref
+                .require_realm_id()
+                .expect("Realm signal")
+                .clone()
+                .clone(),
             signals: vec![signal],
         };
         let client = arkret_http_client::Client::builder(
@@ -343,7 +353,7 @@ async fn signal_peer_uncertain_http_outcome_is_not_retried() {
 #[tokio::test]
 async fn signal_recipient_preserves_the_authenticated_realm_authority_basis() {
     let mut signal = envelope().unwrap();
-    signal.authority_commit_id = arkret_wire::RealmCommitId::from_digest([0x43; 32]);
+    signal.authority_commit_id = arkret_wire::StreamCommitId::from_digest([0x43; 32]);
     crate::harness::attach_signal_proof(&mut signal, &SigningKey::from_bytes(&ALICE_SEED));
     let authority = delivery_authority(
         &signal,
@@ -354,7 +364,7 @@ async fn signal_recipient_preserves_the_authenticated_realm_authority_basis() {
     let decryptor = ProfileDecryptor::presence(&signal, 1);
     let mut receiver = SignalReceiver::new();
     let mut tampered = signal.clone();
-    tampered.authority_commit_id = arkret_wire::RealmCommitId::from_digest([0x44; 32]);
+    tampered.authority_commit_id = arkret_wire::StreamCommitId::from_digest([0x44; 32]);
     assert!(
         receiver
             .receive(&tampered, &authority, &decryptor, signal.sent_at)
@@ -432,8 +442,8 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
         MessageStreamFormat, MessageStreamFrame, MessageStreamKeyframe,
     };
     use arkret_wire::{
-        CapabilityActionId, CommitStreamHead, CommitStreamRef, GrantId, MessageId, MessageStreamId,
-        StrandId,
+        CapabilityActionId, CommitStreamHead, GrantId, MessageId, MessageStreamId, StrandId,
+        StreamRef,
     };
     let fixture = super::load_fixture_value("signal-message-stream-fixture.json")?;
     let matrix = fixture["cases"]
@@ -446,22 +456,27 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
     let strand: StrandId = "ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv".parse()?;
     let original_event = crate::fixture_event_id("signal-product-grant");
     let grant: CapabilityGrant = serde_json::from_value(serde_json::json!({
-        "id":GrantId::from_event_id(&original_event), "schema":"ak.schema.capability.v1", "realm_id":signal.realm_id,
+        "id":GrantId::from_event_id(&original_event), "schema":"ak.schema.capability.v1", "realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),
         "issuer_id":signal.sender_actor_id, "subject":signal.sender_actor_id,
         "actions":[CapabilityActionId::MESSAGE_STREAM_SEND,CapabilityActionId::MESSAGE_CREATE],
-        "resources":[{"kind":"strand","realm_id":signal.realm_id,"strand_id":strand}],
+        "resources":[{"kind":"strand","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"strand_id":strand}],
         "status":"active", "issued_at":"2026-07-01T00:00:00.000Z",
-        "issuer_authority_refs":[{"kind":"realm_root","realm_id":signal.realm_id,"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}],
-        "authority_root_ref":{"kind":"realm_root","realm_id":signal.realm_id,"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}, "authority_depth":1
+        "issuer_authority_refs":[{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}],
+        "authority_root_ref":{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}, "authority_depth":1
     }))?;
     let head = CommitStreamHead {
-        stream_ref: CommitStreamRef::Realm {
-            realm_id: signal.realm_id.clone(),
+        stream_ref: StreamRef::Realm {
+            realm_id: signal
+                .scope_ref
+                .require_realm_id()
+                .expect("Realm signal")
+                .clone()
+                .clone(),
         },
         commit_id: signal.authority_commit_id.clone(),
         stream_position: 1,
     };
-    let material = SignalProductAuthority {
+    let material = arkret_models_collaboration::signal_delivery::RealmSignalProductAuthority {
         authority_commit_id: signal.authority_commit_id.clone(),
 
         current_realm_head: head.clone(),
@@ -505,7 +520,7 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                 product.grants[0].subject=arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(ActorId::account(account));
             }
             "wrong_basis" => {
-                product.authority_commit_id = arkret_wire::RealmCommitId::from_digest([0x88; 32])
+                product.authority_commit_id = arkret_wire::StreamCommitId::from_digest([0x88; 32])
             }
             "explicit_null" => {
                 let mut value = serde_json::to_value(&product)?;
@@ -534,7 +549,9 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
         }
         let frame = MessageStreamFrame::Keyframe(MessageStreamKeyframe::new(
             1,
-            target,
+            arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                strand_id: target,
+            },
             MessageId::from_event_id(&crate::fixture_event_id("product-final-message")),
             0,
             MessageStreamId::new_v7_at(1_790_000_000_000),
@@ -552,14 +569,15 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
             crate::fixture_event_id("signal-alice-current-device-authorize"),
             recipient_account(),
         );
-        authority.product_authority = Some(Box::new(product));
+        authority.product_authority = Some(Box::new(SignalProductAuthority::Realm(product)));
         let mut receiver = SignalReceiver::new();
         let outcome = receiver
             .receive(&signal, &authority, &decryptor, signal.sent_at)
             .await;
         if expected == "reject_before_high_water" {
             assert!(outcome.is_err(), "{mutation}");
-            authority.product_authority = Some(Box::new(material.clone()));
+            authority.product_authority =
+                Some(Box::new(SignalProductAuthority::Realm(material.clone())));
             assert!(matches!(
                 receiver
                     .receive(&signal, &authority, &decryptor, signal.sent_at)
@@ -577,6 +595,9 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
         else {
             anyhow::bail!("valid producer frame was not admitted for {mutation}");
         };
+        let SignalProductAuthority::Realm(material) = material.as_ref() else {
+            anyhow::bail!("ordinary signal needs Realm authority")
+        };
         let mut projection = garth::MessageStreamProjection::new();
         let result = projection.apply_plaintext(
             &domain,
@@ -586,7 +607,7 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                     &material,
                     &domain.sender_actor_id,
                     &domain.scope_ref,
-                    frame.strand_id(),
+                    match frame.target_ref(){arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>return false},
                     signal.sent_at,
                 )
             },

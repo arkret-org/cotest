@@ -343,7 +343,7 @@ async fn coauth_gate_issuances(database: &str) -> Result<Vec<CoauthGateIssuanceR
 struct ColandTableCounts {
     agent_origin_forward_evidence: i64,
     canonical_events: i64,
-    realm_commits: i64,
+    stream_commits: i64,
     authority_forward_attempts: i64,
 }
 
@@ -355,14 +355,14 @@ async fn coland_counts(database: &str) -> Result<ColandTableCounts> {
             "SELECT \
              (SELECT count(*) FROM agent_origin_forward_evidence), \
              (SELECT count(*) FROM canonical_events), \
-             (SELECT count(*) FROM realm_commits), \
+             (SELECT count(*) FROM stream_commits), \
              (SELECT count(*) FROM authority_forward_attempts)",
             &[],
         )?;
         Ok(ColandTableCounts {
             agent_origin_forward_evidence: row.get(0),
             canonical_events: row.get(1),
-            realm_commits: row.get(2),
+            stream_commits: row.get(2),
             authority_forward_attempts: row.get(3),
         })
     })
@@ -374,7 +374,7 @@ struct EventFootprint {
     evidence_rows: i64,
     canonical_event_rows: i64,
     committed_event_rows: i64,
-    realm_commit_rows: i64,
+    stream_commit_rows: i64,
     forward_attempt_rows: i64,
 }
 
@@ -388,7 +388,7 @@ async fn coland_event_footprint(database: &str, event: &Event) -> Result<EventFo
              (SELECT count(*) FROM agent_origin_forward_evidence WHERE event_id = $1), \
              (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id' = $1), \
              (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id' = $1 AND state = 'committed'), \
-             (SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref' = $1), \
+             (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref' = $1), \
              (SELECT count(*) FROM authority_forward_attempts a JOIN canonical_events e ON e.pk = a.event_pk WHERE e.envelope->>'event_id' = $1)",
             &[&event_id],
         )?;
@@ -396,7 +396,7 @@ async fn coland_event_footprint(database: &str, event: &Event) -> Result<EventFo
             evidence_rows: row.get(0),
             canonical_event_rows: row.get(1),
             committed_event_rows: row.get(2),
-            realm_commit_rows: row.get(3),
+            stream_commit_rows: row.get(3),
             forward_attempt_rows: row.get(4),
         })
     })
@@ -651,8 +651,8 @@ pub async fn run_controller_gate_actual_issuance_and_cross_station_forward() -> 
     );
     let governor_footprint = coland_event_footprint(governor_db, &event).await?;
     ensure!(
-        governor_footprint.committed_event_rows == 1 && governor_footprint.realm_commit_rows == 1,
-        "governor must accept and commit canonical_events and realm_commits: {governor_footprint:?}"
+        governor_footprint.committed_event_rows == 1 && governor_footprint.stream_commit_rows == 1,
+        "governor must accept and commit canonical_events and stream_commits: {governor_footprint:?}"
     );
     Ok(())
 }
@@ -711,7 +711,7 @@ pub async fn run_controller_gate_wrong_internal_secret_refuses_with_zero_writes(
     ensure!(
         mismatch_footprint.evidence_rows == 0
             && mismatch_footprint.canonical_event_rows == 0
-            && mismatch_footprint.realm_commit_rows == 0
+            && mismatch_footprint.stream_commit_rows == 0
             && mismatch_footprint.forward_attempt_rows == 0,
         "coland_h wrote unexpected rows on mismatched secret: {mismatch_footprint:?}"
     );
@@ -857,7 +857,7 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
     ensure!(
         origin_footprint.evidence_rows == 0
             && origin_footprint.canonical_event_rows == 0
-            && origin_footprint.realm_commit_rows == 0
+            && origin_footprint.stream_commit_rows == 0
             && origin_footprint.forward_attempt_rows == 0,
         "coland_h persisted rows for rejected substituted gate: {origin_footprint:?}"
     );
@@ -915,7 +915,7 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
     ensure!(
         gov_footprint.evidence_rows == 0
             && gov_footprint.canonical_event_rows == 0
-            && gov_footprint.realm_commit_rows == 0
+            && gov_footprint.stream_commit_rows == 0
             && gov_footprint.forward_attempt_rows == 0,
         "governor persisted rows for rejected tampered forward: {gov_footprint:?}"
     );

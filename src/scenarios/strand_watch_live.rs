@@ -9,8 +9,8 @@ use arkret_models_collaboration::strand_watch_operations::{
     StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
 };
 use arkret_wire::{
-    ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommitStreamRef,
-    CommittedEventView, Event, EventKind, RealmCommit, RealmId, StrandId,
+    ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventView, Event,
+    EventKind, RealmId, StrandId, StreamCommit, StreamRef,
 };
 use reqwest::StatusCode;
 
@@ -54,7 +54,11 @@ pub async fn signed_snapshot(
     realm: &RealmId,
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let http = client.sdk();
-    let snapshot = http.realm_state_snapshot_head(realm).await?;
+    let snapshot = http
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     let described = http.describe().await?;
     verify_governing_snapshot(client, &described.service_id, &snapshot).await?;
     Ok(snapshot)
@@ -102,7 +106,7 @@ pub(crate) async fn verify_governing_snapshot(
 
 fn current(
     outcome: StrandWatchCurrentResponseBody,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
     value: StrandWatchValue,
 ) -> Result<()> {
     let StrandWatchCurrentResponseBody::Current {
@@ -396,8 +400,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let private_scan = bob
         .sdk()
         .scan_commit_stream_to_head(
-            request.realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: request.realm_id.clone(),
             },
             None,
@@ -434,8 +437,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let scan = bob
         .sdk()
         .scan_commit_stream_to_head(
-            request.realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: request.realm_id.clone(),
             },
             None,
@@ -470,8 +472,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let scan = bob
         .sdk()
         .scan_commit_stream_to_head(
-            request.realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: request.realm_id.clone(),
             },
             None,

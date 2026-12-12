@@ -73,7 +73,7 @@ pub fn reservation(input: Value) -> Result<Value> {
         join_event_ref: input.event.event_id.clone(),
         join_event_envelope_digest: Hash::new(arkret_canonical::canonical_sha256(&input.event)?)
             .map_err(anyhow::Error::msg)?,
-        realm_id: input.event.realm_id.clone(),
+        realm_id: input.event.require_realm_id()?,
         effective_scope: input.event.scope_ref.clone(),
         mls_group_id: input.event.scope_ref.canonical_mls_group_id()?,
         governance_generation: input.governance_generation,
@@ -156,7 +156,7 @@ pub fn delegation(input: Value) -> Result<Value> {
         executor_id: executor.actor_id.clone(),
         executor_service_id: station.clone(),
         verification_method: executor.verification_method.clone(),
-        resource_realm_id: input.event.realm_id.clone(),
+        resource_realm_id: input.event.require_realm_id()?,
         expires_at: r.expires_at,
         action: MembershipCompensationAction::Leave,
     };

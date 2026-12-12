@@ -5,11 +5,10 @@ use anyhow::{Result, ensure};
 use arkret_mls::{ArkretMlsGroup, ArkretMlsIdentity, MlsMemberAdditionArtifacts};
 use arkret_models_crypto::{MlsCommitPayload, MlsGovernanceBindingPayload, MlsKeyPackageState};
 use arkret_wire::{
-    AccountId, ActorId, CommitStreamRef, CommittedEventFullView, DetachedObjectSignature,
-    DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, Event,
-    EventId, EventKind, Hash, KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId,
-    MlsWelcomeRecipientEndpoint, RealmCommit, RealmCommitAuthorityRef, RealmCommitId, RealmId,
-    ScopeRef,
+    AccountId, ActorId, CommittedEventFullView, DetachedObjectSignature,
+    DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, EndpointId,
+    Event, EventId, EventKind, Hash, KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId,
+    RealmId, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId,
 };
 
 const REALM: &str = "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT";
@@ -81,7 +80,6 @@ fn accepted(
     let event = Event {
         event_id: EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [position as u8; 32]),
         kind: EventKind::MlsCommit,
-        realm_id: RealmId::new(REALM).unwrap(),
         scope_ref: scope(),
         actor_id: committer.clone(),
         executed_by: None,
@@ -93,23 +91,20 @@ fn accepted(
         payload: payload.into_iter().collect(),
         producer_proof: None,
     };
-    let commit = RealmCommit {
-        commit_id: RealmCommitId::from_digest([position as u8; 32]),
-        realm_id: RealmId::new(REALM).unwrap(),
-        stream_ref: CommitStreamRef::Realm {
-            realm_id: event.realm_id.clone(),
-        },
+    let commit = StreamCommit {
+        commit_id: StreamCommitId::from_digest([position as u8; 32]),
+        stream_ref: event.stream_ref().unwrap(),
         stream_position: position,
-        previous_commit_ref: Some(RealmCommitId::from_digest([0x70; 32])),
+        previous_commit_ref: Some(StreamCommitId::from_digest([0x70; 32])),
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
             arkret_canonical::DigestSuite::Sha256,
             [0x71; 32],
         )),
         committed_at: chrono::Utc::now(),
         producer_signer_fact_digest: None,
-        signature: signature(DetachedSignatureContext::RealmCommit),
+        signature: signature(DetachedSignatureContext::StreamCommit),
     };
     CommittedEventFullView { commit, event }
 }
@@ -125,11 +120,10 @@ fn delivery(
             "ak:mls_welcome_delivery:01904100-0000-7000-8000-000000000091".to_owned(),
         )
         .unwrap(),
-        realm_id: RealmId::new(REALM).unwrap(),
         effective_scope: scope(),
         commit_event_ref: view.event.event_id.clone(),
         recipient_actor_id: recipient.clone(),
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: endpoint.clone(),
         },
         keypackage_claim_ref: add.welcome.keypackage_claim_ref.clone(),

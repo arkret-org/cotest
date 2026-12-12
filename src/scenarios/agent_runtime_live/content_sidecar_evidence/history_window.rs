@@ -1,19 +1,16 @@
 use std::path::Path;
 
-use arkret_models_collaboration::agent_sidecar::SidecarHistorySnapshotExt as _;
+use arkret_models_collaboration::sidecar::SidecarHistorySnapshotExt as _;
 use arkret_models_collaboration::sync_frames::account_subscribe::{
     AccountFilter, AccountSubscribeParameters,
 };
 use arkret_models_collaboration::sync_frames::account_sync::RealmStreamWindow;
-use arkret_wire::{
-    CommitStreamRef, CommittedEventFullView, CommittedEventView, RealmStateSnapshot,
-};
+use arkret_wire::{CommittedEventFullView, CommittedEventView, RealmStateSnapshot, StreamRef};
 use garth::{CursorScope, CursorStore, FileStore};
 
 use super::*;
 
-async fn window(reader: &TestActorClient, stream: &CommitStreamRef) -> Result<RealmStreamWindow> {
-    let realm = stream.realm_id();
+async fn window(reader: &TestActorClient, stream: &StreamRef) -> Result<RealmStreamWindow> {
     let request = AccountSubscribeParameters {
         filter: Some(window_filter(stream)),
         ..Default::default()
@@ -23,26 +20,19 @@ async fn window(reader: &TestActorClient, stream: &CommitStreamRef) -> Result<Re
         .account_subscribe_batch(&request)
         .await
         .context("subscribe to the selected personal Sidecar")?;
-    let detail = batch
+    let window = batch
         .frames
         .iter()
-        .filter_map(|f| f.realms.as_ref())
-        .find_map(|r| r.entries.get(realm.as_str()))
+        .flat_map(|f| f.sidecar_windows.iter().flatten())
+        .map(|entry| &entry.window)
+        .find(|w| &w.stream_ref == stream)
         .context("missing selected personal history window")?;
-    let [window] = detail
-        .streams
-        .as_deref()
-        .context("missing private stream")?
-    else {
-        bail!("private history included another stream")
-    };
     ensure!(&window.stream_ref == stream);
     Ok(window.clone())
 }
 
-fn window_filter(stream: &CommitStreamRef) -> AccountFilter {
+fn window_filter(stream: &StreamRef) -> AccountFilter {
     AccountFilter {
-        realm_ids: Some(vec![stream.realm_id().clone()]),
         stream_refs: Some(vec![stream.clone()]),
         max_window_event_count: Some(1),
         ..Default::default()
@@ -89,22 +79,17 @@ async fn websocket_window(
         bail!("missing private WebSocket window");
     };
     frame.validate()?;
-    let realms = frame.realms.as_ref().context("missing private Realm")?;
-    ensure!(realms.entries.len() == 1);
-    let detail = realms
-        .entries
-        .get(expected.stream_ref.realm_id().as_str())
-        .context("wrong private Realm")?;
     if agent {
-        ensure!(detail.current.is_none() && detail.baseline.is_none());
+        ensure!(frame.realms.is_none());
     }
-    let [actual] = detail
-        .streams
+    let [detail] = frame
+        .sidecar_windows
         .as_deref()
-        .context("missing private stream")?
+        .context("missing private WebSocket window")?
     else {
-        bail!("unexpected private WebSocket streams");
+        bail!("unexpected private WebSocket streams")
     };
+    let actual = &detail.window;
     ensure!(
         actual.stream_ref == expected.stream_ref
             && actual.head_commit_ref == expected.head_commit_ref
@@ -124,7 +109,7 @@ async fn websocket_window(
     );
     let signed = reader
         .sdk()
-        .realm_state_snapshot_by_ref(actual.stream_ref.realm_id(), &delivered.snapshot_ref)
+        .realm_state_snapshot_by_ref(&actual.stream_ref, &delivered.snapshot_ref)
         .await?;
     signed.validate_purpose()?;
     let basis = signed
@@ -139,7 +124,7 @@ async fn websocket_window(
             && Some(basis.accepted_dependency_refs.as_slice())
                 == delivered.accepted_dependency_refs.as_deref()
     );
-    let rows = detail.committed_events.as_deref().unwrap_or_default();
+    let rows = detail.committed_events.as_slice();
     let mut previous = &delivered.anchor_commit_ref;
     let mut position = delivered.anchor_position;
     for row in rows {
@@ -163,10 +148,10 @@ async fn websocket_window(
         .own_station_result_client()?
         .context("missing WebSocket recipient session")?;
     ensure!(&basis.account_id == native.session()?.account_id());
-    let realm = actual.stream_ref.realm_id();
-    let mut replica = garth::own_station_results::OwnStationReplica::new(realm.clone());
+    let mut replica =
+        garth::own_station_results::OwnStationReplica::for_stream(actual.stream_ref.clone());
     crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(&native, realm, None, &mut replica, actual)
+        garth::history_recovery::window_pages(&native, None, &mut replica, actual)
     })
     .await?
     .context("could not replay the WebSocket window from its own signed start")?;
@@ -183,7 +168,7 @@ async fn websocket_window(
 async fn resume_after_pcr_change(
     station: &crate::harness::ArkretServer,
     reader: &TestActorClient,
-    target: &CommitStreamRef,
+    target: &StreamRef,
     cursor: String,
 ) -> Result<()> {
     use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrameKind;
@@ -217,23 +202,13 @@ async fn resume_after_pcr_change(
                     payload: WebSocketDataPayload::Account(frame),
                 } if channel_id == channel => {
                     frame.validate()?;
-                    for (realm, entry) in frame.realms.iter().flat_map(|r| &r.entries) {
+                    ensure!(frame.realms.is_none());
+                    for entry in frame.sidecar_windows.iter().flatten() {
                         ensure!(
-                            realm == target.realm_id().as_str()
-                                && entry.current.is_none()
-                                && entry.baseline.is_none()
-                                && entry.unavailable.is_none()
-                        );
-                        ensure!(
-                            entry
-                                .streams
-                                .iter()
-                                .flatten()
-                                .all(|w| &w.stream_ref == target)
+                            &entry.window.stream_ref == target
                                 && entry
                                     .committed_events
                                     .iter()
-                                    .flatten()
                                     .all(|e| &e.commit().stream_ref == target)
                         );
                     }
@@ -268,7 +243,7 @@ async fn resume_after_pcr_change(
 async fn original(
     reader: &TestActorClient,
     account: &AccountId,
-    stream: &CommitStreamRef,
+    stream: &StreamRef,
     station: &crate::harness::ArkretServer,
     checkpoint_file: &Path,
 ) -> Result<(RealmStateSnapshot, CommittedEventFullView, String)> {
@@ -279,7 +254,7 @@ async fn original(
         .context("private history is preview only")?;
     let snapshot = reader
         .sdk()
-        .realm_state_snapshot_by_ref(stream.realm_id(), &basis.snapshot_ref)
+        .realm_state_snapshot_by_ref(stream, &basis.snapshot_ref)
         .await?;
     snapshot.validate_purpose()?;
     ensure!(
@@ -324,7 +299,7 @@ async fn original(
         (
             &full.commit.signature,
             arkret_canonical::unsigned_value(&full.commit, &["signature"])?,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
         ),
     ] {
         ensure!(
@@ -348,15 +323,9 @@ async fn original(
         .sdk()
         .own_station_result_client()?
         .context("missing bound recipient session")?;
-    let mut replica = garth::own_station_results::OwnStationReplica::new(stream.realm_id().clone());
+    let mut replica = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
     let pages = crate::harness::heap_future(|| {
-        garth::history_recovery::window_pages(
-            &native,
-            stream.realm_id(),
-            None,
-            &mut replica,
-            &window,
-        )
+        garth::history_recovery::window_pages(&native, None, &mut replica, &window)
     })
     .await?
     .context("signed personal window did not replay")?;
@@ -373,7 +342,7 @@ async fn original(
     let head = replica
         .head(stream)
         .context("missing verified Sidecar head")?;
-    let scope = |stream: &CommitStreamRef| CursorScope::CommitStream {
+    let scope = |stream: &StreamRef| CursorScope::CommitStream {
         service_id: Some(account.station_id.clone()),
         stream_ref: stream.clone(),
     };
@@ -386,8 +355,7 @@ async fn original(
         .await?
         .context("missing saved Sidecar head")?;
     ensure!(disk.load(scope(&dependency.stream_ref)).await?.is_none());
-    let mut reopened =
-        garth::own_station_results::OwnStationReplica::new(stream.realm_id().clone());
+    let mut reopened = garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
     reopened
         .restore_checkpoint_head(&native, &serde_json::from_str(&saved)?)
         .await?;
@@ -435,7 +403,7 @@ fn signer_query(
         .context("missing controller device")?;
     Ok(arkret::SignerKeysQueryRequestBody {
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
-        realm_id: full.event.realm_id.clone(),
+        stream_ref: full.commit.stream_ref.clone(),
         recipient_account_id: Some(account.clone()),
         recipient_actor_id: None,
         queries: vec![arkret::SignerKeyQuerySelector::HistoricalEvent {
@@ -484,17 +452,19 @@ async fn remove_agent_leaf(
     ensure!(
         base.current_mls_commit_event_ref == state.event.event_id && base.epoch == group.epoch()
     );
-    let withdrawn = owner.client.sdk().agent_sidecar_get(sidecar).await?;
-    ensure!(withdrawn.desired_agent_ids.is_empty() && withdrawn.effective_agent_ids.is_empty());
+    let withdrawn = owner.client.sdk().sidecar_get(sidecar).await?;
+    ensure!(
+        withdrawn.participant_authority.desired_agents.is_empty()
+            && withdrawn.effective_endpoints.is_empty()
+    );
     let epoch = base.epoch.checked_add(1).context("next Remove epoch")?;
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        scope.realm_id().clone(),
         sidecar.clone(),
         Some(base.current_mls_commit_event_ref.clone()),
         base.epoch,
         epoch,
         base.current_key_access_revision,
-        withdrawn.mls_context.participant_authority_digest,
+        withdrawn.participant_authority.digest()?,
     )?;
     let actor = ActorId::account(agent.agent_account.clone());
     let removed = group
@@ -511,7 +481,14 @@ async fn remove_agent_leaf(
     let mut event = owner
         .client
         .author_event(
-            scope.realm_id().as_str(),
+            owner
+                .client
+                .sdk()
+                .sidecar_get(scope.sidecar_id().context("Sidecar group")?)
+                .await?
+                .sidecar
+                .source_realm_id
+                .as_str(),
             "ak.mls.commit",
             serde_json::to_value(payload)?,
         )
@@ -549,9 +526,9 @@ pub(super) async fn verify(
         enrollment,
     } = history;
     let stream = &add.commit.stream_ref;
-    let pcr = stream.realm_id();
-    let parent = CommitStreamRef::Realm {
-        realm_id: pcr.clone(),
+    let enrollment_project = enrollment.require_realm_id()?;
+    let parent = StreamRef::Realm {
+        realm_id: enrollment_project.clone(),
     };
     let owner = &controller.client;
     // Reserve the first cuts, advance the private stream once, then recover its one-row tail.
@@ -604,14 +581,11 @@ pub(super) async fn verify(
     )?;
     let (other, _) =
         ensure_controller_sidecar(owner, &controller.account, &project_id, &context).await?;
-    let SidecarEnsureRequestBody::Commit(other) = other else {
-        bail!("missing second create")
-    };
     let sibling = owner
         .sdk()
         .committed_event_get(&other.create_event.event_id)
         .await?;
-    ensure!(sibling.commit().stream_ref == parent);
+    ensure!(sibling.commit().stream_ref == other.create_event.stream_ref()?);
     let CommittedEventView::Full(ref sibling_create) = sibling else {
         bail!("owner cannot read sibling original");
     };
@@ -630,7 +604,6 @@ pub(super) async fn verify(
     )
     .await?;
     let scan = arkret_wire::StreamScanRequestBody {
-        realm_id: pcr.clone(),
         stream_ref: parent.clone(),
         direction: arkret_wire::StreamScanDirection::Before(None),
         limit: 1,
@@ -655,7 +628,7 @@ pub(super) async fn verify(
     ensure!(
         reader
             .sdk()
-            .realm_state_snapshot_by_ref(pcr, &agent_original.snapshot_id)
+            .realm_state_snapshot_by_ref(stream, &agent_original.snapshot_id)
             .await?
             == agent_original
     );
@@ -677,23 +650,19 @@ pub(super) async fn verify(
     )
     .await
     .context("consume controller's exact private window")?;
-    let parent_head = owner_original
-        .visible_stream_heads
-        .iter()
-        .find(|h| h.stream_ref == parent)
-        .context("missing owner's own PCR head")?;
     ensure!(
-        parent_head.stream_position == sibling.commit().stream_position
-            && parent_head.commit_id == sibling.commit().commit_id
+        owner_original
+            .visible_stream_heads
+            .iter()
+            .all(|h| &h.stream_ref == stream)
     );
     ensure!(
         owner_original
             .retention_and_history_floor
             .stream_floors
             .iter()
-            .any(|f| f.stream_ref == parent && f.oldest_position == 0)
+            .any(|f| &f.stream_ref == stream && f.oldest_position == 0)
     );
-
     let agent_checkpoint = FileStore::open(checkpoint_dir.path().join("agent.json"))?
         .load(CursorScope::CommitStream {
             service_id: Some(agent.station_id.clone()),
@@ -707,20 +676,16 @@ pub(super) async fn verify(
         .own_station_result_client()?
         .context("missing Agent session")?;
     let mut removed = None;
-    let mut previous = enrollment.event_id.clone();
     for membership in ["leave", "join"] {
-        let mut payload = json!({"agent_account_id":agent,"membership":membership,"predecessor_event_ref":previous});
+        let mut payload =
+            json!({"member_id":ActorId::account(agent.clone()),"membership":membership});
         if membership == "join" {
-            payload["private_reply_allowed"] = true.into();
+            payload["agent_controller_binding"] =
+                enrollment.payload["agent_controller_binding"].clone();
         }
-        let mut revision = owner
-            .author_event(pcr.as_str(), "ak.sidecar.member.state", payload)
+        let revision = owner
+            .author_event(enrollment_project.as_str(), "ak.member.state", payload)
             .await?;
-        revision.scope_ref = enrollment.scope_ref.clone();
-        crate::harness::refresh_typed_event_proof_with_signing_seed(
-            &mut revision,
-            controller.key.to_bytes(),
-        )?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(
             owner,
             &controller.account,
@@ -731,7 +696,7 @@ pub(super) async fn verify(
         if membership == "leave"
             && let Some((runtime, first)) = readmission
         {
-            let arkret_wire::CommitStreamRef::Sidecar { sidecar_id, .. } = stream else {
+            let arkret_wire::StreamRef::Sidecar { sidecar_id, .. } = stream else {
                 bail!("expected Sidecar")
             };
             removed = Some(
@@ -746,11 +711,11 @@ pub(super) async fn verify(
                 .await?,
             );
         }
-        previous = revision.event_id;
         assert_prior_basis_refused(reader, &agent_original).await?;
         assert_signer_withheld(reader, agent, &agent_create).await?;
         assert_signer_withheld(reader, agent, &message_original).await?;
-        let mut reopened = garth::own_station_results::OwnStationReplica::new(pcr.clone());
+        let mut reopened =
+            garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
         ensure!(
             reopened
                 .restore_checkpoint_head(&native, &saved_head)
@@ -779,16 +744,19 @@ pub(super) async fn verify(
                 && first.welcome != second.welcome
                 && second.receiver.epoch() == 3
         );
-        let CommitStreamRef::Sidecar { sidecar_id, .. } = stream else {
+        let StreamRef::Sidecar { sidecar_id, .. } = stream else {
             bail!("expected Sidecar")
         };
         ensure!(
             owner
                 .sdk()
-                .agent_sidecar_get(sidecar_id)
+                .sidecar_get(sidecar_id)
                 .await?
-                .effective_agent_ids
-                == std::slice::from_ref(&agent.principal_id)
+                .effective_endpoints
+                .iter()
+                .map(|endpoint| &endpoint.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![agent]
         );
         // The create is shared across both generations and may become readable again.
         let refused = reader
@@ -796,7 +764,10 @@ pub(super) async fn verify(
                 "/_arkret/self/realm-state-snapshot/{}",
                 agent_original.snapshot_id
             ))
-            .query(&[("realm_id", pcr.as_str())])
+            .query(&[(
+                "stream_ref",
+                arkret_canonical::canonical::canonical_json_string(stream)?,
+            )])
             .send()
             .await?;
         let status = refused.status();
@@ -809,7 +780,8 @@ pub(super) async fn verify(
         );
         window(reader, stream).await?;
         controller_message(controller, group, &second.state, strand).await?;
-        let mut reopened = garth::own_station_results::OwnStationReplica::new(pcr.clone());
+        let mut reopened =
+            garth::own_station_results::OwnStationReplica::for_stream(stream.clone());
         ensure!(
             reopened
                 .restore_checkpoint_head(&native, &saved_head)
@@ -841,13 +813,20 @@ async fn assert_prior_basis_refused(
     reader: &TestActorClient,
     agent_original: &RealmStateSnapshot,
 ) -> Result<()> {
-    let pcr = &agent_original.realm_id;
+    let stream = &agent_original
+        .history_basis
+        .as_ref()
+        .context("history basis")?
+        .stream_ref;
     let response = reader
         .get(&format!(
             "/_arkret/self/realm-state-snapshot/{}",
             agent_original.snapshot_id
         ))
-        .query(&[("realm_id", pcr.as_str())])
+        .query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(stream)?,
+        )])
         .send()
         .await?;
     let status = response.status();

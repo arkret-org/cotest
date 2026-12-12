@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::events_payloads::CapabilityRelinquishPayload;
 use arkret_models_collaboration::governance::authorization::EffectiveGrantSnapshot;
-use arkret_wire::{CurrentRevision, ErrorCode, RealmCommitId};
+use arkret_wire::{CurrentRevision, ErrorCode, StreamCommitId};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -20,8 +20,8 @@ pub const CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT: &str =
 pub const FIXTURE: &str = "capability-relinquish-authoring-fixture.json";
 
 const VECTOR_ID: &str = "ak.vector.capability.relinquish_authoring_basis.v1";
-const COMMIT: &str = "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4";
-const NEXT_COMMIT: &str = "ak:realm_commit:AQPhm6Di_JMyu-JM932ww_EvyQU0dIIEO2ykFmYb9nD5";
+const COMMIT: &str = "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4";
+const NEXT_COMMIT: &str = "ak:stream_commit:AQPhm6Di_JMyu-JM932ww_EvyQU0dIIEO2ykFmYb9nD5";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,7 +51,7 @@ struct CapabilityCell {
 }
 
 impl CapabilityCell {
-    fn compare_and_swap(&mut self, expected: &RealmCommitId) -> bool {
+    fn compare_and_swap(&mut self, expected: &StreamCommitId) -> bool {
         if &self.revision.commit_id != expected {
             return false;
         }

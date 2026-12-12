@@ -1359,7 +1359,7 @@ def actor_private(evidence):
             original["route"]["route_value"] == event["payload"] and original["route"]["revoked"] is True and
             original["route"]["accepted_event_id"] == event["event_id"] == evidence["response"]["accepted_event_id"] and
             original["route"]["revision"] == evidence["response"]["revision"] == 1 and
-            original["shared_events"] == original["realm_commits"] == 0,
+            original["shared_events"] == original["stream_commits"] == 0,
             "private tombstone has no real CAS or leaked into shared history")
     require(evidence["device_authorization"]["event"]["actor_id"] == event["actor_id"],
             "private write used another accepted Account's Device")
@@ -1999,7 +1999,7 @@ def call_invitation(evidence):
             evidence["wrong_before"] == evidence["wrong_after"],
             "inviter obtained private admission or unauthorized source changed holder footprint")
     require(evidence["before"] == evidence["after"] and evidence["negative_before"] == evidence["negative_after"] and
-            all(value["canonical_events"] and value["realm_commits"] for value in evidence["before"]),
+            all(value["canonical_events"] and value["stream_commits"] for value in evidence["before"]),
             "invitation ACK or rejection changed native canonical/current/Consent facts")
 
 
@@ -2141,8 +2141,8 @@ def push_gateway(evidence):
     rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"device_id":device,"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     require(evidence["revoked_notify"] == rejected, "revoked target remained dispatchable")
     push_gateway_actual(evidence, "revoked_notify_exchange", notify_operation, notify, rejected)
-    require(all(initial[table] == evidence["after_revive"][table] for table in ("canonical_events","realm_commits","pcr_device_authorization_current_states")) and
-            initial["canonical_events"] and initial["realm_commits"], "service-local push effects changed governance/Device authority originals")
+    require(all(initial[table] == evidence["after_revive"][table] for table in ("canonical_events","stream_commits","pcr_device_authorization_current_states")) and
+            initial["canonical_events"] and initial["stream_commits"], "service-local push effects changed governance/Device authority originals")
 
 
 def applet_managed_configuration(evidence):

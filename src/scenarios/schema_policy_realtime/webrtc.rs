@@ -34,10 +34,12 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         carol
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
-                realm_id: RealmId::new(realm_id.clone())?,
+                scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&carol, &carol_core)?,
-                device_id: DeviceId::new(carol.device_id.clone())?,
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: DeviceId::new(carol.device_id.clone())?,
+                },
                 mode: MediaIceMode::P2p,
             }),
         StatusCode::FORBIDDEN,
@@ -64,10 +66,12 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         alice
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
-                realm_id: RealmId::new(realm_id.clone())?,
+                scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&carol, &carol_core)?,
-                device_id: DeviceId::new(alice.device_id.clone())?,
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: DeviceId::new(alice.device_id.clone())?,
+                },
                 mode: MediaIceMode::P2p,
             }),
         StatusCode::BAD_REQUEST,
@@ -79,10 +83,12 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         alice
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
-                realm_id: RealmId::new(realm_id.clone())?,
+                scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
                 actor_id: account_actor(&alice, &alice_core)?,
-                device_id: DeviceId::new(alice.device_id.clone())?,
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: DeviceId::new(alice.device_id.clone())?,
+                },
                 mode: MediaIceMode::P2p,
             }),
         StatusCode::OK,
@@ -143,10 +149,12 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     // The same authenticated leg must receive independent signed credentials
     // for simultaneous requests, even before a Call has been established.
     let repeated = MediaIceConfigurationRequestBody {
-        realm_id: RealmId::new(realm_id.clone())?,
+        scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
         call_id: CallId::new(call_id)?,
         actor_id: account_actor(&alice, &alice_core)?,
-        device_id: DeviceId::new(alice.device_id.clone())?,
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: DeviceId::new(alice.device_id.clone())?,
+        },
         mode: MediaIceMode::P2p,
     };
     let issue = || {
@@ -181,7 +189,8 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         let (expiry, tag) = username.split_once(':').unwrap();
         assert_eq!(
             expiry.parse::<i64>()?,
-            (outcome.issued_at + chrono::Duration::milliseconds(i64::try_from(outcome.ttl_ms)?)).timestamp()
+            (outcome.issued_at + chrono::Duration::milliseconds(i64::try_from(outcome.ttl_ms)?))
+                .timestamp()
         );
         let tag = tag.strip_prefix("ak_pseudonym_call_").unwrap();
         assert_eq!(
@@ -217,7 +226,9 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     )
     .await?;
     let mut foreign_device = repeated.clone();
-    foreign_device.device_id = DeviceId::new(carol.device_id.clone())?;
+    foreign_device.endpoint = arkret_wire::EndpointId::Device {
+        device_id: DeviceId::new(carol.device_id.clone())?,
+    };
     expect_api_error(
         alice
             .post("/_arkret/self/rtc/ice-config")
@@ -231,10 +242,12 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         alice
             .post("/_arkret/self/rtc/ice-config")
             .json(&MediaIceConfigurationRequestBody {
-                realm_id: RealmId::new(realm_id.clone())?,
+                scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new("ak:call:AYVFZWhohYwHaEnPNmKhgMBK35WYy2igGfoeZIIOtwAy")?,
                 actor_id: account_actor(&alice, &alice_core)?,
-                device_id: DeviceId::new(alice.device_id.clone())?,
+                endpoint: arkret_wire::EndpointId::Device {
+                    device_id: DeviceId::new(alice.device_id.clone())?,
+                },
                 mode: MediaIceMode::Turn,
             }),
         StatusCode::OK,

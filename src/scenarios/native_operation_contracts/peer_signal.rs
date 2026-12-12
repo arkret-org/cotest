@@ -12,7 +12,7 @@ async fn history(database: &str, realm: &RealmId) -> Result<Value> {
     let realm = realm.to_string();
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY pk),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY commit_id),'[]'::jsonb) FROM realm_commits c WHERE realm_id=$1)", &[&realm])?;
+        let row = db.query_one("SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY pk),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY commit_id),'[]'::jsonb) FROM stream_commits c WHERE realm_id=$1)", &[&realm])?;
         Ok(json!({"events":row.get::<_,Value>(0),"commits":row.get::<_,Value>(1)}))
     }).await?
 }
@@ -31,7 +31,7 @@ pub(super) async fn exercise(
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
-    let head = snapshot.visible_stream_heads.iter().find(|head| matches!(&head.stream_ref, arkret_wire::CommitStreamRef::Realm { realm_id } if realm_id == realm)).context("actual Signal Realm head")?;
+    let head = snapshot.visible_stream_heads.iter().find(|head| matches!(&head.stream_ref, arkret_wire::StreamRef::Realm { realm_id } if realm_id == realm)).context("actual Signal Realm head")?;
     let strand = alice.client.default_strand_id(realm.as_str())?;
     let mut stream = bob.client.sdk().signal_subscribe_frames().await?;
     ensure!(

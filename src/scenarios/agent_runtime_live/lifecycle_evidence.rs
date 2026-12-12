@@ -80,7 +80,7 @@ async fn accepted(
     url: &str,
     action: &str,
     expected: AgentLifecycleState,
-) -> Result<(Vec<u8>, arkret_wire::RealmCommit)> {
+) -> Result<(Vec<u8>, arkret_wire::StreamCommit)> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
     let (event, bytes) = request(controller, agent, action)?;
     let outcome: arkret_wire::AuthoritySubmitResponseBody = serde_json::from_value(
@@ -111,13 +111,14 @@ async fn accepted(
         })
         .context("original lifecycle Event was not persisted")?;
     let original: Event = serde_json::from_value(persisted["envelope"].clone())?;
-    let covering = after["realm_commits"]
+    let covering = after["stream_commits"]
         .as_array()
         .context("accepted Commits")?
         .iter()
         .find(|row| row["commit_json"]["event_ref"].as_str() == Some(event.event_id.as_str()))
         .context("original lifecycle Event has no covering Commit")?;
-    let commit: arkret_wire::RealmCommit = serde_json::from_value(covering["commit_json"].clone())?;
+    let commit: arkret_wire::StreamCommit =
+        serde_json::from_value(covering["commit_json"].clone())?;
     ensure!(returned == commit);
     commit.validate_content_address()?;
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
@@ -125,11 +126,11 @@ async fn accepted(
         original == event
             && commit.event_ref == event.event_id
             && commit.stream_ref
-                == (arkret_wire::CommitStreamRef::Realm {
+                == (arkret_wire::StreamRef::Realm {
                     realm_id: agent.agent_pcr.clone()
                 })
     );
-    for table in ["canonical_events", "realm_commits"] {
+    for table in ["canonical_events", "stream_commits"] {
         ensure!(
             after[table].as_array().context("accepted rows")?.len()
                 == before[table].as_array().context("original rows")?.len() + 1,
@@ -144,10 +145,7 @@ async fn accepted(
             .readiness
             .blockers
             .iter()
-            .all(|blocker| matches!(
-                blocker,
-                AgentReadinessBlocker::RuntimeKeyMissing | AgentReadinessBlocker::PairingOpen
-            ))
+            .all(|blocker| matches!(blocker, AgentReadinessBlocker::RuntimeKeyMissing))
     );
     ensure!(current.agent.presence.refresh_at <= current.agent.presence.expires_at);
     println!(
@@ -160,7 +158,7 @@ async fn replay_lifecycle(
     controller: &TestActorClient,
     agent: &AgentRuntimeSession,
     url: &str,
-    original: &(Vec<u8>, arkret_wire::RealmCommit),
+    original: &(Vec<u8>, arkret_wire::StreamCommit),
     current: AgentLifecycleState,
     action: &str,
 ) -> Result<()> {
@@ -427,7 +425,7 @@ fn registry_bindings() -> Result<()> {
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-        ServiceOperationId::SELF_AGENT_SIDECAR_COMMAND_ENSURE_V1,
+        ServiceOperationId::SELF_SIDECAR_COMMAND_ENSURE_V1,
     ] {
         let descriptor = ServiceOperationId::from_wire(token)
             .context("registered SDK operation")?

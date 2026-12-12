@@ -2590,7 +2590,7 @@ async fn consent_commit_count(context: &ConsentCallContext) -> Result<i64> {
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
         Ok(db
             .query_one(
-                "SELECT count(*) FROM realm_commits WHERE realm_id=$1",
+                "SELECT count(*) FROM stream_commits WHERE realm_id=$1",
                 &[&realm],
             )?
             .get(0))

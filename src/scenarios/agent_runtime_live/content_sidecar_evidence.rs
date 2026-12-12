@@ -80,7 +80,7 @@ async fn diagnose_first_mode_failure(
             let row = cut.query_one(
                 "WITH prefix AS (
                     SELECT commit_id,stream_position,governance_generation,event_pk
-                    FROM realm_commits
+                    FROM stream_commits
                     WHERE realm_id=$1 AND stream_ref=jsonb_build_object('kind','realm','realm_id',$1)
                 )
                 SELECT txid_current_snapshot()::text,
@@ -132,7 +132,7 @@ async fn diagnose_first_mode_failure(
         ExactCurrentStateSelector,
     };
     let request = ExactCurrentStateReadRequestBody {
-        realm_id: realm.clone(),
+        stream_ref:arkret_wire::StreamRef::Realm{realm_id:realm.clone()},
         selector: ExactCurrentStateSelector::AgentInteraction(
             arkret_models_collaboration::agent_interaction::AgentInteractionExactCurrentSelector::new(
                 agent.clone(),
@@ -147,6 +147,7 @@ async fn diagnose_first_mode_failure(
     .await
     {
         let (kind, head) = match outcome {
+            ExactCurrentStateReadResponseBody::MemberCleanupBasis { .. } => return,
             ExactCurrentStateReadResponseBody::Present {
                 effective_stream_head,
                 ..
@@ -165,7 +166,7 @@ async fn diagnose_first_mode_failure(
     use std::io::Write as _;
     let _ = writeln!(
         std::io::stderr().lock(),
-        "[agent-sidecar-mode-diagnostic] {diagnostic}"
+        "[sidecar-mode-diagnostic] {diagnostic}"
     );
 }
 
@@ -226,73 +227,27 @@ async fn other_controller_content(
         key: principal.device_signing_key.clone(),
         authorize_event_id: principal.founding_authorize_event_id.clone(),
     };
-    let operation = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-        .map_err(anyhow::Error::msg)?;
-    let prepare = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: operation.clone(),
-        idempotency_key: IdempotencyKey::new(format!("other-prepare-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        source_realm_id: realm.clone(),
-        controller_account_id: account.clone(),
-        context_ref: SidecarContextRef::Strand {
-            strand_id: strand.clone(),
-        },
-    });
-    let SidecarEnsureResponseBody::PreparedNew(prepared) = client
-        .sdk()
-        .agent_sidecar_ensure(&client.verify_publication(prepare)?)
-        .await?
-    else {
-        bail!("new independent Sidecar required")
-    };
-    let create = client.sign_prepared_contact_event(
-        &prepared.create_event_draft,
-        arkret_wire::EventKind::SidecarCreate.as_str(),
-    )?;
-    let attach = client.sign_prepared_contact_event(
-        &prepared.context_attach_event_draft,
-        arkret_wire::EventKind::SidecarContextAttach.as_str(),
-    )?;
-    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
-        phase: SidecarEnsureCommitPhase::Commit,
-        operation_id: operation,
-        idempotency_key: IdempotencyKey::new(format!("other-commit-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        reservation_handle: prepared.reservation_handle,
-        create_event: create,
-        context_attach_event: attach,
-    });
-    let SidecarEnsureResponseBody::Accepted(accepted) = client
-        .sdk()
-        .agent_sidecar_ensure(&client.verify_publication(request.clone())?)
-        .await?
-    else {
-        bail!("independent Sidecar acceptance required")
-    };
-    let sidecar = accepted.sidecar_id;
+    let (_, sidecar) = ensure_controller_sidecar(&client, &account, &realm, &strand).await?;
     let source_realm = realm;
-    let realm = &principal.pcr_realm_id;
-    let view = client.sdk().agent_sidecar_get(&sidecar).await?;
+    let realm = &source_realm;
+    let view = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
         view.sidecar.controller_account_id == account
-            && view.sidecar.realm_id == *realm
+            && &view.sidecar.source_realm_id == *realm
             && view.sidecar.source_realm_id == *source_realm
-            && view.desired_agent_ids.is_empty()
+            && view.participant_authority.desired_agents.is_empty()
     );
     let scope = ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     ensure!(scope != own_message.scope_ref);
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar,
         None,
         0,
         0,
         0,
-        view.mls_context.participant_authority_digest,
+        view.participant_authority.digest()?,
     )?;
     let mut group = controller
         .mls_identity()?
@@ -332,7 +287,8 @@ async fn other_controller_content(
         crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &genesis.event_id)
             .await?;
     let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: realm.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: genesis.scope_ref.clone(),
         mls_group_id: genesis.scope_ref.canonical_mls_group_id()?,
         target_commit_event_ref: genesis.event_id.clone(),
@@ -416,26 +372,20 @@ async fn other_controller_content(
             ..
         }
     ));
-    let retained = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        idempotency_key: IdempotencyKey::new(format!("departed-prepare-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        source_realm_id: source_realm.clone(),
-        controller_account_id: account,
-        context_ref: SidecarContextRef::Strand {
-            strand_id: strand.clone(),
-        },
-    });
-    let retained = client
-        .sdk()
-        .agent_sidecar_ensure(&client.verify_publication(retained)?)
+    let fresh = client
+        .sidecar_unit(
+            &source_realm,
+            &strand,
+            &format!("departed-{}", unique_uuid7()),
+        )
         .await?;
+    let result = client
+        .sdk()
+        .sidecar_ensure(&client.verify_publication(fresh)?)
+        .await;
     ensure!(
-        matches!(retained, SidecarEnsureResponseBody::PreparedExisting(existing)
-        if existing.sidecar_id == view.sidecar.id),
-        "project departure lost the owner's established private context"
+        result.is_err(),
+        "departed controller could ensure a new context"
     );
     ensure!(
         read.sdk()
@@ -458,17 +408,15 @@ async fn advance_epoch_material(
     agent_group: &mut arkret::ArkretMlsGroup,
     scope: &ScopeRef,
 ) -> Result<arkret_wire::CommittedEventFullView> {
-    let ScopeRef::Sidecar {
-        realm_id,
-        sidecar_id,
-    } = scope
-    else {
+    let ScopeRef::Sidecar { sidecar_id } = scope else {
         bail!("native Sidecar scope required")
     };
     let snapshot = controller
         .client
         .sdk()
-        .realm_state_snapshot_head(realm_id)
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Sidecar {
+            sidecar_id: sidecar_id.clone(),
+        })
         .await?;
     let base: arkret_wire::MlsGroupValue = snapshot
         .current_state_entries
@@ -486,23 +434,28 @@ async fn advance_epoch_material(
         })
         .context("current Sidecar epoch")??;
     ensure!(base.epoch == 1 && group.epoch() == 1 && agent_group.epoch() == 1);
-    let view = controller
-        .client
-        .sdk()
-        .agent_sidecar_get(sidecar_id)
-        .await?;
+    let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
     ensure!(
-        view.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-            && view.effective_agent_ids == vec![agent.agent_account.principal_id.clone()]
+        view.participant_authority
+            .desired_agents
+            .iter()
+            .map(|entry| &entry.agent_account_id)
+            .collect::<Vec<_>>()
+            == vec![&agent.agent_account]
+            && view
+                .effective_endpoints
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account]
     );
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        realm_id.clone(),
         sidecar_id.clone(),
         Some(base.current_mls_commit_event_ref.clone()),
         base.epoch,
         base.epoch + 1,
         base.current_key_access_revision,
-        view.mls_context.participant_authority_digest,
+        view.participant_authority.digest()?,
     )?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
     let (payload, material) =
@@ -516,7 +469,7 @@ async fn advance_epoch_material(
     let mut event = controller
         .client
         .author_event(
-            realm_id.as_str(),
+            view.sidecar.source_realm_id.as_str(),
             "ak.mls.commit",
             serde_json::to_value(payload)?,
         )
@@ -579,7 +532,8 @@ async fn advance_epoch_material(
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            realm_id: realm_id.clone(),
+            installation_nonce: None,
+            full_manifest_digest: None,
             effective_scope: scope.clone(),
             mls_group_id: scope.canonical_mls_group_id()?,
             target_commit_event_ref: event.event_id.clone(),
@@ -630,7 +584,14 @@ pub(super) async fn controller_message(
     // leaf. It carries no authority-root reference from the housing PCR.
     let mut event = crate::harness::event_envelope_with_signing_identity(
         &controller.client.actor,
-        scope.realm_id().as_str(),
+        controller
+            .client
+            .sdk()
+            .sidecar_get(scope.sidecar_id().context("private message")?)
+            .await?
+            .sidecar
+            .source_realm_id
+            .as_str(),
         "ak.message.create",
         json!({"strand_id":strand,"track_name":"discussion","content":content}),
         controller.key.to_bytes(),
@@ -793,14 +754,13 @@ impl JoinObserver for PendingPayload<'_> {
             )?;
             let welcome = &mut invalid.welcomes[0];
             if kind == "wrong_endpoint" {
-                welcome.recipient_endpoint =
-                    arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
-                        verification_method: DidUrl::new(format!(
-                            "{}#not-the-current-endpoint",
-                            agent.agent_did
-                        ))
-                        .map_err(anyhow::Error::msg)?,
-                    };
+                welcome.recipient_endpoint = arkret_wire::EndpointId::AgentRuntime {
+                    verification_method: DidUrl::new(format!(
+                        "{}#not-the-current-endpoint",
+                        agent.agent_did
+                    ))
+                    .map_err(anyhow::Error::msg)?,
+                };
             } else {
                 let identity = arkret::ArkretMlsIdentity::new_agent(
                     ActorId::account(agent.agent_account.clone()),
@@ -908,7 +868,7 @@ impl JoinObserver for PendingPayload<'_> {
                 crate::scenarios::mls_lifecycle_live::recipient_welcomes(self.read).await?;
             ensure!(queued.is_empty(), "rejected {kind} supplied a Welcome");
             println!(
-                "[agent-sidecar-lineage] rejected={kind} real_controller_signature=1 real_add_and_claim=1 full_business_footprint_unchanged=1 no_welcome_delivered=1"
+                "[sidecar-lineage] rejected={kind} real_controller_signature=1 real_add_and_claim=1 full_business_footprint_unchanged=1 no_welcome_delivered=1"
             );
         }
         Ok(())
@@ -926,14 +886,15 @@ impl JoinObserver for PendingPayload<'_> {
         let ScopeRef::Sidecar { sidecar_id, .. } = &accepted.event.scope_ref else {
             bail!("Sidecar required")
         };
-        let view = controller
-            .client
-            .sdk()
-            .agent_sidecar_get(sidecar_id)
-            .await?;
+        let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            view.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-                && view.effective_agent_ids.is_empty()
+            view.participant_authority
+                .desired_agents
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account]
+                && view.effective_endpoints.is_empty()
         );
         let (event, _) = controller_message(controller, group, accepted, self.strand).await?;
         crate::harness::expect_api_error(
@@ -946,7 +907,6 @@ impl JoinObserver for PendingPayload<'_> {
         )
         .await?;
         let scan = arkret_wire::StreamScanRequestBody {
-            realm_id: accepted.event.realm_id.clone(),
             stream_ref: accepted.commit.stream_ref.clone(),
             direction: arkret_wire::StreamScanDirection::Before(None),
             limit: 1,
@@ -966,7 +926,7 @@ impl JoinObserver for PendingPayload<'_> {
             .await?;
         *self.pending_message.lock().unwrap() = Some(original);
         println!(
-            "[agent-sidecar-pending] actual_accepted_add=1 actual_delivered_welcome=1 durable_local_state=1 consume_not_yet_sent=1 desired_not_effective=1 payload_refused=1"
+            "[sidecar-pending] actual_accepted_add=1 actual_delivered_welcome=1 durable_local_state=1 consume_not_yet_sent=1 desired_not_effective=1 payload_refused=1"
         );
         let write_only = self
             .actions
@@ -978,7 +938,7 @@ impl JoinObserver for PendingPayload<'_> {
             self.deployment,
             agent,
             &write_only,
-            &accepted.event.realm_id,
+            &view.sidecar.source_realm_id,
         )
         .await?;
         ensure!(
@@ -997,7 +957,7 @@ impl JoinObserver for PendingPayload<'_> {
                 .is_empty()
         );
         let material = arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody {
-            realm_id:accepted.event.realm_id.clone(), effective_scope:accepted.event.scope_ref.clone(),
+             effective_scope:accepted.event.scope_ref.clone(),
             mls_group_id:accepted.event.scope_ref.canonical_mls_group_id()?, epoch:Default::default(),
             group_state_event_id:self.genesis.event_id.clone(), caller_actor_id:ActorId::account(agent.agent_account.clone()),
             target_commit_event_ref:accepted.event.event_id.clone(),target_epoch:1,
@@ -1047,7 +1007,7 @@ impl JoinObserver for PendingPayload<'_> {
                 self.deployment,
                 agent,
                 self.actions,
-                &accepted.event.realm_id,
+                &view.sidecar.source_realm_id,
             )
             .await?;
             ensure!(
@@ -1106,22 +1066,24 @@ impl JoinObserver for PendingPayload<'_> {
             )
             .await?;
         }
-        let still_pending = controller
-            .client
-            .sdk()
-            .agent_sidecar_get(sidecar_id)
-            .await?;
+        let still_pending = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            still_pending.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-                && still_pending.effective_agent_ids.is_empty()
+            still_pending
+                .participant_authority
+                .desired_agents
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account]
+                && still_pending.effective_endpoints.is_empty()
         );
         if self.read_positive_only {
             println!(
-                "[agent-sidecar-pending-read] actual_read_only_material=1 original_genesis_target_refused=1 exact_add_target_allowed=1 write_only_welcome_read_refused=1 queued_original_retained=1 native_private_reply_authority=1 business_write_fixture_not_executed=1"
+                "[sidecar-pending-read] actual_read_only_material=1 original_genesis_target_refused=1 exact_add_target_allowed=1 write_only_welcome_read_refused=1 queued_original_retained=1 native_private_reply_authority=1 business_write_fixture_not_executed=1"
             );
         } else {
             println!(
-                "[agent-sidecar-pending-grant] actual_write_only_ceiling=1 same_queued_welcome_read_positive=1 write_does_not_read_welcome=1 queued_original_retained=1 read_and_write_ceiling_for_payload=1 valid_agent_ciphertext_durable_before_attempt=1 effective_missing_write_refused=1 effective_conflict_409=1 no_committed_original=1 pending_endpoint_still_ineffective=1"
+                "[sidecar-pending-grant] actual_write_only_ceiling=1 same_queued_welcome_read_positive=1 write_does_not_read_welcome=1 queued_original_retained=1 read_and_write_ceiling_for_payload=1 valid_agent_ciphertext_durable_before_attempt=1 effective_missing_write_refused=1 effective_conflict_409=1 no_committed_original=1 pending_endpoint_still_ineffective=1"
             );
         }
         Ok(())
@@ -1156,13 +1118,13 @@ pub async fn run_agent_content_sidecar_read_production() -> Result<()> {
     crate::harness::heap_future(|| run_sidecar_production(SidecarCase::LocalRead)).await
 }
 
-async fn join_controller_agent(
+pub(crate) async fn join_controller_agent(
     client: &TestActorClient,
     controller: &AccountId,
     realm: &RealmId,
     generation: EventId,
     agent_account: &AccountId,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let mut membership = MembershipPayload::join(
         realm.clone(),
         ActorId::account(agent_account.clone()),
@@ -1350,9 +1312,9 @@ async fn verify_queued_history_loss(
                  WHERE s.realm_id=$1 AND snapshot_json->>'purpose'='stream_history'
                  AND snapshot_json->'history_basis'->'account_id'=$2 AND snapshot_json->'history_basis'->'stream_ref'=$3
                  ORDER BY i.issued_at DESC,s.snapshot_id LIMIT 1),
-                jsonb_build_object('head',(SELECT commit_id FROM realm_commits WHERE realm_id=$1 AND stream_ref=$3 ORDER BY stream_position DESC LIMIT 1),
+                jsonb_build_object('head',(SELECT commit_id FROM stream_commits WHERE realm_id=$1 AND stream_ref=$3 ORDER BY stream_position DESC LIMIT 1),
                 'anchors',(SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY a.stream_key),'[]'::jsonb)
-                  FROM replica_stream_anchors a JOIN realm_commits c ON c.commit_id=a.join_commit_id
+                  FROM replica_stream_anchors a JOIN stream_commits c ON c.commit_id=a.join_commit_id
                   WHERE a.realm_id=$1 AND c.stream_ref=$3))",
                 &[&realm,&member,&stream])?;
             Ok((
@@ -1365,7 +1327,12 @@ async fn verify_queued_history_loss(
     ensure!(
         reader
             .sdk()
-            .realm_state_snapshot_by_ref(realm, &original.0.snapshot_id)
+            .realm_state_snapshot_by_ref(
+                &arkret_wire::StreamRef::Realm {
+                    realm_id: realm.clone()
+                },
+                &original.0.snapshot_id
+            )
             .await?
             == original.0,
         "the original narrow snapshot must be held and readable before departure"
@@ -1466,7 +1433,13 @@ async fn verify_queued_history_loss(
                 "/_arkret/self/realm-state-snapshot/{}",
                 original.0.snapshot_id
             ))
-            .query(&[("realm_id", realm.as_str())]),
+            .query(&[(
+                "stream_ref",
+                arkret_canonical::canonical::canonical_json_string(
+                    &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
+                )
+                .expect("serializable Realm stream"),
+            )]),
         StatusCode::SERVICE_UNAVAILABLE,
         arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE,
     )
@@ -1612,17 +1585,17 @@ pub(super) async fn recover_on_new_device(
         .await?;
     ensure!(backup.custody_authorization_ref.as_ref() == custody.map(|(_, reference)| reference));
     match &producer.endpoint {
-        arkret_wire::MlsWelcomeRecipientEndpoint::Device { .. } => {
+        arkret_wire::EndpointId::Device { .. } => {
             ensure!(
                 backup.signature_proof.device_authorize_event_id.as_ref()
                     == Some(&producer.authorization_event_ref)
             );
         }
-        arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        arkret_wire::EndpointId::AgentRuntime {
             verification_method,
         } => {
             ensure!(
-                backup.actor_id == producer.actor_id
+                backup.actor_id == ActorId::account(challenge.account_id.clone())
                     && backup.signature_proof.verification_method == *verification_method
                     && backup
                         .signature_proof
@@ -1956,55 +1929,22 @@ pub(crate) async fn ensure_controller_sidecar(
     account: &AccountId,
     source_realm: &RealmId,
     strand: &arkret_wire::StrandId,
-) -> Result<(SidecarEnsureRequestBody, SidecarEnsureAcceptedResponseBody)> {
-    let operation = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-        .map_err(anyhow::Error::msg)?;
-    let prepare = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: operation.clone(),
-        idempotency_key: IdempotencyKey::new(format!("sidecar-prepare-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        source_realm_id: source_realm.clone(),
-        controller_account_id: account.clone(),
-        context_ref: SidecarContextRef::Strand {
-            strand_id: strand.clone(),
-        },
-    });
-    let SidecarEnsureResponseBody::PreparedNew(prepared) = client
+) -> Result<(SidecarEnsureRequestBody, arkret_wire::SidecarId)> {
+    let request = client
+        .sidecar_unit(source_realm, strand, &format!("sidecar-{}", unique_uuid7()))
+        .await?;
+    ensure!(request.create_event.actor_id.as_account_id() == Some(account));
+    let outcome = client
         .sdk()
-        .agent_sidecar_ensure(&client.verify_publication(prepare)?)
-        .await
-        .context("prepare the controller Sidecar and context")?
-    else {
-        bail!("Sidecar new preparation required")
-    };
-    let create = client.sign_prepared_contact_event(
-        &prepared.create_event_draft,
-        arkret_wire::EventKind::SidecarCreate.as_str(),
-    )?;
-    let attach = client.sign_prepared_contact_event(
-        &prepared.context_attach_event_draft,
-        arkret_wire::EventKind::SidecarContextAttach.as_str(),
-    )?;
-    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
-        phase: SidecarEnsureCommitPhase::Commit,
-        operation_id: operation,
-        idempotency_key: IdempotencyKey::new(format!("sidecar-commit-{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        reservation_handle: prepared.reservation_handle,
-        create_event: create.clone(),
-        context_attach_event: attach,
-    });
-    let signed_request = client.verify_publication(request.clone())?;
-    let sdk = client.sdk();
-    let outcome = sdk
-        .agent_sidecar_ensure(&signed_request)
-        .await
-        .context("H atomically accepts create and attach")?;
-    let SidecarEnsureResponseBody::Accepted(accepted) = outcome else {
-        bail!("Sidecar acceptance required")
-    };
-    Ok((request, accepted))
+        .sidecar_ensure(&client.verify_publication(request.clone())?)
+        .await?;
+    outcome.validate_for_request(&request)?;
+    ensure!(matches!(
+        outcome,
+        SidecarEnsureResponseBody::Committed { .. }
+    ));
+    let id = arkret_wire::SidecarId::from_event_id(&request.create_event.event_id);
+    Ok((request, id))
 }
 
 async fn exercise_sidecar(
@@ -2077,7 +2017,7 @@ async fn exercise_sidecar(
             known.current_state_entries.iter().any(|row| matches!(row,
                 arkret_wire::CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::Strand { strand_id },
-                    source_stream_ref: arkret_wire::CommitStreamRef::Realm { realm_id }, ..
+                    source_stream_ref: arkret_wire::StreamRef::Realm { realm_id }, ..
                 } if strand_id == &strand && realm_id == &realm
             )),
             "the owner's G snapshot must actually identify the ordinary project Strand"
@@ -2199,7 +2139,6 @@ async fn exercise_sidecar(
                 .await
                 .context("issue the project Agent's read-only session")?;
         let query = arkret_wire::StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: commit.stream_ref.clone(),
             direction: arkret_wire::StreamScanDirection::After(None),
             limit: 100,
@@ -2233,27 +2172,22 @@ async fn exercise_sidecar(
         )
         .await;
     }
-    let source_realm = realm;
-    let realm = principal.pcr_realm_id.clone();
-    let (request, accepted) =
+    let source_realm = realm.clone();
+    let (request, sidecar) =
         ensure_controller_sidecar(client, &deployment.account, &source_realm, &strand).await?;
-    let SidecarEnsureRequestBody::Commit(unit) = &request else {
-        unreachable!()
-    };
+    let unit = &request;
     let create = unit.create_event.clone();
     let attach_id = unit.context_attach_event.event_id.clone();
     if governor.is_some() {
         let replay = client
             .sdk()
-            .agent_sidecar_ensure(&client.verify_publication(request.clone())?)
+            .sidecar_ensure(&client.verify_publication(request.clone())?)
             .await?;
-        ensure!(
-            serde_json::to_value(replay)? == serde_json::to_value(&accepted)?,
-            "exact first ensure replay changed its outcome"
-        );
-        let SidecarEnsureRequestBody::Commit(unit) = &request else {
-            unreachable!()
-        };
+        replay.validate_for_request(&request)?;
+        ensure!(matches!(
+            replay,
+            SidecarEnsureResponseBody::Duplicate { .. }
+        ));
         let mut receipts = Vec::new();
         for original in [&unit.create_event, &unit.context_attach_event] {
             let held = crate::scenarios::human_device_producer_live::wait_for_committed(
@@ -2274,34 +2208,40 @@ async fn exercise_sidecar(
         ensure!(
             receipts[0].authority_ref == receipts[1].authority_ref
                 && receipts[0].governance_generation == receipts[1].governance_generation
-                && receipts[0].stream_ref != receipts[1].stream_ref
-                && receipts[1].stream_position == 0
+                && receipts[0].stream_ref == receipts[1].stream_ref
+                && receipts[0].stream_position == 0
+                && receipts[1].stream_position == 1
+                && receipts[1].previous_commit_ref.as_ref() == Some(&receipts[0].commit_id)
         );
     }
-    let sidecar = accepted.sidecar_id;
     ensure!(sidecar == arkret_wire::SidecarId::from_event_id(&create.event_id));
-    let view = client.sdk().agent_sidecar_get(&sidecar).await?;
+    let view = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
         view.sidecar.id == sidecar
-            && view.sidecar.realm_id == realm
+            && view.sidecar.source_realm_id == source_realm
             && view.sidecar.controller_account_id == deployment.account
     );
-    ensure!(view.sidecar.source_realm_id == source_realm && view.desired_agent_ids.is_empty());
-    let mut enroll = client
+    ensure!(
+        view.sidecar.source_realm_id == source_realm
+            && view.participant_authority.desired_agents.is_empty()
+    );
+    let mut membership = MembershipPayload::join(
+        source_realm.clone(),
+        ActorId::account(agent.agent_account.clone()),
+        "Project membership for Sidecar",
+    );
+    membership.agent_controller_binding = Some(AgentControllerMembershipBinding {
+        controller_account_id: deployment.account.clone(),
+        controller_membership_generation_ref: generation.clone(),
+        controller_terminal_event_ref: None,
+    });
+    let enroll = client
         .author_event(
-            realm.as_str(),
-            "ak.sidecar.member.state",
-            json!({"agent_account_id":agent.agent_account,"membership":"join","private_reply_allowed":true}),
+            source_realm.as_str(),
+            "ak.member.state",
+            membership.to_value()?,
         )
         .await?;
-    enroll.scope_ref = ScopeRef::Sidecar {
-        realm_id: realm.clone(),
-        sidecar_id: sidecar.clone(),
-    };
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut enroll,
-        controller.key.to_bytes(),
-    )?;
     let enrolled = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         client,
         &deployment.account,
@@ -2313,11 +2253,16 @@ async fn exercise_sidecar(
         &enrolled,
         &deployment.station,
     )?;
-    let view = client.sdk().agent_sidecar_get(&sidecar).await?;
+    let view = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        view.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-            && view.effective_agent_ids.is_empty()
-            && view.mls_context.mls_group_id.is_none()
+        view.participant_authority
+            .desired_agents
+            .iter()
+            .map(|entry| &entry.agent_account_id)
+            .collect::<Vec<_>>()
+            == vec![&agent.agent_account]
+            && view.effective_endpoints.is_empty()
+            && view.mls_context.is_none()
     );
     let read_actions = actions
         .iter()
@@ -2340,17 +2285,15 @@ async fn exercise_sidecar(
     );
     agent.runtime = read.clone();
     let scope = ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         None,
         0,
         0,
         0,
-        view.mls_context.participant_authority_digest,
+        view.participant_authority.digest()?,
     )?;
     let mut group = controller
         .mls_identity()?
@@ -2498,7 +2441,7 @@ async fn exercise_sidecar(
                 == vec![plaintext, response_bytes],
             "new device could not recover the original private request and reply"
         );
-        let restored = second.sdk().agent_sidecar_get(&sidecar).await?;
+        let restored = second.sdk().sidecar_get(&sidecar).await?;
         ensure!(restored.sidecar == view.sidecar);
         let held_attach = second.sdk().committed_event_get(&attach_id).await?;
         ensure!(held_attach.reducer_input().is_some_and(
@@ -2640,7 +2583,6 @@ async fn exercise_sidecar(
             .clone()
             .context("pending controller business original was not retained")?;
         let query = arkret_wire::StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: state.commit.stream_ref.clone(),
             direction: arkret_wire::StreamScanDirection::After(None),
             limit: 100,
@@ -2669,7 +2611,7 @@ async fn exercise_sidecar(
             "effective Agent exact GET changed the scanned original"
         );
         println!(
-            "[agent-sidecar-effective-read] actual_coauth=1 original_signed_claim=1 actual_add_and_welcome=1 durable_mls_state=1 signed_consume=1 effective_endpoint=1 fresh_read_only_session=1 no_literal_read_or_write_grant=1 pending_controller_original_refused=1 same_historical_event_and_commit_received_by_scan=1 exact_get_matches_scan=1 business_write_not_executed=1 decryption_not_claimed=1"
+            "[sidecar-effective-read] actual_coauth=1 original_signed_claim=1 actual_add_and_welcome=1 durable_mls_state=1 signed_consume=1 effective_endpoint=1 fresh_read_only_session=1 no_literal_read_or_write_grant=1 pending_controller_original_refused=1 same_historical_event_and_commit_received_by_scan=1 exact_get_matches_scan=1 business_write_not_executed=1 decryption_not_claimed=1"
         );
         return Ok(());
     }
@@ -2700,7 +2642,7 @@ async fn exercise_sidecar(
         arkret::mls::encrypted_envelope_to_payload_with_verified_header(&envelope, header)?;
     ensure!(agent_group.decrypt_payload(&payload)? == plaintext);
     println!(
-        "[agent-sidecar-content] actual_coauth=1 no_literal_read_or_write_grant=1 issued_before_mls_ready=1 accepted_add_welcome_claim=1 durable_before_consume=1 pending_payload_refused=1 effective_payload_full_and_decrypted=1 mixed_request_read_only_ceiling=1"
+        "[sidecar-content] actual_coauth=1 no_literal_read_or_write_grant=1 issued_before_mls_ready=1 accepted_add_welcome_claim=1 durable_before_consume=1 pending_payload_refused=1 effective_payload_full_and_decrypted=1 mixed_request_read_only_ceiling=1"
     );
     let enrolled_original = client.sdk().committed_event_get(&enroll.event_id).await?;
     ensure!(enrolled_original.reducer_input() == Some(&enroll));
@@ -2808,16 +2750,10 @@ async fn exercise_sidecar(
         ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
     };
     let mode_generation = future_state.commit.governance_generation;
-    join_controller_agent(
-        client,
-        &deployment.account,
-        &source_realm,
-        generation.clone(),
-        &agent.agent_account,
-    )
-    .await?;
     let mode_request = ExactCurrentStateReadRequestBody {
-        realm_id: source_realm.clone(),
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: source_realm.clone(),
+        },
         selector: ExactCurrentStateSelector::AgentInteraction(
             AgentInteractionExactCurrentSelector::new(agent.agent_account.clone()),
         ),
@@ -2887,13 +2823,24 @@ async fn exercise_sidecar(
                     stream_position: mode_commit.stream_position,
                 })
     );
-    let retained = client.sdk().agent_sidecar_get(&sidecar).await?;
+    let retained = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        retained.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-            && retained.effective_agent_ids == vec![agent.agent_account.principal_id.clone()],
+        retained
+            .participant_authority
+            .desired_agents
+            .iter()
+            .map(|entry| &entry.agent_account_id)
+            .collect::<Vec<_>>()
+            == vec![&agent.agent_account]
+            && retained
+                .effective_endpoints
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account],
         "mode changed Sidecar roster: desired={:?} effective={:?}",
-        retained.desired_agent_ids,
-        retained.effective_agent_ids
+        retained.participant_authority.desired_agents,
+        retained.effective_endpoints
     );
     let basis = crate::harness::content::root_context(
         &fresh_read,
@@ -2916,14 +2863,15 @@ async fn exercise_sidecar(
         basis,
     )
     .await?;
-    let mut leave = client.author_event(realm.as_str(),"ak.sidecar.member.state",json!({
-        "agent_account_id":agent.agent_account, "membership":"leave","predecessor_event_ref":enroll.event_id
-    })).await?;
-    leave.scope_ref = scope.clone();
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut leave,
-        controller.key.to_bytes(),
-    )?;
+    let leave = client
+        .author_event(
+            source_realm.as_str(),
+            "ak.member.state",
+            json!({
+                "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
+            }),
+        )
+        .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         client,
         &deployment.account,
@@ -2931,8 +2879,11 @@ async fn exercise_sidecar(
         &leave,
     )
     .await?;
-    let revoked = client.sdk().agent_sidecar_get(&sidecar).await?;
-    ensure!(revoked.desired_agent_ids.is_empty() && revoked.effective_agent_ids.is_empty());
+    let revoked = client.sdk().sidecar_get(&sidecar).await?;
+    ensure!(
+        revoked.participant_authority.desired_agents.is_empty()
+            && revoked.effective_endpoints.is_empty()
+    );
     let submit = ServiceOperationId::from_wire(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1)
         .context("registered self events operation")?;
     ensure!(
@@ -3001,13 +2952,13 @@ async fn exercise_sidecar(
             == Some(&future_state.event)
     );
     println!(
-        "[agent-sidecar-future] actual_governed_update_epoch_two=1 accepted_lineage_read=1 current_effective_endpoint=1 update_installed_and_durable=1 new_epoch_message_decrypted=1 accepted_desired_loss=1 old_read_ceiling_retained=1 update_material_new_delivery_denied=1 controller_original_retained=1 prior_knowledge_not_retracted=1"
+        "[sidecar-future] actual_governed_update_epoch_two=1 accepted_lineage_read=1 current_effective_endpoint=1 update_installed_and_durable=1 new_epoch_message_decrypted=1 accepted_desired_loss=1 old_read_ceiling_retained=1 update_material_new_delivery_denied=1 controller_original_retained=1 prior_knowledge_not_retracted=1"
     );
     println!(
-        "[agent-sidecar-revoked-welcome] actual_unacked_welcome_present_after_consume=1 exact_scope_and_add=1 accepted_membership_loss=1 old_read_ceiling_retained=1 queued_welcome_new_delivery_denied=1 no_retroactive_knowledge_claim=1"
+        "[sidecar-revoked-welcome] actual_unacked_welcome_present_after_consume=1 exact_scope_and_add=1 accepted_membership_loss=1 old_read_ceiling_retained=1 queued_welcome_new_delivery_denied=1 no_retroactive_knowledge_claim=1"
     );
     println!(
-        "[agent-sidecar-write] accepted_private_enrollment=1 fresh_real_coauth_write_ceiling=1 explicit_agent_message_committed=1 controller_decrypted=1 accepted_private_to_public=1 mode_preserves_roster=1 accepted_agent_leave=1 desired_and_effective_lost=1 old_write_credential_refused=1 required_rotation_checkpoint_denied=1 rejected_event_not_stored=1 enrollment_original_retained=1"
+        "[sidecar-write] accepted_private_enrollment=1 fresh_real_coauth_write_ceiling=1 explicit_agent_message_committed=1 controller_decrypted=1 accepted_private_to_public=1 mode_preserves_roster=1 accepted_agent_leave=1 desired_and_effective_lost=1 old_write_credential_refused=1 required_rotation_checkpoint_denied=1 rejected_event_not_stored=1 enrollment_original_retained=1"
     );
     Ok(())
 }

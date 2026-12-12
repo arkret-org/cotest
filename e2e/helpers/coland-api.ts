@@ -736,7 +736,7 @@ export async function createRealmApi(
   });
 
   // The registered bootstrap is one atomic request; each Event still receives
-  // its own consecutive RealmCommit, with no unit-level ordering artifact.
+  // its own consecutive StreamCommit, with no unit-level ordering artifact.
   const bootstrapEvents = [realmCreateEvent, ...signedEventEnvelopes(bootstrapDrafts)];
   const submission = {
     unit_kind: "ordinary_realm_bootstrap",
@@ -1330,7 +1330,7 @@ export async function acceptPreparedInviteApi(
   const head = prepared.realm_stream_head as CommitStreamHead;
   expect(head.stream_ref).toEqual({ kind: "realm", realm_id: realmId });
   expect(typeof head.stream_position).toBe("number");
-  expect(head.commit_id).toMatch(/^ak:realm_commit:/);
+  expect(head.commit_id).toMatch(/^ak:stream_commit:/);
 
   // The producer authors its own Event against that context. There is no
   // actor frontier to reserve and no predecessor graph to extend.
@@ -2153,7 +2153,7 @@ function eventEnvelopeProof(args: {
 /// Submit one producer-signed Event to its Realm's current governance Station.
 ///
 /// The producer Event carries no position, predecessor or coverage: the Station
-/// supplies all three by returning the `RealmCommit` that admitted it. There is
+/// supplies all three by returning the `StreamCommit` that admitted it. There is
 /// A temporarily unavailable cut is retried with the exact signed submission;
 /// an admission refusal fails immediately without re-authoring the Event.
 export async function submitSignedEventApi(
@@ -2205,7 +2205,7 @@ export async function submitSignedEventApi(
 /// The commit the Station returns must admit the exact Event that was
 /// submitted, into the one stream that Event's scope names.
 ///
-/// `CommitStreamRef` is closed to `realm` / `sidecar`; there is no
+/// `StreamRef` is closed to `realm` / `sidecar`; there is no
 /// Realm-global chain and no Realm-global position, so the only ordering the
 /// outcome may carry is `stream_position` inside `stream_ref`.
 export function assertAuthoritySubmitOutcome(
@@ -2220,7 +2220,7 @@ export function assertAuthoritySubmitOutcome(
   ).toContain(status);
   const commit = outcome.commit as Record<string, unknown> | undefined;
   if (!commit) {
-    throw new Error(`${context}: an accepted submission returns its RealmCommit`);
+    throw new Error(`${context}: an accepted submission returns its StreamCommit`);
   }
   expect(commit.event_ref, `${context}: commit does not name the submitted Event`)
     .toBe(envelope.event_id);
@@ -2296,7 +2296,7 @@ export function commitStreamRefForScope(
 /// There is exactly one Event submission shape in the authority-commit
 /// protocol. A prepared submission therefore carries no lease, no precondition
 /// set and no chain material — the Station derives every ordering fact from its
-/// own stream when it mints the `RealmCommit`.
+/// own stream when it mints the `StreamCommit`.
 export async function prepareSignedEventSubmissionApi(
   _request: APIRequestContext,
   _token: string,
@@ -2352,7 +2352,7 @@ function parseJsonOrRaw(text: string): unknown {
 }
 
 // Where each Event this process published was accepted. Federation reads the
-// exact accepted `(RealmCommit, Event)` pair back from that source Station
+// exact accepted `(StreamCommit, Event)` pair back from that source Station
 // (`CommittedEventView`), so only the caller-scoped source is remembered.
 const publicationSourceByEventId = new Map<string, { token: string; server?: ColandKey }>();
 
@@ -2368,7 +2368,7 @@ function rememberPublicationEvidence(
       : [];
   if (commits.length !== 0 && commits.length !== events.length) {
     throw new Error(
-      `publication returned ${commits.length} RealmCommits for ${events.length} Events: ${JSON.stringify(
+      `publication returned ${commits.length} StreamCommits for ${events.length} Events: ${JSON.stringify(
         {
           status: outcome.status,
           reason_code: outcome.reason_code,
@@ -2387,7 +2387,7 @@ function rememberPublicationEvidence(
 
 /// Wait until every Event submitted for `realmId` is durably committed.
 ///
-/// `ak.self.events.command.submit.v1` answers with the RealmCommit it produced,
+/// `ak.self.events.command.submit.v1` answers with the StreamCommit it produced,
 /// so acceptance is already synchronous; what can still lag is the Station's
 /// own projection of that commit. Callers that need the projection read it
 /// back directly, so this is now a no-op kept for call-site readability.
@@ -2720,7 +2720,7 @@ export type PeerCommittedReplicationResponseBody = {
   replication_outcomes: CommittedEventReplicationOutcome[];
 };
 
-/// Push exact source-committed `(Event, RealmCommit)` pairs to a peer through
+/// Push exact source-committed `(Event, StreamCommit)` pairs to a peer through
 /// the `committed_replication` branch of `ak.peer.events.command.submit.v1`
 /// and return the per-item outcome, checked against the request order.
 export async function pushFederationEvents(
@@ -2789,7 +2789,7 @@ export async function rawPushFederationEvents(
   );
 }
 
-/// Replicate already paired `(RealmCommit, Event)` rows, e.g. a page read
+/// Replicate already paired `(StreamCommit, Event)` rows, e.g. a page read
 /// through `scanPeerRealmStreamApi`, and return the per-item outcome.
 export async function pushCommittedRowsApi(
   request: APIRequestContext,
@@ -2945,7 +2945,7 @@ export async function rawSubmitPeerInviteDeliveryApi(
 
 // `authority-commit-operations.schema.json#/$defs/committed_event_submission`:
 // the exact source Event as `{event}` (never `approval_signatures`) paired with
-// the source-signed RealmCommit that accepted it.
+// the source-signed StreamCommit that accepted it.
 type CommittedEventSubmission = {
   event_submission: { event: Record<string, unknown> };
   source_commit: Record<string, unknown>;
@@ -3024,7 +3024,7 @@ async function committedReplicationRows(
 }
 
 // `service-operation-dtos.schema.json#/$defs/CommittedEventView`, full branch:
-// one RealmCommit with the exact producer-signed Event it accepted.
+// one StreamCommit with the exact producer-signed Event it accepted.
 export type CommittedEventFullView = {
   commit: Record<string, unknown>;
   event: Record<string, unknown>;

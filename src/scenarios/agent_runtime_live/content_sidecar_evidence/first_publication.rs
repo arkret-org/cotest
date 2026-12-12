@@ -45,7 +45,7 @@ async fn material(
     vault
         .retain_root(&ContentRootBackupEntry {
             item_kind: ContentRootItemKind::ContentEpochRoot,
-            secret_id: item.secret_id.clone(),
+            secret_id: item.secret_id.clone().context("chat root secret_id")?,
             root_context: context.clone(),
             root_base64url: root.clone(),
             root_ref: root_ref.clone(),
@@ -211,15 +211,9 @@ pub(super) async fn join_and_publish(
     strand: arkret_wire::StrandId,
     actions: Vec<&str>,
 ) -> Result<()> {
-    let ScopeRef::Sidecar {
-        realm_id,
-        sidecar_id,
-    } = &genesis.scope_ref
-    else {
+    let ScopeRef::Sidecar { sidecar_id } = &genesis.scope_ref else {
         bail!("expected Sidecar genesis");
     };
-    let subject = super::super::pcr_backup::Subject::from(&agent);
-    let series = heap_future(|| select_agent_backup_series(&controller, &subject)).await?;
     let own = agent
         .runtime
         .sdk()
@@ -239,9 +233,11 @@ pub(super) async fn join_and_publish(
         private_reply::join_agent_and_consume(&controller, &agent, &mut group, &genesis, None, true)
     })
     .await?;
-    let (write, claims) =
-        heap_future(|| content_direct_evidence::issue(&deployment, &agent, &actions, realm_id))
-            .await?;
+    let source_realm = enrollment.require_realm_id()?;
+    let (write, claims) = heap_future(|| {
+        content_direct_evidence::issue(&deployment, &agent, &actions, &source_realm)
+    })
+    .await?;
     for required in [
         "ak.message.create",
         ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
@@ -260,7 +256,6 @@ pub(super) async fn join_and_publish(
             agent,
             receiver,
             state,
-            series,
             (enrollment, strand),
         )
     })
@@ -280,7 +275,7 @@ async fn reject_other_root_inputs(
         .own_station_result_client()?
         .context("Agent session")?;
     let seal = |inputs: &SidecarBackupSeriesContextResponseBody, root: &ContentRootBackupEntry| {
-        garth::mls::content_roots::agent_sidecar_publication::seal_agent_sidecar_root(
+        garth::mls::content_roots::sidecar_publication::seal_sidecar_root(
             inputs,
             root,
             producer,
@@ -369,12 +364,10 @@ async fn run(
     agent: AgentRuntimeSession,
     receiver: arkret::ArkretMlsGroup,
     state: arkret_wire::CommittedEventFullView,
-    series: arkret::BackupSeriesId,
     (enrollment, strand): (Event, arkret_wire::StrandId),
 ) -> Result<()> {
     let scope = state.event.scope_ref.clone();
     let ScopeRef::Sidecar {
-        realm_id: realm,
         sidecar_id: sidecar,
     } = &scope
     else {
@@ -396,9 +389,9 @@ async fn run(
         .await
         .context("effective Agent first root preparation")?;
     let prepared = prepared.value()?;
+    let series = prepared.series_id.clone();
     ensure!(
-        prepared.series_id == series
-            && prepared.series_sequence == 0
+        prepared.series_sequence == 0
             && prepared.root_context == basis
             && prepared.supersedes_id.is_none()
     );
@@ -412,7 +405,7 @@ async fn run(
         root_context: basis,
         root_base64url: root,
     };
-    let packet = garth::mls::content_roots::agent_sidecar_publication::seal_agent_sidecar_root(
+    let packet = garth::mls::content_roots::sidecar_publication::seal_sidecar_root(
         prepared,
         &entry,
         &producer,
@@ -422,7 +415,8 @@ async fn run(
     )?;
     heap_future(|| reject_other_root_inputs(runtime, &agent, prepared, &entry, &producer, &packet))
         .await?;
-    // Runtime obtains the provision reference exclusively from its own bound prepare response.
+    ensure!(packet.actor_id == ActorId::account(controller.account.clone()));
+    packet.validate_deposit_author(&agent.agent_account)?;
     let dir = tempfile::tempdir()?;
     let dirpath = dir.path();
     persist(&dirpath.join("root-packet"), &packet)?;
@@ -444,7 +438,7 @@ async fn run(
     )
     .await?;
     let frozen_packet: KeyBackup = read(&dirpath.join("root-packet"))?;
-    let contender = garth::mls::content_roots::agent_sidecar_publication::seal_agent_sidecar_root(
+    let contender = garth::mls::content_roots::sidecar_publication::seal_sidecar_root(
         prepared,
         &entry,
         &producer,
@@ -473,6 +467,12 @@ async fn run(
     ensure!(
         after.value()?.series_sequence == 1
             && after.value()?.supersedes_id.as_ref() == Some(&packet.backup_id)
+            && after
+                .value()?
+                .current_epoch_covered_backup
+                .as_ref()
+                .is_some_and(|covered| covered.backup_id == packet.backup_id
+                    && covered.root_ref == entry.root_ref)
     );
     println!(
         "[agent-first] vacant series, one root PUT, lost HTTP receipt, concurrent exact retries; next sequence 1"
@@ -508,7 +508,11 @@ async fn run(
     let controller_sdk = controller.client.sdk();
     let recovered = heap_future(|| controller_sdk.committed_event_get(&first.event_id)).await?;
     ensure!(recovered.reducer_input() == Some(&first));
-    let suite = first.realm_id.digest_suite_code().digest_suite();
+    let suite = first
+        .require_realm_id()
+        .expect("Realm event")
+        .digest_suite_code()
+        .digest_suite();
     first.verify_event_id_matches_content_with_digest_suite(suite)?;
     let proof = first
         .producer_proof
@@ -547,14 +551,16 @@ async fn run(
         &commit == recovered.commit(),
         "replay produced a different Commit"
     );
-    let mut leave = controller.client.author_event(realm.as_str(),"ak.sidecar.member.state",json!({
-        "agent_account_id":agent.agent_account,"membership":"leave","predecessor_event_ref":enrollment.event_id
-    })).await?;
-    leave.scope_ref = scope.clone();
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut leave,
-        controller.key.to_bytes(),
-    )?;
+    let leave = controller
+        .client
+        .author_event(
+            enrollment.require_realm_id()?.as_str(),
+            "ak.member.state",
+            json!({
+                "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
+            }),
+        )
+        .await?;
     let left = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &controller.client,
         &controller.account,
@@ -606,12 +612,12 @@ async fn run(
         .owned_database_url()
         .context("H database")?
         .to_owned();
-    let stream = serde_json::to_value(arkret_wire::CommitStreamRef::from_scope(&scope, None)?)?;
-    let subject = producer.actor_id.to_string();
+    let stream = serde_json::to_value(arkret_wire::StreamRef::from_scope(&scope, None)?)?;
+    let subject = ActorId::account(agent.controller_account.clone()).to_string();
     let counts = tokio::task::spawn_blocking(move || -> Result<(i64, i64)> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one(
-            "SELECT (SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk
+            "SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk
                        WHERE c.stream_ref=$1 AND e.kind='ak.message.create'),
                     (SELECT count(*) FROM key_backup_identities WHERE actor_id=$2 AND series_id=$3)",
             &[&stream, &subject, &series.as_str()],
@@ -639,17 +645,10 @@ async fn run(
     );
     let sibling = heap_future(|| fixture.pair_sibling()).await?;
     ensure!(sibling.device_id != controller.client.device_id);
-    let subject = ActorId::account(agent.agent_account.clone());
     let verifier = agent.runtime_key.verifying_key();
     let opened = heap_future(|| {
         recover_on_new_device(
-            &sibling,
-            &recovered,
-            &mnemonic,
-            producer,
-            None,
-            Some((&subject, &agent.custody_authorization)),
-            &verifier,
+            &sibling, &recovered, &mnemonic, producer, None, None, &verifier,
         )
     })
     .await?;

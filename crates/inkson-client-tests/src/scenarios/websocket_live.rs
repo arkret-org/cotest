@@ -30,7 +30,7 @@ fn value_cell<T: Clone + 'static>(value: T) -> inkson::realm_events_engine::Valu
 
 fn stored_head(
     store: &inkson::realm_events_engine::StateStoreHandle,
-    stream: &arkret_wire::CommitStreamRef,
+    stream: &arkret_wire::StreamRef,
 ) -> Option<arkret_wire::CommitStreamHead> {
     let key = serde_json::to_string(stream).ok()?;
     store.read(|store| {

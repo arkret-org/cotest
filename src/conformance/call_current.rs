@@ -13,8 +13,8 @@ use arkret_http_client::own_station_results::{
 };
 use arkret_models_collaboration::events_payloads::call::*;
 use arkret_wire::{
-    CurrentRevision, CurrentSelector, CurrentState, RealmCommit, RealmSnapshotId,
-    RealmStateSnapshot,
+    CurrentRevision, CurrentSelector, CurrentState, RealmSnapshotId, RealmStateSnapshot,
+    StreamCommit,
 };
 use serde_json::{Value, json};
 
@@ -43,13 +43,13 @@ fn key(fixture: &Value, name: &str) -> Result<arkret_signatures::PublicKeyMateri
         bytes: arkret_canonical::base64url_decode(fixture["test_keys"][name].as_str().unwrap())?,
     })
 }
-fn revision(commit: &RealmCommit) -> CurrentRevision {
+fn revision(commit: &StreamCommit) -> CurrentRevision {
     CurrentRevision {
         commit_id: commit.commit_id.clone(),
         stream_position: commit.stream_position,
     }
 }
-fn source(row: &Value) -> Result<(arkret_wire::Event, RealmCommit)> {
+fn source(row: &Value) -> Result<(arkret_wire::Event, StreamCommit)> {
     Ok((
         serde_json::from_value(row["event"].clone())?,
         serde_json::from_value(row["commit"].clone())?,
@@ -86,7 +86,7 @@ fn verify_candidate(fixture: &Value, snapshot: &Value) -> Result<RealmStateSnaps
         arkret_signatures::detached_object::verify_detached_object_signature(
             &commit.signature,
             &arkret_canonical::unsigned_value(&commit, &["signature"])?,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &governance,
         )?;
     }
@@ -99,7 +99,9 @@ fn verify_candidate(fixture: &Value, snapshot: &Value) -> Result<RealmStateSnaps
         {
             let roster = serde_json::from_value(value.clone())?;
             arkret_signatures::media::verify_call_roster_bindings(
-                &snapshot.realm_id,
+                &arkret_wire::ScopeRef::realm(
+                    snapshot.realm_id.clone().context("Realm call snapshot")?,
+                ),
                 call_id,
                 &roster,
             )?;
@@ -126,7 +128,7 @@ fn verify_original(fixture: &Value, row: &Value) -> Result<()> {
     arkret_signatures::detached_object::verify_detached_object_signature(
         &commit.signature,
         &arkret_canonical::unsigned_value(&commit, &["signature"])?,
-        arkret_wire::DetachedSignatureContext::RealmCommit,
+        arkret_wire::DetachedSignatureContext::StreamCommit,
         &key(fixture, "governance_public_key_b64u")?,
     )?;
     Ok(())
@@ -287,19 +289,28 @@ async fn bound_candidate(
     candidate: Value,
     epoch_change: bool,
     historical: Option<RealmSnapshotId>,
-    floor_commit: arkret_wire::RealmCommitId,
+    floor_commit: arkret_wire::StreamCommitId,
 ) -> Result<bool> {
     let snapshot: RealmStateSnapshot = serde_json::from_value(candidate.clone())?;
     let mut bodies = prior.iter().cloned().collect::<Vec<_>>();
     bodies.push(candidate);
     let (client, control, binding, server) = client(bodies)?;
-    let mut replica = garth::own_station_results::OwnStationReplica::new(snapshot.realm_id.clone());
+    let mut replica = garth::own_station_results::OwnStationReplica::new(
+        snapshot.realm_id.clone().context("Realm snapshot")?,
+    );
     if prior.is_some() {
-        replica.install_bound_snapshot(&client.snapshot_head(&snapshot.realm_id).await?)?;
+        replica.install_bound_snapshot(
+            &client
+                .snapshot_head(&snapshot.visible_stream_heads[0].stream_ref)
+                .await?,
+        )?;
     }
     let accepted = if let Some(reference) = historical {
         let current_before = replica.snapshot().cloned();
-        let accepted = match client.snapshot_by_ref(&snapshot.realm_id, &reference).await {
+        let accepted = match client
+            .snapshot_by_ref(&snapshot.visible_stream_heads[0].stream_ref, &reference)
+            .await
+        {
             Ok(response) => {
                 let head = &snapshot.visible_stream_heads[0];
                 let basis=arkret_models_collaboration::sync_frames::account_sync::StreamWindowStartBasis {anchor_position:head.stream_position,anchor_commit_ref:head.commit_id.clone(),snapshot_ref:reference,governance_generation:snapshot.governance_generation,accepted_dependency_refs:None};
@@ -328,7 +339,9 @@ async fn bound_candidate(
         );
         accepted
     } else {
-        let response = client.snapshot_head(&snapshot.realm_id).await?;
+        let response = client
+            .snapshot_head(&snapshot.visible_stream_heads[0].stream_ref)
+            .await?;
         if epoch_change {
             let account = control
                 .lock()
@@ -416,7 +429,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
                 .into_iter()
                 .find(|(p, _)| p.actor_id == actor)
                 .context("missing actual target leg")?;
-            let denied=moderation.entries.iter().any(|entry|matches!(&entry.value,CallModerationDelta::RemoveParticipant {removal} if removal.actor_id==actor && (removal.action==CallParticipantRemovalAction::Ban || (removal.device_id.as_ref()==Some(&participant.device_id) && entry.source_commit.stream_position>join.stream_position))));
+            let denied=moderation.entries.iter().any(|entry|matches!(&entry.value,CallModerationDelta::RemoveParticipant {removal} if removal.actor_id==actor && (removal.action==CallParticipantRemovalAction::Ban || (removal.endpoint.as_ref()==Some(&participant.endpoint) && entry.source_commit.stream_position>join.stream_position))));
             return Ok(verdict(!denied));
         }
         "restore_preserves_kick" | "stale_restore_revision" => {
@@ -435,7 +448,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
             let mut delta = row["event"]["payload"]["moderation_delta"].clone();
             if name == "stale_restore_revision" {
                 delta["expected_commit_id"] =
-                    json!(arkret_wire::RealmCommitId::from_digest([238; 32]));
+                    json!(arkret_wire::StreamCommitId::from_digest([238; 32]));
             }
             let (_, commit) = source(&row)?;
             let result = CallModerationCurrentValue::apply_delta(
@@ -461,7 +474,8 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
             let row = &fixture["original_rows"][8];
             let (_, commit) = source(row)?;
             let mut delta = row["event"]["payload"]["roster_delta"].clone();
-            delta["expected_commit_id"] = json!(arkret_wire::RealmCommitId::from_digest([238; 32]));
+            delta["expected_commit_id"] =
+                json!(arkret_wire::StreamCommitId::from_digest([238; 32]));
             return Ok(verdict(
                 CallRosterCurrentValue::apply_delta(
                     Some(&previous),
@@ -491,7 +505,6 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
         "exact_history_below_floor" => {
             let (event, commit) = source(&fixture["original_rows"][0])?;
             let request = arkret_wire::StreamScanRequestBody {
-                realm_id: commit.realm_id.clone(),
                 stream_ref: commit.stream_ref.clone(),
                 direction: arkret_wire::StreamScanDirection::Before(None),
                 limit: 1,

@@ -231,7 +231,7 @@ pub(crate) async fn submit_and_open(
     strand: &str,
     state_ref: &EventId,
     body: &str,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let content = arkret::ContentBlock::text(body);
     submit_and_open_content(
         sender,
@@ -260,7 +260,7 @@ pub(crate) async fn submit_and_open_content(
     state_ref: &EventId,
     content: arkret::ContentBlock,
     scope: ScopeRef,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let plaintext = arkret_canonical::canonical_json_bytes(&content)?;
     let mut event = sender
         .client
@@ -605,6 +605,7 @@ async fn run_at_two_stations_inner(
     let info_ref = arkret_wire::BlobRef::from_bytes(&info).to_string();
     let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis_payload = arkret::MlsGenesisPayload {
+        encryption_backup_strategy: None,
         cipher_suite: arkret::NonEmptyString::new(ACTIVE_SUITE.to_owned())
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::new(info_ref)?,

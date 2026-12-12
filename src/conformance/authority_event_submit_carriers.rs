@@ -33,7 +33,7 @@ const DEPENDENCY_PROBLEM: &str = "schemas/authority-commit-operations.schema.jso
 
 const EVENT_ID: &str = "ak:event:ASo6zC5lXw3GKOieKXlXJYfKoQKng4sYXtvdUAaE9WRB";
 const REALM_ID: &str = "ak:realm:ATh7OWLLpUdTVYsKdp6rkClScUpjYJlF1Y3byjeyHS8J";
-const COMMIT_ID: &str = "ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4";
+const COMMIT_ID: &str = "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthorityEventSubmitCarrierCoverage {
@@ -253,7 +253,7 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
         .map(|(index, submission)| {
             json!({
                 "event_submission": submission,
-                "source_commit": realm_commit(index as u64)
+                "source_commit": stream_commit(index as u64)
             })
         })
         .collect::<Vec<_>>();
@@ -355,7 +355,7 @@ fn replication_item(submission: Value) -> Value {
         .remove("approval_signatures");
     json!({
         "event_submission": submission,
-        "source_commit": realm_commit(0)
+        "source_commit": stream_commit(0)
     })
 }
 
@@ -417,7 +417,7 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
     .collect()
 }
 
-fn realm_commit(position: u64) -> Value {
+fn stream_commit(position: u64) -> Value {
     json!({
         "commit_id": COMMIT_ID,
         "realm_id": REALM_ID,
@@ -429,7 +429,7 @@ fn realm_commit(position: u64) -> Value {
         "authority_ref": EVENT_ID,
         "committed_at": "2026-09-20T00:00:00.000Z",
         "signature": {
-            "context": "ak.realm_commit_signature.v1",
+            "context": "ak.stream_commit_signature.v1",
             "signature_algorithm": "Ed25519",
             "verification_method": "did:web:station.example#authority",
             "signed_digest": format!("sha256:{}", "4".repeat(64)),

@@ -60,7 +60,7 @@ pub(super) async fn station(source: &Deployment) -> Result<Value> {
         result.insert("private_events".into(),json!(tx.query("SELECT to_jsonb(r) FROM actor_private_events r WHERE envelope->'actor_id'=$1 ORDER BY event_id",&[&actor])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>()));
         result.insert("routes".into(),json!(tx.query("SELECT to_jsonb(r) FROM device_push_routes r WHERE route_value->'account_id'=$1 ORDER BY device_id,push_route",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>()));
         let events:Vec<Value>=tx.query("SELECT to_jsonb(e) FROM canonical_events e WHERE realm_id=$1 ORDER BY pk",&[&pcr])?.into_iter().map(|row|row.get(0)).collect();
-        let commits:Vec<Value>=tx.query("SELECT to_jsonb(c) FROM realm_commits c WHERE realm_id=$1 ORDER BY stream_position,commit_id",&[&pcr])?.into_iter().map(|row|row.get(0)).collect();
+        let commits:Vec<Value>=tx.query("SELECT to_jsonb(c) FROM stream_commits c WHERE realm_id=$1 ORDER BY stream_position,commit_id",&[&pcr])?.into_iter().map(|row|row.get(0)).collect();
         result.insert("canonical_pcr".into(),json!({"events":events,"commits":commits}));
         result.insert("completions".into(),json!(tx.query("SELECT response_body FROM idempotency_keys WHERE response_body->'account_id'=$1 AND response_body->>'state'='completed' ORDER BY idempotency_key",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>()));
         result.insert("replica".into(),json!(tx.query("SELECT record,receipt FROM account_status_replica_records WHERE account_id=$1 ORDER BY status_sequence",&[&account])?.into_iter().map(|row|json!({"record":row.get::<_,Value>(0),"receipt":row.get::<_,Value>(1)})).collect::<Vec<_>>()));

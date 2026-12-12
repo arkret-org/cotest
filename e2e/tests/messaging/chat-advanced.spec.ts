@@ -148,7 +148,7 @@ async function accountSubscribeTimelineEvents(
   // account-subscribe-frame.schema.json `account_filter`: an absent or empty
   // `realm_ids` selects no Realm detail, so the Realm bucket is requested
   // explicitly. Its delivered rows are `realm_sync_entry.committed_events[]`
-  // (`CommittedEventView`: a RealmCommit plus the exact signed Event, or a
+  // (`CommittedEventView`: a StreamCommit plus the exact signed Event, or a
   // withheld marker without Event bytes); a window may span several frames.
   const frames = await accountSubscribeRealmFramesApi(request, token, realmId, {
     filter: { realm_ids: [realmId], max_window_event_count: 100 },

@@ -78,7 +78,7 @@ async fn snapshot(database: &str, realm: &arkret_wire::RealmId) -> Result<Value>
         for table in ["mimi_consent_correlations","mimi_consent_decision_attempts"] {
             let rows=db.query(&format!("SELECT to_jsonb(t) FROM {table} t ORDER BY to_jsonb(t)::text"),&[])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();value.insert(table.into(),json!(rows));
         }
-        let rows=db.query("SELECT jsonb_build_object('event',e.envelope,'commit',c.commit_json) FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.realm_id=$1 AND e.state='committed' ORDER BY c.stream_ref::text,c.stream_position",&[&realm])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();value.insert("committed".into(),json!(rows));
+        let rows=db.query("SELECT jsonb_build_object('event',e.envelope,'commit',c.commit_json) FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE e.realm_id=$1 AND e.state='committed' ORDER BY c.stream_ref::text,c.stream_position",&[&realm])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();value.insert("committed".into(),json!(rows));
         Ok(Value::Object(value))
     }).await?
 }
@@ -87,10 +87,10 @@ pub(super) async fn exercise(
     server: &ArkretServer,
     alice: &Member,
     bob: &Member,
-    membership: &arkret_wire::RealmCommit,
+    membership: &arkret_wire::StreamCommit,
     accepted_add: &arkret_wire::CommittedEventFullView,
 ) -> Result<Value> {
-    let realm = &accepted_add.event.realm_id;
+    let realm = &accepted_add.event.require_realm_id()?;
     let group = accepted_add.event.scope_ref.canonical_mls_group_id()?;
     let database = server.owned_database_url().context("owned MIMI database")?;
     let directory = crate::harness::expect_json(

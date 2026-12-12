@@ -26,9 +26,9 @@ use arkret_models_collaboration::objects::media::{
     CallMediaTokenExchangeResponseBody, MediaBackendKind, MediaBackendToken,
 };
 use arkret_wire::{
-    AccountId, ActorId, Base64UrlString, CommitStreamRef, CommittedEventFullView,
-    DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, DidUrl, EventId,
-    EventKind, Hash, RealmCommit, RealmCommitAuthorityRef, RealmCommitId, ScopeRef,
+    AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedObjectSignature,
+    DetachedSignatureAlgorithm, DetachedSignatureContext, DidUrl, EventId, EventKind, Hash,
+    ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef,
 };
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use coland_domain::reducer::{
@@ -254,22 +254,21 @@ fn committed_transition(from: &str, to: &str) -> CommittedEventFullView {
     )
     .expect("fixture event");
     CommittedEventFullView {
-        commit: RealmCommit {
-            commit_id: RealmCommitId::from_digest([0x42; 32]),
-            realm_id: realm_id.clone(),
-            stream_ref: CommitStreamRef::Realm { realm_id },
+        commit: StreamCommit {
+            commit_id: StreamCommitId::from_digest([0x42; 32]),
+            stream_ref: StreamRef::Realm { realm_id },
             stream_position: 0,
             previous_commit_ref: None,
             event_ref: event.event_id.clone(),
             governance_generation: 0,
-            authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
+            authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
                 DigestSuite::Sha256,
                 [0x43; 32],
             )),
             committed_at: Utc.timestamp_opt(1_800_000_001, 0).unwrap(),
             producer_signer_fact_digest: None,
             signature: DetachedObjectSignature {
-                context: DetachedSignatureContext::RealmCommit,
+                context: DetachedSignatureContext::StreamCommit,
                 signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
                 verification_method: DidUrl::new("did:web:station.example#key-1").unwrap(),
                 signed_digest: Hash::new(format!("sha256:{}", "44".repeat(32))).unwrap(),
@@ -289,13 +288,18 @@ fn fixture_now() -> DateTime<Utc> {
 
 fn token_request() -> CallMediaTokenExchangeRequestBody {
     call_media_token_exchange(
-        RealmId::new("ak:realm:AdDiiHSzv3bH7EOLwQDdq-UHvwHaUaPammx6UQbpQnb4").unwrap(),
+        arkret_wire::ScopeRef::Realm {
+            realm_id: RealmId::new("ak:realm:AdDiiHSzv3bH7EOLwQDdq-UHvwHaUaPammx6UQbpQnb4")
+                .unwrap(),
+        },
         CallId::new(CALL).unwrap(),
         ActorId::account(AccountId::new(
             DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
             DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         )),
-        DeviceId::new("ak:device:01904100-0000-7000-8000-000000000005").unwrap(),
+        arkret_wire::EndpointId::Device {
+            device_id: DeviceId::new("ak:device:01904100-0000-7000-8000-000000000005").unwrap(),
+        },
         "fra-1",
         arkret_models_collaboration::call_invitation::CallMediaJoinContext::Voluntary(
             arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
@@ -319,10 +323,10 @@ fn token_outcome(
     expires_at: DateTime<Utc>,
 ) -> Result<CallMediaTokenExchangeResponseBody> {
     let mut outcome = CallMediaTokenExchangeResponseBody {
-        realm_id: request.realm_id.clone(),
+        scope_ref: request.scope_ref.clone(),
         call_id: request.call_id.clone(),
         actor_id: request.actor_id.clone(),
-        device_id: request.device_id.clone(),
+        endpoint: request.endpoint.clone(),
         focus_id: request.focus_id.clone(),
         backend_kind: MediaBackendKind::Livekit,
         connect_url: "wss://livekit-fra.example.com".to_owned(),
@@ -544,7 +548,7 @@ fn axis_case() -> Result<(usize, usize)> {
     set_head(&mut state, CALL, "ringing");
     let participant = json!({
         "actor_id": {"kind":"account","account_id":{"principal_id":"ak:did_core:web:participant.example","station_id":"ak:did_core:web:station.example"}},
-        "device_id": "ak:device:01904100-0000-7000-8000-d00000000001"
+        "endpoint":{"kind":"device","device_id": "ak:device:01904100-0000-7000-8000-d00000000001"}
     });
     let combined_payload = json!({
         "call_id": CALL,
@@ -636,7 +640,7 @@ fn axis_case() -> Result<(usize, usize)> {
         json!({
             "call_id": CALL,
             "recording_id": "capture-1",
-            "recording_agent_id": "ak:did_core:web:capture.example",
+            "capture_producer":{"kind":"media_service","service_id":"ak:did_core:web:capture.example"},
             "capture_kind": "recording",
             "mode": "audio_video",
             "visible_notice": true,

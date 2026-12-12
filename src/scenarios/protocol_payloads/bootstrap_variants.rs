@@ -111,7 +111,7 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
     use arkret_models_collaboration::authority_commit::{
         SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
     };
-    use arkret_wire::{CommitStreamRef, CommittedEventView, RealmId};
+    use arkret_wire::{CommittedEventView, RealmId, StreamRef};
 
     use crate::harness::{
         expect_json, ordinary_realm_bootstrap_submission, realm_bootstrap_event_batch_for_device,
@@ -161,12 +161,12 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
         "exact retry must preserve first acceptance coordinates: {replay}"
     );
     let realm = RealmId::new(realm)?;
-    let stream = CommitStreamRef::Realm {
+    let stream = StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let before = author
         .sdk()
-        .scan_commit_stream_to_head(realm.clone(), stream.clone(), None, 100)
+        .scan_commit_stream_to_head(stream.clone(), None, 100)
         .await?;
     ensure!(
         before.committed_events.len() == request.events.len(),
@@ -185,7 +185,7 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
             full.event == submitted.event
                 && full.commit.event_ref == submitted.event.event_id
                 && full.commit.stream_position == position as u64,
-            "every accepted Event needs its exact contiguous RealmCommit"
+            "every accepted Event needs its exact contiguous StreamCommit"
         );
     }
     let conflict = ordinary_realm_bootstrap_submission(
@@ -206,11 +206,11 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
     );
     let after = author
         .sdk()
-        .scan_commit_stream_to_head(realm, stream, None, 100)
+        .scan_commit_stream_to_head(stream, None, 100)
         .await?;
     ensure!(
         after.committed_events == before.committed_events,
-        "rejected bootstrap intent must leave Events and RealmCommits unchanged"
+        "rejected bootstrap intent must leave Events and StreamCommits unchanged"
     );
     Ok(())
 }

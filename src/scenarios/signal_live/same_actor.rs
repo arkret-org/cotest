@@ -9,7 +9,7 @@ use super::*;
 struct Decryptor<'a> {
     group: &'a ArkretMlsGroup,
     state: &'a EventId,
-    head: &'a RealmCommitId,
+    head: &'a StreamCommitId,
     replay: Mutex<arkret::AeadNonceReplayTracker>,
 }
 
@@ -72,7 +72,7 @@ pub(crate) async fn exercise(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
 ) -> Result<()> {
     ensure!(phone.actor == laptop.actor && phone.device != laptop.device);
     ensure!(phone.authorize_event_id != laptop.authorize_event_id);
@@ -89,12 +89,16 @@ pub(crate) async fn exercise(
     };
     let first_plain = arkret_canonical::canonical_json_bytes(&TypingPlaintext::new(
         1,
-        arkret_wire::StrandId::new(strand)?,
+        arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+            strand_id: arkret_wire::StrandId::new(strand)?,
+        },
         true,
     )?)?;
     let second_plain = arkret_canonical::canonical_json_bytes(&TypingPlaintext::new(
         1,
-        arkret_wire::StrandId::new(strand)?,
+        arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+            strand_id: arkret_wire::StrandId::new(strand)?,
+        },
         false,
     )?)?;
     let first = scoped_envelope_with_payload(

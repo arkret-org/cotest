@@ -191,20 +191,20 @@ fn verify_closure(kat: &Value, receipt: &Value) -> Result<(), String> {
                     == receipt["recovery_unit"]["events"][index]["event"]["event_id"]
                 && commit["commit_id"]
                     == address(
-                        "ak:realm_commit:",
+                        "ak:stream_commit:",
                         &unsigned(commit, &["commit_id", "signature"])?,
                     )?,
             "C differs from an actual native Commit",
         )?;
         let proof = &commit["signature"];
         check(
-            proof["context"] == "ak.realm_commit_signature.v1"
+            proof["context"] == "ak.stream_commit_signature.v1"
                 && proof["signature_algorithm"] == "Ed25519"
                 && proof["verification_method"] == "did:web:station.example#service-1"
                 && proof["signed_digest"] == digest(&unsigned(commit, &["signature"])?)?,
             "Commit signature binding changed",
         )?;
-        let mut transcript = b"ak.realm_commit_signature.v1\n".to_vec();
+        let mut transcript = b"ak.stream_commit_signature.v1\n".to_vec();
         transcript.extend(bytes(&unsigned(proof, &["signature"])?)?);
         signature(station.as_bytes(), &transcript, text(proof, "signature")?)?;
     }

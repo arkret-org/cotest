@@ -30,7 +30,7 @@ async fn footprint(station: &ArkretServer, gateway: &NativeFloria) -> Result<Val
         let mut source = postgres::Client::connect(&station, postgres::NoTls)?;
         let mut sink = postgres::Client::connect(&gateway, postgres::NoTls)?;
         let mut result = serde_json::Map::new();
-        for table in ["canonical_events","realm_commits","push_devices","push_registration_handoff_intents","pcr_device_authorization_current_states"] {
+        for table in ["canonical_events","stream_commits","push_devices","push_registration_handoff_intents","pcr_device_authorization_current_states"] {
             let row = source.query_one(&format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r"),&[])?;
             result.insert(table.into(),row.get(0));
         }
@@ -321,7 +321,7 @@ pub(super) async fn run() -> Result<()> {
         let revoked_notify = source_client.push_notify(&notify,&format!("revoked-{notify_key}"),source.station.service_id(),&gateway.identity.service_id).await?;
         let revoked_notify_exchange = record_forwarded(&gateway,&mut cursor)?;
         ensure!(revoked_notify.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::rejected(registration.device_id.clone(),arkret_models_integration::PushNotifyReasonCode::PushTargetUnknown,None)] && gateway.observations()?["provider"]["provider_received"]==provider_after_notify["provider_received"] && after_revoke==footprint(&source.station,&gateway).await?,"revoked target was dispatched or mutated durable facts");
-        ensure!(initial["canonical_events"]==after_revive["canonical_events"] && initial["realm_commits"]==after_revive["realm_commits"],"service-local push effects changed canonical governance originals");
+        ensure!(initial["canonical_events"]==after_revive["canonical_events"] && initial["stream_commits"]==after_revive["stream_commits"],"service-local push effects changed canonical governance originals");
         Ok::<_,anyhow::Error>(json!({"source_station":source.station.service_id(),"other_station":wrong.station.service_id(),"device":registration.device_id,"registration":registration,"registered":registered,"initial":initial,"apply":apply,"accepted_request":request,"accepted":accepted,"installed":installed,"replay":replay,"replay_exchange":replay_exchange,"after_replay":after_replay,"changed_error":changed_error.to_string(),"changed_exchange":changed_exchange,"after_changed":after_changed,"notify":notify,"notify_key":notify_key,"notified":notified,"notify_exchange":notify_exchange,"after_notify":after_notify,"provider_after_notify":provider_after_notify,"duplicate":duplicate,"duplicate_exchange":duplicate_exchange,"provider_after_duplicate":provider_after_duplicate,"wrong_error":wrong_error.to_string(),"wrong_exchange":wrong_exchange,"wrong_before":wrong_before,"wrong_after":wrong_after,"revoked":revoked,"revoked_response":revoked_response,"revoke_exchange":revoke_exchange,"after_revoke":after_revoke,"revive_error":revive_error.to_string(),"revive_exchange":revive_exchange,"after_revive":after_revive,"revoked_notify":revoked_notify,"revoked_notify_exchange":revoked_notify_exchange,"gateway":gateway.observations()?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,wrong.coauth.server.native_process_identity()?,wrong.station.native_process_identity()?,gateway.server.native_process_identity()?]}))
     }).await;
     retain_attempt("push-gateway", &observations)?;

@@ -101,7 +101,7 @@ pub async fn seal_device_message(
         .identity_creation
         .as_ref()
         .context("native content registration intent absent")?;
-    let pcr = &creation.pcr_genesis_unit.create().realm_id;
+    let pcr = &creation.pcr_genesis_unit.create().require_realm_id()?;
     let device: arkret_wire::DeviceId = principal.device_id.parse()?;
     let method = arkret_wire::DidUrl::new(principal.event_verification_method.clone())
         .map_err(anyhow::Error::msg)?;
@@ -133,7 +133,7 @@ pub async fn seal_device_message(
     );
     ensure!(
         matches!(group.local_content_endpoint()?.endpoint,
-        arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } if device_id == device),
+        arkret_wire::EndpointId::Device { device_id } if device_id == device),
         "native message group has another local Device leaf"
     );
     ensure!(
@@ -159,8 +159,7 @@ pub async fn seal_device_message(
         )
     })
     .await?;
-    let status: RecoveryPolicyStatusView =
-        http.get("/_arkret/self/recovery-policy").await?;
+    let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
     source.check_session()?;
     status.validate_shape()?;
     let policy = status
@@ -231,7 +230,7 @@ pub async fn seal_device_message(
             device_authorize_event_id: anchor.authorize_event_id,
         },
         source: arkret::KeyBackupSourceCommitRef {
-            realm_commit_id: list.active_series.authority_commit_id,
+            stream_commit_id: list.active_series.authority_commit_id,
             device_generation_ref: anchor.generation_ref,
         },
     };

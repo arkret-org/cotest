@@ -13,7 +13,6 @@ pub(super) async fn coverage_head(
     let cut = &inventory.pcr_cut;
     while after != Some(cut.stream_position) {
         let request = StreamScanRequestBody {
-            realm_id: cut.stream_ref.realm_id().clone(),
             stream_ref: cut.stream_ref.clone(),
             direction: StreamScanDirection::After(after),
             limit: 64,
@@ -35,7 +34,10 @@ pub(super) async fn coverage_head(
             }
         }
     }
-    Ok(arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?)
+    Ok(arkret_wire::Hash::new(format!(
+        "sha256:{}",
+        "0".repeat(64)
+    ))?)
 }
 
 pub(super) async fn pending(
@@ -191,7 +193,7 @@ pub(super) async fn rejected_progress(
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let accepted: i64 = db.query_one(
-            "SELECT count(*) FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.envelope->>'event_id'=ANY($1)",
+            "SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk WHERE e.envelope->>'event_id'=ANY($1)",
             &[&ids],
         )?.get(0);
         ensure!(accepted == 0, "{accepted} rejected progress events have a Commit");

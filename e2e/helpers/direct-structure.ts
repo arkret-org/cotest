@@ -122,10 +122,10 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
       uint64Decimal(commit.governance_generation);
       require(sdkEventDerivedIds(event).event_id === event.event_id, "event_content_id_mismatch");
       const { commit_id, signature, ...unsigned } = commit;
-      const expectedId = "ak:realm_commit:" + Buffer.concat([Buffer.from([1]), Buffer.from(sha256CanonicalJson(unsigned), "hex")]).toString("base64url");
+      const expectedId = "ak:stream_commit:" + Buffer.concat([Buffer.from([1]), Buffer.from(sha256CanonicalJson(unsigned), "hex")]).toString("base64url");
       require(commit_id === expectedId, "commit_content_id_mismatch");
       const proof = signature as Record<string, unknown>;
-      require(proof.context === "ak.realm_commit_signature.v1" && proof.signature_algorithm === "Ed25519" && proof.signed_digest === "sha256:" + sha256CanonicalJson({ commit_id, ...unsigned }), "commit_signature_binding_mismatch");
+      require(proof.context === "ak.stream_commit_signature.v1" && proof.signature_algorithm === "Ed25519" && proof.signed_digest === "sha256:" + sha256CanonicalJson({ commit_id, ...unsigned }), "commit_signature_binding_mismatch");
       if (originalCommit !== undefined) require(isDeepStrictEqual(originalCommit, commit), "accepted_original_changed");
       originalCommit = commit;
       paired = true;

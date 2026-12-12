@@ -54,7 +54,7 @@ fn issuer_footprint_summary(before: &Value, after: &Value) -> Result<Value> {
 fn require_single_unit(before: &Value, after: &Value) -> Result<()> {
     for (table, increment) in [
         ("canonical_events", 2),
-        ("realm_commits", 2),
+        ("stream_commits", 2),
         ("security_transactions", 1),
         ("pcr_device_authorization_current_states", 1),
         ("content_recovery_admission", 1),
@@ -633,15 +633,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 None
             };
             let coverage = if matches!(case, "full_pcr_coverage" | "root_object_resume") {
-                Some(
-                    inventory::coverage::verify(
-                        &client,
-                        &completed.completion,
-                        material,
-                        &station_database,
-                    )
-                    .await?,
-                )
+                Some(inventory::coverage::verify(&client, &completed.completion, material).await?)
             } else {
                 None
             };
@@ -690,13 +682,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 "restart changed the fixed recovery inventory"
             );
             if let Some(coverage) = &coverage {
-                let restored = inventory::coverage::verify(
-                    &client,
-                    &completed.completion,
-                    material,
-                    &station_database,
-                )
-                .await?;
+                let restored =
+                    inventory::coverage::verify(&client, &completed.completion, material).await?;
                 ensure!(coverage == &restored, "restart changed coverage");
             }
             if let Some((packets, dir, key)) = &many {

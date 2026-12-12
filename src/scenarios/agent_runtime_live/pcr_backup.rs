@@ -149,7 +149,7 @@ async fn controller_root(
     else {
         bail!("Station did not commit the controller's PCR MLS Genesis")
     };
-    ensure!(commit.event_ref == genesis.event_id && commit.realm_id == agent.agent_pcr);
+    ensure!(commit.event_ref == genesis.event_id && commit.realm_id() == Some(&agent.agent_pcr));
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     let context = ContentRootContext {
         effective_scope: scope,
@@ -267,7 +267,7 @@ async fn profile_rows(db: &str, event: &EventId, root: &arkret_wire::Hash) -> Re
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut conn = postgres::Client::connect(&db, postgres::NoTls)?;
         let row = conn.query_one(
-            "SELECT (SELECT count(*) FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1),
+            "SELECT (SELECT count(*) FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1),
                     (SELECT count(*) FROM content_originals WHERE event_id=$1 AND retain_full_history),
                     (SELECT count(*) FROM content_original_roots WHERE event_id=$1 AND root_ref=$2)",
             &[&event, &root],
@@ -303,7 +303,7 @@ pub(super) async fn initial_backup(
                 device_authorize_event_id: owner.authorize_event_id.clone(),
             },
             source: arkret_models_crypto::KeyBackupSourceCommitRef {
-                realm_commit_id: provision.commit().commit_id.clone(),
+                stream_commit_id: provision.commit().commit_id.clone(),
                 device_generation_ref: 1,
             },
         },

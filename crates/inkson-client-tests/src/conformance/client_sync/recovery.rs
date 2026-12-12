@@ -16,7 +16,7 @@ const ISSUANCE_TABLES: [&str; 5] = [
     "device_message_ack_tokens",
 ];
 const EFFECTS: &str = "SELECT jsonb_build_object(\
- 'commits',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY commit_id),'[]') FROM realm_commits t),\
+ 'commits',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY commit_id),'[]') FROM stream_commits t),\
  'authority',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY realm_id),'[]') FROM realm_authorities t),\
  'anchors',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY stream_key),'[]') FROM replica_stream_anchors t),\
  'cuts',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY realm_id,source_stream_ref),'[]') FROM replica_authorization_cuts t),\
@@ -148,7 +148,7 @@ struct RecoveryRail<'a> {
     realm: arkret_wire::RealmId,
     replay: Vec<u8>,
     requests: Mutex<Vec<AccountSubscribeParameters>>,
-    recovered: Mutex<Option<arkret_wire::RealmCommit>>,
+    recovered: Mutex<Option<arkret_wire::StreamCommit>>,
 }
 
 impl AccountSubscribeTransport for RecoveryRail<'_> {

@@ -225,7 +225,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     const accepted = await bridge.submitAgentMessage(runtime.runtimeId, authored);
     expect(accepted.accepted).toBe(true);
     expect(accepted.eventId).toBe(authored);
-    expect(accepted.commitId).toMatch(/^ak:realm_commit:/);
+    expect(accepted.commitId).toMatch(/^ak:stream_commit:/);
     await bob.reload({ waitUntil: "domcontentloaded" });
     await members(bob, realm, agentId);
     const ledger = bob.locator(".owned-agent-withdrawal-ledger");

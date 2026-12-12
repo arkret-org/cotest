@@ -76,7 +76,7 @@ pub(crate) use content_mls_evidence::{current_group, durable_group, install_rost
 mod content_policy_evidence;
 mod content_session_evidence;
 mod content_sidecar_evidence;
-pub(crate) use content_sidecar_evidence::ensure_controller_sidecar;
+pub(crate) use content_sidecar_evidence::{ensure_controller_sidecar, join_controller_agent};
 pub(crate) mod controller_gate_forward;
 pub(crate) mod cross_station_agent_join;
 mod direct_evidence;
@@ -396,7 +396,7 @@ impl UnpairedAgent {
             supersedes: Vec::new(),
             revocation_check_ref: None,
             runtime_attestation: runtime.runtime_attestation.clone(),
-            expected_control_commit_id: arkret_wire::RealmCommitId::from_digest([42; 32]),
+            expected_control_commit_id: arkret_wire::StreamCommitId::from_digest([42; 32]),
         };
         let authorize = sign(
             arkret_event_draft::build_agent_key_authorize_intent(
@@ -434,7 +434,11 @@ impl AgentRuntimeSession {
         payload: serde_json::Value,
         semantic_refs: Vec<arkret_wire::SemanticRef>,
     ) -> Result<Event> {
-        let suite = scope.realm_id().digest_suite_code().digest_suite();
+        let suite = match &scope {
+            ScopeRef::Sidecar { sidecar_id } => sidecar_id.digest_suite_code(),
+            _ => scope.require_realm_id()?.digest_suite_code(),
+        }
+        .digest_suite();
         let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
             kind.as_str(),
             scope,
@@ -1155,7 +1159,7 @@ async fn provision_bound_agent(
                     did: agent_did.clone(),
                     slug: slug.clone(),
                     requested_scope: scope.clone(),
-                    pairing_ttl_ms: None,
+
                     controller_station_id: controller_account.principal_id.clone(),
                 },
             )
@@ -1174,7 +1178,7 @@ async fn provision_bound_agent(
             did: agent_did.clone(),
             slug: slug.clone(),
             requested_scope: scope.clone(),
-            pairing_ttl_ms: None,
+
             controller_station_id: station.clone(),
         }),
         StatusCode::OK,
@@ -1223,7 +1227,7 @@ async fn provision_bound_agent(
         &device_method,
         device_seed,
     )?;
-    let agent_pcr = genesis.realm_id.clone();
+    let agent_pcr = genesis.require_realm_id().expect("Realm event").clone();
 
     if let Some(evidence) = evidence.as_deref_mut() {
         evidence
@@ -1262,7 +1266,6 @@ async fn provision_bound_agent(
         requested_scope: scope.clone(),
         allocation_handle: prepared.allocation_handle.clone(),
         provision_event: arkret_wire::EventAdmissionSubmission::new(provision_event.clone()),
-        pairing_ttl_ms: None,
     });
     if let Some(evidence) = evidence.as_deref_mut() {
         evidence
@@ -1305,7 +1308,7 @@ async fn provision_bound_agent(
     };
     ensure!(
         status == AuthorityCommitStatus::Committed
-            && commit.realm_id == agent_pcr
+            && commit.realm_id() == Some(&agent_pcr)
             && commit.stream_position == 0,
         "the Agent PCR genesis is not position zero of its own stream"
     );
@@ -2082,8 +2085,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "target_agent_id": agent.agent_account.principal_id,
         "target_agent_verification_method": agent.verification_method,
         "target_agent_key_authorize_event_id": agent.key_authorization,
-        "intended_realm_id": realm_id,
-        "effective_scope": ScopeRef::Realm { realm_id: realm_id.clone() },
+        "intended_scope": ScopeRef::Realm { realm_id: realm_id.clone() },
         "mls_group_id": mls_group_id,
         "claim_purpose": "realm_membership",
         "required_capabilities": ["ak.content.v1"],
@@ -2280,11 +2282,10 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "controller's Agent join was not committed"
     );
     claim.claim_request_id = fresh_claim_id()?;
-    claim.intended_realm_id = joined_realm.clone();
-    claim.effective_scope = ScopeRef::Realm {
+    claim.intended_scope = ScopeRef::Realm {
         realm_id: joined_realm.clone(),
     };
-    claim.mls_group_id = claim.effective_scope.canonical_mls_group_id()?;
+    claim.mls_group_id = claim.intended_scope.canonical_mls_group_id()?;
     let signing_input = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &claim.unsigned_request(),
         &claim.service_binding,
@@ -2447,7 +2448,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     let creator_leaf_authority =
         arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
             leaf_signature_key_base64url: creator.signature_key.clone(),
-            endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+            endpoint: arkret_wire::EndpointId::Device {
                 device_id: controller_principal.device_id.clone(),
             },
             authorization_event_ref: creator
@@ -2513,11 +2514,11 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(
             u64::try_from(Utc::now().timestamp_millis()).unwrap_or_default(),
         ),
-        realm_id: joined_realm.clone(),
+
         effective_scope: scope.clone(),
         commit_event_ref: commit_event.event_id.clone(),
         recipient_actor_id: ActorId::account(agent.agent_account.clone()),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
             verification_method: agent.verification_method.clone(),
         },
         keypackage_claim_ref: add.welcome.keypackage_claim_ref.clone(),
@@ -2611,7 +2612,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     );
     arkret::verify_keypackage_claim_outcome(&own_outcome, &station_resolution)?;
     let local_endpoint = garth::mls::LocalMlsEndpoint::agent_runtime(
-        joined_realm.clone(),
+        arkret_wire::ScopeRef::realm(joined_realm.clone()),
         ActorId::account(agent.agent_account.clone()),
         agent.verification_method.clone(),
     );
@@ -2708,7 +2709,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     // runtimes. Joining OpenMLS alone cannot authenticate the founder's leaf.
     let http = agent.runtime.sdk();
     let roster_request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: joined_realm.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: welcome.effective_scope.clone(),
         mls_group_id: welcome.effective_scope.canonical_mls_group_id()?,
         target_commit_event_ref: commit_event.event_id.clone(),
@@ -2742,8 +2744,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "complete roster did not bind both the founder and Agent leaves"
     );
     let scan = arkret::StreamScanRequestBody {
-        realm_id: joined_realm.clone(),
-        stream_ref: arkret::CommitStreamRef::from_scope(&welcome.effective_scope, None)?,
+        stream_ref: arkret::StreamRef::from_scope(&welcome.effective_scope, None)?,
         direction: arkret::StreamScanDirection::After(None),
         limit: 200,
     };
@@ -2800,7 +2801,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             agent_key_authorize_event_id: agent.key_authorization.clone(),
         },
         recipient_id: station.service_id().clone(),
-        realm_id: joined_realm.clone(),
+        effective_scope: arkret_wire::ScopeRef::realm(joined_realm.clone()),
         mls_group_id: controller_claim.mls_group_id.clone(),
         mls_epoch: 1,
         welcome_ref: welcome.welcome_id.clone(),
@@ -3084,7 +3085,9 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     };
     let query = arkret::SignerKeysQueryRequestBody {
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
-        realm_id: joined_realm.clone(),
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: joined_realm.clone(),
+        },
         recipient_account_id: Some(controller_account.clone()),
         recipient_actor_id: None,
         queries: vec![arkret::SignerKeyQuerySelector::HistoricalEvent {
@@ -3106,7 +3109,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     };
     ensure!(
         key.authorization_ref.event_id == agent.key_authorization
-            && key.authorization_ref.stream_ref.realm_id() == &agent.agent_pcr,
+            && key.authorization_ref.stream_ref.realm_id() == Some(&agent.agent_pcr),
         "historical Agent evidence replaced its independent PCR authorization"
     );
     ensure!(
@@ -3281,7 +3284,7 @@ impl AgentRuntimeSession {
         ensure!(
             committed.commit().event_ref == event.event_id
                 && committed.commit().stream_ref
-                    == (arkret_wire::CommitStreamRef::Realm {
+                    == (arkret_wire::StreamRef::Realm {
                         realm_id: self.agent_pcr.clone(),
                     })
                 && committed.reducer_input() == Some(&event),
@@ -3437,7 +3440,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     let private_event_id = request.event_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut connection = postgres::Client::connect(&private_url, postgres::NoTls)?;
-        let row = connection.query_one("SELECT EXISTS(SELECT 1 FROM actor_private_events WHERE event_id=$1), EXISTS(SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1), EXISTS(SELECT 1 FROM realm_commits WHERE commit_json->>'event_ref'=$1)", &[&private_event_id])?;
+        let row = connection.query_one("SELECT EXISTS(SELECT 1 FROM actor_private_events WHERE event_id=$1), EXISTS(SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1), EXISTS(SELECT 1 FROM stream_commits WHERE commit_json->>'event_ref'=$1)", &[&private_event_id])?;
         ensure!(row.get::<_,bool>(0) && !row.get::<_,bool>(1) && !row.get::<_,bool>(2),
             "accepted private owner crossed into the shared Event/Commit plane");
         Ok(())

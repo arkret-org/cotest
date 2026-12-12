@@ -58,7 +58,7 @@ conformance_test!(
 );
 
 conformance_test!(
-    /// Decision 0106: `expires_at` against the covering RealmCommit only.
+    /// Decision 0106: `expires_at` against the covering StreamCommit only.
     agent_action_approve_expiry_executes_registered_variants,
     "agent_action_approve_expiry",
     cotest::conformance::run_agent_action_approve_expiry_vector,
@@ -82,7 +82,7 @@ conformance_test!(
 
 conformance_test!(
     /// Decision 0107 section 6: a non-governance receiver trusts the
-    /// governance RealmCommit for a foreign human device.
+    /// governance StreamCommit for a foreign human device.
     non_governance_receiver_trusts_governance_commit_executes_registered_variants,
     "non_governance_receiver_trusts_governance_commit",
     cotest::conformance::run_non_governance_receiver_trusts_governance_commit_vector,

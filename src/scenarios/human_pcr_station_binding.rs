@@ -51,7 +51,7 @@ pub async fn assert_station_binding(
         .iter()
         .find(|h| {
             h.stream_ref
-                == arkret_wire::CommitStreamRef::Realm {
+                == arkret_wire::StreamRef::Realm {
                     realm_id: realm.clone(),
                 }
         })
@@ -171,7 +171,7 @@ pub async fn run_station_binding_live() -> Result<()> {
         retry["status"] == "duplicate" && retry["commit"] == original["commit"],
         "rejected migration reexecuted an accepted replacement"
     );
-    let commit: arkret_wire::RealmCommit = serde_json::from_value(original["commit"].clone())?;
+    let commit: arkret_wire::StreamCommit = serde_json::from_value(original["commit"].clone())?;
     let current = read_peer_current(&holder.client, &peer).await?;
     ensure!(
         matches!(

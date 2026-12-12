@@ -36,7 +36,8 @@ pub(super) async fn next_root(
     };
     let first = http.list_key_backups(&query).await?.active_series;
     ensure!(
-        first.account_id == member.account && &first.control_realm_id == cut.stream_ref.realm_id()
+        first.account_id == member.account
+            && &first.control_realm_id == cut.stream_ref.require_realm_id()?
     );
     let selected = match first.secret_storage {
         BackupActiveSeriesPointer::Active {

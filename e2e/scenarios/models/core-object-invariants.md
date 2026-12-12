@@ -1,6 +1,6 @@
 # 核心对象不变量
 
-此场景验证当前 v1 的真实接纳、原 Event／RealmCommit、位置 CAS、Space 生命周期及 Relation 基数。真相源为 `arkret/spec/v1/zh/` 正式正文及机器工件，测试使用既有 Cotest managed Coauth／Coland；浏览器 Phase A 经真实 DPoP 登录。API 阶段使用既有注册及会话 helper，不构造未接纳的结构对象作为成功前置。
+此场景验证当前 v1 的真实接纳、原 Event／StreamCommit、位置 CAS、Space 生命周期及 Relation 基数。真相源为 `arkret/spec/v1/zh/` 正式正文及机器工件，测试使用既有 Cotest managed Coauth／Coland；浏览器 Phase A 经真实 DPoP 登录。API 阶段使用既有注册及会话 helper，不构造未接纳的结构对象作为成功前置。
 
 ## 规范锚点
 
@@ -8,7 +8,7 @@
 - `models/event-and-patch.md §2/§4`：闭合签名 Event 与目标验证。
 - `models/realm-and-space.md §3.2/§3.4/§3.6`：Space 字段、非级联生命周期及 Strand 位置。
 - `models/relation.md §4.4/§6`：跨 Realm 结构拒绝及 primary conflict domain。
-- `sync/authority-commit-log.md`：唯一 accepted RealmCommit head 与完整原 Event。
+- `sync/authority-commit-log.md`：唯一 accepted StreamCommit head 与完整原 Event。
 
 ## Phase A：公共字段
 
@@ -17,7 +17,7 @@
 ## Phase B：位置 CAS
 
 1. 注册 Alice，创建 Realm、Strand、真实 Board Space 和三条具有 accepted parent 的 List Space。
-2. 以普通 `ak.strand.move` 将 Strand 首次放到源 List，rank 为 `m`。首次放置不带 `from_space_id` 或 `expected_position`；保存 accepted RealmCommit head。
+2. 以普通 `ak.strand.move` 将 Strand 首次放到源 List，rank 为 `m`。首次放置不带 `from_space_id` 或 `expected_position`；保存 accepted StreamCommit head。
 3. 提交陈旧完整前像 `expected_position={list_space_id:L_stale,rank:"m"}`。期望 HTTP 409、`failed_precondition`，并断言 accepted head 不变。
 4. 使用实际前像 `{list_space_id:L_source,rank:"m"}` 提交目标 List／rank `z`，期望成功及 accepted head 推进。该成功也证明上次拒绝没有安装目标位置。
 5. 使用旧前像尝试返回源 List，须拒绝且 head 不变；使用新前像 `{list_space_id:L_target,rank:"z"}` 返回源 List须成功。独立认证 stream scan 恰有三条 accepted move，没有两条被拒 Event。

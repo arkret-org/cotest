@@ -252,7 +252,7 @@ impl RecorderService {
         let unsigned = Event {
             event_id: EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0; 32]),
             kind: EventKind::CallState,
-            realm_id: realm.clone(),
+
             scope_ref: ScopeRef::realm(realm.clone()),
             actor_id: actor.clone(),
             executed_by: Some(ActorId::service(self.package.service_id.clone())),
@@ -325,7 +325,6 @@ impl RecorderService {
                 "destination-trust-domain".into(),
                 station.trust_domain().to_string(),
             ),
-
             (
                 "idempotency-key".into(),
                 arkret_identifiers::new_prefixed_uuid7("ak:request:"),
@@ -410,7 +409,6 @@ impl RecorderService {
                 "destination-trust-domain".into(),
                 station.trust_domain().to_string(),
             ),
-
         ];
         let signed = sign_http_message_for_scenario(
             &SignedRequestParts {

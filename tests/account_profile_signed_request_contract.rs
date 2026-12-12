@@ -149,7 +149,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
             "profile_event",
             "profile_commit"
         ]),
-        "the row is the projection, its exact Event and that Event's covering RealmCommit"
+        "the row is the projection, its exact Event and that Event's covering StreamCommit"
     );
     assert_eq!(row["additionalProperties"], false);
     assert_eq!(
@@ -182,7 +182,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
 
     // The shared consumer rule, so no host re-derives what a row proves.
     let row_type = read("arkret-rust-sdk/crates/models-identity/src/actor_profile_operations.rs");
-    assert!(row_type.contains("pub profile_commit: RealmCommit"));
+    assert!(row_type.contains("pub profile_commit: StreamCommit"));
     assert!(row_type.contains("pub account_status: Option<AccountStatusProjection>"));
     let sdk = read("arkret-rust-sdk/crates/models-collaboration/src/actor_profile_resolution.rs");
     assert!(sdk.contains("pub fn validate_resolved_actor_profile("));

@@ -1,6 +1,6 @@
 //! S3 — a same-Station account joins a Realm by accepting its directed
 //! Invite (`zh/models/governance-objects.md` §5.3, `zh/models/common-fields.md`
-//! §4.5) on the single Event/RealmCommit carrier.
+//! §4.5) on the single Event/StreamCommit carrier.
 //!
 //! Against a live Coland with real PostgreSQL:
 //!
@@ -24,7 +24,7 @@ use arkret_models_collaboration::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState, MembershipPayload, MembershipPayloadState,
 };
 use arkret_wire::{
-    AccountId, ActorId, AuthoritySubmitResponseBody, CommitStreamRef, DidCoreId, InviteId, RealmId,
+    AccountId, ActorId, AuthoritySubmitResponseBody, DidCoreId, InviteId, RealmId, StreamRef,
 };
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
@@ -67,7 +67,7 @@ async fn submit(
     Ok((status, body))
 }
 
-fn committed(body: &Value) -> Result<arkret_wire::RealmCommit> {
+fn committed(body: &Value) -> Result<arkret_wire::StreamCommit> {
     match serde_json::from_value::<AuthoritySubmitResponseBody>(body.clone())
         .with_context(|| format!("submit outcome is not closed SDK wire data: {body}"))?
     {
@@ -83,8 +83,7 @@ async fn realm_head(client: &TestActorClient, realm_id: &RealmId) -> Result<u64>
     let scanned = client
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -151,18 +150,23 @@ fn window_positions(
 async fn exact_window_basis(
     client: &TestActorClient,
     realm: &RealmId,
-    stream: &CommitStreamRef,
+    stream: &StreamRef,
     account: &AccountId,
     basis: &arkret_models_collaboration::sync_frames::account_sync::StreamWindowStartBasis,
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let snapshot = client
         .sdk()
-        .realm_state_snapshot_by_ref(realm, &basis.snapshot_ref)
+        .realm_state_snapshot_by_ref(
+            &arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            },
+            &basis.snapshot_ref,
+        )
         .await
         .context("retrieve the window's exact original historical basis")?;
     snapshot.validate_purpose()?;
     ensure!(
-        &snapshot.realm_id == realm && snapshot.snapshot_id == basis.snapshot_ref,
+        snapshot.realm_id.as_ref() == Some(realm) && snapshot.snapshot_id == basis.snapshot_ref,
         "historical response does not bind the exact requested Realm and Snapshot"
     );
     let history = snapshot
@@ -263,7 +267,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     let accept_commit = committed(&body)?;
     ensure!(
         accept_commit.stream_ref
-            == (CommitStreamRef::Realm {
+            == (StreamRef::Realm {
                 realm_id: realm_id.clone(),
             }),
         "the accept is committed on the Realm stream: {body}"
@@ -314,8 +318,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     let scanned = alice
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -335,8 +338,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     let bob_scan = bob
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -363,8 +365,13 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
 
     // (4b) Bob's `/head` names the same floor and every Realm state row.
     let head_body = expect_json(
-        bob.get("/_arkret/self/realm-state-snapshot/head")
-            .query(&[("realm_id", realm.as_str())]),
+        bob.get("/_arkret/self/realm-state-snapshot/head").query(&[(
+            "stream_ref",
+            arkret_canonical::canonical::canonical_json_string(
+                &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
+            )
+            .expect("serializable Realm stream"),
+        )]),
         StatusCode::OK,
     )
     .await
@@ -373,7 +380,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
         .context("Bob's /head is a closed signed Snapshot")?;
     head_snapshot.require_full_recovery()?;
     let head_position = realm_head(&alice, &realm_id).await?;
-    let realm_stream = CommitStreamRef::Realm {
+    let realm_stream = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     ensure!(
@@ -457,7 +464,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     exact_window_basis(&bob, &realm_id, &realm_stream, &bob_account, basis).await?;
     ensure!(
         bob.sdk()
-            .realm_state_snapshot_by_ref(&realm_id, &whole_basis.snapshot_ref)
+            .realm_state_snapshot_by_ref(&realm_stream, &whole_basis.snapshot_ref)
             .await?
             == original_basis,
         "the later message or window replaced the earlier original historical basis"
@@ -490,8 +497,7 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     let refused = bob
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,

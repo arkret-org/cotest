@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail, ensure};
 use arkret_identifiers::{
     AppletId, BackupId, BackupSeriesId, BlobId, BlockId, ConsentId, DeviceId, DeviceMessageId, Did,
-    InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, NotificationId,
-    OperationId, PolicyId, ReceiptId, RecoverySessionId, RequestId, RtcParticipantId,
-    ScheduledSendId, TransactionId,
+    InviteLocatorId, KeypackageClaimId, MessageStreamId, MlsWelcomeDeliveryId, OperationId,
+    PolicyId, ReceiptId, RecoverySessionId, RequestId, RtcParticipantId, ScheduledSendId,
+    TransactionId,
 };
 use arkret_schema::REGISTERED_ID_KINDS;
 use serde::Deserialize;
@@ -267,7 +267,6 @@ fn parse_typed_id(kind: &str, value: &str) -> Result<()> {
         "keypackage_claim" => parse_id!(KeypackageClaimId, value),
         "message_stream" => parse_id!(MessageStreamId, value),
         "mls_welcome_delivery" => parse_id!(MlsWelcomeDeliveryId, value),
-        "notification" => parse_id!(NotificationId, value),
         "operation" => parse_id!(OperationId, value),
         "policy" => parse_id!(PolicyId, value),
         "receipt" => parse_id!(ReceiptId, value),

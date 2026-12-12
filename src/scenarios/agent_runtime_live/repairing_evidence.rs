@@ -12,7 +12,7 @@ async fn authority_facts(url: &str) -> Result<Value> {
     let mut facts = serde_json::Map::new();
     for table in [
         "canonical_events",
-        "realm_commits",
+        "stream_commits",
         "agent_status_current_states",
         "agent_key_current_states",
         "capability_grant_current_states",
@@ -411,10 +411,10 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         let mut db = postgres::Client::connect(&conn_url, postgres::NoTls)?;
         let rows = db.query("SELECT payload FROM audit_logs WHERE action='ak.agent.key.authorize' AND outcome='accepted' AND payload->>'event_id'=$1", &[&replacement_ref])?;
         let committed: Value = db.query_one(
-            "SELECT c.commit_json FROM realm_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1",
+            "SELECT c.commit_json FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1",
             &[&replacement_ref],
         )?.get(0);
-        let commit: arkret_wire::RealmCommit = serde_json::from_value(committed)?;
+        let commit: arkret_wire::StreamCommit = serde_json::from_value(committed)?;
         ensure!(
             rows.len() == 1 && rows.iter().any(|row| {
                 let value: Value = row.get(0);

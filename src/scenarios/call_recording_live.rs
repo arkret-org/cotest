@@ -4,7 +4,7 @@
 
 use anyhow::{Context as _, Result, ensure};
 use arkret_crypto::call_recording::RecordingStreamOutput;
-use arkret_identity::{ProducerVerificationContext, VerifiedProducerEvent, VerifiedRealmCommit};
+use arkret_identity::{ProducerVerificationContext, VerifiedProducerEvent, VerifiedStreamCommit};
 use arkret_mls::ArkretMlsGroup;
 use arkret_models_collaboration::events_payloads::call::*;
 use arkret_models_collaboration::mls_group_state_material::*;
@@ -59,15 +59,15 @@ async fn owner_event(
 pub(crate) async fn verify_owned_originals(
     member: &Member,
     originals: &[&CommittedEventFullView],
-) -> Result<Vec<(VerifiedProducerEvent, VerifiedRealmCommit)>> {
+) -> Result<Vec<(VerifiedProducerEvent, VerifiedStreamCommit)>> {
     let mut entropy = [0; 32];
     getrandom::fill(&mut entropy)?;
     let request = arkret_wire::RealmAuthorityBundleRequestBody {
         realm_id: originals
             .first()
             .context("originals absent")?
-            .event
-            .realm_id
+            .commit
+            .require_realm_id()?
             .clone(),
         nonce: Base64UrlString::new(arkret_canonical::base64url_encode(entropy))
             .map_err(anyhow::Error::msg)?,
@@ -98,7 +98,7 @@ pub(crate) async fn verify_owned_originals(
                         digest_suite: arkret_canonical::DigestSuite::Sha256,
                     },
                 )?,
-                VerifiedRealmCommit::verify(full.commit.clone(), &authority, &keys)?,
+                VerifiedStreamCommit::verify(full.commit.clone(), &authority, &keys)?,
             ))
         })
         .collect()
@@ -120,7 +120,7 @@ fn mls_current(
     });
     let (stream, value) = rows.next().context("native MLS current absent")?;
     ensure!(
-        rows.next().is_none() && stream.scope_ref() == *scope,
+        rows.next().is_none() && stream == &arkret_wire::StreamRef::from_scope(scope, None)?,
         "native MLS current is duplicate or foreign"
     );
     Ok(garth::current_ingest::closed_current_value(
@@ -132,8 +132,8 @@ fn mls_current(
 async fn genesis(
     member: &Member,
     realm: &RealmId,
+    scope: &ScopeRef,
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
-    let scope = ScopeRef::realm(realm.clone());
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = member
         .mls_identity()?
@@ -150,6 +150,7 @@ async fn genesis(
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
+        encryption_backup_strategy: None,
         cipher_suite: arkret_wire::NonEmptyString::new(mls::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::from_bytes(&info),
@@ -157,7 +158,7 @@ async fn genesis(
         creator_leaf_authority:
             arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
                 leaf_signature_key_base64url: leaf.signature_key,
-                endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+                endpoint: arkret_wire::EndpointId::Device {
                     device_id: member.device.clone(),
                 },
                 authorization_event_ref: member.authorize_event_id.clone(),
@@ -173,6 +174,7 @@ async fn genesis(
             serde_json::to_value(payload)?,
         )
         .await?;
+    event.scope_ref = scope.clone();
     event.payload.insert(
         "created_at".into(),
         json!(arkret_canonical::format_timestamp_canonical(
@@ -209,7 +211,6 @@ pub(crate) fn material_request_for_actor(
 ) -> Result<MlsMemberGroupStateMaterialReadRequestBody> {
     let payload = &state.event.payload;
     Ok(MlsMemberGroupStateMaterialReadRequestBody {
-        realm_id: state.event.realm_id.clone(),
         effective_scope: current.effective_scope.clone(),
         mls_group_id: current.effective_scope.canonical_mls_group_id()?,
         epoch: current.epoch,
@@ -257,7 +258,7 @@ async fn original_rows(
     let grant = grant.to_string();
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let events=db.query("SELECT e.envelope,c.commit_json,p.producer_source_fact,p.outcome FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk LEFT JOIN agent_producer_signer_keys p ON p.commit_id=c.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position", &[&realm])?;
+        let events=db.query("SELECT e.envelope,c.commit_json,p.producer_source_fact,p.outcome FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk LEFT JOIN agent_producer_signer_keys p ON p.commit_id=c.commit_id WHERE c.realm_id=$1 ORDER BY c.stream_position", &[&realm])?;
         let blob=db.query_one("SELECT to_jsonb(b) FROM blobs b WHERE id=$1", &[&blob])?.get::<_,Value>(0);
         let capture=db.query("SELECT to_jsonb(c) FROM call_component_current_states c WHERE realm_id=$1 ORDER BY selector::text", &[&realm])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let quota=db.query("SELECT to_jsonb(q) FROM capability_quota_consumptions q WHERE grant_id=$1", &[&grant])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
@@ -274,7 +275,7 @@ fn artifact(
     let payload: CallRecordingStartPayload = serde_json::from_value(json!(start.event.payload))?;
     Ok(CallRecordingArtifact {
         schema: CallRecordingArtifact::SCHEMA.into(),
-        realm_id: start.event.realm_id.clone(),
+        scope_ref: start.event.scope_ref.clone(),
         call_id: payload.call_id,
         recording_id: payload.recording_id,
         recording_start_event_id: start.event.event_id.clone(),
@@ -285,8 +286,8 @@ fn artifact(
         encryption: output.encryption().clone(),
         retention_policy_id: None,
         retention: payload.capture_metadata.retention,
-        produced_by: payload.recording_agent_id,
-        recording_initiator_capability_ref: initiator.clone(),
+        produced_by: payload.capture_producer,
+        recording_initiator_capability_ref: Some(initiator.clone()),
         created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
         deletion_audit: None,
     })
@@ -311,8 +312,6 @@ pub async fn run() -> Result<Value> {
     let (install, registration, service_grant) = recorder
         .install(&deployment.station, &member, &realm)
         .await?;
-    let (mut group, genesis) = genesis(&member, &realm).await?;
-    let scope = ScopeRef::realm(realm.clone());
     let permission = grant_start(&member, &realm).await?;
     let initiator = GrantId::from_event_id(&permission.event.event_id);
     let mut descriptor_payload = json!({"value":{"service_id":recorder.service_id(),"recording_supported":false,
@@ -332,13 +331,31 @@ pub async fn run() -> Result<Value> {
     )
     .await?;
     let call = CallId::from_event_id(&create.event.event_id);
+    owner_event(
+        &member,
+        &realm,
+        EventKind::CallState,
+        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
+            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
+        }}}),
+    )
+    .await?;
+    let scope = ScopeRef::Call {
+        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
+        call_id: call.clone(),
+    };
+    let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
     let active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"mode":"sfu","session_focus":"recording-focus"}})).await?;
     let own = member
         .client
         .sdk()
         .own_station_result_client()?
         .context("actual issuer host source absent")?;
-    let current = own.snapshot_head(&realm).await?;
+    let current = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     let value = mls_current(current.value()?, &scope)?;
     let key_ref: EncryptedAttachmentKeyRef = serde_json::from_value(
         json!({"algorithm":"MLS","group_state_ref":value.current_mls_commit_event_ref}),
@@ -349,7 +366,10 @@ pub async fn run() -> Result<Value> {
     let start_payload = CallRecordingStartPayload {
         call_id: call.clone(),
         recording_id: CallRecordingId::new("native-segment-1")?,
-        recording_agent_id: recorder.service_id().clone(),
+        capture_producer:
+            arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
+                service_id: recorder.service_id().clone(),
+            },
         capture_kind: RecordingCaptureKind::Recording,
         mode: RecordingMode::AudioOnly,
         visible_notice: VisibleCaptureNotice,
@@ -396,7 +416,11 @@ pub async fn run() -> Result<Value> {
                 == Some(arkret_wire::ReasonCode::RECORDING_DENIED),
         "recording refusal returned {status}: {recording_refusal:?}"
     );
-    let after_refusal = own.snapshot_head(&realm).await?;
+    let after_refusal = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     ensure!(
         after_refusal.value()?.visible_stream_heads == current.value()?.visible_stream_heads
             && after_refusal.value()?.current_state_entries
@@ -411,7 +435,11 @@ pub async fn run() -> Result<Value> {
         descriptor_payload,
     )
     .await?;
-    let current = own.snapshot_head(&realm).await?;
+    let current = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     let start = submit(&member, &start_event).await?;
     let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
     let source = arkret::call_recording::BoundRecordingSource::bind(
@@ -461,7 +489,7 @@ pub async fn run() -> Result<Value> {
         &transition,
         binding,
     )?;
-    let next_event = member
+    let mut next_event = member
         .client
         .author_event(
             realm.as_str(),
@@ -469,6 +497,11 @@ pub async fn run() -> Result<Value> {
             serde_json::to_value(payload)?,
         )
         .await?;
+    next_event.scope_ref = scope.clone();
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut next_event,
+        member.key.to_bytes(),
+    )?;
     let next_submission =
         arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
@@ -491,7 +524,11 @@ pub async fn run() -> Result<Value> {
     .await?;
     let next = mls::accepted_full_view(&member.client, &next_event.event_id).await?;
     fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
-    let next_current = own.snapshot_head(&realm).await?;
+    let next_current = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     let next_value = mls_current(next_current.value()?, &scope)?;
     ensure!(
         next_value.current_mls_commit_event_ref == next.event.event_id,
@@ -550,7 +587,10 @@ pub async fn run() -> Result<Value> {
                         scheme: BlobStorageEncryptionScheme::StreamV1,
                     }),
                 )?
-                .text("realm_id", realm.to_string()),
+                .text(
+                    "scope_ref",
+                    serde_json::json!({"kind":"realm","realm_id":realm}).to_string(),
+                ),
             ),
             reqwest::StatusCode::OK,
         )
@@ -572,7 +612,11 @@ pub async fn run() -> Result<Value> {
         mls::accepted_full_view(&member.client, &ready_event.event_id).await? == ready,
         "exact Service retry rewrote its original ready Event/Commit"
     );
-    let final_snapshot = own.snapshot_head(&realm).await?;
+    let final_snapshot = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     ensure!(
         mls_current(final_snapshot.value()?, &scope)?.current_mls_commit_event_ref
             == next.event.event_id,

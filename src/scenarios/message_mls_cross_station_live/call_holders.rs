@@ -8,7 +8,7 @@ pub(super) async fn provision_other(
     hosting: &ArkretServer,
     deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
     realm: &RealmId,
-) -> Result<(Member, arkret_wire::RealmCommit)> {
+) -> Result<(Member, arkret_wire::StreamCommit)> {
     let member = Member::provision_native(
         hosting,
         &crate::scenarios::_helpers::native_account::NativeAccountProvisioner::new(deployment),
@@ -44,7 +44,7 @@ pub(super) async fn add_other(
     sender: &Member,
     holder: &Member,
     other: &Member,
-    join: Option<&arkret_wire::RealmCommit>,
+    join: Option<&arkret_wire::StreamCommit>,
     governance: &ArkretServer,
     hosting: &ArkretServer,
     realm: &RealmId,

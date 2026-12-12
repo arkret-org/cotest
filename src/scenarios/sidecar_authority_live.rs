@@ -1,14 +1,8 @@
 //! Real signed Sidecar ensure and independent private stream reads.
 
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use arkret_models_collaboration::sidecar_operations::{
-    SidecarContextRef, SidecarEnsureCommitPhase, SidecarEnsureCommitRequestBody,
-    SidecarEnsurePreparePhase, SidecarEnsurePrepareRequestBody, SidecarEnsureRequestBody,
-    SidecarEnsureResponseBody,
-};
-use arkret_wire::{
-    CommitStreamRef, EventKind, RealmId, StreamScanDirection, StreamScanRequestBody,
-};
+use anyhow::{Context, Result, bail, ensure};
+use arkret_models_collaboration::sidecar_operations::SidecarEnsureResponseBody;
+use arkret_wire::{EventKind, RealmId, StreamRef, StreamScanDirection, StreamScanRequestBody};
 use serde_json::json;
 
 use crate::harness::{CanonicalJsonBody, TestServerGroup, expect_json};
@@ -16,8 +10,7 @@ use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::live_gate::skip_or_fail;
 use crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority;
 use crate::scenarios::human_device_producer_live::{
-    create_realm_with_join_rule, database, membership_payload, station_env,
-    submit_and_expect_commit,
+    database, membership_payload, station_env, submit_and_expect_commit,
 };
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member, canonical};
@@ -183,9 +176,14 @@ async fn run_with_options(
         "ak:device:01904100-0000-7000-8000-000000002872",
     )
     .await?;
-    let realm = RealmId::new(
-        create_realm_with_join_rule(&controller.client, "Private Sidecar", "public", &[station])
-            .await?,
+    let created=controller.client.create_realm_with(json!({"title":"Private Sidecar","public":false,"join_rule":"public","plaintext_visible_services":[station.service_id()]})).await?;
+    let realm = RealmId::new(created["realm_id"].as_str().context("source Realm")?)?;
+    let generation = arkret_wire::EventId::new(
+        created["event_response"]["commits"]
+            .as_array()
+            .and_then(|v| v.last())
+            .and_then(|v| v["event_ref"].as_str())
+            .context("controller join")?,
     )?;
     let join = outsider.client.author_event(
         realm.as_str(), EventKind::MemberState.as_str(),
@@ -200,13 +198,6 @@ async fn run_with_options(
         &join,
     )
     .await?;
-    let home_realm = controller
-        .client
-        .principal
-        .as_ref()
-        .context("controller Human PCR")?
-        .pcr_realm_id
-        .clone();
     let agent = if pending_agent {
         use arkret_wire::ServiceOperationId as Op;
         let mut requested = vec![
@@ -241,7 +232,7 @@ async fn run_with_options(
             "actions":operations,
             "resources":operations.iter().filter(|action| Op::from_wire(action).is_some())
                 .map(|action| serde_json::json!({"kind":"operation","operation":action}))
-                .chain(std::iter::once(serde_json::json!({"kind":"realm","realm_id":home_realm})))
+                .chain(std::iter::once(serde_json::json!({"kind":"realm","realm_id":realm})))
                 .collect::<Vec<_>>()
         }))?;
         let mut agent =
@@ -269,90 +260,54 @@ async fn run_with_options(
         .client
         .default_strand_id(realm.as_str())?
         .parse()?;
-    let operation = arkret_wire::ProtocolOperationId::new("ak:operation:sidecar-live-create-0001")
-        .map_err(|error| anyhow!(error))?;
-    let prepare_idempotency = arkret_wire::IdempotencyKey::new("sidecar-live-prepare-0001")
-        .map_err(|error| anyhow!(error))?;
-    let prepare = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: operation.clone(),
-        idempotency_key: prepare_idempotency,
-        source_realm_id: realm.clone(),
-        controller_account_id: controller.account.clone(),
-        context_ref: SidecarContextRef::Strand { strand_id: strand },
-    });
-    let prepared = controller
+    let request = controller
         .client
-        .sdk()
-        .agent_sidecar_ensure(&controller.client.verify_publication(prepare)?)
+        .sidecar_unit(&realm, &strand, "sidecar-live-0001")
         .await?;
-    let SidecarEnsureResponseBody::PreparedNew(prepared) = prepared else {
-        bail!("fresh Sidecar did not prepare a new atomic unit");
-    };
-    let create = controller.client.sign_prepared_contact_event(
-        &prepared.create_event_draft,
-        EventKind::SidecarCreate.as_str(),
-    )?;
-    let attach = controller.client.sign_prepared_contact_event(
-        &prepared.context_attach_event_draft,
-        EventKind::SidecarContextAttach.as_str(),
-    )?;
-    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
-        phase: SidecarEnsureCommitPhase::Commit,
-        operation_id: operation,
-        idempotency_key: arkret_wire::IdempotencyKey::new("sidecar-live-commit-0001")
-            .map_err(|error| anyhow!(error))?,
-        reservation_handle: prepared.reservation_handle,
-        create_event: create.clone(),
-        context_attach_event: attach.clone(),
-    });
+    let create = request.create_event.clone();
+    let attach = request.context_attach_event.clone();
+    let sidecar_id = arkret_wire::SidecarId::from_event_id(&create.event_id);
     let accepted = controller
         .client
         .sdk()
-        .agent_sidecar_ensure(&controller.client.verify_publication(request.clone())?)
+        .sidecar_ensure(&controller.client.verify_publication(request.clone())?)
         .await?;
-    let SidecarEnsureResponseBody::Accepted(accepted) = accepted else {
-        bail!("signed Sidecar unit was not accepted");
-    };
-    ensure!(accepted.sidecar_id == arkret_wire::SidecarId::from_event_id(&create.event_id));
-    let view = controller
-        .client
-        .sdk()
-        .agent_sidecar_get(&accepted.sidecar_id)
-        .await?;
-    ensure!(view.desired_agent_ids.is_empty() && view.effective_agent_ids.is_empty());
+    accepted.validate_for_request(&request)?;
+    ensure!(matches!(
+        accepted,
+        SidecarEnsureResponseBody::Committed { .. }
+    ));
+    let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
     ensure!(
-        view.mls_context.mls_group_id.is_none()
-            && !view.mls_context.current_controller_device_ready,
+        view.participant_authority.desired_agents.is_empty() && view.effective_endpoints.is_empty()
+    );
+    ensure!(
+        view.mls_context.is_none(),
         "an accepted ensure without MLS must not fabricate controller readiness"
     );
     expect_json(
-        outsider.client.get(&format!(
-            "/_arkret/self/agent-sidecars/{}",
-            accepted.sidecar_id
-        )),
+        outsider
+            .client
+            .get(&format!("/_arkret/self/sidecars/{}", sidecar_id)),
         reqwest::StatusCode::NOT_FOUND,
     )
     .await?;
     let replay = controller
         .client
         .sdk()
-        .agent_sidecar_ensure(&controller.client.verify_publication(request.clone())?)
+        .sidecar_ensure(&controller.client.verify_publication(request.clone())?)
         .await?;
-    ensure!(
-        replay.sidecar_id() == Some(&accepted.sidecar_id),
-        "exact replay changed Sidecar identity"
-    );
-    let project = realm;
-    let realm = home_realm;
-    let stream = CommitStreamRef::Sidecar {
-        realm_id: realm.clone(),
-        sidecar_id: accepted.sidecar_id,
-    };
+    replay.validate_for_request(&request)?;
+    ensure!(matches!(
+        replay,
+        SidecarEnsureResponseBody::Duplicate { .. }
+    ));
+    let project = realm.clone();
+    let stream = StreamRef::Sidecar { sidecar_id };
     let owner_snapshot = controller
         .client
         .sdk()
-        .realm_state_snapshot_head(&realm)
+        .realm_state_snapshot_head(&stream)
         .await?;
     ensure!(
         owner_snapshot
@@ -364,13 +319,15 @@ async fn run_with_options(
     let outsider_snapshot = outsider
         .client
         .sdk()
-        .realm_state_snapshot_head(&project)
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (project).clone(),
+        })
         .await?;
     ensure!(
         !outsider_snapshot
             .visible_stream_heads
             .iter()
-            .any(|head| matches!(head.stream_ref, CommitStreamRef::Sidecar { .. })),
+            .any(|head| matches!(head.stream_ref, StreamRef::Sidecar { .. })),
         "another Realm member received private native inventory"
     );
     ensure!(
@@ -388,8 +345,7 @@ async fn run_with_options(
         "another Realm member received private Sidecar typed currents"
     );
     let parent_query = StreamScanRequestBody {
-        realm_id: project.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: project.clone(),
         },
         direction: StreamScanDirection::After(None),
@@ -414,7 +370,6 @@ async fn run_with_options(
         StreamScanDirection::Before(None),
     ] {
         let query = StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: stream.clone(),
             direction,
             limit: 50,
@@ -422,19 +377,22 @@ async fn run_with_options(
         let outcome = controller.client.sdk().scan_commit_stream(&query).await?;
         outcome.validate_for_request(&query)?;
         ensure!(
-            outcome.committed_events.len() == 1,
-            "replay inserted duplicate private commits"
+            outcome.committed_events.len() == 2 && !outcome.truncated,
+            "private ensure commits"
         );
-        let committed = &outcome.committed_events[0];
-        ensure!(
-            committed
-                .reducer_input()
-                .is_some_and(|event| event.event_id == attach.event_id)
-        );
-        ensure!(
-            committed.commit().stream_ref == stream && committed.commit().stream_position == 0,
-            "Sidecar used parent Realm positions"
-        );
+        for (position, expected) in [(0, &create), (1, &attach)] {
+            let row = outcome
+                .committed_events
+                .iter()
+                .find(|r| r.commit().stream_position == position)
+                .context("missing native position")?;
+            ensure!(
+                row.commit().stream_ref == stream
+                    && row.commit().event_ref == expected.event_id
+                    && row.reducer_input().is_some_and(|e| e == expected),
+                "private stream original differs"
+            );
+        }
         let denial = expect_json(
             outsider
                 .client
@@ -451,51 +409,30 @@ async fn run_with_options(
     // Activate a real native OpenMLS group after proving the plaintext
     // context unit alone never claims MLS readiness.
     let sidecar = match &stream {
-        CommitStreamRef::Sidecar { sidecar_id, .. } => sidecar_id.clone(),
+        StreamRef::Sidecar { sidecar_id, .. } => sidecar_id.clone(),
         _ => unreachable!(),
     };
     if let Some(agent) = &agent {
-        let mut payload = json!({"agent_account_id":agent.agent_account, "membership":"join"});
-        if sync_observer.is_some_and(|probe| probe.requires_private_agent_reply()) {
-            payload["private_reply_allowed"] = json!(true);
-        }
-        let mut enroll = controller
-            .client
-            .author_event(
-                realm.as_str(),
-                EventKind::SidecarMemberState.as_str(),
-                payload,
-            )
-            .await?;
-        enroll.scope_ref = arkret_wire::ScopeRef::Sidecar {
-            realm_id: realm.clone(),
-            sidecar_id: sidecar.clone(),
-        };
-        crate::harness::refresh_typed_event_proof_with_signing_seed(
-            &mut enroll,
-            controller.key.to_bytes(),
-        )?;
-        submit_and_expect_commit(
+        crate::scenarios::agent_runtime_live::join_controller_agent(
             &controller.client,
             &controller.account,
-            controller.device.as_str(),
-            &enroll,
+            &project,
+            generation,
+            &agent.agent_account,
         )
         .await?;
     }
-    let view = controller.client.sdk().agent_sidecar_get(&sidecar).await?;
+    let view = controller.client.sdk().sidecar_get(&sidecar).await?;
     let scope = arkret_wire::ScopeRef::Sidecar {
-        realm_id: realm.clone(),
         sidecar_id: sidecar.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
         sidecar.clone(),
         None,
         0,
         0,
         0,
-        view.mls_context.participant_authority_digest,
+        view.participant_authority.digest()?,
     )?;
     let mut group = controller
         .mls_identity()?
@@ -553,24 +490,42 @@ async fn run_with_options(
         probe.after_restart(&controller).await?;
     }
     ensure!(
-        accepted_genesis.stream_ref == stream && accepted_genesis.stream_position == 1,
+        accepted_genesis.stream_ref == stream && accepted_genesis.stream_position == 2,
         "Sidecar MLS Genesis reused parent coordinates"
     );
-    let ready = controller.client.sdk().agent_sidecar_get(&sidecar).await?;
+    let ready = controller.client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        ready.mls_context.current_controller_device_ready
-            && ready.mls_context.epoch == Some(0)
-            && ready.desired_agent_ids == desired
-            && ready.effective_agent_ids.is_empty(),
+        ready
+            .mls_context
+            .as_ref()
+            .is_some_and(|ctx| ctx.current_controller_device_ready && ctx.epoch == 0)
+            && ready
+                .participant_authority
+                .desired_agents
+                .iter()
+                .map(|entry| entry.agent_account_id.principal_id.clone())
+                .collect::<Vec<_>>()
+                == desired
+            && ready.effective_endpoints.is_empty(),
         "native Genesis creator is not ready at its accepted participant cut"
     );
     let material=arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody{
-        realm_id:realm.clone(),effective_scope:scope.clone(),mls_group_id:scope.canonical_mls_group_id()?,epoch:Default::default(),
+        effective_scope:scope.clone(),mls_group_id:scope.canonical_mls_group_id()?,epoch:Default::default(),
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
         group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
     };
     if let Some(agent) = &agent {
-        verify_desired_agent_without_add(agent, &realm, &stream).await?;
+        verify_desired_agent_without_add(
+            agent,
+            &controller
+                .client
+                .principal
+                .as_ref()
+                .context("controller PCR")?
+                .pcr_realm_id,
+            &stream,
+        )
+        .await?;
     }
     let response = expect_json(
         controller
@@ -587,8 +542,7 @@ async fn run_with_options(
         "native Sidecar material changed accepted bytes"
     );
     let roster =
-        arkret_models_collaboration::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {
-            realm_id: realm.clone(),
+        arkret_models_collaboration::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {installation_nonce:None,full_manifest_digest:None,
             effective_scope: scope.clone(),
             mls_group_id: material.mls_group_id.clone(),
             target_commit_event_ref: genesis.event_id.clone(),
@@ -671,11 +625,15 @@ struct PendingAgentDisclosureEvents<'a> {
 async fn verify_desired_agent_without_add(
     agent: &crate::scenarios::agent_runtime_live::AgentRuntimeSession,
     realm: &RealmId,
-    stream: &CommitStreamRef,
+    stream: &StreamRef,
 ) -> Result<()> {
     let http = agent.runtime.sdk();
     ensure!(
-        http.realm_state_snapshot_head(realm).await.is_err(),
+        http.realm_state_snapshot_head(&StreamRef::Realm {
+            realm_id: realm.clone()
+        })
+        .await
+        .is_err(),
         "Agent received the owner's private PCR snapshot"
     );
     crate::harness::expect_api_error(
@@ -683,7 +641,6 @@ async fn verify_desired_agent_without_add(
             .runtime
             .post("/_arkret/self/streams/scan")
             .canonical_json(&StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream.clone(),
                 direction: StreamScanDirection::After(None),
                 limit: 50,
@@ -712,30 +669,27 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         accepted: &arkret_wire::CommittedEventFullView,
         durable_state_path: &std::path::Path,
     ) -> Result<()> {
-        let arkret_wire::ScopeRef::Sidecar {
-            realm_id,
-            sidecar_id,
-        } = &accepted.event.scope_ref
-        else {
+        let arkret_wire::ScopeRef::Sidecar { sidecar_id } = &accepted.event.scope_ref else {
             bail!("accepted Sidecar Add required")
         };
-        let view = controller
-            .client
-            .sdk()
-            .agent_sidecar_get(sidecar_id)
-            .await?;
+        let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            view.desired_agent_ids == vec![agent.agent_account.principal_id.clone()]
-                && view.effective_agent_ids.is_empty()
+            view.participant_authority
+                .desired_agents
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account]
+                && view.effective_endpoints.is_empty()
                 && durable_state_path.is_file(),
             "the real Welcome must be durable while its consume is still pending"
         );
         let mut private = controller
             .client
             .author_event(
-                realm_id.as_str(),
+                view.sidecar.source_realm_id.as_str(),
                 EventKind::SidecarContextAttach.as_str(),
-                canonical(json!({"sidecar_id":sidecar_id,
+                canonical(json!({
                 "source_context_ref":self.attach.payload["source_context_ref"],
                 "version":2,"predecessor_event_ref":self.attach.event_id}))?,
             )
@@ -766,7 +720,12 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         verify_pending_agent_reads(
             agent,
             controller,
-            realm_id,
+            &controller
+                .client
+                .principal
+                .as_ref()
+                .context("controller PCR")?
+                .pcr_realm_id,
             &accepted.commit.stream_ref,
             PendingAgentDisclosureEvents {
                 attach: &private,
@@ -782,14 +741,18 @@ async fn verify_pending_agent_reads(
     agent: &crate::scenarios::agent_runtime_live::AgentRuntimeSession,
     controller: &Member,
     realm: &RealmId,
-    stream: &CommitStreamRef,
+    stream: &StreamRef,
     events: PendingAgentDisclosureEvents<'_>,
     material: &arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
 ) -> Result<()> {
     let PendingAgentDisclosureEvents { attach, handshake } = events;
     let http = agent.runtime.sdk();
     ensure!(
-        http.realm_state_snapshot_head(realm).await.is_err(),
+        http.realm_state_snapshot_head(&StreamRef::Realm {
+            realm_id: realm.clone()
+        })
+        .await
+        .is_err(),
         "pending Agent received the owner's private PCR snapshot"
     );
     for direction in [
@@ -797,7 +760,6 @@ async fn verify_pending_agent_reads(
         StreamScanDirection::Before(None),
     ] {
         let query = StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: stream.clone(),
             direction,
             limit: 50,
@@ -834,8 +796,7 @@ async fn verify_pending_agent_reads(
             .runtime
             .post("/_arkret/self/streams/scan")
             .canonical_json(&StreamScanRequestBody {
-                realm_id: realm.clone(),
-                stream_ref: CommitStreamRef::Realm {
+                stream_ref: StreamRef::Realm {
                     realm_id: realm.clone(),
                 },
                 direction: StreamScanDirection::After(None),
@@ -856,12 +817,19 @@ async fn verify_pending_agent_reads(
     let owner = controller
         .client
         .sdk()
-        .realm_state_snapshot_head(realm)
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
         .await?;
     ensure!(
-        http.realm_state_snapshot_by_ref(realm, &owner.snapshot_id)
-            .await
-            .is_err()
+        http.realm_state_snapshot_by_ref(
+            &arkret_wire::StreamRef::Realm {
+                realm_id: realm.clone()
+            },
+            &owner.snapshot_id
+        )
+        .await
+        .is_err()
     );
     Ok(())
 }

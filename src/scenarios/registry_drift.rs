@@ -1,7 +1,7 @@
 //! Current catalogs and live wire rejection/scanning, migrated from Playwright.
 
 use anyhow::{Context, Result, ensure};
-use arkret_wire::{CommitStreamRef, RealmId};
+use arkret_wire::{RealmId, StreamRef};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -58,8 +58,7 @@ async fn scan(
     let outcome = client
         .sdk()
         .scan_commit_stream_tail(
-            realm.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             None,

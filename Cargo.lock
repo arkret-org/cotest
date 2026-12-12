@@ -574,7 +574,6 @@ dependencies = [
  "diesel",
  "getrandom 0.2.17",
  "getrandom 0.4.3",
- "salvo-oapi",
  "serde",
  "thiserror 2.0.21",
  "url",
@@ -633,7 +632,6 @@ dependencies = [
 name = "arkret-locale"
 version = "0.3.0"
 dependencies = [
- "salvo-oapi",
  "serde",
 ]
 
@@ -702,7 +700,6 @@ dependencies = [
  "curve25519-dalek 5.0.0",
  "hex",
  "regex",
- "salvo-oapi",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -732,7 +729,6 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-wire",
  "chrono",
- "salvo-oapi",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -903,7 +899,6 @@ dependencies = [
  "idna",
  "precis-profiles",
  "regex",
- "salvo-oapi",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1792,6 +1787,7 @@ dependencies = [
  "arkret-wire",
  "chrono",
  "chrono-tz",
+ "futures-util",
  "httpdate",
  "reqwest",
  "serde",
@@ -1887,7 +1883,6 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 name = "coauth-account-types"
 version = "0.3.0"
 dependencies = [
- "salvo",
  "serde",
  "serde_json",
  "ulid",
@@ -1902,8 +1897,6 @@ dependencies = [
  "arkret-schema",
  "chrono",
  "coauth-data-model",
- "salvo",
- "schemars 1.2.2",
  "serde",
  "serde_json",
 ]
@@ -2111,8 +2104,6 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "chrono",
- "salvo",
- "schemars 1.2.2",
  "serde",
 ]
 
@@ -2272,6 +2263,7 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "async-trait",
+ "camino",
  "chrono",
  "coauth-account-types",
  "coauth-data",
@@ -2291,12 +2283,17 @@ dependencies = [
  "pq-sys",
  "rand_chacha 0.3.1",
  "rand_core 0.6.4",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "subtle",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-postgres",
+ "tokio-rustls",
  "tracing",
  "ulid",
  "url",
@@ -2487,17 +2484,23 @@ dependencies = [
  "ed25519-dalek 3.0.0",
  "hmac 0.13.0",
  "horme",
+ "metrics",
  "parking_lot 0.12.5",
  "pq-sys",
  "rand 0.10.2",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tokio",
  "tokio-postgres",
+ "tokio-rustls",
  "tracing",
  "url",
  "uuid",
+ "webpki-roots 1.0.10",
 ]
 
 [[package]]
@@ -6070,6 +6073,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "web-time",
  "x25519-dalek",
  "zeroize",
 ]

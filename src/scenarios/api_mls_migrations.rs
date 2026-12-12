@@ -1,7 +1,7 @@
 //! API-only consumers of the existing real accepted-device/MLS lifecycle.
 
-use anyhow::{Context, Result, ensure};
-use arkret::{ArkretMlsGroup, CommitStreamRef, EventId, RealmId, ScopeRef, StreamScanResponseBody};
+use anyhow::{Result, ensure};
+use arkret::{ArkretMlsGroup, EventId, RealmId, ScopeRef, StreamRef, StreamScanResponseBody};
 use serde_json::json;
 
 use super::_helpers::native_account::NativeAccountProvisioner;
@@ -69,14 +69,14 @@ pub(crate) async fn scan(
     scope: &ScopeRef,
 ) -> Result<StreamScanResponseBody> {
     let stream = match scope {
-        ScopeRef::Realm { realm_id } => CommitStreamRef::Realm {
+        ScopeRef::Realm { realm_id } => StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         _ => anyhow::bail!("ordinary discussion requires a Realm stream"),
     };
     let scan = client
         .sdk()
-        .scan_commit_stream_to_head(scope.realm_id().clone(), stream, None, 1000)
+        .scan_commit_stream_to_head(stream, None, 1000)
         .await?;
     ensure!(
         !scan.truncated,
@@ -125,7 +125,10 @@ async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
             for delta in notifications.items {
                 delta.validate_shape()?;
                 let serialized = serde_json::to_string(&delta)?;
-                ensure!(!serialized.contains(secret), "notification leaked encrypted content");
+                ensure!(
+                    !serialized.contains(secret),
+                    "notification leaked encrypted content"
+                );
                 match &delta.data {
                     Some(NotificationData::OrdinaryProjection(content)) => ensure!(
                         content.source_event_id != message.event_ref
@@ -137,8 +140,6 @@ async fn marker_privacy(ctx: &mut MlsApiContext<'_>) -> Result<()> {
             }
         }
     }
-    println!(
-        "private_marker: account notification deltas keep the real MLS mention private"
-    );
+    println!("private_marker: account notification deltas keep the real MLS mention private");
     Ok(())
 }

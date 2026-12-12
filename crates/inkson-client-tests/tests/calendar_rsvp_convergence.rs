@@ -1,9 +1,9 @@
 //! Coland product-integration coverage for live Calendar RSVP convergence.
 //!
 //! This suite verifies Station-signed RealmStateSnapshot typed current rows
-//! against accepted RSVP RealmCommits and real Realm MLS ciphertext.
+//! against accepted RSVP StreamCommits and real Realm MLS ciphertext.
 
-/// Signed RealmCommits order preauthored RSVP Events and select the current
+/// Signed StreamCommits order preauthored RSVP Events and select the current
 /// response by stream position.
 #[tokio::test(flavor = "multi_thread")]
 #[serial_test::serial]

@@ -8,7 +8,7 @@ use arkret_models_collaboration::governance::membership_invite::MembershipPayloa
 use arkret_models_collaboration::governance::realm_lifecycle::ObjectLifecyclePayload;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CurrentSelector,
-    CurrentState, Event, EventKind, RealmCommit, RealmId, StrandId,
+    CurrentState, Event, EventKind, RealmId, StrandId, StreamCommit,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ async fn value(
     client: &TestActorClient,
     realm: &RealmId,
     strand: &StrandId,
-    commit: Option<&RealmCommit>,
+    commit: Option<&StreamCommit>,
 ) -> Result<Value> {
     let snapshot = signed_snapshot(client, realm).await?;
     for entry in snapshot.current_state_entries {
@@ -137,7 +137,7 @@ async fn accept(
     account: &AccountId,
     device: &str,
     event: &Event,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     submit_and_expect_commit(client, account, device, event).await
 }
 

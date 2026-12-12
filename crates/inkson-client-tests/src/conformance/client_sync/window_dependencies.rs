@@ -4,7 +4,7 @@ use super::*;
 
 struct DependencyReadFaultRail {
     http: arkret_http_client::Client,
-    stream: arkret_wire::CommitStreamRef,
+    stream: arkret_wire::StreamRef,
     control: cotest::harness::ScanGapControl,
     withheld: bool,
     injected: Mutex<Option<(arkret_wire::CommittedEventRef, usize)>>,
@@ -75,7 +75,7 @@ impl AccountSubscribeTransport for DependencyReadFaultRail {
 pub(super) async fn assert_dependency_reads_keep_checkpoint(
     host: &NativeAccountHost,
     http: arkret_http_client::Client,
-    stream: &arkret_wire::CommitStreamRef,
+    stream: &arkret_wire::StreamRef,
     control: cotest::harness::ScanGapControl,
 ) -> Result<()> {
     let before = state(host)?;
@@ -133,7 +133,7 @@ pub(super) async fn assert_dependency_reads_keep_checkpoint(
 
 pub(super) fn assert_issued_dependencies(
     batches: &[AccountSubscribeBatch],
-    stream: &arkret_wire::CommitStreamRef,
+    stream: &arkret_wire::StreamRef,
 ) -> Result<()> {
     let windows = batches
         .iter()
@@ -159,7 +159,7 @@ pub(super) fn assert_issued_dependencies(
 
 pub(super) fn assert_only_tail_and_dependency_scans(
     scans: &[arkret_wire::StreamScanRequestBody],
-    stream: &arkret_wire::CommitStreamRef,
+    stream: &arkret_wire::StreamRef,
     dependencies: &[arkret_wire::CommittedEventRef],
 ) -> Result<()> {
     ensure!(

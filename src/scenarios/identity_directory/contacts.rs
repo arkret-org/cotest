@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use arkret_canonical::canonical_sha256;
 use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
-use arkret_wire::{CommitStreamRef, RealmId};
+use arkret_wire::{RealmId, StreamRef};
 use coland_storage::AuditStore as _;
 use coland_storage_postgres::{Db, PgAuditStore, PoolTuning};
 use reqwest::StatusCode;
@@ -106,12 +106,7 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
     let realm = RealmId::new(shared_realm_id.clone())?;
     let scanned = alice
         .sdk()
-        .scan_commit_stream_to_head(
-            realm.clone(),
-            CommitStreamRef::Realm { realm_id: realm },
-            None,
-            100,
-        )
+        .scan_commit_stream_to_head(StreamRef::Realm { realm_id: realm }, None, 100)
         .await?;
     assert!(
         scanned

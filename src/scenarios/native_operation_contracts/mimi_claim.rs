@@ -9,7 +9,7 @@ pub(super) async fn exercise(
     station: &ArkretServer,
     alice: &Member,
     bob: &Member,
-    membership: &arkret_wire::RealmCommit,
+    membership: &arkret_wire::StreamCommit,
     accepted_add: &arkret_wire::CommittedEventFullView,
     room: &str,
 ) -> Result<Value> {
@@ -46,7 +46,7 @@ pub(super) async fn exercise(
         station,
         station,
         bob,
-        &accepted_add.event.realm_id,
+        &accepted_add.event.require_realm_id()?,
         group.as_str(),
         entropy,
         chrono::Duration::minutes(4),

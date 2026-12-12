@@ -36,7 +36,7 @@ async fn vote(
             request_canonical_digest: Hash::new(arkret_canonical::canonical_sha256(event)?)?,
             operation: arkret_wire::ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1.to_owned(),
             action: arkret_wire::CapabilityActionId::MlsCommit,
-            realm_id: event.realm_id.clone(),
+            realm_id: event.require_realm_id()?.clone(),
             initiating_actor_id: event.actor_id.clone(),
             approver_did: Did::new(&reviewer.controller.actor)?,
             approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
@@ -236,7 +236,8 @@ pub(super) async fn run(
     let owner = Member::from_client(governor.controller.clone(), governor.account.clone())?;
     let new_member = Member::from_client(reviewer.controller.clone(), reviewer.account.clone())?;
     install_bindings(group, &[&owner, &committer, &new_member]).await?;
-    let (cut, mut update) = prepare_update(&owner, &committer, group, &event.realm_id).await?;
+    let (cut, mut update) =
+        prepare_update(&owner, &committer, group, &event.require_realm_id()?).await?;
     let (missing_status, missing) = post(origin, &update).await?;
     ensure!(missing_status == status && missing["reason_code"] == "approval_required");
     no_governing_event(database, &update.commit_event.event_id).await?;
@@ -256,7 +257,8 @@ pub(super) async fn run(
     let full = accepted_full_view(&origin.controller, &update.commit_event.event_id).await?;
     group.install_accepted_commit(&full, &cut)?;
     install_bindings(group, &[&owner, &committer, &new_member]).await?;
-    let (_, mut next) = prepare_update(&owner, &committer, group, &event.realm_id).await?;
+    let (_, mut next) =
+        prepare_update(&owner, &committer, group, &event.require_realm_id()?).await?;
     next.approval_signatures = Some(vec![vote(reviewer, &next.commit_event, nonce).await?]);
     let (refused, duplicate) = post(origin, &next).await?;
     ensure!(

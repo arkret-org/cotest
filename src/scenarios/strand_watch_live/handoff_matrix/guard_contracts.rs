@@ -1,6 +1,6 @@
 //! Native root/Grant continuity across the existing signed handoff fixture.
 use anyhow::{Context, Result, ensure};
-use arkret_wire::{ActorId, ErrorCode, Event, GrantId, RealmCommitId};
+use arkret_wire::{ActorId, ErrorCode, Event, GrantId, StreamCommitId};
 use serde_json::{Value, json};
 
 use crate::harness::TestActorClient;
@@ -11,7 +11,7 @@ pub(super) struct GrantContinuity {
     root: Value,
     watch_grants: Value,
     grant: GrantId,
-    original_commit: RealmCommitId,
+    original_commit: StreamCommitId,
     old_revoke: Event,
 }
 
@@ -63,7 +63,7 @@ pub(super) async fn prepare(
         .await?
         .parse()?;
     let row = current_grant(database, realm, &grant).await?;
-    let original_commit: RealmCommitId = row["current_commit_id"]
+    let original_commit: StreamCommitId = row["current_commit_id"]
         .as_str()
         .context("Grant current Commit")?
         .parse()?;

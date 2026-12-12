@@ -13,11 +13,11 @@ use arkret_models_crypto::{
     MlsGovernanceBindingPayload, MlsKeyPackageState,
 };
 use arkret_wire::{
-    AccountId, ActorId, Base64UrlString, BlobRef, CommitStreamRef, CommittedEventFullView,
-    DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId,
-    DidCoreId, DidUrl, EncryptedPayloadScheme, EventAdmissionSubmission, EventId, Hash,
-    MlsGroupValue, MlsWelcomeDelivery, MlsWelcomeDeliveryId, MlsWelcomeRecipientEndpoint,
-    RealmCommit, RealmCommitAuthorityRef, RealmCommitId, RealmId, ScopeRef, StrandId,
+    AccountId, ActorId, Base64UrlString, BlobRef, CommittedEventFullView, DetachedObjectSignature,
+    DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, DidCoreId, DidUrl,
+    EncryptedPayloadScheme, EndpointId, EventAdmissionSubmission, EventId, Hash, MlsGroupValue,
+    MlsWelcomeDelivery, MlsWelcomeDeliveryId, RealmId, ScopeRef, StrandId, StreamCommit,
+    StreamCommitAuthorityRef, StreamCommitId, StreamRef,
 };
 
 const STATION: &str = "ak:did_core:web:station.example";
@@ -100,7 +100,7 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
         .unwrap();
 
     // The Commit Event, as the governance Station accepted it into the Realm's
-    // own linear stream. One RealmCommit covers exactly one Event.
+    // own linear stream. One StreamCommit covers exactly one Event.
     let (info_ref, tree_ref) = cotest_test_support::content_crypto_fixture::pending_public_refs(
         &sender,
         &added.commit,
@@ -118,20 +118,19 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
     .unwrap();
     let commit_event_id = EventId::from_digest(DigestSuite::Sha256, [11; 32]);
     let accepted_commit = CommittedEventFullView {
-        commit: RealmCommit {
-            commit_id: RealmCommitId::from_digest([19; 32]),
-            realm_id: realm.clone(),
-            stream_ref: CommitStreamRef::Realm {
+        commit: StreamCommit {
+            commit_id: StreamCommitId::from_digest([19; 32]),
+            stream_ref: StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             stream_position: 0,
             previous_commit_ref: None,
             event_ref: commit_event_id.clone(),
             governance_generation: 0,
-            authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(commit_event_id.clone()),
+            authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(commit_event_id.clone()),
             committed_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
             producer_signer_fact_digest: None,
-            signature: detached(DetachedSignatureContext::RealmCommit),
+            signature: detached(DetachedSignatureContext::StreamCommit),
         },
         event: mls_commit_event(&realm, &scope, &commit_event_id, &commit_payload),
     };
@@ -173,7 +172,7 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
             DidCoreId::new("ak:did_core:web:bob.example").unwrap(),
             DidCoreId::new(STATION).unwrap(),
         )),
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: DeviceId::new("ak:device:01904100-0000-7000-8000-00000000000e").unwrap(),
         },
         keypackage_claim_ref: added.welcome.keypackage_claim_ref.clone(),

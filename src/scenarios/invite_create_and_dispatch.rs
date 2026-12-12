@@ -1,17 +1,17 @@
 //! S2 — a directed `ak.invite.create` is admitted by the Realm's governing
-//! Station through the single Event/RealmCommit carrier and then privately
+//! Station through the single Event/StreamCommit carrier and then privately
 //! delivered to a same-Station invitee through `ak.self.invites.command.dispatch.v1`
 //! (`zh/sync/invite-addressing.md` §7).
 //!
 //! The scenario proves, against a live Coland:
 //!
-//! 1. the create is accepted with a RealmCommit on the Realm stream;
+//! 1. the create is accepted with a StreamCommit on the Realm stream;
 //! 2. dispatching that committed Event lands one delivery entry for the Invite in the invitee's
 //!    holder-private `ak.account.invite_delivery` cell;
 //! 3. an exact replay of the same dispatch succeeds and leaves the delivery cell at the same
 //!    revision and bytes, so the invitee is never delivered twice;
 //! 4. an exact replay of the create itself is the stored `duplicate` outcome naming the same
-//!    RealmCommit.
+//!    StreamCommit.
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::governance::invite_addressing::InviteDelivery;
@@ -129,7 +129,7 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
     let invite_event_id = prepared.request.invite_event_id.clone();
     let invite_id = prepared.invite_id.to_string();
 
-    // (1) the create is on the Realm stream behind a RealmCommit.
+    // (1) the create is on the Realm stream behind a StreamCommit.
     let committed = inviter
         .get_committed_event(&invite_event_id)
         .await

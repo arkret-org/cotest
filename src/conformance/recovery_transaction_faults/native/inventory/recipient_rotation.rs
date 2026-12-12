@@ -74,13 +74,13 @@ async fn verify_new_profile(
     };
     let mut event = private_event(
         member,
-        &material.profile.realm_id,
+        &material.profile.require_realm_id().expect("Realm event"),
         EventKind::ProfileUpdate,
         serde_json::to_value(update)?,
     );
     let endpoint = ContentEndpoint {
         actor_id: member.actor.clone(),
-        endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        endpoint: arkret_wire::EndpointId::Device {
             device_id: member.device.clone(),
         },
         authorization_event_ref: member.authorize_event_id.clone(),
@@ -102,7 +102,7 @@ async fn verify_new_profile(
     )
     .await
     .context("admit the replacement device's encrypted Profile update")?;
-    let commit: arkret_wire::RealmCommit = serde_json::from_value(response["commit"].clone())?;
+    let commit: arkret_wire::StreamCommit = serde_json::from_value(response["commit"].clone())?;
     commit.validate_content_address()?;
     let original = accepted_full_view(&member.client, &event.event_id).await?;
     ensure!(
@@ -166,7 +166,7 @@ pub(in super::super) async fn run(
     new_key.backup_hpke.key_agreement_ref =
         arkret_wire::DidUrl::new(format!("{did}#successor-backup")).map_err(anyhow::Error::msg)?;
     let recipient = new_key.backup_hpke.key_agreement_ref.to_string();
-    let realm = &material.profile.realm_id;
+    let realm = &material.profile.require_realm_id().expect("Realm event");
     let (overlap, event) = policy_event(
         member,
         &prior,
@@ -214,7 +214,7 @@ pub(in super::super) async fn run(
                     device_authorize_event_id: member.authorize_event_id.clone(),
                 },
                 source: KeyBackupSourceCommitRef {
-                    realm_commit_id: cut.commit_id.clone(),
+                    stream_commit_id: cut.commit_id.clone(),
                     device_generation_ref: generation,
                 },
             },

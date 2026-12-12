@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use cotest::fuzz::envelope_fuzz::{fuzz_event_envelope, fuzz_signal_envelope};
 use cotest::fuzz::realm_state_snapshot_fuzz::{
-    fuzz_realm_commit, fuzz_realm_state_snapshot, fuzz_stream_scan_outcome,
+    fuzz_realm_state_snapshot, fuzz_stream_commit, fuzz_stream_scan_outcome,
 };
 
 /// Deterministic-but-mixing PRNG: a 64-bit xorshift seeded from
@@ -63,7 +63,7 @@ fn fuzz_envelope_smoke() {
         fuzz_realm_state_snapshot,
         &mut findings,
     );
-    run_fuzz_loop("realm_commit", fuzz_realm_commit, &mut findings);
+    run_fuzz_loop("stream_commit", fuzz_stream_commit, &mut findings);
     run_fuzz_loop(
         "stream_scan_response_body",
         fuzz_stream_scan_outcome,

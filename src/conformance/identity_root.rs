@@ -289,7 +289,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
     let root_method = DidUrl::new(format!("did:key:{root_multibase}#{root_multibase}"))
         .map_err(anyhow::Error::msg)?;
     let create = with_native_unit_proof(create.into_event(), &root_method, &root_key)?;
-    let realm_id = create.realm_id.clone();
+    let realm_id = create.require_realm_id()?;
     let authorize = arkret_wire::test_support::raw_event_at(
         arkret_wire::EventKind::DeviceAuthorize.as_str(),
         arkret_wire::ScopeRef::Realm { realm_id },
@@ -360,7 +360,7 @@ fn validate_reanchor_helpers() -> Result<()> {
 
 /// Local checkpoint for the PCR generation value before and after an atomic
 /// recovery transaction. The actual committed result is written by the
-/// service's RealmCommit transaction, not this test model.
+/// service's StreamCommit transaction, not this test model.
 #[derive(Clone, Debug)]
 struct GenerationFenceState {
     current: u64,
@@ -562,7 +562,7 @@ fn with_native_unit_proof(
 ) -> Result<Event> {
     let suite = arkret_canonical::DigestSuite::Sha256;
     let created_at = event.created_at;
-    let realm_id = event.realm_id.to_string();
+    let realm_id = event.require_realm_id()?.to_string();
     let did = verification_method
         .as_str()
         .split_once('#')

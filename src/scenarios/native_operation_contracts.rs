@@ -529,7 +529,8 @@ fn verify_native_station_http_request(
     let source = arkret_identifiers::project_did_to_core_id(&did)?;
     ensure!(
         field("source-service-id")? == source.as_str()
-            && arkret_wire::ServiceOperationId::from_http_request(&exchange.method, url.path()) == Some(exchange.operation_id),
+            && arkret_wire::ServiceOperationId::from_http_request(&exchange.method, url.path())
+                == Some(exchange.operation_id),
         "native transport substituted its accepted source or route binding"
     );
     let created =
@@ -606,7 +607,7 @@ pub(crate) fn verify_native_station_commits(
         arkret_signatures::detached_object::verify_detached_object_signature(
             &view.commit.signature,
             &arkret_canonical::canonical::unsigned_value(&view.commit, &["signature"])?,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &key,
         )?;
     }
@@ -631,10 +632,10 @@ fn verify_native_pcr_commits(
         .events[0];
     for view in views {
         ensure!(
-            view.commit.realm_id == genesis.realm_id
+            view.commit.stream_ref == genesis.stream_ref()?
                 && view.commit.governance_generation == 0
                 && view.commit.authority_ref
-                    == arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                    == arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                         genesis.event_id.clone()
                     ),
             "Human PCR commit changed its founding authority"

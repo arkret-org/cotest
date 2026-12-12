@@ -2069,7 +2069,12 @@ impl ArkretServer {
                 next_root_seed: zeroize::Zeroizing::new(root_material.next_root_seed),
                 registration: (**registration_did_operation).clone(),
             }),
-            pcr_realm_id: creation.pcr_genesis_unit.create().realm_id.clone(),
+            pcr_realm_id: creation
+                .pcr_genesis_unit
+                .create()
+                .require_realm_id()
+                .expect("Realm event")
+                .clone(),
             founding_authorize_event_id: founding_authorization.event_id.clone(),
         };
         let control_realm = principal.pcr_realm_id.clone();

@@ -340,8 +340,7 @@ pub async fn run_agent_content_direct_production()
     let before_leave = controller
         .sdk()
         .scan_commit_stream_to_head(
-            unrelated.clone(),
-            arkret_wire::CommitStreamRef::Realm {
+            arkret_wire::StreamRef::Realm {
                 realm_id: unrelated.clone(),
             },
             None,
@@ -364,8 +363,7 @@ pub async fn run_agent_content_direct_production()
     match controller
         .sdk()
         .scan_commit_stream_to_head(
-            unrelated.clone(),
-            arkret_wire::CommitStreamRef::Realm {
+            arkret_wire::StreamRef::Realm {
                 realm_id: unrelated.clone(),
             },
             None,

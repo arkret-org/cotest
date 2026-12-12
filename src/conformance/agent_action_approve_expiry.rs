@@ -2,7 +2,7 @@
 //! an `ak.agent.action_approve` confirmation.
 //!
 //! `constraint-schema.md` §9.2.6 judges `expires_at` only against the signed
-//! `committed_at` of the RealmCommit covering each Event, inclusive and with
+//! `committed_at` of the StreamCommit covering each Event, inclusive and with
 //! zero tolerance. Envelope `created_at` and the Station's current time never
 //! participate, and an exact retry returns the original Commit without judging
 //! the window again.
@@ -24,7 +24,7 @@ use crate::transcripts::record_vector_event;
 
 const EDGE_CASE_FIXTURE: &str = "protocol-edge-cases-fixture.json";
 pub const VECTOR_ID_AGENT_ACTION_APPROVE_EXPIRY: &str = "ak.vector.agent.action_approve_expiry.v1";
-const CLOCK: &str = "covering_realm_commit_committed_at";
+const CLOCK: &str = "covering_stream_commit_committed_at";
 
 const REGISTERED_VARIANTS: [&str; 6] = [
     "confirmation_committed_at_equal_to_expiry_accepted",
@@ -64,7 +64,7 @@ struct Station {
 }
 
 impl Station {
-    /// Admit a confirmation Event whose covering RealmCommit would carry
+    /// Admit a confirmation Event whose covering StreamCommit would carry
     /// `covering_committed_at`. The envelope `created_at` is deliberately an
     /// input so the model can prove it is ignored.
     fn admit_confirmation(

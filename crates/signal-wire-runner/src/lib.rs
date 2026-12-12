@@ -10,8 +10,8 @@ use arkret::mls::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, SignalSend
 use arkret_canonical::{base64url_decode, base64url_encode};
 use arkret_signatures::{Ed25519DetachedJwsSigner, PublicKeyMaterial};
 use arkret_wire::{
-    AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, Hash, RealmCommitId, RealmId,
-    ScopeRef, SignalClass, SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof,
+    AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, Hash, RealmId, ScopeRef, SignalClass,
+    SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof, StreamCommitId,
 };
 use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
@@ -131,7 +131,6 @@ fn template() -> Result<SignalEnvelope> {
         .context("fixed Signal time")?;
     let device = DeviceId::new("ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb".to_owned())?;
     Ok(SignalEnvelope {
-        realm_id: realm_id.clone(),
         scope_ref: ScopeRef::Realm {
             realm_id: realm_id.clone(),
         },
@@ -140,8 +139,8 @@ fn template() -> Result<SignalEnvelope> {
             DidCoreId::new("ak:did_core:web:station-a.example".to_owned())?,
         )),
         sender_device_id: Some(device.clone()),
-        authority_commit_id: RealmCommitId::new(
-            "ak:realm_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS".to_owned(),
+        authority_commit_id: StreamCommitId::new(
+            "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS".to_owned(),
         )?,
         signal_class: SignalClass::Session,
         sent_at,
@@ -223,7 +222,7 @@ fn assert_aad_field_binding(signal: &SignalEnvelope) -> Result<usize> {
         ),
         (
             "/authority_commit_id",
-            serde_json::json!("ak:realm_commit:AZ08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS"),
+            serde_json::json!("ak:stream_commit:AZ08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS"),
         ),
         ("/signal_class", serde_json::json!("setup")),
         ("/sent_at", serde_json::json!("2026-07-28T12:00:01.000Z")),

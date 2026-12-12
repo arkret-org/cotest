@@ -30,7 +30,7 @@ pub(super) async fn run(
     realm: &str,
     strand: &StrandId,
     original: &Event,
-    original_commit: &RealmCommit,
+    original_commit: &StreamCommit,
     owner_transfer: bool,
 ) -> Result<()> {
     ensure!(old_url != new_url, "handoff uses one database");

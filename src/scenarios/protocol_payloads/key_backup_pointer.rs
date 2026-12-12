@@ -3,7 +3,7 @@
 //! The founding device of a signed PCR genesis selects the first
 //! secret-storage series. The Station must accept it only through the
 //! same-cut PCR pointer unit, and the self KeyBackup list must then report
-//! that exact pointer at the RealmCommit that accepted it.
+//! that exact pointer at the StreamCommit that accepted it.
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::events_payloads::{
@@ -12,7 +12,7 @@ use arkret_models_collaboration::events_payloads::{
 use arkret_models_crypto::{BackupActiveSeriesPointer, BackupKind, KeysBackupsPage};
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupSeriesId,
-    Base64UrlString, DidCoreId, RealmCommitId,
+    Base64UrlString, DidCoreId, StreamCommitId,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use reqwest::StatusCode;
@@ -56,7 +56,7 @@ impl PointerSigner {
         &self,
         series: &BackupSeriesId,
         version: u64,
-        source: &RealmCommitId,
+        source: &StreamCommitId,
         generation: u64,
     ) -> Result<arkret_wire::Event> {
         let unsigned = UnsignedKeyBackupActiveSeries::new(

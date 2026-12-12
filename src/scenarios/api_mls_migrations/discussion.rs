@@ -51,7 +51,7 @@ async fn scoped_message(
     scope: &ScopeRef,
     strand: &str,
     text: &str,
-) -> Result<arkret::RealmCommit> {
+) -> Result<arkret::StreamCommit> {
     let event = scoped_event(
         member,
         scope,

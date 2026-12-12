@@ -20,16 +20,16 @@ The list this round was accepted against. A checked box means a test in this
 repository executes it; the coverage matrix below names which one.
 
 - [x] A producer signs the Event; the current governance Station validates it and
-  signs a `RealmCommit`.
+  signs a `StreamCommit`.
 - [x] The producer Event carries **no** previous-event, ordering, basis,
   frontier, Seal or Cell field.
-- [x] Only `RealmCommit` carries `previous_commit_ref`, and it links only to the
+- [x] Only `StreamCommit` carries `previous_commit_ref`, and it links only to the
   previous commit of the **same** stream.
-- [x] `CommitStreamRef` is closed to `Realm{realm_id}` /
+- [x] `StreamRef` is closed to `Realm{realm_id}` /
   `Circle{realm_id,circle_id}` / `Sidecar{realm_id,sidecar_id}`. There is no
   Realm-global chain and no Realm-global position.
 - [x] The three streams are independent: breaking one does not reset a sibling.
-- [x] One `RealmCommit` accepts exactly one Event (single `event_ref` +
+- [x] One `StreamCommit` accepts exactly one Event (single `event_ref` +
   `stream_position`). Multi-Event atomicity is a server transaction.
 - [x] `EventCommitSubmission { event }` is the only Event submission DTO;
   `MlsCommitSubmission { commit_event, welcomes[], idempotency_key }` is the MLS
@@ -53,7 +53,7 @@ repository executes it; the coverage matrix below names which one.
 - [x] A recovery transaction completes on **two consecutive `CommittedEventRef`
   values in the same PCR Realm stream** — two different commits: different
   `commit_id`, different `event_id`, positions differing by one, same
-  `stream_ref`, and that `stream_ref` must be `CommitStreamRef::Realm`.
+  `stream_ref`, and that `stream_ref` must be `StreamRef::Realm`.
 - [x] Removed entirely: Seal, Cell, CBS, ControlProposal, frontier, history
   exporter, RHRK, organization recovery key, audited-E2EE core, full/relaxed
   governance profile, security frontier, `policy_root`, `state_root`.
@@ -74,7 +74,7 @@ Each row names the function that executes the invariant.
 | Same, replayed through `MemoryAuthorityCommitStore` | `src/conformance/sync.rs` | `verify_tails_commit_exactly_when_continuous` | **passing** |
 | Producer Event carries no ordering or linkage | `src/conformance/authority_commit.rs` | `verify_producer_event_carries_no_commit_ordering` | present, not executed |
 | Same, on the live wire | `e2e/tests/events/realm-genesis-commit-stream.spec.ts` | `RETIRED_ENVELOPE_MEMBERS` loop | present, **blocked** (live e2e) |
-| `RealmCommit` declares no global/Realm position member | `src/conformance/sync.rs` | `verify_commit_carries_no_global_or_realm_position` | **passing** |
+| `StreamCommit` declares no global/Realm position member | `src/conformance/sync.rs` | `verify_commit_carries_no_global_or_realm_position` | **passing** |
 | `EventCommitSubmission` is the only Event DTO | `src/conformance/authority_commit.rs` | `verify_event_commit_submission_is_the_only_event_dto` | present, not executed |
 | Station handoff dual-signed chain; old Station cannot write after | `src/conformance/authority_commit.rs` | `verify_handoff`, `verify_old_authority_writes_are_rejected`, `verify_new_generation_continues_imported_heads`, `commit_generation_is_current` | present, not executed |
 | Bootstrap authenticates the **current** governance Station | `src/conformance/authority_commit.rs` | `verify_join_bootstrap`, `verify_snapshot_and_tails_are_complete` | present, not executed |
@@ -102,8 +102,8 @@ Each row names the function that executes the invariant.
 oversights hidden by a passing suite:
 
 - **A Realm-global `position` or chain appearing on the wire.** The suites prove
-  it cannot be *constructed* (`CommitStreamRef` has three variants and
-  `RealmCommit` has no such member) and cannot be *deserialized* (a
+  it cannot be *constructed* (`StreamRef` has three variants and
+  `StreamCommit` has no such member) and cannot be *deserialized* (a
   `"kind": "realm_global"` stream ref is rejected). Nothing asserts that a real
   server never emits one, because the live e2e cannot run.
 - **A lost old Station.** The spec says there is no election and no takeover.
@@ -177,7 +177,7 @@ Each entry names what it covered and where that capability still has a runner.
   `inviteLiveTargetPreconditions`, `serviceNotaryPublicKey`,
   `realmRootMayAuthorEventKind`** — Cell subjects, `head_eq null` preconditions
   and the frozen-notary / authority-root-cell model they addressed are removed.
-- **`submitSignedEventBatchApi`** — one `RealmCommit` accepts exactly one Event.
+- **`submitSignedEventBatchApi`** — one `StreamCommit` accepts exactly one Event.
   `createRealmApi` now submits the founding unit Event by Event and asserts the
   commits take positions `0..n-1`, which is a **stronger** claim than the batch
   accept-list it replaced.
@@ -192,7 +192,7 @@ TypeScript spec was replaced file-for-file.
 
 | Was | Is | What changed |
 |---|---|---|
-| `src/conformance/sync.rs` (1 923 lines, `sync-fixture.json`) | `src/conformance/sync.rs` (`client-sync-fixture.json`, `ak.vector.sync.client_account_stream.v1`), entrypoint `tests/client_account_stream.rs` | Every declared `stream_ref` is parsed into `CommitStreamRef` and every `commit_id` into `RealmCommitId`; each tail is replayed through `MemoryAuthorityCommitStore`, the store a governance Station commits with, so "accepted" means a real commit log took it. The discontinuous tail is replayed against a store already holding the sibling streams. |
+| `src/conformance/sync.rs` (1 923 lines, `sync-fixture.json`) | `src/conformance/sync.rs` (`client-sync-fixture.json`, `ak.vector.sync.client_account_stream.v1`), entrypoint `tests/client_account_stream.rs` | Every declared `stream_ref` is parsed into `StreamRef` and every `commit_id` into `StreamCommitId`; each tail is replayed through `MemoryAuthorityCommitStore`, the store a governance Station commits with, so "accepted" means a real commit log took it. The discontinuous tail is replayed against a store already holding the sibling streams. |
 | `src/conformance/account_status_issuer_ledger.rs` (1 291 lines, importing a deleted `security_closure` module) | same path, driving the rewritten `account-status-issuer-ledger-fixture.json` | Each record's canonical core bytes, digest and content-addressed id are re-derived with `UnsignedAccountStatusRecord`; the declared proof is re-bound with the SDK's proof-binding bytes and a tampered digest is proven to be refused; every classification row runs through coland's own `classify_account_status_replica_append` and is cross-checked against `registry/account-status-replica-decision-table.json`, with a check that no table row goes unexecuted. |
 | `e2e/tests/events/batch-realm-bootstrap.spec.ts` | `e2e/tests/events/realm-genesis-commit-stream.spec.ts` + `e2e/scenarios/events/realm-genesis-commit-stream.md` | Three tests: the founding unit takes consecutive Realm stream positions from zero with each commit naming its predecessor; an exact retry is a `duplicate` that replays the original commit and takes no new position; an ordinary write continues the same stream. Also asserts the retired frontier surface no longer answers and that no accepted Event carries a retired envelope member. |
 | kanban "stale actor branch … `cas_conflict`" | kanban "two moves of one card commit in order and the later commit wins" | A producer Event has no stamp to go stale against. Both moves are admissible; convergence is decided by the order the Station commits them, read off the Realm stream. |
@@ -564,7 +564,7 @@ they gate, counted from the 542-error oracle reading.
   `EventDelivery*`, `EventsResolve*`, `EventsSubmitOutcome`,
   `PeerEventsResolveRequestBody`, `MimiIdentifierQueryRequestBody` and
   `MimiKeyMaterial{Outcome,RequestBody}` are absent entirely.
-- **`arkret::AgentSidecar*` (≈18 symbols, 72 errors in
+- **`arkret::Sidecar*` (≈18 symbols, 72 errors in
   `src/conformance/sidecar_vectors.rs` alone).** The largest single hole.
 - **`arkret_wire::cbs` (8), `arkret_wire::null_subject_cell` (7).** CBS was
   removed by design; the vectors asserting its absence still import it.

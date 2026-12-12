@@ -443,7 +443,7 @@ pub async fn run_agent_content_direct_interval_production()
     for (index, commit) in outcome.commits.iter().enumerate() {
         ensure!(
             commit.event_ref == unit.events[index].event.event_id
-                && commit.realm_id == realm
+                && commit.realm_id() == Some(&realm)
                 && commit.stream_position == index as u64
         );
     }

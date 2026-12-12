@@ -1,4 +1,4 @@
-//! Executable current Poll reducer vector over accepted RealmCommit positions.
+//! Executable current Poll reducer vector over accepted StreamCommit positions.
 //!
 //! The vector registry names the normative rules in content-types.md §4.9;
 //! it does not publish a JSON fixture. These cases use the production reducer.
@@ -12,8 +12,8 @@ use arkret_models_collaboration::poll::{
     PollError, PollPartition, PollResponseSet, VerifiedPollVote, validate_poll_selections,
 };
 use arkret_wire::{
-    AccountId, ActorId, CommitStreamRef, CommittedEventRef, DidCoreId, EventId, MessageId,
-    RealmCommitId, RealmId,
+    AccountId, ActorId, CommittedEventRef, DidCoreId, EventId, MessageId, RealmId, StreamCommitId,
+    StreamRef,
 };
 
 fn event(byte: u8) -> EventId {
@@ -23,7 +23,7 @@ fn event(byte: u8) -> EventId {
 fn partition() -> PollPartition {
     let realm_id = RealmId::new("ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT").unwrap();
     PollPartition {
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         realm_id,
@@ -48,7 +48,7 @@ fn response(
         part.clone(),
         CommittedEventRef {
             event_id: event(byte),
-            commit_id: RealmCommitId::from_digest([byte; 32]),
+            commit_id: StreamCommitId::from_digest([byte; 32]),
             stream_ref: part.stream_ref.clone(),
             stream_position: position,
         },
@@ -64,7 +64,7 @@ fn response(
                 part.clone(),
                 CommittedEventRef {
                     event_id: event_id.clone(),
-                    commit_id: RealmCommitId::from_digest([2; 32]),
+                    commit_id: StreamCommitId::from_digest([2; 32]),
                     stream_ref: part.stream_ref.clone(),
                     stream_position: 4,
                 },
@@ -134,7 +134,7 @@ pub fn run_poll_reducer_fixture_suite() -> Result<()> {
             part.clone(),
             CommittedEventRef {
                 event_id: event(5),
-                commit_id: RealmCommitId::from_digest([5; 32]),
+                commit_id: StreamCommitId::from_digest([5; 32]),
                 stream_ref: part.stream_ref.clone(),
                 stream_position: 10,
             },
@@ -147,7 +147,7 @@ pub fn run_poll_reducer_fixture_suite() -> Result<()> {
         "cross-Actor replacement declaration was accepted"
     );
     let mut wrong_stream = part.clone();
-    wrong_stream.stream_ref = CommitStreamRef::Realm {
+    wrong_stream.stream_ref = StreamRef::Realm {
         realm_id: RealmId::new("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_")?,
     };
     ensure!(

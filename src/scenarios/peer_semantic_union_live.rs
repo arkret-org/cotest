@@ -8,7 +8,7 @@ use arkret_models_collaboration::governance::membership_invite::MembershipPayloa
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     AccountId, AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventAdmissionSubmission,
-    EventKind, RealmCommit,
+    EventKind, StreamCommit,
 };
 use serde_json::{Value, json};
 
@@ -32,7 +32,7 @@ pub(crate) async fn submit_and_expect_commit(
     account: &AccountId,
     device: &str,
     event: &Event,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let producer = event
         .account_device_producer()?
         .context("accepted Account device producer required")?;
@@ -70,7 +70,7 @@ pub(crate) async fn realm_business_footprint(database: &str, realm: &str) -> Res
     let realm = realm.to_owned();
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let tables = db.query("SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='realm_id' AND (table_name IN ('canonical_events','realm_commits','notifications','event_notification_relay','capability_quota_counters','capability_quota_buckets','capability_quota_consumptions') OR right(table_name,length('_current_states'))='_current_states') ORDER BY table_name", &[])?;
+        let tables = db.query("SELECT table_name FROM information_schema.columns WHERE table_schema='public' AND column_name='realm_id' AND (table_name IN ('canonical_events','stream_commits','notifications','event_notification_relay','capability_quota_counters','capability_quota_buckets','capability_quota_consumptions') OR right(table_name,length('_current_states'))='_current_states') ORDER BY table_name", &[])?;
         let mut result = serde_json::Map::new();
         for table in tables {
             let name: String = table.get(0);
@@ -86,7 +86,7 @@ pub(crate) async fn realm_business_footprint(database: &str, realm: &str) -> Res
             let sql = format!("SELECT COALESCE(jsonb_agg(business_row ORDER BY business_row::text),'[]'::jsonb) FROM (SELECT to_jsonb(t) AS business_row FROM {table} t WHERE grant_id IN (SELECT grant_id FROM capability_grant_current_states WHERE realm_id=$1)) rows");
             result.insert(table.to_owned(), db.query_one(&sql, &[&realm])?.get(0));
         }
-        ensure!(result.contains_key("canonical_events") && result.contains_key("realm_commits"), "durable effect tables absent");
+        ensure!(result.contains_key("canonical_events") && result.contains_key("stream_commits"), "durable effect tables absent");
         Ok(Value::Object(result))
     }).await?
 }

@@ -16,7 +16,7 @@ import { enterSecretText } from "../../helpers/secret-input";
 import { PRIVATE_COMPOSER_SCOPE_LABEL, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent,
   addAgentToRealm, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, createSidecarSourceCard, composeSourceAgentMention,
   waitForSidecarEnsureAcceptance, submitSidecarComposerDraft, eventIdFromMessage, controlPrivateLiveHints,
-} from "../../helpers/agent-sidecar-product-ui";
+} from "../../helpers/sidecar-product-ui";
 
 test.use({ trace: "off", video: "off", screenshot: "off" });
 

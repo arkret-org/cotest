@@ -308,7 +308,7 @@ static PROVISIONED_PRINCIPALS: LazyLock<
 /// Atomically provision a self-sovereign test principal: deterministic
 /// `did:webvh` inception, requested registration/session, and the closed
 /// §5.1 PCR genesis unit (`ak.realm.create` purpose=principal_control +
-/// `registration_anchor` `ak.device.authorize`) with its bootstrap RealmCommit.
+/// `registration_anchor` `ak.device.authorize`) with its bootstrap StreamCommit.
 ///
 /// Scenarios MUST NOT hand-assemble principal DIDs, PCR ids, or authorization
 /// Event ids; they consume the returned typed handles. Negative fixtures that
@@ -569,7 +569,8 @@ async fn authorize_additional_principal_device(
     )?;
     match outcome {
         arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. }
-            if commit.event_ref == event.event_id && commit.realm_id == founding.pcr_realm_id =>
+            if commit.event_ref == event.event_id
+                && commit.realm_id() == Some(&founding.pcr_realm_id) =>
         {
             Ok(event.event_id)
         }
@@ -579,13 +580,13 @@ async fn authorize_additional_principal_device(
     }
 }
 
-/// Read the current signed PCR RealmCommit head after verifying every
+/// Read the current signed PCR StreamCommit head after verifying every
 /// caller-authored pending Event has actually been accepted. The governance
-/// Station, not this device, signs and orders RealmCommits.
+/// Station, not this device, signs and orders StreamCommits.
 pub async fn current_principal_control_head(
     client: &TestActorClient,
     device_signing_key: &SigningKey,
-) -> Result<arkret_wire::RealmCommitId> {
+) -> Result<arkret_wire::StreamCommitId> {
     principal_control_head_with_pending_events(client, device_signing_key, &[]).await
 }
 
@@ -593,35 +594,35 @@ pub async fn principal_control_head_with_pending_events(
     client: &TestActorClient,
     _device_signing_key: &SigningKey,
     caller_pending_events: &[arkret_wire::Event],
-) -> Result<arkret_wire::RealmCommitId> {
+) -> Result<arkret_wire::StreamCommitId> {
     let provisioned = client
         .principal
         .as_ref()
         .context("client has no provisioned Principal Control Realm")?;
     let realm_id = provisioned.pcr_realm_id.clone();
-    let stream_ref = arkret_wire::CommitStreamRef::Realm {
+    let stream_ref = arkret_wire::StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     for event in caller_pending_events {
         anyhow::ensure!(
-            event.realm_id == realm_id,
+            event.require_realm_id()? == realm_id,
             "caller Event is outside its PCR"
         );
         let accepted = client.sdk().committed_event_get(&event.event_id).await?;
         accepted.validate_shape()?;
         anyhow::ensure!(
             accepted.commit().stream_ref == stream_ref && accepted.reducer_input() == Some(event),
-            "caller PCR Event has no exact accepted RealmCommit"
+            "caller PCR Event has no exact accepted StreamCommit"
         );
     }
     let tail = client
         .sdk()
-        .scan_commit_stream_to_head(realm_id, stream_ref, None, 1000)
+        .scan_commit_stream_to_head(stream_ref, None, 1000)
         .await?;
     tail.committed_events
         .last()
         .map(|item| item.commit().commit_id.clone())
-        .context("PCR has no accepted RealmCommit")
+        .context("PCR has no accepted StreamCommit")
 }
 
 struct TestDeviceAuthorizationBootstrap {
@@ -750,7 +751,7 @@ async fn bootstrap_test_device_authorization(
         &root_signer,
         arkret::signatures::SignEventOptions::new().with_created_at(created_at),
     )?;
-    let realm_id = create.realm_id.clone();
+    let realm_id = create.require_realm_id().expect("Realm event").clone();
     let authorize = arkret_wire::test_support::raw_event_at(
         arkret_wire::EventKind::DeviceAuthorize.as_str(),
         arkret_wire::ScopeRef::Realm {

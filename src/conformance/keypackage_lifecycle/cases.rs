@@ -187,7 +187,7 @@ fn fixed_signature(
 }
 
 /// The accepted `ak.mls.commit` Event carrying `envelope` with its
-/// RealmCommit on `stream_scope`'s independent stream.
+/// StreamCommit on `stream_scope`'s independent stream.
 fn accepted_commit(
     scope: &ScopeRef,
     stream_scope: &ScopeRef,
@@ -217,21 +217,20 @@ fn accepted_commit(
     .author_with_digest_suite(at, arkret::DigestSuite::Sha256)?
     .into_event();
     let realm_id = scope
-        .realm_id_opt()
+        .realm_id()
         .context("the fixture scope names its Realm")?
         .clone();
-    let commit = arkret_wire::RealmCommit {
-        commit_id: arkret_wire::RealmCommitId::from_digest([seed; 32]),
-        realm_id: realm_id.clone(),
-        stream_ref: arkret_wire::CommitStreamRef::from_scope(stream_scope, Some(realm_id))?,
+    let commit = arkret_wire::StreamCommit {
+        commit_id: arkret_wire::StreamCommitId::from_digest([seed; 32]),
+        stream_ref: arkret_wire::StreamRef::from_scope(stream_scope, Some(realm_id))?,
         stream_position: envelope.epoch,
-        previous_commit_ref: Some(arkret_wire::RealmCommitId::from_digest([seed - 1; 32])),
+        previous_commit_ref: Some(arkret_wire::StreamCommitId::from_digest([seed - 1; 32])),
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(base.clone()),
+        authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(base.clone()),
         committed_at: at,
         producer_signer_fact_digest: None,
-        signature: fixed_signature(arkret_wire::DetachedSignatureContext::RealmCommit, seed)?,
+        signature: fixed_signature(arkret_wire::DetachedSignatureContext::StreamCommit, seed)?,
     };
     Ok(arkret_wire::CommittedEventFullView { commit, event })
 }
@@ -243,11 +242,10 @@ fn welcome_for(
 ) -> Result<MlsWelcomeDelivery> {
     let delivery = MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(1_790_000_000_000),
-        realm_id: accepted.event.realm_id.clone(),
         effective_scope: accepted.event.scope_ref.clone(),
         commit_event_ref: accepted.event.event_id.clone(),
         recipient_actor_id: recipient.actor.clone(),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: arkret_wire::EndpointId::Device {
             device_id: recipient.device.clone(),
         },
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),
@@ -666,7 +664,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
     let destination = required_str(case, "destination_id")?;
     let signed_at = "2026-09-26T00:00:00.000Z";
     let scope = arkret_wire::ScopeRef::Realm {
-        realm_id: serde_json::from_value(case["intended_realm_id"].clone())?,
+        realm_id: serde_json::from_value(case["intended_scope"]["realm_id"].clone())?,
     };
     let body = |destination_id: &str,
                 last_resort_allowed: Option<bool>|
@@ -676,8 +674,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
             "target_account_id": case["target_account_id"],
             "target_device_ids": ["ak:device:0196419b-0000-7000-8000-000000000002"],
             "requester_account_id": case["requester_account_id"],
-            "intended_realm_id": case["intended_realm_id"],
-            "effective_scope": scope,
+            "intended_scope": scope,
             "mls_group_id": scope.canonical_mls_group_id()?,
             "claim_purpose": required_str(case, "claim_purpose")?,
             "required_capabilities": ["ak.content.v1"],
@@ -843,7 +840,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
     tally.check(
         parse_claim_outcome(claim_outcome_value(
             both,
-            &realm(required_str(case, "intended_realm_id")?)?,
+            &realm(required_str(&case["intended_scope"], "realm_id")?)?,
             false,
         )?)
         .is_err(),
@@ -1165,7 +1162,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
                 == record["claim_id"].as_str().unwrap_or_default()
             && serde_json::to_value(&delivery.recipient_actor_id).ok()
                 == Some(record["recipient_actor_id"].clone())
-            && matches!(&delivery.recipient_endpoint, arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id }
+            && matches!(&delivery.recipient_endpoint, arkret_wire::EndpointId::Device { device_id }
                 if Some(device_id.as_str()) == record["recipient_device_id"].as_str())
             && record["keypackage_ref"].as_str() == Some(claimed.keypackage_ref.as_str())
             && record["active_model_generation_ref"].as_u64().is_some()
@@ -1189,7 +1186,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
             }
             "delivery_recipient_endpoint_differs_from_claim" => {
                 let mut mutated = delivery.clone();
-                mutated.recipient_endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+                mutated.recipient_endpoint = arkret_wire::EndpointId::Device {
                     device_id: arkret_wire::DeviceId::new(
                         "ak:device:0196419b-0000-7000-8000-000000000099".to_owned(),
                     )?,
@@ -1294,7 +1291,9 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
                 device_verification_method: recipient.method()?,
             },
             recipient_id: arkret_wire::DidCoreId::new(STATION.to_owned())?,
-            realm_id: arkret_wire::RealmId::new(FIXTURE_REALM.to_owned())?,
+            effective_scope: arkret_wire::ScopeRef::realm(arkret_wire::RealmId::new(
+                FIXTURE_REALM.to_owned(),
+            )?),
             mls_group_id: realm_scope()?.canonical_mls_group_id()?,
             mls_epoch: 1,
             welcome_ref: welcome_ref.clone(),

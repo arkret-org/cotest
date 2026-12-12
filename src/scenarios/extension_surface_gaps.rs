@@ -109,7 +109,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
         "ak.self.agent.resource.get.v1",
         "ak.self.events.command.submit.v1",
         "ak.self.agent.command.renew_pairing.v1",
-        "ak.self.agent.sidecar.command.ensure.v1",
+        "ak.self.sidecar.command.ensure.v1",
     ] {
         assert!(
             advertised.contains(&required),
@@ -148,7 +148,6 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
             }],
             constraints: Vec::new(),
         },
-        pairing_ttl_ms: None,
     });
     let provision_error = expect_api_error(
         alice.post("/_arkret/self/agents").json(&provision),

@@ -1125,6 +1125,8 @@ pub async fn immutable_cursor_cost_live() -> Result<()> {
     let db = coland_storage_postgres::Db::connect(
         Some(&database.connect_url),
         coland_storage_postgres::PoolTuning {
+            delivery_acquire_timeout_ms: None,
+            delivery_max_concurrent: None,
             max_size: Some(8),
             acquire_timeout_seconds: Some(30),
         },

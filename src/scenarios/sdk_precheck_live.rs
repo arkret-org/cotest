@@ -102,8 +102,7 @@ async fn rejected_locally(
 
 async fn scan(client: &TestActorClient, realm: &str) -> Result<Value> {
     let request = StreamScanRequestBody {
-        realm_id: arkret_wire::RealmId::new(realm)?,
-        stream_ref: arkret_wire::CommitStreamRef::Realm {
+        stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: arkret_wire::RealmId::new(realm)?,
         },
         direction: StreamScanDirection::After(None),
@@ -186,7 +185,9 @@ pub async fn run_sdk_precheck_production() -> Result<SuiteExecutionResult> {
     let positive = submit_and_expect_commit(&client, &account, DEVICE, &base).await?;
     let live_base = serde_json::to_value(&base)?;
     let delta = garth::CommittedDelta::from_committed_event_view(
-        base.realm_id.clone(),
+        &arkret_wire::StreamRef::Realm {
+            realm_id: (base.require_realm_id().expect("Realm event").clone()).clone(),
+        },
         arkret_wire::CommittedEventView::Full(arkret_wire::CommittedEventFullView {
             event: base.clone(),
             commit: positive.clone(),

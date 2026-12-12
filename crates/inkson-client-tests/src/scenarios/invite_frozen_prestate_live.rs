@@ -1,11 +1,11 @@
 //! COT-STATE-02 — Invite frozen pre-state acceptance across SDK, Coland and
-//! the Inkson producer, on the single Event/RealmCommit carrier.
+//! the Inkson producer, on the single Event/StreamCommit carrier.
 //!
 //! `zh/models/governance-objects.md` §5.3 makes the three Invite typed current
 //! results (`invite_lifecycle`, `invite_directed_invitee`, `invite_live_target`)
 //! the only admission basis of every Invite Event. Each refusal below is a
 //! pre-acceptance predicate evaluated by the governing Station inside the
-//! accepting transaction, so it must append no RealmCommit and leave the
+//! accepting transaction, so it must append no StreamCommit and leave the
 //! Realm stream head where it was:
 //!
 //! 1. a second live directed create for the same account is `failed_precondition` /
@@ -42,8 +42,7 @@ async fn observe(client: &TestActorClient, realm_id: &str) -> Result<RealmObserv
     let mut after = None;
     loop {
         let request = arkret_wire::StreamScanRequestBody {
-            realm_id: realm.clone(),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             direction: arkret_wire::StreamScanDirection::After(after),
@@ -156,7 +155,7 @@ async fn assert_refused(
     assert_eq!(
         observe(actor, realm_id).await?,
         before,
-        "a refused {kind} must append no RealmCommit"
+        "a refused {kind} must append no StreamCommit"
     );
     Ok(body)
 }

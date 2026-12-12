@@ -235,13 +235,13 @@ pub(super) async fn exercise(
     let id = event_id.to_string();
     let (receipt,same_transaction)=tokio::task::spawn_blocking(move || ->Result<(Value,bool)> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let rows=db.query("SELECT a.payload, a.xmin=c.xmin FROM audit_logs a JOIN realm_commits c ON c.commit_json->>'event_ref'=a.payload->>'arkret_event_id' WHERE a.action='mimi.content_mapping' AND a.payload->>'arkret_event_id'=$1",&[&id])?;
+        let rows=db.query("SELECT a.payload, a.xmin=c.xmin FROM audit_logs a JOIN stream_commits c ON c.commit_json->>'event_ref'=a.payload->>'arkret_event_id' WHERE a.action='mimi.content_mapping' AND a.payload->>'arkret_event_id'=$1",&[&id])?;
         ensure!(rows.len()==1,"mapping lacked its one durable native receipt");
         Ok((rows[0].get(0),rows[0].get(1)))
     }).await??;
     ensure!(
         same_transaction,
-        "mapping receipt and covering RealmCommit have different database transaction IDs"
+        "mapping receipt and covering StreamCommit have different database transaction IDs"
     );
     Ok(
         json!({"changed_replay":changed_replay,"refusals":refusals,"refused_effects":refused_effects,"same_transaction":same_transaction,"sender_public_key":sender_public_key,"request":request,"response":response,"committed":committed,"mls_state":state,"binding":binding,"mapping_receipt":receipt,"plaintext_base64url":arkret_canonical::base64url_encode(&opened),"directory":directory}),
@@ -609,7 +609,7 @@ async fn mapping_effects(station: &ArkretServer, event: &arkret_wire::EventId) -
     let id = event.to_string();
     tokio::task::spawn_blocking(move || -> Result<Vec<i64>> {
         let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
-        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
+        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
         Ok(vec![row.get(0),row.get(1),row.get(2)])
     }).await?
 }

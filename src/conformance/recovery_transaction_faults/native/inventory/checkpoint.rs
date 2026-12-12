@@ -2,7 +2,7 @@
 use arkret_models_crypto::{
     ContentCleanupInventory, ContentRecoveryCheckpoint, ContentRecoveryState,
 };
-use arkret_wire::{CommittedEventFullView, Event, RealmCommit};
+use arkret_wire::{CommittedEventFullView, Event, StreamCommit};
 
 use super::*;
 use crate::scenarios::human_device_producer_live as human;
@@ -14,7 +14,7 @@ pub(in super::super) struct Progress {
     verified: u64,
 }
 
-async fn submit(member: &Member, event: &Event) -> Result<RealmCommit> {
+async fn submit(member: &Member, event: &Event) -> Result<StreamCommit> {
     human::submit_and_expect_commit(
         &member.client,
         &member.account,
@@ -67,7 +67,7 @@ pub(in super::super) async fn start(
     };
     let event = private_event(
         &member,
-        &material.profile.realm_id,
+        &material.profile.require_realm_id().expect("Realm event"),
         EventKind::MlsHistoryRecovery,
         serde_json::to_value(&checkpoint)?,
     );
@@ -126,7 +126,7 @@ pub(in super::super) async fn finish(
     checkpoint.cleanup_blob_ref = Some(reference);
     let event = private_event(
         &member,
-        &material.profile.realm_id,
+        &material.profile.require_realm_id().expect("Realm event"),
         EventKind::MlsHistoryRecovery,
         serde_json::to_value(&checkpoint)?,
     );
@@ -141,7 +141,7 @@ pub(in super::super) async fn finish(
         ready.event.event_id.to_string(),
     ];
     let counts:(i64,i64,bool)=query(db,move|conn|{
-        let row=conn.query_one("SELECT (SELECT count(*) FROM realm_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=ANY($1)),(SELECT count(*) FROM content_recovery_cleanup_blobs WHERE authorization_event_ref=$2), (SELECT security_completed_at IS NOT NULL FROM content_recovery_episodes WHERE authorization_event_ref=$2)",&[&ids.as_slice(),&auth.as_str()])?;
+        let row=conn.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=ANY($1)),(SELECT count(*) FROM content_recovery_cleanup_blobs WHERE authorization_event_ref=$2), (SELECT security_completed_at IS NOT NULL FROM content_recovery_episodes WHERE authorization_event_ref=$2)",&[&ids.as_slice(),&auth.as_str()])?;
         Ok((row.get(0),row.get(1),row.get(2)))
     }).await?;
     ensure!(counts == (2, 1, true));

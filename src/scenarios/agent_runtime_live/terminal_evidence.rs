@@ -61,7 +61,9 @@ fn claim_request(
 async fn current_key(material: &Materials<'_>) -> Result<arkret::SignerKeyQueryResponseBody> {
     let request = arkret::SignerKeysQueryRequestBody {
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
-        realm_id: material.realm.clone(),
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: material.realm.clone(),
+        },
         recipient_account_id: Some(material.agent.controller_account.clone()),
         recipient_actor_id: None,
         queries: vec![arkret::SignerKeyQuerySelector::CurrentAdmission {

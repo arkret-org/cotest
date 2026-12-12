@@ -1,6 +1,6 @@
 # 跨服务器联邦
 
-验证独立 Station 的定向邀请、受邀者经自己 Station 加入、双向消息、committed replication、逐 stream 补拉与成员退出后的投递隔离。信任根为原签 producer Event、治理 Station 的 RealmCommit 与 RFC 9421 peer 请求签名。
+验证独立 Station 的定向邀请、受邀者经自己 Station 加入、双向消息、committed replication、逐 stream 补拉与成员退出后的投递隔离。信任根为原签 producer Event、治理 Station 的 StreamCommit 与 RFC 9421 peer 请求签名。
 
 ## 当前合同
 

@@ -117,28 +117,22 @@ async fn old_sidecar(
 ) -> Result<CommittedEventFullView> {
     let (_, accepted) =
         ensure_controller_sidecar(&member.client, &member.account, project, strand).await?;
-    let view = member
-        .client
-        .sdk()
-        .agent_sidecar_get(&accepted.sidecar_id)
-        .await?;
+    let view = member.client.sdk().sidecar_get(&accepted).await?;
     ensure!(
         view.sidecar.source_realm_id == *project
             && view.sidecar.controller_account_id == member.account
     );
-    let realm = view.sidecar.realm_id;
+    let realm = view.sidecar.source_realm_id;
     let scope = ScopeRef::Sidecar {
-        realm_id: realm.clone(),
-        sidecar_id: accepted.sidecar_id.clone(),
+        sidecar_id: accepted.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
-        realm.clone(),
-        accepted.sidecar_id,
+        accepted,
         None,
         0,
         0,
         0,
-        view.mls_context.participant_authority_digest,
+        view.participant_authority.digest()?,
     )?;
     let mut group = member
         .mls_identity()?
@@ -541,7 +535,7 @@ async fn run_at_stations(
     let event_id = event.event_id.to_string();
     let (replica_event, replica_commit): (Value, Value) = query(&h_db, move |db| {
         let row = db.query_one(
-            "SELECT e.envelope,c.commit_json FROM canonical_events e JOIN realm_commits c
+            "SELECT e.envelope,c.commit_json FROM canonical_events e JOIN stream_commits c
              ON c.event_pk=e.pk WHERE e.state='committed' AND e.envelope->>'event_id'=$1",
             &[&event_id],
         )?;
@@ -561,10 +555,10 @@ async fn run_at_stations(
     );
     ensure!(arkret_canonical::canonical_json_bytes(&inv)? == document.1);
     let mut groups = Vec::new();
-    for (name, first, last, index) in [
-        ("sidecar", &side, &side, 0),
-        ("direct", &dm, &dm_pair, 0),
-        ("remote_realm", &project_original, &accepted, old.leaf_index),
+    for (name, first, last) in [
+        ("sidecar", &side, &side),
+        ("direct", &dm, &dm_pair),
+        ("remote_realm", &project_original, &accepted),
     ] {
         let entry = inv
             .entries

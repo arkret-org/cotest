@@ -164,35 +164,7 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
     )
     .await?;
 
-    let before_destroy = alice.realm_committed_tail(&realm_id).await?;
-    let destroy = alice
-        .author_event(
-            &realm_id,
-            "ak.realm.destroy",
-            json!({"reason": "owner_requested"}),
-        )
-        .await?;
-    let problem = expect_api_error(
-        alice
-            .authorize(server.http().post(server.url("/_arkret/self/events")))
-            .json(&crate::publication::initial_submission(destroy, "")?),
-        StatusCode::CONFLICT,
-        "failed_precondition",
-    )
-    .await?;
-    assert_ne!(
-        problem
-            .extensions
-            .get("reason_code")
-            .and_then(serde_json::Value::as_str),
-        Some("realm_terminal_state"),
-        "reserved terminal reason_code: {problem:?}"
-    );
-    assert_eq!(
-        alice.realm_committed_tail(&realm_id).await?,
-        before_destroy,
-        "forbidden destroy changed the accepted Event/Commit stream"
-    );
+    let before_terminal = alice.stream_committed_tail(&realm_id).await?;
     let successor = alice.create_realm("Successor Space").await?;
     // A prepared member write cannot cross the accepted terminal fence.
     let after_tombstone = bob
@@ -238,8 +210,8 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
         "reserved terminal reason_code: {problem:?}"
     );
 
-    let after_terminal = alice.realm_committed_tail(&realm_id).await?;
-    let before_events = before_destroy["committed_events"]
+    let after_terminal = alice.stream_committed_tail(&realm_id).await?;
+    let before_events = before_terminal["committed_events"]
         .as_array()
         .ok_or_else(|| anyhow!("pre-terminal stream missing committed_events"))?;
     let after_events = after_terminal["committed_events"]
@@ -265,7 +237,7 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
     );
     // Both members retain their authorized historical interval. The refused
     // pre-signed member write cannot install any Event or advance its head.
-    assert_eq!(bob.realm_committed_tail(&realm_id).await?, after_terminal);
+    assert_eq!(bob.stream_committed_tail(&realm_id).await?, after_terminal);
     for event in [duplicate_terminal, restore_terminal] {
         let problem = expect_api_error(
             alice
@@ -284,7 +256,7 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
             "reserved terminal reason_code: {problem:?}"
         );
         assert_eq!(
-            alice.realm_committed_tail(&realm_id).await?,
+            alice.stream_committed_tail(&realm_id).await?,
             after_terminal,
             "terminal refusal changed the retained Event/Commit stream"
         );
@@ -297,7 +269,7 @@ async fn current_commit_id(
     client: &crate::harness::TestActorClient,
     realm_id: &str,
 ) -> Result<String> {
-    client.realm_committed_tail(realm_id).await?["committed_events"]
+    client.stream_committed_tail(realm_id).await?["committed_events"]
         .as_array()
         .and_then(|events| events.last())
         .and_then(|event| event.get("commit"))

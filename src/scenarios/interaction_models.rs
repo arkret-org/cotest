@@ -1,6 +1,6 @@
 use anyhow::Result;
 use arkret_identifiers::MessageId;
-use arkret_wire::{CommitStreamRef, RealmId};
+use arkret_wire::{RealmId, StreamRef};
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -71,12 +71,12 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
         .await?;
     let followup_event_id = submitted_event_id(&followup)?;
     let realm = RealmId::new(realm_id.clone())?;
-    let stream_ref = CommitStreamRef::Realm {
+    let stream_ref = StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let scanned = alice
         .sdk()
-        .scan_commit_stream_to_head(realm.clone(), stream_ref.clone(), None, 100)
+        .scan_commit_stream_to_head(stream_ref.clone(), None, 100)
         .await?;
     assert!(
         scanned.committed_events.iter().any(|item| {
@@ -192,7 +192,7 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
 
     let realm_events = dave
         .sdk()
-        .scan_commit_stream_to_head(realm, stream_ref, None, 100)
+        .scan_commit_stream_to_head(stream_ref, None, 100)
         .await?;
     let leaked = realm_events
         .committed_events

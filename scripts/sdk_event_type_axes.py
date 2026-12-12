@@ -41,7 +41,7 @@ def check_artifact(manifest):
 
 def axes(root, output):
     sources = ["registry/contract-registry.json", "registry/event-kind-registry.json",
-               "schemas/event-envelope.schema.json", "schemas/realm-commit.schema.json"]
+               "schemas/event-envelope.schema.json", "schemas/stream-commit.schema.json"]
     contract = read(root / sources[0])
     registry = read(root / sources[1])
     canonical = contract["event_kind_registry"]
@@ -83,7 +83,7 @@ def run(args):
     if len(expected) != 9:
         raise ValueError("canonical SDK023 case inventory changed")
     fragments = [
-        "fn invalid(value: VerifiedProducerEvent) -> VerifiedRealmCommit { value }\nfn main() {}",
+        "fn invalid(value: VerifiedProducerEvent) -> VerifiedStreamCommit { value }\nfn main() {}",
         "fn invalid(value: PlainPayload<ContentBlock>) -> MlsEncryptedPayload<ContentBlock> { value }\nfn main() {}",
         'fn main() { let _ = MessageCreatePayload::with_encrypted_content(strand(), "discussion", plain()); }',
         "fn invalid(payload: MlsCommitPayload) { let _ = TypedEventDraft::<event_spec::MessageCreate>::new(scope(), actor(), payload); }\nfn main() {}",
@@ -111,7 +111,7 @@ def run(args):
         "a_verified_submission_cannot_be_mutated_in_place",
         "a_legal_combination_compiles_and_serializes_through_the_canonical_contract",
         "a_legal_mls_protected_combination_compiles_and_serializes",
-        "a_realm_commit_value_serializes_through_its_own_canonical_contract",
+        "a_stream_commit_value_serializes_through_its_own_canonical_contract",
     ]
     fragments = dict(zip(names, fragments))
     if [case["name"] for case in expected] != names:

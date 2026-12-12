@@ -43,7 +43,8 @@ impl ArkretServer {
         ensure!(
             report["holder_account_id"]
                 == serde_json::to_value(request.event_submission.event.actor_id.as_account_id())?
-                && report["realm_id"] == request.event_submission.event.realm_id.as_str(),
+                && report["realm_id"]
+                    == request.event_submission.event.require_realm_id()?.as_str(),
             "H operator changed the original Org subject or Realm"
         );
         Ok(evidence)

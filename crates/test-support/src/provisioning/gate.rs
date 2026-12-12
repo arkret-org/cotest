@@ -980,7 +980,7 @@ async fn verify_accepted_identity_material(
 
     for (event, commit) in registration.pcr_genesis_unit.events.iter().zip(commits) {
         ensure!(
-            commit.event_ref == event.event_id && commit.realm_id == event.realm_id,
+            commit.event_ref == event.event_id && commit.stream_ref == event.stream_ref()?,
             "PCR receipt must bind the exact frozen founding Event and Realm"
         );
     }
@@ -1026,11 +1026,11 @@ async fn verify_accepted_identity_material(
         ensure!(
             commit.governance_generation == 0
                 && commit.stream_ref
-                    == (arkret_wire::CommitStreamRef::Realm {
-                        realm_id: unit.create().realm_id.clone()
+                    == (arkret_wire::StreamRef::Realm {
+                        realm_id: unit.create().require_realm_id()?
                     })
                 && commit.authority_ref
-                    == arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                    == arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
                         unit.create().event_id.clone()
                     )
                 && commit.producer_signer_fact_digest.is_none()
@@ -1058,7 +1058,7 @@ async fn verify_accepted_identity_material(
         arkret_signatures::detached_object::verify_detached_object_signature(
             &commit.signature,
             &arkret_canonical::canonical::unsigned_value(commit, &["signature"])?,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &key,
         )?;
     }

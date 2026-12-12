@@ -27,7 +27,7 @@ pub(crate) async fn current_group(
 ) -> Result<arkret_wire::MlsGroupValue> {
     let snapshot = client
         .sdk()
-        .realm_state_snapshot_head(scope.realm_id())
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::from_scope(&scope, None).unwrap())
         .await?;
     snapshot
         .current_state_entries
@@ -56,7 +56,8 @@ pub(crate) async fn install_roster(
 ) -> Result<()> {
     let scope = state.event.scope_ref.clone();
     let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: state.event.realm_id.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: state.event.event_id.clone(),

@@ -244,7 +244,7 @@ async fn exercise(
                 && result.replacement.signature_key_base64url
                     == arkret_canonical::base64url_encode(material.key.verifying_key().to_bytes())
                 && result.replacement.endpoint
-                    == (arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+                    == (arkret_wire::EndpointId::AgentRuntime {
                         verification_method: payload.verification_method.clone()
                     })
         );
@@ -355,7 +355,6 @@ async fn exercise(
     );
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
     let scan = arkret_wire::StreamScanRequestBody {
-        realm_id: first.agent_pcr.clone(),
         stream_ref: observed.pcr_cut.stream_ref.clone(),
         direction: arkret_wire::StreamScanDirection::After(None),
         limit: 64,

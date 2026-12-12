@@ -93,7 +93,9 @@ pub(super) async fn exercise(
     )
     .await?;
     let source = mls::accepted_full_view(&alice.client, &prepared.request.invite_event_id).await?;
-    let genesis = mls::accepted_full_view(&alice.client, &source.event.realm_id.event_id()).await?;
+    let genesis =
+        mls::accepted_full_view(&alice.client, &source.event.require_realm_id()?.event_id())
+            .await?;
     let fact = crate::scenarios::human_device_producer_live::original_human_signer_fact(
         &alice.client,
         &source.event,

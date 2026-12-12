@@ -142,6 +142,7 @@ pub(super) async fn run(
             && original.ciphertext_digest == packet.ciphertext_digest
     );
     let expected = ContentScopeCleanup::Rekeyed {
+        state: arkret_models_crypto::content_history::RekeyedState::Rekeyed,
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
         winning_commit: arkret_wire::CommittedEventRef {

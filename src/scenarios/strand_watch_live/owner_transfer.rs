@@ -46,7 +46,7 @@ async fn root(
     client: &TestActorClient,
     governor_station: &ArkretServer,
     realm: &RealmId,
-    minimum: Option<&RealmCommit>,
+    minimum: Option<&StreamCommit>,
 ) -> Result<RealmAuthorityRootValue> {
     let governor = governor_station.service_id();
     let http = client.sdk();
@@ -55,7 +55,12 @@ async fn root(
         .context("bound own-Station session")?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        let response = match source.snapshot_head(realm).await {
+        let response = match source
+            .snapshot_head(&arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            })
+            .await
+        {
             Ok(response) => response,
             Err(arkret_http_client::Error::Api { status: 503, .. })
                 if Instant::now() < deadline =>
@@ -302,7 +307,7 @@ async fn witness(
         original.event.kind == EventKind::DeviceAuthorize
             && original.event.event_id == core.device_authorize_event_id
             && original.event.actor_id == ActorId::account(account(successor)?)
-            && original.event.realm_id == principal.pcr_realm_id,
+            && original.event.require_realm_id()? == principal.pcr_realm_id,
         "public native authorization lookup substituted its original"
     );
     let payload: DeviceAuthorizePayload = serde_json::from_value(json!(original.event.payload))?;
@@ -578,7 +583,8 @@ pub(super) async fn run(
         a_fact.actor == ActorId::account(account(author)?)
             && a_fact.device_id.as_str() == author.device_id
             && a_fact.key.authorization_ref.event_id == a_principal.founding_authorize_event_id
-            && a_fact.key.authorization_ref.stream_ref.realm_id() == &a_principal.pcr_realm_id
+            && a_fact.key.authorization_ref.stream_ref.realm_id()
+                == Some(&a_principal.pcr_realm_id)
             && a_fact.key.public_key_base64url.as_str()
                 == arkret_canonical::base64url_encode(
                     a_principal.device_signing_key.verifying_key().as_bytes()

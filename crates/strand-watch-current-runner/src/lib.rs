@@ -21,7 +21,7 @@ pub const FIXTURE: &str = "strand-watch-current-read-fixture.json";
 const VECTOR_ID: &str = "ak.vector.state.strand_watch_current_read.v1";
 const REALM: &str = "ak:realm:AdkQ-RmB1a8zyc52yl9GWAsodQ_EUle1WAVZqbO7pc19";
 const STRAND: &str = "ak:strand:AdP2S6y0Ms7yp9-GNvXZ3sVfvTEo8mtnV3G_RfApIOn0";
-const COMMIT: &str = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
+const COMMIT: &str = "ak:stream_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2Rq";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

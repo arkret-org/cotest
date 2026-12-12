@@ -2,7 +2,7 @@
 use arkret_models_collaboration::events_payloads::MessageReactionsCurrentValue;
 use arkret_wire::{
     CommittedEventRef, CurrentRevision, CurrentSelector, CurrentState, Event, EventId,
-    HistoryAccess, MemberStateValue, MembershipState, MessageId, RealmCommit, RealmStateSnapshot,
+    HistoryAccess, MemberStateValue, MembershipState, MessageId, RealmStateSnapshot, StreamCommit,
 };
 use garth::own_station_results::OwnStationReplica;
 use serde_json::json;
@@ -14,7 +14,7 @@ const KEY: &str = "like";
 const ORIGINAL_BODY: &str = "old body accepted before the new member joined";
 const REVISED_BODY: &str = "current revised body accepted after the new member joined";
 
-fn committed_ref(event: &Event, commit: &RealmCommit) -> CommittedEventRef {
+fn committed_ref(event: &Event, commit: &StreamCommit) -> CommittedEventRef {
     CommittedEventRef {
         event_id: event.event_id.clone(),
         commit_id: commit.commit_id.clone(),
@@ -26,7 +26,7 @@ fn committed_ref(event: &Event, commit: &RealmCommit) -> CommittedEventRef {
 fn row<'a>(
     snapshot: &'a RealmStateSnapshot,
     wanted: &CurrentSelector,
-) -> Option<(&'a CommitStreamRef, &'a CurrentRevision, &'a Value)> {
+) -> Option<(&'a StreamRef, &'a CurrentRevision, &'a Value)> {
     snapshot.current_state_entries.iter().find_map(|entry| {
         let CurrentState::Value {
             selector,
@@ -38,7 +38,7 @@ fn row<'a>(
     })
 }
 
-fn require_floor(snapshot: &RealmStateSnapshot, join: &RealmCommit) -> Result<()> {
+fn require_floor(snapshot: &RealmStateSnapshot, join: &StreamCommit) -> Result<()> {
     ensure!(
         snapshot.retention_and_history_floor.history_access == HistoryAccess::SinceJoin,
         "fixture changed its actual history policy instead of exercising SinceJoin"
@@ -60,7 +60,7 @@ async fn install_at(
     client: &TestActorClient,
     replica: &mut OwnStationReplica,
     realm: &RealmId,
-    expected: &RealmCommit,
+    expected: &StreamCommit,
 ) -> Result<()> {
     let source = client
         .sdk()
@@ -68,7 +68,12 @@ async fn install_at(
         .context("actual bound own-Station source absent")?;
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        let response = match source.snapshot_head(realm).await {
+        let response = match source
+            .snapshot_head(&arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            })
+            .await
+        {
             Ok(response) => response,
             Err(arkret_http_client::Error::Api { status: 503, .. })
                 if Instant::now() < deadline =>
@@ -122,7 +127,7 @@ async fn require_old_original_refused(client: &TestActorClient, event: &EventId)
 async fn require_scan_floor(
     client: &TestActorClient,
     realm: &RealmId,
-    join: &RealmCommit,
+    join: &StreamCommit,
     originals: &[&EventId],
 ) -> Result<()> {
     let page = wait_for_member_scan(client, realm).await?;
@@ -220,7 +225,7 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
     )
     .await?;
     let realm_id = RealmId::new(realm.clone())?;
-    let stream = CommitStreamRef::Realm {
+    let stream = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
     let strand = alice.default_strand_id(&realm)?;

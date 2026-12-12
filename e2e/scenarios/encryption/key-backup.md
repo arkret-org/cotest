@@ -36,7 +36,7 @@ Recovery Key 只在测试内存与正常秘密输入边界传递。关闭 trace�
 5. device-A 从产品 UI 导出自己当前 committer 与已验证 group 设置。device-B 对自己的首叶签署私有 `mls_leaf_allocation`，通过正常 JSON 交接由指定 device-A 导入。
 6. 实际 claim、winning Add 与 device-B 自己的 Welcome 完成后，device-B 才能发送新的加密消息。
 7. 保留真实 SessionGrant 轮换故障：同一文档内的旧读取被拒绝后，实际 Rust transport provider 使用 successor grant 恢复对应读取及订阅。
-8. 检查旧 accepted 消息与 Genesis 的 Event、RealmCommit 均未被替换或重复，新设备只产生一次 accepted Add；重载后仍能读回内容。
+8. 检查旧 accepted 消息与 Genesis 的 Event、StreamCommit 均未被替换或重复，新设备只产生一次 accepted Add；重载后仍能读回内容。
 
 ### A2：恢复后的 Kanban 写入
 

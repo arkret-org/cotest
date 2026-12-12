@@ -270,10 +270,10 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
     };
     let sibling_proof = proof_of(sibling_frame)?;
     let verified = proof_of(preview_frame)?;
-    let preview_stream = arkret_wire::CommitStreamRef::Realm {
+    let preview_stream = arkret_wire::StreamRef::Realm {
         realm_id: arkret_wire::RealmId::new(preview_id.clone())?,
     };
-    let sibling_stream = arkret_wire::CommitStreamRef::Realm {
+    let sibling_stream = arkret_wire::StreamRef::Realm {
         realm_id: arkret_wire::RealmId::new(sibling_id.clone())?,
     };
     ensure!(
@@ -282,7 +282,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
                 == &std::collections::BTreeSet::from([preview_stream.clone()]),
         "the creator's genesis replay settles the preview stream as exact"
     );
-    let positions = |stream: &arkret_wire::CommitStreamRef| -> Result<Vec<u64>> {
+    let positions = |stream: &arkret_wire::StreamRef| -> Result<Vec<u64>> {
         Ok(inkson::conformance::own_station_account_pages(verified)?
             .iter()
             .chain(inkson::conformance::own_station_account_pages(
@@ -324,7 +324,7 @@ pub async fn preview_account_window_backfills_without_failing_its_sibling_realm(
     let arkret_wire::CommittedEventView::Full(row) = &mut rows[0] else {
         anyhow::bail!("the creator reads full preview rows");
     };
-    row.commit.commit_id = arkret_wire::RealmCommitId::from_digest([0x5d; 32]);
+    row.commit.commit_id = arkret_wire::StreamCommitId::from_digest([0x5d; 32]);
     let Err(error) =
         inkson::realm_events_engine::verify_account_frame_commits(&http, &forged).await
     else {
@@ -402,7 +402,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .await
         .context("a StrandCreate/default-Strand tail must verify, not fail the frame")?;
     let typed_realm = arkret_wire::RealmId::new(realm_id.clone())?;
-    let stream = arkret_wire::CommitStreamRef::Realm {
+    let stream = arkret_wire::StreamRef::Realm {
         realm_id: typed_realm.clone(),
     };
     ensure!(
@@ -489,7 +489,7 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         source_stream_ref, ..
     }) = forged_entries.first_mut()
     {
-        *source_stream_ref = arkret_wire::CommitStreamRef::Realm {
+        *source_stream_ref = arkret_wire::StreamRef::Realm {
             realm_id: arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
                 arkret_canonical::DigestSuite::Sha256,
                 [0x6f; 32],

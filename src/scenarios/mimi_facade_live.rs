@@ -27,7 +27,7 @@ pub(crate) async fn accepted_remote_agent(
     owner: &crate::harness::TestActorClient,
     realm: &arkret_wire::RealmId,
     strand: &arkret_wire::StrandId,
-    accepted_source: &arkret_wire::RealmCommit,
+    accepted_source: &arkret_wire::StreamCommit,
     original: &arkret_wire::Event,
 ) -> Result<()> {
     let directory = expect_json(
@@ -106,7 +106,7 @@ pub(crate) async fn accepted_remote_agent(
     let id = original.event_id.to_string();
     let (stored, mut receipt, same_transaction) = tokio::task::spawn_blocking(move || ->Result<(Value,Value,bool)>{
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let row=db.query_one("SELECT e.envelope, a.payload, a.xmin=c.xmin FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk JOIN audit_logs a ON a.payload->>'arkret_event_id'=e.envelope->>'event_id' WHERE e.envelope->>'event_id'=$1 AND a.action='mimi.content_mapping'",&[&id])?;
+        let row=db.query_one("SELECT e.envelope, a.payload, a.xmin=c.xmin FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk JOIN audit_logs a ON a.payload->>'arkret_event_id'=e.envelope->>'event_id' WHERE e.envelope->>'event_id'=$1 AND a.action='mimi.content_mapping'",&[&id])?;
         Ok((row.get(0),row.get(1),row.get(2)))
     }).await??;
     ensure!(
@@ -246,7 +246,6 @@ pub(crate) async fn signed_post_from(
     };
     let digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
     let mut headers = vec![
-
         ("content-type".into(), "application/json".into()),
         ("content-digest".into(), digest.clone()),
         ("provider-id".into(), provider.to_owned()),
@@ -365,7 +364,7 @@ async fn counts(url: &str, realm: &str) -> Result<Vec<i64>> {
     let realm = realm.to_owned();
     tokio::task::spawn_blocking(move || -> Result<_>{
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
-        let row=db.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE realm_id=$1),(SELECT count(*) FROM realm_commits WHERE realm_id=$1),(SELECT count(*) FROM message_revision_current_states WHERE realm_id=$1),(SELECT count(*) FROM federation_outbox),(SELECT count(*) FROM event_federation_outbox),(SELECT count(*) FROM idempotency_keys),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping'),(SELECT count(*) FROM mimi_room_binding_current_states WHERE realm_id=$1)",&[&realm])?;
+        let row=db.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE realm_id=$1),(SELECT count(*) FROM stream_commits WHERE realm_id=$1),(SELECT count(*) FROM message_revision_current_states WHERE realm_id=$1),(SELECT count(*) FROM federation_outbox),(SELECT count(*) FROM event_federation_outbox),(SELECT count(*) FROM idempotency_keys),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping'),(SELECT count(*) FROM mimi_room_binding_current_states WHERE realm_id=$1)",&[&realm])?;
         Ok((0..8).map(|i|row.get(i)).collect())
     }).await?
 }
@@ -505,7 +504,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let original = json!(original);
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
-        let row=db.query_one("SELECT e.envelope FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE c.commit_json->>'event_ref'=$1 AND e.state='committed'",&[&event_ref])?;
+        let row=db.query_one("SELECT e.envelope FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.commit_json->>'event_ref'=$1 AND e.state='committed'",&[&event_ref])?;
         let envelope:Value=row.get(0);
         ensure!(envelope==original,"facade changed the signed native Event");
         Ok(())
@@ -562,7 +561,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         let mut db = postgres::Client::connect(&accepted_commit_url, postgres::NoTls)?;
         Ok(db
             .query_one(
-                "SELECT commit_id FROM realm_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT commit_id FROM stream_commits WHERE commit_json->>'event_ref'=$1",
                 &[&accepted_event_id],
             )?
             .get(0))
@@ -614,7 +613,6 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             // Retain the owning Realm required by the database constraint while
             // substituting a different effective scope and derived MLS group.
             let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Sidecar {
-                realm_id: arkret_wire::RealmId::new(realm.clone())?,
                 sidecar_id: arkret_wire::SidecarId::from_event_id(&genesis.event_id),
             })?;
             Some(
@@ -800,7 +798,8 @@ async fn migration_matrix(
         let first_migrating_commit =
             submit_and_expect_commit(&member.client, &member.account, DEVICE, &first_migrating)
                 .await?;
-        let proof = |accepted: &arkret_wire::RealmCommit, migrating: &arkret_wire::RealmCommit| {
+        let proof = |accepted: &arkret_wire::StreamCommit,
+                     migrating: &arkret_wire::StreamCommit| {
             json!({
                 "previous_accepted_event_id":accepted.event_ref,"previous_accepted_commit_id":accepted.commit_id,
                 "migrating_event_id":migrating.event_ref,"migrating_commit_id":migrating.commit_id

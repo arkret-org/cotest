@@ -113,7 +113,7 @@ pub fn audit_direct_conversation_admission_contract() -> Result<DirectConversati
         .ok_or_else(|| anyhow!("fixture omits all_rejections"))?;
     ensure!(required_str(all_rejections, "status")? == "rejected");
     for field in [
-        "realm_commit_count",
+        "stream_commit_count",
         "event_write_count",
         "projection_write_count",
         "outbox_write_count",

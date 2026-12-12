@@ -16,7 +16,7 @@ async fn authority_state(deployment: &Deployment, realm: &arkret_wire::RealmId) 
     let realm = realm.to_string();
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY pk),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY commit_id),'[]'::jsonb) FROM realm_commits c WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(d) ORDER BY device_id),'[]'::jsonb) FROM devices d WHERE actor_id=$2),(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY record_id),'[]'::jsonb) FROM account_status_replica_records s)", &[&realm,&actor])?;
+        let row = db.query_one("SELECT (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY pk),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(c) ORDER BY commit_id),'[]'::jsonb) FROM stream_commits c WHERE realm_id=$1),(SELECT COALESCE(jsonb_agg(to_jsonb(d) ORDER BY device_id),'[]'::jsonb) FROM devices d WHERE actor_id=$2),(SELECT COALESCE(jsonb_agg(to_jsonb(s) ORDER BY record_id),'[]'::jsonb) FROM account_status_replica_records s)", &[&realm,&actor])?;
         Ok(json!({"events":row.get::<_,Value>(0),"commits":row.get::<_,Value>(1),"devices":row.get::<_,Value>(2),"account_status_records":row.get::<_,Value>(3)}))
     }).await?
 }

@@ -34,10 +34,10 @@ fn sidecar_checkpoint_cases_use_the_actual_account_driver() -> Result<()> {
 
 #[test]
 #[serial_test::serial]
-fn private_agent_sidecar_reply_recovers_in_the_original_account_attempt() -> Result<()> {
+fn private_sidecar_reply_recovers_in_the_original_account_attempt() -> Result<()> {
     let Some(_readback) =
         cotest_inkson_client_tests::conformance::client_sync::checkpoint_readback_test(
-            "private_agent_sidecar_reply_recovers_in_the_original_account_attempt",
+            "private_sidecar_reply_recovers_in_the_original_account_attempt",
         )?
     else {
         return Ok(());

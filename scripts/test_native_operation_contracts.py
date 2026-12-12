@@ -583,7 +583,7 @@ def push_gateway_component_fixture():
                "gateway_history":{"did":did,"native_history":True,"entries":[copy.deepcopy(original)]},
                "onboarded_station_resolution":{"service_id":source},"process":gateway_process}
     initial = {"gateway_registrations":[],"push_devices":[],"push_registration_handoff_intents":[],
-               "canonical_events":[{"component":"event-original"}],"realm_commits":[{"component":"commit-original"}],
+               "canonical_events":[{"component":"event-original"}],"stream_commits":[{"component":"commit-original"}],
                "pcr_device_authorization_current_states":[{"component":"actual-selector-placeholder"}]}
     installed = copy.deepcopy(initial)
     installed["gateway_registrations"] = [{"source_station_id":source,"registration_id":request["registration_id"],

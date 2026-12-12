@@ -53,7 +53,7 @@ fn snapshot_state(snapshot: &arkret_wire::RealmStateSnapshot) -> Result<Value> {
 async fn verified_snapshot(
     scene: &Scene,
     publication: &Publication,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
 ) -> Result<arkret_wire::RealmStateSnapshot> {
     let snapshot = crate::scenarios::human_device_producer_live::wait_for_member_snapshot(
         &scene.publisher.client,
@@ -68,7 +68,7 @@ async fn verified_snapshot(
     )
     .await?;
     ensure!(
-        snapshot.realm_id == publication.realm
+        snapshot.realm_id.as_ref() == Some(&publication.realm)
             && snapshot.visible_stream_heads.iter().any(|head| {
                 head.stream_ref == commit.stream_ref
                     && head.stream_position == commit.stream_position
@@ -107,7 +107,7 @@ async fn delivered(url: &str) -> Result<()> {
 pub(super) async fn verify(
     scene: &Scene,
     publication: &Publication,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
 ) -> Result<()> {
     let governor = scene
         .governor
@@ -203,7 +203,7 @@ pub(super) async fn verify(
                 "reader recovery repeated {table}"
             );
         }
-        for table in ["canonical_events", "realm_commits"] {
+        for table in ["canonical_events", "stream_commits"] {
             let prior = before[role]["acceptance"][table]
                 .as_array()
                 .context("original ledger")?;

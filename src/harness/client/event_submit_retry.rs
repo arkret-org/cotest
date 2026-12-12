@@ -20,7 +20,7 @@ static RETRY_HISTORY: OnceLock<Mutex<RetryHistory>> = OnceLock::new();
 
 impl TestActorClient {
     /// Keep the full canonical request and producer proof unchanged when a
-    /// governing stream advances before its candidate RealmCommit is stored.
+    /// governing stream advances before its candidate StreamCommit is stored.
     pub(crate) async fn submit_authored_event(&self, event: &arkret_wire::Event) -> Result<Value> {
         let submission = crate::publication::initial_submission(event.clone(), "")?;
         let frozen_body = arkret_canonical::canonical_json_bytes(&submission)?;
@@ -197,7 +197,7 @@ mod tests {
         let body = serde_json::to_vec(&arkret_wire::Problem::new(
             "temporarily_unavailable",
             503,
-            "stream head advanced before this RealmCommit",
+            "stream head advanced before this StreamCommit",
         ))
         .unwrap();
         (headers, body)

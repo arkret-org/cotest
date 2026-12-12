@@ -75,7 +75,7 @@ async fn opening_prefix(url: &str, realm: &RealmId) -> Result<serde_json::Value>
     let realm = realm.to_string();
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-        Ok(db.query_one("SELECT jsonb_build_array(a.member_account_id,a.join_commit_id) FROM replica_stream_anchors a JOIN realm_commits c ON c.commit_id=a.join_commit_id WHERE a.realm_id=$1 AND c.stream_ref->>'kind'='realm'", &[&realm])?.get(0))
+        Ok(db.query_one("SELECT jsonb_build_array(a.member_account_id,a.join_commit_id) FROM replica_stream_anchors a JOIN stream_commits c ON c.commit_id=a.join_commit_id WHERE a.realm_id=$1 AND c.stream_ref->>'kind'='realm'", &[&realm])?.get(0))
     }).await?
 }
 

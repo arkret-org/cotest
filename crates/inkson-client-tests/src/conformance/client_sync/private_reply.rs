@@ -1,8 +1,8 @@
 //! Accepted private runtime reply recovered by one bounded Account attempt.
 
-use arkret_models_collaboration::agent_sidecar::{
-    AgentSidecarEventExchangeBinding, AgentSidecarExchangeRequestContext, AgentSidecarExchangeRole,
-    AgentSidecarExchangeStatus, SidecarSourceTrackRef,
+use arkret_models_collaboration::sidecar::{
+    SidecarEventExchangeBinding, SidecarExchangeRequestContext, SidecarExchangeRole,
+    SidecarExchangeStatus, SidecarSourceTrackRef,
 };
 use cotest::scenarios::agent_runtime_live::AgentRuntimeSession;
 use cotest::scenarios::mls_lifecycle_live::{
@@ -45,7 +45,7 @@ struct HealingRail {
 
 const BUSINESS: &str = "SELECT jsonb_build_object(\
  'events',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY pk),'[]') FROM canonical_events t),\
- 'commits',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY commit_id),'[]') FROM realm_commits t),\
+ 'commits',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY commit_id),'[]') FROM stream_commits t),\
  'welcomes',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]') FROM mls_welcome_deliveries t),\
  'queue',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY id),'[]') FROM device_messages t),\
  'requests',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY key),'[]') FROM device_message_txns t),\
@@ -176,7 +176,7 @@ impl AccountSubscribeTransport for HealingRail {
         })();
         held.map_err(|error| garth::Error::Protocol(format!("private retry boundary: {error:#}")))?;
         let batch = self.http.account_subscribe_batch(request).await?;
-        let stream = arkret_wire::CommitStreamRef::from_scope(&self.scope, None)
+        let stream = arkret_wire::StreamRef::from_scope(&self.scope, None)
             .map_err(|error| garth::Error::Protocol(error.to_string()))?;
         self.dependencies.lock().unwrap().push(
             batch
@@ -194,7 +194,7 @@ impl AccountSubscribeTransport for HealingRail {
     }
 }
 
-fn metadata(binding: &AgentSidecarEventExchangeBinding) -> Result<Vec<u8>> {
+fn metadata(binding: &SidecarEventExchangeBinding) -> Result<Vec<u8>> {
     binding.validate_shape()?;
     let mut value = arkret::MessageMetadata::default();
     value.extra.insert(
@@ -351,14 +351,14 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             strand_id: strand.clone(),
             track_name: "discussion".into(),
         };
-        let binding = AgentSidecarEventExchangeBinding {
-            schema: arkret_wire::SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1.into(),
+        let binding = SidecarEventExchangeBinding {
+            schema: arkret_wire::SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1.into(),
             exchange_id: fresh_uuid_v7().replace('-', ""),
-            role: AgentSidecarExchangeRole::Request,
+            role: SidecarExchangeRole::Request,
             request_event_id: None,
             completes_exchange: None,
             coordinator_assignment_event_id: None,
-            request_context: Some(AgentSidecarExchangeRequestContext {
+            request_context: Some(SidecarExchangeRequestContext {
                 source_track_ref: source.clone(),
                 source_hlc: arkret_hlc::HlcGenerator::new(
                     realm.as_str(),
@@ -493,7 +493,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             prior_projection.len() == 1
                 && prior_projection[0].source_track_ref == source
                 && prior_projection[0].private_request_event_id == request.event_id
-                && prior_projection[0].status == AgentSidecarExchangeStatus::Delivered,
+                && prior_projection[0].status == SidecarExchangeStatus::Delivered,
             "actual encrypted request did not install its original discussion projection"
         );
 
@@ -519,7 +519,6 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             .apply_bound_scan(
                 &own,
                 own.scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                    realm_id: realm.clone(),
                     stream_ref: accepted.commit.stream_ref.clone(),
                     direction: arkret_wire::StreamScanDirection::After(Some(
                         accepted.commit.stream_position,
@@ -543,10 +542,10 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         let reply_plain = arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(
             "Private Sidecar recovery receipt: executed once",
         ))?;
-        let response_binding = AgentSidecarEventExchangeBinding {
+        let response_binding = SidecarEventExchangeBinding {
             schema: binding.schema.clone(),
             exchange_id: binding.exchange_id.clone(),
-            role: AgentSidecarExchangeRole::UserFacingResponse,
+            role: SidecarExchangeRole::UserFacingResponse,
             request_event_id: Some(request.event_id.clone()),
             completes_exchange: None,
             coordinator_assignment_event_id: None,
@@ -783,7 +782,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
                 && projection[0].user_facing_response_event_ids == vec![reply.event_id.clone()]
                 && projection[0].participating_agent_ids
                     == vec![agent.agent_account.principal_id.clone()]
-                && projection[0].status == AgentSidecarExchangeStatus::Responding,
+                && projection[0].status == SidecarExchangeStatus::Responding,
             "automatic recovery did not update the original private discussion projection"
         );
         let visible = inkson::conformance::private_sidecar_response_plaintext(

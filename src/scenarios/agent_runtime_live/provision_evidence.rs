@@ -3,7 +3,7 @@
 use arkret_models_collaboration::agent_operations::{
     AgentPage, AgentProvisionAwaitingControllerEvent, AgentProvisionComplete,
 };
-use arkret_wire::RealmCommit;
+use arkret_wire::StreamCommit;
 use serde_json::Value;
 
 use super::*;
@@ -389,7 +389,7 @@ impl ProvisionEvidence {
         let realm = realm.to_string();
         tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            Ok(db.query_one("SELECT jsonb_build_object('status', (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.current_key),'[]'::jsonb) FROM agent_status_current_states s WHERE realm_id=$1), 'events', (SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.id),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1), 'commits', (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.stream_position),'[]'::jsonb) FROM realm_commits c WHERE realm_id=$1))", &[&realm])?.get(0))
+            Ok(db.query_one("SELECT jsonb_build_object('status', (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY s.current_key),'[]'::jsonb) FROM agent_status_current_states s WHERE realm_id=$1), 'events', (SELECT coalesce(jsonb_agg(to_jsonb(e) ORDER BY e.id),'[]'::jsonb) FROM canonical_events e WHERE realm_id=$1), 'commits', (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.stream_position),'[]'::jsonb) FROM stream_commits c WHERE realm_id=$1))", &[&realm])?.get(0))
         }).await?
     }
 
@@ -407,7 +407,8 @@ impl ProvisionEvidence {
             "prepare allocated a PCR before its content-bound genesis"
         );
         ensure!(
-            genesis.realm_id == RealmId::from_event_id(&genesis.event_id)
+            genesis.require_realm_id().expect("Realm event")
+                == RealmId::from_event_id(&genesis.event_id)
                 && genesis.semantic_refs.is_empty(),
             "genesis is not independent and content-bound"
         );
@@ -447,9 +448,12 @@ impl ProvisionEvidence {
             "undeclared Agent genesis wrote durable state"
         );
         ensure!(
-            self.state(&genesis.realm_id, &prepared.agent_id)
-                .await?
-                .is_none(),
+            self.state(
+                &genesis.require_realm_id().expect("Realm event"),
+                &prepared.agent_id
+            )
+            .await?
+            .is_none(),
             "undeclared genesis materialized lifecycle state"
         );
         self.negative_assertions += 4;
@@ -469,9 +473,9 @@ impl ProvisionEvidence {
             bail!("provision did not remain at the genesis boundary");
         };
         ensure!(
-            waiting.principal_control_realm_id == genesis.realm_id
+            waiting.principal_control_realm_id == genesis.require_realm_id().expect("Realm event")
                 && provision_event.payload["principal_control_realm_id"]
-                    == genesis.realm_id.as_str(),
+                    == genesis.require_realm_id().expect("Realm event").as_str(),
             "accepted provision does not declare the exact frozen genesis"
         );
         let wire = serde_json::to_value(outcome)?;
@@ -492,10 +496,10 @@ impl ProvisionEvidence {
             "accepted provision published the Agent PCR service before genesis"
         );
         let url = self.database_url.clone();
-        let realm = genesis.realm_id.to_string();
+        let realm = genesis.require_realm_id().expect("Realm event").to_string();
         let (agent_id, event_ref): (String, String) = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            let row = db.query_one("SELECT d.value->>'agent_id',c.commit_json->>'event_ref' FROM agent_pcr_genesis_declaration_current_states d JOIN realm_commits c ON c.commit_id=d.current_commit_id WHERE d.principal_control_realm_id=$1", &[&realm])?;
+            let row = db.query_one("SELECT d.value->>'agent_id',c.commit_json->>'event_ref' FROM agent_pcr_genesis_declaration_current_states d JOIN stream_commits c ON c.commit_id=d.current_commit_id WHERE d.principal_control_realm_id=$1", &[&realm])?;
             Ok((row.get(0), row.get(1)))
         }).await??;
         ensure!(
@@ -518,13 +522,17 @@ impl ProvisionEvidence {
                     .contains_key("proofs"),
             "provision is not one SDK Event with only its producer signature"
         );
-        let controller_realm = original.provision_event.event.realm_id.to_string();
+        let controller_realm = original
+            .provision_event
+            .event
+            .require_realm_id()?
+            .to_string();
         let agent = original.agent_id.to_string();
         let event_id = original.provision_event.event.event_id.to_string();
         let url = self.database_url.clone();
         let projections: bool = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url,postgres::NoTls)?;
-            Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM agent_provisioning_current_states p JOIN identity_accountability_current_states a ON a.realm_id=p.realm_id AND a.subject_id=p.agent_id AND a.current_commit_id=p.current_commit_id JOIN agent_selector_claim_current_states s ON s.realm_id=p.realm_id AND s.current_commit_id=p.current_commit_id JOIN agent_pcr_genesis_declaration_current_states d ON d.realm_id=p.realm_id AND d.current_commit_id=p.current_commit_id JOIN realm_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND p.agent_id=$2 AND c.commit_json->>'event_ref'=$3)",&[&controller_realm,&agent,&event_id])?.get(0))
+            Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM agent_provisioning_current_states p JOIN identity_accountability_current_states a ON a.realm_id=p.realm_id AND a.subject_id=p.agent_id AND a.current_commit_id=p.current_commit_id JOIN agent_selector_claim_current_states s ON s.realm_id=p.realm_id AND s.current_commit_id=p.current_commit_id JOIN agent_pcr_genesis_declaration_current_states d ON d.realm_id=p.realm_id AND d.current_commit_id=p.current_commit_id JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND p.agent_id=$2 AND c.commit_json->>'event_ref'=$3)",&[&controller_realm,&agent,&event_id])?.get(0))
         }).await??;
         ensure!(
             projections,
@@ -666,7 +674,7 @@ impl ProvisionEvidence {
                 did: did.clone(),
                 slug: slug.clone(),
                 requested_scope: original.requested_scope.clone(),
-                pairing_ttl_ms: None,
+
                 controller_station_id: account_id.station_id.clone(),
             }),
             StatusCode::OK,
@@ -725,7 +733,6 @@ impl ProvisionEvidence {
             requested_scope: original.requested_scope.clone(),
             allocation_handle: prepared.allocation_handle,
             provision_event: arkret_wire::EventAdmissionSubmission::new(candidate),
-            pairing_ttl_ms: None,
         });
         let before = self.snapshot().await?;
         let problem = crate::harness::expect_api_error(
@@ -756,7 +763,7 @@ impl ProvisionEvidence {
         body: &AgentProvisionRequestBody,
         outcome: &AgentProvisionResponseBody,
         genesis: &Event,
-        commit: &RealmCommit,
+        commit: &StreamCommit,
     ) -> Result<()> {
         let AgentProvisionResponseBody::AwaitingDidBinding(waiting) = outcome else {
             bail!("genesis did not stop before the continuous DID binding");
@@ -774,7 +781,12 @@ impl ProvisionEvidence {
         );
         self.forward_assertions += 1;
         ensure!(
-            self.state(&genesis.realm_id, &waiting.agent_id).await? == Some(json!("active")),
+            self.state(
+                &genesis.require_realm_id().expect("Realm event"),
+                &waiting.agent_id
+            )
+            .await?
+                == Some(json!("active")),
             "genesis did not establish the sole initial active current"
         );
         let submission = arkret_wire::EventAdmissionSubmission::new(genesis.clone());
@@ -810,7 +822,12 @@ impl ProvisionEvidence {
         );
         self.forward_assertions += 5;
 
-        let before_agent = self.state(&genesis.realm_id, &waiting.agent_id).await?;
+        let before_agent = self
+            .state(
+                &genesis.require_realm_id().expect("Realm event"),
+                &waiting.agent_id,
+            )
+            .await?;
         let ordinary = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(
             controller,
             "ordinary-create-does-not-activate-agent",
@@ -818,7 +835,14 @@ impl ProvisionEvidence {
             &[],
         )
         .await?;
-        ensure!(self.state(&genesis.realm_id, &waiting.agent_id).await? == before_agent);
+        ensure!(
+            self.state(
+                &genesis.require_realm_id().expect("Realm event"),
+                &waiting.agent_id
+            )
+            .await?
+                == before_agent
+        );
         let url = self.database_url.clone();
         let declarations: i64 = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
@@ -830,7 +854,10 @@ impl ProvisionEvidence {
             "ordinary Realm create entered the Agent declaration index"
         );
         self.forward_assertions += 2;
-        self.genesis_cut = Some(self.genesis_cut(&genesis.realm_id).await?);
+        self.genesis_cut = Some(
+            self.genesis_cut(&genesis.require_realm_id().expect("Realm event"))
+                .await?,
+        );
         Ok(())
     }
 

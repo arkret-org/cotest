@@ -75,7 +75,7 @@ async fn exercise(
         super::mls_lifecycle_live::accepted_full_view(alice, &request.invite_event_id).await?;
     let event = accepted.event.clone();
     let commit = accepted.commit.clone();
-    let realm = event.realm_id.to_string();
+    let realm = event.require_realm_id()?.to_string();
     let fact = original_human_signer_fact(alice, &event, &commit).await?;
     let body = InviteDeliveryRequestBody::new(
         event.clone(),

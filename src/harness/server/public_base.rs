@@ -42,7 +42,7 @@ impl ArkretServer {
     }
 
     pub(crate) async fn join_terminal_certificate(
-        &self, realm: &arkret_wire::RealmId, admission: &str, join: &arkret_wire::RealmCommitId,
+        &self, realm: &arkret_wire::RealmId, admission: &str, join: &arkret_wire::StreamCommitId,
     ) -> Result<Option<arkret_models_collaboration::authority_commit::MembershipCompensationTerminalCertificate>>{
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(

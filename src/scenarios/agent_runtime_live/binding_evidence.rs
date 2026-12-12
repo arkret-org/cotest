@@ -476,10 +476,7 @@ pub async fn run_agent_runtime_binding_admission()
         )
         .await?,
     )?;
-    let pending = serde_json::to_value(
-        view.key_state
-            .context("actual authenticated key state")?,
-    )?;
+    let pending = serde_json::to_value(view.key_state.context("actual authenticated key state")?)?;
     for key in [
         "pairing_code",
         "requested_scope_disclosure",
@@ -612,7 +609,7 @@ pub async fn run_agent_runtime_binding_admission()
     .await?;
     let mut bad = frozen.clone();
     let mut payload = AgentKeyAuthorizePayload::try_from(&bad.authorize_event.event)?;
-    payload.expected_control_commit_id = arkret_wire::RealmCommitId::from_digest([0; 32]);
+    payload.expected_control_commit_id = arkret_wire::StreamCommitId::from_digest([0; 32]);
     bad.authorize_event =
         arkret_wire::EventAdmissionSubmission::new(author(controller, account, &agent, &payload)?);
     refused_approval(

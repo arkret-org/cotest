@@ -3,13 +3,13 @@
 use anyhow::{Context, Result, ensure};
 use arkret::mls::SignalSenderAuthority;
 use arkret::{
-    ArkretMlsGroup, EventId, RealmCommitId, RealmId, ScopeRef, SignalClass, SignalEnvelope,
-    SignalStreamFrame,
+    ArkretMlsGroup, EventId, RealmId, ScopeRef, SignalClass, SignalEnvelope, SignalStreamFrame,
+    StreamCommitId,
 };
-use arkret_models_collaboration::signal_plaintext::{ReadReceipt, SignalPlaintext};
 use arkret_models_collaboration::signal_operations::{
     SignalBatchItemOutcome, SignalBatchSubmitRequestBody, SignalBatchSubmitResponseBody,
 };
+use arkret_models_collaboration::signal_plaintext::{ReadReceipt, SignalPlaintext};
 use chrono::{Duration, Utc};
 use serde_json::json;
 
@@ -41,7 +41,11 @@ async fn verified_policy_rows(
     realm: &RealmId,
 ) -> Result<Vec<arkret_wire::CurrentState>> {
     let http = holder.client.sdk();
-    let snapshot = http.realm_state_snapshot_head(realm).await?;
+    let snapshot = http
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
     use sha2::Digest as _;
     let request = arkret_wire::RealmAuthorityBundleRequestBody {
         realm_id: realm.clone(),
@@ -123,7 +127,7 @@ pub(super) async fn scope_policy_acceptance(
         };
         ensure!(
             source_stream_ref
-                == &arkret::CommitStreamRef::Realm {
+                == &arkret::StreamRef::Realm {
                     realm_id: realm.clone()
                 }
                 && accepted == &value
@@ -146,7 +150,7 @@ fn envelope(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     scope: &ScopeRef,
     event: &EventId,
     sequence: u64,
@@ -302,21 +306,29 @@ async fn refused(
         )
         .await?,
     )?;
-    let [SignalBatchItemOutcome::Rejected {
-        accepted: false,
-        realm_id,
-        envelope_digest,
-        error_code,
-        ..
-    }] = response.outcomes.as_slice()
+    let [
+        SignalBatchItemOutcome::Rejected {
+            accepted: false,
+            scope_ref,
+            envelope_digest,
+            error_code,
+            ..
+        },
+    ] = response.results.as_slice()
     else {
-        anyhow::bail!("expected one rejected Signal outcome: {:?}", response.outcomes);
+        anyhow::bail!(
+            "expected one rejected Signal outcome: {:?}",
+            response.results
+        );
     };
     ensure!(
-        realm_id == &signal.realm_id && envelope_digest == &signal.envelope_digest()?,
+        scope_ref == &signal.scope_ref && envelope_digest == &signal.envelope_digest()?,
         "Signal rejection did not identify the exact submitted envelope"
     );
-    ensure!(error_code == code, "expected Signal rejection {code}, got {error_code}");
+    ensure!(
+        error_code == code,
+        "expected Signal rejection {code}, got {error_code}"
+    );
     Ok(())
 }
 
@@ -361,14 +373,10 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         &message.event_ref,
         2,
     )?;
-    too_long.expires_at = too_long.sent_at + too_long.signal_class.max_ttl() + Duration::milliseconds(1);
+    too_long.expires_at =
+        too_long.sent_at + too_long.signal_class.max_ttl() + Duration::milliseconds(1);
     crate::harness::attach_signal_proof(&mut too_long, &ctx.source.key);
-    refused(
-        &ctx.source.client,
-        &too_long,
-        "signal_ttl_out_of_range",
-    )
-    .await?;
+    refused(&ctx.source.client, &too_long, "signal_ttl_out_of_range").await?;
     let mut expired = envelope(
         ctx.source,
         ctx.source_group,
@@ -384,12 +392,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         arkret_canonical::normalize_timestamp_canonical(Utc::now() - Duration::seconds(10));
     expired.expires_at = expired.sent_at + Duration::seconds(5);
     crate::harness::attach_signal_proof(&mut expired, &ctx.source.key);
-    refused(
-        &ctx.source.client,
-        &expired,
-        "param_invalid",
-    )
-    .await?;
+    refused(&ctx.source.client, &expired, "param_invalid").await?;
     let mismatched = envelope(
         ctx.holder,
         ctx.holder_group,
@@ -401,12 +404,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         &message.event_ref,
         4,
     )?;
-    refused(
-        &ctx.source.client,
-        &mismatched,
-        "capability_denied",
-    )
-    .await?;
+    refused(&ctx.source.client, &mismatched, "capability_denied").await?;
     let outsider = Member::provision_native(
         ctx.station,
         ctx.issuer,
@@ -432,12 +430,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
     unjoined.sender_device_id = Some(outsider.device.clone());
     unjoined.proof.verification_method = outsider.method.clone();
     crate::harness::attach_signal_proof(&mut unjoined, &outsider.key);
-    refused(
-        &outsider.client,
-        &unjoined,
-        "signal_class_denied",
-    )
-    .await?;
+    refused(&outsider.client, &unjoined, "signal_class_denied").await?;
 
     // Policy storage is a live Station contract. The receiver-side policy
     // vectors remain explicitly a protocol KAT, not a claim about a UI.

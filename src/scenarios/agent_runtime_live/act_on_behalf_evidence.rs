@@ -588,16 +588,10 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .agent_participation_replace(agent.agent_account.principal_id.as_str(), &restored)
         .await?;
     let before_sidecar = acceptance_rows_with_agent_stores(database, true).await?;
-    let illegal_sidecar = arkret_models_collaboration::sidecar_operations::SidecarEnsureRequestBody::Prepare(
-        arkret_models_collaboration::sidecar_operations::SidecarEnsurePrepareRequestBody {
-            phase: arkret_models_collaboration::sidecar_operations::SidecarEnsurePreparePhase::Prepare,
-            operation_id: ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7())).map_err(anyhow::Error::msg)?,
-            idempotency_key: IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?,
-            source_realm_id: realm.clone(),
-            controller_account_id: agent.agent_account.clone(),
-            context_ref: arkret_models_collaboration::sidecar_operations::SidecarContextRef::Strand { strand_id: strand.clone() },
-        });
-    let path = arkret_wire::ServiceOperationId::SelfAgentSidecarCommandEnsureV1
+    let illegal_sidecar = runtime
+        .sidecar_unit(&realm, &strand, &unique_uuid7().to_string())
+        .await?;
+    let path = arkret_wire::ServiceOperationId::SelfSidecarCommandEnsureV1
         .descriptor()
         .http_path;
     let refused = controller

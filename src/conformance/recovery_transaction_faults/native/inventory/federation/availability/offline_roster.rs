@@ -13,7 +13,8 @@ async fn offline_bindings(
     entry: &KeyPackageClaimRecord,
 ) -> Result<()> {
     let selector = MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: cut.effective_scope.realm_id().clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: cut.effective_scope.clone(),
         mls_group_id: cut.effective_scope.canonical_mls_group_id()?,
         target_epoch: cut.epoch,
@@ -279,7 +280,11 @@ pub(super) async fn run(
     // Restarting H does not reset the retry schedule already persisted at G.
     // Earlier replications on the same stream may also have to arrive first.
     let peer = h.station.service_id().to_string();
-    let realm_id = winner.realm_id.to_string();
+    let realm_id = winner
+        .require_realm_id()
+        .expect("Realm commit")
+        .clone()
+        .to_string();
     let position = i64::try_from(winner.stream_position)?;
     let retry_delay: i64 = query(g.station.owned_database_url().context("G database")?, move |db| {
         Ok(db.query_one(

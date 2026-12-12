@@ -12,7 +12,7 @@
 //!    identifier.
 //! 2. **receipt** — the accepted `event_id` is the authored one, verbatim, and the List / Card ids
 //!    are `retype(event_id)` of their own creates.
-//! 3. **backfill** — each authored Event ID resolves to exactly one accepted RealmCommit in its
+//! 3. **backfill** — each authored Event ID resolves to exactly one accepted StreamCommit in its
 //!    scope stream. The holder joins its local operation handle to that canonical Event ID when it
 //!    receives the submit receipt.
 //! 4. **retry** — a byte-identical resubmit is an idempotent duplicate of the SAME `event_id`: one
@@ -209,7 +209,7 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
         .sdk()
         .scan_commit_stream_to_head(
             card_move_envelope.realm_id.clone(),
-            arkret_wire::CommitStreamRef::from_scope(
+            arkret_wire::StreamRef::from_scope(
                 &card_move_envelope.scope_ref,
                 Some(card_move_envelope.realm_id.clone()),
             )?,
@@ -221,7 +221,7 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
         scan.committed_events
             .iter()
             .all(|item| item.commit().event_ref != stale_event_id),
-        "stale position CAS must not create a RealmCommit"
+        "stale position CAS must not create a StreamCommit"
     );
 
     // ---- retry: byte-identical resubmit is the SAME user operation ----------
@@ -298,7 +298,7 @@ pub async fn kanban_creates_keep_one_identity_across_receipt_backfill_and_retry(
             .ok_or_else(|| anyhow!("holder's authored {kind} Event was withheld"))?;
         assert_eq!(accepted_event, envelope);
         assert_eq!(accepted_event.kind.as_str(), kind);
-        let stream_ref = arkret_wire::CommitStreamRef::from_scope(
+        let stream_ref = arkret_wire::StreamRef::from_scope(
             &envelope.scope_ref,
             Some(envelope.realm_id.clone()),
         )?;

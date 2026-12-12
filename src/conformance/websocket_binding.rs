@@ -1165,9 +1165,11 @@ fn open_channel(
         }
         WebSocketOperationId::CommittedEventStreamSubscribe => WebSocketOpenParameters::Events(
             arkret_models_collaboration::sync_frames::websocket::WebSocketEventsOpenParameters {
-                realm_ids: Some(vec![arkret_wire::RealmId::new(
-                    "ak:realm:Aa1JCF6pnQnSgl8DnT6vNtPcFGPCxLnEY130o2lmyDSh",
-                )?]),
+                stream_refs: Some(vec![arkret_wire::StreamRef::Realm {
+                    realm_id: arkret_wire::RealmId::new(
+                        "ak:realm:Aa1JCF6pnQnSgl8DnT6vNtPcFGPCxLnEY130o2lmyDSh",
+                    )?,
+                }]),
                 ..Default::default()
             },
         ),

@@ -3,7 +3,7 @@ use super::*;
 
 fn verify_winning_claim(
     record: &arkret_models_crypto::KeyPackageClaimRecord,
-    join: &arkret_wire::RealmCommit,
+    join: &arkret_wire::StreamCommit,
     winner: &CommittedEventFullView,
 ) -> Result<()> {
     let proof = &record.claim_attestation;
@@ -200,7 +200,12 @@ async fn run_case(
             .await?
             .0
             .iter()
-            .any(|w| w.realm_id == realm)
+            .any(|w| w
+                .effective_scope
+                .require_realm_id()
+                .expect("Realm delivery")
+                .clone()
+                == realm)
     );
     if leave {
         // The package has already been claimed. Freeze an actual signed but unsubmitted Add.
@@ -293,7 +298,12 @@ async fn run_case(
                 .await?
                 .0
                 .iter()
-                .any(|w| w.realm_id == realm)
+                .any(|w| w
+                    .effective_scope
+                    .require_realm_id()
+                    .expect("Realm delivery")
+                    .clone()
+                    == realm)
         );
         eprintln!(
             "unkeyed departure {}: membership {} -> {}; tree {} epoch {epoch} revision {revision}; late Add {status}, 0 events / 0 commits",

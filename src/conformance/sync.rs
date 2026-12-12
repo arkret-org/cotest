@@ -6,9 +6,9 @@
 //! is deliberately the *other* kind of evidence. Every table row is bound to the
 //! shipped wire and state types and then executed:
 //!
-//! * each `stream_ref` is parsed into [`CommitStreamRef`] and each `commit_id` into
-//!   [`RealmCommitId`], so a fixture stream shape the closed enum cannot express fails here instead
-//!   of being read as a string;
+//! * each `stream_ref` is parsed into [`StreamRef`] and each `commit_id` into [`StreamCommitId`],
+//!   so a fixture stream shape the closed enum cannot express fails here instead of being read as a
+//!   string;
 //! * every declared tail is replayed through [`MemoryAuthorityCommitStore`] — the store a
 //!   governance Station actually commits with — so "accepted" means a real commit log took it and
 //!   "rejected" means that store refused it;
@@ -21,21 +21,21 @@
 //!
 //! Structural closure is taken from the types, never from the fixture: there is
 //! no Realm-global position and no per-Realm position to compare because
-//! [`RealmCommit`] declares neither member, and [`CommitStreamRef`] admits
+//! [`StreamCommit`] declares neither member, and [`StreamRef`] admits
 //! exactly the Realm and Sidecar streams.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_hlc::Cursor;
-use arkret_identifiers::{RealmCommitId, RealmId, SidecarId};
+use arkret_identifiers::{RealmId, SidecarId, StreamCommitId};
 use arkret_state::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
 use arkret_wire::{
-    ActorId, Base64UrlString, CommitStreamRef, DetachedObjectSignature, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, DidUrl, ErrorCode, Event, EventKind, Hash, RealmCommit,
-    RealmCommitAuthorityRef, ReasonCode, ScopeRef, project_did_to_core_id,
+    ActorId, Base64UrlString, DetachedObjectSignature, DetachedSignatureAlgorithm,
+    DetachedSignatureContext, DidUrl, ErrorCode, Event, EventKind, Hash, ReasonCode, ScopeRef,
+    StreamCommit, StreamCommitAuthorityRef, StreamRef, project_did_to_core_id,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
@@ -263,13 +263,13 @@ fn verify_commit_carries_no_global_or_realm_position() -> Result<()> {
     let value = serde_json::to_value(&commit)?;
     let members: BTreeSet<&str> = value
         .as_object()
-        .ok_or_else(|| anyhow!("RealmCommit must serialize as an object"))?
+        .ok_or_else(|| anyhow!("StreamCommit must serialize as an object"))?
         .keys()
         .map(String::as_str)
         .collect();
     ensure!(
         members.contains("stream_ref") && members.contains("stream_position"),
-        "RealmCommit lost its per-stream position"
+        "StreamCommit lost its per-stream position"
     );
     for forbidden in [
         "global_position",
@@ -280,23 +280,22 @@ fn verify_commit_carries_no_global_or_realm_position() -> Result<()> {
     ] {
         ensure!(
             !members.contains(forbidden),
-            "RealmCommit reintroduced the removed member {forbidden}"
+            "StreamCommit reintroduced the removed member {forbidden}"
         );
     }
     Ok(())
 }
 
-/// `CommitStreamRef` is a closed tagged union. Round-trip each declared kind and
+/// `StreamRef` is a closed tagged union. Round-trip each declared kind and
 /// prove an unknown kind is unrepresentable on the wire.
 fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
     let realm_id = fixture_realm_id()?;
-    let sidecar = CommitStreamRef::Sidecar {
-        realm_id: realm_id.clone(),
+    let sidecar = StreamRef::Sidecar {
         sidecar_id: SidecarId::new(
             "ak:sidecar:AUD2WOhX-Xh47vBHtRJPMRfXRQXGiOWQqOrJGJnE8CaI".to_owned(),
         )?,
     };
-    let realm = CommitStreamRef::Realm {
+    let realm = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
 
@@ -306,27 +305,28 @@ fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
         let kind = value
             .get("kind")
             .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("CommitStreamRef must carry a kind tag"))?
+            .ok_or_else(|| anyhow!("StreamRef must carry a kind tag"))?
             .to_owned();
+        let expected_realm = (stream_ref == &realm).then_some(&realm_id);
         ensure!(
-            stream_ref.realm_id() == &realm_id,
-            "every commit stream is anchored in its Realm"
+            stream_ref.realm_id() == expected_realm,
+            "stream owner mismatch"
         );
-        let decoded: CommitStreamRef = serde_json::from_value(value)?;
+        let decoded: StreamRef = serde_json::from_value(value)?;
         ensure!(
             &decoded == stream_ref,
-            "CommitStreamRef did not round-trip through its wire form"
+            "StreamRef did not round-trip through its wire form"
         );
         ensure!(kinds.insert(kind), "two stream kinds collided");
     }
     ensure!(
         kinds.iter().map(String::as_str).collect::<Vec<_>>() == ["realm", "sidecar"],
-        "CommitStreamRef kinds drifted: {kinds:?}"
+        "StreamRef kinds drifted: {kinds:?}"
     );
 
     // A Realm-global chain would need an additional Realm-wide stream that is not
     // a registered kind. It cannot be deserialized.
-    let global: std::result::Result<CommitStreamRef, _> = serde_json::from_value(json!({
+    let global: std::result::Result<StreamRef, _> = serde_json::from_value(json!({
         "kind": "realm_global",
         "realm_id": realm_id,
     }));
@@ -336,7 +336,7 @@ fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
     );
 
     // The streams are distinct keys even under one Realm.
-    let distinct: BTreeSet<CommitStreamRef> = [realm, sidecar].into_iter().collect();
+    let distinct: BTreeSet<StreamRef> = [realm, sidecar].into_iter().collect();
     ensure!(
         distinct.len() == 2,
         "Realm and Sidecar streams must be independent keys"
@@ -350,44 +350,24 @@ fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
 #[derive(Clone, Debug)]
 struct DeclaredCommit {
     stream_position: u64,
-    commit_id: RealmCommitId,
-    previous_commit_ref: Option<RealmCommitId>,
+    commit_id: StreamCommitId,
+    previous_commit_ref: Option<StreamCommitId>,
 }
 
 #[derive(Clone, Debug)]
 struct DeclaredTail {
     name: String,
-    stream_ref: CommitStreamRef,
+    stream_ref: StreamRef,
     scope_ref: ScopeRef,
     commits: Vec<DeclaredCommit>,
     expected_accepted: bool,
     case: Value,
 }
 
-fn parse_stream_ref(value: &Value) -> Result<(CommitStreamRef, ScopeRef)> {
-    let realm_id = RealmId::new(required_str(value, "realm_id")?.to_owned())?;
-    Ok(match required_str(value, "kind")? {
-        "realm" => (
-            CommitStreamRef::Realm {
-                realm_id: realm_id.clone(),
-            },
-            ScopeRef::Realm { realm_id },
-        ),
-        "sidecar" => {
-            let sidecar_id = SidecarId::new(required_str(value, "sidecar_id")?.to_owned())?;
-            (
-                CommitStreamRef::Sidecar {
-                    realm_id: realm_id.clone(),
-                    sidecar_id: sidecar_id.clone(),
-                },
-                ScopeRef::Sidecar {
-                    realm_id,
-                    sidecar_id,
-                },
-            )
-        }
-        other => bail!("client-sync fixture declared an unregistered stream kind {other}"),
-    })
+fn parse_stream_ref(value: &Value) -> Result<(StreamRef, ScopeRef)> {
+    let stream: StreamRef = serde_json::from_value(value.clone())?;
+    let scope = stream.scope_ref();
+    Ok((stream, scope))
 }
 
 fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
@@ -398,7 +378,7 @@ fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
         for commit in value_array(required_field(case, "commits")?, "commits")? {
             let previous_commit_ref = match commit.get("previous_commit_ref") {
                 None | Some(Value::Null) => None,
-                Some(value) => Some(RealmCommitId::new(
+                Some(value) => Some(StreamCommitId::new(
                     value
                         .as_str()
                         .ok_or_else(|| anyhow!("previous_commit_ref must be a string"))?
@@ -407,7 +387,7 @@ fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
             };
             commits.push(DeclaredCommit {
                 stream_position: required_u64(commit, "stream_position")?,
-                commit_id: RealmCommitId::new(required_str(commit, "commit_id")?.to_owned())?,
+                commit_id: StreamCommitId::new(required_str(commit, "commit_id")?.to_owned())?,
                 previous_commit_ref,
             });
         }
@@ -440,9 +420,9 @@ fn verify_every_stream_class_is_exercised(tails: &[DeclaredTail]) -> Result<()> 
     let mut seen = BTreeSet::new();
     for tail in tails {
         seen.insert(match tail.stream_ref {
-            CommitStreamRef::Realm { .. } => "realm",
-            CommitStreamRef::Sidecar { .. } => "sidecar",
-            // `CommitStreamRef` is `#[non_exhaustive]`; a fourth stream kind is
+            StreamRef::Realm { .. } => "realm",
+            StreamRef::Sidecar { .. } => "sidecar",
+            // `StreamRef` is `#[non_exhaustive]`; a fourth stream kind is
             // exactly the Realm-global chain this suite exists to rule out.
             _ => bail!("an unregistered commit stream kind reached the account stream"),
         });
@@ -600,7 +580,7 @@ fn append_tail(
         let commit = commit_for(tail, declared, &event)?;
         commit.validate_shape().map_err(|error| {
             anyhow!(
-                "{}: declared commit is not a valid RealmCommit: {error}",
+                "{}: declared commit is not a valid StreamCommit: {error}",
                 tail.name
             )
         })?;
@@ -653,7 +633,7 @@ fn producer_event(scope_ref: &ScopeRef, declared: &DeclaredCommit) -> Result<Eve
 
 fn authority_signature() -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
-        context: DetachedSignatureContext::RealmCommit,
+        context: DetachedSignatureContext::StreamCommit,
         signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("{AUTHORITY_DID}#key-1"))
             .map_err(anyhow::Error::msg)?,
@@ -667,23 +647,22 @@ fn commit_for(
     tail: &DeclaredTail,
     declared: &DeclaredCommit,
     event: &Event,
-) -> Result<RealmCommit> {
-    Ok(RealmCommit {
+) -> Result<StreamCommit> {
+    Ok(StreamCommit {
         commit_id: declared.commit_id.clone(),
-        realm_id: tail.stream_ref.realm_id().clone(),
         stream_ref: tail.stream_ref.clone(),
         stream_position: declared.stream_position,
         previous_commit_ref: declared.previous_commit_ref.clone(),
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
         committed_at: fixed_time(1),
         producer_signer_fact_digest: None,
         signature: authority_signature()?,
     })
 }
 
-fn sample_commit() -> Result<RealmCommit> {
+fn sample_commit() -> Result<StreamCommit> {
     let realm_id = fixture_realm_id()?;
     let declared = DeclaredCommit {
         stream_position: 0,
@@ -692,7 +671,7 @@ fn sample_commit() -> Result<RealmCommit> {
     };
     let tail = DeclaredTail {
         name: "sample".to_owned(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         scope_ref: ScopeRef::Realm { realm_id },
@@ -704,15 +683,15 @@ fn sample_commit() -> Result<RealmCommit> {
     commit_for(&tail, &declared, &event)
 }
 
-/// A canonical `RealmCommitId` for a commit the fixture does not declare.
-fn derived_commit_id(label: &str, position: u64) -> RealmCommitId {
+/// A canonical `StreamCommitId` for a commit the fixture does not declare.
+fn derived_commit_id(label: &str, position: u64) -> StreamCommitId {
     use sha2::{Digest, Sha256};
 
     let mut hasher = Sha256::new();
     hasher.update(b"cotest.client_sync.");
     hasher.update(label.as_bytes());
     hasher.update(position.to_be_bytes());
-    RealmCommitId::from_digest(hasher.finalize().into())
+    StreamCommitId::from_digest(hasher.finalize().into())
 }
 
 // ── Durable checkpoint ordering ─────────────────────────────────────────────
@@ -757,7 +736,7 @@ fn verify_checkpoint_never_outruns_projection(fixture: &Value) -> Result<()> {
                 .ok_or_else(|| anyhow!("{name}: failed install has no delivered candidate"))?;
             let (stream, _) = parse_stream_ref(required_field(&steps[delivered], "stream_ref")?)?;
             ensure!(
-                matches!(stream, CommitStreamRef::Sidecar { .. }),
+                matches!(stream, StreamRef::Sidecar { .. }),
                 "{name}: the failed candidate must name a Sidecar stream"
             );
             ensure!(
@@ -814,7 +793,7 @@ fn verify_checkpoint_never_outruns_projection(fixture: &Value) -> Result<()> {
             "{name}: the merge rule only bites when the baseline cut is older"
         );
         ensure!(
-            matches!(delivered_stream, CommitStreamRef::Realm { .. }),
+            matches!(delivered_stream, StreamRef::Realm { .. }),
             "{name}: the declared incremental must name a real commit stream"
         );
         // Merge by position: the higher position wins regardless of arrival.
@@ -867,7 +846,7 @@ fn replay_loses_delta_on_crash(steps: &[Value]) -> Result<bool> {
                 "deliver_incremental" => {
                     let (stream, _) = parse_stream_ref(required_field(step, "stream_ref")?)?;
                     ensure!(
-                        matches!(stream, CommitStreamRef::Sidecar { .. }),
+                        matches!(stream, StreamRef::Sidecar { .. }),
                         "checkpointed incremental must name the native Sidecar stream"
                     );
                     required_u64(step, "stream_position")?;
@@ -1011,7 +990,7 @@ fn verify_reconnect_resets_only_the_failed_surface(fixture: &Value) -> Result<()
 }
 
 /// One missing tail recovers exactly that stream. The affected stream is parsed
-/// as a real `CommitStreamRef` so the recovery names a stream that exists.
+/// as a real `StreamRef` so the recovery names a stream that exists.
 fn verify_single_tail_recovery(name: &str, case: &Value) -> Result<()> {
     let affected = required_field(case, "affected_stream_ref")?;
     let (stream_ref, _) = parse_stream_ref(affected)?;
@@ -1034,8 +1013,8 @@ fn verify_single_tail_recovery(name: &str, case: &Value) -> Result<()> {
     );
     ensure!(
         match stream_ref {
-            CommitStreamRef::Realm { .. } => affected_kind == "realm",
-            CommitStreamRef::Sidecar { .. } => affected_kind == "sidecar",
+            StreamRef::Realm { .. } => affected_kind == "realm",
+            StreamRef::Sidecar { .. } => affected_kind == "sidecar",
             _ => false,
         },
         "{name}: the recovered kind differs from the affected native stream"

@@ -70,7 +70,10 @@ async fn upload(
 ) -> Result<BlobUploadResponseBody> {
     let mut form = crate::scenarios::delivery_media::blob_upload_form(bytes, "application/json")?;
     if let Some(realm) = realm {
-        form = form.text("realm_id", realm.to_string());
+        form = form.text(
+            "scope_ref",
+            serde_json::json!({"kind":"realm","realm_id":realm}).to_string(),
+        );
     }
     let value = expect_json(
         actor.post("/_arkret/self/blob/upload").multipart(form),
@@ -479,7 +482,7 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
                 == evidence["upload"]["blob_ref"]
                     .as_str()
                     .context("actual upload reference")?
-            && payload.realm_id.is_none()
+            && payload.scope_ref.is_none()
             && payload.scheme == "ak.blob.presign.v1"
             && payload.purpose == "download"
             && payload.access_scope.method == ["GET", "HEAD"]

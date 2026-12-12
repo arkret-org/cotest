@@ -34,7 +34,7 @@ pub async fn run_agent_provision_prerequisites_boundary() -> Result<()> {
         did: unpublished.clone(),
         slug: "prerequisite-agent".to_owned(),
         requested_scope: requested_scope(&runtime_operations())?,
-        pairing_ttl_ms: None,
+
         controller_station_id: account.station_id.clone(),
     });
     let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;

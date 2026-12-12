@@ -793,7 +793,7 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
         },
         "audience": ["did:web:coland.example"],
         "issued_at": "2026-07-12T00:00:00.000Z",
-        "expected_control_commit_id": arkret_wire::RealmCommitId::from_digest([42; 32])
+        "expected_control_commit_id": arkret_wire::StreamCommitId::from_digest([42; 32])
     });
     let decoded: arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload =
         serde_json::from_value(payload)
@@ -861,7 +861,7 @@ pub fn run_agent_controller_lifecycle_vector() -> Result<()> {
     for op in [
         arkret_wire::ServiceOperationId::SELF_AGENT_READ_LIST_V1,
         arkret_wire::ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-        arkret_wire::ServiceOperationId::SELF_AGENT_SIDECAR_COMMAND_ENSURE_V1,
+        arkret_wire::ServiceOperationId::SELF_SIDECAR_COMMAND_ENSURE_V1,
     ] {
         if !op.starts_with("ak.agent.")
             && !op.starts_with("ak.gate.account.")

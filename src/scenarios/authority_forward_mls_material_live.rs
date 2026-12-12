@@ -9,8 +9,8 @@ use arkret_models_collaboration::mls_group_state_material::{
     MlsGroupStateMaterialRequestBody, MlsGroupStateMaterialResponseBody,
 };
 use arkret_wire::{
-    AuthorityCommitStatus, AuthoritySubmitResponseBody, BlobRef, Event, EventKind,
-    MlsWelcomeRecipientEndpoint, RealmCommit, RealmId, ScopeRef,
+    AuthorityCommitStatus, AuthoritySubmitResponseBody, BlobRef, EndpointId, Event, EventKind,
+    RealmId, ScopeRef, StreamCommit,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -154,7 +154,7 @@ impl Scene {
         ensure!(creator.actor_id == self.publisher.actor && creator.leaf_index == 0);
         let authority = MlsGenesisCreatorLeafAuthority {
             leaf_signature_key_base64url: creator.signature_key.clone(),
-            endpoint: MlsWelcomeRecipientEndpoint::Device {
+            endpoint: EndpointId::Device {
                 device_id: self.publisher.device.clone(),
             },
             authorization_event_ref: self.publisher.authorize_event_id.clone(),
@@ -203,7 +203,7 @@ impl Scene {
         tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
             let row = db.query_one(
-                "SELECT (SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1), (SELECT count(*) FROM blobs WHERE id=ANY($2))",
+                "SELECT (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1), (SELECT count(*) FROM blobs WHERE id=ANY($2))",
                 &[&id, &refs],
             )?;
             Ok((row.get(0), row.get(1)))
@@ -298,7 +298,7 @@ impl Scene {
         })
     }
 
-    async fn submit(&self, publication: &Publication) -> Result<RealmCommit> {
+    async fn submit(&self, publication: &Publication) -> Result<StreamCommit> {
         let directory = std::env::var_os("COTEST_ARTIFACT_DIR");
         let before = if directory.is_some() {
             Some(self.submission_diagnostic(publication).await?)
@@ -404,7 +404,6 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
         realm_id: publication.realm.clone(),
     };
     let request = MlsGroupStateMaterialRequestBody {
-        realm_id: publication.realm.clone(),
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
@@ -597,7 +596,7 @@ async fn publication_footprint(url: &str) -> Result<Value> {
 
 async fn wait_for_initial_fanout(
     url: &str,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
     peer: &arkret_wire::DidCoreId,
 ) -> Result<()> {
     use std::time::Duration;
@@ -643,7 +642,6 @@ async fn read_material(
     epoch: u64,
 ) -> Result<()> {
     let mut request = MlsGroupStateMaterialRequestBody {
-        realm_id: event.realm_id.clone(),
         effective_scope: event.scope_ref.clone(),
         mls_group_id: event.scope_ref.canonical_mls_group_id()?,
         epoch,

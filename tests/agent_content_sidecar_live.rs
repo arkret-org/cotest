@@ -3,7 +3,7 @@ async fn actual_sidecar_bootstrap_does_not_release_pending_endpoint_payload() ->
 {
     let result =
         cotest::scenarios::agent_runtime_live::run_agent_content_sidecar_production().await?;
-    println!("[agent-sidecar-cases] {result:#?}");
+    println!("[sidecar-cases] {result:#?}");
     assert_eq!(
         result
             .cases

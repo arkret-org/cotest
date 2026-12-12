@@ -250,7 +250,7 @@ pub async fn run() -> Result<()> {
         for (table, rows) in before.as_object().context("footprint object")? {
             if !matches!(
                 table.as_str(),
-                "canonical_events" | "realm_commits" | "realm_link_current_states"
+                "canonical_events" | "stream_commits" | "realm_link_current_states"
             ) {
                 ensure!(
                     after[table] == *rows,

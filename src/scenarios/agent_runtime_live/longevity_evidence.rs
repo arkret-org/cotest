@@ -394,7 +394,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     ensure!(commit.event_ref == winner.event_id);
     let after = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
-    for table in ["canonical_events", "realm_commits"] {
+    for table in ["canonical_events", "stream_commits"] {
         ensure!(
             after[table].as_array().context("accepted rows")?.len()
                 == before[table].as_array().context("original rows")?.len() + 1

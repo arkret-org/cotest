@@ -7,7 +7,7 @@ export async function waitForDurableCurrentCut(page: Page, acknowledged: CommitS
   { timeoutMs = 90_000 } = {}) {
   if (!acknowledged || acknowledged.stream_ref.kind !== "realm"
       || !/^ak:realm:[A-Za-z0-9_-]{40,64}$/.test(acknowledged.stream_ref.realm_id)
-      || !/^ak:realm_commit:[A-Za-z0-9_-]{40,64}$/.test(acknowledged.commit_id)
+      || !/^ak:stream_commit:[A-Za-z0-9_-]{40,64}$/.test(acknowledged.commit_id)
       || !Number.isSafeInteger(acknowledged.stream_position) || acknowledged.stream_position < 0) {
     throw new Error("durable current readiness requires an acknowledged Realm head");
   }
@@ -37,7 +37,7 @@ export async function waitForDurableCurrentCut(page: Page, acknowledged: CommitS
       const stream = head.stream_ref as Record<string, unknown>;
       if (Object.keys(head).some(key => !["stream_ref", "stream_position", "commit_id"].includes(key))
           || Object.keys(stream).some(key => key !== "kind" && key !== "realm_id")
-          || typeof head.commit_id !== "string" || !/^ak:realm_commit:[A-Za-z0-9_-]{40,64}$/.test(head.commit_id)
+          || typeof head.commit_id !== "string" || !/^ak:stream_commit:[A-Za-z0-9_-]{40,64}$/.test(head.commit_id)
           || typeof head.stream_position !== "number" || !Number.isSafeInteger(head.stream_position)
           || head.stream_position < 0) return null;
       return { stream_ref: { kind: "realm" as const, realm_id: realm },

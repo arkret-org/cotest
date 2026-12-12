@@ -6,7 +6,7 @@
 //! pre-authentication. Three entry points:
 //!
 //!   - [`fuzz_realm_state_snapshot`] — the signed typed snapshot envelope.
-//!   - [`fuzz_realm_commit`] — one authority-signed commit, including the shape validator that
+//!   - [`fuzz_stream_commit`] — one authority-signed commit, including the shape validator that
 //!     enforces the position / predecessor rule.
 //!   - [`fuzz_stream_scan_outcome`] — a returned stream tail, including the contiguity check that
 //!     walks predecessor links pairwise.
@@ -99,7 +99,7 @@ pub fn fuzz_realm_state_snapshot(data: &[u8]) -> Result<(), String> {
 
 /// `arbitrary`-derived input shaped to one authority-signed commit.
 #[derive(Debug, Arbitrary)]
-pub struct FuzzRealmCommitInput {
+pub struct FuzzStreamCommitInput {
     pub commit_id: String,
     pub realm_id: String,
     pub stream_kind: String,
@@ -113,7 +113,7 @@ pub struct FuzzRealmCommitInput {
     pub signature: ArbValue,
 }
 
-impl FuzzRealmCommitInput {
+impl FuzzStreamCommitInput {
     fn to_json(&self) -> Value {
         json!({
             "commit_id": self.commit_id,
@@ -130,21 +130,21 @@ impl FuzzRealmCommitInput {
     }
 }
 
-/// Fuzz one `RealmCommit`, including its position / predecessor shape rule.
-pub fn fuzz_realm_commit(data: &[u8]) -> Result<(), String> {
+/// Fuzz one `StreamCommit`, including its position / predecessor shape rule.
+pub fn fuzz_stream_commit(data: &[u8]) -> Result<(), String> {
     catch(|| {
-        let _ = serde_json::from_slice::<arkret_wire::RealmCommit>(data);
+        let _ = serde_json::from_slice::<arkret_wire::StreamCommit>(data);
     })?;
     let mut unstructured = Unstructured::new(data);
-    let Ok(input) = FuzzRealmCommitInput::arbitrary(&mut unstructured) else {
+    let Ok(input) = FuzzStreamCommitInput::arbitrary(&mut unstructured) else {
         return Ok(());
     };
     let value = input.to_json();
     catch(|| {
-        let _ = registry().validate_value(SchemaId::REALM_COMMIT_V1, &value);
+        let _ = registry().validate_value(SchemaId::STREAM_COMMIT_V1, &value);
     })?;
     catch(|| {
-        if let Ok(commit) = serde_json::from_value::<arkret_wire::RealmCommit>(value.clone()) {
+        if let Ok(commit) = serde_json::from_value::<arkret_wire::StreamCommit>(value.clone()) {
             let _ = commit.validate_shape();
         }
     })

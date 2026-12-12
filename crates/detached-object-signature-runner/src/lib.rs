@@ -118,7 +118,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
     // This vector owns six host families. New domains have independently
     // registered fixtures; they must not silently change this suite's scope.
     let owned_contexts = [
-        DetachedSignatureContext::RealmCommit,
+        DetachedSignatureContext::StreamCommit,
         DetachedSignatureContext::RealmAuthorityHandoffOld,
         DetachedSignatureContext::RealmAuthorityHandoffNewAcceptance,
         DetachedSignatureContext::RealmAuthorityCurrentAssertion,

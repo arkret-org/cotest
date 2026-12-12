@@ -14,7 +14,7 @@ pub(crate) async fn controller_join(
     home: &ActualAgentDeployment,
     governor: &ActualAgentDeployment,
     realm: &RealmId,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     prepare_join(
         &home.controller,
         realm.as_str(),
@@ -97,8 +97,8 @@ async fn accepted_realm_state(database: &str, realm: &RealmId) -> Result<serde_j
         let mut snapshot = serde_json::Map::new();
         for table in [
             "canonical_events",
-            "realm_commits",
-            "realm_commit_event_kinds",
+            "stream_commits",
+            "stream_commit_event_kinds",
             "realm_authorities",
             "member_state_current_states",
             "current_state_heads",
@@ -135,11 +135,11 @@ async fn no_accepted_event(database: &str, event: &Event) -> Result<()> {
         let mut connection = postgres::Client::connect(&database, postgres::NoTls)?;
         let count: i64 = connection
             .query_one(
-                "SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1",
                 &[&event.event_id.as_str()],
             )?
             .get(0);
-        ensure!(count == 0, "refused Event acquired a covering RealmCommit");
+        ensure!(count == 0, "refused Event acquired a covering StreamCommit");
         if let Some(row) = connection.query_opt(
             "SELECT state,envelope FROM canonical_events WHERE envelope->>'event_id'=$1",
             &[&event.event_id.as_str()],
@@ -356,7 +356,7 @@ async fn check_governed_join_and_messages(
     realm: &RealmId,
     strand: &arkret_wire::StrandId,
     agent: &AgentRuntimeSession,
-    controller_membership: &arkret_wire::RealmCommit,
+    controller_membership: &arkret_wire::StreamCommit,
     actions: &[&str],
 ) -> Result<()> {
     let event = agent_join_event(home, agent, realm, &controller_membership.event_ref).await?;
@@ -386,9 +386,9 @@ async fn check_governed_join_and_messages(
             "Station lost the controller's accepted join original"
         );
         ensure!(
-            snapshot["realm_commits"]
+            snapshot["stream_commits"]
                 .as_array()
-                .context("held RealmCommit rows")?
+                .context("held StreamCommit rows")?
                 .iter()
                 .any(|row| row["commit_json"] == controller_commit),
             "Station lost the exact governing Commit for the controller join"

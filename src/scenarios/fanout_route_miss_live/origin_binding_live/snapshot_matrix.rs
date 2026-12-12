@@ -1,8 +1,6 @@
 //! Exact signed historical baselines across three actual Station processes.
 
-use arkret_wire::{
-    CommitStreamRef, RealmStateSnapshot, StreamScanDirection, StreamScanRequestBody,
-};
+use arkret_wire::{RealmStateSnapshot, StreamRef, StreamScanDirection, StreamScanRequestBody};
 
 use super::*;
 use crate::harness::{CanonicalJsonBody, expect_json};
@@ -12,10 +10,7 @@ mod withheld;
 
 use crate::scenarios::human_device_producer_live::wait_for_member_snapshot as snapshot;
 
-fn assert_hidden_private_stream(
-    snapshot: &RealmStateSnapshot,
-    stream: &CommitStreamRef,
-) -> Result<()> {
+fn assert_hidden_private_stream(snapshot: &RealmStateSnapshot, stream: &StreamRef) -> Result<()> {
     ensure!(
         !snapshot
             .visible_stream_heads
@@ -32,7 +27,7 @@ fn assert_hidden_private_stream(
         "hidden private stream disclosed its floor"
     );
     let id = match stream {
-        CommitStreamRef::Sidecar { sidecar_id, .. } => sidecar_id.as_str(),
+        StreamRef::Sidecar { sidecar_id, .. } => sidecar_id.as_str(),
         _ => bail!("private-scope assertion needs a Sidecar"),
     };
     ensure!(
@@ -46,58 +41,13 @@ async fn private_sidecar(
     client: &TestActorClient,
     account: &arkret_wire::AccountId,
     realm: &RealmId,
-) -> Result<CommitStreamRef> {
-    use arkret_models_collaboration::sidecar_operations::*;
-    let operation_id =
-        arkret_wire::ProtocolOperationId::new("ak:operation:snapshot-tenure-sidecar")
-            .map_err(anyhow::Error::msg)?;
-    let request = SidecarEnsureRequestBody::Prepare(SidecarEnsurePrepareRequestBody {
-        phase: SidecarEnsurePreparePhase::Prepare,
-        operation_id: operation_id.clone(),
-        idempotency_key: arkret_wire::IdempotencyKey::new("snapshot-tenure-sidecar-prepare")
-            .map_err(anyhow::Error::msg)?,
-        source_realm_id: realm.clone(),
-        controller_account_id: account.clone(),
-        context_ref: SidecarContextRef::Strand {
-            strand_id: client.default_strand_id(realm.as_str())?.parse()?,
-        },
-    });
-    let request = client.verify_publication(request)?;
-    let SidecarEnsureResponseBody::PreparedNew(prepared) =
-        client.sdk().agent_sidecar_ensure(&request).await?
-    else {
-        bail!("fresh private Sidecar must prepare its registered atomic unit");
-    };
-    let request = SidecarEnsureRequestBody::Commit(SidecarEnsureCommitRequestBody {
-        phase: SidecarEnsureCommitPhase::Commit,
-        operation_id,
-        idempotency_key: arkret_wire::IdempotencyKey::new("snapshot-tenure-sidecar-commit")
-            .map_err(anyhow::Error::msg)?,
-        reservation_handle: prepared.reservation_handle,
-        create_event: client.sign_prepared_contact_event(
-            &prepared.create_event_draft,
-            EventKind::SidecarCreate.as_str(),
-        )?,
-        context_attach_event: client.sign_prepared_contact_event(
-            &prepared.context_attach_event_draft,
-            EventKind::SidecarContextAttach.as_str(),
-        )?,
-    });
-    let request = client.verify_publication(request)?;
-    let SidecarEnsureResponseBody::Accepted(accepted) =
-        client.sdk().agent_sidecar_ensure(&request).await?
-    else {
-        bail!("private Sidecar atomic unit was not accepted");
-    };
-    Ok(CommitStreamRef::Sidecar {
-        realm_id: client
-            .principal
-            .as_ref()
-            .context("controller Human PCR")?
-            .pcr_realm_id
-            .clone(),
-        sidecar_id: accepted.sidecar_id,
-    })
+) -> Result<StreamRef> {
+    let strand = client.default_strand_id(realm.as_str())?.parse()?;
+    let (_, sidecar_id) = crate::scenarios::agent_runtime_live::ensure_controller_sidecar(
+        client, account, realm, &strand,
+    )
+    .await?;
+    Ok(StreamRef::Sidecar { sidecar_id })
 }
 
 pub async fn run() -> Result<()> {
@@ -138,7 +88,7 @@ async fn run_matrix() -> Result<()> {
     }
     let realm = RealmId::new(fixture.realm.clone())?;
     let actor = ActorId::account(fixture.alice_account.clone());
-    let target = CommitStreamRef::Realm {
+    let target = StreamRef::Realm {
         realm_id: realm.clone(),
     };
     let sidecar = private_sidecar(&fixture.alice, &fixture.alice_account, &realm).await?;
@@ -200,7 +150,6 @@ async fn run_matrix() -> Result<()> {
     let history_bytes = arkret_canonical::canonical_json_bytes(&stream_history)?;
     let original_bytes = arkret_canonical::canonical_json_bytes(&issued)?;
     let hidden_request = StreamScanRequestBody {
-        realm_id: realm.clone(),
         stream_ref: target.clone(),
         direction: StreamScanDirection::After(None),
         limit: 2,
@@ -258,7 +207,12 @@ async fn run_matrix() -> Result<()> {
     let historical = fixture
         .alice
         .sdk()
-        .realm_state_snapshot_by_ref(&realm, &issued.snapshot_id)
+        .realm_state_snapshot_by_ref(
+            &arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            },
+            &issued.snapshot_id,
+        )
         .await?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&historical)? == original_bytes,
@@ -357,7 +311,6 @@ async fn run_matrix() -> Result<()> {
         "target stream lost its independent read authority"
     );
     let sidecar_request = StreamScanRequestBody {
-        realm_id: sidecar.realm_id().clone(),
         stream_ref: sidecar.clone(),
         direction: StreamScanDirection::After(None),
         limit: 10,

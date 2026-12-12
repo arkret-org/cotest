@@ -8,7 +8,7 @@
 //! Contact admission wrote. The normal round's founder is the responder:
 //!
 //! * Alice authors the four-Event founding unit naming the round and submits it through the self
-//!   events union; it commits as four consecutive RealmCommits and an exact retry replays them.
+//!   events union; it commits as four consecutive StreamCommits and an exact retry replays them.
 //! * Before the scope's group Genesis no bootstrap phase exists, so Alice's first Message is
 //!   refused by the participant evaluator. The technical root's materialization mask admits Alice's
 //!   `ak.mls.genesis`.
@@ -234,7 +234,7 @@ async fn fixed_station_footprint(
             "SELECT jsonb_build_object(\
              'authority',(SELECT to_jsonb(a) FROM realm_authorities a WHERE realm_id=$1),\
              'events',(SELECT count(*) FROM canonical_events WHERE realm_id=$1),\
-             'commits',(SELECT count(*) FROM realm_commits WHERE realm_id=$1),\
+             'commits',(SELECT count(*) FROM stream_commits WHERE realm_id=$1),\
              'binding',(SELECT to_jsonb(b) FROM direct_conversation_binding_current_states b WHERE realm_id=$1),\
              'submission_event',(SELECT to_jsonb(e) FROM canonical_events e WHERE e.envelope->>'event_id'=$3),\
              'forward_intents',(SELECT COALESCE(jsonb_agg(jsonb_build_object(\
@@ -367,7 +367,7 @@ async fn reject_direct_station_change(
                 && claim_request.target_account_id.as_ref() == Some(&bob.account)
                 && claim_request.requester_actor_id.is_none()
                 && claim_request.target_actor_id.is_none()
-                && &claim_request.intended_realm_id == realm
+                && claim_request.intended_scope.realm_id() == Some(realm)
                 && claim_request.service_binding.source_id == alice.account.station_id
                 && claim_request.service_binding.destination_id == bob.account.station_id,
             "pending Direct claim is not the actual Account Device request"
@@ -712,16 +712,16 @@ async fn open_committed_message(
 async fn wait_for_peer_founding_commits(
     connect_url: &str,
     realm_id: &RealmId,
-    expected: &[arkret_wire::RealmCommit; 4],
+    expected: &[arkret_wire::StreamCommit; 4],
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         let connect_url = connect_url.to_owned();
         let realm_id = realm_id.to_string();
-        let commits = tokio::task::spawn_blocking(move || -> Result<Vec<arkret_wire::RealmCommit>> {
+        let commits = tokio::task::spawn_blocking(move || -> Result<Vec<arkret_wire::StreamCommit>> {
             let mut db = postgres::Client::connect(&connect_url, postgres::NoTls)?;
             db.query(
-                "SELECT commit_json::text FROM realm_commits WHERE realm_id=$1 ORDER BY stream_position",
+                "SELECT commit_json::text FROM stream_commits WHERE realm_id=$1 ORDER BY stream_position",
                 &[&realm_id],
             )?
             .into_iter()
@@ -751,7 +751,7 @@ async fn assert_no_peer_founding_writes(connect_url: &str, realm_id: &RealmId) -
         let row = db.query_one(
             "SELECT \
              (SELECT count(*) FROM canonical_events WHERE realm_id=$1), \
-             (SELECT count(*) FROM realm_commits WHERE realm_id=$1), \
+             (SELECT count(*) FROM stream_commits WHERE realm_id=$1), \
              (SELECT count(*) FROM realm_authorities WHERE realm_id=$1), \
              (SELECT count(*) FROM direct_conversation_founding_slots WHERE realm_id=$1), \
              (SELECT count(*) FROM federation_outbox WHERE payload_json LIKE '%' || $1 || '%')",
@@ -922,7 +922,7 @@ pub(crate) fn signed_member_consume(
                 device_verification_method: bob.method.clone(),
             },
             recipient_id: bob.account.station_id.clone(),
-            realm_id: scope.realm_id().clone(),
+            effective_scope: scope.clone(),
             mls_group_id: scope.canonical_mls_group_id()?,
             mls_epoch: epoch,
             welcome_ref: welcome.welcome_id.clone(),
@@ -1320,7 +1320,7 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
         ensure!(
             commit.stream_position == index as u64
                 && commit.event_ref == winner_unit.events[index].event.event_id
-                && commit.realm_id == *winner_realm
+                && commit.realm_id() == Some(winner_realm)
         );
     }
     let replayed: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
@@ -1568,7 +1568,7 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
         ensure!(
             commit.stream_position == position as u64
                 && commit.event_ref == unit.events[position].event.event_id
-                && commit.realm_id == realm_id,
+                && commit.realm_id() == Some(&realm_id),
             "glare founding Commit {position} differs from its Event"
         );
     }
@@ -1785,7 +1785,7 @@ async fn run(
         ensure!(
             commit.stream_position == position as u64
                 && commit.event_ref == unit.events[position].event.event_id
-                && commit.realm_id == realm_id,
+                && commit.realm_id() == Some(&realm_id),
             "founding Commit {position} does not cover its unit Event"
         );
     }
@@ -1986,7 +1986,7 @@ async fn run(
     ensure!(creator.leaf_index == 0 && creator.actor_id == alice.actor);
     let creator_leaf_authority = MlsGenesisCreatorLeafAuthority {
         leaf_signature_key_base64url: creator.signature_key.clone(),
-        endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        endpoint: arkret_wire::EndpointId::Device {
             device_id: alice.device.clone(),
         },
         authorization_event_ref: creator
@@ -2674,21 +2674,23 @@ async fn run(
         Cites::Nothing,
     )?;
     expect_rejected(&alice, &ban, "direct_conversation_root_mask_violation").await?;
-    let destroy = authored(
+    let tombstone = authored(
         &alice,
-        arkret_wire::event_kind_str::REALM_DESTROY,
+        arkret_wire::event_kind_str::REALM_TOMBSTONE,
         scope.clone(),
         serde_json::to_value(
-            arkret_models_collaboration::governance::realm_lifecycle::RealmDestroyPayload {
+            arkret_models_collaboration::governance::realm_lifecycle::RealmTombstonePayload {
                 reason: "Direct terminal rejection".into(),
-                retention_policy_id: None,
-                verification_stub_required: None,
+                successor_realm_id: RealmId::from_event_id(&crate::fixture_event_id(
+                    "distinct-successor",
+                )),
+                replacement_event_id: None,
             },
         )?,
         Vec::new(),
         Cites::Nothing,
     )?;
-    expect_rejected(&alice, &destroy, "direct_conversation_terminal_forbidden").await?;
+    expect_rejected(&alice, &tombstone, "direct_conversation_terminal_forbidden").await?;
     if observe_binding_snapshot {
         for participant in [&alice, &bob] {
             let snapshot = crate::scenarios::strand_watch_live::signed_snapshot(
@@ -2714,7 +2716,7 @@ async fn run(
                 .context("signed participant Snapshot omitted its exact DM binding current")?;
             ensure!(
                 binding.1
-                    == &arkret_wire::CommitStreamRef::Realm {
+                    == &arkret_wire::StreamRef::Realm {
                         realm_id: realm_id.clone(),
                     },
                 "DM binding current has another source stream"
@@ -2739,7 +2741,9 @@ async fn run(
             outsider
                 .client
                 .sdk()
-                .realm_state_snapshot_head(&realm_id)
+                .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+                    realm_id: realm_id.clone()
+                })
                 .await
                 .is_err(),
             "a nonparticipant obtained the Direct Conversation Snapshot"

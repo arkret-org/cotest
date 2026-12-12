@@ -189,7 +189,7 @@ async fn original_source(
                 .authorization_ref
                 == inventory.pcr_cut
     );
-    fact.validate_commit_binding(view, view.event.realm_id.digest_suite_code().digest_suite())?;
+    fact.validate_commit_binding(view, view.event.event_id.digest_suite_code().digest_suite())?;
     arkret_identity::content_scope_cleanup::verify_mls_recovery_source(&original)?;
     Ok((original, source))
 }
@@ -291,7 +291,7 @@ pub(super) async fn run(
         ("local", &local, &earlier_local),
     ] {
         let prior = &frozen.pending;
-        let row = entry(&i2, &prior.middle)?;
+        entry(&i2, &prior.middle)?;
         let public = d2
             .client
             .sdk()

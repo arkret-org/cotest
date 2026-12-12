@@ -8,7 +8,7 @@
 //!    realm list on Y does not name the Realm.
 //! 2. Bob prepares his accept on Y, which verifies X as the Realm's current authority.
 //! 3. While X is down, Bob's accept submitted to Y is `temporarily_unavailable`: Y reports no
-//!    Commit, holds no committed Event and lists no Realm, since it has no RealmCommit.
+//!    Commit, holds no committed Event and lists no Realm, since it has no StreamCommit.
 //! 4. With X back, the exact same accept is forwarded to X and committed under X's signature; X
 //!    replicates the committed accept to Y, where it opens Y's held Realm stream with the exact
 //!    source Commit; the membership current Y derives from it lists the Realm as joined in Bob's
@@ -35,8 +35,8 @@ use arkret_models_collaboration::governance::realm_join_intake::{
 };
 use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
 use arkret_wire::{
-    ActorId, CommitStreamRef, EventKind, InviteId, ReadableFloorReason, RealmId,
-    StreamScanDirection, StreamScanRequestBody, StreamScanResponseBody,
+    ActorId, EventKind, InviteId, ReadableFloorReason, RealmId, StreamRef, StreamScanDirection,
+    StreamScanRequestBody, StreamScanResponseBody,
 };
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
@@ -147,8 +147,7 @@ pub(crate) async fn wait_for_member_scan(
     realm_id: &RealmId,
 ) -> Result<StreamScanResponseBody> {
     let request = StreamScanRequestBody {
-        realm_id: realm_id.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         direction: StreamScanDirection::After(None),
@@ -392,7 +391,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
         )
         .await?;
 
-    // (3) Without X, Y has no RealmCommit to report.
+    // (3) Without X, Y has no StreamCommit to report.
     group.server_mut(0).stop_external_process().await?;
     let offline_preview = bob
         .post("/_arkret/self/realm-joins/preview")
@@ -433,7 +432,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             .committed_event_get(&accept.event_id)
             .await
             .is_err(),
-        "Y holds the accept as committed without a RealmCommit"
+        "Y holds the accept as committed without a StreamCommit"
     );
     ensure!(
         listed_row(&account_frames(&bob, None).await?, &realm).is_err(),
@@ -554,8 +553,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
     let scanned = alice
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -644,8 +642,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
     let recovered = carol
         .sdk()
         .scan_commit_stream_to_head(
-            realm_id.clone(),
-            CommitStreamRef::Realm { realm_id },
+            StreamRef::Realm { realm_id },
             Some(carol_commit.stream_position),
             1,
         )

@@ -110,7 +110,7 @@ fn resolution_submission(
 fn principal_station(client: &TestActorClient) -> Result<arkret_wire::DidCoreId> {
     Ok(client.service_id().parse()?)
 }
-fn revision(commit: &arkret_wire::RealmCommit) -> CurrentRevision {
+fn revision(commit: &arkret_wire::StreamCommit) -> CurrentRevision {
     CurrentRevision {
         commit_id: commit.commit_id.clone(),
         stream_position: commit.stream_position,

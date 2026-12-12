@@ -22,8 +22,12 @@ pub fn material(
         cipher_suite: group.group_ciphersuite_canonical_id()?.to_owned(),
         encryption_backup_strategy: arkret::EncryptionBackupStrategy::EpochContentRoots,
         backup_strategy_ref: EventId::from_digest(
-            group.scope().realm_id().digest_suite_code().digest_suite(),
-            group.scope().realm_id().digest_bytes(),
+            group
+                .scope()
+                .require_realm_id()?
+                .digest_suite_code()
+                .digest_suite(),
+            group.scope().require_realm_id()?.digest_bytes(),
         ),
     };
     let root = group.export_content_root(&root_context)?;

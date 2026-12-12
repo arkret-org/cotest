@@ -19,7 +19,7 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         };
         let event = private_event(
             &material.owner,
-            &create.realm_id,
+            &create.require_realm_id().expect("Realm event"),
             EventKind::ProfileUpdate,
             serde_json::to_value(&update)?,
         );
@@ -33,7 +33,7 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         )
         .await
         .with_context(|| format!("accepted profile update {ordinal}"))?;
-        let commit: arkret_wire::RealmCommit = serde_json::from_value(response["commit"].clone())?;
+        let commit: arkret_wire::StreamCommit = serde_json::from_value(response["commit"].clone())?;
         commit.validate_content_address()?;
         ensure!(commit.event_ref == event.event_id);
         profile = update.apply(&event, &profile)?;
@@ -45,19 +45,20 @@ pub(in super::super) async fn verify(
     client: &TestActorClient,
     completion: &RecoveryTransactionCompletion,
     material: &Material,
-    database: &str,
 ) -> Result<Value> {
     let cut = &completion
         .completion_attestation
         .device_authorization_event_ref;
-    let realm = &material.profile.realm_id;
+    ensure!(
+        material.profile.stream_ref()? == cut.stream_ref,
+        "profile and recovery cut must use the same PCR"
+    );
     let sdk = client.sdk();
     let mut after = None;
     let mut updates = 0;
     while after != Some(cut.stream_position) {
         let next = after.map_or(0, |p| p + 1);
         let req = StreamScanRequestBody {
-            realm_id: realm.clone(),
             stream_ref: cut.stream_ref.clone(),
             direction: StreamScanDirection::After(after),
             limit: (cut.stream_position - next + 1).min(64) as u16,
@@ -183,7 +184,7 @@ pub(super) async fn verify_root_packet(
             now: &chrono::Utc::now,
         };
         let actor = &material.owner.actor;
-        let endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+        let endpoint = arkret_wire::EndpointId::Device {
             device_id: device.device_id.clone(),
         };
         let vault = ContentRootVault::new(&store, actor, &endpoint);

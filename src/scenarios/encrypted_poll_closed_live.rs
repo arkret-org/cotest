@@ -20,7 +20,7 @@ const DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002804";
 #[derive(Debug, PartialEq, Eq)]
 struct DurablePollState {
     realm_events: i64,
-    realm_commits: i64,
+    stream_commits: i64,
     poll_responses: i64,
     current_response: String,
 }
@@ -38,8 +38,8 @@ async fn durable_poll_state(
         let realm_events = db
             .query_one("SELECT count(*) FROM canonical_events WHERE realm_id=$1", &[&realm])?
             .get(0);
-        let realm_commits = db
-            .query_one("SELECT count(*) FROM realm_commits WHERE realm_id=$1", &[&realm])?
+        let stream_commits = db
+            .query_one("SELECT count(*) FROM stream_commits WHERE realm_id=$1", &[&realm])?
             .get(0);
         let poll_responses = db.query_one(
             "SELECT count(*) FROM poll_response_inputs p JOIN canonical_events original ON original.pk=p.poll_event_pk WHERE original.envelope->>'event_id'=$1",
@@ -51,7 +51,7 @@ async fn durable_poll_state(
         )?.get(0);
         Ok(DurablePollState {
             realm_events,
-            realm_commits,
+            stream_commits,
             poll_responses,
             current_response,
         })

@@ -86,7 +86,7 @@ async fn durable_cut(database_url: &str) -> Result<Value> {
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database_url, postgres::NoTls)?;
         let mut result = serde_json::Map::new();
-        for table in ["canonical_events", "realm_commits", "mls_group_current_states",
+        for table in ["canonical_events", "stream_commits", "mls_group_current_states",
             "mls_consumed_proposal_provenance", "mls_welcome_provenance",
             "mls_welcome_deliveries", "mls_roster_add_claims",
             "mls_recipient_claim_winners", "mls_replica_genesis_provenance", "blobs",
@@ -161,7 +161,7 @@ impl Probe {
         let snapshot = member
             .client
             .sdk()
-            .realm_state_snapshot_head(&event.realm_id)
+            .realm_state_snapshot_head(&event.stream_ref()?)
             .await?;
         let current = snapshot
             .current_state_entries

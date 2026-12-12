@@ -58,7 +58,7 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
     async restartAtCut(restartClient?: (installObserver: (page: Page) => void) => Promise<Page>) {
       await expect.poll(() => cutId, { timeout: 120_000 }).toBeTruthy();
       expect(ids.create.size).toBe(1);
-      if (fault !== "card-before-send") expect(acceptedCommit).toMatch(/^ak:realm_commit:/);
+      if (fault !== "card-before-send") expect(acceptedCommit).toMatch(/^ak:stream_commit:/);
       const createId = [...ids.create][0];
       if (!createId) throw new Error("card cut has no original create identity");
       let durable: { create: string; move: string | null; localOperation: string; createCount: number; moveCount: number } | null = null;
@@ -85,7 +85,7 @@ export async function installCardPlacementFault(page: Page, realm: string, fault
           // A lost HTTP response does not suppress the authentic live Commit.
           // The create may already be accepted while placement remains durable
           // and unfinished. realm-and-space §3.6 permits this exact state.
-          expect(acceptedCommit).toMatch(/^ak:realm_commit:/);
+          expect(acceptedCommit).toMatch(/^ak:stream_commit:/);
           // Once the accepted create replaces the optimistic draft, the
           // unplaced Strand has no column yet. The exact durable intention
           // above and the final unique card/move checks survive the restart.

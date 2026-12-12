@@ -55,7 +55,7 @@ pub async fn prepare_device(
     );
     ensure!(
         matches!(group.local_content_endpoint()?.endpoint,
-        arkret::MlsWelcomeRecipientEndpoint::Device { device_id } if device_id == principal.device_id),
+        arkret::EndpointId::Device { device_id } if device_id == principal.device_id),
         "content requires this exact Device's installed MLS leaf"
     );
     let http = client.sdk();
@@ -148,7 +148,7 @@ pub async fn prepare_device(
             device_authorize_event_id: anchor.authorize_event_id,
         },
         source: arkret::KeyBackupSourceCommitRef {
-            realm_commit_id: list.active_series.authority_commit_id,
+            stream_commit_id: list.active_series.authority_commit_id,
             device_generation_ref: anchor.generation_ref,
         },
     };
@@ -190,7 +190,7 @@ pub async fn prepare_agent(
     );
     ensure!(
         matches!(group.local_content_endpoint()?.endpoint,
-        arkret::MlsWelcomeRecipientEndpoint::AgentRuntime { verification_method }
+        arkret::EndpointId::AgentRuntime { verification_method }
             if verification_method == agent.verification_method),
         "content requires this exact Agent runtime's installed MLS leaf"
     );

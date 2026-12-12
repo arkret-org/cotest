@@ -197,7 +197,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
 /// revision}`, a byte-identical retry returns the first outcome, a stale
 /// revision is `cas_conflict`, an owner on another Station is `param_invalid`,
 /// and the shared self Event submit refuses the kind as
-/// `unsupported_event_kind`. None of these writes produce a RealmCommit.
+/// `unsupported_event_kind`. None of these writes produce a StreamCommit.
 async fn actor_private_push_route_round_trip(
     server: &ArkretServer,
     actor: &TestActorClient,

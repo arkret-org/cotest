@@ -32,7 +32,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
     let realm = bootstrap["realm_id"].as_str().context("realm_id")?;
     let realm_id = arkret_wire::RealmId::new(realm.to_owned())?;
     author.create_default_strand(realm).await?;
-    let realm_stream = arkret_wire::CommitStreamRef::Realm {
+    let realm_stream = arkret_wire::StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
 
@@ -102,7 +102,6 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
     let mut floor = None;
     loop {
         let scan = arkret_wire::StreamScanRequestBody {
-            realm_id: realm_id.clone(),
             stream_ref: realm_stream.clone(),
             direction: arkret_wire::StreamScanDirection::After(after),
             limit: 4,
@@ -184,7 +183,6 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
         )
         .await?;
     let scan = arkret_wire::StreamScanRequestBody {
-        realm_id: realm_id.clone(),
         stream_ref: realm_stream.clone(),
         direction: arkret_wire::StreamScanDirection::After(None),
         limit: 4,

@@ -43,8 +43,8 @@ use arkret_models_crypto::{
     PeerKeyPackagesClaimQueryResponseBody, PeerKeyPackagesClaimQueryState,
 };
 use arkret_wire::{
-    AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventKind, InviteId,
-    MlsCommitSubmission, MlsWelcomeDelivery, MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
+    AuthorityCommitStatus, AuthoritySubmitResponseBody, EndpointId, Event, EventKind, InviteId,
+    MlsCommitSubmission, MlsWelcomeDelivery, RealmId, ScopeRef,
 };
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
@@ -94,7 +94,7 @@ pub fn genesis_creator_leaf_authority(
     ensure!(leaf.leaf_index == 0 && leaf.actor_id == creator.actor);
     let endpoint = match &leaf.endpoint {
         MlsEndpointIdentity::HumanDevice { device_id, .. } if device_id == &creator.device => {
-            MlsWelcomeRecipientEndpoint::Device {
+            EndpointId::Device {
                 device_id: device_id.clone(),
             }
         }
@@ -120,7 +120,7 @@ pub async fn join_through_invite(
     realm: &str,
     request_id: &str,
     invite_digest: char,
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let accept =
         prepare_directed_accept(alice, governance, member, realm, request_id, invite_digest)
             .await?;
@@ -324,7 +324,7 @@ pub(crate) async fn claim_first_leaf(
     destination: &ArkretServer,
     target: &Member,
     base: &arkret_wire::MlsGroupValue,
-    join: &arkret_wire::RealmCommit,
+    join: &arkret_wire::StreamCommit,
 ) -> Result<(
     KeyPackagesClaimResponseBody,
     Vec<u8>,
@@ -339,7 +339,7 @@ async fn claim_allocated_leaf(
     destination: &ArkretServer,
     target: &Member,
     base: &arkret_wire::MlsGroupValue,
-    join: &arkret_wire::RealmCommit,
+    join: &arkret_wire::StreamCommit,
     replaced_leaf: Option<arkret_wire::MlsReplacedLeaf>,
 ) -> Result<(
     KeyPackagesClaimResponseBody,
@@ -402,14 +402,14 @@ pub(crate) fn authorize_leaf_request(
     requester: &Member,
     target: &Member,
     base: &arkret_wire::MlsGroupValue,
-    join: &arkret_wire::RealmCommit,
+    join: &arkret_wire::StreamCommit,
     replaced_leaf: Option<arkret_wire::MlsReplacedLeaf>,
 ) -> Result<()> {
     use arkret_wire::{Base64UrlString, KeyOperationSignature, MlsJoinSigner, MlsLeafAllocation};
     use ed25519_dalek::Signer as _;
     let participant = |member: &Member| MlsJoinSigner {
         actor_id: member.actor.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device {
+        endpoint: EndpointId::Device {
             device_id: member.device.clone(),
         },
         authorization_event_ref: member.authorize_event_id.clone(),
@@ -494,7 +494,7 @@ pub(crate) async fn submit_mls_commit(
     member: &Member,
     commit_event: &arkret_wire::Event,
     welcomes: &[MlsWelcomeDelivery],
-) -> Result<arkret_wire::RealmCommit> {
+) -> Result<arkret_wire::StreamCommit> {
     let submission = SelfAuthoritySubmitRequestBody::MlsCommit(MlsCommitSubmission {
         mls_group_state_material: Some(material.clone()),
         approval_signatures: None,
@@ -535,13 +535,13 @@ async fn forwarded_add(
     scope: &ScopeRef,
     base: &arkret_wire::EventId,
     base_epoch: u64,
-    added_join: &arkret_wire::RealmCommit,
+    added_join: &arkret_wire::StreamCommit,
 ) -> Result<(
     arkret_wire::Event,
     MlsWelcomeDelivery,
     KeyPackagesClaimResponseBody,
     Vec<u8>,
-    arkret_wire::RealmCommit,
+    arkret_wire::StreamCommit,
 )> {
     let current = super::agent_runtime_live::current_group(&adder.client, scope).await?;
     let (outcome, bytes, _) = claim_first_leaf(adder, y, y, added, &current, added_join).await?;
@@ -1019,7 +1019,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
             device_verification_method: carol.method.clone(),
         },
         recipient_id: y.service_id().clone(),
-        realm_id: realm_id.clone(),
+        effective_scope: arkret_wire::ScopeRef::realm(realm_id.clone()),
         mls_group_id: group_id.clone(),
         mls_epoch: 1,
         welcome_ref: carol_welcome.welcome_id.clone(),
@@ -1349,10 +1349,8 @@ async fn roster_authority_http_round_trip(
     recipient: &Member,
 ) -> Result<()> {
     let request = MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: scope
-            .realm_id_opt()
-            .context("roster scope has a Realm")?
-            .clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: commit_event.event_id.clone(),

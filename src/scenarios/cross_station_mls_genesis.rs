@@ -33,8 +33,8 @@ use arkret_models_collaboration::mls_group_state_material::{
     MlsMemberGroupStateMaterialReadRequestBody,
 };
 use arkret_wire::{
-    ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, EventId, EventKind, InviteId,
-    MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
+    ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, EndpointId, EventId, EventKind,
+    InviteId, RealmId, ScopeRef,
 };
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
@@ -100,10 +100,10 @@ async fn realm_bound_upload(
 ) -> Result<(StatusCode, Value)> {
     let response = client
         .post("/_arkret/self/blob/upload")
-        .multipart(
-            blob_upload_form(bytes, "application/octet-stream")?
-                .text("realm_id", realm_id.as_str().to_owned()),
-        )
+        .multipart(blob_upload_form(bytes, "application/octet-stream")?.text(
+            "scope_ref",
+            serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),
+        ))
         .send()
         .await?;
     let status = response.status();
@@ -289,7 +289,7 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     let endpoint = match &creator.endpoint {
         MlsEndpointIdentity::HumanDevice { device_id, .. } => {
             ensure!(*device_id == principal.device_id);
-            MlsWelcomeRecipientEndpoint::Device {
+            EndpointId::Device {
                 device_id: device_id.clone(),
             }
         }
@@ -385,7 +385,6 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     // (4) X serves the carried Blobs byte for byte to the member Station,
     //     whose replication right covers the Genesis Commit.
     let request = MlsGroupStateMaterialRequestBody {
-        realm_id: realm_id.clone(),
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
@@ -421,7 +420,6 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     // authorizes Bob at its replicated current and target cut, then X checks
     // the same caller-bearing request and serves the exact accepted bytes.
     let member_request = MlsMemberGroupStateMaterialReadRequestBody {
-        realm_id: realm_id.clone(),
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
@@ -614,7 +612,7 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
     let endpoint = match &creator.endpoint {
         MlsEndpointIdentity::HumanDevice { device_id, .. } => {
             ensure!(*device_id == principal.device_id);
-            MlsWelcomeRecipientEndpoint::Device {
+            EndpointId::Device {
                 device_id: device_id.clone(),
             }
         }
@@ -661,7 +659,6 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
     )?;
 
     let request = MlsMemberGroupStateMaterialReadRequestBody {
-        realm_id: realm_id.clone(),
         effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,

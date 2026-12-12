@@ -270,7 +270,7 @@ pub fn run_event_payload_value_closure_fixture() -> Result<()> {
     )
 }
 
-fn run_schema_validation_fixture_file(
+pub fn run_schema_validation_fixture_file(
     file_name: &str,
     kind: &str,
     entrypoint: Option<&str>,

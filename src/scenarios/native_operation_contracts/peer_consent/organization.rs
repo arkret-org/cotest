@@ -36,7 +36,12 @@ impl Organization {
             .expect("verified Org full Account")
     }
     pub fn realm(&self) -> &RealmId {
-        &self.request.event_submission.event.realm_id
+        self.request
+            .event_submission
+            .event
+            .scope_ref
+            .require_realm_id()
+            .expect("organization Realm")
     }
 }
 
@@ -227,7 +232,7 @@ pub(super) async fn create(
             request_canonical_digest: Hash::new(arkret_canonical::canonical_sha256(&event)?)?,
             operation: ServiceOperationId::PEER_EVENTS_COMMAND_SUBMIT_V1.into(),
             action: CapabilityActionId::RealmCreate,
-            realm_id: event.realm_id.clone(),
+            realm_id: event.require_realm_id()?.clone(),
             initiating_actor_id: event.actor_id.clone(),
             approver_did: did,
             approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
@@ -289,7 +294,7 @@ pub(super) async fn create(
     let nonce = Base64UrlString::new(arkret_canonical::base64url_encode(entropy()?))
         .map_err(anyhow::Error::msg)?;
     let bundle_request = RealmAuthorityBundleRequestBody {
-        realm_id: request.event_submission.event.realm_id.clone(),
+        realm_id: request.event_submission.event.require_realm_id()?.clone(),
         nonce: nonce.clone(),
     };
     let bundle: RealmAuthorityBundle = serde_json::from_value(

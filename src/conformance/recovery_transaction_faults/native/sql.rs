@@ -28,7 +28,7 @@ pub(super) async fn station_footprint(database: &str) -> Result<Value> {
     query(database, |client| {
         let mut result = serde_json::Map::new();
         for table in [
-            "canonical_events", "realm_commits", "security_transactions", "recovery_sessions",
+            "canonical_events", "stream_commits", "security_transactions", "recovery_sessions",
             "pcr_device_generation_current_states", "pcr_device_authorization_current_states",
         ] {
             let rows: Value = client.query_one(

@@ -4,8 +4,8 @@ use arkret_models_collaboration::governance::realm_invite_link::*;
 use arkret_models_collaboration::governance::realm_join_intake::*;
 use arkret_signatures::realm_invite_link::*;
 use arkret_wire::{
-    AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventKind, RealmCommit, RealmId,
-    RealmInviteLinkId, RequestId,
+    AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventKind, RealmId,
+    RealmInviteLinkId, RequestId, StreamCommit,
 };
 
 use super::*;
@@ -35,7 +35,11 @@ async fn submission(
     }
 }
 
-async fn accepted(client: &TestActorClient, event: &Event, duplicate: bool) -> Result<RealmCommit> {
+async fn accepted(
+    client: &TestActorClient,
+    event: &Event,
+    duplicate: bool,
+) -> Result<StreamCommit> {
     let response = submission(client, event).await?;
     ensure!(
         response.status == reqwest::StatusCode::OK,
@@ -72,7 +76,7 @@ pub(crate) async fn footprint(station: &ArkretServer, realm: &RealmId) -> Result
     tokio::task::spawn_blocking(move || -> Result<Value> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let events: i64 = db.query_one("SELECT count(*) FROM canonical_events WHERE realm_id=$1 AND state='committed'", &[&realm])?.get(0);
-        let commits: i64 = db.query_one("SELECT count(*) FROM realm_commits WHERE realm_id=$1", &[&realm])?.get(0);
+        let commits: i64 = db.query_one("SELECT count(*) FROM stream_commits WHERE realm_id=$1", &[&realm])?.get(0);
         let links: Value = db.query_one("SELECT COALESCE(jsonb_agg(to_jsonb(l) ORDER BY state_kind,realm_invite_link_id,subject_account_id),'[]'::jsonb) FROM realm_invite_link_current_states l WHERE realm_id=$1", &[&realm])?.get(0);
         let members: Value = db.query_one("SELECT COALESCE(jsonb_agg(to_jsonb(m) ORDER BY member_id),'[]'::jsonb) FROM member_state_current_states m WHERE realm_id=$1", &[&realm])?.get(0);
         let outbox: i64 = db.query_one("SELECT count(*) FROM event_federation_outbox o JOIN canonical_events e ON e.pk=o.event_pk WHERE e.realm_id=$1", &[&realm])?.get(0);
@@ -97,7 +101,7 @@ async fn rejected_without_shared_effect(
     member: &Member,
     event: &Event,
 ) -> Result<Value> {
-    let before = footprint(station, &event.realm_id).await?;
+    let before = footprint(station, &event.require_realm_id()?).await?;
     let response = submission(&member.client, event).await?;
     if response.status == reqwest::StatusCode::OK {
         let outcome: AuthoritySubmitResponseBody = serde_json::from_value(response.json()?)?;
@@ -112,7 +116,7 @@ async fn rejected_without_shared_effect(
             response.context()
         );
     }
-    let after = footprint(station, &event.realm_id).await?;
+    let after = footprint(station, &event.require_realm_id()?).await?;
     ensure!(
         before == after,
         "rejected link Event changed shared Event/Commit/current/member/outbox state"
@@ -333,7 +337,7 @@ pub(super) async fn run() -> Result<()> {
         let bob_event = accept_event(&bob,&realm,&link,&secret).await?;
         let bob_commit = accepted(&bob.client,&bob_event,false).await?;
         ensure!(uses(&footprint(&source.station,&realm).await?,&link)==1,"native acceptance has no exact immutable use");
-        ensure!(accepted(&bob.client,&bob_event,true).await? == bob_commit,"exact retry changed its original RealmCommit");
+        ensure!(accepted(&bob.client,&bob_event,true).await? == bob_commit,"exact retry changed its original StreamCommit");
         let again = accept_event(&bob,&realm,&link,&secret).await?;
         let already_joined = rejected_without_shared_effect(&source.station,&bob,&again).await?;
         let carol_event = accept_event(&carol,&realm,&link,&secret).await?;

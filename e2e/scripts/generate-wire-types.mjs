@@ -80,8 +80,8 @@ const TARGETS = [
   { file: "common-ids.schema.json", pointer: "#/$defs/actor_id", typeName: "ActorId" },
   { file: "common-ids.schema.json", pointer: "#/$defs/account_id", typeName: "AccountId" },
   { file: "principal-operations.schema.json", pointer: "#/$defs/sidecar_ensure_response_body/oneOf/2", typeName: "SidecarEnsureAcceptedResponseBody" },
-  { file: "agent-operations.schema.json", pointer: "#/$defs/agent_sidecar_view", typeName: "AgentSidecarView" },
-  { file: "agent-sidecar-exchange-projection.schema.json", typeName: "AgentSidecarExchangeProjection" },
+  { file: "agent-operations.schema.json", pointer: "#/$defs/sidecar_view", typeName: "SidecarView" },
+  { file: "sidecar-exchange-projection.schema.json", typeName: "SidecarExchangeProjection" },
   { file: "invite.schema.json", typeName: "InviteObject" },
   { file: "event-payload.schema.json", pointer: "#/$defs/membership_payload", typeName: "MembershipPayload" },
   { file: "realm.schema.json", typeName: "RealmObject" },
@@ -111,7 +111,7 @@ const TARGETS = [
   // Sidecar own separate linear streams, so a head names its own stream and
   // there is no Realm-global position.
   {
-    file: "realm-commit.schema.json",
+    file: "stream-commit.schema.json",
     pointer: "#/$defs/stream_head",
     typeName: "CommitStreamHead",
   },

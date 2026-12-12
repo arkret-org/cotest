@@ -2,11 +2,11 @@
 use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_crypto::{KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody};
 use arkret_wire::{
-    Base64UrlString, EventAdmissionSubmission, Hash, KeyOperationSignature,
+    Base64UrlString, EndpointId, EventAdmissionSubmission, Hash, KeyOperationSignature,
     MembershipCompensationAction, MembershipCompensationDelegation,
     MembershipCompensationDelegationCore, MembershipCompensationDelegationRef,
     MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner,
-    MlsWelcomeRecipientEndpoint, ProtocolSignature, RealmCommit, RequestId,
+    ProtocolSignature, RequestId, StreamCommit,
 };
 use chrono::{Duration, Utc};
 
@@ -14,7 +14,7 @@ use super::*;
 use crate::scenarios::mls_lifecycle_live as lifecycle;
 
 pub(in super::super) struct Admission {
-    pub join: RealmCommit,
+    pub join: StreamCommit,
     member_event: Event,
     executor_custody: ExecutorCustody,
     lag: Option<HeldReceipt>,
@@ -33,7 +33,7 @@ impl Drop for HeldReceipt {
 fn signer(member: &Member) -> MlsJoinSigner {
     MlsJoinSigner {
         actor_id: member.actor.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device {
+        endpoint: EndpointId::Device {
             device_id: member.device.clone(),
         },
         authorization_event_ref: member.authorize_event_id.clone(),
@@ -176,7 +176,7 @@ async fn reserve_for(
     lifetime: Duration,
 ) -> Result<PreparedAdmission> {
     ensure!(event.actor_id == author.actor);
-    let realm = &event.realm_id;
+    let realm = &event.require_realm_id()?;
     let head = lifecycle::accepted_full_view(&committer.client, &base.current_mls_commit_event_ref)
         .await?
         .commit;
@@ -366,7 +366,11 @@ pub(super) async fn admit(
     administrator
         .client
         .grant_realm_actions_to_client(
-            admitted.member_event.realm_id.as_str(),
+            admitted
+                .member_event
+                .require_realm_id()
+                .expect("Realm event")
+                .as_str(),
             &target.client,
             &["ak.event.read", "ak.message.create"],
         )
@@ -398,7 +402,7 @@ async fn publish_join(
         public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: author.key.verifying_key().to_bytes().to_vec(),
         },
-        digest_suite: event.realm_id.digest_suite_code().digest_suite(),
+        digest_suite: event.event_id.digest_suite_code().digest_suite(),
     };
     let verified = arkret::VerifiedSubmission::verify(submit.clone(), |_| Ok(producer.clone()))?;
     let disposition = arkret::submit_reserved_membership(
@@ -445,7 +449,7 @@ pub(crate) async fn reserved_remote_claim(
         requester,
         recipient,
         base,
-        base.effective_scope.realm_id(),
+        base.effective_scope.require_realm_id()?,
         None,
     )
     .await?;
@@ -470,7 +474,7 @@ fn signed_claim_request(
     target: &Member,
     station: &ArkretServer,
     a: &Admission,
-    join: &arkret_wire::RealmCommitId,
+    join: &arkret_wire::StreamCommitId,
     lifetime: Duration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     let r = &a.receipt.commitment.reservation;
@@ -500,7 +504,7 @@ pub(super) async fn require_former_join_refused_at_origin(
     target: &Member,
     station: &ArkretServer,
     admission: &Admission,
-    former_join: &arkret_wire::RealmCommitId,
+    former_join: &arkret_wire::StreamCommitId,
 ) -> Result<()> {
     let request = signed_claim_request(
         owner,
@@ -923,7 +927,11 @@ pub(super) async fn author_offline(
         .own_station_result_client()?
         .context("executor needs a bound native client for historical verification")?;
     if let Some(receiver_join) = receiver_join {
-        let cut = reader.snapshot_head(&realm).await?;
+        let cut = reader
+            .snapshot_head(&arkret_wire::StreamRef::Realm {
+                realm_id: (realm).clone(),
+            })
+            .await?;
         let cut = cut.value()?;
         ensure!(
             cut.retention_and_history_floor.history_access == arkret_wire::HistoryAccess::SinceJoin

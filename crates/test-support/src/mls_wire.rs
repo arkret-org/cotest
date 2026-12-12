@@ -33,8 +33,8 @@ use arkret_models_crypto::{
 };
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedSignatureContext,
-    DeviceId, DidCoreId, DidUrl, Event, EventId, EventKind, KeypackageClaimId, MlsGroupValue,
-    MlsWelcomeDelivery, MlsWelcomeDeliveryId, MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
+    DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind, KeypackageClaimId,
+    MlsGroupValue, MlsWelcomeDelivery, MlsWelcomeDeliveryId, RealmId, ScopeRef,
 };
 use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -131,7 +131,7 @@ pub fn mls_genesis(input: Value) -> Result<Value> {
         realm_id: input.realm_id.clone(),
     });
     ensure!(
-        scope.realm_id_opt() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
+        scope.realm_id() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
         "MLS Genesis scope must belong to the requested Realm"
     );
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
@@ -158,7 +158,7 @@ pub fn mls_genesis(input: Value) -> Result<Value> {
     );
     let creator_leaf_authority = MlsGenesisCreatorLeafAuthority {
         leaf_signature_key_base64url: creator.signature_key.clone(),
-        endpoint: MlsWelcomeRecipientEndpoint::Device {
+        endpoint: EndpointId::Device {
             device_id: device_id.clone(),
         },
         authorization_event_ref: input.device_authorize_event_id,
@@ -189,7 +189,7 @@ struct ClaimRequesterInput {
 #[serde(deny_unknown_fields)]
 struct ClaimLeafAllocationInput {
     genesis_event_ref: EventId,
-    target_membership_commit_id: arkret_wire::RealmCommitId,
+    target_membership_commit_id: arkret_wire::StreamCommitId,
     target: ClaimRequesterInput,
 }
 
@@ -211,7 +211,7 @@ struct ClaimRequestInput {
     #[serde(default)]
     mls_join_admission_receipt: Option<Box<arkret_wire::MlsJoinAdmissionReceipt>>,
     #[serde(default)]
-    target_membership_commit_id: Option<arkret_wire::RealmCommitId>,
+    target_membership_commit_id: Option<arkret_wire::StreamCommitId>,
 }
 
 /// `mls-keypackage-claim-request`: a self claim for one of the target
@@ -228,7 +228,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         realm_id: input.realm_id.clone(),
     });
     ensure!(
-        scope.realm_id_opt() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
+        scope.realm_id() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
         "MLS claim scope must belong to the requested Realm"
     );
     let signed_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
@@ -238,8 +238,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         "target_account_id": input.target_account_id,
         "target_device_ids": [input.target_device_id],
         "requester_account_id": requester.account_id,
-        "intended_realm_id": input.realm_id,
-        "effective_scope": scope,
+        "intended_scope": scope,
         "mls_group_id": scope.canonical_mls_group_id()?,
         "claim_purpose": "realm_membership",
         "required_capabilities": [CONTENT_CAPABILITY],
@@ -286,7 +285,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         );
         let participant = |endpoint: &ClaimRequesterInput| MlsJoinSigner {
             actor_id: ActorId::account(endpoint.account_id.clone()),
-            endpoint: MlsWelcomeRecipientEndpoint::Device {
+            endpoint: EndpointId::Device {
                 device_id: endpoint.device_id.clone(),
             },
             authorization_event_ref: endpoint.device_authorize_event_id.clone(),
@@ -299,7 +298,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             nonce: Base64UrlString::new(encode_b64(&nonce)).map_err(anyhow::Error::msg)?,
             genesis_event_ref: allocation.genesis_event_ref,
             target_membership_commit_id: allocation.target_membership_commit_id,
-            effective_scope: body.effective_scope.clone(),
+            effective_scope: body.intended_scope.clone(),
             mls_group_id: body.mls_group_id.clone(),
             target: participant(&allocation.target),
             committer: participant(requester),
@@ -461,11 +460,10 @@ pub fn mls_welcome_delivery(input: Value) -> Result<Value> {
     let key = signing_key(&input.signing_seed_b64url)?;
     let mut delivery = MlsWelcomeDelivery {
         welcome_id: MlsWelcomeDeliveryId::new_v7_at(now_ms()),
-        realm_id: input.commit_event.realm_id.clone(),
         effective_scope: input.commit_event.scope_ref.clone(),
         commit_event_ref: input.commit_event.event_id.clone(),
         recipient_actor_id: input.recipient_actor_id,
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: input.recipient_device_id,
         },
         keypackage_claim_ref: input.welcome.keypackage_claim_ref,
@@ -607,7 +605,7 @@ struct OpenSignalsInput {
     group_state: String,
     recipient_account_id: AccountId,
     group_state_ref: EventId,
-    authority_commit_id: arkret_wire::RealmCommitId,
+    authority_commit_id: arkret_wire::StreamCommitId,
     frames: Vec<arkret_models_collaboration::SignalStreamFrame>,
 }
 
@@ -908,7 +906,7 @@ mod scope_tests {
         }))
         .unwrap();
         let state_ref = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [4; 32]);
-        let scope_cut = arkret_wire::RealmCommitId::from_digest([5; 32]);
+        let scope_cut = arkret_wire::StreamCommitId::from_digest([5; 32]);
         let mut envelope: arkret_wire::SignalEnvelope = serde_json::from_value(json!({
             "realm_id": realm(), "scope_ref": scope(),
             "sender_actor_id": endpoint["actor_id"], "sender_device_id": endpoint["device_id"],
@@ -964,7 +962,7 @@ mod scope_tests {
         input["frames"] = json!([frame(&envelope), frame(&envelope)]);
         assert!(mls_open_signals(input.clone()).is_err());
         // A correctly re-signed mutation still fails AEAD, proving the AAD gate.
-        envelope.authority_commit_id = arkret_wire::RealmCommitId::from_digest([9; 32]);
+        envelope.authority_commit_id = arkret_wire::StreamCommitId::from_digest([9; 32]);
         sign(&mut envelope);
         input["authority_commit_id"] = json!(envelope.authority_commit_id);
         input["frames"] = json!([frame(&envelope)]);

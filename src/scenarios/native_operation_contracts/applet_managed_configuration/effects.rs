@@ -40,14 +40,14 @@ pub(super) fn verify_creation(service: &ManagedService, event: &Event) -> Result
             && event.applet_id.as_ref() == Some(&service.package.applet_id)
             && event.scope_ref
                 == ScopeRef::RealmControl {
-                    realm_id: event.realm_id.clone()
+                    realm_id: event.require_realm_id()?.clone()
                 }
             && candidate.service_id == service.package.service_id
             && candidate.applet_id == service.package.applet_id
             && candidate
                 .actor_id
                 .as_realm_actor_id()
-                .is_some_and(|actor| actor.realm_id == event.realm_id),
+                .is_some_and(|actor| event.realm_id().as_ref() == Some(&actor.realm_id)),
         "source candidate changed its actual full Realm ActorId, Service, Applet or control stream"
     );
     event
@@ -87,7 +87,7 @@ pub(super) fn verify_commit(
     arkret_signatures::detached_object::verify_detached_object_signature(
         &original.commit.signature,
         &arkret_canonical::canonical::unsigned_value(&original.commit, &["signature"])?,
-        arkret_wire::DetachedSignatureContext::RealmCommit,
+        arkret_wire::DetachedSignatureContext::StreamCommit,
         &key,
     )?;
     Ok(())

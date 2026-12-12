@@ -837,7 +837,7 @@ test.describe("applet bridge", () => {
     expect(outcome.status, JSON.stringify(outcome.rejections)).toBe("accepted");
     expect(outcome.rejections ?? []).toEqual([]);
     expect(outcome.committed_event_refs).toEqual([expect.objectContaining({
-      event_id: event.event_id, stream_ref: streamRef, commit_id: expect.stringMatching(/^ak:realm_commit:/),
+      event_id: event.event_id, stream_ref: streamRef, commit_id: expect.stringMatching(/^ak:stream_commit:/),
     })]);
     const [target] = outcome.committed_event_refs;
     const ghostId = { realm_id: realmId, ghost_id: retypeEventDerivedId(event.event_id, "ghost") };

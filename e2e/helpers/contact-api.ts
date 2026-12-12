@@ -656,7 +656,7 @@ async function deliverInvite(
     evidence: args.evidence,
   });
   refreshEventEnvelopeProof(event);
-  // The Station answers submission with the RealmCommit that covers the Event.
+  // The Station answers submission with the StreamCommit that covers the Event.
   // That commit is what the recipient Station verifies the delivery against,
   // so it travels with the request instead of a Seal basis.
   const submitOutcome = await submitSignedEventApi(request, args.inviterToken, event, {
@@ -698,7 +698,7 @@ async function deliverInvite(
     // envelope itself to the generated type is the remaining B3 item.
     invite_event: event as InviteDeliveryRequestBody["invite_event"],
     // §7 step 4: the receiver cannot resolve the invite Realm's authority
-    // itself, so the covering RealmCommit and the locator hints that reach the
+    // itself, so the covering StreamCommit and the locator hints that reach the
     // inviter's Station travel with the request.
     invite_commit: inviteCommit,
     producer_signer_fact: await originalHumanSignerFactApi(

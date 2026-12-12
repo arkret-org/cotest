@@ -73,7 +73,7 @@ pub(super) async fn publish(
     .with_recovery_binding(recovery)?;
     Ok(private_event(
         member,
-        &base.realm_id,
+        &base.require_realm_id().expect("Realm event"),
         EventKind::MlsCommit,
         serde_json::to_value(payload)?,
     ))
@@ -215,9 +215,7 @@ async fn rekey_group(
         public_tree_ref: genesis.ratchet_tree_ref,
     };
     check_current(database, &current).await?;
-    ensure!(
-        current.current_mls_commit_event_ref == base.event.event_id && current.epoch == 0
-    );
+    ensure!(current.current_mls_commit_event_ref == base.event.event_id && current.epoch == 0);
     let public = own
         .self_mls_group_state_material(&material_request(member, &current, &base)?)
         .await
@@ -273,8 +271,7 @@ async fn rekey_group(
     let mut remove = Vec::new();
     for leaf in tracker.leaves()? {
         if leaf.signature_key.as_str() == inventory.replacement.signature_key_base64url {
-            let arkret_wire::MlsWelcomeRecipientEndpoint::Device { device_id } =
-                &inventory.replacement.endpoint
+            let arkret_wire::EndpointId::Device { device_id } = &inventory.replacement.endpoint
             else {
                 anyhow::bail!("not a Human Device")
             };
@@ -286,7 +283,9 @@ async fn rekey_group(
                     device_id.clone(),
                 ),
                 signature_key: leaf.signature_key,
-                device_authorize_event_id: Some(inventory.replacement.authorization_event_ref.clone()),
+                device_authorize_event_id: Some(
+                    inventory.replacement.authorization_event_ref.clone(),
+                ),
             });
         } else {
             remove.push(leaf.leaf_index);
@@ -369,7 +368,7 @@ async fn rekey_group(
     let counts: (i64, i64) = query(database, move |db| {
         let row = db.query_one(
             "SELECT count(DISTINCT e.pk), count(c.commit_id)
-             FROM canonical_events e JOIN realm_commits c ON c.event_pk=e.pk
+             FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk
              WHERE e.envelope->>'event_id'=ANY($1) AND e.state='committed'",
             &[&expected],
         )?;
@@ -404,7 +403,7 @@ async fn check_recovery_proof(
     let (source, fact, authorization): (Vec<u8>, Vec<u8>, Value) = query(database, move |db| {
         let row = db.query_one(
             "SELECT s.recovery_source,s.producer_signer_fact,a.commit_json
-            FROM content_recovery_group_commits s JOIN realm_commits a ON a.commit_id=$2
+            FROM content_recovery_group_commits s JOIN stream_commits a ON a.commit_id=$2
             WHERE s.event_ref=$1",
             &[&event_id, &auth],
         )?;
@@ -415,7 +414,7 @@ async fn check_recovery_proof(
         serde_json::from_slice(&source)?;
     let fact: arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact =
         serde_json::from_slice(&fact)?;
-    let authorization: arkret_wire::RealmCommit = serde_json::from_value(authorization)?;
+    let authorization: arkret_wire::StreamCommit = serde_json::from_value(authorization)?;
     let device = fact
         .as_account_device()
         .context("expected original Human Device")?;
@@ -424,7 +423,7 @@ async fn check_recovery_proof(
             && device.key.authorization_ref == *cut
             && device.accepted_at < view.commit.committed_at
     );
-    fact.validate_commit_binding(view, view.event.realm_id.digest_suite_code().digest_suite())?;
+    fact.validate_commit_binding(view, view.event.event_id.digest_suite_code().digest_suite())?;
     source.validate_original_binding(&view.event, view.commit.committed_at, &fact)?;
     arkret_identity::content_scope_cleanup::verify_mls_recovery_source(&source)?;
     Ok(())
@@ -469,7 +468,7 @@ async fn publish_root(
             "SELECT r.scope_cleanup,
                     (SELECT count(*) FROM content_recovery_group_commits c
                      WHERE c.authorization_event_ref=r.authorization_event_ref AND c.scope_key=r.scope_key)
-             FROM content_recovery_scope_results r JOIN realm_commits rc ON rc.commit_id=r.winning_commit_id WHERE rc.commit_json->>'event_ref'=$1",
+             FROM content_recovery_scope_results r JOIN stream_commits rc ON rc.commit_id=r.winning_commit_id WHERE rc.commit_json->>'event_ref'=$1",
             &[&winner],
         )?;
         Ok((row.get(0), row.get(1)))
@@ -483,6 +482,7 @@ async fn publish_root(
     );
 
     let personal = ContentScopeCleanup::Rekeyed {
+        state: arkret_models_crypto::content_history::RekeyedState::Rekeyed,
         effective_scope: final_view.event.scope_ref.clone(),
         genesis_event_ref: genesis_ref.clone(),
         winning_commit: arkret_wire::CommittedEventRef {
@@ -518,7 +518,7 @@ pub(super) async fn prepare_root(
 ) -> Result<(ContentRootBackupEntry, KeyBackup, Option<Event>)> {
     let client = &member.client;
     let realm = group.scope().realm_id();
-    let declaration = accepted_full_view(client, &realm.event_id()).await?;
+    let declaration = accepted_full_view(client, &realm.context("Realm group")?.event_id()).await?;
     let strategy = declaration
         .event
         .as_realm_create()?
@@ -556,7 +556,7 @@ pub(super) async fn prepare_root(
                 device_authorize_event_id: member.authorize_event_id.clone(),
             },
             source: KeyBackupSourceCommitRef {
-                realm_commit_id: pcr_cut.commit_id.clone(),
+                stream_commit_id: pcr_cut.commit_id.clone(),
                 device_generation_ref: generation,
             },
         },

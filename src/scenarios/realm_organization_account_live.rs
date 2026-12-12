@@ -131,7 +131,7 @@ pub async fn run() -> Result<()> {
         .await?,
     )?;
     ensure!(
-        rows.realm_id == event.realm_id
+        rows.realm_id == event.require_realm_id()?
             && rows.relationships.len() == 1
             && rows.relationships[0].organization_id == organization
             && rows.relationships[0].lifecycle_phase

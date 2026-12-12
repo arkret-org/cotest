@@ -52,7 +52,7 @@ fn package(
     };
     let scope = ErasureScope {
         storage_boundary: ErasureStorageBoundary::ServiceDefined,
-        realm_id: Some(message.realm_id.clone()),
+        realm_id: Some(message.require_realm_id().expect("Realm event").clone()),
         target_refs: vec![message.event_id.to_string()],
         retention_policy_id: None,
         service_scope: Some("receipt rail process verification".into()),
@@ -190,7 +190,7 @@ pub async fn run(ban: bool) -> Result<()> {
     ensure!(fanout(&source_url, &terminal_commit).await?.is_empty());
     let before = acceptance_rows(&receiver_url).await?;
     ensure!(
-        !before["realm_commits"]
+        !before["stream_commits"]
             .as_array()
             .context("held chain")?
             .iter()

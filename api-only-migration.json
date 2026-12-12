@@ -651,7 +651,7 @@
       "source": "cotest/e2e/tests/spaces/knock-auto-resolve.spec.ts",
       "disposition": "duplicate_removed",
       "coverage_status": "partial",
-      "remaining_gap": "The named Coland tests cover in-memory gate evaluation only. They do not close the current-v1 parent_membership production contract: active join_gate_from and same-current-Station authority-tenure checks, canonical durable locks, cross-Station/handoff fail-closed, and zero Event/RealmCommit/member_state writes still require a Cotest production runner.",
+      "remaining_gap": "The named Coland tests cover in-memory gate evaluation only. They do not close the current-v1 parent_membership production contract: active join_gate_from and same-current-Station authority-tenure checks, canonical durable locks, cross-Station/handoff fail-closed, and zero Event/StreamCommit/member_state writes still require a Cotest production runner.",
       "replacements": [
         {
           "file": "coland/crates/server/tests/realm_join_policy.rs",

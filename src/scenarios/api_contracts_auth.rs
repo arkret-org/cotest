@@ -198,7 +198,7 @@ pub async fn account_auth_and_session_edges_are_enforced() -> Result<()> {
 pub async fn contact_edges_are_rejected() -> Result<()> {
     // Committing a Contact Event is a self Event admission: the holder's
     // device signs it and the Station checks that signer against the
-    // session's Standard SessionGrant before the atomic Event/RealmCommit
+    // session's Standard SessionGrant before the atomic Event/StreamCommit
     // unit (contact-and-direct-conversation.md section 2).
     let station = spawn_with_standard_grant_authority("contact-edges", &[]).await?;
     let server = &station.server;

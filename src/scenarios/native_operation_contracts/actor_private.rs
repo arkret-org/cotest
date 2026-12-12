@@ -9,8 +9,8 @@ async fn durable(database: &str, event: &arkret_wire::Event) -> Result<Value> {
     let id = event.event_id.to_string();
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let row=db.query_one("SELECT to_jsonb(e),to_jsonb(r),(SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1) FROM actor_private_events e JOIN device_push_routes r ON r.accepted_event_id=e.event_id WHERE e.event_id=$1",&[&id])?;
-        Ok(json!({"event_original":row.get::<_,Value>(0),"route":row.get::<_,Value>(1),"shared_events":row.get::<_,i64>(2),"realm_commits":row.get::<_,i64>(3)}))
+        let row=db.query_one("SELECT to_jsonb(e),to_jsonb(r),(SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1) FROM actor_private_events e JOIN device_push_routes r ON r.accepted_event_id=e.event_id WHERE e.event_id=$1",&[&id])?;
+        Ok(json!({"event_original":row.get::<_,Value>(0),"route":row.get::<_,Value>(1),"shared_events":row.get::<_,i64>(2),"stream_commits":row.get::<_,i64>(3)}))
     }).await?
 }
 
@@ -78,7 +78,7 @@ pub(super) async fn exercise(
             && original["route"]["revoked"] == true
             && original["route"]["revision"] == 1
             && original["shared_events"] == 0
-            && original["realm_commits"] == 0,
+            && original["stream_commits"] == 0,
         "private tombstone is absent, changed, or leaked into shared history"
     );
     let authorization = crate::scenarios::mls_lifecycle_live::accepted_full_view(
@@ -124,7 +124,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     )?;
     ensure!(
         request.event.actor_id == authorization.event.actor_id
-            && request.event.realm_id == authorization.event.realm_id
+            && request.event.require_realm_id()? == authorization.event.require_realm_id()?
             && proof
                 .verification_method
                 .as_str()

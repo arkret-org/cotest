@@ -96,7 +96,7 @@ async fn stored_counts(database: &str, event: &EventId) -> Result<(i64, i64)> {
             )?
             .get(0),
             db.query_one(
-                "SELECT count(*) FROM realm_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1",
                 &[&event],
             )?
             .get(0),
@@ -105,7 +105,10 @@ async fn stored_counts(database: &str, event: &EventId) -> Result<(i64, i64)> {
     .await?
 }
 
-async fn queued(fixture: &CurrentOriginFixture, text: &str) -> Result<(Event, RealmCommit, Value)> {
+async fn queued(
+    fixture: &CurrentOriginFixture,
+    text: &str,
+) -> Result<(Event, StreamCommit, Value)> {
     let (event, commit) = alice_message(
         &fixture.alice,
         &fixture.alice_account,
@@ -126,7 +129,7 @@ async fn queued(fixture: &CurrentOriginFixture, text: &str) -> Result<(Event, Re
 async fn delivered(
     fixture: &CurrentOriginFixture,
     event: &Event,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
     before: &Value,
 ) -> Result<()> {
     ensure_same_commit(

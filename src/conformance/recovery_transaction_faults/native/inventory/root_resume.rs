@@ -128,7 +128,8 @@ pub(in super::super) async fn restore(
         let page = sdk.list_key_backups(&query).await?;
         ensure!(
             page.active_series.account_id == material.owner.account
-                && page.active_series.control_realm_id == material.profile.realm_id
+                && page.active_series.control_realm_id
+                    == material.profile.require_realm_id().expect("Realm event")
         );
         for row in page.backups {
             ensure!(
@@ -169,7 +170,7 @@ pub(in super::super) async fn restore(
         now: &chrono::Utc::now,
     };
     let roots = std::slice::from_ref(&material.root.root_ref);
-    let endpoint = arkret_wire::MlsWelcomeRecipientEndpoint::Device {
+    let endpoint = arkret_wire::EndpointId::Device {
         device_id: device.device_id.clone(),
     };
     let vault = ContentRootVault::new(&store, &material.owner.actor, &endpoint);

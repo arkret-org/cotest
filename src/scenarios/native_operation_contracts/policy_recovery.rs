@@ -60,7 +60,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(matches!(&transaction, SecurityTransaction::Recovery(value) if value == native), "resource lost the full original signed R or C");
         let authorize = crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &c.device_authorization_event_ref.event_id).await?;
         let reanchor = crate::scenarios::mls_lifecycle_live::accepted_full_view(&client, &c.reanchor_event_ref.event_id).await?;
-        ensure!(authorize.commit.realm_id == policy.commit.realm_id && reanchor.commit.realm_id == policy.commit.realm_id
+        ensure!(authorize.commit.realm_id() == Some(&policy.commit.require_realm_id().expect("Realm commit").clone()) && reanchor.commit.realm_id() == Some(&policy.commit.require_realm_id().expect("Realm commit").clone())
             && authorize.commit.governance_generation == policy.commit.governance_generation, "Human recovery changed PCR lineage or governor");
         let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(&principal.device_signing_key.to_bytes(), 0)?;
         ensure!(principal.device_hpke_private_key.as_ref().context("replacement HPKE custody absent")?.as_slice() == hpke.backup_hpke_serialized_private_key.as_slice(), "replacement HPKE custody differs from its submitted key");

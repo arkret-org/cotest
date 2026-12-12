@@ -21,7 +21,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
   const collect = (value: unknown, depth = 0) => {
     if (!value || typeof value !== "object" || depth > 32) return;
     for (const [key, child] of Object.entries(value)) {
-      if (typeof child === "string" && /_(?:id|ref)$/.test(key) && /^ak:(event|realm_commit):/.test(child)) {
+      if (typeof child === "string" && /_(?:id|ref)$/.test(key) && /^ak:(event|stream_commit):/.test(child)) {
         if (receivedRefs.size < 20_000) receivedRefs.add(child);
       } else if (typeof child === "object") collect(child, depth + 1);
     }
@@ -34,7 +34,7 @@ export async function installSubscriptionCut(page: Page, forceHttp: boolean) {
     const collect = (value: unknown, depth = 0) => {
       if (!value || typeof value !== "object" || depth > 32) return;
       for (const [key, child] of Object.entries(value)) {
-        if (typeof child === "string" && /_(?:id|ref)$/.test(key) && /^ak:(event|realm_commit):/.test(child)) {
+        if (typeof child === "string" && /_(?:id|ref)$/.test(key) && /^ak:(event|stream_commit):/.test(child)) {
           if (refs.size < 20_000 && !refs.has(child)) { refs.add(child); stats.refs.push(child); }
         } else if (typeof child === "object") collect(child, depth + 1);
       }

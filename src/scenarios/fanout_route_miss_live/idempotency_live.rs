@@ -339,7 +339,7 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
 async fn prepared_message_request(
     fixture: &CurrentOriginFixture,
     key: &str,
-) -> Result<(reqwest::Request, Event, RealmCommit, Vec<u8>)> {
+) -> Result<(reqwest::Request, Event, StreamCommit, Vec<u8>)> {
     let strand = fixture.alice.default_strand_id(&fixture.realm)?;
     let (event, commit) = alice_message(
         &fixture.alice,
@@ -393,7 +393,7 @@ pub async fn run_federation_concurrent_first_stored_live() -> Result<()> {
         );
     }
     let after = snapshot(&fixture).await?;
-    for table in ["canonical_events", "realm_commits"] {
+    for table in ["canonical_events", "stream_commits"] {
         ensure!(
             after[table].as_array().context("after rows")?.len()
                 == before[table].as_array().context("before rows")?.len() + 1,
@@ -480,7 +480,7 @@ pub async fn run_federation_receipt_rollback_live() -> Result<()> {
 pub(super) async fn first_stored_request(
     fixture: &CurrentOriginFixture,
     key: &str,
-) -> Result<(reqwest::Request, Event, RealmCommit)> {
+) -> Result<(reqwest::Request, Event, StreamCommit)> {
     let strand = fixture.alice.default_strand_id(&fixture.realm)?;
     let (event, commit) = alice_message(
         &fixture.alice,

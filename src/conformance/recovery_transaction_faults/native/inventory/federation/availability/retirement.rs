@@ -56,7 +56,7 @@ pub(super) async fn run(
     conflicting.delivery_challenge_base64url = fresh()?;
     refuse(client, &conflicting, "duplicate_conflict").await?;
 
-    let realm = entry.effective_scope.realm_id();
+    let realm = entry.effective_scope.require_realm_id()?;
     let ban = owner
         .client
         .author_event(

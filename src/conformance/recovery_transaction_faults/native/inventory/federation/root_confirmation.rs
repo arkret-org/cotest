@@ -22,7 +22,7 @@ pub(super) async fn run(
     let original = other
         .client
         .author_event(
-            removed.event.realm_id.as_str(),
+            removed.event.require_realm_id()?.as_str(),
             EventKind::MessageCreate.as_str(),
             json!({"strand_id": old_message.payload.get("strand_id").context("old message strand")?,
                    "track_name":"discussion", "content":text}),
@@ -79,7 +79,7 @@ pub(super) async fn run(
     );
     let winner = removed.event.event_id.to_string();
     let terminal: Value = query(home_db, move |db| {
-        Ok(db.query_one("SELECT r.scope_cleanup FROM content_recovery_scope_results r JOIN realm_commits c ON c.commit_id=r.winning_commit_id WHERE c.commit_json->>'event_ref'=$1", &[&winner])?.get(0))
+        Ok(db.query_one("SELECT r.scope_cleanup FROM content_recovery_scope_results r JOIN stream_commits c ON c.commit_id=r.winning_commit_id WHERE c.commit_json->>'event_ref'=$1", &[&winner])?.get(0))
     }).await?;
     ensure!(
         query(governor_db, |db| Ok(db
@@ -90,6 +90,7 @@ pub(super) async fn run(
     );
     let cleanup: ContentScopeCleanup = serde_json::from_value(terminal)?;
     let ContentScopeCleanup::Rekeyed {
+        state: _,
         effective_scope,
         genesis_event_ref,
         winning_commit,
@@ -117,7 +118,7 @@ pub(super) async fn run(
     let original = other
         .client
         .author_event(
-            removed.event.realm_id.as_str(),
+            removed.event.require_realm_id()?.as_str(),
             EventKind::MessageCreate.as_str(),
             json!({"strand_id":old_message.payload.get("strand_id").context("old message strand")?,
                "track_name":"discussion","content":plaintext}),

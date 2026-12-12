@@ -54,8 +54,7 @@ pub async fn run_agent_content_history_production()
     let before = controller
         .sdk()
         .scan_commit_stream_to_head(
-            scene.realm.clone(),
-            arkret_wire::CommitStreamRef::Realm {
+            arkret_wire::StreamRef::Realm {
                 realm_id: scene.realm.clone(),
             },
             None,

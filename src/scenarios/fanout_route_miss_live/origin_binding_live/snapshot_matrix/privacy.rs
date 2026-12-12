@@ -4,15 +4,14 @@ use super::*;
 
 pub(super) async fn assert_hidden_scans(
     fixture: &CurrentOriginFixture,
-    streams: &[CommitStreamRef],
+    streams: &[StreamRef],
     governor: usize,
 ) -> Result<()> {
     let unknown =
         arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0xe7; 32]);
     for stream in streams {
         let missing = match stream {
-            CommitStreamRef::Sidecar { realm_id, .. } => CommitStreamRef::Sidecar {
-                realm_id: realm_id.clone(),
+            StreamRef::Sidecar { .. } => StreamRef::Sidecar {
                 sidecar_id: arkret_wire::SidecarId::from_event_id(&unknown),
             },
             _ => bail!("private scan requires a Sidecar"),
@@ -21,7 +20,6 @@ pub(super) async fn assert_hidden_scans(
             let mut failures = Vec::new();
             for requested in [stream.clone(), missing.clone()] {
                 let request = StreamScanRequestBody {
-                    realm_id: requested.realm_id().clone(),
                     stream_ref: requested,
                     direction: StreamScanDirection::After(None),
                     limit: 2,

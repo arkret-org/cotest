@@ -34,7 +34,7 @@ use arkret_models_crypto::{
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupId,
     BackupSeriesId, Base64UrlString, DeviceId, DidCoreId, DidUrl, Event, EventId, Hash,
-    NonEmptyString, RealmCommit, RealmCommitId, TransactionId,
+    NonEmptyString, StreamCommit, StreamCommitId, TransactionId,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer, SigningKey};
@@ -99,7 +99,7 @@ impl RotationAuthor {
     }
     pub(crate) async fn prepare_for_client(
         client: &TestActorClient,
-    ) -> Result<(Self, KeyBackup, RealmCommitId)> {
+    ) -> Result<(Self, KeyBackup, StreamCommitId)> {
         let signer = Self::from_client(client)?;
         let seed = signer.seed;
         let old = signer.backup(
@@ -222,7 +222,8 @@ impl RotationAuthor {
                 root_ref: None,
 
                 item_kind: SecretStorageItemKind::MlsGroupSecretsBackupKey,
-                secret_id: "mls_group_secrets_backup_key".to_owned(),
+                secret_id: Some("mls_group_secrets_backup_key".to_owned()),
+                capture_segment: None,
             }],
             ciphertext: Base64UrlString::new(arkret_canonical::base64url_encode(ciphertext))
                 .map_err(anyhow::Error::msg)?,
@@ -281,7 +282,7 @@ impl RotationAuthor {
         series: &BackupSeriesId,
         version: u64,
         previous: Vec<BackupSeriesId>,
-        source: &RealmCommitId,
+        source: &StreamCommitId,
     ) -> Result<Event> {
         let unsigned = UnsignedKeyBackupActiveSeries::new(
             ActorId::account(self.account.clone()),
@@ -446,7 +447,7 @@ impl RotationAuthor {
         revoke_seed: [u8; 32],
         backup_seed: [u8; 32],
         old: &KeyBackup,
-        source: &RealmCommitId,
+        source: &StreamCommitId,
     ) -> Result<(SecurityTransactionCreateRequestBody, BackupRotationBinding)> {
         self.rotation_until(
             suffix,
@@ -469,7 +470,7 @@ impl RotationAuthor {
         revoke_seed: [u8; 32],
         backup_seed: [u8; 32],
         old: &[KeyBackup],
-        source: &RealmCommitId,
+        source: &StreamCommitId,
         lifetime: chrono::Duration,
     ) -> Result<(SecurityTransactionCreateRequestBody, BackupRotationBinding)> {
         let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
@@ -561,7 +562,7 @@ struct LiveRotation {
     signer: RotationAuthor,
     seed_a: [u8; 32],
     old: KeyBackup,
-    commit: RealmCommit,
+    commit: StreamCommit,
     selected: KeysBackupsPage,
 }
 
@@ -622,7 +623,7 @@ pub(crate) struct RotationFixture {
     pub(crate) signer: RotationAuthor,
     pub(crate) seed_a: [u8; 32],
     pub(crate) old: KeyBackup,
-    pub(crate) commit: RealmCommit,
+    pub(crate) commit: StreamCommit,
     pub(crate) selected: KeysBackupsPage,
 }
 
@@ -1778,7 +1779,7 @@ pub async fn security_rotation_refuses_ineligible_approval_sidecars_before_write
                 request_canonical_digest: Hash::new(arkret_canonical::canonical_sha256(event)?)?,
                 operation: "ak.self.events.command.submit.v1".to_owned(),
                 action: arkret::CapabilityActionId::MessageCreate,
-                realm_id: event.realm_id.clone(),
+                realm_id: event.require_realm_id()?.clone(),
                 initiating_actor_id: event.actor_id.clone(),
                 approver_did: arkret_wire::Did::new(fixture.signer.actor.clone())?,
                 approved_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
@@ -2000,7 +2001,7 @@ async fn admit_accepted_device(
     ensure!(
         status == AuthorityCommitStatus::Committed
             && commit.event_ref == event.event_id
-            && commit.realm_id == principal.pcr_realm_id,
+            && commit.realm_id() == Some(&principal.pcr_realm_id),
         "the accepted-device authorization of {device} was not committed on A's PCR: {commit:?}"
     );
     Ok(event.event_id)

@@ -4,7 +4,7 @@ use serde_json::Value;
 ///
 /// The submit answers with the closed `AuthoritySubmitResponseBody`: an accepted
 /// `{status: committed | duplicate, commit}` names the Event only through its
-/// RealmCommit's `event_ref`; a rejection names none.
+/// StreamCommit's `event_ref`; a rejection names none.
 pub(crate) fn submitted_event_id(response: &Value) -> Option<&str> {
     match response.get("status").and_then(Value::as_str) {
         Some("committed" | "duplicate") => response

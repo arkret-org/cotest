@@ -133,7 +133,7 @@ fn seal<T: serde::Serialize>(
     )
     .unwrap()
 }
-fn verified_commit() -> (RealmCommit, VerifiedRealmCommit) {
+fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
     let payload: RealmCreatePayload = serde_json::from_value(json!({"object":{
         "schema":"ak.schema.realm_genesis.v1", "purpose":"collaboration", "genesis_salt":"A".repeat(43),
         "trust_domain":"ak:trust_domain:arkret.org", "security_class":"standard", "governance_station_id":station(),
@@ -153,26 +153,25 @@ fn verified_commit() -> (RealmCommit, VerifiedRealmCommit) {
     .unwrap();
     VerifiedProducerEvent::verify(genesis.event().clone(), &context()).unwrap();
     let event = genesis.into_event();
-    let stream = CommitStreamRef::Realm {
+    let stream = StreamRef::Realm {
         realm_id: event.realm_id.clone(),
     };
-    let mut commit = RealmCommit {
-        commit_id: RealmCommitId::from_digest([0; 32]),
-        realm_id: event.realm_id.clone(),
+    let mut commit = StreamCommit {
+        commit_id: StreamCommitId::from_digest([0; 32]),
         stream_ref: stream.clone(),
         stream_position: 0,
         previous_commit_ref: None,
         event_ref: event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
         committed_at: now(),
         producer_signer_fact_digest: None,
-        signature: placeholder(DetachedSignatureContext::RealmCommit),
+        signature: placeholder(DetachedSignatureContext::StreamCommit),
     };
-    commit.commit_id = RealmCommitId::from_digest(canonical::sha256_bytes(
+    commit.commit_id = StreamCommitId::from_digest(canonical::sha256_bytes(
         commit.canonical_id_bytes().unwrap(),
     ));
-    commit.signature = seal(&commit, DetachedSignatureContext::RealmCommit);
+    commit.signature = seal(&commit, DetachedSignatureContext::StreamCommit);
     commit.validate_content_address().unwrap();
     let head = CommitStreamHead {
         stream_ref: stream,
@@ -234,7 +233,7 @@ fn verified_commit() -> (RealmCommit, VerifiedRealmCommit) {
         &keys,
     )
     .unwrap();
-    let result = VerifiedRealmCommit::verify(commit.clone(), &authority, &keys).unwrap();
+    let result = VerifiedStreamCommit::verify(commit.clone(), &authority, &keys).unwrap();
     (commit, result)
 }
 fn assert_event(wire: Event) {
@@ -260,7 +259,9 @@ async fn verified_peer_authority(
     client: &Client,
     request: &VerifiedSubmission<PeerAuthoritySubmitRequestBody>,
 ) {
-    let _ = client.submit_to_peer_authority(request, &ClientRequestOptions::default()).await;
+    let _ = client
+        .submit_to_peer_authority(request, &ClientRequestOptions::default())
+        .await;
 }
 
 // Positive control for the exact submit API used by the unverified-wire negative.

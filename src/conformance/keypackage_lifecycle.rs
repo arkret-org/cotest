@@ -303,8 +303,7 @@ fn claim_outcome_value(record: Value, realm: &RealmId, allow_last_resort: bool) 
         "claim_request_id": "AAAAAAAAAAAAAAAAAAAAAA",
         "target_account_id": record["actor_id"]["account_id"],
         "target_device_ids": [record["device_id"]],
-        "intended_realm_id": realm,
-        "effective_scope": scope,
+        "intended_scope": scope,
         "requester_account_id": {
             "principal_id": "ak:did_core:webvh:z6mkfixture",
             "station_id": "ak:did_core:webvh:z6mkfixtureservice"
@@ -343,8 +342,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
         "claim_request_id": request["claim_request_id"],
         "request_digest": request_digest,
         "claim_id": record["claim_id"],
-        "intended_realm_id": request["intended_realm_id"],
-        "effective_scope": request["effective_scope"],
+        "intended_scope": request["intended_scope"],
         "mls_group_id": request["mls_group_id"],
         "requester_actor_id": { "kind": "account", "account_id": request["requester_account_id"] },
         "actor_id": record["actor_id"],
@@ -721,7 +719,7 @@ fn exhaustion_claim_limits_case(vector: &Value, tally: &mut Tally) -> Result<()>
         "did:webvh:z6mkfixture:alice.example#ak:device:0196419b-0000-7000-8000-000000000001",
     )?;
     let device = device(required_str(vector, "device_id")?)?;
-    let realm = realm(required_str(vector, "intended_realm_id")?)?;
+    let realm = realm(required_str(&vector["intended_scope"], "realm_id")?)?;
     let expired = vector
         .get("expired_claim")
         .ok_or_else(|| anyhow!("exhaustion vector missing expired_claim"))?;
@@ -818,7 +816,7 @@ fn last_resort_claim_and_reuse_case(vector: &Value, tally: &mut Tally) -> Result
         "did:webvh:z6mkfixture:alice.example#ak:device:0196419b-0000-7000-8000-000000000001",
     )?;
     let device = device(required_str(vector, "device_id")?)?;
-    let realm = realm(required_str(vector, "intended_realm_id")?)?;
+    let realm = realm(required_str(&vector["intended_scope"], "realm_id")?)?;
     let expires_at = parse_time("2100-01-01T00:00:00.000Z")?;
     let mut pool = vec![
         MiniKeypackage::new_normal(
@@ -1288,7 +1286,11 @@ fn welcome_keypackage_hash_case(
     });
     let claim_outcome = parse_claim_outcome(claim_outcome_value(
         claim_record,
-        &delivery.realm_id,
+        &delivery
+            .effective_scope
+            .require_realm_id()
+            .expect("Realm delivery")
+            .clone(),
         false,
     )?)?;
     let claim = claim_outcome
@@ -1347,7 +1349,7 @@ fn welcome_keypackage_hash_case(
         })?;
     }
     let mut wrong_context = delivery_value.clone();
-    wrong_context["producer_proof"]["context"] = json!("ak.realm_commit_signature.v1");
+    wrong_context["producer_proof"]["context"] = json!("ak.stream_commit_signature.v1");
     schema_invalid(MLS_WELCOME_DELIVERY_SCHEMA, &wrong_context)?;
     let mut wrong_scope = delivery_value.clone();
     wrong_scope["realm_id"] = json!("ak:realm:AYmzq24KUdbYXjZtMiyVdibogezW-fCFD3oy0iviR-UD");

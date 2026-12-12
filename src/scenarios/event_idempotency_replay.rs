@@ -51,7 +51,7 @@ pub async fn duplicate_event_submit_is_idempotent_and_projects_once() -> Result<
     assert_eq!(submitted_event_id(&duplicate), Some(event_id));
     assert_eq!(
         duplicate["commit"], first["commit"],
-        "an exact duplicate answers with the original RealmCommit"
+        "an exact duplicate answers with the original StreamCommit"
     );
 
     let committed = committed_realm_events(&alice, &realm_id).await?;
@@ -118,7 +118,7 @@ pub async fn concurrent_event_retransmission_accepts_once_and_allows_the_next_wr
     for outcome in &outcomes {
         assert_eq!(
             outcome["commit"], committed["commit"],
-            "every retransmission answers with the one RealmCommit"
+            "every retransmission answers with the one StreamCommit"
         );
     }
     assert_eq!(
@@ -226,12 +226,7 @@ async fn committed_realm_events(
     let realm_id = arkret_wire::RealmId::new(realm_id.to_owned())?;
     let scanned = client
         .sdk()
-        .scan_commit_stream_to_head(
-            realm_id.clone(),
-            arkret_wire::CommitStreamRef::Realm { realm_id },
-            None,
-            200,
-        )
+        .scan_commit_stream_to_head(arkret_wire::StreamRef::Realm { realm_id }, None, 200)
         .await?;
     Ok(scanned
         .committed_events

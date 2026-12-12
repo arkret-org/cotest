@@ -32,7 +32,8 @@ fn request(
     target: &CommittedEventFullView,
 ) -> Result<MlsMemberRosterAuthorityReadRequestBody> {
     Ok(MlsMemberRosterAuthorityReadRequestBody {
-        realm_id: target.event.realm_id.clone(),
+        installation_nonce: None,
+        full_manifest_digest: None,
         effective_scope: target.event.scope_ref.clone(),
         mls_group_id: target.event.scope_ref.canonical_mls_group_id()?,
         target_commit_event_ref: target.event.event_id.clone(),
@@ -209,14 +210,14 @@ pub(super) async fn run(
     let base_event = add.event.event_id.to_string();
     let pk: i64 = query(home_db, move |db| {
         let row = db.query_one(
-            "SELECT c.event_pk FROM realm_commits c JOIN canonical_events e ON e.pk=c.event_pk
+            "SELECT c.event_pk FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk
             WHERE c.commit_id=$1 AND e.envelope->>'event_id'=$2",
             &[&base_id, &base_event],
         )?;
         let pk: i64 = row.try_get(0)?;
         ensure!(
             db.execute(
-                "UPDATE realm_commits SET event_pk=NULL WHERE commit_id=$1 AND event_pk=$2",
+                "UPDATE stream_commits SET event_pk=NULL WHERE commit_id=$1 AND event_pk=$2",
                 &[&base_id, &pk]
             )? == 1
         );
@@ -245,7 +246,7 @@ pub(super) async fn run(
     query(home_db, move |db| {
         ensure!(
             db.execute(
-                "UPDATE realm_commits SET event_pk=$2 WHERE commit_id=$1 AND event_pk IS NULL",
+                "UPDATE stream_commits SET event_pk=$2 WHERE commit_id=$1 AND event_pk IS NULL",
                 &[&id, &pk]
             )? == 1
         );

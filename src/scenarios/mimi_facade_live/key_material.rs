@@ -5,7 +5,7 @@ use ed25519_dalek::Signer as _;
 
 use super::*;
 
-type JoinedTarget = (Member, arkret_wire::RealmCommit);
+type JoinedTarget = (Member, arkret_wire::StreamCommit);
 
 pub(super) async fn join_targets(
     server: &ArkretServer,

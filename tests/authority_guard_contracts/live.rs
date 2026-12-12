@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use arkret_identifiers::{GrantId, RelationId};
-use arkret_wire::{AccountId, ActorId, Event, RealmCommit};
+use arkret_wire::{AccountId, ActorId, Event, StreamCommit};
 use cotest::harness::{CanonicalJsonBody as _, TestActorClient};
 use cotest::scenarios::agent_runtime_live::{actual_agent_deployment, additional_controller};
 use reqwest::StatusCode;
@@ -18,7 +18,7 @@ fn account(client: &TestActorClient) -> Result<AccountId> {
     ))
 }
 
-async fn accepted(client: &TestActorClient, realm: &str, event: &Event) -> Result<RealmCommit> {
+async fn accepted(client: &TestActorClient, realm: &str, event: &Event) -> Result<StreamCommit> {
     let commit = cotest::scenarios::human_device_producer_live::submit_and_expect_commit(
         client,
         &account(client)?,
@@ -27,7 +27,7 @@ async fn accepted(client: &TestActorClient, realm: &str, event: &Event) -> Resul
     )
     .await?;
     ensure!(
-        commit.realm_id.as_str() == realm,
+        commit.require_realm_id()?.as_str() == realm,
         "native Commit belongs to another Realm"
     );
     Ok(commit)
@@ -45,7 +45,7 @@ async fn db_value(database: &str, sql: &'static str, realm: &str) -> Result<Valu
 
 async fn footprint(database: &str, realm: &str) -> Result<Value> {
     db_value(database,
-        "SELECT jsonb_build_object('events',(SELECT COALESCE(jsonb_agg(e.envelope ORDER BY e.id),'[]'::jsonb) FROM canonical_events e WHERE e.realm_id=$1),'commits',(SELECT COALESCE(jsonb_agg(c.commit_json ORDER BY c.stream_key,c.stream_position),'[]'::jsonb) FROM realm_commits c WHERE c.realm_id=$1),'relations',(SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.relation_id),'[]'::jsonb) FROM relation_current_states r WHERE r.realm_id=$1),'grants',(SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY g.grant_id),'[]'::jsonb) FROM capability_grant_current_states g WHERE g.realm_id=$1))",
+        "SELECT jsonb_build_object('events',(SELECT COALESCE(jsonb_agg(e.envelope ORDER BY e.id),'[]'::jsonb) FROM canonical_events e WHERE e.realm_id=$1),'commits',(SELECT COALESCE(jsonb_agg(c.commit_json ORDER BY c.stream_key,c.stream_position),'[]'::jsonb) FROM stream_commits c WHERE c.realm_id=$1),'relations',(SELECT COALESCE(jsonb_agg(to_jsonb(r) ORDER BY r.relation_id),'[]'::jsonb) FROM relation_current_states r WHERE r.realm_id=$1),'grants',(SELECT COALESCE(jsonb_agg(to_jsonb(g) ORDER BY g.grant_id),'[]'::jsonb) FROM capability_grant_current_states g WHERE g.realm_id=$1))",
         realm).await
 }
 
@@ -111,7 +111,7 @@ async fn same_relation_value_after_aba_still_refuses_the_old_commit_and_replays_
         .await?;
     let first = accepted(alice, &realm, &create).await?;
     let id = RelationId::from_event_id(&create.event_id);
-    let patch = |expected: &arkret_wire::RealmCommitId, label: &str| {
+    let patch = |expected: &arkret_wire::StreamCommitId, label: &str| {
         json!({
             "primary_conflict_domain":domain,"relation_id":id,
             "expected_commit_id":expected,"patch":{"fields.note":label}

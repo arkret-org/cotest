@@ -47,8 +47,8 @@ use arkret_models_crypto::{
 };
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventFullView,
-    CommittedEventView, DeviceId, DidUrl, Event, EventId, EventKind, MlsCommitSubmission,
-    MlsWelcomeDelivery, MlsWelcomeRecipientEndpoint, RealmId, ScopeRef,
+    CommittedEventView, DeviceId, DidUrl, EndpointId, Event, EventId, EventKind,
+    MlsCommitSubmission, MlsWelcomeDelivery, RealmId, ScopeRef,
 };
 use base64::Engine as _;
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -360,7 +360,10 @@ impl LifecycleStations {
     }
 }
 
-async fn join_before_genesis(member: &Member, realm: &RealmId) -> Result<arkret_wire::RealmCommit> {
+async fn join_before_genesis(
+    member: &Member,
+    realm: &RealmId,
+) -> Result<arkret_wire::StreamCommit> {
     let join = member
         .client
         .author_event(
@@ -685,7 +688,7 @@ async fn run_lifecycle(
     let endpoint = match &creator.endpoint {
         MlsEndpointIdentity::HumanDevice { device_id, .. } => {
             ensure!(*device_id == alice.device);
-            MlsWelcomeRecipientEndpoint::Device {
+            EndpointId::Device {
                 device_id: device_id.clone(),
             }
         }
@@ -977,7 +980,7 @@ async fn run_lifecycle(
                 device_verification_method: bob.method.clone(),
             },
             recipient_id: station.service_id().clone(),
-            realm_id: realm_id.clone(),
+            effective_scope: arkret_wire::ScopeRef::realm(realm_id.clone()),
             mls_group_id: group_id.clone(),
             mls_epoch,
             welcome_ref: welcome.welcome_id.clone(),
@@ -1320,9 +1323,9 @@ async fn expired_claim_recovery_matrix(
     target: &Member,
     realm: &RealmId,
     base: &arkret_wire::MlsGroupValue,
-    target_join: &arkret_wire::RealmCommit,
+    target_join: &arkret_wire::StreamCommit,
     accepted_add: &EventId,
-    revoked_endpoint: &(Member, arkret_wire::RealmCommit),
+    revoked_endpoint: &(Member, arkret_wire::StreamCommit),
     last_resort_agent: &super::agent_runtime_live::AgentRuntimeSession,
     consumed_request: &KeyPackagesClaimRequestBody,
     consumed_bytes: &[u8],
@@ -1830,8 +1833,7 @@ fn claim_request_to_in_scope(
         "target_account_id": target_account,
         "target_device_ids": [target_device],
         "requester_account_id": requester.account,
-        "intended_realm_id": scope.realm_id(),
-        "effective_scope": scope,
+        "intended_scope": scope,
         "mls_group_id": mls_group_id,
         "claim_purpose": "realm_membership",
         "required_capabilities": [CONTENT_CAPABILITY],
@@ -1920,7 +1922,7 @@ async fn activation_durable_cut(database_url: &str, realm: &RealmId) -> Result<V
             .query_one(
                 "SELECT jsonb_build_object(\
             'events',(SELECT count(*) FROM canonical_events WHERE realm_id=$1),\
-            'commits',(SELECT count(*) FROM realm_commits WHERE realm_id=$1),\
+            'commits',(SELECT count(*) FROM stream_commits WHERE realm_id=$1),\
             'groups',COALESCE((SELECT jsonb_agg(to_jsonb(g) ORDER BY scope_key) \
                 FROM mls_group_current_states g WHERE realm_id=$1),'[]'::jsonb))",
                 &[&realm],
@@ -1936,7 +1938,11 @@ async fn assert_second_genesis_refused(
     material: &arkret_wire::MlsGroupStateMaterial,
     database_url: &str,
 ) -> Result<()> {
-    let before = activation_durable_cut(database_url, &genesis.realm_id).await?;
+    let before = activation_durable_cut(
+        database_url,
+        &genesis.require_realm_id().expect("Realm event"),
+    )
+    .await?;
     let mut payload = serde_json::to_value(&genesis.payload)?;
     payload["created_at"] = json!(arkret_canonical::format_timestamp_canonical(
         arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now())
@@ -1944,7 +1950,7 @@ async fn assert_second_genesis_refused(
     let mut repeated = member
         .client
         .author_event(
-            genesis.realm_id.as_str(),
+            genesis.require_realm_id().expect("Realm event").as_str(),
             EventKind::MlsGenesis.as_str(),
             canonical(payload)?,
         )
@@ -1966,7 +1972,12 @@ async fn assert_second_genesis_refused(
         "a second scope Genesis was not refused as irreversible: {refused:?}"
     );
     ensure!(
-        activation_durable_cut(database_url, &genesis.realm_id).await? == before,
+        activation_durable_cut(
+            database_url,
+            &genesis.require_realm_id().expect("Realm event")
+        )
+        .await?
+            == before,
         "a second Genesis changed accepted Events, Commits or group current"
     );
     Ok(())
@@ -2109,11 +2120,10 @@ pub fn signed_welcome(
     );
     let mut delivery = MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(now_ms()),
-        realm_id: commit_event.realm_id.clone(),
         effective_scope: commit_event.scope_ref.clone(),
         commit_event_ref: commit_event.event_id.clone(),
         recipient_actor_id: recipient.actor.clone(),
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: recipient.device.clone(),
         },
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),
@@ -2144,7 +2154,7 @@ pub fn signed_welcome(
     Ok(delivery)
 }
 
-/// The accepted Commit Event with its RealmCommit, as the Station serves it.
+/// The accepted Commit Event with its StreamCommit, as the Station serves it.
 pub async fn accepted_full_view(
     client: &TestActorClient,
     event_id: &EventId,

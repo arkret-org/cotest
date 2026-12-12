@@ -71,10 +71,12 @@ pub(super) async fn exercise(
     getrandom::fill(&mut entropy).context("native media voluntary intent entropy")?;
     let nonce = arkret_canonical::base64url_encode(entropy);
     let mut request = CallMediaTokenExchangeRequestBody {
-        realm_id: realm.clone(),
+        scope_ref: arkret_wire::ScopeRef::realm(realm.clone()),
         call_id,
         actor_id: alice.actor.clone(),
-        device_id: alice.device.clone(),
+        endpoint: arkret_wire::EndpointId::Device {
+            device_id: alice.device.clone(),
+        },
         focus_id: focus_id.into(),
         capability_refs: None,
         desired_media: None,
@@ -117,10 +119,7 @@ pub(super) async fn exercise(
         1,
         CallSignalData::Invite(CallInviteSignalData {
             lifetime_ms: 30_000,
-            offer: SessionDescription {
-                sdp_type: SessionDescriptionType::Offer,
-                sdp: "v=0\r\n".into(),
-            },
+
             media: CallMediaSelection {
                 audio: true,
                 video: true,
@@ -142,6 +141,8 @@ pub(super) async fn exercise(
         Some(invitation_plaintext),
     )?;
     let mut invitation = CallInvitationEnvelope {
+        holder_admission_generation: None,
+        inviter_admission_generation: None,
         inviter_actor_id: inviter.actor.clone(),
         holder_account_id: alice.account.clone(),
         scope_ref: envelope.scope_ref.clone(),

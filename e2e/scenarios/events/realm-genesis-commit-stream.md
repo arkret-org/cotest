@@ -21,11 +21,11 @@ extended it — the authority-commit protocol deleted.
    a UUIDv7 idempotency key. Its ordered slots are create, profile, policy
    bundle, join rule, history access, discovery, conditional plaintext-visible
    services, and creator membership. The optional alias retains registry order.
-3. Require an indivisible accepted outcome containing one RealmCommit for each
+3. Require an indivisible accepted outcome containing one StreamCommit for each
    submitted Event; no standalone founding write or partial acceptance counts.
 4. Scan the Realm's own stream and assert the commits occupy positions
    `0..n-1`, each naming its predecessor commit and the exact Event it admits,
-   all inside `CommitStreamRef::Realm` for this Realm. There is no
+   all inside `StreamRef::Realm` for this Realm. There is no
    Realm-global chain and no Realm-global position to compare against.
 5. Assert every accepted producer Event carries none of the retired envelope
    members (`actor_seq`, `prev_refs`, `preconditions`, `hlc`, `seal_ref`,
@@ -42,7 +42,7 @@ extended it — the authority-commit protocol deleted.
 ## Acceptance
 
 - A producer Event carries no position, predecessor, precondition or coverage;
-  the `RealmCommit` supplies all ordering.
+  the `StreamCommit` supplies all ordering.
 - The registered founding unit is accepted atomically as a contiguous prefix
   of one Realm stream, with an individual Commit per Event.
 - An exact unit retry is a `duplicate` that replays the original commits and consumes

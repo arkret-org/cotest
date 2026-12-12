@@ -8,15 +8,14 @@ use std::collections::BTreeSet;
 
 use anyhow::{Result, anyhow, ensure};
 use arkret::{
-    AgentSidecar, AgentSidecarEventExchangeBinding, AgentSidecarExchangeControl,
-    AgentSidecarExchangeProjection, AgentSidecarMlsContext, AgentSidecarViewState, DidCoreId,
-    EventId, Hash, MlsGovernanceBindingPayload, PendingSidecarAccessReconciliation, RealmId,
-    ScopeRef, SidecarId,
+    DidCoreId, EventId, Hash, MlsGovernanceBindingPayload, RealmId, ScopeRef, Sidecar,
+    SidecarEventExchangeBinding, SidecarExchangeControl, SidecarExchangeProjection, SidecarId,
+    SidecarViewState,
 };
 use arkret_models_collaboration::events_payloads::{
     SidecarContextAttachPayload, SidecarCreatePayload,
 };
-use arkret_models_collaboration::sidecar_operations::SidecarEnsurePrepareRequestBody;
+use arkret_models_collaboration::sidecar::SidecarAccessReadiness;
 use arkret_wire::SchemaId;
 use serde_json::{Value, json};
 
@@ -97,7 +96,7 @@ fn context() -> Value {
 
 fn request_binding() -> Value {
     json!({
-        "schema": SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1,
+        "schema": SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1,
         "exchange_id": "exchange-fixture-0000001",
         "role": "request",
         "request_context": {
@@ -115,7 +114,7 @@ fn request_binding() -> Value {
 
 fn response_binding() -> Value {
     json!({
-        "schema": SchemaId::AGENT_SIDECAR_EVENT_EXCHANGE_BINDING_V1,
+        "schema": SchemaId::SIDECAR_EVENT_EXCHANGE_BINDING_V1,
         "exchange_id": "exchange-fixture-0000001",
         "role": "user_facing_response",
         "request_event_id": event_id(4)
@@ -124,7 +123,7 @@ fn response_binding() -> Value {
 
 fn control() -> Value {
     json!({
-        "schema": SchemaId::AGENT_SIDECAR_EXCHANGE_CONTROL_V1,
+        "schema": SchemaId::SIDECAR_EXCHANGE_CONTROL_V1,
         "exchange_id": "exchange-fixture-0000001",
         "request_event_id": event_id(4),
         "basis_event_ids": [event_id(4), event_id(5)],
@@ -135,7 +134,7 @@ fn control() -> Value {
 
 fn projection() -> Value {
     json!({
-        "schema": SchemaId::AGENT_SIDECAR_EXCHANGE_PROJECTION_V1,
+        "schema": SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1,
         "controller_account_id": account(),
         "sidecar_id": sidecar_id(),
         "exchange_id": "exchange-fixture-0000001",
@@ -163,7 +162,7 @@ fn projection() -> Value {
 
 fn view_state() -> Value {
     json!({
-        "schema": SchemaId::AGENT_SIDECAR_VIEW_STATE_V1,
+        "schema": SchemaId::SIDECAR_VIEW_STATE_V1,
         "controller_account_id": account(),
         "sidecar_id": sidecar_id(),
         "context_ref": {
@@ -226,9 +225,8 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
         let schema_ref = super::required_str(case, "schema_ref")?;
         let accepted = super::schema_validation_fixture::schema_validator(schema_ref)?
             .is_valid(&case["instance"]);
-        let sdk_accepted =
-            serde_json::from_value::<AgentSidecarViewState>(case["instance"].clone())
-                .is_ok_and(|view| view.validate_shape().is_ok());
+        let sdk_accepted = serde_json::from_value::<SidecarViewState>(case["instance"].clone())
+            .is_ok_and(|view| view.validate_shape().is_ok());
         ensure!(
             Some(accepted) == case["expect_valid"].as_bool() && sdk_accepted == accepted,
             "Sidecar view-state case {} drifted",
@@ -240,15 +238,8 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
 
 pub fn run_sidecar_mls_bootstrap_binding_vector() -> Result<()> {
     let digest: Hash = serde_json::from_value(json!(format!("sha256:{}", "cd".repeat(32))))?;
-    let binding = MlsGovernanceBindingPayload::sidecar(
-        realm_id(),
-        sidecar_id(),
-        None,
-        0,
-        0,
-        0,
-        digest.clone(),
-    )?;
+    let binding =
+        MlsGovernanceBindingPayload::sidecar(sidecar_id(), None, 0, 0, 0, digest.clone())?;
     let bytes = binding.to_deterministic_cbor()?;
     let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&bytes)?;
     ensure!(
@@ -287,51 +278,20 @@ pub fn run_sidecar_mls_effective_access_vector() -> Result<()> {
             "incomplete join became effective"
         );
     }
-    let pending: PendingSidecarAccessReconciliation = serde_json::from_value(json!({
-        "agent_id": agent(), "provisioning_phase": "mls_welcome"
-    }))?;
-    ensure!(
-        serde_json::to_value(pending)?["provisioning_phase"] == "mls_welcome",
-        "Welcome reconciliation phase drifted"
-    );
+    let readiness: SidecarAccessReadiness = serde_json::from_value(json!("key_material_pending"))?;
+    ensure!(readiness == SidecarAccessReadiness::KeyMaterialPending);
     Ok(())
 }
 
 pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
-    let source = json!({"source_realm_id": realm_id()});
+    let source = json!({"source_realm_id":realm_id(),"encryption_mode":"mls_required","encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"});
     let create: SidecarCreatePayload = serde_json::from_value(source.clone())?;
-    ensure!(
-        serde_json::to_value(create)? == source,
-        "Sidecar create must bind the source Realm"
-    );
-    ensure!(
-        serde_json::from_value::<SidecarCreatePayload>(
-            json!({"source_realm_id": realm_id(), "sidecar_id": sidecar_id()})
-        )
-        .is_err(),
-        "caller supplied derived Sidecar identity"
-    );
-    let attach: SidecarContextAttachPayload = serde_json::from_value(json!({
-        "sidecar_id": sidecar_id(), "source_context_ref": context(), "version": 1
-    }))?;
+    create.validate()?;
+    ensure!(serde_json::to_value(&create)? == source);
+    let attach: SidecarContextAttachPayload =
+        serde_json::from_value(json!({"source_context_ref":context(),"version":1}))?;
     attach.validate()?;
-    let mut stale = serde_json::to_value(&attach)?;
-    stale["version"] = json!(2);
-    serde_json::from_value::<SidecarContextAttachPayload>(stale)?
-        .validate()
-        .expect_err("version 2 requires predecessor");
-    let prepare: SidecarEnsurePrepareRequestBody = serde_json::from_value(json!({
-        "phase": "prepare",
-        "operation_id": "ak:operation:0198ff00-0000-7000-8000-000000000001",
-        "idempotency_key": "sidecar-ensure-fixture",
-        "source_realm_id": realm_id(),
-        "controller_account_id": account(),
-        "context_ref": context()
-    }))?;
-    ensure!(
-        prepare.source_realm_id == realm_id(),
-        "prepare changed source Realm"
-    );
+    ensure!(serde_json::to_value(&attach.source_context_ref)? == context());
     Ok(())
 }
 
@@ -342,22 +302,22 @@ pub fn run_sidecar_eligibility_states_vector() -> Result<()> {
         effective.is_subset(&desired),
         "effective access exceeds desired roster"
     );
-    let context: AgentSidecarMlsContext = serde_json::from_value(json!({
-        "participant_authority_digest": format!("sha256:{}", "cd".repeat(32)),
-        "current_controller_device_ready": false
-    }))?;
-    context.validate_shape()?;
+    let desired_agent: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityAgent =
+        serde_json::from_value(json!({
+            "agent_account_id":{"principal_id":agent(),"station_id":account()["station_id"]},
+            "agent_join_event_ref":event_id(7),"admission_generation":"1"
+        }))?;
     ensure!(
-        !context.is_mls_activated(),
-        "plaintext pre-genesis context activated"
+        desired_agent.agent_join_event_ref == event_id(7)
+            && desired_agent.admission_generation == 1
     );
     Ok(())
 }
 
 pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
-    let sidecar: AgentSidecar = serde_json::from_value(json!({
-        "id": sidecar_id(), "schema": SchemaId::AGENT_SIDECAR_V1,
-        "realm_id": RealmId::from_event_id(&event_id(8)), "source_realm_id": realm_id(),
+    let sidecar: Sidecar = serde_json::from_value(json!({
+        "id": sidecar_id(), "schema": SchemaId::SIDECAR_V1,
+        "encryption_mode":"mls_required", "source_realm_id": realm_id(),
         "controller_account_id": account(), "state": "active", "created_at": "2026-08-01T00:00:00.000Z"
     }))?;
     sidecar.validate_shape()?;
@@ -372,65 +332,65 @@ pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
 }
 
 pub fn run_sidecar_hosted_projection_vector() -> Result<()> {
-    let view: AgentSidecarViewState = serde_json::from_value(view_state())?;
+    let view: SidecarViewState = serde_json::from_value(view_state())?;
     view.validate_shape()?;
     let mut illegal = view_state();
     illegal["shared_strand_write"] = json!(true);
     ensure!(
-        serde_json::from_value::<AgentSidecarViewState>(illegal).is_err(),
+        serde_json::from_value::<SidecarViewState>(illegal).is_err(),
         "private hosted view accepted shared Strand write"
     );
     Ok(())
 }
 
 pub fn run_sidecar_multi_agent_publish_vector() -> Result<()> {
-    let request: AgentSidecarEventExchangeBinding = serde_json::from_value(request_binding())?;
+    let request: SidecarEventExchangeBinding = serde_json::from_value(request_binding())?;
     request.validate_shape()?;
     let mut with_extra = request_binding();
     with_extra["participant_ids"] = json!([agent()]);
     ensure!(
-        serde_json::from_value::<AgentSidecarEventExchangeBinding>(with_extra).is_err(),
+        serde_json::from_value::<SidecarEventExchangeBinding>(with_extra).is_err(),
         "request accepted an editable participant set"
     );
     Ok(())
 }
 
 pub fn run_sidecar_exchange_binding_closed_loop_vector() -> Result<()> {
-    let request: AgentSidecarEventExchangeBinding = serde_json::from_value(request_binding())?;
+    let request: SidecarEventExchangeBinding = serde_json::from_value(request_binding())?;
     request.validate_shape()?;
-    let response: AgentSidecarEventExchangeBinding = serde_json::from_value(response_binding())?;
+    let response: SidecarEventExchangeBinding = serde_json::from_value(response_binding())?;
     response.validate_shape()?;
     ensure!(
         response.request_event_id == Some(event_id(4)),
         "response lost accepted request identity"
     );
-    let close: AgentSidecarExchangeControl = serde_json::from_value(control())?;
+    let close: SidecarExchangeControl = serde_json::from_value(control())?;
     close.validate_shape()?;
     let mut invalid = control();
     invalid
         .as_object_mut()
         .ok_or_else(|| anyhow!("control not object"))?
         .remove("response_event_ids");
-    serde_json::from_value::<AgentSidecarExchangeControl>(invalid)?
+    serde_json::from_value::<SidecarExchangeControl>(invalid)?
         .validate_shape()
         .expect_err("terminal control requires response set");
     Ok(())
 }
 
 pub fn run_sidecar_exchange_projection_recovery_vector() -> Result<()> {
-    let delivered: AgentSidecarExchangeProjection = serde_json::from_value(projection())?;
+    let delivered: SidecarExchangeProjection = serde_json::from_value(projection())?;
     delivered.validate_shape()?;
     let mut responding = projection();
     responding["status"] = json!("responding");
     responding["user_facing_response_event_ids"] = json!([event_id(5)]);
-    serde_json::from_value::<AgentSidecarExchangeProjection>(responding)?.validate_shape()?;
+    serde_json::from_value::<SidecarExchangeProjection>(responding)?.validate_shape()?;
     let mut failed = projection();
     failed["status"] = json!("failed");
     failed["failure_reason_code"] = json!("agent_unavailable");
     failed["terminal_event_id"] = json!(event_id(6));
-    serde_json::from_value::<AgentSidecarExchangeProjection>(failed.clone())?.validate_shape()?;
+    serde_json::from_value::<SidecarExchangeProjection>(failed.clone())?.validate_shape()?;
     failed["user_facing_response_event_ids"] = json!([event_id(5)]);
-    serde_json::from_value::<AgentSidecarExchangeProjection>(failed)?
+    serde_json::from_value::<SidecarExchangeProjection>(failed)?
         .validate_shape()
         .expect_err("failed projection cannot echo a response");
     Ok(())
@@ -451,17 +411,16 @@ pub fn run_sidecar_exchange_binding_containment_vector() -> Result<()> {
 
 pub fn run_sidecar_context_locator_recovery_vector() -> Result<()> {
     let first: SidecarContextAttachPayload = serde_json::from_value(json!({
-        "sidecar_id": sidecar_id(), "source_context_ref": context(), "version": 1
+        "source_context_ref": context(), "version": 1
     }))?;
     first.validate()?;
     let second: SidecarContextAttachPayload = serde_json::from_value(json!({
-        "sidecar_id": sidecar_id(), "source_context_ref": context(),
+        "source_context_ref": context(),
         "version": 2, "predecessor_event_ref": event_id(7)
     }))?;
     second.validate()?;
     ensure!(
-        first.sidecar_id == second.sidecar_id
-            && first.source_context_ref == second.source_context_ref,
+        first.source_context_ref == second.source_context_ref,
         "context attachment chain crossed locators"
     );
     Ok(())
@@ -533,13 +492,13 @@ pub fn run_sidecar_non_disclosure_surface_matrix_vector() -> Result<()> {
     let mut value = view_state();
     value["public_export"] = json!(true);
     ensure!(
-        serde_json::from_value::<AgentSidecarViewState>(value).is_err(),
+        serde_json::from_value::<SidecarViewState>(value).is_err(),
         "private Sidecar view gained a public export field"
     );
     let mut binding = request_binding();
     binding["plaintext_scope"] = json!("realm");
     ensure!(
-        serde_json::from_value::<AgentSidecarEventExchangeBinding>(binding).is_err(),
+        serde_json::from_value::<SidecarEventExchangeBinding>(binding).is_err(),
         "private exchange binding gained a public scope field"
     );
     Ok(())
@@ -552,13 +511,8 @@ pub fn run_sidecar_revoke_fail_closed_vector() -> Result<()> {
         desired.contains(agent()) && !removed.contains(agent()),
         "revoked Agent stayed in desired roster"
     );
-    let pending: PendingSidecarAccessReconciliation = serde_json::from_value(json!({
-        "agent_id": agent(), "provisioning_phase": "mls_remove"
-    }))?;
-    ensure!(
-        serde_json::to_value(pending)?["provisioning_phase"] == "mls_remove",
-        "removal obligation was lost"
-    );
+    let readiness: SidecarAccessReadiness = serde_json::from_value(json!("epoch_update_required"))?;
+    ensure!(readiness == SidecarAccessReadiness::EpochUpdateRequired);
     Ok(())
 }
 
@@ -574,7 +528,7 @@ pub fn run_sidecar_explicit_publish_vector() -> Result<()> {
 }
 
 pub fn run_sidecar_accepted_request_identity_vector() -> Result<()> {
-    let response: AgentSidecarEventExchangeBinding = serde_json::from_value(response_binding())?;
+    let response: SidecarEventExchangeBinding = serde_json::from_value(response_binding())?;
     response.validate_shape()?;
     ensure!(
         response.request_event_id == Some(event_id(4)),

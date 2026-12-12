@@ -426,17 +426,12 @@ impl TestActorClient {
 
     /// Read the committed Realm stream from its retained floor to its head.
     /// Callers that still inspect the retired Seal JSON shape must migrate to
-    /// the `committed_events[]` and `RealmCommit` fields returned here.
-    pub async fn realm_committed_tail(&self, realm_id: &str) -> Result<Value> {
+    /// the `committed_events[]` and `StreamCommit` fields returned here.
+    pub async fn stream_committed_tail(&self, realm_id: &str) -> Result<Value> {
         let realm_id = RealmId::new(realm_id.to_owned())?;
         let outcome = self
             .sdk
-            .scan_commit_stream_to_head(
-                realm_id.clone(),
-                arkret_wire::CommitStreamRef::Realm { realm_id },
-                None,
-                1000,
-            )
+            .scan_commit_stream_to_head(arkret_wire::StreamRef::Realm { realm_id }, None, 1000)
             .await?;
         Ok(serde_json::to_value(outcome)?)
     }
@@ -510,21 +505,27 @@ impl TestActorClient {
         loop {
             if let Ok(item) = self.sdk.committed_event_get(event_id).await {
                 item.validate_shape()?;
-                if item.commit().realm_id == expected_realm {
+                if item
+                    .commit()
+                    .require_realm_id()
+                    .expect("Realm commit")
+                    .clone()
+                    == expected_realm
+                {
                     return Ok(item.commit().commit_id.to_string());
                 }
                 return Err(anyhow!("Event {event_id} committed in another Realm"));
             }
             if std::time::Instant::now() >= deadline {
                 return Err(anyhow!(
-                    "Event {event_id} has no accepted RealmCommit in {realm_id}"
+                    "Event {event_id} has no accepted StreamCommit in {realm_id}"
                 ));
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
     /// `ak.self.committed_event.read.get.v1`: the exact committed Event and
-    /// its RealmCommit as this caller may read them.
+    /// its StreamCommit as this caller may read them.
     pub async fn get_committed_event(&self, event_id: &EventId) -> Result<Value> {
         let item = self.sdk.committed_event_get(event_id).await?;
         item.validate_shape()?;
@@ -1056,7 +1057,7 @@ impl TestActorClient {
     /// Authors and submits an Event carrying explicit semantic causal edges.
     ///
     /// Author the signed producer Event. Commit order and admission authority
-    /// are resolved by the governing Station when it signs the RealmCommit.
+    /// are resolved by the governing Station when it signs the StreamCommit.
     pub async fn author_event(&self, realm_id: &str, kind: &str, payload: Value) -> Result<Event> {
         self.ensure_authority_for_kind(realm_id, kind).await?;
         let mut event = event_envelope_for_device(
@@ -1071,6 +1072,55 @@ impl TestActorClient {
         let (signing_seed, _) = event_signing_identity_for_device(&self.actor, &self.device_id);
         refresh_typed_event_proof_with_signing_seed(&mut event, signing_seed)?;
         Ok(event)
+    }
+
+    /// Sign both originals locally. The signed create determines the stream.
+    pub async fn sidecar_unit(
+        &self,
+        realm: &arkret_wire::RealmId,
+        strand: &arkret_wire::StrandId,
+        key: &str,
+    ) -> Result<arkret_models_collaboration::sidecar_operations::SidecarEnsureRequestBody> {
+        use arkret_wire::{EventKind, ScopeRef, SidecarId};
+        let (seed, _) = event_signing_identity_for_device(&self.actor, &self.device_id);
+        let sign = |kind: EventKind, scope, payload, refs| -> Result<Event> {
+            let mut event = event_envelope_for_device(
+                &self.actor,
+                &self.device_id,
+                &DidCoreId::new(self.service_id.clone())?,
+                realm.as_str(),
+                kind.as_str(),
+                payload,
+            );
+            event.scope_ref = scope;
+            event.semantic_refs = refs;
+            refresh_typed_event_proof_with_signing_seed(&mut event, seed)?;
+            Ok(event)
+        };
+        let create_event = sign(
+            EventKind::SidecarCreate,
+            ScopeRef::SidecarGenesis,
+            json!({
+                "source_realm_id":realm,"encryption_mode":"mls_required",
+                "encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"
+            }),
+            vec![],
+        )?;
+        let sidecar_id = SidecarId::from_event_id(&create_event.event_id);
+        let context_attach_event = sign(
+            EventKind::SidecarContextAttach,
+            ScopeRef::Sidecar { sidecar_id },
+            json!({"version":1,"source_context_ref":{"kind":"strand","strand_id":strand}}),
+            vec![SemanticRef::new(create_event.event_id.to_string(), "after")],
+        )?;
+        let request = arkret_models_collaboration::sidecar_operations::SidecarEnsureRequestBody {
+            create_event,
+            context_attach_event,
+            idempotency_key: arkret_wire::IdempotencyKey::new(key.to_owned())
+                .map_err(anyhow::Error::msg)?,
+        };
+        request.validate_shape()?;
+        Ok(request)
     }
 
     /// Author and submit one actor-private `ak.read_cursor.advance`.

@@ -63,7 +63,7 @@ fn accepted_presence(
             .unwrap(),
         product_authority: None,
         call_invitation: None,
-        authority_commit_id: arkret_wire::RealmCommitId::from_digest([41; 32]),
+        authority_commit_id: arkret_wire::StreamCommitId::from_digest([41; 32]),
 
         domain: Box::new(SignalSequenceDomain {
             sender_actor_id: actor(),

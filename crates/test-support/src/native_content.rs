@@ -28,9 +28,25 @@ pub async fn root_context(
         anyhow::bail!("content group original withheld");
     };
     group.verify_installed_historical_base(current, reference)?;
-    if matches!(group.scope(), arkret::ScopeRef::Sidecar { .. }) {
+    if let arkret::ScopeRef::Sidecar { sidecar_id } = group.scope() {
+        let creation = source.committed_event_get(&sidecar_id.event_id()).await?;
+        let arkret::CommittedEventView::Full(create) = creation.value()? else {
+            anyhow::bail!("Sidecar creation original withheld");
+        };
+        create.validate_shape()?;
+        ensure!(
+            create.event.kind == arkret::EventKind::SidecarCreate
+                && create.event.event_id == sidecar_id.event_id()
+                && create.commit.stream_ref.scope_ref() == *group.scope()
+                && create.commit.stream_position == 0,
+            "wrong Sidecar creation"
+        );
+        let payload: arkret_models_collaboration::events_payloads::sidecar::SidecarCreatePayload =
+            serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
+        payload.validate()?;
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            realm_id: group.scope().realm_id().clone(),
+            installation_nonce: None,
+            full_manifest_digest: None,
             effective_scope: group.scope().clone(),
             mls_group_id: group.scope().canonical_mls_group_id()?,
             target_commit_event_ref: reference.clone(),
@@ -57,6 +73,7 @@ pub async fn root_context(
             &pages,
             &request,
             group.group_ciphersuite_canonical_id()?,
+            payload.encryption_mode,
         )?;
         source.check_session()?;
         return Ok(context);
@@ -92,7 +109,7 @@ pub async fn root_context(
         };
         original = previous.event.clone();
     };
-    let realm = group.scope().realm_id();
+    let realm = group.scope().require_realm_id()?;
     let create_ref = EventId::from_digest(
         realm.digest_suite_code().digest_suite(),
         realm.digest_bytes(),
@@ -131,9 +148,9 @@ async fn shared_root_context(
     reference: &EventId,
 ) -> Result<ContentRootContext> {
     let scope = group.scope();
-    let realm = scope.realm_id();
+    let realm = scope.require_realm_id()?;
     let snapshot = source
-        .snapshot_head(realm)
+        .snapshot_head(&arkret_wire::StreamRef::from_scope(scope, None)?)
         .await
         .context("read the member's accepted Realm state")?;
     let current: arkret_wire::MlsGroupValue = snapshot

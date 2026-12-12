@@ -8,7 +8,7 @@ use crate::scenarios::native_operation_contracts::realm_invite_links as links;
 async fn submit(
     author: &Member,
     prepared: &admission::PreparedAdmission,
-) -> Result<Option<arkret_wire::RealmCommit>> {
+) -> Result<Option<arkret_wire::StreamCommit>> {
     membership_outcome(send_membership(author, prepared).await?, prepared)
 }
 
@@ -29,7 +29,7 @@ async fn competing_outcome(
     author: &Member,
     prepared: &admission::PreparedAdmission,
     response: crate::harness::RecordedResponse,
-) -> Result<Option<arkret_wire::RealmCommit>> {
+) -> Result<Option<arkret_wire::StreamCommit>> {
     if response.status == reqwest::StatusCode::SERVICE_UNAVAILABLE {
         let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
         ensure!(problem.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable));
@@ -42,7 +42,7 @@ async fn competing_outcome(
 fn membership_outcome(
     response: crate::harness::RecordedResponse,
     prepared: &admission::PreparedAdmission,
-) -> Result<Option<arkret_wire::RealmCommit>> {
+) -> Result<Option<arkret_wire::StreamCommit>> {
     if response.status.is_client_error() {
         let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
         ensure!(
@@ -202,7 +202,7 @@ impl<'a> EntryGate<'a> {
         use arkret_models_collaboration::governance::membership_invite::JoinGateProof;
         let created_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
         let mut claim: JoinGateProof = serde_json::from_value(json!({
-            "gate_id":"member-credential","kind":"claim_required","realm_id":original.realm_id,
+            "gate_id":"member-credential","kind":"claim_required","realm_id":original.require_realm_id().expect("Realm event"),
             "applicant_actor_id":applicant.actor,"policy_digest":self.policy_digest,
             "created_at":arkret_canonical::format_timestamp_canonical(created_at),"issuer_id":self.station.service_id(),"claims":["member"],"proofs":[]
         }))?;
@@ -229,7 +229,11 @@ impl<'a> EntryGate<'a> {
         payload["gate_proofs"] = json!([claim]);
         applicant
             .client
-            .author_event(original.realm_id.as_str(), original.kind.as_str(), payload)
+            .author_event(
+                original.scope_ref.require_realm_id()?.as_str(),
+                original.kind.as_str(),
+                payload,
+            )
             .await
     }
 }
@@ -269,7 +273,7 @@ async fn competing_link(
 ) -> Result<(
     usize,
     admission::PreparedAdmission,
-    arkret_wire::RealmCommit,
+    arkret_wire::StreamCommit,
 )> {
     let g = gate.station;
     links::publish_link_preview_policy(owner, realm).await?;

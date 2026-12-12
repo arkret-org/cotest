@@ -8,7 +8,7 @@ use super::*;
 struct VerifiedDecryptor<'a> {
     group: &'a arkret::ArkretMlsGroup,
     state: &'a EventId,
-    head: &'a arkret_wire::RealmCommitId,
+    head: &'a arkret_wire::StreamCommitId,
     replay: std::sync::Mutex<arkret::AeadNonceReplayTracker>,
 }
 
@@ -411,7 +411,7 @@ fn envelope(
     realm: &RealmId,
     state_ref: &EventId,
     group: &mut arkret::ArkretMlsGroup,
-    head: &arkret_wire::RealmCommitId,
+    head: &arkret_wire::StreamCommitId,
     state: PresenceState,
     sequence: u64,
 ) -> Result<SignalEnvelope> {
@@ -425,7 +425,6 @@ fn envelope(
     let sent_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let expires_at = sent_at + chrono::Duration::seconds(30);
     let binding = SignalAeadBinding {
-        realm_id: realm,
         scope_ref: &scope,
         sender_actor_id: &actor,
         sender_device_id: None,
@@ -456,7 +455,6 @@ fn envelope(
     )?)?;
     ensure!(restored.signal_nonce_counter() == group.signal_nonce_counter());
     let mut signal = SignalEnvelope {
-        realm_id: realm.clone(),
         scope_ref: scope,
         sender_actor_id: actor,
         sender_device_id: None,

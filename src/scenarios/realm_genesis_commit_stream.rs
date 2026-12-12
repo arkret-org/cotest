@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::authority_commit::{
     OrdinaryRealmBootstrapUnitSubmission, SelfAuthoritySubmitRequestBody,
 };
-use arkret_wire::{CommitStreamRef, RealmId, StreamScanResponseBody};
+use arkret_wire::{RealmId, StreamRef, StreamScanResponseBody};
 use serde_json::{Value, json};
 
 use crate::harness::TestActorClient;
@@ -16,8 +16,7 @@ async fn scan(client: &TestActorClient, realm_id: &RealmId) -> Result<StreamScan
     let result = client
         .sdk()
         .scan_commit_stream_tail(
-            realm_id.clone(),
-            CommitStreamRef::Realm {
+            StreamRef::Realm {
                 realm_id: realm_id.clone(),
             },
             None,
@@ -38,7 +37,7 @@ fn assert_chain(scan: &StreamScanResponseBody, realm_id: &RealmId) -> Result<()>
             .context("creator's own Event was withheld")?;
         ensure!(
             commit.stream_ref
-                == CommitStreamRef::Realm {
+                == StreamRef::Realm {
                     realm_id: realm_id.clone()
                 },
             "founding Commit left its Realm stream"

@@ -56,7 +56,7 @@ pub(super) async fn remove_old_leaf(
     let event = member
         .client
         .author_event(
-            genesis.event.realm_id.as_str(),
+            genesis.event.require_realm_id()?.as_str(),
             EventKind::MlsCommit.as_str(),
             serde_json::to_value(payload)?,
         )
@@ -197,7 +197,7 @@ pub(super) async fn verify(
     let id = remove.event.event_id.to_string();
     let (admission, event, commit): (CommittedEventRef, Value, Value) = query(database, move |db| {
         let row = db.query_one("SELECT h.first_source,e.envelope,c.commit_json FROM content_endpoint_admission_history h
-            CROSS JOIN canonical_events e JOIN realm_commits c ON c.event_pk=e.pk WHERE h.effective_scope=$1
+            CROSS JOIN canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE h.effective_scope=$1
             AND h.binding->'actor_id'=$2 AND e.envelope->>'event_id'=$3 AND e.state='committed'", &[&scope,&subject,&id])?;
         Ok((serde_json::from_value(row.get(0))?,row.get(1),row.get(2)))
     }).await?;

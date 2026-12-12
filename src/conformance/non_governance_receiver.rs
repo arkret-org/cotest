@@ -1,11 +1,11 @@
 //! `ak.vector.federation.non_governance_receiver_trusts_governance_commit.v1`
 //! — a committed-Event consumer that does not govern the Realm relies on the
-//! governance `RealmCommit` for a foreign human device (`federation.md` §3,
+//! governance `StreamCommit` for a foreign human device (`federation.md` §3,
 //! decision 0107 §6).
 //!
 //! A `committed_replication` member Station and an invite delivery receiver
 //! check exactly three things: the producer proof is self-consistent, the
-//! RealmCommit is validly signed by the governance Station that the verified
+//! StreamCommit is validly signed by the governance Station that the verified
 //! genesis/handoff chain names for its generation, and the ref / position /
 //! `previous_commit_ref` continuity holds. They never resolve or fetch a
 //! foreign human device key. A producer whose Account the receiver hosts is
@@ -38,12 +38,12 @@ use arkret_models_collaboration::events_payloads::{
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
-    AccountDeviceProducer, AccountId, ActorId, Base64UrlString, CommitStreamHead, CommitStreamRef,
+    AccountDeviceProducer, AccountId, ActorId, Base64UrlString, CommitStreamHead,
     DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, Did,
     DidCoreId, DidKey, DidUrl, ErrorCode, Event, EventAdmissionSubmission, EventId, EventKind,
     Hash, RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
-    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmCommit, RealmCommitAuthorityRef,
-    RealmCommitId, RealmId, RealmSnapshotId, ScopeRef, project_did_to_core_id,
+    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef,
+    StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
@@ -225,7 +225,7 @@ struct LocalDevice {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeySource {
-    /// No device key was resolved: the governance RealmCommit vouches.
+    /// No device key was resolved: the governance StreamCommit vouches.
     GovernanceCommit,
     /// The receiver hosts the producer's Account and verified the proof
     /// against its own PCR.
@@ -241,7 +241,7 @@ struct Receiver {
     authority: VerifiedRealmAuthority,
     governance_keys: RealmAuthorityKeyMap,
     local_pcr: Vec<LocalDevice>,
-    head: (RealmCommitId, u64),
+    head: (StreamCommitId, u64),
     replicas: Vec<EventId>,
     deliveries: Vec<EventId>,
 }
@@ -252,13 +252,14 @@ impl Receiver {
     }
 
     /// The `federation.md` §3 non-governance rule for one committed Event.
-    fn verify_committed(&self, event: &Event, commit: &RealmCommit) -> Result<KeySource> {
+    fn verify_committed(&self, event: &Event, commit: &StreamCommit) -> Result<KeySource> {
         // Continuity: exact ref, own Realm stream, next position, predecessor.
         ensure!(
             commit.event_ref == event.event_id
-                && commit.realm_id == *self.authority.realm_id()
+                && commit.require_realm_id().expect("Realm commit").clone()
+                    == *self.authority.realm_id()
                 && commit.stream_ref
-                    == CommitStreamRef::Realm {
+                    == StreamRef::Realm {
                         realm_id: self.authority.realm_id().clone(),
                     }
                 && commit.stream_position == self.head.1 + 1
@@ -328,7 +329,7 @@ impl Receiver {
     fn receive_invite(
         &mut self,
         invite_event: &Event,
-        invite_commit: &RealmCommit,
+        invite_commit: &StreamCommit,
     ) -> Result<KeySource> {
         ensure!(
             invite_event.kind == EventKind::InviteCreate,
@@ -351,7 +352,7 @@ struct World {
     key_b: SigningKey,
     bundle: RealmAuthorityBundle,
     handoff_id: RealmAuthorityHandoffId,
-    head: (RealmCommitId, u64),
+    head: (StreamCommitId, u64),
     foreign_account: AccountId,
     local_account: AccountId,
 }
@@ -387,24 +388,23 @@ impl World {
             start,
         )?;
         let realm_id = RealmId::from_event_id(&genesis_event.event_id);
-        let stream = CommitStreamRef::Realm {
+        let stream = StreamRef::Realm {
             realm_id: realm_id.clone(),
         };
         let genesis_commit = seal_commit(
-            RealmCommit {
-                commit_id: RealmCommitId::from_digest([0x01; 32]),
-                realm_id: realm_id.clone(),
+            StreamCommit {
+                commit_id: StreamCommitId::from_digest([0x01; 32]),
                 stream_ref: stream.clone(),
                 stream_position: 0,
                 previous_commit_ref: None,
                 event_ref: genesis_event.event_id.clone(),
                 governance_generation: 0,
-                authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
                     genesis_event.event_id.clone(),
                 ),
                 committed_at: start,
                 producer_signer_fact_digest: None,
-                signature: placeholder_signature(DetachedSignatureContext::RealmCommit)?,
+                signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
             },
             STATION_A,
             &key_a,
@@ -428,20 +428,19 @@ impl World {
             start + Duration::seconds(1),
         )?;
         let change_commit = seal_commit(
-            RealmCommit {
-                commit_id: RealmCommitId::from_digest([0x02; 32]),
-                realm_id: realm_id.clone(),
+            StreamCommit {
+                commit_id: StreamCommitId::from_digest([0x02; 32]),
                 stream_ref: stream.clone(),
                 stream_position: 1,
                 previous_commit_ref: Some(genesis_commit.commit_id.clone()),
                 event_ref: change_event.event_id.clone(),
                 governance_generation: 0,
-                authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+                authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
                     genesis_event.event_id.clone(),
                 ),
                 committed_at: start + Duration::seconds(1),
                 producer_signer_fact_digest: None,
-                signature: placeholder_signature(DetachedSignatureContext::RealmCommit)?,
+                signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
             },
             STATION_A,
             &key_a,
@@ -634,7 +633,7 @@ impl World {
 
     /// The Commit the current governance Station (generation 1) makes for
     /// `event` at the next stream position.
-    fn governance_commit(&self, event: &Event) -> Result<RealmCommit> {
+    fn governance_commit(&self, event: &Event) -> Result<StreamCommit> {
         self.commit_signed_by(event, STATION_B, &self.key_b)
     }
 
@@ -643,22 +642,21 @@ impl World {
         event: &Event,
         station: &str,
         key: &SigningKey,
-    ) -> Result<RealmCommit> {
+    ) -> Result<StreamCommit> {
         seal_commit(
-            RealmCommit {
-                commit_id: RealmCommitId::from_digest([0x03; 32]),
-                realm_id: self.realm_id.clone(),
-                stream_ref: CommitStreamRef::Realm {
+            StreamCommit {
+                commit_id: StreamCommitId::from_digest([0x03; 32]),
+                stream_ref: StreamRef::Realm {
                     realm_id: self.realm_id.clone(),
                 },
                 stream_position: self.head.1 + 1,
                 previous_commit_ref: Some(self.head.0.clone()),
                 event_ref: event.event_id.clone(),
                 governance_generation: 1,
-                authority_ref: RealmCommitAuthorityRef::Handoff(self.handoff_id.clone()),
+                authority_ref: StreamCommitAuthorityRef::Handoff(self.handoff_id.clone()),
                 committed_at: self.start + Duration::seconds(11),
                 producer_signer_fact_digest: None,
-                signature: placeholder_signature(DetachedSignatureContext::RealmCommit)?,
+                signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
             },
             station,
             key,
@@ -691,7 +689,7 @@ impl World {
         );
 
         let mut orphan = commit;
-        orphan.previous_commit_ref = Some(RealmCommitId::from_digest([0x09; 32]));
+        orphan.previous_commit_ref = Some(StreamCommitId::from_digest([0x09; 32]));
         let orphan = seal_commit(orphan, STATION_B, &self.key_b)?;
         let mut receiver = self.receiver()?;
         ensure!(
@@ -705,7 +703,7 @@ impl World {
     }
 }
 
-fn replication_body(event: &Event, commit: &RealmCommit) -> Result<Value> {
+fn replication_body(event: &Event, commit: &StreamCommit) -> Result<Value> {
     Ok(json!({
         "branch": "committed_replication",
         "replications": [{
@@ -792,7 +790,7 @@ fn execute_variant(world: &World, name: &str) -> Result<Value> {
     }
 }
 
-fn replicate(world: &World, event: &Event, commit: &RealmCommit) -> Result<Value> {
+fn replicate(world: &World, event: &Event, commit: &StreamCommit) -> Result<Value> {
     let mut receiver = world.receiver()?;
     match receiver.replicate(&replication_body(event, commit)?) {
         Ok(sources) => {
@@ -883,8 +881,8 @@ fn placeholder_signature(context: DetachedSignatureContext) -> Result<DetachedOb
 
 /// Seal a Commit the way the verifier reconstructs it: the unsigned
 /// projection is the object without its `signature` member.
-fn seal_commit(mut commit: RealmCommit, station: &str, key: &SigningKey) -> Result<RealmCommit> {
-    commit.commit_id = RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+fn seal_commit(mut commit: StreamCommit, station: &str, key: &SigningKey) -> Result<StreamCommit> {
+    commit.commit_id = StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
         &arkret_canonical::canonical_json_bytes(&unsigned_value(
             &commit,
             &["commit_id", "signature"],
@@ -892,7 +890,7 @@ fn seal_commit(mut commit: RealmCommit, station: &str, key: &SigningKey) -> Resu
     ));
     commit.signature = sign_detached_object(
         &unsigned_value(&commit, &["signature"])?,
-        DetachedSignatureContext::RealmCommit,
+        DetachedSignatureContext::StreamCommit,
         method(station)?,
         commit.committed_at,
         key,

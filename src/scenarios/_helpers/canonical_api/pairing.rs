@@ -284,7 +284,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         super::super::super::mls_lifecycle_live::accepted_full_view(&client, &event_id).await?;
     ensure!(
         view.event == approval.authorize_event.event
-            && view.event.realm_id == original.pcr_realm_id,
+            && view.event.require_realm_id()? == original.pcr_realm_id,
         "paired device did not read the byte-identical accepted PCR Event"
     );
     let payload = &view.event.payload;

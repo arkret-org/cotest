@@ -11,8 +11,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
 use arkret_identifiers::{
-    DidCoreId, EventId, KeypackageClaimId, MlsWelcomeDeliveryId, RealmAuthorityHandoffId,
-    RealmCommitId, RealmId, RealmSnapshotId, SidecarId,
+    DidCoreId, EventId, KeypackageClaimId, MlsWelcomeDeliveryId, RealmAuthorityHandoffId, RealmId,
+    RealmSnapshotId, StreamCommitId,
 };
 use arkret_models_collaboration::events_payloads::{
     RealmCreatePayload, RealmGenesis, RealmPurpose,
@@ -25,13 +25,13 @@ use arkret_state::{
 };
 use arkret_wire::{
     ActorId, AuthoritySubmitRequestBody, AuthoritySubmitResponseBody, Base64UrlString,
-    CommitStreamHead, CommitStreamRef, CommittedEventRef, DetachedObjectSignature,
-    DetachedSignatureAlgorithm, DetachedSignatureContext, DidUrl, Event, EventAdmissionSubmission,
-    EventKind, Hash, HistoryAccess, MlsCommitSubmission, MlsWelcomeDelivery,
-    MlsWelcomeRecipientEndpoint, RealmAuthorityBundle, RealmAuthorityBundleRequestBody,
-    RealmAuthorityCurrentAssertion, RealmAuthorityHandoff, RealmAuthorityTransition, RealmCommit,
-    RealmCommitAuthorityRef, RealmStateSnapshot, ReasonCode, RetentionAndHistoryFloor, ScopeRef,
-    StreamScanRequestBody, UuidV7, project_did_to_core_id,
+    CommitStreamHead, CommittedEventRef, DetachedObjectSignature, DetachedSignatureAlgorithm,
+    DetachedSignatureContext, DidUrl, EndpointId, Event, EventAdmissionSubmission, EventKind, Hash,
+    HistoryAccess, MlsCommitSubmission, MlsWelcomeDelivery, RealmAuthorityBundle,
+    RealmAuthorityBundleRequestBody, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
+    RealmAuthorityTransition, RealmStateSnapshot, ReasonCode, RetentionAndHistoryFloor, ScopeRef,
+    StreamCommit, StreamCommitAuthorityRef, StreamRef, StreamScanRequestBody, UuidV7,
+    project_did_to_core_id,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
@@ -97,25 +97,24 @@ struct DeclaredCommit {
     declared_id: String,
     declared_previous: Option<String>,
     stream_position: u64,
-    commit_id: RealmCommitId,
-    previous_commit_ref: Option<RealmCommitId>,
+    commit_id: StreamCommitId,
+    previous_commit_ref: Option<StreamCommitId>,
 }
 
 #[derive(Clone, Debug)]
 struct DeclaredStream {
-    realm_id: RealmId,
-    stream_ref: CommitStreamRef,
+    stream_ref: StreamRef,
     scope_ref: ScopeRef,
     commits: Vec<DeclaredCommit>,
 }
 
 /// Synthetic ID for locally constructed shape-only candidates.
 /// Normative fixture IDs are parsed directly and never rewritten.
-fn synthetic_commit_id(declared: &str) -> RealmCommitId {
+fn synthetic_commit_id(declared: &str) -> StreamCommitId {
     let mut hasher = Sha256::new();
     hasher.update(b"cotest-authority-commit-fixture-id-v1");
     hasher.update(declared.as_bytes());
-    RealmCommitId::from_digest(hasher.finalize().into())
+    StreamCommitId::from_digest(hasher.finalize().into())
 }
 
 fn parse_independent_streams(fixture: &Value) -> Result<Vec<DeclaredStream>> {
@@ -130,34 +129,8 @@ fn parse_independent_streams(fixture: &Value) -> Result<Vec<DeclaredStream>> {
     let mut streams = Vec::with_capacity(declared.len());
     for entry in declared {
         let stream_value = required_field(entry, "stream_ref")?;
-        let realm_id = RealmId::new(required_str(stream_value, "realm_id")?.to_owned())
-            .map_err(|error| anyhow!("fixture realm_id is not a typed Realm id: {error}"))?;
-        let (stream_ref, scope_ref) = match required_str(stream_value, "kind")? {
-            "realm" => (
-                CommitStreamRef::Realm {
-                    realm_id: realm_id.clone(),
-                },
-                ScopeRef::Realm {
-                    realm_id: realm_id.clone(),
-                },
-            ),
-            "sidecar" => {
-                let sidecar_id =
-                    SidecarId::new(required_str(stream_value, "sidecar_id")?.to_owned())
-                        .map_err(|error| anyhow!("fixture sidecar_id is not typed: {error}"))?;
-                (
-                    CommitStreamRef::Sidecar {
-                        realm_id: realm_id.clone(),
-                        sidecar_id: sidecar_id.clone(),
-                    },
-                    ScopeRef::Sidecar {
-                        realm_id: realm_id.clone(),
-                        sidecar_id,
-                    },
-                )
-            }
-            other => bail!("unknown declared commit stream kind {other}"),
-        };
+        let stream_ref: StreamRef = serde_json::from_value(stream_value.clone())?;
+        let scope_ref = stream_ref.scope_ref();
 
         let mut commits = Vec::new();
         for commit in required_field(entry, "commits")?
@@ -170,10 +143,10 @@ fn parse_independent_streams(fixture: &Value) -> Result<Vec<DeclaredStream>> {
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             commits.push(DeclaredCommit {
-                commit_id: RealmCommitId::new(declared_id.clone())?,
+                commit_id: StreamCommitId::new(declared_id.clone())?,
                 previous_commit_ref: declared_previous
                     .clone()
-                    .map(RealmCommitId::new)
+                    .map(StreamCommitId::new)
                     .transpose()?,
                 declared_id,
                 declared_previous,
@@ -185,7 +158,6 @@ fn parse_independent_streams(fixture: &Value) -> Result<Vec<DeclaredStream>> {
             "a declared stream must carry at least its genesis commit"
         );
         streams.push(DeclaredStream {
-            realm_id,
             stream_ref,
             scope_ref,
             commits,
@@ -222,7 +194,7 @@ fn verify_declared_single_chain_per_stream(streams: &[DeclaredStream]) -> Result
 fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<()> {
     let realm_ids = streams
         .iter()
-        .map(|stream| stream.realm_id.as_str())
+        .filter_map(|stream| stream.stream_ref.realm_id())
         .collect::<std::collections::BTreeSet<_>>();
     ensure!(
         realm_ids.len() == 2,
@@ -232,8 +204,8 @@ fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<
     let mut kinds = std::collections::BTreeSet::new();
     for stream in streams {
         kinds.insert(match stream.stream_ref {
-            CommitStreamRef::Realm { .. } => "realm",
-            CommitStreamRef::Sidecar { .. } => "sidecar",
+            StreamRef::Realm { .. } => "realm",
+            StreamRef::Sidecar { .. } => "sidecar",
             _ => bail!("the fixture declared an unknown commit stream kind"),
         });
         ensure!(
@@ -315,19 +287,18 @@ fn commit_for(
     event: &Event,
     generation: u64,
     authority_did: &str,
-) -> Result<RealmCommit> {
-    Ok(RealmCommit {
+) -> Result<StreamCommit> {
+    Ok(StreamCommit {
         commit_id: declared.commit_id.clone(),
-        realm_id: stream.realm_id.clone(),
         stream_ref: stream.stream_ref.clone(),
         stream_position: declared.stream_position,
         previous_commit_ref: declared.previous_commit_ref.clone(),
         event_ref: event.event_id.clone(),
         governance_generation: generation,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(event.event_id.clone()),
         committed_at: fixed_time(1),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, authority_did)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, authority_did)?,
     })
 }
 
@@ -342,7 +313,7 @@ fn verify_declared_streams_commit(streams: &[DeclaredStream]) -> Result<()> {
             let commit = commit_for(stream, declared, &event, 0, OLD_AUTHORITY_DID)?;
             commit
                 .validate_shape()
-                .map_err(|error| anyhow!("declared commit is not a valid RealmCommit: {error}"))?;
+                .map_err(|error| anyhow!("declared commit is not a valid StreamCommit: {error}"))?;
             match store.append(&event, commit.clone()) {
                 Ok(AppendOutcome::Committed(_)) => {}
                 other => bail!("declared commit was not accepted: {other:?}"),
@@ -462,7 +433,8 @@ fn verify_forked_position_is_rejected(streams: &[DeclaredStream]) -> Result<()> 
     let mut fork = first;
     fork.commit_id = synthetic_commit_id("cotest-fork-of-position-one");
     fork.event_ref = fork_event.event_id.clone();
-    fork.authority_ref = RealmCommitAuthorityRef::GenesisOrChangeEvent(fork_event.event_id.clone());
+    fork.authority_ref =
+        StreamCommitAuthorityRef::GenesisOrChangeEvent(fork_event.event_id.clone());
     ensure!(
         matches!(
             store.append(&fork_event, fork),
@@ -476,16 +448,16 @@ fn verify_forked_position_is_rejected(streams: &[DeclaredStream]) -> Result<()> 
 fn verify_cross_stream_predecessor_is_rejected(streams: &[DeclaredStream]) -> Result<()> {
     let realm_stream = streams
         .iter()
-        .find(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .find(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .ok_or_else(|| anyhow!("the fixture must declare a Realm stream"))?;
     let other_realm_stream = streams
         .iter()
-        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .filter(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .nth(1)
         .ok_or_else(|| anyhow!("the fixture must declare a second Realm stream"))?;
 
     let realm_event = producer_event(realm_stream, 121)?;
-    let realm_commit = commit_for(
+    let stream_commit = commit_for(
         realm_stream,
         &realm_stream.commits[0],
         &realm_event,
@@ -501,16 +473,16 @@ fn verify_cross_stream_predecessor_is_rejected(streams: &[DeclaredStream]) -> Re
         OLD_AUTHORITY_DID,
     )?;
     other_commit.stream_position = 1;
-    other_commit.previous_commit_ref = Some(realm_commit.commit_id.clone());
+    other_commit.previous_commit_ref = Some(stream_commit.commit_id.clone());
 
     ensure!(
-        other_commit.validate_successor_of(&realm_commit).is_err(),
+        other_commit.validate_successor_of(&stream_commit).is_err(),
         "a predecessor in another independent stream must be rejected"
     );
 
     let store = MemoryAuthorityCommitStore::default();
     store
-        .append(&realm_event, realm_commit)
+        .append(&realm_event, stream_commit)
         .map_err(|error| anyhow!("realm genesis commit rejected: {error}"))?;
     ensure!(
         matches!(
@@ -538,7 +510,6 @@ fn verify_scan_walks_one_stream_only(streams: &[DeclaredStream]) -> Result<()> {
 
     for stream in streams {
         let request = StreamScanRequestBody {
-            realm_id: stream.realm_id.clone(),
             stream_ref: stream.stream_ref.clone(),
             direction: arkret_wire::StreamScanDirection::After(None),
             limit: 1000,
@@ -569,8 +540,7 @@ fn verify_scan_walks_one_stream_only(streams: &[DeclaredStream]) -> Result<()> {
 fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
     let realm_id = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x41; 32]));
     let stream = DeclaredStream {
-        realm_id: realm_id.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         scope_ref: ScopeRef::Realm { realm_id },
@@ -582,7 +552,7 @@ fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
         .as_object()
         .ok_or_else(|| anyhow!("an Event must serialize as an object"))?;
 
-    // The ordering vocabulary is read off the RealmCommit type itself rather
+    // The ordering vocabulary is read off the StreamCommit type itself rather
     // than restated here, so a member added to the commit can never silently
     // become legal on a producer Event.
     let commit_keys = commit_member_names()?;
@@ -592,7 +562,7 @@ fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
         }
         ensure!(
             !event_keys.contains_key(member),
-            "a producer Event must not carry the RealmCommit member {member}"
+            "a producer Event must not carry the StreamCommit member {member}"
         );
         let mut tampered = encoded.clone();
         tampered
@@ -609,25 +579,24 @@ fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
 
 fn commit_member_names() -> Result<Vec<String>> {
     let realm_id = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x42; 32]));
-    let commit = RealmCommit {
+    let commit = StreamCommit {
         commit_id: synthetic_commit_id("cotest-member-probe"),
-        realm_id: realm_id.clone(),
-        stream_ref: CommitStreamRef::Realm { realm_id },
+        stream_ref: StreamRef::Realm { realm_id },
         stream_position: 0,
         previous_commit_ref: None,
         event_ref: EventId::from_digest(DigestSuite::Sha256, [0x43; 32]),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(EventId::from_digest(
             DigestSuite::Sha256,
             [0x44; 32],
         )),
         committed_at: fixed_time(0),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, OLD_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, OLD_AUTHORITY_DID)?,
     };
     Ok(serde_json::to_value(commit)?
         .as_object()
-        .ok_or_else(|| anyhow!("a RealmCommit must serialize as an object"))?
+        .ok_or_else(|| anyhow!("a StreamCommit must serialize as an object"))?
         .keys()
         .cloned()
         .collect())
@@ -638,8 +607,7 @@ fn commit_member_names() -> Result<Vec<String>> {
 fn verify_event_commit_submission_is_the_only_event_dto() -> Result<()> {
     let realm_id = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x45; 32]));
     let stream = DeclaredStream {
-        realm_id: realm_id.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         scope_ref: ScopeRef::Realm { realm_id },
@@ -717,98 +685,40 @@ struct AuthorityFixture {
     streams: Vec<DeclaredStream>,
 }
 
-/// Re-root the declared streams at `realm_id`, keeping each Sidecar
-/// id and the declared commit chain intact.
-fn reroot_streams(streams: &[DeclaredStream], realm_id: &RealmId) -> Result<Vec<DeclaredStream>> {
-    let home = &streams
-        .first()
-        .ok_or_else(|| anyhow!("fixture has no primary Realm"))?
-        .realm_id;
-    streams
-        .iter()
-        .filter(|stream| &stream.realm_id == home)
-        .map(|stream| {
-            let (stream_ref, scope_ref) = match &stream.stream_ref {
-                CommitStreamRef::Realm { .. } => (
-                    CommitStreamRef::Realm {
-                        realm_id: realm_id.clone(),
-                    },
-                    ScopeRef::Realm {
-                        realm_id: realm_id.clone(),
-                    },
-                ),
-                CommitStreamRef::Sidecar { sidecar_id, .. } => (
-                    CommitStreamRef::Sidecar {
-                        realm_id: realm_id.clone(),
-                        sidecar_id: sidecar_id.clone(),
-                    },
-                    ScopeRef::Sidecar {
-                        realm_id: realm_id.clone(),
-                        sidecar_id: sidecar_id.clone(),
-                    },
-                ),
-                _ => bail!("the fixture declared an unknown commit stream kind"),
-            };
-            Ok(DeclaredStream {
-                realm_id: realm_id.clone(),
-                stream_ref,
-                scope_ref,
-                commits: stream.commits.clone(),
-            })
-        })
-        .collect()
-}
-
 fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixture> {
-    // `ak.realm.create` uses the genesis scope, so the Realm id is derived from
-    // the create Event itself. Every stream below is re-rooted at that Realm.
     let genesis_event = signed_event(genesis_create_event()?)?;
-    let realm_id = genesis_event.realm_id.clone();
-    let mut streams = reroot_streams(declared, &realm_id)?;
-    // The independent-ordering vector spans two Realms. The handoff instead
-    // needs three distinct heads owned by the single migrating Realm.
-    let sidecar_id = SidecarId::from_event_id(&EventId::from_digest(
-        DigestSuite::Sha256,
-        Sha256::digest(b"cotest-private-handoff-sidecar").into(),
-    ));
-    let commit_id = synthetic_commit_id("cotest-private-handoff-sidecar-genesis");
-    streams.push(DeclaredStream {
-        realm_id: realm_id.clone(),
-        stream_ref: CommitStreamRef::Sidecar {
+    let realm_id = genesis_event.require_realm_id()?;
+    // A project handoff exports only streams governed by the migrating Realm.
+    // The owner's private stream remains at the home Station.
+    let primary = declared
+        .iter()
+        .find(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
+        .ok_or_else(|| anyhow!("fixture has no primary Realm"))?;
+    let streams = vec![DeclaredStream {
+        stream_ref: StreamRef::Realm {
             realm_id: realm_id.clone(),
-            sidecar_id: sidecar_id.clone(),
         },
-        scope_ref: ScopeRef::Sidecar {
-            realm_id: realm_id.clone(),
-            sidecar_id,
-        },
-        commits: vec![DeclaredCommit {
-            declared_id: commit_id.to_string(),
-            declared_previous: None,
-            stream_position: 0,
-            commit_id,
-            previous_commit_ref: None,
-        }],
-    });
+        scope_ref: ScopeRef::realm(realm_id.clone()),
+        commits: primary.commits.clone(),
+    }];
     let realm_stream = streams
         .iter()
-        .find(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .find(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .ok_or_else(|| anyhow!("the fixture must declare a Realm stream"))?;
     let realm_stream_ref = realm_stream.stream_ref.clone();
-    let genesis_commit = RealmCommit {
+    let genesis_commit = StreamCommit {
         commit_id: synthetic_commit_id("cotest-genesis-commit"),
-        realm_id: realm_id.clone(),
         stream_ref: realm_stream_ref.clone(),
         stream_position: 0,
         previous_commit_ref: None,
         event_ref: genesis_event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
             genesis_event.event_id.clone(),
         ),
         committed_at: fixed_time(1),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, OLD_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, OLD_AUTHORITY_DID)?,
     };
 
     let change_event = signed_event(arkret_wire::test_support::raw_event_for_actor_at(
@@ -826,20 +736,19 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?,
         fixed_time(10),
     )?)?;
-    let change_commit = RealmCommit {
+    let change_commit = StreamCommit {
         commit_id: synthetic_commit_id("cotest-change-commit"),
-        realm_id: realm_id.clone(),
         stream_ref: realm_stream_ref.clone(),
         stream_position: 1,
         previous_commit_ref: Some(genesis_commit.commit_id.clone()),
         event_ref: change_event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
             genesis_event.event_id.clone(),
         ),
         committed_at: fixed_time(11),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, OLD_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, OLD_AUTHORITY_DID)?,
     };
 
     // The private manifest carries every frozen head; the public bundle only
@@ -874,7 +783,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,
         snapshot_id: RealmSnapshotId::from_digest(Sha256::digest(b"cotest-snapshot").into()),
-        realm_id: realm_id.clone(),
+        realm_id: Some(realm_id.clone()),
         governance_generation: 0,
         visible_stream_heads: final_stream_heads.clone(),
         current_state_entries: Vec::new(),
@@ -1077,7 +986,7 @@ fn verify_snapshot_and_tails_are_complete(authority: &AuthorityFixture) -> Resul
     let store = MemoryAuthorityCommitStore::default();
     let mut nonce = 140_u8;
     for stream in streams {
-        if matches!(stream.stream_ref, CommitStreamRef::Realm { .. }) {
+        if matches!(stream.stream_ref, StreamRef::Realm { .. }) {
             store.append(
                 &authority.bundle.genesis_event,
                 authority.bundle.genesis_commit.clone(),
@@ -1106,7 +1015,6 @@ fn verify_snapshot_and_tails_are_complete(authority: &AuthorityFixture) -> Resul
             "the recovered stream head differs from the frozen snapshot"
         );
         let request = StreamScanRequestBody {
-            realm_id: stream.realm_id.clone(),
             stream_ref: stream.stream_ref.clone(),
             direction: arkret_wire::StreamScanDirection::After(None),
             limit: 1000,
@@ -1141,8 +1049,8 @@ fn verify_handoff(fixture: &Value) -> Result<()> {
         "the new generation must continue each imported stream head"
     );
     ensure!(
-        public_head_count == 1 && head_count > public_head_count,
-        "the public bundle exposes only the Realm head while the private manifest carries all"
+        public_head_count == 1 && head_count == public_head_count,
+        "only the ordinary Realm stream in this fixture migrates"
     );
 
     let streams = parse_independent_streams(fixture)?;
@@ -1202,7 +1110,7 @@ fn verify_old_authority_writes_are_rejected(authority: &AuthorityFixture) -> Res
     let realm_stream = authority
         .streams
         .iter()
-        .find(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .find(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .ok_or_else(|| anyhow!("the fixture must declare a Realm stream"))?;
     let head = authority
         .final_stream_heads
@@ -1211,18 +1119,17 @@ fn verify_old_authority_writes_are_rejected(authority: &AuthorityFixture) -> Res
         .ok_or_else(|| anyhow!("the manifest must include the Realm head"))?;
 
     let event = signed_event(producer_event(realm_stream, 151)?)?;
-    let late_write = RealmCommit {
+    let late_write = StreamCommit {
         commit_id: synthetic_commit_id("cotest-old-authority-late-write"),
-        realm_id: authority.realm_id.clone(),
         stream_ref: realm_stream.stream_ref.clone(),
         stream_position: head.stream_position + 1,
         previous_commit_ref: Some(head.commit_id.clone()),
         event_ref: event.event_id.clone(),
         governance_generation: authority.handoff.from_generation,
-        authority_ref: RealmCommitAuthorityRef::Handoff(authority.handoff.handoff_id.clone()),
+        authority_ref: StreamCommitAuthorityRef::Handoff(authority.handoff.handoff_id.clone()),
         committed_at: fixed_time(60),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, OLD_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, OLD_AUTHORITY_DID)?,
     };
 
     ensure!(
@@ -1230,9 +1137,9 @@ fn verify_old_authority_writes_are_rejected(authority: &AuthorityFixture) -> Res
         "a commit signed by the superseded generation must be rejected after handoff"
     );
 
-    let accepted = RealmCommit {
+    let accepted = StreamCommit {
         governance_generation: authority.bundle.current_generation,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, NEW_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, NEW_AUTHORITY_DID)?,
         ..late_write
     };
     commit_governance_generation_is_current(&authority.bundle, &accepted).map_err(|error| {
@@ -1245,13 +1152,13 @@ fn verify_old_authority_writes_are_rejected(authority: &AuthorityFixture) -> Res
 /// ones the genesis-plus-handoff chain currently authorizes.
 fn commit_governance_generation_is_current(
     bundle: &RealmAuthorityBundle,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
 ) -> Result<()> {
     bundle
         .validate_shape()
         .map_err(|error| anyhow!("authority bundle is invalid: {error}"))?;
     ensure!(
-        commit.realm_id == bundle.realm_id,
+        commit.realm_id() == Some(&bundle.realm_id),
         "commit belongs to another Realm"
     );
     ensure!(
@@ -1282,22 +1189,21 @@ fn verify_new_generation_continues_imported_heads(authority: &AuthorityFixture) 
             .find(|head| head.stream_ref == stream.stream_ref)
             .ok_or_else(|| anyhow!("the manifest must carry every stream head"))?;
         let event = producer_event(stream, 161)?;
-        let first = RealmCommit {
+        let first = StreamCommit {
             commit_id: synthetic_commit_id(&format!(
                 "cotest-new-generation-first-{}",
                 head.commit_id
             )),
-            realm_id: stream.realm_id.clone(),
             stream_ref: stream.stream_ref.clone(),
             stream_position: head.stream_position + 1,
             previous_commit_ref: Some(head.commit_id.clone()),
             event_ref: event.event_id.clone(),
             governance_generation: authority.bundle.current_generation,
-            authority_ref: RealmCommitAuthorityRef::Handoff(authority.handoff.handoff_id.clone()),
+            authority_ref: StreamCommitAuthorityRef::Handoff(authority.handoff.handoff_id.clone()),
             committed_at: fixed_time(70),
             producer_signer_fact_digest: None,
             signature: authority_signature(
-                DetachedSignatureContext::RealmCommit,
+                DetachedSignatureContext::StreamCommit,
                 NEW_AUTHORITY_DID,
             )?,
         };
@@ -1340,7 +1246,7 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
     let streams = parse_independent_streams(fixture)?;
     let other_realm_stream = streams
         .iter()
-        .filter(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .filter(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .nth(1)
         .ok_or_else(|| anyhow!("the fixture must declare a second Realm stream"))?;
 
@@ -1390,7 +1296,7 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
 
     let realm_stream = streams
         .iter()
-        .find(|stream| matches!(stream.stream_ref, CommitStreamRef::Realm { .. }))
+        .find(|stream| matches!(stream.stream_ref, StreamRef::Realm { .. }))
         .ok_or_else(|| anyhow!("the fixture must declare a Realm stream"))?;
     let mut cross_scope = submission.clone();
     cross_scope.welcomes[1].effective_scope = realm_stream.scope_ref.clone();
@@ -1401,7 +1307,7 @@ fn verify_mls_atomic_submission(fixture: &Value) -> Result<()> {
 
     let mut wrong_context = submission.clone();
     wrong_context.welcomes[1].producer_proof =
-        authority_signature(DetachedSignatureContext::RealmCommit, PRODUCER_DID)?;
+        authority_signature(DetachedSignatureContext::StreamCommit, PRODUCER_DID)?;
     ensure!(
         wrong_context.validate().is_err(),
         "a Welcome delivery needs its own producer signature context"
@@ -1423,11 +1329,10 @@ fn welcome_delivery(
             "ak:mls_welcome_delivery:019a8400-0000-7000-8000-00000000000{ordinal}"
         ))
         .map_err(|error| anyhow!("welcome id is not a typed producer-allocated id: {error}"))?,
-        realm_id: stream.realm_id.clone(),
         effective_scope: stream.scope_ref.clone(),
         commit_event_ref: commit_event.event_id.clone(),
         recipient_actor_id: producer_actor()?,
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: arkret_wire::DeviceId::new(format!(
                 "ak:device:019a8400-0000-7000-8000-00000000010{ordinal}"
             ))
@@ -1493,20 +1398,19 @@ fn submit_mls_commit(
     request
         .validate()
         .map_err(|error| anyhow!("MLS submission rejected before any write: {error}"))?;
-    let commit = RealmCommit {
+    let commit = StreamCommit {
         commit_id: synthetic_commit_id(&format!("cotest-mls-commit-{position}")),
-        realm_id: stream.realm_id.clone(),
         stream_ref: stream.stream_ref.clone(),
         stream_position: position,
         previous_commit_ref: None,
         event_ref: submission.commit_event.event_id.clone(),
         governance_generation: 0,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
             submission.commit_event.event_id.clone(),
         ),
         committed_at: fixed_time(81),
         producer_signer_fact_digest: None,
-        signature: authority_signature(DetachedSignatureContext::RealmCommit, OLD_AUTHORITY_DID)?,
+        signature: authority_signature(DetachedSignatureContext::StreamCommit, OLD_AUTHORITY_DID)?,
     };
     let outcome = AuthoritySubmitResponseBody::Accepted {
         status: arkret_wire::AuthorityCommitStatus::Committed,
@@ -1626,10 +1530,10 @@ fn verify_mls_activation_is_irreversible() -> Result<()> {
 
 fn verify_recovery_completion_is_two_consecutive_commits() -> Result<()> {
     let realm_id = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x48; 32]));
-    let realm_stream = CommitStreamRef::Realm {
+    let realm_stream = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
-    let other_realm_stream = CommitStreamRef::Realm {
+    let other_realm_stream = StreamRef::Realm {
         realm_id: RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x49; 32])),
     };
 
@@ -1679,10 +1583,10 @@ fn verify_recovery_completion_is_two_consecutive_commits() -> Result<()> {
     Ok(())
 }
 
-fn committed_ref(stream_ref: &CommitStreamRef, position: u64, seed: u8) -> CommittedEventRef {
+fn committed_ref(stream_ref: &StreamRef, position: u64, seed: u8) -> CommittedEventRef {
     CommittedEventRef {
         event_id: EventId::from_digest(DigestSuite::Sha256, [seed; 32]),
-        commit_id: RealmCommitId::from_digest([seed; 32]),
+        commit_id: StreamCommitId::from_digest([seed; 32]),
         stream_ref: stream_ref.clone(),
         stream_position: position,
     }

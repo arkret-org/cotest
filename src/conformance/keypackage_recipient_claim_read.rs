@@ -26,9 +26,9 @@ use arkret_models_crypto::{
 };
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, Event, EventId, EventKind, Hash,
-    KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId, MlsWelcomeRecipientEndpoint,
-    NonEmptyString, RealmCommit, RealmId, ScopeRef,
+    DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind,
+    Hash, KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId, NonEmptyString, RealmId,
+    ScopeRef, StreamCommit,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
@@ -359,13 +359,13 @@ impl World {
         };
         let (recipient, authorization_event_ref) = match endpoint {
             ClaimedEndpoint::BobDevice => (
-                MlsWelcomeRecipientEndpoint::Device {
+                EndpointId::Device {
                     device_id: self.bob_device.clone(),
                 },
                 event_id(BOB_AUTHORIZE),
             ),
             ClaimedEndpoint::Agent => (
-                MlsWelcomeRecipientEndpoint::AgentRuntime {
+                EndpointId::AgentRuntime {
                     verification_method: self.agent_method.clone(),
                 },
                 event_id(AGENT_AUTHORIZE),
@@ -379,8 +379,8 @@ impl World {
             claim_request_id: request.claim_request_id.clone(),
             request_digest: Hash::new(arkret_canonical::canonical_sha256(request)?)?,
             claim_id: KeypackageClaimId::new(claim_id)?,
-            intended_realm_id: self.realm_id.clone(),
-            effective_scope: self.scope.clone(),
+
+            intended_scope: self.scope.clone(),
             mls_group_id: self.mls_group_id()?,
             target_membership_commit_id: None,
             requester_actor_id: ActorId::account(self.alice.clone()),
@@ -459,8 +459,8 @@ impl World {
             claim_request_id: claim_request_id.clone(),
             target_account_id,
             requester_account_id: Some(self.alice.clone()),
-            intended_realm_id: self.realm_id.clone(),
-            effective_scope: arkret_wire::ScopeRef::Realm {
+
+            intended_scope: arkret_wire::ScopeRef::Realm {
                 realm_id: self.realm_id.clone(),
             },
             mls_group_id: self.mls_group_id()?,
@@ -798,7 +798,7 @@ impl Recipient {
             Some(other) => bail!("unknown endpoint_authorization {other}"),
         };
         let endpoint = LocalMlsEndpoint::device(
-            world.realm_id.clone(),
+            arkret_wire::ScopeRef::realm(world.realm_id.clone()),
             ActorId::account(world.bob.clone()),
             world.bob_device.clone(),
         );
@@ -983,10 +983,10 @@ fn add_commit(world: &World, keypackage: &MlsKeyPackageRecord, seed: u8) -> Resu
     Ok(AddCommit { accepted, welcome })
 }
 
-fn accepted_commit(event: &Event, seed: u8) -> Result<RealmCommit> {
+fn accepted_commit(event: &Event, seed: u8) -> Result<StreamCommit> {
     let commit_id = |fill: u8| {
         format!(
-            "ak:realm_commit:{}",
+            "ak:stream_commit:{}",
             arkret_wire::EventId::from_digest(DigestSuite::Sha256, [fill; 32])
                 .as_str()
                 .trim_start_matches("ak:event:")
@@ -997,8 +997,7 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<RealmCommit> {
     );
     Ok(serde_json::from_value(json!({
         "commit_id": commit_id(seed),
-        "realm_id": event.realm_id,
-        "stream_ref": event.scope_ref,
+        "stream_ref": event.stream_ref()?,
         "stream_position": 1,
         "previous_commit_ref": commit_id(seed.wrapping_add(1)),
         "event_ref": event.event_id,
@@ -1006,7 +1005,7 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<RealmCommit> {
         "authority_ref": event.event_id,
         "committed_at": committed_at,
         "signature": {
-            "context": "ak.realm_commit_signature.v1",
+            "context": "ak.stream_commit_signature.v1",
             "signature_algorithm": "Ed25519",
             "verification_method": "did:web:governance.example#authority",
             "signed_digest": format!("sha256:{}", "4".repeat(64)),
@@ -1029,11 +1028,10 @@ fn signed_welcome(
         welcome_id: MlsWelcomeDeliveryId::new(format!(
             "ak:mls_welcome_delivery:0199d100-0000-7000-8000-0000000003{seed:02x}"
         ))?,
-        realm_id: commit.realm_id.clone(),
         effective_scope: commit.scope_ref.clone(),
         commit_event_ref: commit.event_id.clone(),
         recipient_actor_id: ActorId::account(world.bob.clone()),
-        recipient_endpoint: MlsWelcomeRecipientEndpoint::Device {
+        recipient_endpoint: EndpointId::Device {
             device_id: world.bob_device.clone(),
         },
         keypackage_claim_ref: KeypackageClaimId::new(world.claim_ids["bob_claim"].clone())?,

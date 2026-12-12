@@ -233,9 +233,9 @@ struct StreamGapRail {
     path: std::path::PathBuf,
     before: Value,
     cursor: String,
-    affected_stream: arkret_wire::CommitStreamRef,
-    healthy_stream: arkret_wire::CommitStreamRef,
-    healthy_commit: Mutex<Option<arkret_wire::RealmCommit>>,
+    affected_stream: arkret_wire::StreamRef,
+    healthy_stream: arkret_wire::StreamRef,
+    healthy_commit: Mutex<Option<arkret_wire::StreamCommit>>,
     acknowledgement_token: String,
     ack_before: String,
     requests: Mutex<Vec<AccountSubscribeParameters>>,
@@ -1201,7 +1201,7 @@ impl SidecarSyncObserver for Probe {
             history[0].event.scope_ref == *scope
                 && matches!(
                     history[0].commit.stream_ref,
-                    arkret_wire::CommitStreamRef::Sidecar { .. }
+                    arkret_wire::StreamRef::Sidecar { .. }
                 )
                 && snapshot
                     .visible_stream_heads
@@ -1249,7 +1249,7 @@ impl SidecarSyncObserver for Probe {
             window_dependencies::assert_dependency_reads_keep_checkpoint(
                 &host,
                 controller.client.sdk(),
-                &arkret_wire::CommitStreamRef::from_scope(&genesis.scope_ref, None)?,
+                &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
                 dependency_reads,
             ),
         )
@@ -1297,7 +1297,7 @@ impl SidecarSyncObserver for Probe {
             let observed = rail.observed.lock().unwrap();
             window_dependencies::assert_issued_dependencies(
                 &observed,
-                &arkret_wire::CommitStreamRef::from_scope(&genesis.scope_ref, None)?,
+                &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
             )?;
             ensure!(
                 observed.len() == 1
@@ -1740,7 +1740,7 @@ impl Probe {
             .client
             .create_strand(realm.as_str(), "Checkpoint ordering")
             .await?;
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let key = serde_json::to_string(&stream)?;
@@ -1751,7 +1751,6 @@ impl Probe {
             .client
             .sdk()
             .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream.clone(),
                 direction: arkret_wire::StreamScanDirection::After(Some(old_position)),
                 limit: 32,
@@ -1914,7 +1913,7 @@ impl Probe {
         let producer = controller;
         let other_realm =
             arkret_wire::RealmId::new(controller.client.create_realm("Readable row gap").await?)?;
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: other_realm.clone(),
         };
         let case_id = if private_scope.is_some() {
@@ -1986,7 +1985,6 @@ impl Probe {
             "row gap setup has no genuine accepted continuous originals"
         );
         let request = arkret_wire::StreamScanRequestBody {
-            realm_id: other_realm.clone(),
             stream_ref: stream.clone(),
             direction: arkret_wire::StreamScanDirection::After(base_position.checked_sub(1)),
             limit: 32,
@@ -2084,7 +2082,7 @@ impl Probe {
             before: before.clone(),
             cursor,
             affected_stream: stream.clone(),
-            healthy_stream: arkret_wire::CommitStreamRef::Realm {
+            healthy_stream: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             healthy_commit: Default::default(),
@@ -2247,11 +2245,11 @@ impl Probe {
                 .create_realm("Independent sync tail")
                 .await?,
         )?;
-        let stream = arkret_wire::CommitStreamRef::Realm {
+        let stream = arkret_wire::StreamRef::Realm {
             realm_id: other_realm.clone(),
         };
         let key = serde_json::to_string(&stream)?;
-        let parent_key = serde_json::to_string(&arkret_wire::CommitStreamRef::Realm {
+        let parent_key = serde_json::to_string(&arkret_wire::StreamRef::Realm {
             realm_id: realm.clone(),
         })?;
         let path = self.directory.path().join("second-realm-state.json");
@@ -2456,7 +2454,7 @@ impl Probe {
         controller: &Member,
         realm: &arkret_wire::RealmId,
         other_realm: &arkret_wire::RealmId,
-        stream: &arkret_wire::CommitStreamRef,
+        stream: &arkret_wire::StreamRef,
         path: std::path::PathBuf,
         database_url: &str,
     ) -> Result<()> {
@@ -2539,7 +2537,7 @@ impl Probe {
             before: before.clone(),
             cursor,
             affected_stream: stream.clone(),
-            healthy_stream: arkret_wire::CommitStreamRef::Realm {
+            healthy_stream: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             healthy_commit: Default::default(),
@@ -2636,7 +2634,7 @@ impl Probe {
         controller: &Member,
         realm: &arkret_wire::RealmId,
         other_realm: &arkret_wire::RealmId,
-        stream: &arkret_wire::CommitStreamRef,
+        stream: &arkret_wire::StreamRef,
         path: &std::path::Path,
     ) -> Result<()> {
         use cotest::scenarios::human_device_producer_live::submit_and_expect_commit;
@@ -2657,7 +2655,7 @@ impl Probe {
         .await?;
         let cursor = host.state_store().sync_cursor().context("pre-gap cursor")?;
         let key = serde_json::to_string(stream)?;
-        let parent_stream = arkret_wire::CommitStreamRef::Realm {
+        let parent_stream = arkret_wire::StreamRef::Realm {
             realm_id: realm.clone(),
         };
         let parent_key = serde_json::to_string(&parent_stream)?;
@@ -2742,7 +2740,7 @@ impl Probe {
             .flat_map(|entry| entry.streams.iter_mut().flatten())
             .filter(|window| &window.stream_ref == stream)
         {
-            window.head_commit_ref = arkret_wire::RealmCommitId::from_digest([199; 32]);
+            window.head_commit_ref = arkret_wire::StreamCommitId::from_digest([199; 32]);
             forged_windows += 1;
         }
         ensure!(
@@ -2906,12 +2904,12 @@ pub async fn run_sync_production_cases(
             .iter()
             .find(|step| step["action"] == "deliver_incremental")
             .context("checkpoint case delivers no incremental")?;
-        let stream: arkret_wire::CommitStreamRef =
+        let stream: arkret_wire::StreamRef =
             serde_json::from_value(delivered["stream_ref"].clone())?;
         let positive = name == CASES[0];
         let missing = name == CASES[1];
         ensure!(
-            matches!(stream, arkret_wire::CommitStreamRef::Sidecar { .. })
+            matches!(stream, arkret_wire::StreamRef::Sidecar { .. })
                 && delivered["stream_position"] == if missing { 2 } else { 1 },
             "{name}: production candidate no longer instantiates the declared stream position"
         );

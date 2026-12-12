@@ -693,11 +693,11 @@ async fn private_current_footprint(database: &str, holder: &Member) -> Result<St
         Ok(db.query_one(
             "SELECT jsonb_build_object(\
              'current',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM consent_current_states r WHERE holder_account_id=$1::text::jsonb),\
-             'versions',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM consent_result_versions r JOIN realm_commits c ON c.commit_id=r.commit_id WHERE c.realm_id=$2),\
+             'versions',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM consent_result_versions r JOIN stream_commits c ON c.commit_id=r.commit_id WHERE c.realm_id=$2),\
              'correlations',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM mimi_consent_correlations r WHERE holder_account_id=$1),\
              'decisions',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM mimi_consent_decision_attempts r JOIN mimi_consent_correlations c USING(consent_id) WHERE c.holder_account_id=$1),\
              'events',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM canonical_events r WHERE realm_id=$2),\
-             'commits',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM realm_commits r WHERE realm_id=$2),\
+             'commits',(SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text) FROM stream_commits r WHERE realm_id=$2),\
              'authority',(SELECT to_jsonb(r) FROM realm_authorities r WHERE realm_id=$2)\
              )::text",
             &[&holder_json, &realm],

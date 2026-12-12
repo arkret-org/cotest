@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
-import { assertAgentPermissionOverview } from "../../helpers/agent-sidecar-product-ui";
+import { assertAgentPermissionOverview } from "../../helpers/sidecar-product-ui";
 import { accountRow } from "../../helpers/product-locators";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
@@ -8,7 +8,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
+import { PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -33,8 +33,8 @@ import { promisify } from "node:util";
 import type {
   ActorId,
   AccountId,
-  AgentSidecarExchangeProjection,
-  AgentSidecarView,
+  SidecarExchangeProjection,
+  SidecarView,
   SidecarEnsureAcceptedResponseBody,
 } from "../../helpers/generated/spec-wire-objects";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
@@ -877,7 +877,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           }
           await route.continue();
         };
-        await inkson.route("**/_arkret/self/agent-sidecars/ensure", ensureCutFault);
+        await inkson.route("**/_arkret/self/sidecars/ensure", ensureCutFault);
         const privateSourceStrand = decodeURIComponent(new URL(inkson.url()).pathname).split("/task/")[1]?.split("/")[0];
         expect(privateSourceStrand).toMatch(/^ak:strand:/);
         // Ensure acceptance establishes the scope; it is not acceptance of
@@ -901,7 +901,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           ]);
           expect(ensureCutFaults).toBe(1);
         } finally {
-          await inkson.unroute("**/_arkret/self/agent-sidecars/ensure", ensureCutFault);
+          await inkson.unroute("**/_arkret/self/sidecars/ensure", ensureCutFault);
         }
         expect(ensured.sidecar_id).toMatch(/^ak:sidecar:/);
         await assertSidecarNonDisclosure(
@@ -1358,7 +1358,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           postPauseSubmissions.filter(
             (event) =>
               event.kind === "ak.message.create" ||
-              event.kind === "ak.agent.sidecar.exchange.control",
+              event.kind === "ak.sidecar.exchange.control",
           ),
           "a paused Agent target must not write a private request or implicit completion",
         ).toEqual([]);
@@ -2136,7 +2136,7 @@ const SIDECAR_FOLD_EVIDENCE_SCHEMA = "inkson.test.sidecar_fold_evidence.v1";
 type SidecarFoldEvidenceEntry = {
   /// Canonical digest of `projection` — the byte-identity check.
   projection_digest: string;
-  projection: AgentSidecarExchangeProjection;
+  projection: SidecarExchangeProjection;
 };
 
 type SidecarFoldEvidence = {
@@ -2202,14 +2202,14 @@ async function readSidecarCurrent(
   request: APIRequestContext,
   jointRealm: JointRealmFixture,
   sidecarId: string,
-): Promise<AgentSidecarView> {
-  const url = `${colandBaseUrl().replace(/\/$/, "")}/_arkret/self/agent-sidecars/${encodeURIComponent(sidecarId)}`;
+): Promise<SidecarView> {
+  const url = `${colandBaseUrl().replace(/\/$/, "")}/_arkret/self/sidecars/${encodeURIComponent(sidecarId)}`;
   const response = await request.get(url, {
     headers: selfPathHeadersForDpopSession(jointRealm.aliceSession, "GET", url),
   });
   const text = await response.text();
   expect(response.status(), text).toBe(200);
-  const view = JSON.parse(text) as AgentSidecarView;
+  const view = JSON.parse(text) as SidecarView;
   expect(view.sidecar.id).toBe(sidecarId);
   expect(view.sidecar.source_realm_id).toBe(jointRealm.realmId);
   expect(view.sidecar.realm_id).not.toBe(jointRealm.realmId);
@@ -2223,7 +2223,7 @@ async function assertSidecarNonDisclosure(
   sidecarId: string,
 ): Promise<void> {
   const base = colandBaseUrl().replace(/\/$/, "");
-  const detailUrl = `${base}/_arkret/self/agent-sidecars/${encodeURIComponent(sidecarId)}`;
+  const detailUrl = `${base}/_arkret/self/sidecars/${encodeURIComponent(sidecarId)}`;
   const controllerView = await request.get(detailUrl, {
     headers: selfPathHeadersForDpopSession(
       jointRealm.aliceSession,
@@ -2244,7 +2244,7 @@ async function assertSidecarNonDisclosure(
   expect(ordinaryMemberView.status(), ordinaryMemberText).toBe(404);
   expect(ordinaryMemberText).not.toContain(sidecarId);
 
-  const listUrl = `${base}/_arkret/self/agent-sidecars?realm_id=${encodeURIComponent(jointRealm.realmId)}`;
+  const listUrl = `${base}/_arkret/self/sidecars?realm_id=${encodeURIComponent(jointRealm.realmId)}`;
   const ordinaryMemberList = await request.get(listUrl, {
     headers: selfPathHeadersForDpopSession(
       jointRealm.bobSession,
@@ -2256,7 +2256,7 @@ async function assertSidecarNonDisclosure(
   expect(ordinaryMemberList.status(), ordinaryMemberListText).toBe(200);
   expect(ordinaryMemberListText).not.toContain(sidecarId);
   expect(ordinaryMemberListText).not.toMatch(
-    /private_strand|agent_sidecar_of|exchange_id/,
+    /private_strand|sidecar_of|exchange_id/,
   );
 
   const anonymousView = await request.get(detailUrl);

@@ -2,8 +2,8 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use arkret_signatures::{PublicKeyMaterial, verify_ed25519_signal_proof};
 use arkret_wire::{
     AccountId, ActorId, DeviceId, Did, DidCoreId, Hash, MAX_SIGNAL_RELAY_CANONICAL_BODY_BYTES,
-    MAX_SIGNAL_RELAY_ITEMS, RealmCommitId, RealmId, ScopeRef, SignalClass, SignalEncryptedPayload,
-    SignalEnvelope, SignalKeyRef, SignalProof, SignalRelayRequestBody, project_did_to_core_id,
+    MAX_SIGNAL_RELAY_ITEMS, RealmId, ScopeRef, SignalClass, SignalEncryptedPayload, SignalEnvelope,
+    SignalKeyRef, SignalProof, SignalRelayRequestBody, StreamCommitId, project_did_to_core_id,
 };
 use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
@@ -23,7 +23,6 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
         .single()
         .ok_or_else(|| anyhow!("invalid fixture time"))?;
     let mut envelope = SignalEnvelope {
-        realm_id: realm_id.clone(),
         scope_ref: ScopeRef::Realm {
             realm_id: realm_id.clone(),
         },
@@ -34,8 +33,8 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
         sender_device_id: Some(DeviceId::new(
             "ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb",
         )?),
-        authority_commit_id: RealmCommitId::new(
-            "ak:realm_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
+        authority_commit_id: StreamCommitId::new(
+            "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
         )?,
 
         signal_class: SignalClass::Session,
@@ -224,7 +223,12 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
     }
     let signal = envelope()?;
     let request = SignalRelayRequestBody {
-        realm_id: signal.realm_id.clone(),
+        realm_id: signal
+            .scope_ref
+            .require_realm_id()
+            .expect("Realm signal")
+            .clone()
+            .clone(),
         signals: vec![signal.clone()],
     };
     request.validate()?;
@@ -253,7 +257,7 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
                     match carrier["parent"].as_str().context("parent cut presence")? {
                         "present" => {
                             value["parent_realm_authority_commit_id"] =
-                                serde_json::to_value(RealmCommitId::from_digest([0x44; 32]))?
+                                serde_json::to_value(StreamCommitId::from_digest([0x44; 32]))?
                         }
                         "null" => value["parent_realm_authority_commit_id"] = Value::Null,
                         "absent" => {}
@@ -296,7 +300,12 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
                     }
                 }
                 let oversized = SignalRelayRequestBody {
-                    realm_id: signal.realm_id.clone(),
+                    realm_id: signal
+                        .scope_ref
+                        .require_realm_id()
+                        .expect("Realm signal")
+                        .clone()
+                        .clone(),
                     signals: vec![signal.clone(); MAX_SIGNAL_RELAY_ITEMS + 1],
                 };
                 if oversized.validate().is_ok() {
@@ -304,7 +313,12 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
                 }
                 for count in [MAX_SIGNAL_RELAY_ITEMS - 1, MAX_SIGNAL_RELAY_ITEMS] {
                     SignalRelayRequestBody {
-                        realm_id: signal.realm_id.clone(),
+                        realm_id: signal
+                            .scope_ref
+                            .require_realm_id()
+                            .expect("Realm signal")
+                            .clone()
+                            .clone(),
                         signals: vec![signal.clone(); count],
                     }
                     .validate()?;
@@ -317,7 +331,12 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
                 );
                 large_item.validate_wire_shape()?;
                 let oversized_body = SignalRelayRequestBody {
-                    realm_id: signal.realm_id.clone(),
+                    realm_id: signal
+                        .scope_ref
+                        .require_realm_id()
+                        .expect("Realm signal")
+                        .clone()
+                        .clone(),
                     signals: vec![large_item; 20],
                 };
                 if oversized_body
@@ -501,7 +520,12 @@ fn validate_role_case_contract(case: &Value) -> Result<()> {
             let mut mismatch = envelope()?;
             mismatch.proof.envelope_digest = Hash::new(format!("sha256:{}", "0".repeat(64)))?;
             SignalRelayRequestBody {
-                realm_id: mismatch.realm_id.clone(),
+                realm_id: mismatch
+                    .scope_ref
+                    .require_realm_id()
+                    .expect("Realm signal")
+                    .clone()
+                    .clone(),
                 signals: vec![mismatch.clone()],
             }
             .validate()?;

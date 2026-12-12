@@ -608,7 +608,7 @@ struct Station {
     account_data: BTreeMap<(String, String), (u64, Option<Value>)>,
     read_cursors: BTreeMap<RegisterKey, (usize, ReadMarkerResponseBody)>,
     private_transactions: u64,
-    realm_commits: u64,
+    stream_commits: u64,
 }
 
 #[derive(Debug)]
@@ -962,7 +962,7 @@ fn admit_branch(
             }
         }
         Decoded::ReadCursor(cursor) => {
-            if signer != owner || cursor.realm_id != event.realm_id {
+            if signer != owner || event.realm_id().as_ref() != Some(&cursor.realm_id) {
                 return Err(ErrorCode::ParamInvalid);
             }
         }
@@ -1056,7 +1056,7 @@ fn render(
     first_outcomes: &FirstOutcomes,
 ) -> Result<Value> {
     let private_writes = after.private_transactions - before.private_transactions;
-    let realm_commits = after.realm_commits - before.realm_commits;
+    let stream_commits = after.stream_commits - before.stream_commits;
     let mut rendered = Map::new();
     match observed {
         Ok(Observed::Accepted(outcome)) => {
@@ -1107,7 +1107,7 @@ fn render(
         }
     }
     rendered.insert("private_writes".to_owned(), json!(private_writes));
-    rendered.insert("realm_commits".to_owned(), json!(realm_commits));
+    rendered.insert("stream_commits".to_owned(), json!(stream_commits));
     Ok(Value::Object(rendered))
 }
 

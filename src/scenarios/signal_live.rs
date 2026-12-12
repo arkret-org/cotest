@@ -6,8 +6,8 @@ use arkret::mls::SignalSenderAuthority;
 use arkret_models_collaboration::SignalStreamFrame;
 use arkret_models_collaboration::signal_plaintext::TypingPlaintext;
 use arkret_wire::{
-    EventId, RealmCommitId, RealmId, ScopeRef, SignalAeadBinding, SignalClass, SignalEnvelope,
-    SignalKeyRef, SignalProof,
+    EventId, RealmId, ScopeRef, SignalAeadBinding, SignalClass, SignalEnvelope, SignalKeyRef,
+    SignalProof, StreamCommitId,
 };
 use chrono::{Duration, Utc};
 use serde_json::json;
@@ -75,7 +75,7 @@ fn envelope(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     class: SignalClass,
     sequence: u64,
 ) -> Result<SignalEnvelope> {
@@ -104,7 +104,7 @@ fn scoped_envelope(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     class: SignalClass,
     sequence: u64,
     scope: ScopeRef,
@@ -121,19 +121,21 @@ pub fn scoped_envelope_with_payload(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
+    head: &StreamCommitId,
     class: SignalClass,
     sequence: u64,
     scope: ScopeRef,
     product_payload: Option<Vec<u8>>,
 ) -> Result<SignalEnvelope> {
+    if let Some(parent) = scope.realm_id() {
+        ensure!(parent == realm, "Signal must use the sending Realm");
+    }
     let key_ref = SignalKeyRef {
         group_state_ref: state.to_string(),
     };
     let sent_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let expires_at = sent_at + Duration::seconds(30);
     let binding = SignalAeadBinding {
-        realm_id: realm,
         scope_ref: &scope,
         sender_actor_id: &sender.actor,
         sender_device_id: Some(&sender.device),
@@ -159,7 +161,7 @@ pub fn scoped_envelope_with_payload(
             CallSignalData::Moderation(CallModerationSignalData {
                 action: CallModerationAction::EndForAll,
                 target_actor_id: None,
-                target_device_id: None,
+                target_endpoint: None,
                 reason: None,
             }),
         )?
@@ -167,7 +169,9 @@ pub fn scoped_envelope_with_payload(
     } else {
         arkret_canonical::canonical_json_bytes(&TypingPlaintext::new(
             sequence,
-            arkret_wire::StrandId::new(strand)?,
+            arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand {
+                strand_id: arkret_wire::StrandId::new(strand)?,
+            },
             true,
         )?)?
     };
@@ -184,7 +188,6 @@ pub fn scoped_envelope_with_payload(
     )?)?;
     ensure!(restored.signal_nonce_counter() == group.signal_nonce_counter());
     let mut envelope = SignalEnvelope {
-        realm_id: realm.clone(),
         scope_ref: scope,
         sender_actor_id: sender.actor.clone(),
         sender_device_id: Some(sender.device.clone()),
@@ -215,7 +218,7 @@ async fn counts(url: &str, realm: &RealmId) -> Result<[i64; 3]> {
     let realm = realm.to_string();
     tokio::task::spawn_blocking(move || -> Result<_> {
         let mut connection=postgres::Client::connect(&url,postgres::NoTls)?;
-        let row=connection.query_one("SELECT (SELECT COUNT(*) FROM canonical_events WHERE realm_id=$1),(SELECT COUNT(*) FROM realm_commits WHERE realm_id=$1),COALESCE((SELECT next_position FROM signal_relay_position WHERE realm_id=$1),0)",&[&realm])?;
+        let row=connection.query_one("SELECT (SELECT COUNT(*) FROM canonical_events WHERE realm_id=$1),(SELECT COUNT(*) FROM stream_commits WHERE realm_id=$1),COALESCE((SELECT next_position FROM signal_relay_position WHERE realm_id=$1),0)",&[&realm])?;
         Ok([row.get(0),row.get(1),row.get(2)])
     }).await?
 }
@@ -279,10 +282,25 @@ async fn deny_peer(
 ) -> Result<()> {
     let mut before = Vec::new();
     for url in urls {
-        before.push(counts(url, &signal.realm_id).await?);
+        before.push(
+            counts(
+                url,
+                &signal
+                    .scope_ref
+                    .require_realm_id()
+                    .expect("Realm signal")
+                    .clone(),
+            )
+            .await?,
+        );
     }
     let request = arkret_wire::SignalRelayRequestBody {
-        realm_id: signal.realm_id.clone(),
+        realm_id: signal
+            .scope_ref
+            .require_realm_id()
+            .expect("Realm signal")
+            .clone()
+            .clone(),
         signals: vec![signal.clone()],
     };
     request.validate()?;
@@ -299,7 +317,15 @@ async fn deny_peer(
         "peer Signal must return HTTP 204 without an entity body"
     );
     for (index, url) in urls.iter().enumerate() {
-        let after = counts(url, &signal.realm_id).await?;
+        let after = counts(
+            url,
+            &signal
+                .scope_ref
+                .require_realm_id()
+                .expect("Realm signal")
+                .clone(),
+        )
+        .await?;
         ensure!(
             after == before[index],
             "opaque peer drop observation station={index} before={:?} after={after:?}",
@@ -311,7 +337,7 @@ async fn deny_peer(
 
 pub(crate) async fn wait_for_replica_cut(
     url: &str,
-    commit: &arkret_wire::RealmCommit,
+    commit: &arkret_wire::StreamCommit,
 ) -> Result<()> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
@@ -321,7 +347,7 @@ pub(crate) async fn wait_for_replica_cut(
             let mut connection = postgres::Client::connect(&url, postgres::NoTls)?;
             let stream = serde_json::to_value(&commit.stream_ref)?;
             let row = connection.query_opt("SELECT head_commit_id,head_stream_position FROM replica_authorization_cuts WHERE realm_id=$1 AND source_stream_ref=$2",
-                &[&commit.realm_id.as_str(), &stream])?;
+                &[&commit.require_realm_id()?.as_str(), &stream])?;
             Ok(row.is_some_and(|row| {
                 let position = row.get::<_,i64>(1) as u64;
                 position > commit.stream_position || (position == commit.stream_position && row.get::<_,String>(0) == commit.commit_id.as_str())
@@ -346,7 +372,7 @@ pub(crate) async fn scoped_event(
 ) -> Result<arkret_wire::Event> {
     let mut event = member
         .client
-        .author_event(scope.realm_id().as_str(), kind.as_str(), payload)
+        .author_event(scope.require_realm_id()?.as_str(), kind.as_str(), payload)
         .await?;
     event.scope_ref = scope.clone();
     crate::harness::refresh_typed_event_proof(&mut event)?;
@@ -357,7 +383,7 @@ struct SignalDelivery<'a> {
     realm: &'a RealmId,
     strand: &'a str,
     state: &'a EventId,
-    head: &'a RealmCommitId,
+    head: &'a StreamCommitId,
     scope: ScopeRef,
     class: SignalClass,
     sequence: u64,
@@ -494,6 +520,9 @@ async fn deliver(
             .as_deref()
             .context("complete per-frame product material")?;
         material.validate_for_envelope(&received.0)?;
+        let arkret_models_collaboration::SignalProductAuthority::Realm(material) = material else {
+            anyhow::bail!("ordinary signal needs Realm product evidence")
+        };
         let domain = garth::SignalSequenceDomain {
             sender_actor_id: sender.actor.clone(),
             endpoint: garth::SignalSequenceEndpoint::AccountDevice {
@@ -507,7 +536,7 @@ async fn deliver(
                     material,
                     &domain.sender_actor_id,
                     &domain.scope_ref,
-                    &typing.strand_id,
+                    match &typing.target_ref{arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>anyhow::bail!("expected a Realm typing target")},
                     Utc::now(),
                 );
                 ensure!(
@@ -529,7 +558,7 @@ async fn deliver(
                     material,
                     &domain.sender_actor_id,
                     &domain.scope_ref,
-                    frame.strand_id(),
+                    match frame.target_ref(){arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>return false},
                     Utc::now(),
                 )
             },
@@ -575,9 +604,9 @@ pub(crate) async fn exercise_two_station_signal(
     realm: &RealmId,
     strand: &str,
     state: &EventId,
-    head: &RealmCommitId,
-    old_head: &RealmCommitId,
-    initial_message_grant: &arkret_wire::RealmCommit,
+    head: &StreamCommitId,
+    old_head: &StreamCommitId,
+    initial_message_grant: &arkret_wire::StreamCommit,
     x: &crate::harness::ArkretServer,
     y: &crate::harness::ArkretServer,
     x_url: &str,
@@ -625,7 +654,7 @@ pub(crate) async fn exercise_two_station_signal(
         let product_frame = |sequence| -> Result<Vec<u8>> {
             let frame = arkret::MessageStreamKeyframe::new(
                 sequence,
-                strand.parse()?,
+                arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id:strand.parse()?},
                 arkret::MessageId::from_event_id(state),
                 0,
                 arkret::MessageStreamId::new_v7_at(Utc::now().timestamp_millis() as u64),
@@ -1048,7 +1077,6 @@ pub(crate) async fn exercise_two_station_signal(
             .client
             .sdk()
             .scan_commit_stream_tail(
-                realm.clone(),
                 fresh_head.stream_ref.clone(),
                 fresh_head.stream_position.checked_sub(1),
                 1,

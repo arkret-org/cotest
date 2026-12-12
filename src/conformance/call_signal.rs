@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
-use arkret_identifiers::{CallId, DeviceId, DidCoreId, Hash, RealmCommitId, RealmId};
+use arkret_identifiers::{CallId, DeviceId, DidCoreId, Hash, RealmId, StreamCommitId};
 use arkret_models_collaboration::call_signal::CallSignalPlaintext;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::proof::verify_ed25519_signal_proof;
@@ -234,7 +234,7 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
         ),
         (
             "/authority_commit_id",
-            json!("ak:realm_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4"),
+            json!("ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4"),
         ),
         ("/signal_class", json!("moderation")),
         ("/sent_at", json!("2026-04-26T00:00:01.000Z")),
@@ -461,12 +461,11 @@ fn signed_call_signal_envelope(
     let actor_id = fixture_actor("ak:did_core:web:station-a.example.com")?;
     let device_id = DeviceId::new("ak:device:01964137-0000-7000-8000-000000000000")?;
     let mut envelope = SignalEnvelope {
-        realm_id: realm_id.clone(),
         scope_ref: ScopeRef::Realm { realm_id },
         sender_actor_id: actor_id.clone(),
         sender_device_id: Some(device_id.clone()),
-        authority_commit_id: RealmCommitId::new(
-            "ak:realm_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
+        authority_commit_id: StreamCommitId::new(
+            "ak:stream_commit:Ac08ROpjn3Ilj_UaM-_XLY93u4SUTptG0-Q-_CUDb5aS",
         )?,
 
         signal_class,

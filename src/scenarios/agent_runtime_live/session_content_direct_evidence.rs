@@ -40,8 +40,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
     let page = controller
         .sdk()
         .scan_commit_stream(&arkret_wire::StreamScanRequestBody {
-            realm_id: realm.clone(),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: realm.clone(),
             },
             direction: arkret_wire::StreamScanDirection::After(None),

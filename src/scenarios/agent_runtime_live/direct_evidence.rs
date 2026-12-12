@@ -174,7 +174,7 @@ pub(super) async fn found_for_accounts(
         commit.validate_content_address()?;
         crate::scenarios::human_device_producer_live::ensure_commit_signed_by(commit, station)?;
         ensure!(
-            commit.realm_id == realm
+            commit.realm_id() == Some(&realm)
                 && commit.stream_position == index as u64
                 && commit.event_ref == unit.events[index].event.event_id
         );

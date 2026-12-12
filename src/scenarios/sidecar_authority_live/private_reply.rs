@@ -116,6 +116,88 @@ struct JoinOptions<'a> {
     lifecycle: bool,
 }
 
+/// Encrypted Sidecars admit the endpoint with the actual Add and durable
+/// Welcome receipt. Only plaintext endpoints sign endpoint.confirm.
+async fn confirm_current_audience(
+    controller: &Member,
+    sidecar_id: &arkret_wire::SidecarId,
+    agent: &arkret_wire::AccountId,
+) -> Result<()> {
+    use arkret_models_collaboration::events_payloads::sidecar::{
+        SidecarAudienceConfirmPayload, SidecarPermissionSetPayload,
+    };
+
+    use crate::scenarios::human_device_producer_live::submit_and_expect_commit;
+    let client = &controller.client;
+    let view = client.sdk().sidecar_get(sidecar_id).await?;
+    let current = &view.participant_authority;
+    let admission = current
+        .desired_agents
+        .iter()
+        .find(|a| &a.agent_account_id == agent)
+        .context("current project Agent")?;
+    let audience = SidecarAudienceConfirmPayload {
+        participant_authority: current.clone(),
+        participant_authority_digest: current.digest()?,
+        encryption_mode: view.sidecar.encryption_mode,
+        genesis_event_ref: Some(
+            view.mls_context
+                .as_ref()
+                .context("Sidecar Genesis")?
+                .genesis_event_ref
+                .clone(),
+        ),
+    };
+    audience.validate()?;
+    let permission = SidecarPermissionSetPayload {
+        agent_account_id: agent.clone(),
+        controller_join_event_id: current.controller_join_event_ref.clone(),
+        agent_join_event_id: admission.agent_join_event_ref.clone(),
+        admission_generation: admission.admission_generation,
+        expected_commit_id: None,
+        reply_allowed: true,
+        call_initiate_allowed: false,
+        allowed_call_media: arkret_models_collaboration::call_invitation::CallInvitationMedia {
+            audio: false,
+            video: false,
+            screen: false,
+        },
+        recording_allowed: false,
+        transcription_allowed: false,
+    };
+    permission.validate()?;
+    for (kind, body) in [
+        (
+            arkret_wire::EventKind::SidecarAudienceConfirm,
+            json!(audience),
+        ),
+        (
+            arkret_wire::EventKind::SidecarPermissionSet,
+            json!(permission),
+        ),
+    ] {
+        let mut control = client
+            .author_event(view.sidecar.source_realm_id.as_str(), kind.as_str(), body)
+            .await?;
+        control.scope_ref = ScopeRef::Sidecar {
+            sidecar_id: sidecar_id.clone(),
+        };
+        crate::harness::refresh_typed_event_proof_with_signing_seed(
+            &mut control,
+            controller.key.to_bytes(),
+        )?;
+        let commit = submit_and_expect_commit(
+            client,
+            &controller.account,
+            controller.device.as_str(),
+            &control,
+        )
+        .await?;
+        ensure!(commit.stream_ref == control.stream_ref()? && commit.event_ref == control.event_id);
+    }
+    Ok(())
+}
+
 async fn admit_and_consume(
     controller: &Member,
     agent: &AgentRuntimeSession,
@@ -130,11 +212,23 @@ async fn admit_and_consume(
         lifecycle,
     } = options;
     let scope = &predecessor.scope_ref;
-    let realm = scope.realm_id();
     let sidecar_id = match scope {
         ScopeRef::Sidecar { sidecar_id, .. } => Some(sidecar_id),
         ScopeRef::Realm { .. } => None,
         _ => anyhow::bail!("Realm or native Sidecar required"),
+    };
+    let realm = match sidecar_id {
+        Some(id) => {
+            confirm_current_audience(controller, id, &agent.agent_account).await?;
+            controller
+                .client
+                .sdk()
+                .sidecar_get(id)
+                .await?
+                .sidecar
+                .source_realm_id
+        }
+        None => scope.require_realm_id()?.clone(),
     };
     let identity = arkret::ArkretMlsIdentity::new_agent(
         arkret_wire::ActorId::account(agent.agent_account.clone()),
@@ -170,8 +264,7 @@ async fn admit_and_consume(
             "target_agent_verification_method":agent.verification_method,
             "target_agent_key_authorize_event_id":agent.key_authorization,
             "target_keypackage_ref":package.keypackage_ref,
-            "requester_account_id":controller.account,"intended_realm_id":realm,
-            "effective_scope":scope,
+            "requester_account_id":controller.account,"intended_scope":scope,
             "mls_group_id":scope.canonical_mls_group_id()?,"claim_purpose":"realm_membership",
             "required_capabilities":["ak.content.v1"],
             "expires_at":arkret_canonical::format_timestamp_canonical(now+chrono::Duration::minutes(4)),
@@ -239,19 +332,14 @@ async fn admit_and_consume(
     let revision = base.current_key_access_revision;
     let target_epoch = base.epoch.checked_add(1).context("MLS epoch exhausted")?;
     let binding = if let Some(sidecar_id) = sidecar_id {
-        let view = controller
-            .client
-            .sdk()
-            .agent_sidecar_get(sidecar_id)
-            .await?;
+        let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         arkret::MlsGovernanceBindingPayload::sidecar(
-            realm.clone(),
             sidecar_id.clone(),
             Some(predecessor.event_id.clone()),
             base.epoch,
             target_epoch,
             revision,
-            view.mls_context.participant_authority_digest,
+            view.participant_authority.digest()?,
         )?
     } else {
         arkret::MlsGovernanceBindingPayload::new(
@@ -291,11 +379,11 @@ async fn admit_and_consume(
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(
             chrono::Utc::now().timestamp_millis() as u64,
         ),
-        realm_id: realm.clone(),
+
         effective_scope: scope.clone(),
         commit_event_ref: event.event_id.clone(),
         recipient_actor_id: arkret_wire::ActorId::account(agent.agent_account.clone()),
-        recipient_endpoint: arkret_wire::MlsWelcomeRecipientEndpoint::AgentRuntime {
+        recipient_endpoint: arkret_wire::EndpointId::AgentRuntime {
             verification_method: agent.verification_method.clone(),
         },
         keypackage_claim_ref: add.welcome.keypackage_claim_ref,
@@ -359,7 +447,7 @@ async fn admit_and_consume(
         .context("private runtime claim receipt query")?;
     arkret::verify_keypackage_claim_outcome(&queried, &resolution)?;
     let endpoint = garth::mls::LocalMlsEndpoint::agent_runtime(
-        realm.clone(),
+        scope.clone(),
         arkret_wire::ActorId::account(agent.agent_account.clone()),
         agent.verification_method.clone(),
     );
@@ -392,7 +480,8 @@ async fn admit_and_consume(
         ),
     ] {
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            realm_id: realm.clone(),
+            installation_nonce: None,
+            full_manifest_digest: None,
             effective_scope: scope.clone(),
             mls_group_id: scope.canonical_mls_group_id()?,
             target_commit_event_ref: event.event_id.clone(),
@@ -473,7 +562,7 @@ async fn admit_and_consume(
             agent_key_authorize_event_id: agent.key_authorization.clone(),
         },
         recipient_id: agent.agent_account.station_id.clone(),
-        realm_id: realm.clone(),
+        effective_scope: scope.clone(),
         mls_group_id: scope.canonical_mls_group_id()?,
         mls_epoch: target_epoch,
         welcome_ref: welcome.welcome_id.clone(),
@@ -551,19 +640,29 @@ async fn admit_and_consume(
         "Sidecar consume replay replaced its original receipt"
     );
     if let Some(sidecar_id) = sidecar_id.filter(|_| check_local_snapshot) {
-        let view = controller
-            .client
-            .sdk()
-            .agent_sidecar_get(sidecar_id)
-            .await?;
+        let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
         ensure!(
-            view.effective_agent_ids == vec![agent.agent_account.principal_id.clone()],
+            view.effective_endpoints
+                .iter()
+                .map(|entry| &entry.agent_account_id)
+                .collect::<Vec<_>>()
+                == vec![&agent.agent_account],
             "Sidecar did not activate after full-command consume and exact replay: {view:?}"
         );
         let http = agent.runtime.sdk();
-        let stream = arkret_wire::CommitStreamRef::from_scope(scope, Some(realm.clone()))?;
+        let stream = arkret_wire::StreamRef::from_scope(scope, None)?;
         ensure!(
-            http.realm_state_snapshot_head(realm).await.is_err(),
+            http.realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+                realm_id: controller
+                    .client
+                    .principal
+                    .as_ref()
+                    .context("controller PCR")?
+                    .pcr_realm_id
+                    .clone()
+            })
+            .await
+            .is_err(),
             "private enrollment exposed the controller PCR snapshot to the Agent"
         );
         let mut forward = Vec::new();
@@ -572,7 +671,6 @@ async fn admit_and_consume(
             arkret_wire::StreamScanDirection::Before(None),
         ] {
             let request = arkret_wire::StreamScanRequestBody {
-                realm_id: realm.clone(),
                 stream_ref: stream.clone(),
                 direction,
                 limit: 100,

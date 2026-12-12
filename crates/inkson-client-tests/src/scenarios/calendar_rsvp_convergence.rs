@@ -6,7 +6,7 @@
 //!
 //! * an RSVP is admitted as a signed Event and its complete entry reaches the materialized current
 //!   value;
-//! * two responses authored before either is submitted receive distinct RealmCommits; the later
+//! * two responses authored before either is submitted receive distinct StreamCommits; the later
 //!   stream position is the current value, regardless of EventId order;
 //! * exact replay and process restart preserve that value and its source Event.
 //!
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsGovernanceBindingPayload};
-use arkret_wire::{EventId, RealmCommit, RealmId, ScopeRef};
+use arkret_wire::{EventId, RealmId, ScopeRef, StreamCommit};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -294,7 +294,7 @@ async fn assert_signed_snapshot_rsvp(
     realm: &RealmId,
     strand: &arkret_wire::StrandId,
     actor: &arkret_wire::ActorId,
-    accepted: &RealmCommit,
+    accepted: &StreamCommit,
     entry: &Value,
 ) -> Result<()> {
     let snapshot = super::strand_watch_live::signed_snapshot(client, realm).await?;
@@ -328,9 +328,9 @@ async fn assert_signed_snapshot_rsvp(
     Ok(())
 }
 
-fn accepted_commit(response: &Value) -> Result<RealmCommit> {
+fn accepted_commit(response: &Value) -> Result<StreamCommit> {
     let event_id = submitted_event_id(response)?;
-    let commit: RealmCommit = serde_json::from_value(response["commit"].clone())?;
+    let commit: StreamCommit = serde_json::from_value(response["commit"].clone())?;
     ensure!(
         commit.event_ref == event_id,
         "submit outcome names another Event"
@@ -342,7 +342,7 @@ async fn assert_committed(
     client: &TestActorClient,
     realm_id: &str,
     event_id: &EventId,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     client.await_event_commit(realm_id, event_id).await?;
     let view = client.sdk().committed_event_get(event_id).await?;
     view.validate_shape()?;
@@ -436,7 +436,7 @@ async fn grant_calendar_rsvp_to(
 async fn submit_prepared_event(
     client: &TestActorClient,
     event: &arkret_wire::Event,
-) -> Result<RealmCommit> {
+) -> Result<StreamCommit> {
     let response = expect_json(
         client
             .post("/_arkret/self/events")
@@ -611,12 +611,12 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
     let update_commit = assert_committed(&alice, &realm_id, &submitted_event_id(&updated)?).await?;
     ensure!(
         update_commit.stream_position > create_commit.stream_position,
-        "schedule update did not advance the RealmCommit stream"
+        "schedule update did not advance the StreamCommit stream"
     );
     let mut mls = activate_rsvp_mls(&alice, &realm_id).await?;
 
     // Both responses are authored before either is submitted. The governing
-    // Station still assigns a strict RealmCommit order to their current writes.
+    // Station still assigns a strict StreamCommit order to their current writes.
     let first_event = inkson_rsvp_event(
         &alice,
         &mut mls,
@@ -642,7 +642,7 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
     ensure!(
         second_commit.stream_ref == first_commit.stream_ref
             && second_commit.stream_position > first_commit.stream_position,
-        "concurrent RSVP candidates were not ordered by RealmCommit"
+        "concurrent RSVP candidates were not ordered by StreamCommit"
     );
     assert_signed_snapshot_rsvp(
         &alice,
@@ -707,7 +707,7 @@ pub async fn calendar_rsvp_converges_across_concurrent_responses() -> Result<()>
     let replay_commit = submit_prepared_event(&alice, &reverse_second).await?;
     ensure!(
         replay_commit == reverse_second_commit,
-        "exact replay changed RealmCommit"
+        "exact replay changed StreamCommit"
     );
     assert_signed_snapshot_rsvp(
         &alice_second_device,
@@ -820,9 +820,9 @@ pub async fn calendar_rsvp_persists_across_restart_and_replay() -> Result<()> {
         (alice_did, bob_did),
     )
     .await?;
-    let accepted_realm_commit = submit_prepared_event(&alice, &accepted).await?;
+    let accepted_stream_commit = submit_prepared_event(&alice, &accepted).await?;
     let declined_commit = submit_prepared_event(&alice_second_device, &declined).await?;
-    ensure!(declined_commit.stream_position > accepted_realm_commit.stream_position);
+    ensure!(declined_commit.stream_position > accepted_stream_commit.stream_position);
     assert_signed_snapshot_rsvp(
         &alice,
         &RealmId::new(realm_id.clone())?,
@@ -860,9 +860,9 @@ pub async fn calendar_rsvp_persists_across_restart_and_replay() -> Result<()> {
         ));
     }
     ensure!(
-        submit_prepared_event(&alice, &accepted).await? == accepted_realm_commit
+        submit_prepared_event(&alice, &accepted).await? == accepted_stream_commit
             && submit_prepared_event(&alice_second_device, &declined).await? == declined_commit,
-        "restart changed an exact replay's RealmCommit"
+        "restart changed an exact replay's StreamCommit"
     );
     assert_signed_snapshot_rsvp(
         &alice,
@@ -996,7 +996,7 @@ pub async fn calendar_rsvp_malformed_basis_is_rejected() -> Result<()> {
             .committed_event_get(&event.event_id)
             .await
             .is_err(),
-        "malformed RSVP acquired a RealmCommit"
+        "malformed RSVP acquired a StreamCommit"
     );
     assert_signed_snapshot_rsvp(
         &alice,

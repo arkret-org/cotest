@@ -2,7 +2,7 @@
 
 use anyhow::{Result, ensure};
 use arkret_wire::{
-    CommitStreamRef, CommittedEventView, RealmId, StreamScanDirection, StreamScanRequestBody,
+    CommittedEventView, RealmId, StreamRef, StreamScanDirection, StreamScanRequestBody,
     StreamScanResponseBody,
 };
 
@@ -35,8 +35,7 @@ async fn scan(
     limit: u16,
 ) -> Result<StreamScanResponseBody> {
     let request = StreamScanRequestBody {
-        realm_id: realm.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: realm.clone(),
         },
         direction,

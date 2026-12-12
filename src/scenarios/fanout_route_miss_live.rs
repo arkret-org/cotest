@@ -1,5 +1,5 @@
 //! Two-Station live checks against committed Event replication and current
-//! signer resolution. The wire authority is Event + RealmCommit throughout.
+//! signer resolution. The wire authority is Event + StreamCommit throughout.
 //! Every self Event is authored over a standard DPoP SessionGrant.
 
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use arkret_models_identity::{
 };
 use arkret_wire::{
     AccountId, ActorId, CommittedEventView, DidUrl, Event, EventAdmissionSubmission, EventId,
-    EventKind, ReadableFloorReason, RealmCommit, RealmId, RequestId,
+    EventKind, ReadableFloorReason, RealmId, RequestId, StreamCommit,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -151,7 +151,7 @@ async fn current_origin_fixture_with_plaintext(
 }
 
 /// A focused production replay check with two independently signed Stations,
-/// separate PostgreSQL stores, and a held Event/RealmCommit. It ends before
+/// separate PostgreSQL stores, and a held Event/StreamCommit. It ends before
 /// the route-miss and membership-loss lifecycle exercised below.
 pub async fn run_federation_current_origin_replay_live() -> Result<()> {
     const GROUP: &str = "federation-current-origin-replay";
@@ -422,16 +422,11 @@ async fn current_federation_key(server: &ArkretServer) -> Result<String> {
 async fn held_commit_ids(
     member: &TestActorClient,
     realm: &str,
-) -> Result<Vec<arkret_wire::RealmCommitId>> {
+) -> Result<Vec<arkret_wire::StreamCommitId>> {
     let realm_id = RealmId::new(realm.to_owned())?;
     let page = member
         .sdk()
-        .scan_commit_stream_to_head(
-            realm_id.clone(),
-            arkret_wire::CommitStreamRef::Realm { realm_id },
-            None,
-            200,
-        )
+        .scan_commit_stream_to_head(arkret_wire::StreamRef::Realm { realm_id }, None, 200)
         .await?;
     Ok(page
         .committed_events
@@ -766,7 +761,7 @@ async fn assert_held_commit_current_origin(
     member: &TestActorClient,
     replay: &[u8],
     event_id: &EventId,
-    source_commit: &RealmCommit,
+    source_commit: &StreamCommit,
 ) -> Result<()> {
     // A matching idempotency key and an already held Commit cannot turn an
     // authenticated but non-origin Station into the current Realm authority.
@@ -836,7 +831,7 @@ async fn join_from_member_station(
     realm: &str,
     governance: &ArkretServer,
     request_id: &str,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     prepare_join(
         member,
         realm,
@@ -872,7 +867,7 @@ async fn alice_message(
     realm: &str,
     strand: &str,
     body: &str,
-) -> Result<(Event, RealmCommit)> {
+) -> Result<(Event, StreamCommit)> {
     let event = alice
         .author_event(
             realm,
@@ -888,7 +883,7 @@ async fn alice_message(
 pub async fn replication_body(
     client: &TestActorClient,
     event: &Event,
-    commit: &RealmCommit,
+    commit: &StreamCommit,
 ) -> Result<Vec<u8>> {
     let fact = crate::scenarios::human_device_producer_live::original_human_signer_fact(
         client, event, commit,
@@ -1032,7 +1027,9 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     .map_err(anyhow::Error::msg)?;
     let request = SignerKeysQueryRequestBody {
         request_id: RequestId::new("ak:request:019b0000-0000-7000-8000-000000000101")?,
-        realm_id: RealmId::new(realm_id)?,
+        stream_ref: arkret_wire::StreamRef::Realm {
+            realm_id: RealmId::new(realm_id)?,
+        },
         recipient_account_id: Some(bob_account.clone()),
         recipient_actor_id: None,
         queries: vec![SignerKeyQuerySelector::CurrentAdmission {

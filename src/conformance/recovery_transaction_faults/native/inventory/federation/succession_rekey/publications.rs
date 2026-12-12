@@ -146,7 +146,7 @@ async fn publish_and_verify(
     let blobs = blob_count(db, &accepted.event).await?;
     ensure!(
         row["expected"]
-            == json!({"decision":"accept","status":"committed","forwarded":true,"realm_commits":commits,"public_blobs":blobs})
+            == json!({"decision":"accept","status":"committed","forwarded":true,"stream_commits":commits,"public_blobs":blobs})
     );
     eprintln!(
         "{} governor={} commit={} epoch={} group_info={} ratchet_tree={} commits={} blobs={}",
@@ -169,7 +169,7 @@ pub async fn forwarded_member_post_state() -> Result<()> {
             .await?;
     let (base, mut group) = crate::harness::heap_future(|| setup(&governor, &home)).await?;
     let member = Member::from_client(home.controller.clone(), home.account.clone())?;
-    let realm = base.group.effective_scope.realm_id();
+    let realm = base.group.effective_scope.require_realm_id()?;
     let grant = governor
         .controller
         .grant_realm_actions_to_client(realm.as_str(), &member.client, &["ak.mls.commit"])
@@ -256,7 +256,7 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
         &member.client,
         &governor.controller,
         governor.station.service_id(),
-        base.group.effective_scope.realm_id().as_str(),
+        base.group.effective_scope.require_realm_id()?.as_str(),
         &base.original.commit,
     )
     .await?;
@@ -312,14 +312,14 @@ async fn publication_diagnostic(
             .owned_database_url()
             .map(str::to_owned)
             .context("publication diagnostic database");
-        let realm = event.realm_id.to_string();
+        let realm = event.require_realm_id().expect("Realm fixture").to_string();
         let event_id = event.event_id.to_string();
         async move {
             let database = database?;
             query(&database, move |db| {
                 let mut transaction = db.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
                 let mut values = serde_json::Map::new();
-                for table in ["realm_commits", "replica_stream_anchors", "replica_authorization_rows", "replica_authorization_cuts"] {
+                for table in ["stream_commits", "replica_stream_anchors", "replica_authorization_rows", "replica_authorization_cuts"] {
                     let sql = format!("SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text),'[]'::jsonb) FROM {table} r WHERE realm_id=$1");
                     values.insert(table.into(), transaction.query_one(&sql, &[&realm])?.get(0));
                 }

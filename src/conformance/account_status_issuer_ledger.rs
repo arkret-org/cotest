@@ -3,7 +3,7 @@
 //!
 //! Account lifecycle is **not** a Realm finality domain. An `AccountStatusRecord`
 //! is not an Event: it never enters a commit stream, is never covered by a
-//! `RealmCommit`, and never waits for a Station checkpoint. Its ordering comes
+//! `StreamCommit`, and never waits for a Station checkpoint. Its ordering comes
 //! from its own compare-and-swap chain — `status_sequence` plus
 //! `previous_account_status_record_id` — keyed by `(account_authority_id,
 //! account_id)`.
@@ -88,7 +88,7 @@ const FORBIDDEN_RECORD_MEMBERS: &[&str] = &[
     "event_id",
     "event_ref",
     "committed_event_ref",
-    "realm_commit",
+    "stream_commit",
     "state_root",
     "policy_root",
 ];
@@ -534,7 +534,7 @@ fn verify_chain_is_a_cas_successor_chain(chain: &[DeclaredRecord]) -> Result<()>
 // ── Genesis ─────────────────────────────────────────────────────────────────
 
 /// Genesis is created inside the account-binding transaction and waits for
-/// nothing in the commit plane: no Station checkpoint, no `RealmCommit`.
+/// nothing in the commit plane: no Station checkpoint, no `StreamCommit`.
 fn verify_genesis_rules(fixture: &Value, chain: &[DeclaredRecord]) -> Result<()> {
     let rules = required_field(fixture, "genesis_rules")?;
     ensure!(
@@ -558,8 +558,8 @@ fn verify_genesis_rules(fixture: &Value, chain: &[DeclaredRecord]) -> Result<()>
         "account status genesis must not wait for a Station checkpoint"
     );
     ensure!(
-        !required_bool(rules, "waits_for_realm_commit")?,
-        "account status genesis must not wait for a RealmCommit"
+        !required_bool(rules, "waits_for_stream_commit")?,
+        "account status genesis must not wait for a StreamCommit"
     );
 
     // The rules are executable, not documentation: the SDK validator refuses a
