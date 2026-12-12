@@ -20,8 +20,6 @@ pub const FIXTURE: &str = "relation-structural-realm-fixture.json";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     authority: String,
@@ -118,11 +116,6 @@ fn load_fixture() -> Result<FixtureRoot> {
 }
 
 fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {
-    ensure!(
-        fixture.profile == "ak.profile.core_event_store.v1",
-        "fixture profile drifted"
-    );
-
     ensure!(fixture.runner.kind == "named_suite", "runner kind drifted");
     ensure!(
         fixture.runner.entrypoint == RELATION_STRUCTURAL_REALM_ENTRYPOINT,

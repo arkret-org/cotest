@@ -28,7 +28,6 @@ const DEFAULT_DEVICE: &str = "ak:device:0196419b-0000-7000-8000-000000000001";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
     runner: Runner,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
@@ -382,8 +381,6 @@ fn run_case(case: &Value) -> Result<CaseExecutionResult> {
 
 pub fn run_notification_inbox_suite() -> Result<NotificationInboxExecution> {
     let fixture = load_fixture()?;
-    ensure!(fixture.profile == "ak.profile.full_client.v1");
-
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == NOTIFICATION_INBOX_ENTRYPOINT);
     ensure!(fixture.covers_vectors == [VECTOR_ID]);

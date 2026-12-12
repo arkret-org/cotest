@@ -13,20 +13,24 @@ use arkret_signatures::webvh::{
     PreparedWebvhRelocation, WebvhInceptionError, WebvhRelocationInput,
     prepare_portable_principal_inception, prepare_webvh_relocation,
 };
-use arkret_wire::{Did, ProfileId};
+use arkret_wire::Did;
 use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{load_fixture_value, required_field, required_str, validate_profile};
+use super::{load_fixture_value, required_field, required_str};
 
 const FIXTURE_FILE: &str = "did-webvh-v1-fixture.json";
 const VECTOR_ID: &str = "ak.vector.identity.did_webvh_v1_adapter.v1";
 
 pub fn run_did_webvh_v1_adapter_fixture_suite() -> Result<()> {
     let fixture = load_fixture_value(FIXTURE_FILE)?;
-    validate_profile(&fixture, ProfileId::IDENTITY_REGISTRY_V1)?;
+    super::validate_fixture_runner(
+        &fixture,
+        "did_method_adapter_cases",
+        Some("ak.suite.identity.did_webvh.v1"),
+    )?;
     let covers = fixture
         .get("covers_vectors")
         .and_then(Value::as_array)

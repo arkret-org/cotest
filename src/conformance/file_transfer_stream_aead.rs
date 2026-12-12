@@ -8,7 +8,6 @@ use arkret_crypto::file_transfer_aead;
 use arkret_models_collaboration::objects::productivity::{
     FileTransferKeyDelivery, FileTransferRecord,
 };
-use arkret_wire::ProfileId;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -87,7 +86,11 @@ struct ExpectedSegment {
 
 fn load_fixture() -> Result<Fixture> {
     let raw = super::load_fixture_value(FIXTURE_FILE)?;
-    super::validate_profile(&raw, ProfileId::FILE_TRANSFER_V1)?;
+    super::validate_fixture_runner(
+        &raw,
+        "named_suite",
+        Some("ak.suite.file_transfer.stream_aead.v1"),
+    )?;
     let fixture: Fixture = super::parse_fixture_value(FIXTURE_FILE, raw)?;
 
     for vector_id in ALL_FILE_TRANSFER_STREAM_AEAD_VECTOR_IDS {

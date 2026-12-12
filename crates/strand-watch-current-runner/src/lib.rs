@@ -26,8 +26,6 @@ const COMMIT: &str = "ak:realm_commit:AT33EWBTXdTx5CjY-ogbIIF2T4vh-v7jCMCQ80Fss2
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
@@ -374,8 +372,7 @@ fn run_case(
                 let has_audit = bool_at(case, "/has_notification_audit")?;
                 ensure!(has_admin && !has_audit);
                 ensure!(
-                    authorize_read("realm_admin", has_admin, has_audit)
-                        == ReadGateResult::NotFound
+                    authorize_read("realm_admin", has_admin, has_audit) == ReadGateResult::NotFound
                 );
                 ensure!(str_at(case, "/expected/read_result")? == "not_found");
                 ensure!(!bool_at(case, "/expected/watch_value_disclosed")?);
@@ -409,11 +406,6 @@ fn run_case(
 
 pub fn run_strand_watch_current_suite() -> Result<StrandWatchCurrentExecution> {
     let fixture = load_fixture()?;
-    ensure!(
-        fixture.profile == "ak.vector_group.state.v1",
-        "fixture profile drifted"
-    );
-
     ensure!(fixture.runner.kind == "named_suite", "runner kind drifted");
     ensure!(
         fixture.runner.entrypoint == STRAND_WATCH_CURRENT_ENTRYPOINT,

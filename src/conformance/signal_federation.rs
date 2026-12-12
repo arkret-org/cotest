@@ -2,15 +2,14 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use arkret_signatures::{PublicKeyMaterial, verify_ed25519_signal_proof};
 use arkret_wire::{
     AccountId, ActorId, DeviceId, Did, DidCoreId, Hash, MAX_SIGNAL_RELAY_CANONICAL_BODY_BYTES,
-    MAX_SIGNAL_RELAY_ITEMS, ProfileId, RealmCommitId, RealmId, ScopeRef, SignalClass,
-    SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof, SignalRelayRequestBody,
-    project_did_to_core_id,
+    MAX_SIGNAL_RELAY_ITEMS, RealmCommitId, RealmId, ScopeRef, SignalClass, SignalEncryptedPayload,
+    SignalEnvelope, SignalKeyRef, SignalProof, SignalRelayRequestBody, project_did_to_core_id,
 };
 use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
-use super::{load_fixture_value, required_str, validate_profile};
+use super::{load_fixture_value, required_str};
 
 const FIXTURE: &str = "signal-federation-fixture.json";
 const SIGNING_SEED: [u8; 32] = [0x37; 32];
@@ -220,7 +219,6 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
 
 pub fn run_signal_federation_fixture_suite() -> Result<()> {
     let fixture = load_fixture_value(FIXTURE)?;
-    validate_profile(&fixture, ProfileId::SIGNAL_PEER_RELAY_V1)?;
     if fixture.pointer("/runner/kind").and_then(Value::as_str) != Some("generated_limit_cases") {
         bail!("Signal federation fixture runner metadata drifted");
     }

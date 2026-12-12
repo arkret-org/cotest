@@ -11,7 +11,6 @@ use arkret_models_integration::PushRule;
 use arkret_push_policy::push_rule_core::{
     EventContext, ShouldNotify, WatchLevel, evaluate_watch_level,
 };
-use arkret_wire::ProfileId;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,7 +27,6 @@ const VECTOR_IDS: &[&str] = &[
 struct Fixture {
     runner: Runner,
 
-    profile: String,
     description: String,
     covers_vectors: Vec<String>,
     cases: Vec<VectorCase>,
@@ -290,7 +288,6 @@ pub fn run_push_rule_core_suite() -> Result<PushRuleCoreExecution> {
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == PUSH_RULE_CORE_ENTRYPOINT);
 
-    ensure!(fixture.profile == ProfileId::PUSH_GATEWAY_BLIND_WAKEUP_V1);
     ensure!(!fixture.description.trim().is_empty());
     for vector_id in VECTOR_IDS {
         ensure!(

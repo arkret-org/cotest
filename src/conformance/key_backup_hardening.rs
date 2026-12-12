@@ -9,7 +9,7 @@ use arkret_models_crypto::key_backup::{
     BackupKind, KeyBackupKdf, KeyBackupKdfName, KeyBackupRecipientMethod,
 };
 use arkret_models_crypto::{KeyBackupPlaintext, KeyBackupUnlockAuthority, KeyBackupUnlockProof};
-use arkret_wire::{ActorId, ProfileId};
+use arkret_wire::ActorId;
 use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::Value;
@@ -41,8 +41,6 @@ const KEY_BACKUP_PLAINTEXT_SCHEMA_FILE: &str = "schemas/key-backup-plaintext.sch
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyBackupHardeningFixture {
-    profile: String,
-
     runner: Value,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
@@ -61,7 +59,9 @@ fn key_backup_hardening_fixture() -> Result<KeyBackupHardeningFixture> {
 fn validate_key_backup_hardening_fixture_metadata(
     fixture: &KeyBackupHardeningFixture,
 ) -> Result<()> {
-    if fixture.profile != ProfileId::E2EE_CLIENT_V1 || fixture.runner.is_null() {
+    if fixture.runner["kind"] != "named_suite"
+        || fixture.runner["entrypoint"] != "ak.suite.crypto.key_backup_hardening.v1"
+    {
         bail!("key backup hardening fixture suite drifted");
     }
 

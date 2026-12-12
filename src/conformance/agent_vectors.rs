@@ -27,7 +27,7 @@ use arkret_models_collaboration::events_payloads::agent::AgentKeyScope;
 use arkret_models_collaboration::sync_frames::account_subscribe::{
     NotificationDelta, NotificationDeltaAction,
 };
-use arkret_wire::{AgentHumanApprovalProblemExtensions, CapabilityActionId, Problem, ProfileId};
+use arkret_wire::{AgentHumanApprovalProblemExtensions, CapabilityActionId, Problem};
 use serde_json::Value;
 
 pub const VECTOR_ID_AGENT_PROVISION: &str = "ak.vector.agent.provision.v1";
@@ -63,7 +63,7 @@ const AGENT_VECTORS_FIXTURE_FILE: &str = "agent-vectors-fixture.json";
 
 fn validate_agent_vectors_fixture_metadata() -> Result<()> {
     let fixture = super::load_fixture_value(AGENT_VECTORS_FIXTURE_FILE)?;
-    super::validate_profile(&fixture, ProfileId::AGENT_PROVISIONING_V1)?;
+    super::validate_fixture_runner(&fixture, "named_suite", Some("ak.suite.agent.vectors.v1"))?;
     let covers = fixture
         .get("covers_vectors")
         .and_then(Value::as_array)
@@ -1448,11 +1448,8 @@ fn session_content_decision(case: &Value, read_actions: &[Value]) -> &'static st
             "deny"
         };
     }
-    if !all(&[
-        "key_allows",
-        "request_allows",
-        "runtime_floor_complete",
-    ]) || (phase != "issue" && !yes("session_allows"))
+    if !all(&["key_allows", "request_allows", "runtime_floor_complete"])
+        || (phase != "issue" && !yes("session_allows"))
         || (phase == "refresh"
             && (!yes("refresh_ceiling_unchanged") || case["scope_request_field_present"] != false))
     {

@@ -24,8 +24,6 @@ const PAYLOAD_SCHEMA_REF: &str =
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     account_data_key: String,
@@ -590,11 +588,6 @@ fn run_schema_cases(cases: &[SchemaValidationCase]) -> Result<usize> {
 
 pub fn run_account_data_cas_convergence_suite() -> Result<AccountDataCasExecution> {
     let fixture = load_fixture()?;
-    ensure!(
-        fixture.profile == "ak.profile.full_client.v1",
-        "fixture profile drifted"
-    );
-
     ensure!(fixture.runner.kind == "named_suite", "runner kind drifted");
     ensure!(
         fixture.runner.entrypoint == ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT,

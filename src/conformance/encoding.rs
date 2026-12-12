@@ -8,7 +8,6 @@ use super::{load_fixture_value, value_field_str};
 #[serde(deny_unknown_fields)]
 struct EncodingArtifactFixture {
     runner: Value,
-    profile: String,
 
     description: String,
     generator_semantics: String,
@@ -46,10 +45,10 @@ pub fn run_encoding_fixture_suite() -> Result<()> {
 }
 
 fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> {
-    if fixture.profile != "ak.vector_group.encoding.v1"
+    if fixture.runner["kind"] != "named_suite"
+        || fixture.runner["entrypoint"] != "ak.suite.encoding.core.v1"
         || fixture.description.trim().is_empty()
         || fixture.generator_semantics.trim().is_empty()
-        || fixture.runner.is_null()
     {
         bail!("encoding artifact metadata drifted");
     }

@@ -51,8 +51,6 @@ const SESSION_GRANT_OUTCOME_SCHEMA: &str =
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuthSessionProofFixture {
-    profile: String,
-
     runner: Value,
     covers_vectors: Vec<String>,
     security_evidence: Vec<super::SecurityEvidenceRow>,
@@ -73,7 +71,9 @@ fn auth_session_proof_fixture() -> Result<AuthSessionProofFixture> {
 }
 
 fn validate_auth_session_proof_fixture_metadata(fixture: &AuthSessionProofFixture) -> Result<()> {
-    if fixture.profile != ProfileId::STATION_V1 || fixture.runner.is_null() {
+    if fixture.runner["kind"] != "named_suite"
+        || fixture.runner["entrypoint"] != "ak.suite.auth.session_proof.v1"
+    {
         bail!("auth session proof fixture suite drifted");
     }
 

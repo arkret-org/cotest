@@ -19,7 +19,7 @@ const VECTOR_IDS: &[&str] = &[
 
 fn fixture() -> Result<Value> {
     let value = super::load_fixture_value(FIXTURE)?;
-    if value["profile"] != "ak.profile.core_event_store.v1"
+    if value["runner"]["kind"] != "named_suite"
         || value["runner"]["entrypoint"] != "ak.suite.visibility.policy.v1"
     {
         bail!("visibility policy fixture identity drifted");

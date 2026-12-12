@@ -26,8 +26,6 @@ const NEXT_COMMIT: &str = "ak:realm_commit:AQPhm6Di_JMyu-JM932ww_EvyQU0dIIEO2ykF
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     security_evidence: Vec<Value>,
@@ -356,11 +354,6 @@ fn run_case(case: &Value) -> Result<(CaseExecutionResult, usize, usize, usize)> 
 pub fn run_capability_relinquish_authoring_suite() -> Result<CapabilityRelinquishAuthoringExecution>
 {
     let fixture = load_fixture()?;
-    ensure!(
-        fixture.profile == "ak.vector_group.capability.v1",
-        "fixture profile drifted"
-    );
-
     ensure!(fixture.runner.kind == "named_suite", "runner kind drifted");
     ensure!(
         fixture.runner.entrypoint == CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT,

@@ -19,7 +19,7 @@ use arkret_models_collaboration::mention_composer::{
 };
 use arkret_models_identity::claim_presentation::AgentSelectorClaimValue;
 use arkret_models_identity::handle::HandleVisibility;
-use arkret_wire::{AccountId, ActorId, ProfileId};
+use arkret_wire::{AccountId, ActorId};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -58,8 +58,6 @@ const AGENT_PARTICIPATION_ENTRY_SCHEMA: &str =
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgentParticipationFixture {
-    profile: String,
-
     runner: Value,
     covers_vectors: Vec<String>,
     cases: Vec<Value>,
@@ -79,7 +77,9 @@ fn participation_fixture() -> Result<AgentParticipationFixture> {
 fn validate_agent_participation_fixture_metadata(
     fixture: &AgentParticipationFixture,
 ) -> Result<()> {
-    if fixture.profile != ProfileId::AGENT_PARTICIPATION_POLICY_V1 || fixture.runner.is_null() {
+    if fixture.runner["kind"] != "named_suite"
+        || fixture.runner["entrypoint"] != "ak.suite.agent.participation.v1"
+    {
         bail!("agent participation fixture suite drifted");
     }
 

@@ -37,7 +37,7 @@ use arkret_models_collaboration::events_payloads::call::{
 use arkret_models_crypto::{
     EncryptedAttachmentGroupStateRef, EncryptedAttachmentKeyAlgorithm, EncryptedAttachmentKeyRef,
 };
-use arkret_wire::{Base64UrlString, ExporterLabelId, ProfileId};
+use arkret_wire::{Base64UrlString, ExporterLabelId};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
@@ -65,7 +65,11 @@ pub const CALL_MEDIA_LIFECYCLE_ENTRYPOINT: &str = "ak.suite.call.media_lifecycle
 
 fn validate_call_state_media_lifecycle_fixture_metadata() -> Result<()> {
     let fixture = super::load_fixture_value(CALL_STATE_MEDIA_LIFECYCLE_FIXTURE_FILE)?;
-    super::validate_profile(&fixture, ProfileId::MEDIA_SERVICE_BINDING_V1)?;
+    super::validate_fixture_runner(
+        &fixture,
+        "named_suite",
+        Some("ak.suite.call.media_lifecycle.v1"),
+    )?;
     let covers = fixture
         .get("covers_vectors")
         .and_then(Value::as_array)

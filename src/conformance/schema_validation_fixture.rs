@@ -26,7 +26,7 @@ use jsonschema::{Registry, Resource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{fixture_path, spec_artifacts_root, validate_profile};
+use super::{fixture_path, spec_artifacts_root, validate_fixture_runner};
 
 /// Canonical fixture filename.
 pub const SCHEMA_VALIDATION_FIXTURE: &str = "schema-validation-fixture.json";
@@ -53,59 +53,53 @@ pub const PUSH_NOTIFY_OUTCOME_FIXTURE: &str = "push-notify-outcome-fixture.json"
 
 pub const SCHEMA_DEFINITION_VALIDATOR_KAT: &str = "schema-definition-validator-kat.json";
 
-#[derive(Clone, Copy)]
-enum FixtureIdentity<'a> {
-    Profile(&'a str),
-    RunnerKind(&'a str),
-}
-
-/// Every spec fixture whose `schema_validation_cases` this runner executes.
-/// Extend this manifest when the spec ships a new schema-validation-shaped
-/// fixture instead of adding a parallel schema runner.
-const SCHEMA_VALIDATION_FIXTURE_FILES: &[(&str, FixtureIdentity<'static>)] = &[
+/// The fixture path and its declared runner contract identify each input.
+const SCHEMA_VALIDATION_FIXTURE_FILES: &[(&str, &str, Option<&str>)] = &[
     (
         "protocol-simplification-fixture.json",
-        FixtureIdentity::Profile("ak.profile.station.v1"),
+        "named_suite",
+        Some("ak.suite.protocol_simplification.v1"),
     ),
     (
         SCHEMA_VALIDATION_FIXTURE,
-        FixtureIdentity::Profile(
-            crate::conformance::helpers::PRIVACY_SECURITY_VECTOR_GROUP_PROFILE,
-        ),
+        "json_schema_validation_cases",
+        None,
     ),
-    (
-        KEY_BACKUP_FIXTURE,
-        FixtureIdentity::Profile("ak.profile.key_backup.memory_hard.v1"),
-    ),
+    (KEY_BACKUP_FIXTURE, "json_schema_validation_cases", None),
     (
         REALM_ORGANIZATION_FIXTURE,
-        FixtureIdentity::Profile(
-            crate::conformance::helpers::PRIVACY_SECURITY_VECTOR_GROUP_PROFILE,
-        ),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         SDK_CONFORMANCE_CLAIM_FIXTURE,
-        FixtureIdentity::Profile("ak.vector_group.schema_validation.v1"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         KEY_TRANSPARENCY_FIXTURE,
-        FixtureIdentity::Profile("ak.profile.key_transparency.v1"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         CALENDAR_RSVP_FIXTURE,
-        FixtureIdentity::Profile("ak.profile.calendar_event.v1"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         CALENDAR_NOTIFICATION_FIXTURE,
-        FixtureIdentity::Profile("ak.profile.calendar_notification_dispatch.v1"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         EVENT_PAYLOAD_VALUE_CLOSURE_FIXTURE,
-        FixtureIdentity::RunnerKind("json_schema_and_semantic_cases"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
     (
         PUSH_NOTIFY_OUTCOME_FIXTURE,
-        FixtureIdentity::Profile("ak.vector_group.discovery.v1"),
+        "json_schema_and_semantic_cases",
+        None,
     ),
 ];
 
@@ -217,8 +211,8 @@ pub(crate) fn schema_rejects(schema_ref: &str, value: &Value) -> Result<bool> {
 /// Public entry point: load every fixture in
 /// [`SCHEMA_VALIDATION_FIXTURE_FILES`] and run all of their cases.
 pub fn run_schema_validation_fixture_suite() -> Result<()> {
-    for (file_name, identity) in SCHEMA_VALIDATION_FIXTURE_FILES {
-        run_schema_validation_fixture_file_with_identity(file_name, *identity)
+    for (file_name, kind, entrypoint) in SCHEMA_VALIDATION_FIXTURE_FILES {
+        run_schema_validation_fixture_file(file_name, kind, *entrypoint)
             .with_context(|| format!("schema-validation fixture {file_name}"))?;
     }
     run_schema_definition_validator_kat()
@@ -268,43 +262,25 @@ pub fn run_schema_definition_validator_kat() -> Result<()> {
     Ok(())
 }
 
-/// Load one schema-validation-shaped fixture, validate its profile, and run
-/// every `schema_validation_cases` entry.
-pub fn run_schema_validation_fixture_file(file_name: &str, expected_profile: &str) -> Result<()> {
-    run_schema_validation_fixture_file_with_identity(
-        file_name,
-        FixtureIdentity::Profile(expected_profile),
-    )
-}
-
 pub fn run_event_payload_value_closure_fixture() -> Result<()> {
-    run_schema_validation_fixture_file_with_identity(
+    run_schema_validation_fixture_file(
         EVENT_PAYLOAD_VALUE_CLOSURE_FIXTURE,
-        FixtureIdentity::RunnerKind("json_schema_and_semantic_cases"),
+        "json_schema_and_semantic_cases",
+        None,
     )
 }
 
-fn run_schema_validation_fixture_file_with_identity(
+fn run_schema_validation_fixture_file(
     file_name: &str,
-    identity: FixtureIdentity<'_>,
+    kind: &str,
+    entrypoint: Option<&str>,
 ) -> Result<()> {
     let path = fixture_path(file_name);
     let raw = fs::read_to_string(&path)
         .with_context(|| format!("read schema-validation fixture {}", path.display()))?;
     let mut value: Value = serde_json::from_str(&raw)
         .with_context(|| format!("parse schema-validation fixture {}", path.display()))?;
-    match identity {
-        FixtureIdentity::Profile(expected_profile) => validate_profile(&value, expected_profile)?,
-        FixtureIdentity::RunnerKind(expected_kind) => {
-            let observed_kind = value
-                .pointer("/runner/kind")
-                .and_then(Value::as_str)
-                .ok_or_else(|| anyhow!("fixture artifact missing runner.kind"))?;
-            if observed_kind != expected_kind {
-                bail!("fixture runner kind drifted: expected {expected_kind}, got {observed_kind}");
-            }
-        }
-    }
+    validate_fixture_runner(&value, kind, entrypoint)?;
     resolve_derived_case_instances(&mut value)?;
     let fixture: SchemaValidationFixture = serde_json::from_value(value.clone())
         .with_context(|| format!("decode schema-validation fixture {}", path.display()))?;

@@ -26,7 +26,7 @@ use anyhow::{Result, anyhow, bail};
 use arkret::{ParticipantBindingContext, participant_binding_signing_input};
 use arkret_models_collaboration::events_payloads::call::ParticipantBinding;
 use arkret_models_collaboration::objects::media::MEDIA_ICE_CONFIG_SIGNING_LABEL;
-use arkret_wire::{ExporterLabelId, MEDIA_TOKEN_TTL_MAX_SECS, ProfileId};
+use arkret_wire::{ExporterLabelId, MEDIA_TOKEN_TTL_MAX_SECS};
 use ed25519_dalek::{Signer, SigningKey, Verifier};
 use hkdf::Hkdf;
 use serde_json::{Value, json};
@@ -74,7 +74,7 @@ pub const MEDIA_BINDING_ENTRYPOINT: &str = "ak.suite.media.binding.v1";
 
 fn validate_media_binding_fixture_metadata() -> Result<()> {
     let fixture = super::load_fixture_value(MEDIA_BINDING_FIXTURE_FILE)?;
-    super::validate_profile(&fixture, ProfileId::MEDIA_SERVICE_BINDING_V1)?;
+    super::validate_fixture_runner(&fixture, "named_suite", Some("ak.suite.media.binding.v1"))?;
     let covers = fixture
         .get("covers_vectors")
         .and_then(Value::as_array)

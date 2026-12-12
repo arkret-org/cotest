@@ -16,8 +16,6 @@ mod recovery;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SecurityTransactionResilienceFixture {
-    profile: String,
-
     runner: FixtureRunner,
     covers_vectors: Vec<String>,
     /// Free-form instances validated by their referenced JSON Schemas.
@@ -296,7 +294,6 @@ fn validate_fixture(fixture: &SecurityTransactionResilienceFixture) -> Result<()
             .get("minimum_independent_runners")
             .and_then(Value::as_u64)
             != Some(2)
-        || fixture.profile.trim().is_empty()
         || fixture.covers_vectors.is_empty()
         || fixture.fault_matrix.is_null()
         || fixture.assertions.is_empty()

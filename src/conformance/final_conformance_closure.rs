@@ -43,8 +43,6 @@ const APPLET_TRANSACTION_DEFAULT_DIRECTION: &str = "applet_to_arkret_inbound";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FinalConformanceClosureFixture {
-    profile: String,
-
     runner: Value,
     covers_vectors: Vec<String>,
     security_evidence: Vec<super::SecurityEvidenceRow>,
@@ -149,11 +147,9 @@ fn final_conformance_closure_fixture() -> Result<FinalConformanceClosureFixture>
 fn validate_final_conformance_closure_fixture_metadata(
     fixture: &FinalConformanceClosureFixture,
 ) -> Result<()> {
-    if fixture.profile != crate::conformance::helpers::PRIVACY_SECURITY_VECTOR_GROUP_PROFILE {
-        bail!("final conformance closure fixture suite drifted");
-    }
-    if fixture.runner.get("entrypoint").and_then(Value::as_str)
-        != Some("ak.suite.conformance.final_closure.v1")
+    if fixture.runner["kind"] != "named_suite"
+        || fixture.runner.get("entrypoint").and_then(Value::as_str)
+            != Some("ak.suite.conformance.final_closure.v1")
     {
         bail!("final conformance closure fixture runner drifted");
     }

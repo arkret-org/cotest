@@ -553,7 +553,6 @@ pub fn run_blob_stream_aead_suite() -> Result<BlobStreamAeadExecution> {
             == Some(BLOB_STREAM_AEAD_ENTRYPOINT),
         "blob stream entrypoint drifted"
     );
-    ensure!(fixture["profile"] == "ak.profile.blob_node.v1");
     let cases = fixture_cases(&fixture)?;
     ensure!(cases.len() == ALL_BLOB_STREAM_AEAD_VECTOR_IDS.len());
     for (index, (case, vector_id)) in cases

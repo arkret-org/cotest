@@ -28,7 +28,7 @@ use arkret_models_collaboration::objects::media::{
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, CommitStreamRef, CommittedEventFullView,
     DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, DidUrl, EventId,
-    EventKind, Hash, ProfileId, RealmCommit, RealmCommitAuthorityRef, RealmCommitId, ScopeRef,
+    EventKind, Hash, RealmCommit, RealmCommitAuthorityRef, RealmCommitId, ScopeRef,
 };
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use coland_domain::reducer::{
@@ -80,8 +80,6 @@ const EDGES: &[(&str, &str)] = &[
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     cases: Vec<FixtureCase>,
@@ -673,8 +671,6 @@ fn axis_case() -> Result<(usize, usize)> {
 
 pub fn run_call_state_core_suite() -> Result<CallStateCoreExecution> {
     let fixture = load_fixture()?;
-    ensure!(fixture.profile == ProfileId::MEDIA_SERVICE_BINDING_V1);
-
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == CALL_STATE_CORE_ENTRYPOINT);
     ensure!(fixture.covers_vectors == VECTOR_IDS);

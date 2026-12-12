@@ -44,7 +44,6 @@ use super::schema_validation_fixture::SchemaEnv;
 use super::{FixtureRunner, load_fixture_value, required_str};
 
 const FIXTURE: &str = "websocket-binding-fixture.json";
-const PROFILE: &str = "ak.profile.binding.websocket.v1";
 const VECTOR_ID: &str = "ak.vector.binding.websocket.v1";
 const ENTRYPOINT: &str = "ak.suite.binding.websocket.v1";
 const SUITE: &str = "websocket_binding";
@@ -106,8 +105,6 @@ pub fn run_websocket_binding_suite() -> Result<()> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WebSocketBindingFixture {
-    profile: String,
-
     runner: FixtureRunner,
     covers_vectors: Vec<String>,
     limits: FixtureLimits,
@@ -150,13 +147,6 @@ struct FixtureLimits {
 }
 
 fn validate_metadata(fixture: &WebSocketBindingFixture) -> Result<FixtureLimits> {
-    if fixture.profile != PROFILE {
-        bail!(
-            "fixture profile drifted: expected {PROFILE}, got {}",
-            fixture.profile
-        );
-    }
-
     if fixture.runner.kind != "named_suite" {
         bail!("{FIXTURE} runner kind must be named_suite");
     }

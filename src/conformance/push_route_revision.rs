@@ -17,7 +17,6 @@ use super::load_artifact_json;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PushNotifyOutcomeFixture {
-    profile: String,
     covers_vectors: Vec<Value>,
 
     spec_anchor: String,
@@ -37,12 +36,11 @@ pub fn run_push_route_revision_suite() -> Result<()> {
     let fixture: PushNotifyOutcomeFixture = serde_json::from_value(load_artifact_json(
         "fixtures/push-notify-outcome-fixture.json",
     )?)?;
-    if fixture.profile.trim().is_empty()
+    if fixture.runner["kind"] != "json_schema_and_semantic_cases"
         || fixture.covers_vectors.is_empty()
         || fixture.spec_anchor.trim().is_empty()
         || fixture.source_refs.is_empty()
         || fixture.description.trim().is_empty()
-        || fixture.runner.is_null()
         || fixture.request_context.is_null()
     {
         bail!("push notification fixture metadata drifted");

@@ -20,8 +20,6 @@ const RECEIVER_STATE_KEY: [&str; 4] = ["key_ref", "purpose", "aead_profile", "co
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FixtureRoot {
-    profile: String,
-
     runner: Runner,
     covers_vectors: Vec<String>,
     receiver_state_key: Vec<String>,
@@ -143,11 +141,6 @@ fn load_fixture() -> Result<FixtureRoot> {
 }
 
 fn validate_fixture_metadata(fixture: &FixtureRoot) -> Result<()> {
-    ensure!(
-        fixture.profile == "ak.profile.blob_node.v1",
-        "fixture profile drifted"
-    );
-
     ensure!(fixture.runner.kind == "named_suite", "runner kind drifted");
     ensure!(
         fixture.runner.entrypoint == AEAD_NONCE_REPLAY_ENTRYPOINT,

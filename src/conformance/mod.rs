@@ -763,6 +763,18 @@ pub fn validate_profile(value: &Value, expected: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_fixture_runner(value: &Value, kind: &str, entrypoint: Option<&str>) -> Result<()> {
+    if value.pointer("/runner/kind").and_then(Value::as_str) != Some(kind) {
+        bail!("fixture runner kind drifted: expected {kind}");
+    }
+    if let Some(entrypoint) = entrypoint {
+        if fixture_runner_entrypoint(value)? != entrypoint {
+            bail!("fixture runner entrypoint drifted: expected {entrypoint}");
+        }
+    }
+    Ok(())
+}
+
 pub fn fixture_runner_entrypoint(value: &Value) -> Result<&str> {
     value
         .get("runner")

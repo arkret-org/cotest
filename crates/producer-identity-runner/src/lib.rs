@@ -95,7 +95,6 @@ struct Case {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ObjectIdentityFixture {
-    profile: String,
     runner: Runner,
     covers_vectors: Vec<String>,
     parameter_source: ParameterSource,
@@ -538,7 +537,6 @@ fn run_object_case_for_kind(
 pub fn run_object_identity_collision_suite() -> Result<ProducerIdentityExecution> {
     let fixture = load_object_identity_fixture()?;
 
-    ensure!(fixture.profile == "ak.vector_group.object_identity.producer_allocated.v1");
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == OBJECT_IDENTITY_COLLISION_ENTRYPOINT);
     ensure!(fixture.covers_vectors == [OBJECT_IDENTITY_VECTOR_ID]);

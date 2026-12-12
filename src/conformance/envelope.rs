@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::{
     canonical_json, load_artifact_json, load_fixture_value, looks_like_sha256_digest,
-    required_field, required_str, validate_profile, value_array, value_field_str,
+    required_field, required_str, value_array, value_field_str,
 };
 
 pub fn run_event_envelope_fixture_suite() -> Result<()> {
@@ -13,7 +13,11 @@ pub fn run_event_envelope_fixture_suite() -> Result<()> {
     let event_kinds = event_kind_metadata(&event_kind_registry)?;
 
     let crypto_fixture = load_fixture_value("crypto-signature-fixture.json")?;
-    validate_profile(&crypto_fixture, "ak.vector_group.crypto_signature.v1")?;
+    super::validate_fixture_runner(
+        &crypto_fixture,
+        "named_suite",
+        Some("ak.suite.crypto.signature.v1"),
+    )?;
     super::crypto_signature::run_crypto_signature_fixture(&crypto_fixture)?;
     validate_synthetic_event_envelope_negatives(&event_kinds)?;
 
