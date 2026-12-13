@@ -35,15 +35,15 @@ pub async fn root_context(
         };
         create.validate_shape()?;
         ensure!(
-            create.event.kind == arkret::EventKind::SidecarCreate
+            create.event.is_sidecar_genesis()
                 && create.event.event_id == sidecar_id.event_id()
                 && create.commit.stream_ref.scope_ref() == *group.scope()
                 && create.commit.stream_position == 0,
             "wrong Sidecar creation"
         );
-        let payload: arkret_models_collaboration::events_payloads::sidecar::SidecarCreatePayload =
+        let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
             serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-        payload.validate()?;
+        payload.object.validate()?;
         let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
             installation_nonce: None,
             full_manifest_digest: None,
@@ -73,7 +73,10 @@ pub async fn root_context(
             &pages,
             &request,
             group.group_ciphersuite_canonical_id()?,
-            payload.encryption_mode,
+            payload
+                .object
+                .encryption_mode
+                .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
         )?;
         source.check_session()?;
         return Ok(context);

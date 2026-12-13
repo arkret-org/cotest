@@ -266,7 +266,7 @@ async fn run_with_options(
         .sidecar_unit(&realm, &strand, "sidecar-live-0001")
         .await?;
     let create = request.create_event.clone();
-    let attach = request.context_attach_event.clone();
+    let attach = request.main_strand_event.clone();
     let sidecar_id = arkret_wire::SidecarId::from_event_id(&create.event_id);
     let accepted = controller
         .client
@@ -280,7 +280,11 @@ async fn run_with_options(
     ));
     let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
     ensure!(
-        view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty) && view.effective_endpoints.is_empty()
+        view.participant_authority
+            .desired_agents
+            .as_deref()
+            .is_none_or(<[_]>::is_empty)
+            && view.effective_endpoints.is_empty()
     );
     ensure!(
         view.mls_context.is_none(),

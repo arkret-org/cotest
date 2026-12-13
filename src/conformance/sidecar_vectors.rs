@@ -13,7 +13,7 @@ use arkret::{
     SidecarViewState,
 };
 use arkret_models_collaboration::events_payloads::{
-    SidecarContextAttachPayload, SidecarCreatePayload,
+    RealmCreatePayload, SidecarContextAttachPayload,
 };
 use arkret_models_collaboration::sidecar::SidecarAccessReadiness;
 use arkret_wire::SchemaId;
@@ -136,7 +136,8 @@ fn projection() -> Value {
     json!({
         "schema": SchemaId::SIDECAR_EXCHANGE_PROJECTION_V1,
         "controller_account_id": account(),
-        "sidecar_id": sidecar_id(),
+        "realm_id": RealmId::from_event_id(&event_id(2)),
+        "strand_id": arkret::StrandId::from_event_id(&event_id(8)),
         "exchange_id": "exchange-fixture-0000001",
         "source_track_ref": {
             "realm_id": realm_id(),
@@ -164,7 +165,7 @@ fn view_state() -> Value {
     json!({
         "schema": SchemaId::SIDECAR_VIEW_STATE_V1,
         "controller_account_id": account(),
-        "sidecar_id": sidecar_id(),
+        "realm_id": RealmId::from_event_id(&event_id(2)),
         "context_ref": {
             "realm_id": realm_id(),
             "strand_id": arkret::StrandId::from_event_id(&event_id(3))
@@ -284,9 +285,16 @@ pub fn run_sidecar_mls_effective_access_vector() -> Result<()> {
 }
 
 pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
-    let source = json!({"source_realm_id":realm_id(),"encryption_mode":"mls_required","encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"});
-    let create: SidecarCreatePayload = serde_json::from_value(source.clone())?;
-    create.validate()?;
+    let source = json!({"object":{
+        "schema":"ak.schema.realm_genesis.v1","purpose":"sidecar","source_realm_id":realm_id(),
+        "genesis_salt":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "trust_domain":"ak:trust_domain:station.example","security_class":"standard",
+        "governance_station_id":account()["station_id"],"initial_join_rule":"closed",
+        "initial_history_access":"since_join","initial_discoverability":"invite_only",
+        "encryption_mode":"mls_required","initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"
+    }});
+    let create: RealmCreatePayload = serde_json::from_value(source.clone())?;
+    create.object.validate()?;
     ensure!(serde_json::to_value(&create)? == source);
     let attach: SidecarContextAttachPayload =
         serde_json::from_value(json!({"source_context_ref":context(),"version":1}))?;
@@ -316,7 +324,7 @@ pub fn run_sidecar_eligibility_states_vector() -> Result<()> {
 
 pub fn run_sidecar_existence_privacy_vector() -> Result<()> {
     let sidecar: Sidecar = serde_json::from_value(json!({
-        "id": sidecar_id(), "schema": SchemaId::SIDECAR_V1,
+        "id": RealmId::from_event_id(&event_id(2)), "schema": SchemaId::SIDECAR_V1,
         "encryption_mode":"mls_required", "source_realm_id": realm_id(),
         "controller_account_id": account(), "state": "active", "created_at": "2026-08-01T00:00:00.000Z"
     }))?;
@@ -403,7 +411,7 @@ pub fn run_sidecar_exchange_binding_containment_vector() -> Result<()> {
     }
     public["exchange_id"] = json!("private");
     ensure!(
-        serde_json::from_value::<SidecarCreatePayload>(public).is_err(),
+        serde_json::from_value::<RealmCreatePayload>(public).is_err(),
         "closed public create payload accepted private exchange data"
     );
     Ok(())

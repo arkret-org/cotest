@@ -220,7 +220,7 @@ pub(super) async fn join_and_publish(
         .own_station_result_client()?
         .context("issued Agent own-Station binding")?;
     let query = SidecarBackupPrepareQuery {
-        sidecar_id: sidecar_id.clone(),
+        realm_id: arkret_wire::RealmId::from_event_id(&sidecar_id.event_id()),
     };
     ensure!(
         matches!(
@@ -379,7 +379,7 @@ async fn run(
         .own_station_result_client()?
         .context("issued Agent host binding")?;
     let query = SidecarBackupPrepareQuery {
-        sidecar_id: sidecar.clone(),
+        realm_id: arkret_wire::RealmId::from_event_id(&sidecar.event_id()),
     };
     let basis = heap_future(|| {
         crate::harness::content::root_context(runtime, &receiver, &state.event.event_id)

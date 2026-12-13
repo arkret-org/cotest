@@ -688,7 +688,11 @@ impl TestActorClient {
             .author_event(
                 realm_id.as_str(),
                 arkret_wire::event_kind_str::STRAND_CREATE,
-                serde_json::to_value(StrandCreatePayload { object: strand })?,
+                serde_json::to_value(StrandCreatePayload {
+                    object: strand,
+                    participant_authority_digest: None,
+                    audience_revision: None,
+                })?,
             )
             .await?;
         // Carry the envelope's own canonical rendering: chrono's default
@@ -1080,10 +1084,10 @@ impl TestActorClient {
     pub async fn sidecar_unit(
         &self,
         realm: &arkret_wire::RealmId,
-        strand: &arkret_wire::StrandId,
+        _strand: &arkret_wire::StrandId,
         key: &str,
     ) -> Result<arkret_models_collaboration::sidecar_operations::SidecarEnsureRequestBody> {
-        use arkret_wire::{EventKind, ScopeRef, SidecarId};
+        use arkret_wire::{EventKind, ScopeRef};
         let (seed, _) = event_signing_identity_for_device(&self.actor, &self.device_id);
         let sign = |kind: EventKind, scope, payload, refs| -> Result<Event> {
             let mut event = event_envelope_for_device(
@@ -1100,24 +1104,32 @@ impl TestActorClient {
             Ok(event)
         };
         let create_event = sign(
-            EventKind::SidecarCreate,
-            ScopeRef::SidecarGenesis,
-            json!({
+            EventKind::RealmCreate,
+            ScopeRef::RealmGenesis,
+            json!({"object":{
+                "schema":"ak.schema.realm_genesis.v1","purpose":"sidecar",
+                "genesis_salt":arkret::GenesisSalt::generate()?,
+                "trust_domain":"ak:trust_domain:cotest.example","security_class":"standard",
+                "governance_station_id":self.service_id,
+                "initial_join_rule":"closed","initial_history_access":"since_join",
+                "initial_discoverability":"invite_only",
                 "source_realm_id":realm,"encryption_mode":"mls_required",
-                "encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"
-            }),
+                "initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"
+            }}),
             vec![],
         )?;
-        let sidecar_id = SidecarId::from_event_id(&create_event.event_id);
-        let context_attach_event = sign(
-            EventKind::SidecarContextAttach,
-            ScopeRef::Sidecar { sidecar_id },
-            json!({"version":1,"source_context_ref":{"kind":"strand","strand_id":strand}}),
-            vec![SemanticRef::new(create_event.event_id.to_string(), "after")],
+        let realm_id = arkret_wire::RealmId::from_event_id(&create_event.event_id);
+        let main_strand_event = sign(
+            EventKind::StrandCreate,
+            ScopeRef::Realm {
+                realm_id: realm_id.clone(),
+            },
+            json!({"object":Strand::new_create(realm_id,"Main",create_event.actor_id.clone())}),
+            vec![],
         )?;
         let request = arkret_models_collaboration::sidecar_operations::SidecarEnsureRequestBody {
             create_event,
-            context_attach_event,
+            main_strand_event,
             idempotency_key: arkret_wire::IdempotencyKey::new(key.to_owned())
                 .map_err(anyhow::Error::msg)?,
         };

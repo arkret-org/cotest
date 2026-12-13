@@ -139,6 +139,7 @@ async fn confirm_current_audience(
         .find(|a| &a.agent_account_id == agent)
         .context("current project Agent")?;
     let audience = SidecarAudienceConfirmPayload {
+        expected_audience_revision: view.audience_state.audience_revision,
         participant_authority: current.clone(),
         participant_authority_digest: current.digest()?,
         encryption_mode: view.sidecar.encryption_mode,

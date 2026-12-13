@@ -235,7 +235,11 @@ async fn other_controller_content(
         view.sidecar.controller_account_id == account
             && &view.sidecar.source_realm_id == *realm
             && view.sidecar.source_realm_id == *source_realm
-            && view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
+            && view
+                .participant_authority
+                .desired_agents
+                .as_deref()
+                .is_none_or(<[_]>::is_empty)
     );
     let scope = ScopeRef::Sidecar {
         sidecar_id: sidecar.clone(),
@@ -2095,7 +2099,7 @@ async fn exercise_sidecar(
         ensure_controller_sidecar(client, &deployment.account, &source_realm, &strand).await?;
     let unit = &request;
     let create = unit.create_event.clone();
-    let attach_id = unit.context_attach_event.event_id.clone();
+    let attach_id = unit.main_strand_event.event_id.clone();
     if governor.is_some() {
         let replay = client
             .sdk()
@@ -2107,7 +2111,7 @@ async fn exercise_sidecar(
             SidecarEnsureResponseBody::Duplicate { .. }
         ));
         let mut receipts = Vec::new();
-        for original in [&unit.create_event, &unit.context_attach_event] {
+        for original in [&unit.create_event, &unit.main_strand_event] {
             let held = crate::scenarios::human_device_producer_live::wait_for_committed(
                 client,
                 &original.event_id,
@@ -2141,7 +2145,11 @@ async fn exercise_sidecar(
     );
     ensure!(
         view.sidecar.source_realm_id == source_realm
-            && view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
+            && view
+                .participant_authority
+                .desired_agents
+                .as_deref()
+                .is_none_or(<[_]>::is_empty)
     );
     let mut membership = MembershipPayload::join(
         source_realm.clone(),
@@ -2803,7 +2811,11 @@ async fn exercise_sidecar(
     .await?;
     let revoked = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        revoked.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
+        revoked
+            .participant_authority
+            .desired_agents
+            .as_deref()
+            .is_none_or(<[_]>::is_empty)
             && revoked.effective_endpoints.is_empty()
     );
     let submit = ServiceOperationId::from_wire(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1)

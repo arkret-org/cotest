@@ -764,6 +764,8 @@ pub(crate) fn parse_strand_id(strand_id: &str) -> Result<StrandId> {
 pub(crate) fn message_revise_text_payload(target_event_id: &str, body: &str) -> Result<Value> {
     serialize_payload(
         &MessageRevisePayload {
+            participant_authority_digest: None,
+            audience_revision: None,
             message_id: message_id_from_event_id(target_event_id)?,
             track_name: None,
             content: Some(ContentBlock::text(body)),
