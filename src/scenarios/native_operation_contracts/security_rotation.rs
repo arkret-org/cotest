@@ -63,10 +63,10 @@ pub(super) async fn run() -> Result<()> {
         let Some(arkret_http_client::Error::Api{error:problem,..})=target_error.downcast_ref::<arkret_http_client::Error>() else{anyhow::bail!("target refusal was not an actual AA API decision: {target_error:#}");};
         let target_denial=problem.error_code().context("target refusal lacks registered code")?.as_str().to_owned();
         ensure!(["device_revoked","device_revocation_pending","device_generation_fenced"].contains(&target_denial.as_str()),"target failed outside its actual revoke gate: {problem}");
-        let revoke=crate::scenarios::mls_lifecycle_live::accepted_full_view(&fixture.client,&rotation.prepared_plan.revoke_unit.request.events[0].event.event_id).await?;
-        let pointer=crate::scenarios::mls_lifecycle_live::accepted_full_view(&fixture.client,&rotation.prepared_plan.backup_rotations[0].active_series_unit.request.events[0].event.event_id).await?;
-        ensure!(revoke.event==rotation.prepared_plan.revoke_unit.request.events[0].event
-            && pointer.event==rotation.prepared_plan.backup_rotations[0].active_series_unit.request.events[0].event
+        let revoke=crate::scenarios::mls_lifecycle_live::accepted_full_view(&fixture.client,&rotation.prepared_plan.revoke_unit.request.event.event_id).await?;
+        let pointer=crate::scenarios::mls_lifecycle_live::accepted_full_view(&fixture.client,&rotation.prepared_plan.backup_rotations[0].active_series_unit.request.event.event_id).await?;
+        ensure!(revoke.event==rotation.prepared_plan.revoke_unit.request.event
+            && pointer.event==rotation.prepared_plan.backup_rotations[0].active_series_unit.request.event
             && pointer.commit.commit_id==after.active_series.authority_commit_id,"native worker changed signed revoke/pointer originals");
         let transaction_id=rotation.transaction_id.to_string();
         let account=rotation.account_id.clone();

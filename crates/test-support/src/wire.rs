@@ -2455,7 +2455,7 @@ mod tests {
         )?;
         // Shape/disclosure vectors only; this fixture does not prove live admission.
         Ok(json!({
-            "request": {"realm_id":realm,"stream_ref":StreamRef::Realm { realm_id: first.realm_id.clone() },"after_position":null,"limit":256},
+            "request": {"realm_id":realm,"stream_ref":StreamRef::Realm { realm_id: first.require_realm_id()?.clone() },"after_position":null,"limit":256},
             "outcome": {"committed_events":[
                 {"commit":first_commit,"event":first},
                 {"commit":second_commit,"event_disclosure":{"status":"withheld"}}

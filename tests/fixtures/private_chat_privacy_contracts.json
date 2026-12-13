@@ -222,9 +222,6 @@
       "bidirectional_scopes": [
         "direct_message"
       ],
-      "effective_scopes": [
-        "direct_message"
-      ],
       "direct_conversation": {
         "realm_id": "ak:realm:Af-BcSQlU1OLsK_s3qms1wnA0sSHd7tqhZUbndr27MIr",
         "main_strand_id": "ak:strand:AZ-m1WoJMcvcmuv8zYbD6W7EWy8CWdxsoD-QYgNkHZp3",

@@ -278,12 +278,7 @@ fn rotation_plan(
 fn event_unit(event: Event) -> Result<PreparedEventUnit> {
     Ok(PreparedEventUnit::new(
         arkret_canonical::DigestSuite::Sha256,
-        arkret_wire::EventsSubmitBatchRequestBody {
-            events: (vec![event])
-                .into_iter()
-                .map(arkret_wire::EventAdmissionSubmission::new)
-                .collect(),
-        },
+        arkret_wire::EventAdmissionSubmission::new(event),
     )?)
 }
 

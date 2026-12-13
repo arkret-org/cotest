@@ -280,8 +280,8 @@ async fn receive_verified_fanout_batch(
             bail!("unexpected non-DeviceMessage in invite fanout: {delivery:?}");
         };
         ensure!(
-            matches!(&envelope.sender, DeviceMessageSender::Station { sender_id }
-                if sender_id.as_str() == expected_service_id),
+            matches!(&envelope.sender, DeviceMessageSender::Station { sender_station_id }
+                if sender_station_id.as_str() == expected_service_id),
             "actor-private account-data fanout did not use the local Service sender"
         );
         ensure!(

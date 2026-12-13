@@ -579,12 +579,12 @@ impl ProvisionEvidence {
         provision_event.verify_event_id_matches_content_with_digest_suite(
             arkret_canonical::DigestSuite::Sha256,
         )?;
-        let batch = arkret_wire::EventsSubmitBatchRequestBody {
-            events: vec![
-                original.provision_event.clone(),
+        let batch = serde_json::json!({
+            "events": [
+                original.provision_event,
                 arkret_wire::EventAdmissionSubmission::new(genesis.clone()),
             ],
-        };
+        });
         let before = self.snapshot().await?;
         crate::harness::expect_api_error(
             controller

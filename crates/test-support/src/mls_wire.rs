@@ -865,7 +865,7 @@ mod scope_tests {
         });
         let request: KeyPackagesClaimRequestBody =
             serde_json::from_value(mls_keypackage_claim_request(input.clone()).unwrap()).unwrap();
-        assert_eq!(request.effective_scope, scope());
+        assert_eq!(request.intended_scope, scope());
         assert_eq!(
             request.mls_group_id,
             scope().canonical_mls_group_id().unwrap()

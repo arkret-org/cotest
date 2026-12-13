@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::device_messages::RecipientDelivery;
 use arkret_models_collaboration::objects::read_receipts::{
-    ReadCursorPage, ReadCursorPosition, ReadMarkerResponseBody,
+    ReadCursorMarker, ReadCursorPage, ReadCursorPosition,
 };
 use arkret_wire::{ActorId, EventId, ReadCursorScope, RealmId};
 use serde_json::json;
@@ -27,7 +27,7 @@ pub(crate) async fn advance(
     realm: &RealmId,
     scope: &ReadCursorScope,
     position: &ReadCursorPosition,
-) -> Result<ReadMarkerResponseBody> {
+) -> Result<ReadCursorMarker> {
     let principal = client
         .principal
         .as_ref()

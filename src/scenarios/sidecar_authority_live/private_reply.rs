@@ -133,7 +133,9 @@ async fn confirm_current_audience(
     let current = &view.participant_authority;
     let admission = current
         .desired_agents
-        .iter()
+        .as_deref()
+        .into_iter()
+        .flatten()
         .find(|a| &a.agent_account_id == agent)
         .context("current project Agent")?;
     let audience = SidecarAudienceConfirmPayload {
@@ -151,7 +153,10 @@ async fn confirm_current_audience(
     audience.validate()?;
     let permission = SidecarPermissionSetPayload {
         agent_account_id: agent.clone(),
-        controller_join_event_id: current.controller_join_event_ref.clone(),
+        controller_join_event_id: current
+            .controller_join_event_ref
+            .clone()
+            .context("current controller join ref")?,
         agent_join_event_id: admission.agent_join_event_ref.clone(),
         admission_generation: admission.admission_generation,
         expected_commit_id: None,

@@ -235,7 +235,7 @@ async fn other_controller_content(
         view.sidecar.controller_account_id == account
             && &view.sidecar.source_realm_id == *realm
             && view.sidecar.source_realm_id == *source_realm
-            && view.participant_authority.desired_agents.is_empty()
+            && view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
     );
     let scope = ScopeRef::Sidecar {
         sidecar_id: sidecar.clone(),
@@ -438,7 +438,9 @@ async fn advance_epoch_material(
     ensure!(
         view.participant_authority
             .desired_agents
-            .iter()
+            .as_deref()
+            .into_iter()
+            .flatten()
             .map(|entry| &entry.agent_account_id)
             .collect::<Vec<_>>()
             == vec![&agent.agent_account]
@@ -890,7 +892,9 @@ impl JoinObserver for PendingPayload<'_> {
         ensure!(
             view.participant_authority
                 .desired_agents
-                .iter()
+                .as_deref()
+                .into_iter()
+                .flatten()
                 .map(|entry| &entry.agent_account_id)
                 .collect::<Vec<_>>()
                 == vec![&agent.agent_account]
@@ -1071,7 +1075,9 @@ impl JoinObserver for PendingPayload<'_> {
             still_pending
                 .participant_authority
                 .desired_agents
-                .iter()
+                .as_deref()
+                .into_iter()
+                .flatten()
                 .map(|entry| &entry.agent_account_id)
                 .collect::<Vec<_>>()
                 == vec![&agent.agent_account]
@@ -2135,7 +2141,7 @@ async fn exercise_sidecar(
     );
     ensure!(
         view.sidecar.source_realm_id == source_realm
-            && view.participant_authority.desired_agents.is_empty()
+            && view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
     );
     let mut membership = MembershipPayload::join(
         source_realm.clone(),
@@ -2169,7 +2175,9 @@ async fn exercise_sidecar(
     ensure!(
         view.participant_authority
             .desired_agents
-            .iter()
+            .as_deref()
+            .into_iter()
+            .flatten()
             .map(|entry| &entry.agent_account_id)
             .collect::<Vec<_>>()
             == vec![&agent.agent_account]
@@ -2740,7 +2748,9 @@ async fn exercise_sidecar(
         retained
             .participant_authority
             .desired_agents
-            .iter()
+            .as_deref()
+            .into_iter()
+            .flatten()
             .map(|entry| &entry.agent_account_id)
             .collect::<Vec<_>>()
             == vec![&agent.agent_account]
@@ -2793,7 +2803,7 @@ async fn exercise_sidecar(
     .await?;
     let revoked = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
-        revoked.participant_authority.desired_agents.is_empty()
+        revoked.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
             && revoked.effective_endpoints.is_empty()
     );
     let submit = ServiceOperationId::from_wire(ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1)

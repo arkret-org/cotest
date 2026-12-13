@@ -280,7 +280,7 @@ async fn run_with_options(
     ));
     let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
     ensure!(
-        view.participant_authority.desired_agents.is_empty() && view.effective_endpoints.is_empty()
+        view.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty) && view.effective_endpoints.is_empty()
     );
     ensure!(
         view.mls_context.is_none(),
@@ -503,7 +503,9 @@ async fn run_with_options(
             && ready
                 .participant_authority
                 .desired_agents
-                .iter()
+                .as_deref()
+                .into_iter()
+                .flatten()
                 .map(|entry| entry.agent_account_id.principal_id.clone())
                 .collect::<Vec<_>>()
                 == desired
@@ -678,7 +680,9 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         ensure!(
             view.participant_authority
                 .desired_agents
-                .iter()
+                .as_deref()
+                .into_iter()
+                .flatten()
                 .map(|entry| &entry.agent_account_id)
                 .collect::<Vec<_>>()
                 == vec![&agent.agent_account]

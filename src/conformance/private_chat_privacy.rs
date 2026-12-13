@@ -623,13 +623,6 @@ fn validate_contact_list_row(vectors: &DirectConversationVectors) -> Result<()> 
             bail!("contact row {field} must keep directional scopes");
         }
     }
-    if let Some(effective) = row.get("effective_scopes") {
-        let effective = string_set_of(effective)?;
-        let bidirectional = string_set_of(required_field(row, "bidirectional_scopes")?)?;
-        if effective != bidirectional {
-            bail!("effective_scopes must equal bidirectional_scopes when present");
-        }
-    }
 
     let summary = required_field(row, "direct_conversation")?;
     if required_str(summary, "state")? != "active" {

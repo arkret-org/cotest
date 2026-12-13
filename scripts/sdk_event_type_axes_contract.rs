@@ -324,21 +324,20 @@ fn assert_deferred_batch() {
     .unwrap();
     let mut slot = EventAdmissionSubmission::new(event);
     slot.approval_signatures = Some(vec![approval]);
-    let batch = EventsSubmitBatchRequestBody::new(vec![slot]).unwrap();
-    let original = canonical::canonical_json_bytes(&batch).unwrap();
-    let verified = VerifiedSubmission::verify(batch.clone(), |_| Ok(context())).unwrap();
+    let original = canonical::canonical_json_bytes(&slot).unwrap();
+    let verified = VerifiedSubmission::verify(slot.clone(), |_| Ok(context())).unwrap();
     assert_eq!(
         canonical::canonical_json_bytes(&verified).unwrap(),
         original
     );
-    let unit = PreparedEventUnit::new(DigestSuite::Sha256, batch).unwrap();
+    let unit = PreparedEventUnit::new(DigestSuite::Sha256, slot).unwrap();
     unit.validate().unwrap();
     assert_eq!(
         canonical::canonical_json_bytes(&unit.request).unwrap(),
         original
     );
     assert_eq!(
-        canonical::canonical_json_bytes(&unit.request.events[0].event).unwrap(),
+        canonical::canonical_json_bytes(&unit.request.event).unwrap(),
         event_bytes
     );
     let encoded = canonical::canonical_json_bytes(&unit).unwrap();
@@ -348,7 +347,7 @@ fn assert_deferred_batch() {
         canonical::canonical_json_bytes(&recovered).unwrap(),
         encoded
     );
-    recovered.request.events[0].approval_signatures = None;
+    recovered.request.approval_signatures = None;
     assert!(recovered.validate().is_err());
     println!("{}", canonical::canonical_sha256(&unit).unwrap());
 }

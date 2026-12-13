@@ -25,7 +25,7 @@ use arkret_models_collaboration::events_payloads::account_data::AccountDataSetPa
 use arkret_models_collaboration::events_payloads::agent::{
     AgentActionRejectPayload, AgentActionRequestPayload, AgentParticipationSetPayload,
 };
-use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadMarkerResponseBody};
+use arkret_models_collaboration::objects::read_receipts::{ReadCursor, ReadCursorMarker};
 use arkret_models_identity::device_push_route::{
     DevicePushRoutePayload, ServerRevisionCasDecision, decide_server_revision_cas,
 };
@@ -611,7 +611,7 @@ struct Station {
     rejections: BTreeMap<RegisterKey, String>,
     pending_intents: BTreeMap<RegisterKey, PendingIntentRow>,
     account_data: BTreeMap<(String, String), (u64, Option<Value>)>,
-    read_cursors: BTreeMap<RegisterKey, (usize, ReadMarkerResponseBody)>,
+    read_cursors: BTreeMap<RegisterKey, (usize, ReadCursorMarker)>,
     private_transactions: u64,
     stream_commits: u64,
 }
@@ -768,7 +768,7 @@ impl Station {
                 let scope = arkret_canonical::canonical_json_string(&cursor.read_scope)
                     .map_err(|_| ErrorCode::InternalError)?;
                 let key = (owner_key, cursor.realm_id.as_str().to_owned(), scope);
-                let candidate = ReadMarkerResponseBody {
+                let candidate = ReadCursorMarker {
                     realm_id: cursor.realm_id.clone(),
                     actor_id: cursor.actor_id.clone(),
                     device_id: cursor.device_id.clone(),

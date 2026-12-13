@@ -518,12 +518,7 @@ impl RotationAuthor {
         let unit = |event: Event| {
             PreparedEventUnit::new(
                 arkret_canonical::DigestSuite::Sha256,
-                arkret_wire::EventsSubmitBatchRequestBody {
-                    events: (vec![event])
-                        .into_iter()
-                        .map(arkret_wire::EventAdmissionSubmission::new)
-                        .collect(),
-                },
+                arkret_wire::EventAdmissionSubmission::new(event),
             )
         };
         let request = SecurityTransactionCreateRequestBody::SecurityRotation(
@@ -955,8 +950,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
         .body(arkret_canonical::canonical_json_bytes(
             &bad_rotation.prepared_plan.backup_rotations[0]
                 .active_series_unit
-                .request
-                .events[0],
+                .request,
         )?)
         .send()
         .await?;
@@ -1765,7 +1759,7 @@ pub async fn security_rotation_refuses_ineligible_approval_sidecars_before_write
         } else {
             &mut rotation.prepared_plan.revoke_unit
         };
-        let event = &unit.request.events[0].event;
+        let event = &unit.request.event;
         let approver = arkret::signatures::Ed25519DetachedJwsSigner::from_seed(
             fixture.seed_a,
             fixture.signer.method.as_str(),
@@ -1802,7 +1796,7 @@ pub async fn security_rotation_refuses_ineligible_approval_sidecars_before_write
             approval.input.approved_at,
             &producer.public_key,
         )?;
-        unit.request.events[0].approval_signatures = Some(vec![approval]);
+        unit.request.approval_signatures = Some(vec![approval]);
         *unit =
             PreparedEventUnit::new(arkret_canonical::DigestSuite::Sha256, unit.request.clone())?;
         ensure!(

@@ -165,7 +165,6 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
             "ak:mls_welcome_delivery:01904100-0000-7000-8000-0000000000f1",
         )
         .unwrap(),
-        realm_id: realm.clone(),
         effective_scope: scope.clone(),
         commit_event_ref: commit_event_id,
         recipient_actor_id: ActorId::account(AccountId::new(

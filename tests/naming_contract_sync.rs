@@ -10,10 +10,6 @@ use arkret_models_collaboration::governance::grant_constraint::GrantConstraint;
 use arkret_models_collaboration::governance::realm_invite_link::{
     RealmInviteLinkCreatePayload, RealmInviteLinkLimits, RealmInviteLinkView,
 };
-use arkret_models_identity::account::{
-    AccountRegistrationInvitationPolicy, AccountRegistrationPolicy,
-    AccountRegistrationPolicyEvidence, AccountRegistrationVerificationPolicy,
-};
 use arkret_models_identity::handle_claim::HandleClaimVariant;
 use arkret_models_integration::FieldDefinition;
 use arkret_schema_conformance::{
@@ -91,34 +87,6 @@ fn renamed<T: DeserializeOwned + Serialize>(
 #[test]
 fn canonical_fields_round_trip_and_legacy_or_dual_names_are_rejected() {
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
-    renamed::<AccountRegistrationVerificationPolicy>(
-        &mut registry,
-        "account-operations.schema.json",
-        "/$defs/account_registration_verification_policy",
-        json!({"verification_required":true}),
-        &[("required", "verification_required")],
-    );
-    renamed::<AccountRegistrationInvitationPolicy>(
-        &mut registry,
-        "account-operations.schema.json",
-        "/$defs/account_registration_invitation_policy",
-        json!({"invitation_required":true}),
-        &[("required", "invitation_required")],
-    );
-    renamed::<AccountRegistrationPolicy>(
-        &mut registry,
-        "account-operations.schema.json",
-        "/$defs/account_registration_policy",
-        json!({"allowed_organization_labels":["deployment-label"]}),
-        &[("organization_allowlist", "allowed_organization_labels")],
-    );
-    renamed::<AccountRegistrationPolicyEvidence>(
-        &mut registry,
-        "account-operations.schema.json",
-        "/$defs/account_registration_policy_evidence",
-        json!({"organization_label":"deployment-label"}),
-        &[("organization", "organization_label")],
-    );
     renamed::<GrantConstraint>(
         &mut registry,
         "grant-constraint.schema.json",

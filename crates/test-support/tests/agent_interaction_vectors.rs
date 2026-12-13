@@ -79,6 +79,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         checked += 1;
     }
     assert!(checked >= 7);
+    let realm_id = request.stream_ref.realm_id().unwrap();
     for (name, expected) in [
         ("agent_mode_present", AgentInteractionMode::Public),
         ("agent_mode_never_written", AgentInteractionMode::Private),
@@ -90,7 +91,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         assert_eq!(
             agent_interaction_from_verified_exact_read(
                 &outcome,
-                &request.realm_id,
+                realm_id,
                 &agent,
                 &controller,
                 4
@@ -102,7 +103,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         assert!(
             agent_interaction_from_verified_exact_read(
                 &outcome,
-                &request.realm_id,
+                realm_id,
                 &agent,
                 &controller,
                 5
@@ -116,7 +117,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         assert!(
             agent_interaction_from_verified_exact_read(
                 &outcome,
-                &request.realm_id,
+                realm_id,
                 &other_agent,
                 &controller,
                 4
@@ -126,7 +127,7 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
     }
     let present: ExactCurrentStateReadResponseBody = serde_json::from_value(present_json).unwrap();
     assert!(
-        agent_interaction_from_verified_exact_read(&present, &request.realm_id, &agent, &agent, 4)
+        agent_interaction_from_verified_exact_read(&present, realm_id, &agent, &agent, 4)
             .is_err()
     );
 }
