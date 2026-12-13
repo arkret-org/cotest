@@ -20,9 +20,6 @@
 ## 注册入口执行
 
 ```powershell
-. ./arkret-work/tools/use-d-drive-cache.ps1 `
-  -Workspace D:/Works/arkret-org `
-  -TargetDirectory D:/Works/arkret-org/cotest/artifacts/local-cache/curation-target
 $env:COTEST_RFC9420_ADAPTER = 'D:/Works/arkret-org/cotest/artifacts/rfc9420/preparation-1/adapter'
 $env:COTEST_ARTIFACT_DIR = 'D:/Works/arkret-org/cotest/artifacts/rfc9420/registered-1'
 New-Item -ItemType Directory -Path $env:COTEST_ARTIFACT_DIR

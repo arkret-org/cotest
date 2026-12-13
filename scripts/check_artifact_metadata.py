@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-source = ROOT / "arkret/tools/check_artifact_metadata.py"
+source = ROOT / "arkret/tools/checks/check_artifact_metadata.py"
 spec = importlib.util.spec_from_file_location("canonical_artifact_metadata", source)
 canonical = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(canonical)
@@ -28,8 +28,9 @@ def check(root: Path = ROOT, *, include_coordination: bool = False) -> list[str]
     paths += sorted((root / "cotest/scripts/tests/fixtures").rglob("*.json"))
     if include_coordination:
         paths += sorted((root / "arkret-work/evidence").glob("*/index.json"))
-        paths += [root / "arkret-work/tools" / name for name in (
-            "authority-retirement-rules.json", "semantic-residue-rules.json", "review_reference_history.json",
+        paths += [root / "arkret-work/tools" / relative for relative in (
+            "contracts/semantic-residue-rules.json",
+            "governance/review_reference_history.json",
         )]
     paths += [root / relative for relative in (
         "cotest/config/implementation-acceptance.json",

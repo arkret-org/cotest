@@ -9,8 +9,23 @@ $PreparationRoot = [IO.Path]::GetFullPath($PreparationRoot)
 $ownedRoot = [IO.Path]::GetFullPath((Join-Path $Workspace 'cotest/artifacts')) + [IO.Path]::DirectorySeparatorChar
 if (!$PreparationRoot.StartsWith($ownedRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Preparation must belong to Cotest artifacts' }
 if (Test-Path -LiteralPath $PreparationRoot) { throw 'Preparation root must be fresh' }
+function Assert-PhysicalDDrivePath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path)
+    if ([IO.Path]::GetPathRoot($full) -ne 'D:\') {
+        throw "Arkret local path must be on D: $full"
+    }
+    $cursor = [IO.DirectoryInfo]::new($full)
+    while ($null -ne $cursor) {
+        $item = Get-Item -LiteralPath $cursor.FullName -Force -ErrorAction SilentlyContinue
+        if ($null -ne $item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Arkret path contains a link: $($cursor.FullName)"
+        }
+        $cursor = $cursor.Parent
+    }
+    return $full
+}
+
 Set-Location -LiteralPath $Workspace
-. ./arkret-work/tools/use-d-drive-cache.ps1 -Workspace $Workspace -TargetDirectory (Join-Path $Workspace 'cotest/artifacts/local-cache/rfc9420-target')
 $PreparationRoot = Assert-PhysicalDDrivePath $PreparationRoot
 $env:CARGO_BUILD_JOBS = '1'
 New-Item -ItemType Directory -Path $PreparationRoot | Out-Null

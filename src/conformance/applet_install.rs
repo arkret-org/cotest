@@ -32,13 +32,13 @@ pub fn run_applet_managed_actor_authority_suite() -> Result<()> {
         .ancestors()
         .nth(5)
         .context("Spec repository for the registered executor")?;
-    if !spec.join("tools/test_realm_actor_contract.py").is_file() {
+    if !spec.join("tools/checks/check_realm_actor_contract.py").is_file() {
         bail!("The registered Realm Actor contract executor is unavailable");
     }
     let python =
         std::env::var_os("COTEST_PYTHON_BIN").unwrap_or_else(|| std::ffi::OsString::from("python"));
     let output = std::process::Command::new(python)
-        .args(["-B", "-m", "tools.test_realm_actor_contract"])
+        .args(["-B", "-m", "tools.checks.check_realm_actor_contract"])
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .current_dir(spec)
         .output()
