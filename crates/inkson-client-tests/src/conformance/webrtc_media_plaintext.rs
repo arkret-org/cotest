@@ -265,6 +265,7 @@ fn media_join_request(
         media_service_ids: vec!["ak:did_core:web:media.example".to_owned()],
         verified_media_bindings: Vec::new(),
         governance_evidence: Some(MediaGovernanceEvidence {
+            is_sidecar: false,
             governance_binding,
             media_service_payload: serde_json::json!({
                 "service_id": "ak:did_core:web:media.example",

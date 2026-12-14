@@ -83,7 +83,7 @@ async fn garth_syncs_an_account_over_its_own_durable_store() -> Result<()> {
     let http = provisioning_http();
     let server = ArkretServer::attach(
         &endpoints.coland_base_url,
-        &required_env("COTEST_COLAND_NOTARY_SIGNING_KEY"),
+        &required_env("COTEST_COLAND_STATION_SIGNING_KEY"),
         Some(std::path::Path::new(&required_env(
             "COTEST_RUN_SCOPED_CA_PEM",
         ))),

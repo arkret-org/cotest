@@ -331,7 +331,7 @@ jobs:
           local metrics_bind="$3"
           local base_url="$4"
           local trust_domain="$5"
-          local notary_seed="$6"
+          local station_signing_seed="$6"
           local peer_url="$7"
           local denylist_name="$8"
           local denylist_host="$9"
@@ -341,7 +341,7 @@ jobs:
             COLAND_DEVELOPMENT_MODE=1 \
             COLAND_PUBLIC_BASE_URL="$base_url" \
             COLAND_TRUST_DOMAIN="$trust_domain" \
-            COLAND_NOTARY_SIGNING_KEY="$notary_seed" \
+            COLAND_STATION_SIGNING_KEY="$station_signing_seed" \
             COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER="$COTEST_EMBEDDED_WEBVH_REGISTRATION_BEARER" \
             COLAND_METRICS_BIND="$metrics_bind" \
             COLAND_OBJECT_STORAGE_BACKEND="filesystem" \

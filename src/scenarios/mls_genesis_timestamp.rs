@@ -22,7 +22,7 @@ struct Probe {
 fn scope_kind(scope: &ScopeRef) -> Result<&'static str> {
     Ok(match scope {
         ScopeRef::Realm { .. } => "realm",
-        ScopeRef::Sidecar { .. } => "sidecar",
+        ScopeRef::Call { .. } => "call",
         _ => anyhow::bail!("timestamp fixture names an unsupported MLS scope"),
     })
 }
@@ -100,13 +100,17 @@ async fn durable_cut(database_url: &str) -> Result<Value> {
 }
 
 impl Probe {
-    fn for_scope(&self, scope: &ScopeRef) -> Result<Vec<&Value>> {
+    fn for_scope(&self, scope: &ScopeRef, is_sidecar: bool) -> Result<Vec<&Value>> {
         let kind = scope_kind(scope)?;
         let cases = self
             .cases
             .iter()
             .filter(|case| {
                 case["event"]["payload"]["governance_binding"]["effective_scope"]["kind"] == kind
+                    && (!matches!(scope, ScopeRef::Realm { .. })
+                        || (case.get("verified_realm_purpose").and_then(Value::as_str)
+                            == Some("sidecar"))
+                            == is_sidecar)
             })
             .collect::<Vec<_>>();
         ensure!(!cases.is_empty(), "fixture omits {kind} timestamp cases");
@@ -215,7 +219,10 @@ impl MlsGenesisObserver for Probe {
         let base = time(&payload["created_at"])?;
         event.created_at = base;
         *event = signed(member, event.clone()).await?;
-        for case in self.for_scope(&event.scope_ref)? {
+        let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
+            .as_str()
+            .is_some();
+        for case in self.for_scope(&event.scope_ref, is_sidecar)? {
             let declared = &case["event"];
             ensure!(
                 declared["kind"] == "ak.mls.genesis",
@@ -298,7 +305,11 @@ impl MlsGenesisObserver for Probe {
             .filter(|event| event.actor_id == member.actor)
         {
             self.winner(member, &event).await?;
-            for case in self.for_scope(&event.scope_ref)? {
+            let payload = serde_json::to_value(&event.payload)?;
+            let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
+            .as_str()
+            .is_some();
+        for case in self.for_scope(&event.scope_ref, is_sidecar)? {
                 if case["expected"]["timestamp_gate_passes"] == true {
                     ensure!(
                         case["expected"]["timestamp_eligible_as_accepted_winner"] == true,

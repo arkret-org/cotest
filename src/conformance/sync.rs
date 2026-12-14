@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_hlc::Cursor;
-use arkret_identifiers::{RealmId, SidecarId, StreamCommitId};
+use arkret_identifiers::{RealmId, StreamCommitId};
 use arkret_state::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
@@ -290,24 +290,22 @@ fn verify_commit_carries_no_global_or_realm_position() -> Result<()> {
 /// prove an unknown kind is unrepresentable on the wire.
 fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
     let realm_id = fixture_realm_id()?;
-    let sidecar = StreamRef::Sidecar {
-        sidecar_id: SidecarId::new(
-            "ak:sidecar:AUD2WOhX-Xh47vBHtRJPMRfXRQXGiOWQqOrJGJnE8CaI".to_owned(),
-        )?,
+    let realm_control = StreamRef::RealmControl {
+        realm_id: realm_id.clone(),
     };
     let realm = StreamRef::Realm {
         realm_id: realm_id.clone(),
     };
 
     let mut kinds = BTreeSet::new();
-    for stream_ref in [&realm, &sidecar] {
+    for stream_ref in [&realm, &realm_control] {
         let value = serde_json::to_value(stream_ref)?;
         let kind = value
             .get("kind")
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow!("StreamRef must carry a kind tag"))?
             .to_owned();
-        let expected_realm = (stream_ref == &realm).then_some(&realm_id);
+        let expected_realm = Some(&realm_id);
         ensure!(
             stream_ref.realm_id() == expected_realm,
             "stream owner mismatch"
@@ -320,7 +318,7 @@ fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
         ensure!(kinds.insert(kind), "two stream kinds collided");
     }
     ensure!(
-        kinds.iter().map(String::as_str).collect::<Vec<_>>() == ["realm", "sidecar"],
+        kinds.iter().map(String::as_str).collect::<Vec<_>>() == ["realm", "realm_control"],
         "StreamRef kinds drifted: {kinds:?}"
     );
 
@@ -336,10 +334,10 @@ fn verify_stream_ref_is_closed_to_registered_streams() -> Result<()> {
     );
 
     // The streams are distinct keys even under one Realm.
-    let distinct: BTreeSet<StreamRef> = [realm, sidecar].into_iter().collect();
+    let distinct: BTreeSet<StreamRef> = [realm, realm_control].into_iter().collect();
     ensure!(
         distinct.len() == 2,
-        "Realm and Sidecar streams must be independent keys"
+        "Realm and RealmControl streams must be independent keys"
     );
     Ok(())
 }
@@ -418,21 +416,23 @@ fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
 
 fn verify_every_stream_class_is_exercised(tails: &[DeclaredTail]) -> Result<()> {
     let mut seen = BTreeSet::new();
+    let mut distinct_realms = BTreeSet::new();
     for tail in tails {
+        if let Some(realm_id) = tail.stream_ref.realm_id() {
+            distinct_realms.insert(realm_id.clone());
+        }
         seen.insert(match tail.stream_ref {
             StreamRef::Realm { .. } => "realm",
-            StreamRef::Sidecar { .. } => "sidecar",
-            // `StreamRef` is `#[non_exhaustive]`; a fourth stream kind is
+            StreamRef::RealmControl { .. } => "realm_control",
+            // `StreamRef` is `#[non_exhaustive]`; an unregistered stream kind is
             // exactly the Realm-global chain this suite exists to rule out.
             _ => bail!("an unregistered commit stream kind reached the account stream"),
         });
     }
-    for kind in ["realm", "sidecar"] {
-        ensure!(
-            seen.contains(kind),
-            "the fixture must exercise the independent {kind} stream"
-        );
-    }
+    ensure!(
+        seen.contains("realm") && distinct_realms.len() >= 2,
+        "the fixture must exercise independent Realm streams"
+    );
     Ok(())
 }
 
@@ -736,8 +736,8 @@ fn verify_checkpoint_never_outruns_projection(fixture: &Value) -> Result<()> {
                 .ok_or_else(|| anyhow!("{name}: failed install has no delivered candidate"))?;
             let (stream, _) = parse_stream_ref(required_field(&steps[delivered], "stream_ref")?)?;
             ensure!(
-                matches!(stream, StreamRef::Sidecar { .. }),
-                "{name}: the failed candidate must name a Sidecar stream"
+                matches!(stream, StreamRef::Realm { .. }),
+                "{name}: the failed candidate must name a Realm stream"
             );
             ensure!(
                 install > delivered && !required_str(case, "reason")?.is_empty(),
@@ -846,8 +846,8 @@ fn replay_loses_delta_on_crash(steps: &[Value]) -> Result<bool> {
                 "deliver_incremental" => {
                     let (stream, _) = parse_stream_ref(required_field(step, "stream_ref")?)?;
                     ensure!(
-                        matches!(stream, StreamRef::Sidecar { .. }),
-                        "checkpointed incremental must name the native Sidecar stream"
+                        matches!(stream, StreamRef::Realm { .. }),
+                        "checkpointed incremental must name a native Realm stream"
                     );
                     required_u64(step, "stream_position")?;
                 }
@@ -1014,7 +1014,7 @@ fn verify_single_tail_recovery(name: &str, case: &Value) -> Result<()> {
     ensure!(
         match stream_ref {
             StreamRef::Realm { .. } => affected_kind == "realm",
-            StreamRef::Sidecar { .. } => affected_kind == "sidecar",
+            StreamRef::RealmControl { .. } => affected_kind == "realm_control",
             _ => false,
         },
         "{name}: the recovered kind differs from the affected native stream"

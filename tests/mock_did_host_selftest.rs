@@ -54,7 +54,11 @@ fn node_available() -> bool {
 /// startup line (`[mock-did-host] listening on http://127.0.0.1:<port> …`).
 fn spawn_mock_did_host() -> Option<MockDidHost> {
     if !node_available() {
-        eprintln!("skipping: `node` is not on PATH");
+        cotest::scenarios::_helpers::live_gate::skip_or_fail(
+            "mock-did-host selftest",
+            "`node` is not on PATH",
+        )
+        .expect("live prerequisite check");
         return None;
     }
     let mocks_dir = repo_root().join("e2e").join("mocks");

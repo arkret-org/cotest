@@ -605,7 +605,7 @@ pub async fn run_federation_revoked_key_before_cache_live() -> Result<()> {
     fixture
         .group
         .server_mut(0)
-        .restart_external_process_with_notary_signing_key(&seed)
+        .restart_external_process_with_station_signing_key(&seed)
         .await?;
     ensure!(current_federation_key(fixture.group.server(0)).await? != old_key);
     let strand = fixture.alice.default_strand_id(&fixture.realm)?;

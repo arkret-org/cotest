@@ -85,7 +85,13 @@ fn assert_activation() -> Result<()> {
     Ok(())
 }
 
+use super::{CaseExecutionResult, SuiteExecutionResult};
+
 pub fn run_visibility_policy_fixture_suite() -> Result<()> {
+    run_visibility_policy_suite().map(|_| ())
+}
+
+pub fn run_visibility_policy_suite() -> Result<SuiteExecutionResult> {
     let fixture = fixture()?;
     for vector_id in VECTOR_IDS {
         let _ = case(&fixture, vector_id)?;
@@ -122,5 +128,35 @@ pub fn run_visibility_policy_fixture_suite() -> Result<()> {
     {
         bail!("preview projection leaked history or exporter secrets");
     }
-    Ok(())
+
+    let cases = fixture["cases"]
+        .as_array()
+        .context("visibility fixture missing cases[]")?
+        .iter()
+        .map(|entry| {
+            let vector_id = entry["vector_id"]
+                .as_str()
+                .context("visibility case missing vector_id")?;
+            let assertions = match vector_id {
+                "ak.vector.e2ee.mls_activation_irreversible.v1" => 4,
+                "ak.vector.e2ee.plaintext_write_after_activation_rejected.v1" => 3,
+                "ak.vector.e2ee.ciphertext_write_before_activation_rejected.v1" => 4,
+                "ak.vector.history_access.since_join_prejoin_denied.v1" => history["events"]
+                    .as_array()
+                    .map_or(1, Vec::len),
+                "ak.vector.preview.token_scoped_stripped_state.v1" => 2,
+                other => bail!("unexpected visibility case {other}"),
+            };
+            Ok(CaseExecutionResult {
+                case_id: vector_id.to_owned(),
+                assertions,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(SuiteExecutionResult {
+        entrypoint: "ak.suite.visibility.policy.v1",
+        fixture: FIXTURE,
+        cases,
+    })
 }

@@ -28,58 +28,60 @@ pub async fn root_context(
         anyhow::bail!("content group original withheld");
     };
     group.verify_installed_historical_base(current, reference)?;
-    if let arkret::ScopeRef::Sidecar { sidecar_id } = group.scope() {
-        let creation = source.committed_event_get(&sidecar_id.event_id()).await?;
+    if let arkret::ScopeRef::Realm { realm_id } = group.scope()
+        && let Ok(creation) = source.committed_event_get(&realm_id.event_id()).await
+    {
         let arkret::CommittedEventView::Full(create) = creation.value()? else {
             anyhow::bail!("Sidecar creation original withheld");
         };
         create.validate_shape()?;
-        ensure!(
-            create.event.is_sidecar_genesis()
-                && create.event.event_id == sidecar_id.event_id()
-                && create.commit.stream_ref.scope_ref() == *group.scope()
-                && create.commit.stream_position == 0,
-            "wrong Sidecar creation"
-        );
-        let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
-            serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-        payload.object.validate()?;
-        let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
-            installation_nonce: None,
-            full_manifest_digest: None,
-            effective_scope: group.scope().clone(),
-            mls_group_id: group.scope().canonical_mls_group_id()?,
-            target_commit_event_ref: reference.clone(),
-            target_epoch: group.epoch(),
-            caller_actor_id: group.local_content_endpoint()?.actor_id,
-            cursor: None,
-        };
-        let mut page_request = request.clone();
-        let mut pages = Vec::new();
-        loop {
-            let page = http.self_mls_roster_authority(&page_request).await?;
-            let next = page.roster.next_cursor.clone();
-            pages.push(page);
-            if next.is_none() {
-                break;
-            }
+        if create.event.is_sidecar_genesis() {
             ensure!(
-                pages.len() < pages[0].roster.manifest.page_count as usize,
-                "roster pagination exceeded its signed count"
+                create.event.event_id == realm_id.event_id()
+                    && create.commit.stream_ref.scope_ref() == *group.scope()
+                    && create.commit.stream_position == 0,
+                "wrong Sidecar creation"
             );
-            page_request.cursor = next;
+            let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
+                serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
+            payload.object.validate()?;
+            let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
+                installation_nonce: None,
+                full_manifest_digest: None,
+                effective_scope: group.scope().clone(),
+                mls_group_id: group.scope().canonical_mls_group_id()?,
+                target_commit_event_ref: reference.clone(),
+                target_epoch: group.epoch(),
+                caller_actor_id: group.local_content_endpoint()?.actor_id,
+                cursor: None,
+            };
+            let mut page_request = request.clone();
+            let mut pages = Vec::new();
+            loop {
+                let page = http.self_mls_roster_authority(&page_request).await?;
+                let next = page.roster.next_cursor.clone();
+                pages.push(page);
+                if next.is_none() {
+                    break;
+                }
+                ensure!(
+                    pages.len() < pages[0].roster.manifest.page_count as usize,
+                    "roster pagination exceeded its signed count"
+                );
+                page_request.cursor = next;
+            }
+            let context = arkret::verified_sidecar_root_context(
+                &pages,
+                &request,
+                group.group_ciphersuite_canonical_id()?,
+                payload
+                    .object
+                    .encryption_mode
+                    .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
+            )?;
+            source.check_session()?;
+            return Ok(context);
         }
-        let context = arkret::verified_sidecar_root_context(
-            &pages,
-            &request,
-            group.group_ciphersuite_canonical_id()?,
-            payload
-                .object
-                .encryption_mode
-                .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
-        )?;
-        source.check_session()?;
-        return Ok(context);
     }
     let mut original = current.event.clone();
     let mut seen = std::collections::BTreeSet::new();

@@ -601,3 +601,47 @@ fn applet_device_scopes_consume_every_registered_pair_case() -> Result<()> {
     let _guard = enter_scenario("applet_device_scopes");
     cotest::conformance::run_applet_device_scopes_suite().map(|_| ())
 }
+
+conformance_test!(
+    /// Known-answer transcripts for HandleClaimCore, HandleClaimRevocation,
+    /// HandleClaim status, proof signing bytes, and negative cases.
+    handle_claim_kat_matches_sdk,
+    "handle_claim_kat",
+    cotest::conformance::run_handle_claim_kat_suite,
+);
+
+conformance_test!(
+    /// Known-answer verification for DID WebVH and did:key resolution
+    /// commitments and core-ID projection.
+    resolution_commitment_kat_matches_sdk,
+    "resolution_commitment_kat",
+    cotest::conformance::run_resolution_commitment_kat_suite,
+);
+
+fn run_capability_lineage_lifetime_fixture_suite() -> Result<()> {
+    cotest::conformance::run_capability_lineage_lifetime_suite().map(|_| ())
+}
+
+conformance_test!(
+    /// Executable policy-SDK conformance for capability grant window coverage,
+    /// admission lineage, moderation dependencies, and issuer paths.
+    capability_lineage_lifetime_matches_sdk,
+    "capability_lineage_lifetime",
+    run_capability_lineage_lifetime_fixture_suite,
+);
+
+conformance_test!(
+    /// Known-answer verification for RFC9420 exporter content roots, event body
+    /// and metadata slots, HPKE history grants, inventory digests, and root keybags.
+    content_history_kat_matches_sdk,
+    "content_history_vectors",
+    cotest::conformance::run_content_history_fixture_suite,
+);
+
+conformance_test!(
+    /// Executable PCR genesis canonical authorize digest, device possession, key
+    /// digest KATs, registration anchor digest, RFC 7638 jkt, and genesis units.
+    pcr_genesis_fixture_matches_sdk,
+    "pcr_genesis_fixture",
+    cotest::conformance::run_pcr_genesis_fixture_suite,
+);

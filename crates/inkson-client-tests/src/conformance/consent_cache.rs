@@ -2462,7 +2462,7 @@ async fn direct_actor_refresh_matrix(
     context
         .stations
         .server_mut(1)
-        .restart_external_process_with_notary_signing_key(&seed)
+        .restart_external_process_with_station_signing_key(&seed)
         .await?;
     let public_key = ed25519_dalek::SigningKey::from_bytes(&rotation_seed)
         .verifying_key()

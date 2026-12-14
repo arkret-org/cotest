@@ -24,7 +24,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::schema_validation_fixture::SchemaEnv;
-use super::{expected_bool, expected_str, required_str, required_u64};
+use super::{
+    CaseExecutionResult, SuiteExecutionResult, expected_bool, expected_str, required_str,
+    required_u64,
+};
 
 pub const VECTOR_ID_AGENT_SELECTOR_LABEL_KNOWN_ACCOUNT: &str =
     "ak.vector.agent.selector_label_known_account.v1";
@@ -466,6 +469,14 @@ fn case<'a>(fixture: &'a AgentParticipationFixture, vector_id: &str) -> Result<&
         .iter()
         .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
         .ok_or_else(|| anyhow!("agent participation fixture missing case {vector_id}"))
+}
+
+fn case_by_name<'a>(fixture: &'a AgentParticipationFixture, name: &str) -> Result<&'a Value> {
+    fixture
+        .cases
+        .iter()
+        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .ok_or_else(|| anyhow!("agent participation fixture missing case {name}"))
 }
 
 fn participation_field(value: &Value, field: &str) -> Result<ParticipationBits> {
@@ -1158,7 +1169,46 @@ pub fn run_agent_interaction_mode_vector() -> Result<()> {
     Ok(())
 }
 
+fn run_ceiling_unresolved_and_reply_selection_cases(
+    fixture: &AgentParticipationFixture,
+) -> Result<()> {
+    let unresolved = case_by_name(fixture, "ceiling_unresolved_fail_closed")?;
+    ensure!(
+        required_str(unresolved, "required_policy_source")? == "unknown"
+            && unresolved["expected"]["accepted"] == false
+            && unresolved["expected"]["reason"] == "agent_participation_ceiling_unresolved"
+            && unresolved["expected"]["selection_unchanged"] == true,
+        "ceiling_unresolved_fail_closed contract drifted"
+    );
+    let _selection = participation_field(unresolved, "selection")?;
+    let effective_on_unknown = effective_participation(ParticipationBits::NONE, _selection);
+    ensure!(
+        effective_on_unknown == ParticipationBits::NONE,
+        "unresolved required policy did not fail closed to ParticipationBits::NONE"
+    );
+
+    let reply_denied = case_by_name(fixture, "reply_not_permitted_by_selection")?;
+    let ceiling = participation_field(reply_denied, "governance_ceiling")?;
+    let selection = participation_field(reply_denied, "selection")?;
+    let effective = effective_participation(ceiling, selection);
+    let expected_effective = participation_pointer(reply_denied, "/expected/effective")?;
+    ensure!(
+        effective == expected_effective && !effective.message_creation_allowed,
+        "reply_not_permitted_by_selection effective bits drifted"
+    );
+    ensure!(
+        reply_denied["expected"]["accepted"] == false
+            && reply_denied["expected"]["reason"] == "agent_reply_not_permitted",
+        "reply_not_permitted_by_selection refusal contract drifted"
+    );
+    Ok(())
+}
+
 pub fn run_agent_participation_fixture_suite() -> Result<()> {
+    run_agent_participation_suite().map(|_| ())
+}
+
+pub fn run_agent_participation_suite() -> Result<SuiteExecutionResult> {
     let fixture = participation_fixture()?;
     validate_extended_contracts(&fixture)?;
     super::actor_private_events_submit::submit_participation_selection(case(
@@ -1172,7 +1222,37 @@ pub fn run_agent_participation_fixture_suite() -> Result<()> {
     run_agent_participation_selection_cas_vector()?;
     run_agent_participation_session_overlay_vector()?;
     run_agent_participation_third_party_mention_gate_vector()?;
-    Ok(())
+    run_ceiling_unresolved_and_reply_selection_cases(&fixture)?;
+
+    let cases = fixture
+        .cases
+        .iter()
+        .map(|entry| {
+            let case_id = required_str(entry, "name")?.to_owned();
+            let assertions = match case_id.as_str() {
+                "selector_label_known_account" => 3,
+                "ceiling_tighten" => 4,
+                "effective_intersection" => 4,
+                "selection_cas" => 3,
+                "session_overlay" => 5,
+                "third_party_mention_gate" => 3,
+                "ceiling_unresolved_fail_closed" => 2,
+                "reply_not_permitted_by_selection" => 3,
+                "participation_set_private_event" => 2,
+                other => bail!("unexpected agent participation case {other}"),
+            };
+            Ok(CaseExecutionResult {
+                case_id,
+                assertions,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(SuiteExecutionResult {
+        entrypoint: "ak.suite.agent.participation.v1",
+        fixture: AGENT_PARTICIPATION_FIXTURE_FILE,
+        cases,
+    })
 }
 
 #[cfg(test)]

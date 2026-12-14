@@ -22,8 +22,6 @@ const PROFILE_LIST_FIELDS: &[&str] = &[
     // for those KEM profiles trips `not_declared_in_any_profile_catalog`.
     "kem_extension_profiles",
     "hardening_profiles",
-    "vector_profiles",
-    "notary_profiles",
     // 2026-05-20: the spec's conformance-profiles.json now
     // declares a `candidate_profiles` group for unregistered workflow
     // concept/action profiles gated fail-closed (see
@@ -268,16 +266,6 @@ fn collect_profile_requirements(
         .get("profile_requirements")
         .and_then(Value::as_object)
         .ok_or_else(|| anyhow!("conformance-profiles missing profile_requirements object"))?;
-    let vector_profiles = string_array_field(profiles, "vector_profiles")?
-        .into_iter()
-        .map(ToOwned::to_owned)
-        .collect::<BTreeSet<_>>();
-
-    for vector_profile in &vector_profiles {
-        if !requirements.contains_key(vector_profile) {
-            bail!("vector profile {vector_profile} missing profile_requirements block");
-        }
-    }
     validate_graph_edges_are_requirement_backed(graph, requirements)?;
 
     let mut matrix = BTreeMap::new();

@@ -325,7 +325,7 @@ async fn seed_verified_receipt(
     let input = receipt.canonical_proof_input()?;
     receipt.proofs.push(ErasureReceiptProof {
         verification_method: arkret_wire::DidUrl::new(format!(
-            "{}#notary-key",
+            "{}#station-signing",
             station.service_did()
         ))
         .map_err(anyhow::Error::msg)?,
@@ -536,7 +536,7 @@ pub(super) async fn run() -> Result<()> {
     )?;
     let envelope: BlobPresignEnvelope = serde_json::from_value(artifact["envelope"].clone())?;
     let method = arkret_wire::DidUrl::new(format!(
-        "{}#notary-key",
+        "{}#station-signing",
         observations.accepted_identity_material[0]["account_authority_history"]["did"]
             .as_str()
             .context("native issuer history absent")?

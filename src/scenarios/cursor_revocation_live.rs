@@ -472,7 +472,7 @@ pub async fn shared_database_two_process_cursor_revocation_live() -> Result<()> 
     let mut env = station_env(&database.connect_url, &issuer);
     let (seed, _) = crate::harness::test_service_signing_key("cursor-shared-station");
     env.extend([
-        ("COLAND_NOTARY_SIGNING_KEY".to_owned(), seed),
+        ("COLAND_STATION_SIGNING_KEY".to_owned(), seed),
         (
             "COLAND_KEYSTORE_BACKEND".to_owned(),
             "encrypted_file".to_owned(),

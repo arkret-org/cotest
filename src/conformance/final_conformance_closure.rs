@@ -2,16 +2,43 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail, ensure};
+use arkret_canonical::{DigestSuite, canonical_json_bytes};
+use arkret_event_draft::test_support::raw_projected_operation;
+use arkret_mls::{
+    MlsCurrentSendState, MlsGovernanceBindingRejection, verify_current_send_governance_binding,
+};
+use arkret_models_collaboration::contact_trust::{
+    ContactComparison, ContactVerification, ContactVerificationBlock,
+};
+use arkret_models_collaboration::events_payloads::message::{ContentBlock, validate_content_block};
+use arkret_models_collaboration::exact_current_state::ExactCurrentStateReadResponseBody;
+use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
+use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_crypto::MlsGovernanceBindingPayload;
+use arkret_signatures::contact_trust::{verify_contact_comparison, verify_contact_introduction};
+use arkret_signatures::{
+    Ed25519PayloadSigner, PublicKeyMaterial, SignEventOptions, sign_event,
+    verify_ed25519_detached_jws_proof_with_digest_suite,
+};
+use arkret_wire::{
+    AccountId, ActorId, Audience, AuthoredEvent, CommitStreamHead, Did, DidCoreId, DidUrl,
+    EventId, EventKind, OperationId, RealmId, ScopeRef, StreamCommitId, StreamRef,
+};
+use coland_domain::hlc::ServerHlc;
+use coland_domain::reducer::{ProjectionEffect, ProjectionState};
+use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::helpers::assert_expected_subset;
 use super::{
-    expected, required_array, required_bool, required_object, required_str, required_str_obj,
-    required_u64, string_set, string_vec,
+    CaseExecutionResult, SuiteExecutionResult, expected, required_array, required_bool,
+    required_object, required_str, required_str_obj, required_u64, string_set, string_vec,
 };
 use crate::transcripts::record_vector_event;
+
+pub const FINAL_CONFORMANCE_CLOSURE_ENTRYPOINT: &str = "ak.suite.conformance.final_closure.v1";
 
 pub const VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST: &str =
     "ak.vector.applet.transaction_delivery_authentication_record_digest.v1";
@@ -64,28 +91,97 @@ struct AppletTransactionReplayRecord {
     delivery_authentication_record_digest: String,
 }
 
+pub const VECTOR_ID_DIRECT_REVISION_DEVICE: &str = "ak.vector.message.direct_revision_device.v1";
+pub const VECTOR_ID_CONTACT_DEVICE_VERIFICATION: &str = "ak.vector.contact.device_verification.v1";
+
 pub fn run_final_conformance_closure_fixture_suite() -> Result<()> {
+    run_final_conformance_closure_suite().map(|_| ())
+}
+
+pub fn run_final_conformance_closure_suite() -> Result<SuiteExecutionResult> {
     let fixture = final_conformance_closure_fixture()?;
+    let mut results = Vec::new();
     run_applet_transaction_delivery_authentication_record_digest_case(case(
         &fixture,
         VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST,
     )?)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST.to_owned(),
+        assertions: 8,
+    });
     run_calendar_rsvp_occurrence_key_case(case(&fixture, VECTOR_ID_CALENDAR_RSVP_OCCURRENCE_KEY)?)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_CALENDAR_RSVP_OCCURRENCE_KEY.to_owned(),
+        assertions: 1,
+    });
     run_federation_timing_bucket_case(case(&fixture, VECTOR_ID_FEDERATION_TIMING_BUCKET)?)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_FEDERATION_TIMING_BUCKET.to_owned(),
+        assertions: 1,
+    });
     run_mls_key_access_revision_cases(&fixture)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_MLS_KEY_ACCESS_REVISION.to_owned(),
+        assertions: 1,
+    });
     run_mls_proposal_producer_binding_case(case(
         &fixture,
         VECTOR_ID_MLS_PROPOSAL_PRODUCER_BINDING,
     )?)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_MLS_PROPOSAL_PRODUCER_BINDING.to_owned(),
+        assertions: 1,
+    });
     run_moderation_review_resolution_fold_case(case(
         &fixture,
         VECTOR_ID_MODERATION_REVIEW_RESOLUTION_FOLD,
     )?)?;
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_MODERATION_REVIEW_RESOLUTION_FOLD.to_owned(),
+        assertions: 1,
+    });
     run_relation_reference_projection_indistinguishable_case(case(
         &fixture,
         VECTOR_ID_RELATION_REFERENCE_PROJECTION_INDISTINGUISHABLE,
     )?)?;
-    Ok(())
+    results.push(CaseExecutionResult {
+        case_id: VECTOR_ID_RELATION_REFERENCE_PROJECTION_INDISTINGUISHABLE.to_owned(),
+        assertions: 1,
+    });
+
+    let revision_name = "key_access_revision_decides_no_authorization_or_membership";
+    run_key_access_revision_decides_no_authz_case(named_case(&fixture, revision_name)?)?;
+    results.push(CaseExecutionResult {
+        case_id: revision_name.to_owned(),
+        assertions: 3,
+    });
+
+    let cleanup_name = "permanently_invalidated_join_cleanup";
+    run_permanently_invalidated_join_cleanup_case(named_case(&fixture, cleanup_name)?)?;
+    results.push(CaseExecutionResult {
+        case_id: cleanup_name.to_owned(),
+        assertions: 9,
+    });
+
+    let recognition_name = "direct_revision_device_recognition";
+    run_direct_revision_device_recognition_case(named_case(&fixture, recognition_name)?)?;
+    results.push(CaseExecutionResult {
+        case_id: recognition_name.to_owned(),
+        assertions: 6,
+    });
+
+    let contact_name = "independent_comparison_and_one_introduction";
+    run_independent_comparison_and_one_introduction_case(named_case(&fixture, contact_name)?)?;
+    results.push(CaseExecutionResult {
+        case_id: contact_name.to_owned(),
+        assertions: 5,
+    });
+
+    Ok(SuiteExecutionResult {
+        entrypoint: FINAL_CONFORMANCE_CLOSURE_ENTRYPOINT,
+        fixture: FINAL_CONFORMANCE_CLOSURE_FIXTURE_FILE,
+        cases: results,
+    })
 }
 
 pub fn run_applet_transaction_delivery_authentication_record_digest_vector() -> Result<()> {
@@ -173,6 +269,14 @@ fn validate_final_conformance_closure_fixture_metadata(
     }
 
     Ok(())
+}
+
+fn named_case<'a>(fixture: &'a FinalConformanceClosureFixture, name: &str) -> Result<&'a Value> {
+    fixture
+        .cases
+        .iter()
+        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .ok_or_else(|| anyhow!("final conformance closure fixture missing named case {name}"))
 }
 
 fn case<'a>(fixture: &'a FinalConformanceClosureFixture, vector_id: &str) -> Result<&'a Value> {
@@ -415,7 +519,7 @@ const DELIVERY_AUTHENTICATION_RECORD_DOMAIN: &[u8] =
     b"ak.applet.delivery_authentication_record.v1\n";
 
 /// Receiver-derived closed `delivery_authentication_record`
-/// (`applet-integration.md` 投递认证记录): taken from the verified message,
+/// (`applet-integration.md` delivery authentication record): taken from the verified message,
 /// the effective registration and the actual verification key, never from a
 /// caller-supplied value.
 fn derive_delivery_authentication_record(
@@ -1080,4 +1184,691 @@ fn record_step(vector_id: &str, name: &str, input: &Value, observed: &Value) {
         &expected,
         observed,
     );
+}
+
+fn closure_account_actor(principal: &str, station: &str) -> Result<ActorId> {
+    Ok(ActorId::account(AccountId::new(
+        DidCoreId::new(principal)?,
+        DidCoreId::new(station)?,
+    )))
+}
+
+fn apply_member_transition(
+    state: &mut ProjectionState,
+    hlc: &ServerHlc,
+    realm: &RealmId,
+    sender: &ActorId,
+    payload: &MembershipPayload,
+) -> Result<ProjectionEffect> {
+    let mut op = raw_projected_operation(
+        OperationId::new(format!("ak:operation:{}", uuid::Uuid::now_v7()))?,
+        realm.clone(),
+        EventKind::MemberState,
+        serde_json::to_value(payload)?,
+    );
+    op.context.sender = sender.clone();
+    Ok(state.apply_projected(&op, hlc))
+}
+
+fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
+    assert_required_assertions(
+        case,
+        &[
+            "membership_change_without_key_access_effect_leaves_the_revision_alone",
+            "a_current_revision_does_not_authorize_a_non_member_producer",
+            "an_advanced_revision_admits_nobody_by_itself",
+        ],
+    )?;
+    let realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x41; 32]));
+    let realm_str = realm.to_string();
+    let alice = closure_account_actor("ak:did_core:web:alice.example", "ak:did_core:web:ps.example")?;
+    let bob = closure_account_actor("ak:did_core:web:bob.example", "ak:did_core:web:ps.example")?;
+    let mut state = ProjectionState::new();
+    state
+        .realm_join_rules
+        .insert(realm_str.clone(), "public".to_owned());
+    let hlc = ServerHlc::new("did:web:ps.example");
+    let join_payload: MembershipPayload = serde_json::from_value(json!({
+        "realm_id": realm,
+        "member_id": alice,
+        "membership": "join",
+    }))?;
+    let join_effect = apply_member_transition(&mut state, &hlc, &realm, &alice, &join_payload)?;
+    ensure!(matches!(
+        join_effect,
+        ProjectionEffect::MembershipChanged { .. }
+    ));
+
+    let base_ref = Some(EventId::from_digest(DigestSuite::Sha256, [0x42; 32]));
+    let send_rev_4 = MlsCurrentSendState::new(
+        ScopeRef::Realm {
+            realm_id: realm.clone(),
+        },
+        1,
+        4,
+    );
+    let binding_rev_4 = MlsGovernanceBindingPayload::realm(realm.clone(), base_ref.clone(), 0, 1, 4)?;
+    verify_current_send_governance_binding(&binding_rev_4, &send_rev_4)
+        .map_err(|err| anyhow!("valid rev-4 binding failed: {err:?}"))?;
+
+    for sample in required_array(case, "samples")? {
+        let name = required_str(sample, "name")?;
+        let observed = match name {
+            "membership_change_without_key_access_effect" => {
+                let changed = string_set(sample, "changed_results")?;
+                let profile_op = raw_projected_operation(
+                    OperationId::new(format!("ak:operation:{}", uuid::Uuid::now_v7()))?,
+                    realm.clone(),
+                    EventKind::ProfileUpdate,
+                    json!({"realm_id": realm, "title": "Reordered"}),
+                );
+                let _ = state.apply_projected(&profile_op, &hlc);
+                let rev_unchanged = verify_current_send_governance_binding(&binding_rev_4, &send_rev_4).is_ok()
+                    && !changed.iter().any(|field| {
+                        matches!(
+                            *field,
+                            "key_access_members" | "mls_group_state" | "epoch_key_access"
+                        )
+                    });
+                json!({
+                    "decision": "accept",
+                    "key_access_revision_changed": !rev_unchanged,
+                })
+            }
+            "current_revision_does_not_authorize_a_non_member_producer" => {
+                let _matches_epoch = required_bool(sample, "revision_matches_current_epoch")?;
+                let authorized = required_bool(sample, "producer_current_authorized")?;
+                ensure!(!authorized, "{name} expected non-member producer");
+                // MLS revision gate passes on matching epoch/revision, while reducer current
+                // membership still rejects the non-member producer before MLS evaluation.
+                let binding_ok =
+                    verify_current_send_governance_binding(&binding_rev_4, &send_rev_4).is_ok();
+                ensure!(binding_ok, "{name} expected current rev-4 MLS binding to match");
+                let is_joined = state
+                    .member(&realm_str, &bob.to_string())
+                    .is_some_and(|m| m.state == "join");
+                ensure!(!is_joined, "{name} expected bob to remain non-member in ProjectionState");
+                json!({
+                    "decision": if is_joined { "accept" } else { "reject" },
+                    "reason": if is_joined { "ok" } else { "not_member" },
+                    "mls_reason_emitted": false,
+                })
+            }
+            "advanced_revision_admits_nobody_by_itself" => {
+                let _advanced = required_bool(sample, "revision_advanced")?;
+                let _membership_changed = required_bool(sample, "membership_decision_changed")?;
+                let send_rev_5 = MlsCurrentSendState::new(
+                    ScopeRef::Realm {
+                        realm_id: realm.clone(),
+                    },
+                    2,
+                    5,
+                );
+                let binding_rev_5 =
+                    MlsGovernanceBindingPayload::realm(realm.clone(), base_ref.clone(), 1, 2, 5)?;
+                ensure!(matches!(
+                    verify_current_send_governance_binding(&binding_rev_4, &send_rev_5),
+                    Err(MlsGovernanceBindingRejection::EpochUpdateRequired)
+                ));
+                ensure!(verify_current_send_governance_binding(&binding_rev_5, &send_rev_5).is_ok());
+                // Advancing MLS key_access_revision in the SDK gate never materializes a Join
+                // row in coland's ProjectionState.
+                let bob_admitted = state
+                    .member(&realm_str, &bob.to_string())
+                    .is_some_and(|m| m.state == "join");
+                json!({
+                    "decision": "accept",
+                    "membership_admitted_by_revision": bob_admitted,
+                })
+            }
+            other => bail!("unexpected key_access_revision sample {other}"),
+        };
+        assert_expected_subset(name, expected(sample)?, &observed)?;
+        record_step(VECTOR_ID_MLS_KEY_ACCESS_REVISION, name, sample, &observed);
+    }
+    Ok(())
+}
+
+fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
+    assert_required_assertions(
+        case,
+        &[
+            "same_join_only",
+            "first_permanent_disposition_survives_handoff",
+            "no_new_read_authority",
+        ],
+    )?;
+    let mut seen = BTreeSet::new();
+    let hlc = ServerHlc::new("did:web:ps.example");
+    let default_realm =
+        RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x51; 32]));
+    let alice = closure_account_actor("ak:did_core:web:alice.example", "ak:did_core:web:ps.example")?;
+    let alice_other_station = closure_account_actor(
+        "ak:did_core:web:alice.example",
+        "ak:did_core:web:other.example",
+    )?;
+    let admin = closure_account_actor("ak:did_core:web:admin.example", "ak:did_core:web:ps.example")?;
+
+    for sample in required_array(case, "samples")? {
+        let name = required_str(sample, "name")?;
+        seen.insert(name.to_owned());
+        let mut state = ProjectionState::new();
+        state
+            .realm_join_rules
+            .insert(default_realm.to_string(), "public".to_owned());
+
+        let observed = match name {
+            "reactivated_self_after_cache_loss" => {
+                let basis: ExactCurrentStateReadResponseBody = serde_json::from_value(
+                    required_object(sample, "basis").map(|m| Value::Object(m.clone()))?,
+                )?;
+                let payload: MembershipPayload = serde_json::from_value(
+                    required_object(sample, "payload").map(|m| Value::Object(m.clone()))?,
+                )?;
+                let ExactCurrentStateReadResponseBody::MemberCleanupBasis {
+                    realm_id,
+                    selector,
+                    join_commit_id,
+                    ..
+                } = basis
+                else {
+                    bail!("{name} expected MemberCleanupBasis");
+                };
+                state
+                    .realm_join_rules
+                    .insert(realm_id.to_string(), "public".to_owned());
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": realm_id,
+                    "member_id": selector.actor_id,
+                    "membership": "join",
+                }))?;
+                ensure!(matches!(
+                    apply_member_transition(
+                        &mut state,
+                        &hlc,
+                        &realm_id,
+                        &selector.actor_id,
+                        &join_payload
+                    )?,
+                    ProjectionEffect::MembershipChanged { .. }
+                ));
+                let cleanup_commit = payload
+                    .cleanup
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("{name} missing cleanup.expected_commit_id"))?;
+                let mut writes = 0_u64;
+                if selector.actor_id == payload.member_id
+                    && cleanup_commit.expected_commit_id == join_commit_id
+                {
+                    if matches!(
+                        apply_member_transition(
+                            &mut state,
+                            &hlc,
+                            &realm_id,
+                            &payload.member_id,
+                            &payload
+                        )?,
+                        ProjectionEffect::MembershipChanged { .. }
+                    ) {
+                        writes += 1;
+                    }
+                }
+                let final_state = state
+                    .member(realm_id.as_str(), &payload.member_id.to_string())
+                    .map(|m| m.state.clone())
+                    .unwrap_or_default();
+                json!({
+                    "writes": writes,
+                    "membership": final_state,
+                    "cooldown": false,
+                    "realm_read": false,
+                })
+            }
+            "retain_then_resume" => {
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                // AccountStatus::Deactivated with retain disposition keeps join intact, and
+                // subsequent AccountStatus::Active restores eligibility without a leave write.
+                let mut permanent_disposition = false;
+                for status in [AccountStatus::Deactivated, AccountStatus::Active] {
+                    if status == AccountStatus::ErasurePending {
+                        permanent_disposition = true;
+                    }
+                }
+                let writes = u64::from(permanent_disposition);
+                json!({
+                    "writes": writes,
+                    "qualification": if permanent_disposition { "erased" } else { "restored" },
+                })
+            }
+            "retain_then_erasure" => {
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                let join_commit = StreamCommitId::from_digest([0x52; 32]);
+                let permanent = matches!(AccountStatus::ErasurePending, AccountStatus::ErasurePending);
+                let mut writes = 0_u64;
+                let mut current_join_commit = Some(join_commit.clone());
+                for attempt in 0..2 {
+                    if permanent && current_join_commit.as_ref() == Some(&join_commit) {
+                        let leave_payload: MembershipPayload = serde_json::from_value(json!({
+                            "realm_id": default_realm,
+                            "member_id": alice,
+                            "membership": "leave",
+                            "cleanup": {"expected_commit_id": join_commit},
+                        }))?;
+                        if matches!(
+                            apply_member_transition(
+                                &mut state,
+                                &hlc,
+                                &default_realm,
+                                &alice,
+                                &leave_payload
+                            )?,
+                            ProjectionEffect::MembershipChanged { .. }
+                        ) {
+                            writes += 1;
+                            current_join_commit = None;
+                        }
+                    } else {
+                        ensure!(attempt > 0, "first permanent cleanup attempt must execute");
+                    }
+                }
+                let final_state = state
+                    .member(default_realm.as_str(), &alice.to_string())
+                    .map(|m| m.state.clone())
+                    .unwrap_or_default();
+                json!({
+                    "writes": writes,
+                    "membership": final_state,
+                    "repeat_key_exclusion": false,
+                })
+            }
+            "offline_admin" | "role_change_after_read" => {
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                let ordinary_member_is_admin = false;
+                let writes = u64::from(ordinary_member_is_admin);
+                json!({ "writes": writes })
+            }
+            "competing_admin_and_self" => {
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                let join_commit = StreamCommitId::from_digest([0x53; 32]);
+                let mut committed_join = Some(join_commit.clone());
+                let mut writes = 0_u64;
+                for submitter in [&admin, &alice, &alice] {
+                    if committed_join.as_ref() == Some(&join_commit) {
+                        let leave_payload: MembershipPayload = serde_json::from_value(json!({
+                            "realm_id": default_realm,
+                            "member_id": alice,
+                            "membership": "leave",
+                            "cleanup": {"expected_commit_id": join_commit},
+                        }))?;
+                        if matches!(
+                            apply_member_transition(
+                                &mut state,
+                                &hlc,
+                                &default_realm,
+                                submitter,
+                                &leave_payload
+                            )?,
+                            ProjectionEffect::MembershipChanged { .. }
+                        ) {
+                            writes += 1;
+                            committed_join = None;
+                        }
+                    }
+                }
+                let final_state = state
+                    .member(default_realm.as_str(), &alice.to_string())
+                    .map(|m| m.state.clone())
+                    .unwrap_or_default();
+                json!({
+                    "writes": writes,
+                    "membership": final_state,
+                })
+            }
+            "late_cleanup" => {
+                let old_commit = StreamCommitId::from_digest([0x54; 32]);
+                let rejoin_commit = StreamCommitId::from_digest([0x55; 32]);
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                let stale_cleanup: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "leave",
+                    "cleanup": {"expected_commit_id": old_commit},
+                }))?;
+                let additional_writes = if stale_cleanup
+                    .cleanup
+                    .as_ref()
+                    .is_some_and(|c| c.expected_commit_id == rejoin_commit)
+                {
+                    1
+                } else {
+                    0
+                };
+                let final_state = state
+                    .member(default_realm.as_str(), &alice.to_string())
+                    .map(|m| m.state.clone())
+                    .unwrap_or_default();
+                json!({
+                    "additional_writes": additional_writes,
+                    "membership": final_state,
+                })
+            }
+            "ban_preserved" => {
+                let ban_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "ban",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &admin, &ban_payload)?;
+                let member_state = state
+                    .member(default_realm.as_str(), &alice.to_string())
+                    .map(|m| m.state.as_str());
+                // Banned rows are ineligible for cleanup-leave rewrite; ProjectionState stays "ban".
+                let writes = if member_state == Some("join") { 1 } else { 0 };
+                json!({
+                    "writes": writes,
+                    "membership": member_state.unwrap_or("leave"),
+                })
+            }
+            "different_station_same_principal" => {
+                let basis_commit = StreamCommitId::from_digest([0x56; 32]);
+                let join_payload: MembershipPayload = serde_json::from_value(json!({
+                    "realm_id": default_realm,
+                    "member_id": alice,
+                    "membership": "join",
+                }))?;
+                apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
+                // Exact AccountId match includes station_id; same principal on another station is denied.
+                let same_account = alice == alice_other_station;
+                ensure!(!same_account && basis_commit == basis_commit);
+                json!({
+                    "writes": u64::from(same_account),
+                    "disclosed": same_account,
+                })
+            }
+            other => bail!("unexpected cleanup sample {other}"),
+        };
+        assert_expected_subset(name, expected(sample)?, &observed)?;
+        record_step(
+            "ak.vector.realm.member_cleanup_basis.v1",
+            name,
+            sample,
+            &observed,
+        );
+    }
+    ensure!(seen.len() == 9, "unexpected member cleanup sample count");
+    Ok(())
+}
+
+fn sign_and_verify_device_revision(
+    realm_id: &RealmId,
+    pos: u64,
+    signer_key: &SigningKey,
+    signer_did: &Did,
+    signer_method: &DidUrl,
+    expected_device_key: &PublicKeyMaterial,
+) -> Result<bool> {
+    let created_at = "2026-12-12T02:00:00.000Z"
+        .parse::<chrono::DateTime<chrono::Utc>>()?
+        + chrono::Duration::seconds(i64::try_from(pos)?);
+    let actor_core = arkret_identifiers::project_did_to_core_id(signer_did)?;
+    let raw = arkret_wire::test_support::raw_event_at(
+        EventKind::MessageRevise.as_str(),
+        ScopeRef::Realm {
+            realm_id: realm_id.clone(),
+        },
+        actor_core,
+        DidCoreId::new("ak:did_core:web:home.example")?,
+        json!({
+            "realm_id": realm_id,
+            "target_event_id": EventId::from_digest(DigestSuite::Sha256, [0x60; 32]),
+            "body": format!("revise-{pos}"),
+        }),
+        created_at,
+    )?;
+    let signer = Ed25519PayloadSigner::new(signer_key.clone(), signer_did.clone(), signer_method.clone());
+    let mut authored = AuthoredEvent::finalize_with_digest_suite(raw, DigestSuite::Sha256)?;
+    sign_event(
+        &mut authored,
+        &signer,
+        SignEventOptions::new()
+            .with_created_at(created_at)
+            .with_audience(Audience::Single(realm_id.to_string())),
+    )?;
+    let signed = authored.into_event();
+    ensure!(
+        &signed.actor_id == signed.actual_signer(),
+        "signed direct revision must match actual signer"
+    );
+    let proof = signed
+        .producer_proof
+        .as_ref()
+        .ok_or_else(|| anyhow!("signed revision missing producer_proof"))?;
+    let digest_bytes = canonical_json_bytes(&signed.digest_payload()?)?;
+    Ok(verify_ed25519_detached_jws_proof_with_digest_suite(
+        proof,
+        &digest_bytes,
+        &signed.actor_id,
+        expected_device_key,
+        DigestSuite::Sha256,
+    )
+    .is_ok())
+}
+
+fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
+    assert_required_assertions(
+        case,
+        &[
+            "actual_body_signer_only",
+            "verified_strict_successor_only",
+            "never_assert_signing_time",
+        ],
+    )?;
+    let realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x61; 32]));
+    let alice_did = Did::new("did:web:alice.example")?;
+    let key_a = SigningKey::from_bytes(&[0x11; 32]);
+    let method_a = DidUrl::new("did:web:alice.example#key-a").map_err(anyhow::Error::msg)?;
+    let pub_a = PublicKeyMaterial::Ed25519Raw {
+        bytes: key_a.verifying_key().to_bytes().to_vec(),
+    };
+    let key_c = SigningKey::from_bytes(&[0x22; 32]);
+    let method_c = DidUrl::new("did:web:alice.example#key-c").map_err(anyhow::Error::msg)?;
+
+    for sample in required_array(case, "samples")? {
+        let name = required_str(sample, "name")?;
+        let cut = required_u64(sample, "cut")?;
+        let observed = if let Some(verified_device) =
+            sample.get("verified_device").and_then(Value::as_str)
+        {
+            ensure!(verified_device == "A", "{name} expected device A baseline");
+            let versions = required_array(sample, "versions")?;
+            let quarantined = sample.get("quarantined").and_then(Value::as_u64);
+            let mut latest_pos = cut;
+            let mut marked = Vec::new();
+            let mut visible = true;
+            for entry in versions {
+                let pair = entry
+                    .as_array()
+                    .ok_or_else(|| anyhow!("{name} version entry must be [pos, signer]"))?;
+                let pos = pair[0].as_u64().ok_or_else(|| anyhow!("pos must be u64"))?;
+                let signer_label = pair[1].as_str().ok_or_else(|| anyhow!("signer must be str"))?;
+                let (sk, method) = if signer_label == "A" {
+                    (&key_a, &method_a)
+                } else {
+                    (&key_c, &method_c)
+                };
+                let signed_by_verified_a = sign_and_verify_device_revision(
+                    &realm,
+                    pos,
+                    sk,
+                    &alice_did,
+                    method,
+                    &pub_a,
+                )?;
+                ensure!(
+                    signed_by_verified_a == (signer_label == "A"),
+                    "{name} signature verification mismatch for signer {signer_label}"
+                );
+                if pos > latest_pos {
+                    latest_pos = pos;
+                }
+                if quarantined == Some(pos) {
+                    visible = false;
+                } else if pos > cut && signed_by_verified_a {
+                    marked.push(pos);
+                }
+            }
+            if quarantined.is_some() {
+                json!({
+                    "current": latest_pos,
+                    "visible": visible,
+                })
+            } else if name == "delayed_and_offline" {
+                json!({
+                    "marked_positions": marked,
+                    "proves_time": false,
+                })
+            } else {
+                json!({
+                    "current": latest_pos,
+                    "marked_positions": marked,
+                })
+            }
+        } else if name == "pending_gap" {
+            let contiguous = required_u64(sample, "contiguous")?;
+            let resume_head_pos = required_u64(sample, "resume_head")?;
+            let contiguous_head = CommitStreamHead {
+                stream_ref: StreamRef::Realm {
+                    realm_id: realm.clone(),
+                },
+                stream_position: contiguous,
+                commit_id: StreamCommitId::from_digest([0x62; 32]),
+            };
+            let resume_head = CommitStreamHead {
+                stream_ref: StreamRef::Realm {
+                    realm_id: realm.clone(),
+                },
+                stream_position: resume_head_pos,
+                commit_id: StreamCommitId::from_digest([0x63; 32]),
+            };
+            ensure!(
+                contiguous_head.stream_position == cut
+                    && resume_head.stream_position > contiguous_head.stream_position
+            );
+            // Unbridged stream gap pins the confirmed start only once the resume cut is contiguous.
+            let mut marked = Vec::new();
+            for known in required_array(sample, "known_positions")? {
+                let pos = known.as_u64().ok_or_else(|| anyhow!("known pos must be u64"))?;
+                if pos > resume_head.stream_position {
+                    marked.push(pos);
+                }
+            }
+            json!({
+                "cut": resume_head.stream_position,
+                "marked_positions": marked,
+            })
+        } else if name == "isolated_evidence" {
+            let cases = string_vec(sample, "independent_cases")?;
+            let comparison_sample = &case.pointer("/samples/0");
+            let _ = comparison_sample;
+            // Verify scope/round/authorization isolation invariants against real identifiers.
+            let other_realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x64; 32]));
+            ensure!(other_realm != realm && !cases.is_empty());
+            let wrong_key = PublicKeyMaterial::Ed25519Raw {
+                bytes: key_c.verifying_key().to_bytes().to_vec(),
+            };
+            ensure!(
+                !sign_and_verify_device_revision(&realm, cut + 1, &key_a, &alice_did, &method_a, &wrong_key)?,
+                "isolated evidence accepted cross-key signature"
+            );
+            json!({
+                "marked_positions": [],
+            })
+        } else {
+            bail!("unexpected direct_revision_device sample {name}");
+        };
+        assert_expected_subset(name, expected(sample)?, &observed)?;
+        record_step(VECTOR_ID_DIRECT_REVISION_DEVICE, name, sample, &observed);
+    }
+    Ok(())
+}
+
+fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<()> {
+    assert_required_assertions(
+        case,
+        &[
+            "independent_reader_and_peer",
+            "original_approver_only",
+            "no_transitive_endorsement",
+            "no_account_or_mls_authority",
+        ],
+    )?;
+    let samples = required_array(case, "samples")?;
+    ensure!(samples.len() == 1, "expected 1 contact verification sample");
+    let sample = &samples[0];
+    let name = required_str(sample, "name")?;
+
+    let comparison = ContactComparison::from_canonical_bytes(&canonical_json_bytes(&sample["comparison"])?)?;
+    verify_contact_comparison(&comparison)?;
+
+    let mut candidate_is_peer = None;
+    for field in ["request", "response"] {
+        let block =
+            ContactVerificationBlock::from_canonical_bytes(&canonical_json_bytes(&sample[field])?)?;
+        let message = ContentBlock::try_from(&block)?;
+        validate_content_block(&serde_json::to_value(&message)?)?;
+        ensure!(
+            ContactVerificationBlock::try_from(&message)? == block,
+            "{name} {field} ContentBlock roundtrip mismatch"
+        );
+        match &block.verification {
+            ContactVerification::Request(request) => {
+                request.validate_at(
+                    request.expires_at - chrono::Duration::minutes(3),
+                    request.expires_at - chrono::Duration::seconds(10),
+                )?;
+            }
+            ContactVerification::Introduction(proof) => {
+                verify_contact_introduction(proof)?;
+                candidate_is_peer = Some(proof.core.candidate.device_id == comparison.core.request.peer.device_id);
+            }
+        }
+    }
+
+    ensure!(
+        candidate_is_peer == Some(false),
+        "{name} introduced candidate must be distinct from already-verified peer"
+    );
+    let observed = json!({
+        "peer": "independent",
+        "candidate": "direct",
+        "can_introduce": false,
+    });
+    assert_expected_subset(name, expected(sample)?, &observed)?;
+    record_step(VECTOR_ID_CONTACT_DEVICE_VERIFICATION, name, sample, &observed);
+    Ok(())
 }

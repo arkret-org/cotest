@@ -380,7 +380,7 @@ export async function waitForSidecarEnsureAcceptance(
     },
     { timeout: 120_000 },
   );
-  const { create_event: create, context_attach_event: attach } =
+  const { create_event: create, main_strand_event: attach } =
     response.request().postDataJSON() as SidecarEnsureRequestBody;
   if (response.status() !== 200) {
     await testInfo.attach("sidecar-ensure-failure", {
@@ -401,9 +401,9 @@ export async function waitForSidecarEnsureAcceptance(
     return sidecar.id;
   }
   expect(["committed", "duplicate"]).toContain(accepted.outcome);
-  expect(create.scope_ref).toEqual({ kind: "sidecar_genesis" });
-  const sidecarId = retypeEventDerivedId(create.event_id, "sidecar");
-  const stream = { kind: "sidecar", sidecar_id: sidecarId };
+  expect(create.scope_ref).toEqual({ kind: "realm_genesis" });
+  const sidecarId = retypeEventDerivedId(create.event_id, "realm");
+  const stream = { kind: "realm", realm_id: sidecarId };
   expect(attach.scope_ref).toEqual(stream);
   expect(accepted.committed_event_refs).toHaveLength(2);
   for (const [position, event] of [create, attach].entries()) {

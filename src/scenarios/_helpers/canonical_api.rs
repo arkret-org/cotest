@@ -89,7 +89,7 @@ pub async fn fixture(label: &str) -> Result<CanonicalApiFixture> {
     };
     let server = ArkretServer::attach(
         &endpoints.coland_base_url,
-        &required("COTEST_COLAND_NOTARY_SIGNING_KEY")?,
+        &required("COTEST_COLAND_STATION_SIGNING_KEY")?,
         Some(std::path::Path::new(&ca)),
     )
     .await?;

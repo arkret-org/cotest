@@ -209,7 +209,7 @@ impl<'a> EntryGate<'a> {
         let mut proof = arkret_wire::PayloadProof {
             kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: arkret_wire::DidUrl::new(format!(
-                "{}#notary-key",
+                "{}#station-signing",
                 self.station.service_did()
             ))
             .map_err(anyhow::Error::msg)?,

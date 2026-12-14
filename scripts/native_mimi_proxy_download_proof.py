@@ -156,7 +156,7 @@ def check(e, *, require, digest, decode):
     require(payload["blob_ref"] == reference and payload["issuer_id"] == payload["audience_hint"] == station and
             "realm_id" not in payload and payload["scheme"] == "ak.blob.presign.v1" and payload["purpose"] == "download" and
             payload["access_scope"] == {"method": ["GET", "HEAD"]} and len(raw(payload["nonce"])) >= 16 and
-            envelope["proof"]["kind"] == "detached_jws" and envelope["proof"]["kid"] == station + "#notary-key" and
+            envelope["proof"]["kind"] == "detached_jws" and envelope["proof"]["kid"] == station + "#station-signing" and
             bool(envelope["proof"]["jws"]) and response["expires_at"] == payload["expires_at"] and
             (instant(payload["expires_at"]) - instant(payload["issued_at"])).total_seconds() == 300,
             "public presign widened its read permission, source, object or finite window")

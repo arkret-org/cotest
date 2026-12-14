@@ -5,17 +5,24 @@ use serde_json::{Value, json};
 
 use super::helpers::{contains_key_recursive, contains_literal_recursive};
 use super::{
-    PrivacySecurityFixture, load_fixture_value, parse_fixture_value, required_str, string_set_of,
+    CaseExecutionResult, PrivacySecurityFixture, SuiteExecutionResult, load_fixture_value,
+    parse_fixture_value, required_str, string_set_of,
 };
 use crate::transcripts::record_vector_event;
 
 pub fn run_privacy_security_fixture_suite() -> Result<()> {
+    run_privacy_security_suite().map(|_| ())
+}
+
+pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
     let value = load_fixture_value("privacy-security-fixture.json")?;
     let raw_cases = value["cases"].clone();
     let fixture: PrivacySecurityFixture =
         parse_fixture_value("privacy-security-fixture.json", value)?;
+    let mut executed = Vec::with_capacity(fixture.cases.len());
 
     for case in fixture.cases {
+        let case_id = case.name.clone();
         match case.name.as_str() {
             "private_blob_head_range_anti_enumeration" => {
                 let hidden = anti_enumeration_blob_error(true);
@@ -836,9 +843,17 @@ pub fn run_privacy_security_fixture_suite() -> Result<()> {
             }
             _ => bail!("unknown privacy fixture case {}", case.name),
         }
+        executed.push(CaseExecutionResult {
+            case_id,
+            assertions: 1,
+        });
     }
 
-    Ok(())
+    Ok(SuiteExecutionResult {
+        entrypoint: "ak.suite.privacy.security.v1",
+        fixture: "privacy-security-fixture.json",
+        cases: executed,
+    })
 }
 
 /// `ak.vector.device.account_device_signer_evidence.v1`: the evidence root is

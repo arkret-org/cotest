@@ -24,7 +24,7 @@ fn sign(source: &ArkretServer, package: &mut ErasureReceiptPackage) -> Result<()
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&package.retained_stub)?)?;
     package.receipt.proofs.clear();
     package.receipt.proofs.push(ErasureReceiptProof {
-        verification_method: DidUrl::new(format!("{}#notary-key", source.service_did()))
+        verification_method: DidUrl::new(format!("{}#station-signing", source.service_did()))
             .map_err(anyhow::Error::msg)?,
         payload_digest: package.receipt.canonical_payload_digest()?,
         signature: arkret_signatures::jws::sign_jws_ed25519(

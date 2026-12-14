@@ -241,8 +241,8 @@ async fn other_controller_content(
                 .as_deref()
                 .is_none_or(<[_]>::is_empty)
     );
-    let scope = ScopeRef::Sidecar {
-        sidecar_id: sidecar.clone(),
+    let scope = ScopeRef::Realm {
+        realm_id: sidecar.clone(),
     };
     ensure!(scope != own_message.scope_ref);
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
@@ -412,14 +412,17 @@ async fn advance_epoch_material(
     agent_group: &mut arkret::ArkretMlsGroup,
     scope: &ScopeRef,
 ) -> Result<arkret_wire::CommittedEventFullView> {
-    let ScopeRef::Sidecar { sidecar_id } = scope else {
+    let ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = scope
+    else {
         bail!("native Sidecar scope required")
     };
     let snapshot = controller
         .client
         .sdk()
-        .realm_state_snapshot_head(&arkret_wire::StreamRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        .realm_state_snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: sidecar_id.clone(),
         })
         .await?;
     let base: arkret_wire::MlsGroupValue = snapshot
@@ -593,7 +596,7 @@ pub(super) async fn controller_message(
         controller
             .client
             .sdk()
-            .sidecar_get(scope.sidecar_id().context("private message")?)
+            .sidecar_get(scope.require_realm_id().context("private message")?)
             .await?
             .sidecar
             .source_realm_id
@@ -889,7 +892,10 @@ impl JoinObserver for PendingPayload<'_> {
         accepted: &arkret_wire::CommittedEventFullView,
         durable_state_path: &std::path::Path,
     ) -> Result<()> {
-        let ScopeRef::Sidecar { sidecar_id, .. } = &accepted.event.scope_ref else {
+        let ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = &accepted.event.scope_ref
+        else {
             bail!("Sidecar required")
         };
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;
@@ -1477,11 +1483,11 @@ async fn verify_private_federation_absent(
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
         let row=db.query_one("SELECT
-            EXISTS(SELECT 1 FROM canonical_events e WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'sidecar_id'=$1),
+            EXISTS(SELECT 1 FROM canonical_events e WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'realm_id'=$1),
             EXISTS(SELECT 1 FROM authority_forward_attempts f JOIN canonical_events e ON e.pk=f.event_pk
-                 WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'sidecar_id'=$1),
+                 WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'realm_id'=$1),
             EXISTS(SELECT 1 FROM event_federation_outbox f JOIN canonical_events e ON e.pk=f.event_pk
-                 WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'sidecar_id'=$1),
+                 WHERE e.envelope->>'event_id'=$2 OR e.envelope->'scope_ref'->>'realm_id'=$1),
             EXISTS(SELECT 1 FROM federation_outbox f WHERE strpos(to_jsonb(f)::text,$1)>0 OR strpos(to_jsonb(f)::text,$2)>0)",
             &[&sidecar,&create])?;
         ensure!(row.get::<_,bool>(0)!=foreign && !(1..=3).any(|i|row.get::<_,bool>(i)),
@@ -1851,7 +1857,7 @@ pub(crate) async fn ensure_controller_sidecar(
     account: &AccountId,
     source_realm: &RealmId,
     strand: &arkret_wire::StrandId,
-) -> Result<(SidecarEnsureRequestBody, arkret_wire::SidecarId)> {
+) -> Result<(SidecarEnsureRequestBody, arkret_wire::RealmId)> {
     let request = client
         .sidecar_unit(source_realm, strand, &format!("sidecar-{}", unique_uuid7()))
         .await?;
@@ -1865,7 +1871,7 @@ pub(crate) async fn ensure_controller_sidecar(
         outcome,
         SidecarEnsureResponseBody::Committed { .. }
     ));
-    let id = arkret_wire::SidecarId::from_event_id(&request.create_event.event_id);
+    let id = arkret_wire::RealmId::from_event_id(&request.create_event.event_id);
     Ok((request, id))
 }
 
@@ -2136,7 +2142,7 @@ async fn exercise_sidecar(
                 && receipts[1].previous_commit_ref.as_ref() == Some(&receipts[0].commit_id)
         );
     }
-    ensure!(sidecar == arkret_wire::SidecarId::from_event_id(&create.event_id));
+    ensure!(sidecar == arkret_wire::RealmId::from_event_id(&create.event_id));
     let view = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
         view.sidecar.id == sidecar
@@ -2212,8 +2218,8 @@ async fn exercise_sidecar(
             && !claims.scopes.iter().any(|v| v == "ak.message.create")
     );
     agent.runtime = read.clone();
-    let scope = ScopeRef::Sidecar {
-        sidecar_id: sidecar.clone(),
+    let scope = ScopeRef::Realm {
+        realm_id: sidecar.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
         sidecar.clone(),

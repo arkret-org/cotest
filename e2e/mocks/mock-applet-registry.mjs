@@ -199,7 +199,7 @@ const managedActorAuthoringOutcomes = new Map(
   durableState.managedActorAuthoringOutcomes ?? [],
 );
 const signedPackageOutcomes = new Map(durableState.signedPackageOutcomes ?? []);
-let currentStationVerificationMethod = `${stationDid()}#notary-key`;
+let currentStationVerificationMethod = `${stationDid()}#station-signing`;
 const provisionedGhosts = new Map();
 
 function persistDurableAuthoringState() {
@@ -848,8 +848,8 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
   ) {
     const body = await readJson(req);
     currentStationVerificationMethod = body?.rotated
-      ? `${stationDid()}#notary-key-rotated`
-      : `${stationDid()}#notary-key`;
+      ? `${stationDid()}#station-signing-rotated`
+      : `${stationDid()}#station-signing`;
     res.end(
       JSON.stringify({
         ok: true,

@@ -188,7 +188,8 @@ fn check_member_sets(case: &Value) -> Result<usize> {
             .keys()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        let is_sidecar = sample["binding"]["effective_scope"]["kind"] == "sidecar";
+        let is_sidecar = sample["name"] == "sidecar_scope_commit"
+            && sample["binding"]["effective_scope"]["kind"] == "realm";
         sidecar_samples += usize::from(is_sidecar);
         ensure!(
             members

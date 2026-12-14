@@ -26,7 +26,8 @@
         "notification": {
           "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
           "wakeup_kind": "mention",
-          "push_hint": "l10n_key:message.new"
+          "push_hint": "l10n_key",
+          "push_hint_l10n_key": "message.new"
         }
       }
     },
@@ -445,12 +446,25 @@
     {
       "name": "rejects_l10n_key_with_did",
       "expected_reason_code": "invalid_field_value",
+      "expected_field_path": "push_hint_l10n_key",
+      "payload": {
+        "notification": {
+          "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
+          "wakeup_kind": "message",
+          "push_hint": "l10n_key",
+          "push_hint_l10n_key": "did:web:alice"
+        }
+      }
+    },
+    {
+      "name": "rejects_legacy_colon_push_hint",
+      "expected_reason_code": "invalid_field_value",
       "expected_field_path": "push_hint",
       "payload": {
         "notification": {
           "push_target_id": "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8",
           "wakeup_kind": "message",
-          "push_hint": "l10n_key:did:web:alice"
+          "push_hint": "l10n_key:message.new"
         }
       }
     },

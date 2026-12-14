@@ -76,15 +76,19 @@ pub(super) async fn assert_dependency_reads_keep_checkpoint(
     host: &NativeAccountHost,
     http: arkret_http_client::Client,
     stream: &arkret_wire::StreamRef,
+    is_sidecar: bool,
     control: cotest::harness::ScanGapControl,
 ) -> Result<()> {
     let before = state(host)?;
     let committed =
         serde_json::to_value(host.state_store().conformance_committed_account_state()?)?;
     let token = host.state_store().conformance_account_checkpoint_token()?;
-    // The Sidecar definition is the first same-stream commit. Its original
-    // is read from the signed definition, outside the cross-stream ref list.
-    let private_create = if matches!(stream, arkret_wire::StreamRef::Sidecar { .. }) {
+    let is_sidecar = if matches!(stream, arkret_wire::StreamRef::Realm { .. }) {
+        is_sidecar
+    } else {
+        false
+    };
+    let private_create = if is_sidecar {
         let (snapshot, _) =
             inkson::conformance::retained_sidecar_cut(&host.state_store(), &stream.scope_ref())?;
         Some(snapshot.sidecar_history_definition()?.0)
@@ -144,6 +148,7 @@ pub(super) async fn assert_dependency_reads_keep_checkpoint(
 pub(super) fn assert_issued_dependencies(
     batches: &[AccountSubscribeBatch],
     stream: &arkret_wire::StreamRef,
+    is_sidecar: bool,
 ) -> Result<()> {
     let windows = batches
         .iter()
@@ -163,7 +168,7 @@ pub(super) fn assert_issued_dependencies(
             .as_ref()
             .and_then(|basis| basis.accepted_dependency_refs.as_ref())
             .context("issued window omitted its dependency list")?;
-        if matches!(stream, arkret_wire::StreamRef::Sidecar { .. }) {
+        if is_sidecar {
             ensure!(
                 refs.is_empty(),
                 "the private creation is on the same stream"

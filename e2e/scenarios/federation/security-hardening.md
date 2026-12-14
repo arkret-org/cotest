@@ -23,7 +23,7 @@ CI wiring:
   hostnames also give each node a distinct service DID and trust domain,
   since coland derives both from `COLAND_PUBLIC_BASE_URL`.
 - The job keeps private-network egress **allowed** and hands both nodes a fixed
-  `COLAND_NOTARY_SIGNING_KEY`, so the topology is genuinely reachable and the
+  `COLAND_STATION_SIGNING_KEY`, so the topology is genuinely reachable and the
   inbound push is genuinely well-signed. Blocking private egress instead would
   make every assertion here hold without the denylist ever running. The egress
   guard has its own coverage in coland's `security.rs` unit tests.

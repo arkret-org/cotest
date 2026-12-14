@@ -15,7 +15,11 @@ fn testcontainers_postgres_bringup_smoke() {
     use cotest::scenarios::_helpers::coauth_bootstrap::spawn_ephemeral_postgres_testcontainers;
     let pg = spawn_ephemeral_postgres_testcontainers().expect("bring-up returned");
     let Some(pg) = pg else {
-        eprintln!("docker daemon unavailable on this runner — skipping");
+        cotest::scenarios::_helpers::live_gate::skip_or_fail(
+            "C.8 testcontainers Postgres bringup smoke",
+            "docker daemon unavailable on this runner",
+        )
+        .expect("live prerequisite check");
         return;
     };
     assert!(

@@ -496,7 +496,7 @@ async fn sidecar_source_realm(
     scope: &ScopeRef,
 ) -> Result<arkret_wire::RealmId> {
     let sidecar = scope
-        .sidecar_id()
+        .require_realm_id()
         .context("expected private stream scope")?;
     let view = controller.client.sdk().sidecar_get(sidecar).await?;
     ensure!(
@@ -1206,7 +1206,7 @@ impl SidecarSyncObserver for Probe {
             inkson::conformance::retained_sidecar_cut(&host.state_store(), scope)?;
         ensure!(
             history.len() == 2
-                && history[0].event.scope_ref == ScopeRef::SidecarGenesis
+                && history[0].event.scope_ref == ScopeRef::RealmGenesis
                 && history[0].commit.stream_position == 0
                 && history[1].commit.stream_position == 1,
             "the prior cut must contain exactly the accepted Sidecar context unit"
@@ -1219,7 +1219,7 @@ impl SidecarSyncObserver for Probe {
             history[1].event.scope_ref == *scope
                 && matches!(
                     history[1].commit.stream_ref,
-                    arkret_wire::StreamRef::Sidecar { .. }
+                    arkret_wire::StreamRef::Realm { .. }
                 )
                 && snapshot
                     .visible_stream_heads
@@ -1268,6 +1268,7 @@ impl SidecarSyncObserver for Probe {
                 &host,
                 controller.client.sdk(),
                 &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
+                true,
                 dependency_reads,
             ),
         )
@@ -1316,6 +1317,7 @@ impl SidecarSyncObserver for Probe {
             window_dependencies::assert_issued_dependencies(
                 &observed,
                 &arkret_wire::StreamRef::from_scope(&genesis.scope_ref, None)?,
+                true,
             )?;
             ensure!(
                 observed.len() == 1
@@ -2356,6 +2358,7 @@ impl Probe {
                 &host,
                 controller.client.sdk(),
                 &stream,
+                false,
                 dependency_reads,
             ),
         )
@@ -2367,7 +2370,7 @@ impl Probe {
         };
         host.catch_up_with_conformance_transport(&rail).await?;
         let batches = rail.observed.lock().unwrap().clone();
-        window_dependencies::assert_issued_dependencies(&batches, &stream)?;
+        window_dependencies::assert_issued_dependencies(&batches, &stream, false)?;
         ensure!(
             batches
                 .iter()
@@ -2928,7 +2931,7 @@ pub async fn run_sync_production_cases(
         let positive = name == CASES[0];
         let missing = name == CASES[1];
         ensure!(
-            matches!(stream, arkret_wire::StreamRef::Sidecar { .. })
+            matches!(stream, arkret_wire::StreamRef::Realm { .. })
                 && delivered["stream_position"] == if missing { 2 } else { 1 },
             "{name}: production candidate no longer instantiates the declared stream position"
         );

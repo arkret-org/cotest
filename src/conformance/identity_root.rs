@@ -29,7 +29,9 @@ use serde_json::{Value, json};
 
 use super::{load_fixture_value, required_str};
 
+pub const PCR_GENESIS_ENTRYPOINT: &str = "ak.suite.identity.pcr_genesis.v1";
 const KDF_FIXTURE: &str = "identity-recovery-kdf-fixture.json";
+const PCR_GENESIS_FIXTURE: &str = "pcr-genesis-fixture.json";
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IdentityRecoveryKdfFixture {
@@ -202,6 +204,206 @@ pub fn run_identity_model_generation_fence_suite() -> Result<()> {
     // retired, so its case matrix is no longer executed here.
     validate_pcr_genesis_helpers()?;
     validate_reanchor_helpers()
+}
+
+pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
+    let fixture = load_fixture_value(PCR_GENESIS_FIXTURE)?;
+    if fixture.pointer("/runner/kind").and_then(Value::as_str) != Some("named_suite")
+        || fixture.pointer("/runner/entrypoint").and_then(Value::as_str)
+            != Some(PCR_GENESIS_ENTRYPOINT)
+    {
+        bail!("{PCR_GENESIS_FIXTURE} runner drifted");
+    }
+    let covers: Vec<String> = serde_json::from_value(
+        fixture
+            .get("covers_vectors")
+            .cloned()
+            .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing covers_vectors"))?,
+    )?;
+    require_vector(&covers, "ak.vector.identity.pcr_genesis.v1")?;
+
+    // 1. Founding authorize canonical encoding + digest KAT.
+    let authorize_section = fixture
+        .get("founding_authorize")
+        .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing founding_authorize"))?;
+    let authorize_value = authorize_section
+        .get("payload")
+        .ok_or_else(|| anyhow!("founding_authorize missing payload"))?;
+    let authorize_payload: DeviceAuthorizePayload = serde_json::from_value(authorize_value.clone())?;
+    let authorize_canonical = String::from_utf8(
+        arkret_canonical::canonical::canonical_json_bytes(&authorize_payload)?,
+    )?;
+    compare_text(
+        "founding_authorize",
+        "canonical_payload_json",
+        &authorize_canonical,
+        required_str(authorize_section, "canonical_payload_json")?,
+    )?;
+    let computed_authorize_digest =
+        device_authorize_payload_digest(authorize_value, arkret_canonical::DigestSuite::Sha256)?;
+    compare_text(
+        "founding_authorize",
+        "payload_digest",
+        &computed_authorize_digest.to_string(),
+        required_str(authorize_section, "payload_digest")?,
+    )?;
+
+    // 2. Device possession signature transcript + Ed25519 verification + negative tampering.
+    let possession = fixture
+        .get("device_possession")
+        .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing device_possession"))?;
+    let possession_obj = possession
+        .get("canonical_object")
+        .ok_or_else(|| anyhow!("device_possession missing canonical_object"))?;
+    let subject_account_id: AccountId = serde_json::from_value(
+        possession_obj
+            .get("account_id")
+            .cloned()
+            .ok_or_else(|| anyhow!("device_possession.canonical_object missing account_id"))?,
+    )?;
+    let signing_input = authorize_payload.device_possession_signature_input(&subject_account_id)?;
+    let expected_signing_prefix = format!("{}\n", required_str(possession, "domain")?);
+    let actual_possession_json = std::str::from_utf8(
+        signing_input
+            .strip_prefix(expected_signing_prefix.as_bytes())
+            .ok_or_else(|| anyhow!("device possession signing input missing domain prefix"))?,
+    )?;
+    compare_text(
+        "device_possession",
+        "canonical_json",
+        actual_possession_json,
+        required_str(possession, "canonical_json")?,
+    )?;
+    let possession_digest =
+        arkret_canonical::canonical_sha256(possession_obj).map_err(|e| anyhow!("{e}"))?;
+    compare_text(
+        "device_possession",
+        "canonical_json_sha256",
+        &possession_digest,
+        required_str(possession, "canonical_json_sha256")?,
+    )?;
+    let device_signature_val = serde_json::to_value(&authorize_payload.device_signature)?;
+    let device_signature_str = device_signature_val
+        .as_str()
+        .ok_or_else(|| anyhow!("device_possession device_signature must be a string"))?;
+    compare_text(
+        "device_possession",
+        "device_signature",
+        device_signature_str,
+        required_str(possession, "device_signature")?,
+    )?;
+    arkret_signatures::verify_device_authorize_possession(&authorize_payload, &subject_account_id)
+        .map_err(|err| anyhow!("pcr_genesis device_possession verification failed: {err}"))?;
+    let mut tampered_authorize = authorize_payload.clone();
+    tampered_authorize.authorized_generation_ref += 1;
+    if arkret_signatures::verify_device_authorize_possession(
+        &tampered_authorize,
+        &subject_account_id,
+    )
+    .is_ok()
+    {
+        bail!("pcr_genesis device_possession verification accepted modified generation");
+    }
+
+    // 3. Founding device key digest KAT (bare multikey vs full did:key URI).
+    let key_kat = fixture
+        .get("founding_device_key_digest_kat")
+        .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing founding_device_key_digest_kat"))?;
+    let dev_kat = key_kat
+        .get("device_key_digest")
+        .ok_or_else(|| anyhow!("missing device_key_digest"))?;
+    let dev_preimage = required_str(dev_kat, "preimage_utf8")?;
+    let dev_digest = sha256_prefixed(dev_preimage.as_bytes());
+    compare_text(
+        "founding_device_key_digest_kat.device_key_digest",
+        "expected",
+        &dev_digest,
+        required_str(dev_kat, "expected")?,
+    )?;
+    let noncanon_preimage = required_str(dev_kat, "noncanonical_preimage_utf8")?;
+    let noncanon_digest = sha256_prefixed(noncanon_preimage.as_bytes());
+    compare_text(
+        "founding_device_key_digest_kat.device_key_digest",
+        "noncanonical_expected",
+        &noncanon_digest,
+        required_str(dev_kat, "noncanonical_expected")?,
+    )?;
+    if dev_digest == noncanon_digest {
+        bail!("bare multikey digest collided with did:key URI digest");
+    }
+    let hpke_kat = key_kat
+        .get("hpke_key_digest")
+        .ok_or_else(|| anyhow!("missing hpke_key_digest"))?;
+    compare_text(
+        "founding_device_key_digest_kat.hpke_key_digest",
+        "expected",
+        &sha256_prefixed(required_str(hpke_kat, "preimage_utf8")?.as_bytes()),
+        required_str(hpke_kat, "expected")?,
+    )?;
+
+    // 4. Principal registration anchor digest & log entry coherence.
+    let prae = fixture
+        .get("principal_registration_anchor_evidence")
+        .ok_or_else(|| {
+            anyhow!("{PCR_GENESIS_FIXTURE} missing principal_registration_anchor_evidence")
+        })?;
+    let anchor = prae
+        .get("anchor")
+        .ok_or_else(|| anyhow!("principal_registration_anchor_evidence missing anchor"))?;
+    let anchor_digest = arkret_canonical::canonical_sha256(anchor).map_err(|e| anyhow!("{e}"))?;
+    compare_text(
+        "principal_registration_anchor_evidence",
+        "anchor_canonical_json_sha256",
+        &anchor_digest,
+        required_str(prae, "anchor_canonical_json_sha256")?,
+    )?;
+
+    // 5. Initial session request canonical JSON + digest + RFC 7638 JWK thumbprint.
+    let isr = fixture
+        .get("initial_session_request")
+        .ok_or_else(|| anyhow!("{PCR_GENESIS_FIXTURE} missing initial_session_request"))?;
+    let isr_val = isr
+        .get("value")
+        .ok_or_else(|| anyhow!("initial_session_request missing value"))?;
+    let isr_canonical =
+        String::from_utf8(arkret_canonical::canonical::canonical_json_bytes(isr_val)?)?;
+    compare_text(
+        "initial_session_request",
+        "canonical_json",
+        &isr_canonical,
+        required_str(isr, "canonical_json")?,
+    )?;
+    compare_text(
+        "initial_session_request",
+        "digest",
+        &sha256_prefixed(isr_canonical.as_bytes()),
+        required_str(isr, "digest")?,
+    )?;
+    let jwk: arkret_signatures::jwk::JsonWebKey =
+        serde_json::from_str(required_str(isr_val, "session_public_key")?)?;
+    let jkt = arkret_signatures::dpop_jwk_thumbprint(&jwk)?;
+    compare_text(
+        "initial_session_request",
+        "rfc7638_jkt",
+        &jkt,
+        required_str(isr, "rfc7638_jkt")?,
+    )?;
+
+    // 6. Executable PCR genesis unit & re-anchor helpers + structural mutation inventory check.
+    let mutation_count = fixture
+        .get("mutation_cases")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    if mutation_count == 0 {
+        bail!("{PCR_GENESIS_FIXTURE} missing mutation_cases");
+    }
+    validate_pcr_genesis_helpers()?;
+    validate_reanchor_helpers()
+}
+
+fn sha256_prefixed(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 fn validate_pcr_genesis_helpers() -> Result<()> {

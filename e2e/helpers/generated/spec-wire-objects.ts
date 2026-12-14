@@ -319,28 +319,20 @@ export type AppletInstallRequestBody = {
     };
     "registration_event": {
       "event_id": string;
-      "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+      "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
       "scope_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_genesis";
       } | {
         "kind": "realm_control";
         "realm_id": string;
       } | {
-        "kind": "sidecar_genesis";
-      } | {
         "kind": "call";
         "parent_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "call_id": string;
       };
@@ -452,28 +444,20 @@ export type AppletInstallRequestBody = {
     };
     "capability_grant_events": Array<{
       "event_id": string;
-      "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+      "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
       "scope_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_genesis";
       } | {
         "kind": "realm_control";
         "realm_id": string;
       } | {
-        "kind": "sidecar_genesis";
-      } | {
         "kind": "call";
         "parent_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "call_id": string;
       };
@@ -620,9 +604,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -644,28 +625,20 @@ export type AppletAuthorityMaterialResponseBody = {
     };
     "event": {
       "event_id": string;
-      "kind": "ak.agent.action_approve" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+      "kind": "ak.agent.action_approve" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
       "scope_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_genesis";
       } | {
         "kind": "realm_control";
         "realm_id": string;
       } | {
-        "kind": "sidecar_genesis";
-      } | {
         "kind": "call";
         "parent_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "call_id": string;
       };
@@ -919,9 +892,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -943,28 +913,20 @@ export type AppletAuthorityMaterialResponseBody = {
     };
     "event": {
       "event_id": string;
-      "kind": "ak.agent.action_approve" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+      "kind": "ak.agent.action_approve" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
       "scope_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_genesis";
       } | {
         "kind": "realm_control";
         "realm_id": string;
       } | {
-        "kind": "sidecar_genesis";
-      } | {
         "kind": "call";
         "parent_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "call_id": string;
       };
@@ -1219,9 +1181,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -1283,9 +1242,6 @@ export type AppletAuthorityMaterialResponseBody = {
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -1407,9 +1363,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -1463,9 +1416,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -1488,9 +1438,6 @@ export type AppletAuthorityMaterialResponseBody = {
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -1682,7 +1629,7 @@ export type AppletAuthorityMaterialResponseBody = {
           "registration_epoch"?: string;
           "ghost_external_namespace"?: {
             "protocol": string;
-            "instance_id": unknown;
+            "instance_id": string;
           };
           "blob_max_bytes"?: number;
           "blob_presign_max_ttl_ms"?: number;
@@ -1719,6 +1666,16 @@ export type AppletAuthorityMaterialResponseBody = {
           "approved_key_issuer_ids"?: string[];
           "allowed_managed_actor_roles"?: Array<"bot" | "ghost">;
           "grantee_join_commit_id"?: string;
+          "allowed_channel_bindings"?: Array<{
+            "protocol": string;
+            "instance_id": string;
+            "location_id": string;
+            "strand_id": string;
+          }>;
+          "ghost_lookup_namespaces"?: Array<{
+            "protocol": string;
+            "instance_id": string;
+          }>;
         }>;
         "issued_at": string;
         "status": "active" | "revoked" | "relinquished";
@@ -1812,9 +1769,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -1827,23 +1781,15 @@ export type AppletAuthorityMaterialResponseBody = {
           "kind": "realm";
           "realm_id": string;
         } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
-        } | {
           "kind": "realm_genesis";
         } | {
           "kind": "realm_control";
           "realm_id": string;
         } | {
-          "kind": "sidecar_genesis";
-        } | {
           "kind": "call";
           "parent_scope": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           };
           "call_id": string;
         };
@@ -1853,9 +1799,6 @@ export type AppletAuthorityMaterialResponseBody = {
           "stream_ref": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           } | {
             "kind": "realm_control";
             "realm_id": string;
@@ -1873,9 +1816,6 @@ export type AppletAuthorityMaterialResponseBody = {
             "stream_ref": {
               "kind": "realm";
               "realm_id": string;
-            } | {
-              "kind": "sidecar";
-              "sidecar_id": string;
             } | {
               "kind": "realm_control";
               "realm_id": string;
@@ -1916,9 +1856,6 @@ export type AppletAuthorityMaterialResponseBody = {
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -2183,9 +2120,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -2354,9 +2288,6 @@ export type AppletAuthorityMaterialResponseBody = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_control";
         "realm_id": string;
       };
@@ -2372,14 +2303,11 @@ export type AppletAuthorityMaterialResponseBody = {
     } | {
       "selector": {
         "kind": "sidecar";
-        "sidecar_id": string;
+        "realm_id": string;
       };
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -2405,7 +2333,7 @@ export type AppletAuthorityMaterialResponseBody = {
     } | {
       "selector": {
         "kind": "sidecar_context";
-        "sidecar_id": string;
+        "realm_id": string;
         "source_context_ref": {
           "kind": "strand";
           "strand_id": string;
@@ -2417,9 +2345,6 @@ export type AppletAuthorityMaterialResponseBody = {
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -2442,21 +2367,12 @@ export type AppletAuthorityMaterialResponseBody = {
     } | {
       "selector": {
         "kind": "sidecar_exchange_controls";
-        "sidecar_id": string;
-        "source_context_ref": {
-          "kind": "strand";
-          "strand_id": string;
-        } | {
-          "kind": "relation";
-          "relation_id": string;
-        };
+        "realm_id": string;
+        "strand_id": string;
       };
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -2538,9 +2454,6 @@ export type AppletAuthorityMaterialResponseBody = {
       "stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -2980,7 +2893,7 @@ export type MessageAuthoringIntent = {
         "completes_exchange"?: true;
         "coordinator_assignment_event_id"?: string;
         "request_context"?: {
-          "source_track_ref": {
+          "source_track_ref"?: {
             "realm_id": string;
             "strand_id": string;
             "track_name": string;
@@ -2991,6 +2904,9 @@ export type MessageAuthoringIntent = {
           "coordinator_agent_id"?: string;
           "source_checkpoint_anchor_id"?: string;
         };
+      };
+      "sidecar_exchange_ref"?: {
+        "request_event_id": string;
       };
       [key: string]: unknown;
     };
@@ -3046,23 +2962,15 @@ export type MessageAuthoringIntent = {
         "kind": "realm";
         "realm_id": string;
       } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
-      } | {
         "kind": "realm_genesis";
       } | {
         "kind": "realm_control";
         "realm_id": string;
       } | {
-        "kind": "sidecar_genesis";
-      } | {
         "kind": "call";
         "parent_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "call_id": string;
       };
@@ -3105,6 +3013,29 @@ export type MessageAuthoringIntent = {
   };
   "blob_refs"?: string[];
   "reply_to_id"?: string;
+  "sidecar_exchange_ref"?: {
+    "request_event_id": string;
+  };
+  "sidecar_exchange_binding"?: {
+    "schema": "ak.schema.sidecar_event_exchange_binding.v1";
+    "exchange_id": string;
+    "role": "request" | "user_facing_response" | "internal";
+    "request_event_id"?: string;
+    "completes_exchange"?: true;
+    "coordinator_assignment_event_id"?: string;
+    "request_context"?: {
+      "source_track_ref"?: {
+        "realm_id": string;
+        "strand_id": string;
+        "track_name": string;
+      };
+      "source_hlc": string;
+      "client_order_key": string;
+      "addressed_agent_ids": string[];
+      "coordinator_agent_id"?: string;
+      "source_checkpoint_anchor_id"?: string;
+    };
+  };
 };
 
 /** `event-payload.schema.json#/$defs/consent_peer` — closed object schema. */
@@ -3188,6 +3119,8 @@ export type StrandPatchPayload = {
   "patch": Record<string, unknown>;
   "expected_state_digest"?: string;
   "expected_synthesis_commit_id"?: string | null;
+  "participant_authority_digest"?: string;
+  "audience_revision"?: string;
 };
 
 /** `event-payload.schema.json#/$defs/strand_tracks_update_payload` — closed object schema. */
@@ -3314,9 +3247,6 @@ export type ConsentCurrentReadResponseBody = {
       "kind": "realm";
       "realm_id": string;
     } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
-    } | {
       "kind": "realm_control";
       "realm_id": string;
     };
@@ -3354,9 +3284,6 @@ export type ConsentCurrentReadResponseBody = {
       "source_stream_ref": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       } | {
         "kind": "realm_control";
         "realm_id": string;
@@ -3581,7 +3508,6 @@ export type ContactView = {
   "granted_to_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
   "granted_by_peer_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
   "bidirectional_scopes": Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
-  "effective_scopes"?: Array<"invite" | "direct_message" | "voice_call" | "video_call" | "presence">;
   "direct_conversation"?: {
     "realm_id": string;
     "main_strand_id": string;
@@ -4050,28 +3976,20 @@ export type ContactRequestBody = {
   "reservation_handle": string;
   "signed_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -4209,28 +4127,20 @@ export type ContactRespondRequestBody = {
   "reservation_handle": string;
   "signed_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -4368,28 +4278,20 @@ export type ContactRejectRequestBody = {
   "reservation_handle": string;
   "signed_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -4529,28 +4431,20 @@ export type ContactTombstoneRequestBody = {
   "reservation_handle": string;
   "signed_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -5094,28 +4988,20 @@ export type ContactOperationResponseBody = {
         "kind": "tombstone";
         "signed_event": {
           "event_id": string;
-          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
           "scope_ref": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           } | {
             "kind": "realm_genesis";
           } | {
             "kind": "realm_control";
             "realm_id": string;
           } | {
-            "kind": "sidecar_genesis";
-          } | {
             "kind": "call";
             "parent_scope": {
               "kind": "realm";
               "realm_id": string;
-            } | {
-              "kind": "sidecar";
-              "sidecar_id": string;
             };
             "call_id": string;
           };
@@ -5611,28 +5497,20 @@ export type ContactOperationResponseBody = {
         "kind": "tombstone";
         "signed_event": {
           "event_id": string;
-          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
           "scope_ref": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           } | {
             "kind": "realm_genesis";
           } | {
             "kind": "realm_control";
             "realm_id": string;
           } | {
-            "kind": "sidecar_genesis";
-          } | {
             "kind": "call";
             "parent_scope": {
               "kind": "realm";
               "realm_id": string;
-            } | {
-              "kind": "sidecar";
-              "sidecar_id": string;
             };
             "call_id": string;
           };
@@ -6006,28 +5884,20 @@ export type ContactOperationResponseBody = {
         "kind": "tombstone";
         "signed_event": {
           "event_id": string;
-          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+          "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
           "scope_ref": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           } | {
             "kind": "realm_genesis";
           } | {
             "kind": "realm_control";
             "realm_id": string;
           } | {
-            "kind": "sidecar_genesis";
-          } | {
             "kind": "call";
             "parent_scope": {
               "kind": "realm";
               "realm_id": string;
-            } | {
-              "kind": "sidecar";
-              "sidecar_id": string;
             };
             "call_id": string;
           };
@@ -6259,28 +6129,20 @@ export type SidecarEnsureRequestBody = {
   "idempotency_key": string;
   "create_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -6364,33 +6226,32 @@ export type SidecarEnsureRequestBody = {
       "jws": string;
     };
   } & {
-    "kind": "ak.sidecar.create";
+    "kind": "ak.realm.create";
+    "payload"?: {
+      "object"?: {
+        "purpose"?: "sidecar";
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
   };
-  "context_attach_event": {
+  "main_strand_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -6474,7 +6335,20 @@ export type SidecarEnsureRequestBody = {
       "jws": string;
     };
   } & {
-    "kind": "ak.sidecar.context.attach";
+    "kind": "ak.strand.create";
+    "payload"?: {
+      "object"?: {
+        "tracks"?: {
+          "discussion": {
+            "is_primary": true;
+            "enabled"?: true;
+          };
+          [key: string]: unknown;
+        };
+        [key: string]: unknown;
+      };
+      [key: string]: unknown;
+    };
     [key: string]: unknown;
   };
 };
@@ -6488,9 +6362,6 @@ export type SidecarEnsureResponseBody = {
     "stream_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_control";
       "realm_id": string;
@@ -6524,14 +6395,14 @@ export type SidecarEnsureResponseBody = {
     "access_readiness": "opening" | "key_material_pending" | "epoch_update_required" | "ready" | "failed";
     "participant_authority": {
       "domain": "ak.sidecar.participant_authority.v1";
-      "sidecar_id": string;
+      "realm_id": string;
       "source_realm_id": string;
       "controller_account_id": {
         "principal_id": string;
         "station_id": string;
       };
-      "controller_join_event_ref": string;
-      "desired_agents": Array<{
+      "controller_join_event_ref"?: string;
+      "desired_agents"?: Array<{
         "agent_account_id": {
           "principal_id": string;
           "station_id": string;
@@ -6539,6 +6410,8 @@ export type SidecarEnsureResponseBody = {
         "agent_join_event_ref": string;
         "admission_generation": string;
       }>;
+      "mode": "project" | "solo";
+      "solo_intent_event_ref"?: string;
     };
     "effective_endpoints": Array<{
       "agent_account_id": {
@@ -6556,6 +6429,48 @@ export type SidecarEnsureResponseBody = {
       "authorization_event_ref": string;
       "history_floor": number;
     }>;
+    "audience_state": {
+      "realm_id": string;
+      "participant_authority_digest": string;
+      "audience_revision": string;
+      "encryption_mode": "mls_required" | "plaintext_allowed";
+      "confirmation_pending": boolean;
+      "governance_station_id": string;
+      "issued_at": string;
+      "signature": {
+        "kid": string;
+        "signature_algorithm"?: "Ed25519";
+        "signature": string;
+      };
+    };
+    "main_strand_id": string;
+    "project_resume_candidate"?: {
+      "expected_audience_revision": string;
+      "solo_intent_event_ref": string;
+      "participant_authority": {
+        "domain": "ak.sidecar.participant_authority.v1";
+        "realm_id": string;
+        "source_realm_id": string;
+        "controller_account_id": {
+          "principal_id": string;
+          "station_id": string;
+        };
+        "controller_join_event_ref"?: string;
+        "desired_agents"?: Array<{
+          "agent_account_id": {
+            "principal_id": string;
+            "station_id": string;
+          };
+          "agent_join_event_ref": string;
+          "admission_generation": string;
+        }>;
+        "mode": "project" | "solo";
+        "solo_intent_event_ref"?: string;
+      };
+      "participant_authority_digest": string;
+      "encryption_mode": "mls_required";
+      "genesis_event_ref": string;
+    };
   };
 };
 
@@ -6690,14 +6605,14 @@ export type SidecarView = {
   "access_readiness": "opening" | "key_material_pending" | "epoch_update_required" | "ready" | "failed";
   "participant_authority": {
     "domain": "ak.sidecar.participant_authority.v1";
-    "sidecar_id": string;
+    "realm_id": string;
     "source_realm_id": string;
     "controller_account_id": {
       "principal_id": string;
       "station_id": string;
     };
-    "controller_join_event_ref": string;
-    "desired_agents": Array<{
+    "controller_join_event_ref"?: string;
+    "desired_agents"?: Array<{
       "agent_account_id": {
         "principal_id": string;
         "station_id": string;
@@ -6705,6 +6620,8 @@ export type SidecarView = {
       "agent_join_event_ref": string;
       "admission_generation": string;
     }>;
+    "mode": "project" | "solo";
+    "solo_intent_event_ref"?: string;
   };
   "effective_endpoints": Array<{
     "agent_account_id": {
@@ -6722,6 +6639,48 @@ export type SidecarView = {
     "authorization_event_ref": string;
     "history_floor": number;
   }>;
+  "audience_state": {
+    "realm_id": string;
+    "participant_authority_digest": string;
+    "audience_revision": string;
+    "encryption_mode": "mls_required" | "plaintext_allowed";
+    "confirmation_pending": boolean;
+    "governance_station_id": string;
+    "issued_at": string;
+    "signature": {
+      "kid": string;
+      "signature_algorithm"?: "Ed25519";
+      "signature": string;
+    };
+  };
+  "main_strand_id": string;
+  "project_resume_candidate"?: {
+    "expected_audience_revision": string;
+    "solo_intent_event_ref": string;
+    "participant_authority": {
+      "domain": "ak.sidecar.participant_authority.v1";
+      "realm_id": string;
+      "source_realm_id": string;
+      "controller_account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+      "controller_join_event_ref"?: string;
+      "desired_agents"?: Array<{
+        "agent_account_id": {
+          "principal_id": string;
+          "station_id": string;
+        };
+        "agent_join_event_ref": string;
+        "admission_generation": string;
+      }>;
+      "mode": "project" | "solo";
+      "solo_intent_event_ref"?: string;
+    };
+    "participant_authority_digest": string;
+    "encryption_mode": "mls_required";
+    "genesis_event_ref": string;
+  };
 };
 
 /** `sidecar-exchange-projection.schema.json` — closed object schema. */
@@ -6731,9 +6690,9 @@ export type SidecarExchangeProjection = {
     "principal_id": string;
     "station_id": string;
   };
-  "sidecar_id": string;
+  "realm_id": string;
   "exchange_id": string;
-  "source_track_ref": {
+  "source_track_ref"?: {
     "realm_id": string;
     "strand_id": string;
     "track_name": string;
@@ -6755,6 +6714,7 @@ export type SidecarExchangeProjection = {
     "event_set_digest": string;
     "max_hlc": string;
   };
+  "strand_id": string;
 };
 
 /** `invite.schema.json` — closed object schema. */
@@ -6890,17 +6850,14 @@ export type MembershipPayload = {
 export type RealmObject = {
   "id"?: string;
   "schema": "ak.schema.realm.v1";
+  "purpose": "collaboration" | "direct_conversation" | "principal_control" | "agent_control" | "sidecar";
   "title": string;
   "summary"?: string;
   "security_class"?: "standard" | "high_assurance";
   "trust_domain": string;
   "owning_organization_ids"?: string[];
   "schema_refs": string[];
-  "fields"?: {
-    "purpose"?: "principal_control" | "agent_control";
-    "collaboration_role"?: "direct_conversation";
-    [key: string]: unknown;
-  };
+  "fields"?: Record<string, unknown>;
   "policy_id"?: string;
   "preview_policy_id"?: string;
   "default_strand_id"?: string | null;
@@ -6973,7 +6930,7 @@ export type RealmObject = {
 /** `realm-genesis.schema.json` — closed object schema. */
 export type RealmGenesisObject = {
   "schema": "ak.schema.realm_genesis.v1";
-  "purpose": "collaboration" | "direct_conversation" | "principal_control" | "agent_control";
+  "purpose": "collaboration" | "direct_conversation" | "principal_control" | "agent_control" | "sidecar";
   "genesis_salt": string;
   "founding_device_descriptor"?: {
     "descriptor_version": 1;
@@ -6998,6 +6955,8 @@ export type RealmGenesisObject = {
   "initial_history_access": "since_join" | "all_history_for_current_members";
   "initial_encryption_backup_strategy": "ak.encryption_backup.epoch_content_roots.v1";
   "initial_discoverability": "public" | "listed" | "restricted" | "unlisted" | "invite_only" | "secret";
+  "source_realm_id"?: string;
+  "encryption_mode"?: "mls_required" | "plaintext_allowed";
 };
 
 /** `space.schema.json` — closed object schema. */
@@ -7274,7 +7233,7 @@ export type CapabilityGrantObject = {
     "registration_epoch"?: string;
     "ghost_external_namespace"?: {
       "protocol": string;
-      "instance_id": unknown;
+      "instance_id": string;
     };
     "blob_max_bytes"?: number;
     "blob_presign_max_ttl_ms"?: number;
@@ -7311,6 +7270,16 @@ export type CapabilityGrantObject = {
     "approved_key_issuer_ids"?: string[];
     "allowed_managed_actor_roles"?: Array<"bot" | "ghost">;
     "grantee_join_commit_id"?: string;
+    "allowed_channel_bindings"?: Array<{
+      "protocol": string;
+      "instance_id": string;
+      "location_id": string;
+      "strand_id": string;
+    }>;
+    "ghost_lookup_namespaces"?: Array<{
+      "protocol": string;
+      "instance_id": string;
+    }>;
   }>;
   "issued_at": string;
   "status": "active" | "revoked" | "relinquished";
@@ -7580,7 +7549,7 @@ export type CapabilityGrantPayload = {
       "registration_epoch"?: string;
       "ghost_external_namespace"?: {
         "protocol": string;
-        "instance_id": unknown;
+        "instance_id": string;
       };
       "blob_max_bytes"?: number;
       "blob_presign_max_ttl_ms"?: number;
@@ -7617,6 +7586,16 @@ export type CapabilityGrantPayload = {
       "approved_key_issuer_ids"?: string[];
       "allowed_managed_actor_roles"?: Array<"bot" | "ghost">;
       "grantee_join_commit_id"?: string;
+      "allowed_channel_bindings"?: Array<{
+        "protocol": string;
+        "instance_id": string;
+        "location_id": string;
+        "strand_id": string;
+      }>;
+      "ghost_lookup_namespaces"?: Array<{
+        "protocol": string;
+        "instance_id": string;
+      }>;
     }>;
     "issued_at": string;
     "issuer_authority_refs": Array<{
@@ -7645,28 +7624,20 @@ export type InviteDeliveryRequestBody = {
   "schema": "ak.schema.invite_delivery_request.v1";
   "invite_event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -7756,9 +7727,6 @@ export type InviteDeliveryRequestBody = {
       "kind": "realm";
       "realm_id": string;
     } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
-    } | {
       "kind": "realm_control";
       "realm_id": string;
     };
@@ -7797,9 +7765,6 @@ export type InviteDeliveryRequestBody = {
         "stream_ref": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         } | {
           "kind": "realm_control";
           "realm_id": string;
@@ -9104,9 +9069,6 @@ export type CommitStreamHead = {
     "kind": "realm";
     "realm_id": string;
   } | {
-    "kind": "sidecar";
-    "sidecar_id": string;
-  } | {
     "kind": "realm_control";
     "realm_id": string;
   };
@@ -9118,28 +9080,20 @@ export type CommitStreamHead = {
 export type EventAdmissionSubmission = {
   "event": {
     "event_id": string;
-    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.create" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
+    "kind": "ak.account_data.set" | "ak.agent.action_approve" | "ak.agent.action_reject" | "ak.agent.action_request" | "ak.agent.interaction.set" | "ak.agent.key.authorize" | "ak.agent.key.revoke" | "ak.agent.participation.set" | "ak.agent.provision" | "ak.applet.bridge_error" | "ak.applet.registration" | "ak.audit.accessed" | "ak.audit.erasure_receipt" | "ak.call.create" | "ak.call.recording.start" | "ak.call.state" | "ak.capability.grant" | "ak.capability.relinquish" | "ak.capability.revoke" | "ak.consent.replace" | "ak.contact.accepted" | "ak.contact.rejected" | "ak.contact.requested" | "ak.contact.scope.update" | "ak.contact.tombstone" | "ak.device.authorize" | "ak.device.push_route" | "ak.device.reanchor" | "ak.device.revoke" | "ak.direct_conversation.bound" | "ak.identity.accountability_grant" | "ak.identity.resolution.update" | "ak.invite.accept" | "ak.invite.cancel" | "ak.invite.create" | "ak.invite.revoke" | "ak.key_backup.active_series" | "ak.member.identity.update" | "ak.member.state" | "ak.message.create" | "ak.message.redact" | "ak.message.revise" | "ak.mimi.room_binding" | "ak.mls.commit" | "ak.mls.genesis" | "ak.mls.history_grant" | "ak.mls.history_recovery" | "ak.mls.history_request" | "ak.moderation.decision" | "ak.moderation.decision.lift" | "ak.moderation.review.resolve" | "ak.pin.add" | "ak.pin.remove" | "ak.pin.reorder" | "ak.policy.action" | "ak.policy.set" | "ak.poll.close" | "ak.profile.create" | "ak.profile.realm_override" | "ak.profile.update" | "ak.reaction.add" | "ak.reaction.remove" | "ak.read_cursor.advance" | "ak.realm.actor.control.reset" | "ak.realm.actor.control.update" | "ak.realm.actor.create" | "ak.realm.actor.devices.reset" | "ak.realm.actor.manager.change" | "ak.realm.actor.recovery.begin" | "ak.realm.actor.recovery.set" | "ak.realm.actor.status.set" | "ak.realm.alias" | "ak.realm.archive" | "ak.realm.asset_privacy_policy" | "ak.realm.authority.reset" | "ak.realm.create" | "ak.realm.discovery" | "ak.realm.freeze" | "ak.realm.ghost.create" | "ak.realm.ghost.profile.update" | "ak.realm.ghost.status.set" | "ak.realm.governance_station.change" | "ak.realm.history_access" | "ak.realm.join_rule" | "ak.realm.link" | "ak.realm.media_service" | "ak.realm.organization" | "ak.realm.owner.transfer" | "ak.realm.plaintext_visible_services" | "ak.realm.policy_bundle" | "ak.realm.preview_policy" | "ak.realm.profile" | "ak.realm.restore" | "ak.realm.schema" | "ak.realm.search_policy" | "ak.realm.set_default_strand" | "ak.realm.tombstone" | "ak.realm.unfreeze" | "ak.realm_invite_link.accept" | "ak.realm_invite_link.create" | "ak.realm_invite_link.revoke" | "ak.redaction" | "ak.relation.create" | "ak.relation.replace" | "ak.relation.tombstone" | "ak.relation.update" | "ak.rsvp.set" | "ak.schema.define" | "ak.scope.read_receipt_policy" | "ak.self.agent.deactivate" | "ak.self.agent.pause" | "ak.self.agent.resume" | "ak.sidecar.audience.confirm" | "ak.sidecar.context.attach" | "ak.sidecar.endpoint.confirm" | "ak.sidecar.exchange.control" | "ak.sidecar.permission.set" | "ak.sidecar.solo.begin" | "ak.space.archive" | "ak.space.create" | "ak.space.parent" | "ak.space.rebalance_ranks" | "ak.space.restore" | "ak.space.tombstone" | "ak.space.update" | "ak.strand.archive" | "ak.strand.create" | "ak.strand.move" | "ak.strand.reorder" | "ak.strand.restore" | "ak.strand.stage.set" | "ak.strand.tracks.update" | "ak.strand.update" | "ak.strand.watch.set";
     "scope_ref": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     } | {
       "kind": "realm_genesis";
     } | {
       "kind": "realm_control";
       "realm_id": string;
     } | {
-      "kind": "sidecar_genesis";
-    } | {
       "kind": "call";
       "parent_scope": {
         "kind": "realm";
         "realm_id": string;
-      } | {
-        "kind": "sidecar";
-        "sidecar_id": string;
       };
       "call_id": string;
     };
@@ -9298,9 +9252,6 @@ export type EventAdmissionSubmission = {
         "effective_scope": {
           "kind": "realm";
           "realm_id": string;
-        } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
         };
         "mls_group_id": string;
         "governance_generation": string;
@@ -9427,16 +9378,10 @@ export type EventAdmissionSubmission = {
           "kind": "realm";
           "realm_id": string;
         } | {
-          "kind": "sidecar";
-          "sidecar_id": string;
-        } | {
           "kind": "call";
           "parent_scope": {
             "kind": "realm";
             "realm_id": string;
-          } | {
-            "kind": "sidecar";
-            "sidecar_id": string;
           };
           "call_id": string;
         };
@@ -9593,23 +9538,15 @@ export type MlsGroupValue = {
     "kind": "realm";
     "realm_id": string;
   } | {
-    "kind": "sidecar";
-    "sidecar_id": string;
-  } | {
     "kind": "realm_genesis";
   } | {
     "kind": "realm_control";
     "realm_id": string;
   } | {
-    "kind": "sidecar_genesis";
-  } | {
     "kind": "call";
     "parent_scope": {
       "kind": "realm";
       "realm_id": string;
-    } | {
-      "kind": "sidecar";
-      "sidecar_id": string;
     };
     "call_id": string;
   };

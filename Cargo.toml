@@ -255,23 +255,23 @@ aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 arbitrary = { workspace = true, features = ["derive"] }
 argon2 = { workspace = true, default-features = false, features = ["alloc", "password-hash"] }
-arkret = { workspace = true, features = ["client", "mls-test-utils"] }
+arkret = { workspace = true, features = ["client", "mls-test-utils", "extension-call", "extension-agent", "extension-applet", "extension-contact", "extension-realm-actor", "extension-signal", "extension-submission", "file-transfer", "native-backup"] }
 arkret-bootstrap = { workspace = true }
 arkret-canonical = { workspace = true }
-arkret-crypto = { workspace = true, features = ["account-data", "backup", "blob-aead", "secret-share"] }
+arkret-crypto = { workspace = true, features = ["account-data", "backup", "blob-aead", "call-recording", "content-history", "file-transfer", "hpke", "identity-root", "secret-share", "sframe"] }
 arkret-event-draft = { workspace = true, features = ["test-support"] }
 arkret-hlc = { workspace = true }
 arkret-http-client = { workspace = true }
 arkret-identifiers = { workspace = true }
-arkret-identity = { workspace = true }
+arkret-identity = { workspace = true, features = ["extension-agent", "extension-applet", "extension-contact", "extension-realm-actor", "extension-submission", "native-backup"] }
 arkret-keystore = { workspace = true }
-arkret-mls = { workspace = true }
+arkret-mls = { workspace = true, features = ["extension-call"] }
 arkret-models-collaboration = { workspace = true }
 arkret-models-crypto = { workspace = true }
 arkret-models-discovery = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-models-integration = { workspace = true }
-arkret-policy = { workspace = true }
+arkret-policy = { workspace = true, features = ["extension-agent", "extension-applet", "extension-signal"] }
 arkret-push-policy.workspace = true
 arkret-schema = { workspace = true }
 arkret-schema-conformance = { workspace = true }

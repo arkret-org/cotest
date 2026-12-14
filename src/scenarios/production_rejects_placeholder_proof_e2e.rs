@@ -78,7 +78,7 @@ pub async fn production_rejects_placeholder_proof_e2e_run() -> Result<()> {
                 "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiI=",
             ),
             (
-                "COLAND_NOTARY_SIGNING_KEY",
+                "COLAND_STATION_SIGNING_KEY",
                 "ERERERERERERERERERERERERERERERERERERERERERE=",
             ),
         ],

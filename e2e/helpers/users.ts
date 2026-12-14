@@ -1474,12 +1474,15 @@ export class JointUserPage {
 // this does not break anyone's existing CI — it only closes the false-green hole
 // on the harness that is supposed to have the full stack up.
 export function assertJointStackNotRequired(context: string): void {
-  if (process.env.COTEST_REQUIRE_JOINT_STACK === "1") {
+  if (
+    process.env.COTEST_REQUIRE_JOINT_STACK === "1" ||
+    process.env.COTEST_REQUIRE_FULL_E2E === "1"
+  ) {
     throw new Error(
-      `${context}: COTEST_REQUIRE_JOINT_STACK=1 (joint stack declared present) but the ` +
+      `${context}: COTEST_REQUIRE_JOINT_STACK=1 / COTEST_REQUIRE_FULL_E2E=1 (joint stack declared present) but the ` +
         `coauth DPoP session-grant login is unavailable — refusing to silently skip a ` +
         `critical cross-member path and report a false green. Start coauth ` +
-        `(run-joint-e2e.ps1 -StartCoauth) or unset COTEST_REQUIRE_JOINT_STACK.`,
+        `(run-joint-e2e.ps1 -StartCoauth) or unset COTEST_REQUIRE_JOINT_STACK / COTEST_REQUIRE_FULL_E2E.`,
     );
   }
 }

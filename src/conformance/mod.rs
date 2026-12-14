@@ -47,9 +47,11 @@ mod call_state_core_executable;
 mod call_state_media_lifecycle;
 mod canonical_cross_lang;
 mod capability;
+mod capability_lineage_lifetime;
 mod capability_relinquish_authoring;
 mod coauth_lifecycle;
 mod content_backup_source;
+mod content_history_vectors;
 mod corpus_execution;
 pub use corpus_execution::{CorpusExecutionResult, CorpusFileExecution};
 mod crypto_hpke;
@@ -72,9 +74,11 @@ mod expected_state_digest;
 mod fanout_route_miss;
 mod federation_idempotency_production;
 pub use federation_idempotency_production::run_federation_idempotency_production_suite;
+pub use handle_claim_kat::{HANDLE_CLAIM_KAT_ENTRYPOINT, run_handle_claim_kat_suite};
 mod file_transfer_stream_aead;
 mod final_conformance_closure;
 mod fixture_dsl;
+mod handle_claim_kat;
 mod handle_claim_rejection_vectors;
 mod helpers;
 mod identity_root;
@@ -131,6 +135,7 @@ mod recovery_completion_grant;
 pub mod recovery_transaction_faults;
 mod redaction;
 mod relation_structural_realm;
+mod resolution_commitment_kat;
 mod scaffold_gate;
 mod scalability_limits;
 mod schema_validation;
@@ -193,7 +198,7 @@ pub use agent_participation::{
     ALL_AGENT_PARTICIPATION_VECTOR_IDS, run_agent_participation_ceiling_tighten_vector,
     run_agent_participation_effective_intersection_vector, run_agent_participation_fixture_suite,
     run_agent_participation_selection_cas_vector, run_agent_participation_session_overlay_vector,
-    run_agent_participation_third_party_mention_gate_vector,
+    run_agent_participation_suite, run_agent_participation_third_party_mention_gate_vector,
     run_agent_selector_label_known_account_vector,
 };
 pub use agent_vectors::{
@@ -212,7 +217,8 @@ pub use applet_install::{
 pub use arkret_private_kdf_and_durability::run_arkret_private_kdf_and_durability_suite;
 pub use auth_session_proof::{
     ALL_AUTH_SESSION_PROOF_VECTOR_IDS, run_auth_session_grant_audience_binding_vector,
-    run_auth_session_proof_fixture_suite, run_http_signature_freshness_boundaries_vector,
+    run_auth_session_proof_fixture_suite, run_auth_session_proof_suite,
+    run_http_signature_freshness_boundaries_vector,
     run_session_bare_bearer_rejected_protected_vector, run_session_pop_presentation_vector,
 };
 pub use authority_commit::{
@@ -247,6 +253,9 @@ pub use call_state_media_lifecycle::{
 };
 pub use canonical_cross_lang::run_canonical_cross_lang_suite;
 pub use capability::{run_capability_boundary_fixture_suite, run_capability_facet_fixture_suite};
+pub use capability_lineage_lifetime::{
+    CAPABILITY_LINEAGE_LIFETIME_ENTRYPOINT, run_capability_lineage_lifetime_suite,
+};
 pub use capability_relinquish_authoring::{
     CAPABILITY_RELINQUISH_AUTHORING_ENTRYPOINT, run_capability_relinquish_authoring_suite,
 };
@@ -254,6 +263,7 @@ pub use coauth_lifecycle::run_coauth_account_lifecycle_fixture_suite;
 pub use content_backup_source::{
     CONTENT_BACKUP_SOURCE_ENTRYPOINT, run_content_backup_source_suite,
 };
+pub use content_history_vectors::{CONTENT_HISTORY_ENTRYPOINT, run_content_history_fixture_suite};
 pub use crypto_hpke::{CRYPTO_HPKE_ENTRYPOINT, run_crypto_hpke_suite};
 pub use cursor_negative::{CURSOR_NEGATIVE_ENTRYPOINT, run_cursor_negative_suite};
 pub use cursor_vectors::{
@@ -298,11 +308,12 @@ pub use file_transfer_stream_aead::{
     run_file_transfer_stream_aead_byte_exact_vector, run_file_transfer_stream_aead_fixture_suite,
 };
 pub use final_conformance_closure::{
-    ALL_FINAL_CONFORMANCE_CLOSURE_VECTOR_IDS,
+    ALL_FINAL_CONFORMANCE_CLOSURE_VECTOR_IDS, FINAL_CONFORMANCE_CLOSURE_ENTRYPOINT,
     run_applet_transaction_delivery_authentication_record_digest_vector,
     run_calendar_rsvp_occurrence_key_vector, run_federation_timing_bucket_vector,
-    run_final_conformance_closure_fixture_suite, run_mls_key_access_revision_vector,
-    run_mls_proposal_producer_binding_vector, run_moderation_review_resolution_fold_vector,
+    run_final_conformance_closure_fixture_suite, run_final_conformance_closure_suite,
+    run_mls_key_access_revision_vector, run_mls_proposal_producer_binding_vector,
+    run_moderation_review_resolution_fold_vector,
     run_relation_reference_projection_indistinguishable_vector,
 };
 pub use handle_claim_rejection_vectors::{
@@ -310,7 +321,8 @@ pub use handle_claim_rejection_vectors::{
     run_service_handle_rejected_vector, run_subject_not_principal_did_rejected_vector,
 };
 pub use identity_root::{
-    run_identity_model_generation_fence_suite, run_identity_recovery_kdf_fixture_suite,
+    PCR_GENESIS_ENTRYPOINT, run_identity_model_generation_fence_suite,
+    run_identity_recovery_kdf_fixture_suite, run_pcr_genesis_fixture_suite,
 };
 pub use inkson_client::run_inkson_client_profile_manifest_suite;
 pub use invite_new_source_quota::{
@@ -431,12 +443,13 @@ pub use primary_handle_vectors::{
     run_single_candidate_passthrough_vector, run_tie_break_by_accepted_issuer_ids_position_vector,
     run_tie_break_by_claim_digest_vector, run_tie_break_by_created_at_vector,
 };
-pub use privacy::run_privacy_security_fixture_suite;
+pub use privacy::{run_privacy_security_fixture_suite, run_privacy_security_suite};
 pub use private_chat_privacy::run_private_chat_privacy_contract_suite;
 pub use producer_identity::{PRODUCER_IDENTITY_ENTRYPOINT, run_producer_identity_suite};
 pub use profile_matrix::{run_profile_requirement_gate_suite, validate_server_profile_claims};
 pub use profile_registry::{
     ProfileGateEntry, ProfileGateReport, ProfileGateStatus, build_profile_gate_report,
+    build_profile_gate_report_with_evidence, execute_profile_gate_report,
     render_profile_gate_report_json, render_profile_gate_report_markdown,
 };
 pub use proof_context_domain_separation::{
@@ -463,9 +476,12 @@ pub use read_receipt_signal::{
 };
 pub use realm_join_candidate::{REALM_JOIN_CANDIDATE_ENTRYPOINT, run_realm_join_candidate_suite};
 pub use recovery_completion_grant::run_recovery_completion_grant_suite;
-pub use redaction::run_redaction_fixture_suite;
+pub use redaction::{run_redaction_fixture_suite, run_redaction_suite};
 pub use relation_structural_realm::{
     RELATION_STRUCTURAL_REALM_ENTRYPOINT, run_relation_structural_realm_suite,
+};
+pub use resolution_commitment_kat::{
+    RESOLUTION_COMMITMENT_KAT_ENTRYPOINT, run_resolution_commitment_kat_suite,
 };
 pub use scaffold_gate::{
     run_live_describe_profile_gate_suite, run_scaffold_profile_gate_suite,
@@ -524,7 +540,7 @@ pub use vector_registry_gate::{
     validate_vector_registry_gate, validate_vector_registry_gate_report,
     validate_vector_registry_gate_report_with_mode,
 };
-pub use visibility_policy::run_visibility_policy_fixture_suite;
+pub use visibility_policy::{run_visibility_policy_fixture_suite, run_visibility_policy_suite};
 pub use websocket_binding::run_websocket_binding_suite;
 pub use wire::{
     run_composite_state_key_encoding_fixture_suite, run_composite_state_subject_fixture_suite,

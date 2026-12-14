@@ -144,11 +144,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
       const savfoxBaseUrlRaw = process.env.COTEST_SAVFOX_BASE_URL?.trim();
       const savfoxTokenRaw = process.env.COTEST_SAVFOX_TOKEN?.trim();
       if (
-        process.env.COTEST_REQUIRE_SAVFOX === "1" &&
+        (process.env.COTEST_REQUIRE_SAVFOX === "1" ||
+          process.env.COTEST_REQUIRE_FULL_E2E === "1") &&
         (!savfoxBaseUrlRaw || !savfoxTokenRaw)
       ) {
         throw new Error(
-          "COTEST_REQUIRE_SAVFOX=1 but the Savfox base URL or token is missing",
+          "COTEST_REQUIRE_SAVFOX=1 / COTEST_REQUIRE_FULL_E2E=1 but the Savfox base URL or token is missing",
         );
       }
       jointTest.skip(
@@ -864,7 +865,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
           && eventSubmissions(response.request().postData()).some(event => {
             const scope = event.scope_ref as { kind?: string } | undefined;
-            return event.kind === "ak.message.create" && scope?.kind === "sidecar"
+            return event.kind === "ak.message.create" && scope?.kind === "realm"
               && event.payload?.strand_id === privateSourceStrand;
           }), { timeout: 120_000 }).then(response => response, () => null);
         let sidecarId: string;
@@ -879,7 +880,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         } finally {
           await inkson.unroute("**/_arkret/self/sidecars/ensure", ensureCutFault);
         }
-        expect(sidecarId).toMatch(/^ak:sidecar:/);
+        expect(sidecarId).toMatch(/^ak:realm:/);
         await assertSidecarNonDisclosure(
           request,
           jointRealm,
@@ -906,8 +907,8 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         if (!privateResponse) throw new Error("the original private Send did not reach Event admission");
         const privateEvent = eventSubmissions(privateResponse.request().postData()).find(event =>
           event.kind === "ak.message.create" && event.payload?.strand_id === privateSourceStrand);
-        expect(privateEvent?.scope_ref).toEqual({ kind: "sidecar",
-          sidecar_id: sidecarId });
+        expect(privateEvent?.scope_ref).toEqual({ kind: "realm",
+          realm_id: sidecarId });
         expect(privateResponse.status(), "private message admission response").toBe(200);
         assertAuthoritySubmitOutcome(await privateResponse.json() as Record<string, unknown>, privateEvent!, "original private Send");
         // After explicit private enrollment, Send retains the original draft.
@@ -1193,9 +1194,9 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           response.request().method() === "POST"
           && new URL(response.url()).pathname === EVENTS_SUBMIT_PATH
           && eventSubmissions(response.request().postData()).some(event => {
-            const scope = event.scope_ref as { kind?: string; sidecar_id?: string } | undefined;
+            const scope = event.scope_ref as { kind?: string; realm_id?: string } | undefined;
             return event.kind === "ak.message.create"
-              && scope?.kind === "sidecar" && scope.sidecar_id === sidecarId
+              && scope?.kind === "realm" && scope.realm_id === sidecarId
               && event.payload?.strand_id === privateSourceStrand;
           }), { timeout: 120_000 }).then(response => response, () => null);
         await privacyCard.locator(".send-chat-button").click();
@@ -1217,7 +1218,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           jointRealm.realmId,
           privacyRequestId,
         );
-        expect(privacyFold.projection.sidecar_id).toBe(sidecarId);
+        expect(privacyFold.projection.realm_id).toBe(sidecarId);
         expect(privacyFold.projection.addressed_agent_ids).toEqual([
           firstPairing.agentId,
         ]);
@@ -1287,7 +1288,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
           sidecarId,
         );
         expect(pausedSidecar.access_readiness).toBe("ready");
-        expect(pausedSidecar.participant_authority.desired_agents.map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
+        expect((pausedSidecar.participant_authority.desired_agents ?? []).map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
         expect(pausedSidecar.effective_endpoints.map(row => row.agent_account_id)).not.toContainEqual(accountActorId(firstPairing.agentId).account_id);
         const postPauseSubmissions: SubmittedEvent[] = [];
         const capturePostPauseSubmissions = (outgoing: {
@@ -1416,6 +1417,15 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
 privatePairingTest("fresh Agent pairing gates the first send until binding and answers once @fully-implemented", async ({ browser, jointUsers }, testInfo) => {
   const base = process.env.COTEST_SAVFOX_BASE_URL?.trim();
   const token = process.env.COTEST_SAVFOX_TOKEN?.trim();
+  if (
+    (process.env.COTEST_REQUIRE_SAVFOX === "1" ||
+      process.env.COTEST_REQUIRE_FULL_E2E === "1") &&
+    (!base || !token)
+  ) {
+    throw new Error(
+      "COTEST_REQUIRE_SAVFOX=1 / COTEST_REQUIRE_FULL_E2E=1 but managed Savfox base URL or token is missing",
+    );
+  }
   jointTest.skip(!base || !token, "PRECONDITION_SAVFOX_UNAVAILABLE: managed Savfox required");
   const inkson = jointUsers.alicePage.page;
   const context = await browser.newContext();
@@ -1579,6 +1589,11 @@ nativePublicReplyTest.describe("Native public fixed reply @native-public-reply",
         const token = process.env.COTEST_SAVFOX_TOKEN?.trim();
         const receipts = process.env.COTEST_SAVFOX_MODEL_RECEIPTS?.trim();
         const required = process.env.COTEST_REQUIRE_NATIVE_PUBLIC_REPLY === "1";
+        if (process.env.COTEST_REQUIRE_FULL_E2E === "1" && !required) {
+          throw new Error(
+            "COTEST_REQUIRE_FULL_E2E=1 requires Native Public reply gate (COTEST_REQUIRE_NATIVE_PUBLIC_REPLY=1)",
+          );
+        }
         if (required && (!base || !token || !receipts || !process.env.COTEST_TOPOLOGY_PATH)) {
           throw new Error("Native Public lane requires the runner-owned gateway, provider receipts and Station process control");
         }
@@ -2006,8 +2021,8 @@ async function forcePaginatedSidecarBackfill(
     if (
       outgoing.method() === "POST" &&
       url.pathname === "/_arkret/self/streams/scan" &&
-      outgoing.postDataJSON().stream_ref?.kind === "sidecar" &&
-      outgoing.postDataJSON().stream_ref?.sidecar_id === sidecarId
+      outgoing.postDataJSON().stream_ref?.kind === "realm" &&
+      outgoing.postDataJSON().stream_ref?.realm_id === sidecarId
     ) {
       requests += 1;
       const body = { ...outgoing.postDataJSON(), limit: 1 };
@@ -2185,7 +2200,7 @@ async function readSidecarCurrent(
   expect(view.sidecar.id).toBe(sidecarId);
   expect(view.sidecar.source_realm_id).toBe(jointRealm.realmId);
   expect(view.participant_authority).toMatchObject({
-    sidecar_id: sidecarId,
+    realm_id: sidecarId,
     source_realm_id: jointRealm.realmId,
     controller_account_id: jointRealm.aliceSession.accountId,
   });

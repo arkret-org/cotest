@@ -133,7 +133,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
             && genesis_typed.current_state_entries.len() == 8,
         "seven-Commit creator cut is incomplete: {genesis_snapshot}"
     );
-    verify_test_notary_snapshot(&genesis_typed)?;
+    verify_test_station_snapshot(&genesis_typed)?;
     // The head was issued at its cut: the exact original object is now
     // readable by reference, byte-for-byte, and never re-signed.
     let genesis_by_ref = read_by_ref(&author, &genesis_typed.snapshot_id, realm_id).await?;
@@ -181,7 +181,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         snapshot["signature"].is_object(),
         "unsigned snapshot: {snapshot}"
     );
-    verify_test_notary_snapshot(&typed)?;
+    verify_test_station_snapshot(&typed)?;
     // A newer head does not replace the earlier exact reference: both stay
     // readable while the creator's join revision is unchanged.
     ensure!(
@@ -263,7 +263,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         "facet cut must disclose the plaintext-services row: {facet_snapshot}"
     );
     ensure_paired_calendar_source(&facet_snapshot)?;
-    verify_test_notary_snapshot(&facet_typed)?;
+    verify_test_station_snapshot(&facet_typed)?;
     // A plain-text message (the facet admits this Station for message
     // content) is part of the same founder cut: the next head carries its
     // `message_revision` row at the message Commit.
@@ -302,7 +302,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         "head after a message must disclose its message_revision: {with_message:?}"
     );
     ensure_paired_calendar_source(&serde_json::to_value(&with_message)?)?;
-    verify_test_notary_snapshot(&with_message)?;
+    verify_test_station_snapshot(&with_message)?;
     ensure_same_object(
         &with_message,
         &read_by_ref(&author, &with_message.snapshot_id, with_plaintext_id).await?,
@@ -652,7 +652,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         "current must be the window head cut: {current:?}"
     );
     // The basis reads back by reference as the exact issued signed object.
-    // (This Station's notary seed is not the one `read_by_ref` pins, so the
+    // (This Station's signing seed is not the one `read_by_ref` pins, so the
     // exact-object comparison against the verified `/head` body stands in.)
     let by_ref: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
@@ -762,7 +762,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     );
 
     // An unprovable Sidecar selection is refused, not silently dropped.
-    let sidecar = arkret_wire::SidecarId::from_event_id(&arkret_wire::EventId::from_digest(
+    let sidecar = arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
         arkret_canonical::DigestSuite::Sha256,
         [0x5c; 32],
     ));
@@ -771,7 +771,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
             &author,
             json!({
                 "realm_ids": [realm_id],
-                "stream_refs": [{"kind": "sidecar", "realm_id": realm_id, "sidecar_id": sidecar}]
+                "stream_refs": [{"kind": "realm", "realm_id": sidecar}]
             }),
         )
         .await?,
@@ -837,7 +837,7 @@ pub async fn read_by_ref(
             && snapshot.realm_id.as_ref().map(|id| id.as_str()) == Some(realm_id),
         "by-ref response IDs differ from the request"
     );
-    verify_test_notary_snapshot(&snapshot)?;
+    verify_test_station_snapshot(&snapshot)?;
     Ok(snapshot)
 }
 
@@ -853,8 +853,8 @@ pub fn ensure_same_object(
     Ok(())
 }
 
-pub fn verify_test_notary_snapshot(snapshot: &arkret_wire::RealmStateSnapshot) -> Result<()> {
-    let seed: [u8; 32] = Sha256::digest(b"cotest:notary:snapshot-head-disclosure").into();
+pub fn verify_test_station_snapshot(snapshot: &arkret_wire::RealmStateSnapshot) -> Result<()> {
+    let seed: [u8; 32] = Sha256::digest(b"cotest:station-signing:snapshot-head-disclosure").into();
     let public_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
         bytes: SigningKey::from_bytes(&seed)
             .verifying_key()
@@ -868,7 +868,7 @@ pub fn verify_test_notary_snapshot(snapshot: &arkret_wire::RealmStateSnapshot) -
         arkret_wire::DetachedSignatureContext::RealmSnapshot,
         &public_key,
     )
-    .context("Snapshot detached signature does not verify against the test Station notary")?;
+    .context("Snapshot detached signature does not verify against the test Station signing key")?;
     let mut identity = serde_json::to_value(snapshot)?;
     let object = identity
         .as_object_mut()

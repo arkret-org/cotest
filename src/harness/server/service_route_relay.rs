@@ -423,8 +423,8 @@ impl ArkretServer {
         );
         env.insert("COLAND_PUBLIC_BASE_URL".into(), self.base_url.to_string());
         env.insert("COLAND_TRUST_DOMAIN".into(), self.trust_domain.to_string());
-        env.entry("COLAND_NOTARY_SIGNING_KEY".into())
-            .or_insert_with(|| config.notary_signing_key.clone());
+        env.entry("COLAND_STATION_SIGNING_KEY".into())
+            .or_insert_with(|| config.station_signing_key.clone());
         if !env.contains_key("COLAND_KEYSTORE_BACKEND") {
             env.insert("COLAND_KEYSTORE_BACKEND".into(), "encrypted_file".into());
             env.insert(

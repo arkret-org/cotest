@@ -15,6 +15,15 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
   const oldToken = process.env.COTEST_SAVFOX_UNADDRESSED_TOKEN;
   const newToken = process.env.COTEST_SAVFOX_TOKEN;
   const receiptFile = process.env.COTEST_SAVFOX_MODEL_RECEIPTS;
+  if (
+    (process.env.COTEST_REQUIRE_SAVFOX === "1" ||
+      process.env.COTEST_REQUIRE_FULL_E2E === "1") &&
+    (!oldBase || !newBase || !oldToken || !newToken || !receiptFile)
+  ) {
+    throw new Error(
+      "COTEST_REQUIRE_SAVFOX=1 / COTEST_REQUIRE_FULL_E2E=1 requires two managed Savfox gateways and receipts",
+    );
+  }
   test.skip(!oldBase || !newBase || !oldToken || !newToken || !receiptFile, "requires two managed Savfox gateways");
   expect(newBase).not.toEqual(oldBase);
   const context = await browser.newContext();

@@ -441,7 +441,7 @@ export function projectDidToCoreId(did: string): string {
   if (did.startsWith("did:webvh:")) {
     const [scid] = did.slice("did:webvh:".length).split(":", 1);
     if (!scid) {
-      throw new Error(`invalid did:webvh notary DID: ${did}`);
+      throw new Error(`invalid did:webvh subject DID: ${did}`);
     }
     return `ak:did_core:webvh:${scid}`;
   }
@@ -451,7 +451,7 @@ export function projectDidToCoreId(did: string): string {
   if (did.startsWith("did:key:")) {
     return `ak:did_core:key:${did.slice("did:key:".length)}`;
   }
-  throw new Error(`unsupported notary DID method: ${did}`);
+  throw new Error(`unsupported DID method: ${did}`);
 }
 
 export function requireDidCoreId(id: string): string {
@@ -2276,12 +2276,8 @@ export function commitStreamRefForScope(
     throw new Error("an Event outside Realm genesis carries its realm_id");
   }
   switch (stringValue(scope?.kind)) {
-    case "sidecar":
-      return {
-        kind: "sidecar",
-        realm_id: realmId,
-        sidecar_id: scope!.sidecar_id,
-      };
+    case "realm_control":
+      return { kind: "realm_control", realm_id: realmId };
     case "realm":
     case "realm_genesis":
       return { kind: "realm", realm_id: realmId };
@@ -3384,7 +3380,7 @@ function serviceSigningSeed(serviceId: string): Buffer {
   return (
     configuredServiceSigningSeed(serviceId) ??
     createHash("sha256")
-      .update("coland:notary-ephemeral:")
+      .update("coland:station-signing-ephemeral:")
       .update(serviceId)
       .digest()
   );

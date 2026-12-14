@@ -357,6 +357,27 @@ fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
     Ok(())
 }
 
+fn runtime_did_document(
+    did: &str,
+    fragment: &str,
+    public_key: &[u8],
+) -> Result<coauth_backend::handlers::arkret::DidDocument> {
+    serde_json::from_value(serde_json::json!({
+        "id": did,
+        "verificationMethod": [{
+            "id": format!("{did}#{fragment}"),
+            "type": "JsonWebKey2020",
+            "controller": did,
+            "publicKeyJwk": {
+                "x": arkret_canonical::base64url_encode(public_key),
+                "crv": "Ed25519",
+                "kty": "OKP"
+            }
+        }]
+    }))
+    .context("construct runtime DID document")
+}
+
 fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
     use arkret_identifiers::{Did, Hash, TrustDomainId};
     use arkret_identity::{
@@ -364,10 +385,8 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
         LimitedTrust, MethodEvidence, VerifiedDidBinding, VerifiedDidBindingDocumentInput,
         VerifiedDidBindingKey,
     };
-    use coauth_backend::handlers::arkret::{DidDocument, VerificationMethod};
     use coauth_backend::services::did_binding::{
         DurableVerifiedDidBindingStore, binding_from_resolution, encode_row, high_risk_freshness,
-        to_shared_document,
     };
     use coauth_backend::services::did_resolver::{DidResolution, DidResolutionSource};
     use coauth_data::RepositoryError;
@@ -437,27 +456,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
     let policy_digest = Hash::new(format!("sha256:{}", "b".repeat(64)))?;
     let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
-        document: DidDocument {
-            id: did.to_owned(),
-            also_known_as: None,
-            verification_method: vec![VerificationMethod {
-                id: format!("{did}#runtime-1"),
-                kind: "JsonWebKey2020".to_owned(),
-                controller: did.to_owned(),
-                public_key_jwk: Some(serde_json::from_value(serde_json::json!({
-                    "x": arkret_canonical::base64url_encode(public_key),
-                    "crv": "Ed25519",
-                    "kty": "OKP"
-                }))?),
-                public_key_multibase: None,
-                additional_properties: Default::default(),
-            }],
-            authentication: Vec::new(),
-            assertion_method: Vec::new(),
-            service: Vec::new(),
-            metadata: None,
-            additional_properties: Default::default(),
-        },
+        document: runtime_did_document(did, "runtime-1", public_key)?,
         source: DidResolutionSource::DelegatedResolver,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),
@@ -492,28 +491,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
     // Recreate a valid row accepted before the published-material rule existed.
     // Construction still goes through every SDK binding/digest invariant; only
     // today's Coauth formal-admission guard is deliberately bypassed.
-    let legacy_document = DidDocument {
-        id: did.to_owned(),
-        also_known_as: None,
-        verification_method: vec![VerificationMethod {
-            id: format!("{did}#runtime-1"),
-            kind: "JsonWebKey2020".to_owned(),
-            controller: did.to_owned(),
-            public_key_jwk: Some(serde_json::from_value(serde_json::json!({
-                "x": arkret_canonical::base64url_encode(public_key),
-                "crv": "Ed25519",
-                "kty": "OKP"
-            }))?),
-            public_key_multibase: None,
-            additional_properties: Default::default(),
-        }],
-        authentication: Vec::new(),
-        assertion_method: Vec::new(),
-        service: Vec::new(),
-        metadata: None,
-        additional_properties: Default::default(),
-    };
-    let shared_document = to_shared_document(&legacy_document)?;
+    let shared_document = runtime_did_document(did, "runtime-1", public_key)?;
     let document_digest = arkret_identity::document_canonical_digest(&shared_document)?;
     let evidence = MethodEvidence::none();
     let receipt = DidBindingEvidenceReceipt::new("web", document_digest, &evidence);
@@ -582,7 +560,6 @@ fn coauth_identifier_admission(
 ) -> Result<()> {
     use arkret_identifiers::{Did, Hash, TrustDomainId};
     use arkret_identity::{DidBindingPurpose, VerifiedDidBindingKey};
-    use coauth_backend::handlers::arkret::{DidDocument, VerificationMethod};
     use coauth_backend::services::did_binding::{
         DidBindingError, DurableVerifiedDidBindingStore, binding_from_resolution,
         high_risk_freshness,
@@ -593,27 +570,7 @@ fn coauth_identifier_admission(
     let policy_digest = Hash::new(format!("sha256:{}", "b".repeat(64)))?;
     let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
-        document: DidDocument {
-            id: did.to_owned(),
-            also_known_as: None,
-            verification_method: vec![VerificationMethod {
-                id: format!("{did}#{fragment}"),
-                kind: "JsonWebKey2020".to_owned(),
-                controller: did.to_owned(),
-                public_key_jwk: Some(serde_json::from_value(serde_json::json!({
-                    "x": arkret_canonical::base64url_encode(public_key),
-                    "crv": "Ed25519",
-                    "kty": "OKP"
-                }))?),
-                public_key_multibase: None,
-                additional_properties: Default::default(),
-            }],
-            authentication: Vec::new(),
-            assertion_method: Vec::new(),
-            service: Vec::new(),
-            metadata: None,
-            additional_properties: Default::default(),
-        },
+        document: runtime_did_document(did, fragment, public_key)?,
         source: DidResolutionSource::DelegatedResolver,
         verified_local_binding: false,
         key_log_head: Some(Hash::new(format!("sha256:{}", "a".repeat(64)))?),

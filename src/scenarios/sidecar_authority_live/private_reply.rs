@@ -120,7 +120,7 @@ struct JoinOptions<'a> {
 /// Welcome receipt. Only plaintext endpoints sign endpoint.confirm.
 async fn confirm_current_audience(
     controller: &Member,
-    sidecar_id: &arkret_wire::SidecarId,
+    sidecar_id: &arkret_wire::RealmId,
     agent: &arkret_wire::AccountId,
 ) -> Result<()> {
     use arkret_models_collaboration::events_payloads::sidecar::{
@@ -185,8 +185,8 @@ async fn confirm_current_audience(
         let mut control = client
             .author_event(view.sidecar.source_realm_id.as_str(), kind.as_str(), body)
             .await?;
-        control.scope_ref = ScopeRef::Sidecar {
-            sidecar_id: sidecar_id.clone(),
+        control.scope_ref = ScopeRef::Realm {
+            realm_id: sidecar_id.clone(),
         };
         crate::harness::refresh_typed_event_proof_with_signing_seed(
             &mut control,
@@ -218,8 +218,13 @@ async fn admit_and_consume(
         lifecycle,
     } = options;
     let scope = &predecessor.scope_ref;
+    let is_sidecar = predecessor
+        .payload
+        .get("governance_binding")
+        .and_then(|binding| binding.get("participant_authority_digest"))
+        .is_some_and(|value| !value.is_null());
     let sidecar_id = match scope {
-        ScopeRef::Sidecar { sidecar_id, .. } => Some(sidecar_id),
+        ScopeRef::Realm { realm_id } if is_sidecar => Some(realm_id),
         ScopeRef::Realm { .. } => None,
         _ => anyhow::bail!("Realm or native Sidecar required"),
     };

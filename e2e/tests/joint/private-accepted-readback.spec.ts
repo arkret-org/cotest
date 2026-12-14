@@ -36,10 +36,11 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
     const runtimeContext = await browser.newContext();
     const runtime = await runtimeContext.newPage();
     const submissions = new Map<string, number>();
+    let sourceRealmId: string | undefined;
     page.on("request", outgoing => {
       if (outgoing.method() !== "POST" || new URL(outgoing.url()).pathname !== "/_arkret/self/events") return;
       for (const event of decodeIngressEvents(outgoing.postData(), { context: "real private UI write" })) {
-        if (isPrivateMessage(event) && event.event_id) {
+        if (isPrivateMessage(event, sourceRealmId) && event.event_id) {
           submissions.set(event.event_id, (submissions.get(event.event_id) ?? 0) + 1);
         }
       }
@@ -51,6 +52,7 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
       const realm = await owner.createRealm({ title: `Private readback ${Date.now()}`,
         discoverability: "public", joinRule: "invite", historyAccess: "since_join", mlsActivated: false,
         completeRecoveryKeySetup: false, allowPassivePromptDismissal: false, allowRecoveryOverride: false });
+      sourceRealmId = realm;
       await owner.completeMlsAccountBackupIfPrompted(recovery);
       const pairing = await provisionAgent(page, `readback-${Date.now().toString(36)}`);
       await openSavfoxArkretChannel(runtime, gateway!, gatewayToken!);
@@ -78,14 +80,14 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
           const outgoing = response.request();
           return outgoing.method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/events"
             && decodeIngressEvents(outgoing.postData(), { context: "private accepted receipt" })
-              .some(isPrivateMessage);
+              .some(event => isPrivateMessage(event, sourceRealmId));
         }, { timeout: 180_000 });
         void receipt.catch(() => undefined);
         await submitSidecarComposerDraft(card, accountActorId(pairing.agentId).account_id);
         if (ensure) await ensure;
         const accepted = await receipt;
         const original = decodeIngressEvents(accepted.request().postData(), { context: "private signed original" })
-          .find(isPrivateMessage)!;
+          .find(event => isPrivateMessage(event, sourceRealmId))!;
         expect(accepted.ok()).toBe(true);
         assertAuthoritySubmitOutcome(await accepted.json(), original, "real private UI accepted write");
         const authored = card.locator(".chat-message").filter({ hasText: prompt }).last();
@@ -198,10 +200,11 @@ test.describe("Private accepted readback real UI @fully-implemented", () => {
   });
 });
 
-function isPrivateMessage(event: IngressEvent): boolean {
+function isPrivateMessage(event: IngressEvent, sourceRealmId?: string): boolean {
   const scope = event.scope_ref;
   return event.kind === "ak.message.create" && scope !== null && typeof scope === "object"
-    && "kind" in scope && scope.kind === "sidecar";
+    && "kind" in scope && scope.kind === "realm"
+    && Boolean(sourceRealmId) && "realm_id" in scope && scope.realm_id !== sourceRealmId;
 }
 
 async function assertFold(page: Page, realm: string, request: string, response: string) {

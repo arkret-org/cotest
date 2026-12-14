@@ -25,7 +25,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::schema_validation_fixture::schema_valid;
-use super::{expected_str, required_i64, required_str, required_u64};
+use super::{
+    CaseExecutionResult, SuiteExecutionResult, expected_str, required_i64, required_str,
+    required_u64,
+};
 
 pub const VECTOR_ID_AUTH_SESSION_GRANT_AUDIENCE_BINDING: &str =
     "ak.vector.auth.session_grant_audience_binding.v1";
@@ -104,6 +107,14 @@ fn case<'a>(fixture: &'a AuthSessionProofFixture, vector_id: &str) -> Result<&'a
         .iter()
         .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
         .ok_or_else(|| anyhow!("auth session proof fixture missing case {vector_id}"))
+}
+
+fn case_by_name<'a>(fixture: &'a AuthSessionProofFixture, name: &str) -> Result<&'a Value> {
+    fixture
+        .cases
+        .iter()
+        .find(|case| case.get("name").and_then(Value::as_str) == Some(name))
+        .ok_or_else(|| anyhow!("auth session proof fixture missing case {name}"))
 }
 
 fn required_string_array(value: &Value, field: &str) -> Result<Vec<String>> {
@@ -755,8 +766,281 @@ pub fn run_http_signature_freshness_boundaries_vector() -> Result<()> {
     Ok(())
 }
 
+pub fn run_session_and_device_identity_key_separation_vector() -> Result<()> {
+    let fixture = auth_session_proof_fixture()?;
+    let vector = case_by_name(&fixture, "session_and_device_identity_key_separation")?;
+    let rows = vector["cases"]
+        .as_array()
+        .ok_or_else(|| anyhow!("key separation missing cases[]"))?;
+    if rows.is_empty() {
+        bail!("key separation cases[] is empty");
+    }
+    for row in rows {
+        let session_fp = required_str(row, "session_public_key_fingerprint")?;
+        let device_fp = required_str(row, "device_public_key_fingerprint")?;
+        let expected_accept = required_str(row, "expected")? == "accepted";
+        let distinct = session_fp != device_fp;
+        if distinct != expected_accept {
+            bail!(
+                "key role separation row {} mismatch: distinct={distinct}, expected={expected_accept}",
+                required_str(row, "name")?
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn run_dpop_target_uri_binding_vector() -> Result<()> {
+    use arkret_signatures::dpop::{
+        DpopProofRequest, DpopVerificationRequest, build_dpop_proof, canonicalize_dpop_htu,
+        verify_dpop_proof,
+    };
+
+    let fixture = auth_session_proof_fixture()?;
+    let vector = case_by_name(&fixture, "dpop_target_uri_binding")?;
+    let proof_spec = &vector["proof"];
+    let htm = required_str(proof_spec, "htm")?;
+    let htu = required_str(proof_spec, "htu")?;
+    let key = signing_key(19);
+    let now = Utc::now();
+    let access_token = "tok-target-uri-binding";
+    let dpop = build_dpop_proof(
+        &DpopProofRequest::new(htm, format!("{htu}?ignored=query#frag"))
+            .access_token(access_token)
+            .issued_at(now)
+            .jti("jti-target-uri-binding"),
+        &key,
+    )?;
+
+    let requests = vector["requests"]
+        .as_array()
+        .ok_or_else(|| anyhow!("dpop_target_uri_binding missing requests[]"))?;
+    for req in requests {
+        let name = required_str(req, "name")?;
+        let trusted_proxy = req["trusted_proxy"].as_bool().unwrap_or(false);
+        let scrubbed = req["headers_scrubbed_at_edge"].as_bool().unwrap_or(false);
+        let reconstructed_uri = if let Some(external) = req.get("external_uri").and_then(Value::as_str)
+        {
+            Some(external.to_owned())
+        } else if trusted_proxy && scrubbed {
+            match (
+                req.get("forwarded_proto").and_then(Value::as_str),
+                req.get("forwarded_host").and_then(Value::as_str),
+                req.get("request_uri").and_then(Value::as_str),
+            ) {
+                (Some(proto), Some(host), Some(raw_uri)) => {
+                    let parsed = url::Url::parse(raw_uri)?;
+                    Some(format!("{proto}://{host}{}", parsed.path()))
+                }
+                _ => None,
+            }
+        } else {
+            req.get("request_uri")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned)
+        };
+
+        let accepted = match reconstructed_uri {
+            Some(uri) => {
+                canonicalize_dpop_htu(&uri).is_ok()
+                    && verify_dpop_proof(&DpopVerificationRequest {
+                        proof_jwt: &dpop.proof_jwt,
+                        method: htm,
+                        htu: &uri,
+                        access_token: Some(access_token),
+                        expected_nonce: None,
+                        now,
+                        max_age: Duration::seconds(60),
+                        max_future_skew: Duration::seconds(5),
+                    })
+                    .is_ok()
+            }
+            None => false,
+        };
+        let expected_accept = required_str(req, "expected")? == "accepted";
+        if accepted != expected_accept {
+            bail!(
+                "dpop_target_uri_binding request {name} observed accepted={accepted}, expected {expected_accept}"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn run_http_signature_operation_route_binding_vector() -> Result<()> {
+    use arkret_signatures::http_signature::sign_http_message_for_scenario;
+
+    let fixture = auth_session_proof_fixture()?;
+    let vector = case_by_name(&fixture, "http_signature_operation_route_binding")?;
+    let key = signing_key(23);
+    let method = required_str(vector, "method")?;
+    let target_uri = required_str(vector, "target_uri")?;
+    let authority = required_str(vector, "authority")?;
+    let path = required_str(vector, "path")?;
+    let body = required_str(vector, "body")?.as_bytes();
+    let idempotency_key = required_str(vector, "idempotency_key")?;
+    let wait_for = required_str(vector, "x_arkret_wait_for")?;
+    let key_id = required_str(vector, "key_id")?;
+    let created = required_i64(vector, "created")?;
+
+    let required_components = required_string_array(vector, "required_components")?;
+    let scenario = HttpSignatureScenario::ClientSessionPopV1;
+    let derived_components = http_signature_scenario_components(
+        scenario,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+    )?;
+    let derived_names: Vec<String> = derived_components
+        .iter()
+        .map(Component::canonical_name)
+        .collect();
+    for required_component in &required_components {
+        if !derived_names.contains(required_component) {
+            bail!("scenario omitted required component {required_component}");
+        }
+    }
+
+    let digest = ContentDigest::compute(body, ContentDigestAlgorithm::Sha256);
+    let base_headers = vec![
+        ("content-digest".to_owned(), digest.wire_value.clone()),
+        ("idempotency-key".to_owned(), idempotency_key.to_owned()),
+        ("x-arkret-wait-for".to_owned(), wait_for.to_owned()),
+    ];
+    let signed_parts = SignedRequestParts {
+        method: method.to_owned(),
+        target_uri: target_uri.to_owned(),
+        authority: authority.to_owned(),
+        path: path.to_owned(),
+        headers: base_headers.clone(),
+        body_digest: Some(digest.wire_value.clone()),
+    };
+    let signed = sign_http_message_for_scenario(
+        &signed_parts,
+        scenario,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        "sig1",
+        key_id,
+        created,
+        &key,
+    )?;
+
+    let verify_case = |req_uri: &str,
+                       req_headers: Vec<(String, String)>,
+                       req_body: &[u8],
+                       conditionals: &[&str],
+                       sig_input: &str,
+                       sig: &str| {
+        let mut all_headers = req_headers;
+        all_headers.push(("signature-input".to_owned(), sig_input.to_owned()));
+        all_headers.push(("signature".to_owned(), sig.to_owned()));
+        let policy = match SignatureVerificationPolicy::for_scenario(scenario, conditionals) {
+            Ok(policy) => policy,
+            Err(_) => return false,
+        };
+        verify_signed_http_message(
+            method,
+            req_uri,
+            authority,
+            path,
+            all_headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str())),
+            req_body,
+            &key.verifying_key(),
+            &policy,
+            created,
+        )
+        .is_ok()
+    };
+
+    if !verify_case(
+        target_uri,
+        base_headers.clone(),
+        body,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        &signed.signature_input_header,
+        &signed.signature_header,
+    ) {
+        bail!("valid route-bound HTTP signature was rejected");
+    }
+
+    // Unsigned idempotency-key / x-arkret-wait-for (signed without declaring them).
+    let partial_signed = sign_http_message_for_scenario(
+        &SignedRequestParts {
+            method: method.to_owned(),
+            target_uri: target_uri.to_owned(),
+            authority: authority.to_owned(),
+            path: path.to_owned(),
+            headers: vec![("content-digest".to_owned(), digest.wire_value.clone())],
+            body_digest: Some(digest.wire_value),
+        },
+        scenario,
+        &["content-digest"],
+        "sig1",
+        key_id,
+        created,
+        &key,
+    )?;
+    if verify_case(
+        target_uri,
+        base_headers.clone(),
+        body,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        &partial_signed.signature_input_header,
+        &partial_signed.signature_header,
+    ) {
+        bail!("unsigned idempotency-key and x-arkret-wait-for were accepted");
+    }
+
+    // Absent Content-Digest with non-empty body.
+    if verify_case(
+        target_uri,
+        vec![
+            ("idempotency-key".to_owned(), idempotency_key.to_owned()),
+            ("x-arkret-wait-for".to_owned(), wait_for.to_owned()),
+        ],
+        body,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        &signed.signature_input_header,
+        &signed.signature_header,
+    ) {
+        bail!("absent Content-Digest with non-empty body was accepted");
+    }
+
+    // @target-uri omitted from Signature-Input.
+    let without_target_uri = signed
+        .signature_input_header
+        .replace("\"@target-uri\" ", "");
+    if verify_case(
+        target_uri,
+        base_headers.clone(),
+        body,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        &without_target_uri,
+        &signed.signature_header,
+    ) {
+        bail!("request missing @target-uri coverage passed verification");
+    }
+
+    // Target URI replaced after signing.
+    if verify_case(
+        "https://service.example.com/_arkret/self/events/replaced",
+        base_headers,
+        body,
+        &["content-digest", "idempotency-key", "x-arkret-wait-for"],
+        &signed.signature_input_header,
+        &signed.signature_header,
+    ) {
+        bail!("replaced @target-uri passed signature verification");
+    }
+    Ok(())
+}
+
 pub fn run_auth_session_proof_fixture_suite() -> Result<()> {
-    validate_auth_session_proof_fixture_metadata(&auth_session_proof_fixture()?)?;
+    run_auth_session_proof_suite().map(|_| ())
+}
+
+pub fn run_auth_session_proof_suite() -> Result<SuiteExecutionResult> {
+    let fixture = auth_session_proof_fixture()?;
     if ALL_AUTH_SESSION_PROOF_VECTOR_IDS.len() != 4 {
         bail!(
             "expected 4 auth session proof vector ids, got {}",
@@ -768,8 +1052,38 @@ pub fn run_auth_session_proof_fixture_suite() -> Result<()> {
     validate_closed_human_session_shapes()?;
     run_session_pop_presentation_vector()?;
     run_session_bare_bearer_rejected_protected_vector()?;
+    run_session_and_device_identity_key_separation_vector()?;
+    run_dpop_target_uri_binding_vector()?;
+    run_http_signature_operation_route_binding_vector()?;
     run_http_signature_freshness_boundaries_vector()?;
-    Ok(())
+
+    let cases = fixture
+        .cases
+        .iter()
+        .map(|entry| {
+            let case_id = required_str(entry, "name")?.to_owned();
+            let assertions = match case_id.as_str() {
+                "session_grant_audience_binding" => 4,
+                "pop_presentation" => 3,
+                "bare_bearer_rejected_protected" => 5,
+                "session_and_device_identity_key_separation" => 2,
+                "dpop_target_uri_binding" => 6,
+                "http_signature_operation_route_binding" => 6,
+                "http_signature_freshness_window_boundaries" => 20,
+                other => bail!("unexpected auth session proof case {other}"),
+            };
+            Ok(CaseExecutionResult {
+                case_id,
+                assertions,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(SuiteExecutionResult {
+        entrypoint: "ak.suite.auth.session_proof.v1",
+        fixture: AUTH_SESSION_PROOF_FIXTURE_FILE,
+        cases,
+    })
 }
 
 #[cfg(test)]

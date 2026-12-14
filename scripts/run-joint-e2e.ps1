@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Drives a joint-services Playwright run for the cotest harness.
 
@@ -112,7 +112,7 @@ param(
     [string]$SavfoxCodexCommand,
     [string]$SavfoxBaseUrl,
     [string]$SavfoxToken = "cotest-savfox-joint-e2e-token-0000000000000001",
-    [string]$ColandNotarySigningKey = "OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk=",
+    [string]$ColandStationSigningKey = "OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk5OTk=",
     [string]$ColandKeyStoreMasterKey = "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c=",
     # Optional exact per-Station internal-channel credentials in
     # `serverN=secret` form. When omitted, the runner creates distinct stable
@@ -163,7 +163,7 @@ param(
     [ValidateSet('arkret_local', 'localhost')][string]$DnsSuffix = 'localhost',
     [ValidateSet("full-mesh", "ordered-candidates")]
     [string]$NetworkShape = "full-mesh",
-    [string]$ColandServer2NotarySigningKey = "ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg=",
+    [string]$ColandServer2StationSigningKey = "ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg=",
     [string]$ColandServer2KeyStoreMasterKey = "ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=",
     [switch]$StartMockIdp,
     [switch]$StartMockEmail,
@@ -3869,7 +3869,7 @@ for ($serverIndex = 3; $serverIndex -le $ServerCount; $serverIndex++) {
         CoauthCommand = $null
         CoauthDatabase = $null
         KeyStoreMasterKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-        NotarySigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+        StationSigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     })
 }
 $allColandBaseUrls = @($ColandBaseUrl, $colandServer2BaseUrl) + @($additionalServers | ForEach-Object { $_.ColandBaseUrl }) | Where-Object { $_ }
@@ -4407,10 +4407,6 @@ try {
                 $InksonRoot,
                 (Join-Path $workspaceRoot "arkret-rust-sdk"),
                 (Join-Path $workspaceRoot "garth"),
-                # `yoface` is intentionally absent: inkson consumes it as a
-                # cargo git dependency, so there is no local checkout whose
-                # mtime could invalidate the bundle. A yoface bump lands here
-                # through inkson's Cargo.lock, which is under $InksonRoot.
                 (Join-Path $workspaceRoot "chime")
             )
         $inksonTestFeaturePresent = Test-BinaryContainsAsciiMarker `
@@ -5089,7 +5085,7 @@ try {
             [Parameter(Mandatory = $true)][string]$CorsAllowOrigin,
             [Parameter(Mandatory = $true)][string]$KeyStoreMasterKey,
             [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$InternalAuthoritySharedSecret,
-            [string]$NotarySigningKey = "",
+            [string]$StationSigningKey = "",
             [string]$FederationPeers = ""
         )
 
@@ -5142,8 +5138,8 @@ try {
             $parts = $FederationPeers -split "\|", 2
             $map.COLAND_FEDERATION_PEERS = Convert-ToContainerReachableUrl $parts[0]
         }
-        if ($NotarySigningKey) {
-            $map.COLAND_NOTARY_SIGNING_KEY = $NotarySigningKey
+        if ($StationSigningKey) {
+            $map.COLAND_STATION_SIGNING_KEY = $StationSigningKey
         }
         return $map
     }
@@ -5164,7 +5160,7 @@ try {
             [Parameter(Mandatory = $true)][string]$CorsAllowOrigin,
             [Parameter(Mandatory = $true)][string]$KeyStoreMasterKey,
             [Parameter(Mandatory = $true)][ValidateNotNullOrEmpty()][string]$InternalAuthoritySharedSecret,
-            [string]$NotarySigningKey = "",
+            [string]$StationSigningKey = "",
             [string]$FederationPeers = ""
         )
         $null = New-Item -ItemType Directory -Force -Path $StateRoot
@@ -5212,8 +5208,8 @@ try {
         if ($FederationPeers) {
             $values.COLAND_FEDERATION_PEERS = $FederationPeers
         }
-        if ($NotarySigningKey) {
-            $values.COLAND_NOTARY_SIGNING_KEY = $NotarySigningKey
+        if ($StationSigningKey) {
+            $values.COLAND_STATION_SIGNING_KEY = $StationSigningKey
         }
         Write-DotEnvFile -Path $ConfigPath -Values $values
         if ($InitializeCustody) {
@@ -5316,7 +5312,7 @@ try {
             CorsAllowOrigin = $colandCorsAllowOrigin
             KeyStoreMasterKey = $ColandKeyStoreMasterKey
             InternalAuthoritySharedSecret = $stationInternalChannelBindingsByName["server1"].InternalAuthoritySharedSecret
-            NotarySigningKey = $ColandNotarySigningKey
+            StationSigningKey = $ColandStationSigningKey
             FederationPeers = $server1Peer
         }
         $ColandCommand = Build-ColandCommand @colandProcessArguments -InitializeCustody
@@ -5348,7 +5344,7 @@ try {
             CorsAllowOrigin = $colandCorsAllowOrigin
             KeyStoreMasterKey = $ColandKeyStoreMasterKey
             InternalAuthoritySharedSecret = $stationInternalChannelBindingsByName["server1"].InternalAuthoritySharedSecret
-            NotarySigningKey = $ColandNotarySigningKey
+            StationSigningKey = $ColandStationSigningKey
             FederationPeers = $server1Peer
         }
         $colandDockerEnv = Build-ColandDockerEnvironment @colandDockerArguments
@@ -5391,7 +5387,7 @@ try {
                 CorsAllowOrigin = $colandServer2CorsAllowOrigin
                 KeyStoreMasterKey = $ColandServer2KeyStoreMasterKey
                 InternalAuthoritySharedSecret = $stationInternalChannelBindingsByName["server2"].InternalAuthoritySharedSecret
-                NotarySigningKey = $ColandServer2NotarySigningKey
+                StationSigningKey = $ColandServer2StationSigningKey
                 FederationPeers = (@($allColandBaseUrls | Where-Object { $_ -ne $colandServer2BaseUrl }) -join ",")
             }
             $colandServer2DockerEnv = Build-ColandDockerEnvironment @colandServer2DockerArguments
@@ -5429,7 +5425,7 @@ try {
                 CorsAllowOrigin = $colandServer2CorsAllowOrigin
                 KeyStoreMasterKey = $ColandServer2KeyStoreMasterKey
                 InternalAuthoritySharedSecret = $stationInternalChannelBindingsByName["server2"].InternalAuthoritySharedSecret
-                NotarySigningKey = $ColandServer2NotarySigningKey
+                StationSigningKey = $ColandServer2StationSigningKey
                 FederationPeers = (@($allColandBaseUrls | Where-Object { $_ -ne $colandServer2BaseUrl }) -join ",")
             }
             $colandServer2Command = Build-ColandCommand @colandServer2ProcessArguments -InitializeCustody
@@ -5463,7 +5459,7 @@ try {
             CorsAllowOrigin = $colandCorsAllowOrigin
             KeyStoreMasterKey = $server.KeyStoreMasterKey
             InternalAuthoritySharedSecret = $stationInternalChannelBindingsByName[$server.Name].InternalAuthoritySharedSecret
-            NotarySigningKey = $server.NotarySigningKey
+            StationSigningKey = $server.StationSigningKey
             FederationPeers = (@($allColandBaseUrls | Where-Object { $_ -ne $server.ColandBaseUrl }) -join ",")
         }
         if ($ColandRuntime -eq "docker") {
@@ -5658,11 +5654,11 @@ try {
         Remove-Item Env:COTEST_REQUIRE_DECISION_RACE -ErrorAction SilentlyContinue
     }
     $env:COTEST_EMBEDDED_WEBVH_REGISTRATION_BEARER = $CoauthEmbeddedWebvhRegistrationBearer
-    if ($ColandNotarySigningKey) {
+    if ($ColandStationSigningKey) {
         # The peer-surface fixtures must sign as the configured service
         # identity. A deterministic development key is only correct when the
         # managed Coland instance also uses that fallback.
-        $env:COTEST_COLAND_SERVICE_SIGNING_KEY = $ColandNotarySigningKey
+        $env:COTEST_COLAND_SERVICE_SIGNING_KEY = $ColandStationSigningKey
     } else {
         Remove-Item Env:COTEST_COLAND_SERVICE_SIGNING_KEY -ErrorAction SilentlyContinue
     }
@@ -5733,12 +5729,12 @@ try {
         Remove-Item Env:COTEST_INKSON_BASE_URL -ErrorAction SilentlyContinue
     }
     $runtimeServers.Clear()
-    $runtimeServers.Add([pscustomobject]@{ Index = 1; Name = "server1"; ColandBaseUrl = $ColandBaseUrl; ColandServiceId = $ColandServiceId; ColandServiceDid = $ColandServiceDid; ColandPort = $colandPort; ColandService = $colandService; ColandDatabase = $ephemeralColandPostgres; CoauthBaseUrl = $CoauthBaseUrl; CoauthPort = $coauthPort; CoauthConfigPath = $coauthConfigPath; InksonBaseUrl = $InksonBaseUrl; SigningKey = $ColandNotarySigningKey })
+    $runtimeServers.Add([pscustomobject]@{ Index = 1; Name = "server1"; ColandBaseUrl = $ColandBaseUrl; ColandServiceId = $ColandServiceId; ColandServiceDid = $ColandServiceDid; ColandPort = $colandPort; ColandService = $colandService; ColandDatabase = $ephemeralColandPostgres; CoauthBaseUrl = $CoauthBaseUrl; CoauthPort = $coauthPort; CoauthConfigPath = $coauthConfigPath; InksonBaseUrl = $InksonBaseUrl; SigningKey = $ColandStationSigningKey })
     if ($multiServer) {
-        $runtimeServers.Add([pscustomobject]@{ Index = 2; Name = "server2"; ColandBaseUrl = $colandServer2BaseUrl; ColandServiceId = $ColandServer2ServiceId; ColandServiceDid = $ColandServer2ServiceDid; ColandPort = $colandServer2Port; ColandService = $colandServer2Service; ColandDatabase = $ephemeralColandServer2Postgres; CoauthBaseUrl = $coauthServer2BaseUrl; CoauthPort = $coauthServer2Port; CoauthConfigPath = $coauthServer2ConfigPath; InksonBaseUrl = $(if ($inksonServer2BaseUrl) { $inksonServer2BaseUrl } else { $InksonBaseUrl }); SigningKey = $ColandServer2NotarySigningKey })
+        $runtimeServers.Add([pscustomobject]@{ Index = 2; Name = "server2"; ColandBaseUrl = $colandServer2BaseUrl; ColandServiceId = $ColandServer2ServiceId; ColandServiceDid = $ColandServer2ServiceDid; ColandPort = $colandServer2Port; ColandService = $colandServer2Service; ColandDatabase = $ephemeralColandServer2Postgres; CoauthBaseUrl = $coauthServer2BaseUrl; CoauthPort = $coauthServer2Port; CoauthConfigPath = $coauthServer2ConfigPath; InksonBaseUrl = $(if ($inksonServer2BaseUrl) { $inksonServer2BaseUrl } else { $InksonBaseUrl }); SigningKey = $ColandServer2StationSigningKey })
     }
     foreach ($server in $additionalServers) {
-        $runtimeServers.Add([pscustomobject]@{ Index = $server.Index; Name = $server.Name; ColandBaseUrl = $server.ColandBaseUrl; ColandServiceId = $server.ColandServiceId; ColandServiceDid = $server.ColandServiceDid; ColandPort = $server.ColandPort; ColandService = $server.ColandService; ColandDatabase = $server.ColandDatabase; CoauthBaseUrl = $server.CoauthBaseUrl; CoauthPort = $server.CoauthPort; CoauthConfigPath = $server.CoauthConfigPath; InksonBaseUrl = $InksonBaseUrl; SigningKey = $server.NotarySigningKey })
+        $runtimeServers.Add([pscustomobject]@{ Index = $server.Index; Name = $server.Name; ColandBaseUrl = $server.ColandBaseUrl; ColandServiceId = $server.ColandServiceId; ColandServiceDid = $server.ColandServiceDid; ColandPort = $server.ColandPort; ColandService = $server.ColandService; ColandDatabase = $server.ColandDatabase; CoauthBaseUrl = $server.CoauthBaseUrl; CoauthPort = $server.CoauthPort; CoauthConfigPath = $server.CoauthConfigPath; InksonBaseUrl = $InksonBaseUrl; SigningKey = $server.StationSigningKey })
     }
     foreach ($server in $runtimeServers) {
         $colandStoragePrefix = if ($server.Index -eq 1) { "coland" } else { "coland-$($server.Name)" }
@@ -5868,11 +5864,11 @@ try {
         # COLAND_OAUTH_CLIENT_ID in the generated coland config). Surfaced to e2e so
         # oidc_login_chain.rs can assert /_arkret/describe advertises it.
         $env:COTEST_OIDC_CLIENT_ID = $CoauthOAuthClientId
-        # The notary signing seed this run configured coland with. A Rust
-        # scenario attaching to this deployment cannot derive the notary
-        # descriptor from `/_arkret/describe` — the seed is the operator's — so
+        # The station signing seed this run configured coland with. A Rust
+        # scenario attaching to this deployment cannot derive the station signing
+        # key from `/_arkret/describe` — the seed is the operator's — so
         # it has to be told which key the runner chose.
-        $env:COTEST_COLAND_NOTARY_SIGNING_KEY = $ColandNotarySigningKey
+        $env:COTEST_COLAND_STATION_SIGNING_KEY = $ColandStationSigningKey
         $env:COTEST_CLIENT_KIND = $ClientKind
         # Anti-false-green: coauth is up, so the crown-jewel cross-member paths
         # (MLS decrypt, cross-member kanban, multi-profile) MUST run. This flag
@@ -5895,7 +5891,7 @@ try {
         Remove-Item Env:COTEST_COAUTH_BASE_URL -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_COAUTH_SERVICE_ID -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_OIDC_CLIENT_ID -ErrorAction SilentlyContinue
-        Remove-Item Env:COTEST_COLAND_NOTARY_SIGNING_KEY -ErrorAction SilentlyContinue
+        Remove-Item Env:COTEST_COLAND_STATION_SIGNING_KEY -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_CLIENT_KIND -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REQUIRE_JOINT_STACK -ErrorAction SilentlyContinue
         Remove-Item Env:COTEST_REAL_OIDC_LOGIN -ErrorAction SilentlyContinue

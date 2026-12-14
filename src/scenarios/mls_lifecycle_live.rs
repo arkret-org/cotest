@@ -1152,7 +1152,7 @@ async fn run_lifecycle(
                 crate::harness::test_service_signing_key("consent-accepted-roster-rotation");
             group
                 .server_mut(0)
-                .restart_external_process_with_notary_signing_key(&seed)
+                .restart_external_process_with_station_signing_key(&seed)
                 .await?;
             observer.after_station_restart(&bob).await?;
         }

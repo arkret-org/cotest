@@ -211,7 +211,10 @@ pub(super) async fn join_and_publish(
     strand: arkret_wire::StrandId,
     actions: Vec<&str>,
 ) -> Result<()> {
-    let ScopeRef::Sidecar { sidecar_id } = &genesis.scope_ref else {
+    let ScopeRef::Realm {
+        realm_id: sidecar_id,
+    } = &genesis.scope_ref
+    else {
         bail!("expected Sidecar genesis");
     };
     let own = agent
@@ -220,7 +223,7 @@ pub(super) async fn join_and_publish(
         .own_station_result_client()?
         .context("issued Agent own-Station binding")?;
     let query = SidecarBackupPrepareQuery {
-        realm_id: arkret_wire::RealmId::from_event_id(&sidecar_id.event_id()),
+        realm_id: sidecar_id.clone(),
     };
     ensure!(
         matches!(
@@ -367,10 +370,7 @@ async fn run(
     (enrollment, strand): (Event, arkret_wire::StrandId),
 ) -> Result<()> {
     let scope = state.event.scope_ref.clone();
-    let ScopeRef::Sidecar {
-        sidecar_id: sidecar,
-    } = &scope
-    else {
+    let ScopeRef::Realm { realm_id: sidecar } = &scope else {
         bail!("expected Sidecar");
     };
     let runtime = &agent.runtime;
@@ -379,7 +379,7 @@ async fn run(
         .own_station_result_client()?
         .context("issued Agent host binding")?;
     let query = SidecarBackupPrepareQuery {
-        realm_id: arkret_wire::RealmId::from_event_id(&sidecar.event_id()),
+        realm_id: sidecar.clone(),
     };
     let basis = heap_future(|| {
         crate::harness::content::root_context(runtime, &receiver, &state.event.event_id)

@@ -475,7 +475,7 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
         serde_json::from_value(evidence["response"].clone())?;
     ensure!(
         envelope.proof.kind == "detached_jws"
-            && envelope.proof.kid == format!("{}#notary-key", directory.service_id)
+            && envelope.proof.kid == format!("{}#station-signing", directory.service_id)
             && payload.issuer_id == directory.service_id
             && payload.audience_hint.as_ref() == Some(&directory.service_id)
             && payload.blob_ref.as_str()
@@ -497,7 +497,7 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
     let did =
         arkret_identity::verification_method_did(directory.proof.0.verification_method.as_str())?;
     let method =
-        arkret_wire::DidUrl::new(format!("{did}#notary-key")).map_err(anyhow::Error::msg)?;
+        arkret_wire::DidUrl::new(format!("{did}#station-signing")).map_err(anyhow::Error::msg)?;
     let key = native_station_key(observations, &method, payload.issued_at)?;
     arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
         &envelope.proof.jws,

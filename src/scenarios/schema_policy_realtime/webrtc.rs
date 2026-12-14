@@ -118,10 +118,10 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         ice["signature"]["kid"]
             .as_str()
             .unwrap()
-            // coland signs the ICE config with the service's notary key
-            // (`<service_id>#notary-key`); the spec allows any `#<key-id>`
+            // coland signs the ICE config with the Station signing key
+            // (`<service_id>#station-signing`); the spec allows any `#<key-id>`
             // fragment (media-ice-configuration-response-body.schema.json `kid`).
-            .ends_with("#notary-key")
+            .ends_with("#station-signing")
     );
 
     let ice_servers = ice["ice_servers"].as_array().unwrap();
@@ -171,7 +171,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         server.service_did().clone(),
     )])?
     .with_keys([(
-        format!("{}#notary-key", server.service_did()),
+        format!("{}#station-signing", server.service_did()),
         key.verifying_key(),
     )])?;
     let mut tags = std::collections::BTreeSet::new();

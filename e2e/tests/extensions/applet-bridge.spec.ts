@@ -2651,7 +2651,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
         wrongTarget.basis as Record<string, unknown>
       ).target_station_id = projectDidToCoreId(alternatePrincipalDid);
       const wrongTargetProof = wrongTarget.proof as Record<string, unknown>;
-      wrongTargetProof.verification_method = `${alternatePrincipalDid}#notary-key`;
+      wrongTargetProof.verification_method = `${alternatePrincipalDid}#station-signing`;
       wrongTargetProof.payload_digest = canonicalHash(
         authoringRequestUnsigned(wrongTarget),
       );

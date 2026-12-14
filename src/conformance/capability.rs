@@ -110,7 +110,7 @@ fn synth_target(alphabet: &Alphabet, len: usize) -> String {
         Alphabet::Ascii => "a",
         // U+1F33F "Herb" — 4-byte UTF-8, exercises multi-byte indexing.
         Alphabet::Emoji => "\u{1F33F}",
-        // U+4E2D "中" — 3-byte UTF-8, exercises the CJK plane.
+        // U+4E2D (CJK ideograph) — 3-byte UTF-8, exercises the CJK plane.
         Alphabet::Cjk => "\u{4E2D}",
         Alphabet::Mixed => "a\u{1F33F}\u{4E2D}",
         // U+0007 BEL — must be rejected even at length > 0.

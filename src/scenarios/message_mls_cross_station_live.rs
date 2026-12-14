@@ -828,7 +828,7 @@ async fn run_at_two_stations_inner(
                 crate::harness::test_service_signing_key("consent-cross-station-roster-rotation");
             group
                 .server_mut(1)
-                .restart_external_process_with_notary_signing_key(&seed)
+                .restart_external_process_with_station_signing_key(&seed)
                 .await?;
             group.server_mut(0).restart_external_process().await?;
             observer.after_station_restart(&bob).await?;

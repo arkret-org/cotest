@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, anyhow, ensure};
 use arkret::{
     DidCoreId, EventId, Hash, MlsGovernanceBindingPayload, RealmId, ScopeRef, Sidecar,
-    SidecarEventExchangeBinding, SidecarExchangeControl, SidecarExchangeProjection, SidecarId,
+    SidecarEventExchangeBinding, SidecarExchangeControl, SidecarExchangeProjection,
     SidecarViewState,
 };
 use arkret_models_collaboration::events_payloads::{
@@ -75,8 +75,8 @@ fn realm_id() -> RealmId {
     RealmId::from_event_id(&event_id(1))
 }
 
-fn sidecar_id() -> SidecarId {
-    SidecarId::from_event_id(&event_id(2))
+fn sidecar_realm_id() -> RealmId {
+    RealmId::from_event_id(&event_id(2))
 }
 
 fn account() -> Value {
@@ -240,7 +240,7 @@ fn run_sidecar_view_state_fixture() -> Result<()> {
 pub fn run_sidecar_mls_bootstrap_binding_vector() -> Result<()> {
     let digest: Hash = serde_json::from_value(json!(format!("sha256:{}", "cd".repeat(32))))?;
     let binding =
-        MlsGovernanceBindingPayload::sidecar(sidecar_id(), None, 0, 0, 0, digest.clone())?;
+        MlsGovernanceBindingPayload::sidecar(sidecar_realm_id(), None, 0, 0, 0, digest.clone())?;
     let bytes = binding.to_deterministic_cbor()?;
     let decoded = MlsGovernanceBindingPayload::from_deterministic_cbor(&bytes)?;
     ensure!(

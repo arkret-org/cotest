@@ -50,14 +50,14 @@ $processArguments = @{
     MetricsPort = 9001; LogFile = (Join-Path $testDirectory "trace.log")
     CorsAllowOrigin = "https://inkson.joint.example"; KeyStoreMasterKey = "test-key"
     InternalAuthoritySharedSecret = "test-introspection-server1"
-    NotarySigningKey = ""; FederationPeers = ""
+    StationSigningKey = ""; FederationPeers = ""
 }
 $dockerArguments = @{
     BaseUrl = $processArguments.BaseUrl; DatabaseUrl = $processArguments.DatabaseUrl
     MetricsPort = 9001; LogFileName = "trace.log"
     CorsAllowOrigin = $processArguments.CorsAllowOrigin; KeyStoreMasterKey = "test-key"
     InternalAuthoritySharedSecret = "test-introspection-server1"
-    NotarySigningKey = ""; FederationPeers = ""
+    StationSigningKey = ""; FederationPeers = ""
 }
 try {
     # A failed run must retire its child services, not just their shell parent.

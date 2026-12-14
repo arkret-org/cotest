@@ -270,7 +270,7 @@ pub async fn run_federation_revoked_service_key_replay_live() -> Result<()> {
     fixture
         .group
         .server_mut(0)
-        .restart_external_process_with_notary_signing_key(&new_seed)
+        .restart_external_process_with_station_signing_key(&new_seed)
         .await?;
     let new_key = current_federation_key(fixture.group.server(0)).await?;
     ensure!(

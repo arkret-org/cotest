@@ -17,6 +17,14 @@ fn offline_live_stack_report_marks_unconfigured_services_explicitly() -> Result<
             .iter()
             .all(|entry| entry.status == "skipped" && entry.reason.is_some())
     );
+    let gate = report
+        .profile_gate
+        .as_ref()
+        .expect("offline certification report must include profile_gate");
+    assert!(
+        !gate.entries.iter().any(|entry| entry.status == "certified"),
+        "offline static profile_gate must never mark any entry certified"
+    );
 
     let json =
         cotest::scenarios::certification_report::render_stack_certification_report_json(&report)?;

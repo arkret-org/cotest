@@ -197,15 +197,15 @@ fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<
         .filter_map(|stream| stream.stream_ref.realm_id())
         .collect::<std::collections::BTreeSet<_>>();
     ensure!(
-        realm_ids.len() == 2,
-        "the fixture's independent streams must cover two Realms"
+        realm_ids.len() == 3,
+        "the fixture's independent streams must cover three Realms"
     );
 
     let mut kinds = std::collections::BTreeSet::new();
     for stream in streams {
         kinds.insert(match stream.stream_ref {
             StreamRef::Realm { .. } => "realm",
-            StreamRef::Sidecar { .. } => "sidecar",
+            StreamRef::RealmControl { .. } => "realm_control",
             _ => bail!("the fixture declared an unknown commit stream kind"),
         });
         ensure!(
@@ -217,8 +217,8 @@ fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<
         );
     }
     ensure!(
-        kinds.len() == 2,
-        "Realm and Sidecar streams must both be present"
+        kinds.contains("realm"),
+        "Realm streams must be present"
     );
 
     // A global sequence would make the three position-0 commits collide. Every

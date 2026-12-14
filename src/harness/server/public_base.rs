@@ -93,7 +93,7 @@ impl ArkretServer {
         command
             .env_remove("DATABASE_URL")
             .env("COLAND_PUBLIC_BASE_URL", self.base_url.as_str())
-            .env("COLAND_NOTARY_SIGNING_KEY", &config.notary_signing_key)
+            .env("COLAND_STATION_SIGNING_KEY", &config.station_signing_key)
             .env("COLAND_TRUST_DOMAIN", self.trust_domain.as_str())
             .env("COLAND_DEVELOPMENT_MODE", "1")
             .env("COLAND_OBJECT_STORAGE_LOCAL_ROOT", blob.join("objects"))

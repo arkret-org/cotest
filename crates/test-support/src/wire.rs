@@ -390,7 +390,7 @@ mod realm_actor_fixture_tests {
             .unwrap();
         let station_did = Did::new("did:web:station.example").unwrap();
         let station_id = project_did_to_core_id(&station_did).unwrap();
-        let station_method = DidUrl::new("did:web:station.example#notary-key").unwrap();
+        let station_method = DidUrl::new("did:web:station.example#station-signing").unwrap();
         let key = SigningKey::from_bytes(&[40; 32]);
         let signer = arkret_signatures::Ed25519PayloadSigner::new(
             key.clone(),

@@ -11,10 +11,10 @@ pub(super) async fn assert_hidden_scans(
         arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0xe7; 32]);
     for stream in streams {
         let missing = match stream {
-            StreamRef::Sidecar { .. } => StreamRef::Sidecar {
-                sidecar_id: arkret_wire::SidecarId::from_event_id(&unknown),
+            StreamRef::Realm { .. } => StreamRef::Realm {
+                realm_id: arkret_wire::RealmId::from_event_id(&unknown),
             },
-            _ => bail!("private scan requires a Sidecar"),
+            _ => bail!("private scan requires a Realm stream"),
         };
         for peer in [false, true] {
             let mut failures = Vec::new();

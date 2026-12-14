@@ -79,7 +79,7 @@ async fn the_harness_builds_a_client_from_the_canonical_chain() -> Result<()> {
     let client_id = required_env("COTEST_OIDC_CLIENT_ID");
     let server = ArkretServer::attach(
         &endpoints.coland_base_url,
-        &required_env("COTEST_COLAND_NOTARY_SIGNING_KEY"),
+        &required_env("COTEST_COLAND_STATION_SIGNING_KEY"),
         Some(std::path::Path::new(&required_env(
             "COTEST_RUN_SCOPED_CA_PEM",
         ))),

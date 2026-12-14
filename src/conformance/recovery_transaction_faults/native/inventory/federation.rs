@@ -216,8 +216,8 @@ async fn old_sidecar(
             && view.sidecar.controller_account_id == member.account
     );
     let realm = view.sidecar.source_realm_id;
-    let scope = ScopeRef::Sidecar {
-        sidecar_id: accepted.clone(),
+    let scope = ScopeRef::Realm {
+        realm_id: accepted.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
         accepted,

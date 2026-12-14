@@ -256,7 +256,7 @@ struct ExternalRestartConfig {
     bin_path: PathBuf,
     bind: String,
     metrics_bind: String,
-    notary_signing_key: String,
+    station_signing_key: String,
     name: String,
     extra_env: Vec<(String, String)>,
 }
@@ -287,7 +287,7 @@ enum SutRuntimeMode {
 }
 
 pub(crate) fn test_service_signing_key(name: &str) -> (String, [u8; 32]) {
-    let digest = Sha256::digest(format!("cotest:notary:{name}").as_bytes());
+    let digest = Sha256::digest(format!("cotest:station-signing:{name}").as_bytes());
     let mut seed = [0_u8; 32];
     seed.copy_from_slice(&digest);
     (BASE64_STANDARD.encode(seed), seed)
@@ -352,13 +352,13 @@ impl ArkretServer {
     /// the worker never stops what it did not start.
     ///
     /// The identity comes from the Station's own `/_arkret/describe`, never
-    /// from configuration. The notary signing seed cannot: it is the deployment
+    /// from configuration. The station signing seed cannot: it is the deployment
     /// operator's, and a scenario that needs to author authority-signed Commits must
     /// be told which key the runner configured. `run-joint-e2e.ps1` exports it
-    /// as `COTEST_COLAND_NOTARY_SIGNING_KEY`.
+    /// as `COTEST_COLAND_STATION_SIGNING_KEY`.
     pub async fn attach(
         base_url: &str,
-        _notary_signing_key_b64: &str,
+        _station_signing_key_b64: &str,
         ca_pem_path: Option<&Path>,
     ) -> Result<Self> {
         let base_url = Url::parse(base_url)
@@ -734,7 +734,7 @@ impl ArkretServer {
         let metrics_bind = format!("127.0.0.1:{}", metrics_port.port());
         let metrics_bind_for_handle = metrics_bind.clone();
         let base_url = Url::parse(&format!("https://127.0.0.1:{}/", port.port()))?;
-        let (notary_signing_key, _) = test_service_signing_key(name);
+        let (station_signing_key, _) = test_service_signing_key(name);
         let blob_root = std::env::temp_dir().join(format!("cotest-{name}-{}-blobs", port.port()));
         let _ = fs::remove_dir_all(&blob_root);
         fs::create_dir_all(&blob_root)?;
@@ -751,7 +751,7 @@ impl ArkretServer {
             .arg(&bind)
             .env_remove("DATABASE_URL")
             .env("COLAND_PUBLIC_BASE_URL", base_url.as_str())
-            .env("COLAND_NOTARY_SIGNING_KEY", &notary_signing_key)
+            .env("COLAND_STATION_SIGNING_KEY", &station_signing_key)
             .env("COLAND_METRICS_BIND", &metrics_bind)
             .env("COLAND_DEVELOPMENT_MODE", "1")
             .env("COLAND_FIRST_PROVISIONING", "1")
@@ -846,7 +846,7 @@ impl ArkretServer {
                 bin_path: bin_path.to_owned(),
                 bind,
                 metrics_bind,
-                notary_signing_key,
+                station_signing_key,
                 name: name.to_owned(),
                 extra_env: extra_env
                     .iter()
@@ -893,7 +893,7 @@ impl ArkretServer {
         let container_port = sut_container_port();
         let alias = sanitize_runtime_name(name);
         let base_url = Url::parse(&format!("http://127.0.0.1:{}/", host_port.port()))?;
-        let (notary_signing_key, _) = test_service_signing_key(name);
+        let (station_signing_key, _) = test_service_signing_key(name);
         let public_base_url = if docker_network.is_some() {
             format!("http://{alias}:{container_port}/")
         } else {
@@ -933,7 +933,7 @@ impl ArkretServer {
             .arg("--env")
             .arg(format!("COLAND_PUBLIC_BASE_URL={public_base_url}"))
             .arg("--env")
-            .arg(format!("COLAND_NOTARY_SIGNING_KEY={}", notary_signing_key))
+            .arg(format!("COLAND_STATION_SIGNING_KEY={}", station_signing_key))
             .arg("--env")
             .arg("COLAND_DEVELOPMENT_MODE=1")
             .arg("--env")
@@ -1111,7 +1111,7 @@ impl ArkretServer {
         self.http_client.clone()
     }
 
-    /// The Ed25519 key this harness configured as the Station's notary and
+    /// The Ed25519 key this harness configured as the Station signing and
     /// federation signing key. Only a Station the harness spawned has one.
     pub fn federation_signing_key(&self) -> Result<ed25519_dalek::SigningKey> {
         let config = self
@@ -1119,9 +1119,9 @@ impl ArkretServer {
             .as_ref()
             .context("only a harness-spawned Station has a known federation key")?;
         let seed: [u8; 32] = BASE64_STANDARD
-            .decode(&config.notary_signing_key)?
+            .decode(&config.station_signing_key)?
             .try_into()
-            .map_err(|_| anyhow!("the harness notary seed is not 32 bytes"))?;
+            .map_err(|_| anyhow!("the harness station signing seed is not 32 bytes"))?;
         Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
     }
 
@@ -1366,7 +1366,7 @@ impl ArkretServer {
             .arg(&config.bind)
             .env_remove("DATABASE_URL")
             .env("COLAND_PUBLIC_BASE_URL", self.base_url.as_str())
-            .env("COLAND_NOTARY_SIGNING_KEY", &config.notary_signing_key)
+            .env("COLAND_STATION_SIGNING_KEY", &config.station_signing_key)
             .env("COLAND_METRICS_BIND", &config.metrics_bind)
             .env("COLAND_DEVELOPMENT_MODE", "1")
             .env("COLAND_FIRST_PROVISIONING", "1")
@@ -1611,7 +1611,7 @@ impl ArkretServer {
 
     /// Restart an owned Coland process with a new explicit service assertion
     /// seed while retaining its database, KeyStore, DID, endpoints, and peers.
-    pub async fn restart_external_process_with_notary_signing_key(
+    pub async fn restart_external_process_with_station_signing_key(
         &mut self,
         signing_key_base64: &str,
     ) -> Result<()> {
@@ -1620,7 +1620,7 @@ impl ArkretServer {
             .external_restart
             .as_mut()
             .context("Coland signer rotation requires the external-binary harness")?;
-        config.notary_signing_key = signing_key_base64.to_owned();
+        config.station_signing_key = signing_key_base64.to_owned();
         self.start_external_process().await
     }
 

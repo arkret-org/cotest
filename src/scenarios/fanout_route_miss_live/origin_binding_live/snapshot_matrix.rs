@@ -27,8 +27,8 @@ fn assert_hidden_private_stream(snapshot: &RealmStateSnapshot, stream: &StreamRe
         "hidden private stream disclosed its floor"
     );
     let id = match stream {
-        StreamRef::Sidecar { sidecar_id, .. } => sidecar_id.as_str(),
-        _ => bail!("private-scope assertion needs a Sidecar"),
+        StreamRef::Realm { realm_id, .. } => realm_id.as_str(),
+        _ => bail!("private-scope assertion needs a Realm"),
     };
     ensure!(
         !serde_json::to_string(snapshot)?.contains(id),
@@ -47,7 +47,9 @@ async fn private_sidecar(
         client, account, realm, &strand,
     )
     .await?;
-    Ok(StreamRef::Sidecar { sidecar_id })
+    Ok(StreamRef::Realm {
+        realm_id: sidecar_id,
+    })
 }
 
 pub async fn run() -> Result<()> {

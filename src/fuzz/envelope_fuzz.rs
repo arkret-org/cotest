@@ -53,9 +53,9 @@ pub struct FuzzEventInput {
     pub semantic_refs: Vec<ArbRefValue>,
     pub payload: ArbValue,
     pub producer_proof: Option<ArbValue>,
-    /// A signed `scope_ref` is required on every v1 Event; a Sidecar scope
-    /// exercises the second variant of the enum.
-    pub scope_sidecar_id: Option<String>,
+    /// A signed `scope_ref` is required on every v1 Event; `realm_control`
+    /// exercises another variant of the enum.
+    pub scope_control_realm_id: Option<String>,
 }
 
 #[derive(Debug, Arbitrary)]
@@ -67,11 +67,10 @@ pub struct ArbRefValue {
 
 impl FuzzEventInput {
     fn to_json(&self) -> Value {
-        let scope_ref = match &self.scope_sidecar_id {
-            Some(sidecar_id) => json!({
-                "kind": "sidecar",
-                "realm_id": self.realm_id,
-                "sidecar_id": sidecar_id,
+        let scope_ref = match &self.scope_control_realm_id {
+            Some(realm_id) => json!({
+                "kind": "realm_control",
+                "realm_id": realm_id,
             }),
             None => json!({ "kind": "realm", "realm_id": self.realm_id }),
         };
@@ -131,7 +130,7 @@ pub fn fuzz_event_envelope(data: &[u8]) -> Result<(), String> {
 #[derive(Debug, Arbitrary)]
 pub struct FuzzSignalInput {
     pub realm_id: String,
-    pub sidecar_id: Option<String>,
+    pub control_realm_id: Option<String>,
     pub sender_actor_id: String,
     pub sender_device_id: String,
     pub signal_class: ArbSignalClass,
@@ -172,11 +171,10 @@ impl ArbSignalClass {
 
 impl FuzzSignalInput {
     fn to_json(&self) -> Value {
-        let scope_ref = match &self.sidecar_id {
-            Some(sidecar_id) => json!({
-                "kind": "sidecar",
-                "realm_id": self.realm_id,
-                "sidecar_id": sidecar_id,
+        let scope_ref = match &self.control_realm_id {
+            Some(realm_id) => json!({
+                "kind": "realm_control",
+                "realm_id": realm_id,
             }),
             None => json!({ "kind": "realm", "realm_id": self.realm_id }),
         };

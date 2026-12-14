@@ -267,7 +267,7 @@ async fn run_with_options(
         .await?;
     let create = request.create_event.clone();
     let attach = request.main_strand_event.clone();
-    let sidecar_id = arkret_wire::SidecarId::from_event_id(&create.event_id);
+    let sidecar_id = arkret_wire::RealmId::from_event_id(&create.event_id);
     let accepted = controller
         .client
         .sdk()
@@ -308,7 +308,9 @@ async fn run_with_options(
         SidecarEnsureResponseBody::Duplicate { .. }
     ));
     let project = realm.clone();
-    let stream = StreamRef::Sidecar { sidecar_id };
+    let stream = StreamRef::Realm {
+        realm_id: sidecar_id.clone(),
+    };
     let owner_snapshot = controller
         .client
         .sdk()
@@ -332,7 +334,7 @@ async fn run_with_options(
         !outsider_snapshot
             .visible_stream_heads
             .iter()
-            .any(|head| matches!(head.stream_ref, StreamRef::Sidecar { .. })),
+            .any(|head| matches!(&head.stream_ref, StreamRef::Realm { realm_id } if *realm_id == sidecar_id)),
         "another Realm member received private native inventory"
     );
     ensure!(
@@ -414,7 +416,7 @@ async fn run_with_options(
     // Activate a real native OpenMLS group after proving the plaintext
     // context unit alone never claims MLS readiness.
     let sidecar = match &stream {
-        StreamRef::Sidecar { sidecar_id, .. } => sidecar_id.clone(),
+        StreamRef::Realm { realm_id, .. } => realm_id.clone(),
         _ => unreachable!(),
     };
     if let Some(agent) = &agent {
@@ -428,8 +430,8 @@ async fn run_with_options(
         .await?;
     }
     let view = controller.client.sdk().sidecar_get(&sidecar).await?;
-    let scope = arkret_wire::ScopeRef::Sidecar {
-        sidecar_id: sidecar.clone(),
+    let scope = arkret_wire::ScopeRef::Realm {
+        realm_id: sidecar.clone(),
     };
     let binding = arkret::MlsGovernanceBindingPayload::sidecar(
         sidecar.clone(),
@@ -677,7 +679,10 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
         accepted: &arkret_wire::CommittedEventFullView,
         durable_state_path: &std::path::Path,
     ) -> Result<()> {
-        let arkret_wire::ScopeRef::Sidecar { sidecar_id } = &accepted.event.scope_ref else {
+        let arkret_wire::ScopeRef::Realm {
+            realm_id: sidecar_id,
+        } = &accepted.event.scope_ref
+        else {
             bail!("accepted Sidecar Add required")
         };
         let view = controller.client.sdk().sidecar_get(sidecar_id).await?;

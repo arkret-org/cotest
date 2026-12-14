@@ -173,7 +173,7 @@ pub(super) fn provider_sdk(
             server.service_id().clone(),
             arkret_wire::MimiUri::new(provider).map_err(anyhow::Error::msg)?,
             arkret_http_client::HttpMessageSigner::new(
-                format!("{}#notary-key", server.service_did()),
+                format!("{}#station-signing", server.service_did()),
                 server.federation_signing_key()?,
             ),
         )
@@ -291,7 +291,7 @@ pub(crate) async fn signed_post_from(
             Some("future_window") => 61,
             _ => 0,
         };
-    let keyid = format!("{}#notary-key", source.service_did());
+    let keyid = format!("{}#station-signing", source.service_did());
     let input = format!(
         "{};created={now};expires={};keyid=\"{keyid}\";alg=\"ed25519\"",
         format_signature_input_component_list("sig1", &covered)?,
@@ -612,8 +612,8 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
             let mutation = mutation.to_owned();
             // Retain the owning Realm required by the database constraint while
             // substituting a different effective scope and derived MLS group.
-            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Sidecar {
-                sidecar_id: arkret_wire::SidecarId::from_event_id(&genesis.event_id),
+            let replacement_scope = serde_json::to_value(arkret_wire::ScopeRef::Realm {
+                realm_id: arkret_wire::RealmId::from_event_id(&genesis.event_id),
             })?;
             Some(
                 tokio::task::spawn_blocking(move || -> Result<(Value, Vec<u8>)> {

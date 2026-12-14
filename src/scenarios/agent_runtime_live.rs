@@ -434,11 +434,7 @@ impl AgentRuntimeSession {
         payload: serde_json::Value,
         semantic_refs: Vec<arkret_wire::SemanticRef>,
     ) -> Result<Event> {
-        let suite = match &scope {
-            ScopeRef::Sidecar { sidecar_id } => sidecar_id.digest_suite_code(),
-            _ => scope.require_realm_id()?.digest_suite_code(),
-        }
-        .digest_suite();
+        let suite = scope.require_realm_id()?.digest_suite_code().digest_suite();
         let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
             kind.as_str(),
             scope,

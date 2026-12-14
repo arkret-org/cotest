@@ -824,7 +824,7 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
     let (new_seed_base64, _) = test_service_signing_key("contact-signer-rotation-new");
     group
         .server_mut(0)
-        .restart_external_process_with_notary_signing_key(&new_seed_base64)
+        .restart_external_process_with_station_signing_key(&new_seed_base64)
         .await?;
     let history = service_webvh_history(group.server(0)).await?;
     ensure!(

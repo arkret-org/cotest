@@ -1,5 +1,5 @@
 //! Cross-Station MLS Welcomes (`zh/crypto-media/encryption-and-audit.md` §2.2
-//! "跨站 recipient", `zh/crypto-media/device-lifecycle.md` §9.2.3,
+//! "cross-station recipient", `zh/crypto-media/device-lifecycle.md` §9.2.3,
 //! `ak.vector.mls.cross_station_welcome_replication.v1`).
 //!
 //! Against two live Colands with separate PostgreSQL databases, Alice's Realm
@@ -1418,7 +1418,7 @@ async fn roster_authority_http_round_trip(
     );
     let (_, governance_seed) = test_service_signing_key(&format!("{GROUP}-0"));
     let governance_key = ed25519_dalek::SigningKey::from_bytes(&governance_seed);
-    let method = format!("{}#notary-key", governance.service_did());
+    let method = format!("{}#station-signing", governance.service_did());
     for page in [&self_page, &peer_page] {
         page.manifest.validate_for_request(&peer_request)?;
         arkret_signatures::keypackages::verify_keypackage_signing_input(

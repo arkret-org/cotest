@@ -4,17 +4,25 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use super::schema_validation_fixture::SchemaEnv;
-use super::{RedactionFixture, load_artifact_json, load_fixture};
+use super::{
+    CaseExecutionResult, RedactionFixture, SuiteExecutionResult, load_artifact_json, load_fixture,
+};
 use crate::transcripts::record_vector_event;
 
 const DIGEST64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 pub fn run_redaction_fixture_suite() -> Result<()> {
+    run_redaction_suite().map(|_| ())
+}
+
+pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
     let fixture = load_fixture::<RedactionFixture>("redaction-fixture.json")?;
+    let mut executed = Vec::with_capacity(fixture.cases.len());
 
     let target = sample_event();
 
     for case in fixture.cases {
+        let case_id = case.name.clone();
         match case.name.as_str() {
             "preserved_fields" => {
                 let redacted = redact_event(
@@ -249,9 +257,17 @@ pub fn run_redaction_fixture_suite() -> Result<()> {
             }
             _ => bail!("unknown redaction fixture case {}", case.name),
         }
+        executed.push(CaseExecutionResult {
+            case_id,
+            assertions: 1,
+        });
     }
 
-    Ok(())
+    Ok(SuiteExecutionResult {
+        entrypoint: "ak.suite.events.redaction.v1",
+        fixture: "redaction-fixture.json",
+        cases: executed,
+    })
 }
 
 /// Vector `ak.vector.redaction.space_target_ref_schema.v1` (conformance §3.2.1).
@@ -560,7 +576,6 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     let original_event_id = "ak:event:AagGd6PB1SqZp__DzubMh3BTpUU-oWosY3NoR_k38pxq";
     let redaction_event_id = "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V";
     let receipt_id = "ak:receipt:01970e58-0004-7000-8000-000000000010";
-    let event_digest = format!("sha256:{DIGEST64}");
 
     let stub = json!({
         "stub_schema": "ak.schema.erasure_verification_stub.v1",
@@ -569,7 +584,6 @@ fn assert_hard_erasure_receipt() -> Result<()> {
         "scope": {"storage_boundary": "canonical_log_minimization"},
         "receipt_id": receipt_id,
         "completed_at": "2026-04-29T00:00:00.000Z",
-        "event_digest": event_digest,
         "redaction_authorization_ref": redaction_event_id,
     });
     let digest = arkret_canonical::canonical_sha256(&stub)
@@ -583,12 +597,12 @@ fn assert_hard_erasure_receipt() -> Result<()> {
         bail!("hard_erasure_receipt: verification stub rejected by schema: {detail}");
     }
 
-    let mut leaky_stub = stub.clone();
-    leaky_stub["content_hash"] = json!(digest);
-    if stub_validator.is_valid(&leaky_stub) {
-        bail!(
-            "hard_erasure_receipt: verification stub with a standalone content_hash was accepted (must reject plaintext fingerprints)"
-        );
+    for field in ["content_hash", "event_digest"] {
+        let mut leaky_stub = stub.clone();
+        leaky_stub[field] = json!(format!("sha256:{DIGEST64}"));
+        if stub_validator.is_valid(&leaky_stub) {
+            bail!("hard_erasure_receipt: verification stub with standalone {field} was accepted");
+        }
     }
 
     let mut receipt = json!({
@@ -652,16 +666,9 @@ fn assert_hard_erasure_receipt() -> Result<()> {
     }
     assert_erasure_receipt_operations_registered()?;
 
-    let tampered_stub = json!({
-        "stub_schema": "ak.schema.erasure_verification_stub.v1",
-        "trigger": {"kind": "event", "event_id": redaction_event_id},
-        "subject": {"kind": "event", "subject_ref": "ak:event:AY-zO3iRTy2WzTOhIUEixuzlytHijHJIELYTSNj4ZNwH"},
-        "scope": {"storage_boundary": "canonical_log_minimization"},
-        "receipt_id": receipt_id,
-        "completed_at": "2026-04-29T00:00:00.000Z",
-        "event_digest": event_digest,
-        "redaction_authorization_ref": redaction_event_id,
-    });
+    let mut tampered_stub = stub.clone();
+    tampered_stub["subject"]["subject_ref"] =
+        json!("ak:event:AY-zO3iRTy2WzTOhIUEixuzlytHijHJIELYTSNj4ZNwH");
     if verify_erasure_receipt_stub_digest(&receipt, &tampered_stub).is_ok() {
         bail!("hard_erasure_receipt: tampered retained_stub digest was accepted");
     }

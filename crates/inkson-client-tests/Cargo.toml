@@ -10,7 +10,7 @@ cotest = { path = "../.." }
 anyhow = { workspace = true }
 arkret = { workspace = true }
 arkret-canonical = { workspace = true }
-arkret-crypto = { workspace = true, features = ["backup", "blob-aead", "secret-share"] }
+arkret-crypto = { workspace = true, features = ["backup", "blob-aead", "secret-share", "sframe"] }
 arkret-hlc = { workspace = true }
 arkret-http-client = { workspace = true }
 arkret-identifiers = { workspace = true }

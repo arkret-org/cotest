@@ -446,7 +446,7 @@ async fn remove_agent_leaf(
     group: &mut arkret::ArkretMlsGroup,
     state: &CommittedEventFullView,
     base: &arkret_wire::MlsGroupValue,
-    sidecar: &arkret_wire::SidecarId,
+    sidecar: &arkret_wire::RealmId,
 ) -> Result<arkret_wire::CommittedEventFullView> {
     let scope = &state.event.scope_ref;
     ensure!(
@@ -484,7 +484,7 @@ async fn remove_agent_leaf(
             owner
                 .client
                 .sdk()
-                .sidecar_get(scope.sidecar_id().context("Sidecar group")?)
+                .sidecar_get(scope.require_realm_id().context("Sidecar group")?)
                 .await?
                 .sidecar
                 .source_realm_id
@@ -696,7 +696,10 @@ pub(super) async fn verify(
         if membership == "leave"
             && let Some((runtime, first)) = readmission
         {
-            let arkret_wire::StreamRef::Sidecar { sidecar_id, .. } = stream else {
+            let arkret_wire::StreamRef::Realm {
+                realm_id: sidecar_id,
+            } = stream
+            else {
                 bail!("expected Sidecar")
             };
             removed = Some(
@@ -744,7 +747,10 @@ pub(super) async fn verify(
                 && first.welcome != second.welcome
                 && second.receiver.epoch() == 3
         );
-        let StreamRef::Sidecar { sidecar_id, .. } = stream else {
+        let StreamRef::Realm {
+            realm_id: sidecar_id,
+        } = stream
+        else {
             bail!("expected Sidecar")
         };
         ensure!(

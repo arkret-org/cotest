@@ -60,7 +60,7 @@ def component():
     payload = {"scheme": "ak.blob.presign.v1", "blob_ref": refs[0], "issuer_id": station,
                "audience_hint": station, "issued_at": times[0], "expires_at": times[1], "purpose": "download",
                "nonce": encoded(b"1234567890123456"), "access_scope": {"method": ["GET", "HEAD"]}}
-    envelope = {"payload": payload, "proof": {"kind": "detached_jws", "kid": station + "#notary-key", "jws": "component-signature"}}
+    envelope = {"payload": payload, "proof": {"kind": "detached_jws", "kid": station + "#station-signing", "jws": "component-signature"}}
     presign = encoded(envelope)
     url = "https://component.example/_arkret/self/blob/get?" + urlencode({"blob_ref": refs[0], "purpose": "download", "presign": presign})
     response = {"download_ref": url, "expires_at": times[1]}
