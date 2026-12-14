@@ -6,7 +6,7 @@ import {
   requestContactArkret,
   respondContactArkret,
 } from "../../helpers/contact-api";
-import { colandBaseUrl } from "../../helpers/env";
+import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { test as jointTest } from "../../helpers/joint-fixture";
 import { publicRequestFailure } from "../../helpers/secret-safe";
 import { accountActorId, canonicalJson, sha256CanonicalJson } from "../../helpers/coland-api";
@@ -361,6 +361,11 @@ async function provisionPendingAgent(
           "commit"
       );
     });
+    const terminal = page.waitForResponse(response =>
+      response.status() === 201 && response.request().method() === "POST"
+      && new URL(response.url()).pathname === "/_arkret/self/agents"
+      && response.request().postDataJSON().operation_id === commit.operation_id,
+      { timeout: 180_000 });
     releaseCommit();
     const commitResponse = await commitResponsePromise;
     const commitText = await commitResponse.text();
@@ -377,10 +382,13 @@ async function provisionPendingAgent(
     expect(awaitingPcrGenesis).not.toHaveProperty("requested_scope_digest");
 
     // The client now submits and seals the separately frozen Agent PCR
-    // genesis, publishes the DID binding entry, and only then exposes pairing.
-    await expect(page.locator(".agent-admin-pairing-card")).toBeVisible({
-      timeout: 120_000,
-    });
+    // genesis and publishes the DID binding before exposing the target.
+    const first = await (await terminal).json();
+    await expect(page.locator(".agent-admin .write-status")).toContainText("Created", { timeout: 180_000 });
+    expect(first.agent_account_id).toEqual(accountActorId(agentId).account_id);
+    expect(first.controller_account_id).toEqual(controller.accountId);
+    expect(first.station_base_url).toBe(new URL(colandBaseUrl()).href);
+    expect(first.auth_base_url).toBe(new URL(coauthBaseUrl()!).href);
 
     // Exact commit replay after those external acceptance steps returns the
     // first terminal materialization without minting another pairing handle.
@@ -398,8 +406,10 @@ async function provisionPendingAgent(
     expect(completed.agent_id).toBe(agentId);
     expect(completed.principal_control_realm_id).toBe(principalControlRealmId);
     expect(completed).not.toHaveProperty("requested_scope_digest");
-    expect(completed.pairing_request_id).toBeTruthy();
-    expect(completed.pairing_code).toBeTruthy();
+    expect(completed).not.toHaveProperty("pairing_request_id");
+    expect(completed).not.toHaveProperty("pairing_code");
+    expect(completed).not.toHaveProperty("expires_at");
+    expect(canonicalJson(completed) === canonicalJson(first), "identical terminal receipt").toBe(true);
     return requiredString(completed, "agent_id", "complete outcome");
   } finally {
     releaseCommit();

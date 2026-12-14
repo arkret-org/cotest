@@ -8,7 +8,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
+import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -1642,7 +1642,7 @@ nativePublicReplyTest.describe("Native public fixed reply @native-public-reply",
         try {
           await openSavfoxArkretChannel(savfox, base, token);
           const pairing = await provisionAgent(controller, `native-public-${Date.now().toString(36)}`);
-          await pairNativeManagedSavfoxAgent(controller, savfox, pairing);
+          await authorizeSavfoxRuntime(controller, savfox, pairing);
           await addAgentToRealm(controller, realm, pairing.agentId);
           const publicResponse = controller.waitForResponse(response => {
             const outgoing = response.request();
@@ -1752,44 +1752,6 @@ nativePublicReplyTest.describe("Native public fixed reply @native-public-reply",
     );
   }
 });
-
-async function pairNativeManagedSavfoxAgent(
-  controller: Page, savfox: Page, pairing: PairingHandle & { pairingLink: string },
-): Promise<void> {
-  await startSavfoxPairing(savfox, pairing.pairingLink);
-  const retainedPairingInput = await savfox.getByLabel("Inkson pairing link", { exact: true }).inputValue();
-  await reviewAgentApproval(controller);
-  expect((await controller.locator(".device-pair-approval-code").innerText()).trim() === displayPairingCode(pairing.pairingCode)).toBe(true);
-  await controller.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(controller.locator(".agent-runtime-approval-dialog")).toHaveCount(0, { timeout: 180_000 });
-  const saved = savfox.locator(".arkret-pairing").filter({ hasText: "Agent paired and channel saved" });
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    const completed = await saved.waitFor({
-      state: "visible", timeout: Math.max(1, Math.min(5_000, deadline - Date.now())),
-    }).then(() => true, (error: unknown) => {
-      if (error instanceof Error && error.name === "TimeoutError") return false;
-      throw error;
-    });
-    if (completed) break;
-    const retry = savfox.getByRole("button", { name: "Start pairing / Check approval", exact: true });
-    if (await retry.isVisible() && await retry.isEnabled()) {
-      // The original approval can precede issuer reconciliation. Retry only
-      // the same retained UI candidate, without re-pairing or new authority.
-      expect(await savfox.getByLabel("Inkson pairing link", { exact: true }).inputValue() === retainedPairingInput,
-        "saving retries preserve the exact resolved original pairing input").toBe(true);
-      await expect(savfox.locator(".arkret-pairing"))
-        .toContainText(`Pairing code: ${displayPairingCode(pairing.pairingCode)}`, { timeout: Math.max(1, Math.min(10_000, deadline - Date.now())) });
-      if (Date.now() >= deadline) break;
-      await retry.click({ timeout: Math.max(1, Math.min(10_000, deadline - Date.now())) });
-    }
-  }
-  await expect(saved).toBeVisible({ timeout: 1 });
-  await saveSavfoxChannel(savfox);
-  // Native owner mode intentionally stops this gateway's account listener.
-  // No synthetic Listening assertion; only the real decrypted reply below is
-  // accepted as proof that Main's native consumer can handle this scope.
-}
 
 async function readNativeCommittedEvent(request: APIRequestContext, session: DpopUserSession, eventId: string) {
   const url = `${colandBaseUrl()}/_arkret/self/committed-events/${encodeURIComponent(eventId)}`;

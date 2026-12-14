@@ -287,7 +287,8 @@ test.describe("core object invariants", () => {
       payload: {
         board_space_id: boardSpaceId,
         strand_id: strandId,
-        from_space_id: sourceListId,
+        // Submit a coherent but stale preimage so admission reaches the CAS.
+        from_space_id: staleExpectedListId,
         target_space_id: targetListId,
         rank: "z",
         expected_position: { list_space_id: staleExpectedListId, rank: "m" },

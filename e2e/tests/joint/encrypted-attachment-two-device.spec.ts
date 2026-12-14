@@ -715,7 +715,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     const base = colandBaseUrl();
     const presignUrl = `${base}/_arkret/self/blob/presign`;
     const denied = await request.post(presignUrl, {headers: {...selfPathHeadersForDpopSession(aliceSession, "POST", presignUrl), "content-type": "application/json"},
-      data: canonicalJson({blob_ref: before.blobRef, realm_id: realm, purpose: "media_inline"})});
+      data: canonicalJson({blob_ref: before.blobRef, scope_ref: { kind: "realm", realm_id: realm }, purpose: "media_inline"})});
     expect(denied.status()).toBe(403);
     expect((await denied.json()).type).toBe("https://arkret.org/problems/capability_denied");
 

@@ -14,7 +14,6 @@ import {
   scanRealmStreamApi,
   signedEventEnvelope,
   submitSignedEventApi,
-  typedId,
 } from "../../helpers/coland-api";
 import {
   createDpopUserSession,
@@ -144,7 +143,8 @@ test("paired devices share encrypted notification inbox state", async ({ request
   if (!alice) throw new Error("real Station and Account Authority required");
   const aliceToken = await issueUserSession(request, alice.user);
   const actor = accountActorId(alice.user.id);
-  const notificationId = typedId("notification");
+  // Registered positive key from notification-inbox-account-data-fixture.json.
+  const notificationId = "ak:notification_projection:ARb9hm0FB-v02RhQsGoivvsiaqDpxXbN1LK_Z7FZ1Kya";
   const inboxKey = `ak.notifications.inbox.${notificationId}`;
   const plaintext = {
     notification_id: notificationId, state: "archived",

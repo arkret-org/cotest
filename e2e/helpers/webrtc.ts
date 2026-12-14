@@ -71,9 +71,9 @@ export function buildSignalEnvelope(args: {
       ? 120_000
       : signalClass === "moderation"
         ? 60_000
-        : 30_000;
+        : 120_000;
   const expiresAt = new Date(
-    sentAt.getTime() + Math.min(args.lifetimeMs ?? 25_000, classCeilingMs),
+    sentAt.getTime() + Math.min(args.lifetimeMs ?? (signalClass === "session" ? classCeilingMs : 25_000), classCeilingMs),
   );
   const envelope: Record<string, unknown> = {
     scope_ref: args.scopeRef ?? { kind: "realm", realm_id: args.realmId },

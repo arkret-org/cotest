@@ -55,24 +55,20 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     await info.attach("old-listener-offline", { body: JSON.stringify({ realm, sourceId }), contentType: "application/json" });
     await controller.goto("/agents", { waitUntil: "domcontentloaded" });
     await controller.locator(".agent-admin-row").filter({ hasText: slug }).click();
-    const renewed = controller.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/renew-pairing"));
-    await controller.locator(".agent-admin-replace-runtime-button").click();
-    await controller.locator(".agent-admin-replace-runtime-confirm-button").click();
-    const result = await renewed;
-    expect(result.ok()).toBe(true);
-    const pair = await result.json();
-    expect(pair.agent_id).toBe(first.agentId);
+    const target = controller.locator(".agent-runtime-target");
+    await expect(target).toContainText("authorized_event_ref", {timeout: 90_000});
+    const previous = JSON.parse(await target.innerText());
     const newGateway = await context.newPage();
     await openSavfoxArkretChannel(newGateway, newBase!, newToken!);
     const approvalRequest = controller.waitForRequest(outgoing =>
-      outgoing.method() === "POST" && new URL(outgoing.url()).pathname.endsWith("/account/agent-key-pair"));
-    await pairManagedSavfoxAgent(controller, newGateway, {
-      agentId: first.agentId, pairingRequestId: pair.pairing_request_id, pairingCode: pair.pairing_code,
-      pairingLink: await controller.locator(".agent-admin-pairing-url").inputValue(),
-    });
-    const authorization = (await approvalRequest).postDataJSON().authorize_event.event;
+      outgoing.method() === "POST" && new URL(outgoing.url()).pathname === "/_arkret/self/events"
+      && outgoing.postDataJSON()?.event?.kind === "ak.agent.key.authorize");
+    await pairManagedSavfoxAgent(controller, newGateway, first);
+    const authorization = (await approvalRequest).postDataJSON().event;
+    expect(authorization.payload.supersedes).toEqual([expect.objectContaining({authorized_event_ref: previous.authorized_event_ref})]);
+    expect(authorization.payload.verification_method).not.toBe(previous.verification_method);
     await expect.poll(async () => {
-      const history = await scanRealmStreamApi(request, jointUsers.aliceToken, authorization.realm_id, { waitForJoinedCut: false });
+      const history = await scanRealmStreamApi(request, jointUsers.aliceToken, authorization.scope_ref.realm_id, { waitForJoinedCut: false });
       return history.events.some(e => {
         const progress = e.payload as { state?: string; replacement?: { authorization_event_ref?: string } };
         return e.kind === "ak.mls.history_recovery" && progress.state === "ready"

@@ -44,7 +44,7 @@ export async function openSavfoxArkretChannel(
   const deliveryMode = savfox.getByRole("combobox", { name: "Delivery mode", exact: true });
   await expect.poll(async () => {
     if (await missingConfiguration.isVisible()) return "missing";
-    return await deliveryMode.isEnabled() ? "loaded" : "loading";
+    return await deliveryMode.isVisible() && await deliveryMode.isEnabled() ? "loaded" : "loading";
   }, { timeout: 30_000 }).not.toBe("loading");
   if (await missingConfiguration.isVisible()) {
     // An isolated gateway has no saved channel yet. Use the product's add
@@ -123,7 +123,7 @@ export async function assertAgentPermissionOverview(inkson: Page, agentSlug: str
 export async function provisionAgent(
   inkson: Page,
   agentSlug: string,
-): Promise<PairingHandle & { pairingLink: string }> {
+): Promise<{ agentId: string }> {
   await inkson.goto("/agents", { waitUntil: "domcontentloaded" });
   await expect(inkson.locator(".agent-admin")).toBeVisible({
     timeout: 120_000,
@@ -144,13 +144,11 @@ export async function provisionAgent(
   );
   await inkson.locator(".agent-admin-provision-button").click();
   const response = await commitResponsePromise;
-  const text = await response.text();
-  expect(response.status(), text).toBe(201);
-  const body = JSON.parse(text) as {
-    agent_id: string;
-    pairing_request_id: string;
-    pairing_code: string;
-  };
+  expect(response.status()).toBe(201);
+  const body = await response.json();
+  expect(body.status).toBe("complete");
+  expect(body).not.toHaveProperty("pairing_code");
+  expect(body).not.toHaveProperty("pairing_request_id");
   const pairingDeadline = Date.now() + 180_000;
   const remainingPairingBudget = () => Math.max(1, pairingDeadline - Date.now());
   await expect(
@@ -159,18 +157,17 @@ export async function provisionAgent(
   await expect(inkson.locator(".agent-admin-slug-title")).toHaveText(agentSlug, {
     timeout: remainingPairingBudget(),
   });
-  await expect(inkson.locator(".agent-admin-pairing-card")).toBeVisible({
-    timeout: remainingPairingBudget(),
+  const target = inkson.locator(".agent-runtime-target");
+  await expect(target).toBeVisible({ timeout: remainingPairingBudget() });
+  expect(JSON.parse(await target.innerText())).toEqual({
+    agent_account_id: body.agent_account_id,
+    controller_account_id: body.controller_account_id,
+    principal_control_realm_id: body.principal_control_realm_id,
+    station_base_url: body.station_base_url,
+    auth_base_url: body.auth_base_url,
   });
   await assertAgentPermissionOverview(inkson, agentSlug);
-  return {
-    agentId: body.agent_id,
-    pairingRequestId: body.pairing_request_id,
-    pairingCode: body.pairing_code,
-    pairingLink: await inkson
-      .locator(".agent-admin-pairing-url")
-      .inputValue(),
-  };
+  return { agentId: body.agent_id };
 }
 
 export async function reviewAgentApproval(controller: Page, requestId?: string): Promise<void> {
@@ -186,20 +183,60 @@ export async function reviewAgentApproval(controller: Page, requestId?: string):
 export async function pairManagedSavfoxAgent(
   inkson: Page,
   savfox: Page,
-  pairing: PairingHandle & { pairingLink: string },
+  pairing: { agentId: string },
 ): Promise<void> {
-  const approvalModal = inkson.locator(".agent-runtime-approval-dialog");
-  await startSavfoxPairing(savfox, pairing.pairingLink);
-  await reviewAgentApproval(inkson);
-  await expect(inkson.locator(".device-pair-approval-code")).toHaveText(
-    displayPairingCode(pairing.pairingCode),
-  );
-  await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
-  await expect(
-    savfox.locator(".arkret-pairing"),
-  ).toContainText("Agent paired and channel saved", { timeout: 180_000 });
-  await saveSavfoxChannel(savfox);
+  await authorizeSavfoxRuntime(inkson, savfox, pairing);
+  await verifySavfoxListener(savfox);
+}
+
+export async function authorizeSavfoxRuntime(inkson: Page, savfox: Page, pairing: { agentId: string }): Promise<void> {
+  const target = inkson.locator(".agent-runtime-target");
+  const config = JSON.parse(await target.innerText());
+  expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
+  const field = (name: string) => savfox.locator(".form-group.form-field")
+    .filter({ has: savfox.getByText(name, { exact: true }) })
+    .locator("input, textarea");
+  await field("Arkret Base URL").fill(config.station_base_url);
+  await field("Arkret Service DID").fill(config.agent_account_id.station_id);
+  await field("Agent Core ID").fill(pairing.agentId);
+  await field("Principal Control Realm ID").fill(config.principal_control_realm_id);
+  await field("Controller Account ID").fill(canonicalJson(config.controller_account_id));
+  await savfox.getByRole("button", { name: "Generate key & sign AgentRuntimeKeyClaim", exact: true }).click();
+  const signed = savfox.locator(".arkret-pairing").getByText(/Signed AgentRuntimeKeyClaim/);
+  await expect(signed).toBeVisible({ timeout: 120_000 });
+  const parts = (await signed.textContent())?.match(/Signed AgentRuntimeKeyClaim \(digest (sha256:[a-f0-9]{64})\):\s*(\{[\s\S]*\})/);
+  if (!parts) throw new Error("Savfox did not display the signed claim and key fingerprint");
+  const claim = JSON.parse(parts[2]);
+  expect(claim.agent_account_id).toEqual(config.agent_account_id);
+  expect(claim.controller_account_id).toEqual(config.controller_account_id);
+  expect(claim.principal_control_realm_id).toBe(config.principal_control_realm_id);
+  await inkson.locator(".agent-key-import-toggle").click();
+  await enterSecretText(inkson, inkson.locator(".agent-key-claim-input"), canonicalJson(claim));
+  const verified = inkson.locator(".agent-key-verified-box");
+  await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
+  await expect(verified).toContainText(parts[1]);
+  const accepted = inkson.waitForResponse(response => response.request().method() === "POST"
+    && new URL(response.url()).pathname === "/_arkret/self/events"
+    && response.request().postDataJSON()?.event?.kind === "ak.agent.key.authorize", { timeout: 180_000 });
+  await inkson.locator(".agent-key-authorize-submit").click();
+  const response = await accepted;
+  expect(response.status()).toBe(200);
+  const submission = response.request().postDataJSON();
+  expect(canonicalJson(submission.agent_runtime_key_claim) === canonicalJson(claim)).toBe(true);
+  expect(submission).not.toHaveProperty("expected_commit_id");
+  assertAuthoritySubmitOutcome(await response.json(), submission.event, "runtime authorization");
+  await expect(target).toContainText(submission.event.event_id, { timeout: 120_000 });
+  const connection = JSON.parse(await target.innerText());
+  expect(connection).toEqual({ ...config, authorized_event_ref: submission.event.event_id,
+    verification_method: submission.event.payload.verification_method });
+  await field("Runtime key DID URL").fill(connection.verification_method);
+  await field("Authorization event (internal)").fill(connection.authorized_event_ref);
+  await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
+  await expect(savfox.locator(".arkret-pairing")).toContainText("Agent runtime-self verified and channel saved", { timeout: 180_000 });
+  await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
+}
+
+async function verifySavfoxListener(savfox: Page): Promise<void> {
   const arkretCard = savfox
     .locator(".channels-card")
     .filter({ hasText: "Arkret" });

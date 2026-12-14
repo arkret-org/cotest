@@ -138,7 +138,8 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const stream = JSON.stringify({ scheme: "ak.blob.stream_aead.v1" });
   const headers = (method: string, url: string) => selfPathHeadersForDpopSession(owner, method, url);
   const refFor = (bytes: Buffer) => `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-  const metadata = (encryption: string) => `encryption ${Buffer.from(encryption).toString("base64")},realm_id ${Buffer.from(realmId).toString("base64")}`;
+  const scope = canonicalJson({ kind: "realm", realm_id: realmId });
+  const metadata = (encryption: string) => `encryption ${Buffer.from(encryption).toString("base64")},scope_ref ${Buffer.from(scope).toString("base64")}`;
   const getUrl = (ref: string) => `${base}/_arkret/self/blob/get?blob_ref=${encodeURIComponent(ref)}`;
   const evidence: Array<{ blob_ref: string; encryption: unknown; size_bytes: number }> = [];
   const rejectedRefs: string[] = [];
@@ -148,7 +149,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     const bytes = randomBytes(37);
     const form: Record<string, string | { name: string; mimeType: string; buffer: Buffer }> = {
       content: { name: "blob", mimeType: variant === "ciphertext_mime" ? "image/png" : "application/octet-stream", buffer: bytes },
-      size_bytes: String(bytes.length), realm_id: realmId,
+      size_bytes: String(bytes.length), scope_ref: scope,
     };
     if (variant !== "missing") form.encryption = variant === "private_descriptor"
       ? JSON.stringify({ scheme: "ak.blob.stream_aead.v1", key_ref: "private" }) : stream;
@@ -169,7 +170,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     const response = await request.post(uploadUrl, {
       headers: headers("POST", uploadUrl), multipart: {
         content: { name: "blob", mimeType: mediaType, buffer: bytes },
-        size_bytes: String(bytes.length), encryption, realm_id: realmId,
+        size_bytes: String(bytes.length), encryption, scope_ref: scope,
       },
     });
     expect(response.status()).toBe(200);
@@ -197,7 +198,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     if (encryption !== "null") {
       const denied = await request.post(presignUrl, {
         headers: { ...headers("POST", presignUrl), "content-type": "application/json" },
-        data: canonicalJson({ blob_ref: outcome.blob_ref, purpose: "media_inline" }),
+        data: canonicalJson({ blob_ref: outcome.blob_ref, scope_ref: JSON.parse(scope), purpose: "media_inline" }),
       });
       expect(denied.status(), await presignProblemDiagnostic(denied)).toBe(403);
       const problem = await denied.json();
@@ -271,7 +272,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
       expect(problem.status).toBe(denied.status());
       const changed = await request.post(uploadUrl, { headers: headers("POST", uploadUrl), multipart: {
         content: { name: "blob", mimeType: "application/octet-stream", buffer: await restored.body() },
-        size_bytes: String(row.size_bytes), realm_id: realmId, encryption: "null",
+        size_bytes: String(row.size_bytes), scope_ref: scope, encryption: "null",
       } });
       expect(changed.status()).toBe(409);
       const changedProblem = await changed.json();

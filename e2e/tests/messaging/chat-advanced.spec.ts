@@ -548,10 +548,10 @@ test.describe("chat advanced", () => {
         realmId,
         plaintext: {
           kind: "ak.typing",
-          strand_id: strandId,
+          target_ref: { kind: "strand", strand_id: strandId },
           typing: true,
           payload_sequence: Date.now().toString(),
-          ttl_ms: 25_000,
+          ttl_ms: 15_000,
         },
       });
       const { result: typing, envelopes } =
@@ -565,8 +565,8 @@ test.describe("chat advanced", () => {
       const typingResponseText = await typing.text();
       expect(typing.status(), typingResponseText).toBe(200);
       const submit = JSON.parse(typingResponseText) as Record<string, unknown>;
-      expect(submit.outcomes).toEqual([expect.objectContaining({ accepted: true, realm_id: realmId })]);
-      const [outcome] = submit.outcomes as Array<Record<string, unknown>>;
+      expect(submit.results).toEqual([expect.objectContaining({ accepted: true, scope_ref: { kind: "realm", realm_id: realmId } })]);
+      const [outcome] = submit.results as Array<Record<string, unknown>>;
       expect(outcome).not.toHaveProperty("kind");
       expect(outcome).not.toHaveProperty("strand_id");
 
@@ -580,9 +580,10 @@ test.describe("chat advanced", () => {
       if (!received) throw new Error("typing Signal missing");
       expect(received).not.toHaveProperty("kind");
       expect(received).not.toHaveProperty("strand_id");
+      expect(received).not.toHaveProperty("target_ref");
       expect(signalPlaintext(received)).toMatchObject({
         kind: "ak.typing",
-        strand_id: strandId,
+        target_ref: { kind: "strand", strand_id: strandId },
         typing: true,
       });
       expect(signalPlaintext(received)).not.toHaveProperty("track_name");
@@ -1269,9 +1270,9 @@ test.describe("chat advanced", () => {
         if (response.request().method() !== "POST" || response.status() !== 200
           || new URL(response.url()).pathname !== "/_arkret/self/signal") return;
         const batch = await response.json().catch(() => null);
-        if (!Array.isArray(batch?.outcomes)) return;
-        for (const receipt of batch.outcomes) {
-          if (receipt?.accepted === true && receipt.realm_id === realmId
+        if (!Array.isArray(batch?.results)) return;
+        for (const receipt of batch.results) {
+          if (receipt?.accepted === true && receipt.scope_ref?.kind === "realm" && receipt.scope_ref.realm_id === realmId
             && /^sha256:[0-9a-f]{64}$/.test(receipt.envelope_digest)
             && submittedSignals.size < 20) {
             submittedSignals.set(receipt.envelope_digest, {

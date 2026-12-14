@@ -1277,6 +1277,21 @@ export class JointUserPage {
 
   // Accept a pending Realm invite through the visible inkson notification UI.
   async acceptInviteFromNotifications(realmId: string, preparePrivateOriginal = false) {
+    // Do not navigate away from a newly provisioned device while its first
+    // recovery policy is still being configured. Acceptance requires it.
+    const policyUrl = new URL("/_arkret/self/recovery-policy", this.serverUrl).toString();
+    const readPolicy = async () => {
+      const response = await this.session.context.request.get(policyUrl, {
+        headers: this.selfPathHeaders("GET", policyUrl),
+      });
+      expect(response.status(), "invitation recipient recovery policy").toBe(200);
+      return (await response.json()).active_policy;
+    };
+    if (!(await readPolicy())) {
+      await this.page.bringToFront();
+      await this.completeRecoveryKeySetupIfPrompted(90_000);
+      expect(await readPolicy(), "membership requires an accepted recovery policy").toBeTruthy();
+    }
     const href = new URL("/_arkret/self/account-data", this.serverUrl).toString();
     await expect.poll(async () => {
       const response = await this.session.context.request.get(href, {

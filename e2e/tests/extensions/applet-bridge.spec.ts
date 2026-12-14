@@ -1057,7 +1057,7 @@ test.describe("applet bridge", () => {
         signed,
         realmId,
         `register-${stamp}`,
-        { exerciseAuthoringKats: false },
+        { exerciseAuthoringKats: false, delegateBotMessages: true },
       );
       expect(registration.status).toBe("installed");
       expect(registration.bot_actor_id).toEqual(botActorId(signed,realmId));
@@ -1248,6 +1248,7 @@ test.describe("applet bridge", () => {
       signed,
       realmId,
       `revoke-${stamp}`,
+      { delegateBotMessages: true },
     );
     await rejectServiceProxyMembership({
       request,
@@ -1801,7 +1802,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
     expect(installed.response.status(), await installed.response.text()).toBe(201);
     const { buildSignalEnvelope, prepareSignalEnvelope, captureSignalEnvelopes } = await import("../../helpers/webrtc");
     const strand = await resolveDefaultStrandId(request, token, realm);
-    const envelope = buildSignalEnvelope({ actorId: alice.id, deviceId: alice.deviceId, realmId: realm, plaintext: { kind: "ak.typing", strand_id: strand, typing: true, payload_sequence: Date.now().toString(), ttl_ms: 25_000 } });
+    const envelope = buildSignalEnvelope({ actorId: alice.id, deviceId: alice.deviceId, realmId: realm, plaintext: { kind: "ak.typing", target_ref: { kind: "strand", strand_id: strand }, typing: true, payload_sequence: Date.now().toString(), ttl_ms: 15_000 } });
     await prepareSignalEnvelope(request, token, envelope);
     const body = { applet_id: signed.applet_package.applet_id, source_id: signed.applet_package.service_id, signals: [envelope] };
     const keyId = String((signed.applet_package.webhook_signature_policy as Record<string, unknown>).key_ref);
@@ -1868,6 +1869,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       signed,
       realmId,
       `inbound-install-${stamp}`,
+      { delegateBotMessages: true },
     ), { box: true });
     const botGrantRef = await test.step("inbound preparation: botGrantRef", () => grantManagedActorActions(
       request,
@@ -2454,6 +2456,7 @@ async function installApplet(
   options: {
     commitDelayMs?: number;
     exerciseAuthoringKats?: boolean;
+    delegateBotMessages?: boolean;
   } = {},
 ): Promise<AppletRegistration> {
   const result = await rawInstallApplet(
@@ -2510,6 +2513,7 @@ async function rawInstallApplet(
     commitDelayMs?: number;
     exerciseAuthoringKats?: boolean;
     ghostAuthority?: GhostInstallAuthority;
+    delegateBotMessages?: boolean;
   } = {},
 ): Promise<RawAppletInstallResult> {
   await publishAppletServiceIdDocument(request, signed);
@@ -2524,6 +2528,7 @@ async function rawInstallApplet(
       effectiveScope,
       undefined,
       options.ghostAuthority,
+      options.delegateBotMessages,
     );
     const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/prepare`;
     const preview = await request.fetch(previewUrl, {
@@ -2813,6 +2818,7 @@ async function prepareAppletInstallAuthoringBasis(
     manifest: Record<string, unknown>,
   ) => void,
   ghostAuthority?: GhostInstallAuthority,
+  delegateBotMessages = false,
 ): Promise<{
   basis: Record<string, unknown>;
   grantActionsById: Map<string, string[]>;
@@ -2857,6 +2863,7 @@ async function prepareAppletInstallAuthoringBasis(
   const capabilityGrantEvents: Array<Record<string, unknown>> = [];
   const grantActionsById = new Map<string, string[]>();
   for (const [offset, action] of approvedActions.entries()) {
+    const botMessage = delegateBotMessages && action === "ak.message.create";
     const ghost = action === "ak.realm.ghost.create" ? ghostAuthority : undefined;
     if (action === "ak.realm.ghost.create" && !ghost) {
       throw new Error("Ghost creation requires an explicit Realm admin grant and an external namespace");
@@ -2872,7 +2879,14 @@ async function prepareAppletInstallAuthoringBasis(
       actions: [action],
       resources: [effectiveScope],
       constraints: [
-        {constraint_kind:"authority_control",effect:"allow",evaluation_class:"grant_local",max_authority_depth:0,authority_regrant_allowed:false,allowed_managed_actor_roles:["bot","ghost"]},
+        {
+          constraint_kind: "authority_control",
+          effect: "allow",
+          evaluation_class: "grant_local",
+          max_authority_depth: botMessage ? 1 : 0,
+          authority_regrant_allowed: false,
+          ...(botMessage ? { allowed_managed_actor_roles: ["bot" as const] } : {}),
+        },
         {
           constraint_kind: "authority_control",
           constraint_subkind: "applet_authority",
