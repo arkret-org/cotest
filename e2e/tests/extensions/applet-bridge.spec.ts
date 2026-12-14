@@ -2299,7 +2299,7 @@ function signedAppletTransactionHeaders(args: {
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "idempotency-key");` +
-    `created=${created};expires=${expires};keyid="${keyid}";alg="ed25519"`;
+    `created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
     `"@method": POST`,
     `"@target-uri": ${args.targetUri}`,

@@ -11,7 +11,7 @@
 // The provider identity is a fresh `did:key`, whose document every receiver
 // derives locally, so no service key binding has to be staged first.
 
-import { createHash, sign } from "node:crypto";
+import { createHash, randomBytes, sign } from "node:crypto";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { operationSelector } from "./arkret-test";
 import { canonicalJson, projectDidToCoreId } from "./coland-api";
@@ -54,7 +54,7 @@ export function signedMimiProviderHeaders(
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "provider-id"${roomComponent});` +
-    `created=${created};expires=${expires};keyid="${provider.identity.verificationMethod}";alg="ed25519"`;
+    `created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${provider.identity.verificationMethod}";alg="ed25519"`;
   const signatureBase = [
     `"@method": ${method}`,
     `"@target-uri": ${targetUri}`,

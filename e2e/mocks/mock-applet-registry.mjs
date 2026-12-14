@@ -586,7 +586,7 @@ async function submitSignedAppletTransaction({
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" ` +
     `"source-service-id" "destination-service-id" "idempotency-key");` +
-    `created=${created};expires=${expires};keyid="${packageInfo.verificationMethod}";` +
+    `created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${packageInfo.verificationMethod}";` +
     `alg="ed25519"`;
   const signatureBase =
     `"@method": POST\n` +

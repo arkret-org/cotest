@@ -3289,7 +3289,7 @@ function signedFederationPushHeaders(
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" "source-service-id" ` +
     `"destination-service-id" "source-trust-domain" "destination-trust-domain"` +
-    `);created=${created};expires=${expires};keyid="${keyid}";alg="ed25519"`;
+    `);created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
     `"@method": ${method}`,
     `"@target-uri": ${targetUri}`,
