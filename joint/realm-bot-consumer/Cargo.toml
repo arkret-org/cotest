@@ -9,11 +9,17 @@ publish = false
 [workspace]
 resolver = "3"
 
+# MSVC cannot index the > 10 GiB archive produced with full debug info.
+# Keep test assertions and overflow checks enabled.
+[profile.dev.package.coland-storage-postgres]
+debug = "line-tables-only"
+
 [[test]]
 name = "realm_bot_consumer"
 path = "tests/realm_bot_consumer/main.rs"
 
 [dev-dependencies]
+tempfile = "3.27.0"
 base64 = { version = "0.23.1" }
 diesel = { version = "2.3.14", features = ["postgres", "serde_json", "chrono", "uuid"] }
 diesel-async = { version = "0.9", features = ["postgres", "deadpool", "async-connection-wrapper"] }

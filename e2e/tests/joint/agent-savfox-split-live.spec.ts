@@ -1,6 +1,5 @@
-import { createHash } from "node:crypto";
 import { prepareAccountStreamOutage, cutAccountStream } from "../../helpers/account-stream-outage";
-import { assertAgentPermissionOverview } from "../../helpers/agent-sidecar-product-ui";
+import { saveSavfoxChannel, verifySavfoxListener } from "../../helpers/agent-sidecar-product-ui";
 import { accountRow } from "../../helpers/product-locators";
 import { publicScreenshot } from "../../helpers/screenshots";
 import { expectPlaintextMessage, renderedMessageId } from "../../helpers/message-evidence";
@@ -8,7 +7,7 @@ import { openCardMembers } from "../../helpers/kanban-product-ui";
 import { accountActorId } from "../../helpers/coland-api";
 import { agentMemberRow } from "../../helpers/product-locators";
 import { actorRow } from "../../helpers/product-locators";
-import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, reviewAgentApproval, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, startSavfoxPairing, saveSavfoxChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage, displayPairingCode } from "../../helpers/agent-sidecar-product-ui";
+import { authorizeSavfoxRuntime, PRIVATE_COMPOSER_SCOPE_LABEL, openSidecarDiscussionFeed, confirmSidecarSourceCardGrant, confirmAgentStrandMessageGrant, openSavfoxArkretChannel, provisionAgent, pairManagedSavfoxAgent, addAgentToRealm, composeSourceAgentMention, createSidecarSourceCard, submitSidecarComposerDraft, waitForSidecarEnsureAcceptance, eventIdFromMessage } from "../../helpers/agent-sidecar-product-ui";
 import { uint64Decimal } from "../../helpers/uint64-decimal";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { openAndPairSecondController } from "../../helpers/paired-controller";
@@ -71,18 +70,8 @@ import {
   uniqueUser,
 } from "../../helpers/users";
 
-// Mirrors inkson `APPROVAL_FALLBACK_POLL_INTERVAL`
-// (src/components/agent_runtime_approval_prompt.rs). A successfully parsed
-// describe without the notification feature alone permits the fallback poll.
-// This capable Station must replay notifications after a transport outage.
-const APPROVAL_FALLBACK_POLL_MS = 30_000;
-const APPROVAL_NOTIFICATION_FEATURE = "ak.feature.agent_runtime_approval_notifications.v1";
-const AGENT_LIST_PATH = "/_arkret/self/agents";
 const ORIGINAL_COMPOSER_SCOPE_LABEL = /^(?:Send to this Realm discussion; visible to authorized readers of this scope|Visible to the two participants in this direct conversation)$/;
-const AGENT_LIST_GLOB = "**/_arkret/self/agents";
 const ACCOUNT_SUBSCRIBE_PATH = "/_arkret/self/account/subscribe";
-const RUNTIME_KEY_REQUEST_STATUS_PATH =
-  "/_arkret/open/agent-pairing/runtime-key-requests/status";
 const DIRECT_CONVERSATIONS_RESOLVE_PATH =
   "/_arkret/self/direct-conversations/resolve";
 const KEYPACKAGES_CLAIM_PATH = "/_arkret/self/keys/keypackages/claim";
@@ -90,21 +79,6 @@ const EVENTS_SUBMIT_PATH = "/_arkret/self/events";
 const MLS_TRANSACTION_KINDS = ["ak.mls.commit"];
 
 const isEventsSubmit = ({ pathname }: URL) => pathname === EVENTS_SUBMIT_PATH;
-
-type PairingHandle = {
-  agentId: string;
-  pairingRequestId: string;
-  pairingCode: string;
-};
-
-type RuntimeKeyRequestStatus = {
-  lifecycle: string;
-  runtime_state: string;
-  approval_request_id?: string | null;
-  authorized_event_ref?: string | null;
-  authorized_verification_method?: string | null;
-  authorized_public_key_digest?: string | null;
-};
 
 type DirectConversationBinding = {
   realm_id: string;
@@ -120,7 +94,7 @@ type DirectConversationBinding = {
 jointTest.describe.configure({ mode: "serial" });
 jointTest.setTimeout(1_200_000);
 
-// Pairing displays a private fragment URL and its QR code. Automatic failure
+// Runtime configuration displays a signed key claim. Automatic failure
 // captures must not retain those credentials as pixels or browser recordings.
 const privatePairingTest = jointTest.extend({
   trace: "off", screenshot: "off", video: "off",
@@ -159,20 +133,12 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
       const savfoxBaseUrl = savfoxBaseUrlRaw!.replace(/\/$/, "");
       const savfoxToken = savfoxTokenRaw!;
       const inkson = jointRealm.alicePage.page;
-      const approvalModal = inkson.locator(".agent-runtime-approval-dialog");
       const agentSlug = `savfox-live-${Date.now().toString(36)}`;
       const lifecycleEvidenceOnly =
         process.env.COTEST_AGENT_LIFECYCLE_EVIDENCE_ONLY === "1";
       if (process.env.COTEST_SEARCH_ACCEPTANCE === "1" && lifecycleEvidenceOnly) {
         throw new Error("search privacy acceptance requires the complete Sidecar chain");
       }
-      const stationDescribe = await expectJsonOk(
-        await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`),
-        "Station describe for approval notifications",
-      );
-      expect(Array.isArray(stationDescribe.supported_features)).toBe(true);
-      expect(stationDescribe.supported_features).toContain(APPROVAL_NOTIFICATION_FEATURE);
-
       // Bob is a real ordinary member of the source Realm. He is deliberately
       // neither a controller nor an Agent and later proves the non-disclosure
       // boundary against a known Sidecar id.
@@ -196,357 +162,24 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         await jointRealm.bobPage.acceptInvite(jointRealm.realmId);
       }
 
-      // ── Phase 1: provision the Agent and capture its first pairing handle ──
-      await jointRealm.alicePage.gotoSettings();
-      await inkson.locator(".rail-agents:visible").click();
-      await expect(inkson).toHaveURL(/\/agents(?:\?|$)/);
-      await inkson.locator(".agent-admin-create-open-button").click();
-      await inkson
-        .locator(".agent-admin-provision-agent-slug").locator("input, textarea")
-        .fill(agentSlug);
-      await expect(
-        inkson.locator(".agent-admin-provision-button"),
-      ).toBeEnabled();
-      const commitResponsePromise = inkson.waitForResponse(
-        (response) => {
-          const outgoing = response.request();
-          return (
-            response.status() === 201 &&
-            outgoing.method() === "POST" &&
-            new URL(outgoing.url()).pathname === AGENT_LIST_PATH &&
-            (outgoing.postDataJSON() as { phase?: string }).phase === "commit"
-          );
-        },
-        { timeout: 180_000 },
-      );
-      await inkson.locator(".agent-admin-provision-button").click();
-      const commitResponse = await commitResponsePromise;
-      const commitText = await commitResponse.text();
-      expect(commitResponse.status(), commitText).toBe(201);
-      const provisioned = JSON.parse(commitText) as {
-        agent_id: string;
-        pairing_request_id: string;
-        pairing_code: string;
-      };
-      const firstPairing: PairingHandle = {
-        agentId: provisioned.agent_id,
-        pairingRequestId: provisioned.pairing_request_id,
-        pairingCode: provisioned.pairing_code,
-      };
-      await expect(inkson.locator(".agent-admin-pairing-card")).toBeVisible({
-        timeout: 180_000,
-      });
-      await assertAgentPermissionOverview(inkson, agentSlug);
-      const pairingLink = await inkson
-        .locator(".agent-admin-pairing-url")
-        .inputValue();
-      expect(pairingLink).toContain(
-        "/_arkret/open/agent-pairing/resolve#token=",
-      );
-
-      // No runtime has submitted anything yet: the handle is open and carries
-      // neither an approval request nor an authorized binding.
-      const beforeRequest = await runtimeKeyRequestStatus(
-        request,
-        firstPairing,
-      );
-      expect(beforeRequest.lifecycle).toBe("active");
-      expect(beforeRequest.runtime_state).toBe("pending_runtime_key");
-      expect(beforeRequest.approval_request_id ?? null).toBeNull();
-      expect(beforeRequest.authorized_event_ref ?? null).toBeNull();
-
+      const firstPairing = await provisionAgent(inkson, agentSlug);
       const savfoxContext = await browser.newContext();
       const savfox = await savfoxContext.newPage();
-      const approvalDetailStatuses: number[] = [];
-      const custodyTraffic: string[] = [];
-      inkson.on("response", (response) => {
-        const path = new URL(response.url()).pathname;
-        if (
-          response.request().method() === "GET" &&
-          path.startsWith(`${AGENT_LIST_PATH}/`)
-        ) {
-          approvalDetailStatuses.push(response.status());
-        }
-      });
       let secondController: JointUserPage | undefined;
       let unaddressedRuntimeContext: BrowserContext | undefined;
       try {
         await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
 
-        // ── Phase 2: the notification wakeup alone must raise the prompt ──
-        // Block list discovery as an independent guard. The announced feature
-        // also forbids fallback polling, so the prompt must come from the
-        // notification projection.
-        if (lifecycleEvidenceOnly) {
-          await startSavfoxPairing(savfox, pairingLink);
-          await reviewAgentApproval(inkson);
-        } else {
-          const listOutage = await failAgentListQuery(inkson);
-          try {
-            await startSavfoxPairing(savfox, pairingLink);
-            await reviewAgentApproval(inkson);
-            await expect(
-              approvalModal,
-              `Agent detail reads during notification wakeup: ${approvalDetailStatuses.join(",") || "none"}`,
-            ).toBeVisible({ timeout: 120_000 });
-          } finally {
-            await listOutage.restore();
-          }
-        }
-
-        const inksonCode = (
-          await inkson.locator(".device-pair-approval-code").innerText()
-        ).trim();
-        const groupedPairingCode = displayPairingCode(firstPairing.pairingCode);
-        expect(inksonCode).toBe(groupedPairingCode);
-        await expect(
-          savfox.locator(".arkret-pairing"),
-        ).toContainText(`Pairing code: ${groupedPairingCode}`);
-        await expect(
-          savfox.locator(".arkret-pairing"),
-        ).toContainText(`Waiting for Inkson approval... Compare pairing code ${firstPairing.pairingCode} with the Inkson prompt.`, { timeout: 30_000 });
-
-        // ── Phase 3: approve and record the first authorized binding ──
-        await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
-        try {
-          await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
-        } catch (error) {
-          // The detailed error node contains the product diagnostic only.
-          // Retain short diagnostic words, never the surrounding approval form.
-          const detail = await approvalModal.locator(".agent-approval-details").filter({ has: inkson.getByRole("button", { name: /error details|错误详情/i }) }).locator(".mono")
-            .textContent({ timeout: 1000 }).catch(() => "");
-          const diagnostic = (detail ?? "").split(/[^A-Za-z_ -]+/).map(s => s.trim())
-            .filter(s => s.length > 0 && s.length <= 160 && s.split(/ +/).every(w => w.length < 32));
-          throw new Error("initial approval did not complete: " + diagnostic.join(" ").slice(-400), { cause: error });
-        }
-        await expect(
-          savfox.locator(".arkret-pairing"),
-        ).toContainText("Agent paired and channel saved", { timeout: 180_000 });
-        await saveSavfoxChannel(savfox);
-        const arkretCard = savfox
-          .locator(".channels-card")
-          .filter({ hasText: "Arkret" });
-        await expect(arkretCard).toHaveCount(1);
-        await arkretCard.getByRole("button", { name: "Channel actions", exact: true }).click();
-        await savfox.getByRole("menu", { name: "Channel actions", exact: true })
-          .getByRole("menuitem", { name: "Health", exact: true }).click();
-        await expect(savfox).toHaveURL(url => /^\/channels\/health\/arkret(?:-|$)/.test(url.pathname));
-        const health = savfox.getByText(/Runtime_pairing_state:/);
-        await expect.poll(async () => {
-          await savfox.getByRole("button", { name: "Refresh", exact: true }).click({ timeout: 5_000 });
-          const status = await health.textContent({ timeout: 2_000 }).catch(() => "");
-          return {
-            paired: /Runtime_pairing_state:\s*paired\b/.test(status ?? ""),
-            listening: /Runtime_phase:\s*Listening\b/.test(status ?? ""),
-          };
-        }, {
-          timeout: 120_000,
-          intervals: [1_000, 2_000, 5_000],
-          message: "the saved Arkret channel health reports a paired and listening runtime",
-        }).toEqual({ paired: true, listening: true });
-
-        const firstBinding = await runtimeKeyRequestStatus(
-          request,
-          firstPairing,
-        );
-        expect(firstBinding.lifecycle).toBe("active");
-        expect(firstBinding.runtime_state).toBe("ready");
-        expect(firstBinding.approval_request_id ?? null).toBeNull();
-        const firstAuthorizedEventRef = firstBinding.authorized_event_ref ?? "";
-        expect(firstAuthorizedEventRef).not.toBe("");
-
-        await inkson.reload();
-        await expect(inkson.locator(".agent-admin")).toBeVisible({
-          timeout: 120_000,
-        });
-        await expect(approvalModal).toHaveCount(0);
-        await expect(
-          inkson.locator(".agent-admin-pairing-card"),
-        ).toHaveCount(0);
-
-        // ── Phase 4: a replacement pairing must not inherit the live binding ──
-        // The previous runtime key stays active until the replacement pairing
-        // completes, so the open handle projects `replacing`. A status poll for
-        // the NEW pairing_request_id MUST NOT hand the new runtime the binding
-        // the controller approved for the previous request.
-        await inkson.locator(".agent-admin-row").first().click();
-        await expect(
-          inkson.locator(".agent-admin-runtime-state-badge"),
-        ).toBeVisible({ timeout: 120_000 });
-        const renewResponsePromise = inkson.waitForResponse((response) => {
-          const outgoing = response.request();
-          return (
-            outgoing.method() === "POST" &&
-            new URL(outgoing.url()).pathname.endsWith("/renew-pairing")
-          );
-        });
-        await inkson.locator(".agent-admin-replace-runtime-button").click();
-        await inkson
-          .locator(".agent-admin-replace-runtime-confirm-button")
-          .click();
-        const renewResponse = await renewResponsePromise;
-        const renewText = await renewResponse.text();
-        expect(renewResponse.status(), renewText).toBe(200);
-        const renewed = JSON.parse(renewText) as {
-          agent_id: string;
-          pairing_request_id: string;
-          pairing_code?: string;
-        };
-        expect(renewed.agent_id).toBe(firstPairing.agentId);
-        expect(renewed.pairing_request_id).not.toBe(
-          firstPairing.pairingRequestId,
-        );
-        expect(renewed.pairing_code).toBeTruthy();
-        const replacementPairing: PairingHandle = {
-          agentId: firstPairing.agentId,
-          pairingRequestId: renewed.pairing_request_id,
-          pairingCode: renewed.pairing_code!,
-        };
-
-        const replacementBeforeRequest = await runtimeKeyRequestStatus(
-          request,
-          replacementPairing,
-        );
-        expect(replacementBeforeRequest.lifecycle).toBe("active");
-        expect(replacementBeforeRequest.runtime_state).toBe("replacing");
-        expect(replacementBeforeRequest.approval_request_id ?? null).toBeNull();
-        expect(
-          replacementBeforeRequest.authorized_event_ref ?? null,
-          "a fresh replacement request must not resolve to the previous binding",
-        ).toBeNull();
-        expect(
-          replacementBeforeRequest.authorized_verification_method ?? null,
-        ).toBeNull();
-        expect(
-          replacementBeforeRequest.authorized_public_key_digest ?? null,
-        ).toBeNull();
-
-        await expect(
-          inkson.locator(".agent-admin-pairing-card"),
-        ).toBeVisible({ timeout: 120_000 });
-        const replacementLink = await inkson
-          .locator(".agent-admin-pairing-url")
-          .inputValue();
-        expect(replacementLink).not.toBe(pairingLink);
-
-        // ── Phase 5: a capable Station replays the durable notification ──
-        // A failed notification transport does not grant permission to poll.
-        // Keep the visible, online client without list discovery for a full
-        // fallback-sized window, then recover the same pending request.
-        if (lifecycleEvidenceOnly) {
-          await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
-          await startSavfoxPairing(savfox, replacementLink);
-          await reviewAgentApproval(inkson);
-          await expect(approvalModal).toBeVisible({
-            timeout: 3 * APPROVAL_FALLBACK_POLL_MS,
-          });
-        } else {
-          const streamOutage = cutAccountStream(inkson);
-          let listReadsDuringOutage = 0;
-          const observeList = (outgoing: Request) => {
-            if (outgoing.method() === "GET" &&
-                new URL(outgoing.url()).pathname === AGENT_LIST_PATH) {
-              listReadsDuringOutage += 1;
-            }
-          };
-          inkson.on("request", observeList);
-          let retainedApprovalRequestId: string | undefined;
-          try {
-            await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
-            await startSavfoxPairing(savfox, replacementLink);
-            await expect.poll(async () => {
-              retainedApprovalRequestId = await pendingControllerApprovalId(
-                request, jointRealm, replacementPairing,
-              );
-              return Boolean(retainedApprovalRequestId);
-            }, { timeout: 120_000 }).toBe(true);
-            const outageEndsAt = Date.now() + 3 * APPROVAL_FALLBACK_POLL_MS;
-            while (Date.now() < outageEndsAt) {
-              expect(await inkson.locator(".agent-approval-request, .agent-runtime-approval-dialog").count()).toBe(0);
-              expect(listReadsDuringOutage, "supported notifications forbid list fallback").toBe(0);
-              // This is an intentional fault duration, not a readiness delay.
-              const remaining = outageEndsAt - Date.now();
-              if (remaining > 0) await inkson.waitForTimeout(Math.min(1_000, remaining));
-            }
-            expect(await inkson.locator(".agent-approval-request, .agent-runtime-approval-dialog").count()).toBe(0);
-            expect(listReadsDuringOutage).toBe(0);
-          } finally {
-            inkson.off("request", observeList);
-            await streamOutage.restore();
-          }
-          expect(
-            streamOutage.blockedCount(),
-            "the notification transport must have been cut before creating the request",
-          ).toBeGreaterThan(0);
-          await reviewAgentApproval(inkson, retainedApprovalRequestId);
-          expect(await pendingControllerApprovalId(request, jointRealm, replacementPairing))
-            .toBe(retainedApprovalRequestId);
-        }
-        await expect(approvalModal).toContainText("replaces the runtime key");
-        expect(
-          (
-            await inkson.locator(".device-pair-approval-code").innerText()
-          ).trim(),
-        ).toBe(displayPairingCode(replacementPairing.pairingCode));
-
-
-        inkson.on("response", response => {
-          const path = new URL(response.url()).pathname;
-          const operation = path.includes("/content-recoveries/")
-            ? (path.endsWith("/manifest") ? "manifest" : "preparation")
-            : path.endsWith("/keys/backups") ? "backups"
-            : path.endsWith("/streams/scan") ? "scan"
-            : path.endsWith("/events/submit") ? "submit"
-            : path.includes("/blobs/") ? "blob"
-            : path.includes("/committed-events/") ? "original"
-            : undefined;
-          if (operation) custodyTraffic.push(operation + ":" + response.status());
-        });
-        inkson.on("framenavigated", frame => {
-          if (frame === inkson.mainFrame()) custodyTraffic.push("navigation");
-        });
-        // ── Phase 6: approving the replacement supersedes the old binding ──
-        const stagedManifestDigests: string[] = [];
-        let lostManifest = false;
-        const manifestPath = (url: URL) => url.pathname.includes("/content-recoveries/") && url.pathname.endsWith("/manifest");
-        await inkson.route(manifestPath, async route => {
-          if (route.request().method() !== "PUT") { await route.continue(); return; }
-          const body = route.request().postDataBuffer();
-          expect(body, "staging must carry the actual sealed manifest").not.toBeNull();
-          stagedManifestDigests.push(createHash("sha256").update(body!).digest("hex"));
-          const response = await route.fetch();
-          expect(response.ok(), "the Station must persist the manifest before its receipt is lost").toBe(true);
-          if (stagedManifestDigests.length === 1) {
-            await route.abort("failed");
-            lostManifest = true;
-          } else { await route.fulfill({ response }); }
-        });
-        await inkson.locator(".agent-runtime-approval-dialog").getByRole("button", { name: "Approve", exact: true }).click();
-        await expect(approvalModal).toHaveCount(0, { timeout: 180_000 });
-        await expect.poll(() => lostManifest, {
-          timeout: 180_000, message: "the persisted custody manifest response must be cut",
-        }).toBe(true);
-        await inkson.reload();
-        await expect(
-          savfox.locator(".arkret-pairing"),
-        ).toContainText("Agent paired and channel saved", { timeout: 180_000 });
-        await expect.poll(() => stagedManifestDigests.length, {
-          timeout: 180_000, message: "reload must replay the staged manifest",
-        }).toBeGreaterThanOrEqual(2);
-        await inkson.unroute(manifestPath);
-        expect(new Set(stagedManifestDigests).size, "retry must preserve the exact sealed bytes and BlobRef").toBe(1);
-        await testInfo.attach("custody-manifest-replay-digests", { body: JSON.stringify(stagedManifestDigests), contentType: "application/json" });
-        await saveSavfoxChannel(savfox);
-        const replacementBinding = await runtimeKeyRequestStatus(
-          request,
-          replacementPairing,
-        );
-        expect(replacementBinding.runtime_state).toBe("ready");
-        expect(replacementBinding.authorized_event_ref ?? "").not.toBe("");
-        expect(
-          replacementBinding.authorized_event_ref,
-          "the replacement must authorize its own Event, not replay the previous one",
-        ).not.toBe(firstAuthorizedEventRef);
+        const firstBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing);
+        await verifySavfoxListener(savfox);
+        // Disconnecting the local runtime does not revoke its Station key.
+        // Only the subsequent signed replacement can supersede that key.
+        await openSavfoxArkretChannel(savfox, savfoxBaseUrl, savfoxToken);
+        await savfox.getByRole("checkbox", { name: "Confirm disconnecting the current agent" }).click();
+        await savfox.getByRole("button", { name: "Disconnect current agent", exact: true }).click();
+        await expect(savfox.locator(".arkret-pairing")).toContainText("Disconnected.", { timeout: 60_000 });
+        const replacementBinding = await authorizeSavfoxRuntime(inkson, savfox, firstPairing, firstBinding);
+        await verifySavfoxListener(savfox);
 
         // ── Phase 7: Direct Conversation materialization survives a crash ──
         // Cut the signed MLS Commit / Welcome submission exactly once, reload
@@ -1406,7 +1039,6 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         }
       } finally {
         await unaddressedRuntimeContext?.close();
-        await testInfo.attach("replacement-custody-operations", { body: JSON.stringify(custodyTraffic), contentType: "application/json" });
         await secondController?.close();
         await savfoxContext.close();
       }
@@ -2218,80 +1850,6 @@ async function assertSidecarNonDisclosure(
   expect([401, 404]).toContain(anonymousView.status());
   expect(anonymousText).not.toContain(sidecarId);
 }
-
-// The open runtime status has an optional approval id; a replacing runtime
-// still has an active key. Only the controller's authenticated exact handle
-// projection establishes the pending candidate observed by this fixture.
-async function pendingControllerApprovalId(
-  request: APIRequestContext,
-  jointRealm: JointRealmFixture,
-  pairing: PairingHandle,
-): Promise<string | undefined> {
-  const url = `${colandBaseUrl()}${AGENT_LIST_PATH}/${encodeURIComponent(pairing.agentId)}`;
-  const view = await expectJsonOk(await request.get(url, {
-    headers: selfPathHeadersForDpopSession(jointRealm.aliceSession, "GET", url),
-  }), "controller pending runtime candidate");
-  const keyState = view.key_state as Record<string, unknown> | undefined;
-  const pending = keyState?.pending_runtime_key_request as Record<string, unknown> | undefined;
-  if (!pending) return undefined;
-  expect(keyState?.pairing_request_id).toBe(pairing.pairingRequestId);
-  expect(pending.pairing_request_id).toBe(pairing.pairingRequestId);
-  expect(pending.agent_id).toBe(pairing.agentId);
-  expect(typeof pending.approval_request_id).toBe("string");
-  expect(pending.approval_request_id).not.toBe("");
-  expect(keyState?.approval_request_id).toBe(pending.approval_request_id);
-  return pending.approval_request_id as string;
-}
-
-async function runtimeKeyRequestStatus(
-  request: APIRequestContext,
-  pairing: PairingHandle,
-): Promise<RuntimeKeyRequestStatus> {
-  const response = await request.post(
-    `${colandBaseUrl()}${RUNTIME_KEY_REQUEST_STATUS_PATH}`,
-    {
-      headers: { "content-type": "application/json" },
-      data: canonicalJson({
-        pairing_request_id: pairing.pairingRequestId,
-        pairing_code: pairing.pairingCode,
-        agent_id: pairing.agentId,
-      }),
-    },
-  );
-  const text = await response.text();
-  expect(response.status(), text).toBe(200);
-  return JSON.parse(text) as RuntimeKeyRequestStatus;
-}
-
-/// Fail the agent list query — the only entry point of the approval prompt's
-/// periodic fallback poll — so the prompt can only be raised by the
-/// notification projection.
-async function failAgentListQuery(page: Page): Promise<{
-  restore: () => Promise<void>;
-}> {
-  const handler = async (route: Route) => {
-    const outgoing = route.request();
-    if (
-      outgoing.method() === "GET" &&
-      new URL(outgoing.url()).pathname === AGENT_LIST_PATH
-    ) {
-      await route.fulfill({
-        status: 503,
-        contentType: "application/json",
-        body: JSON.stringify({ code: "service_unavailable" }),
-      });
-      return;
-    }
-    await route.continue();
-  };
-  await page.route(AGENT_LIST_GLOB, handler);
-  return {
-    restore: async () => {
-      await page.unroute(AGENT_LIST_GLOB, handler);
-    },
-  };
-}
-
 
 type MlsTransactionEvent = {
   kind: string;

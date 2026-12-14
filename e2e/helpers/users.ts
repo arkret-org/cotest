@@ -1231,7 +1231,7 @@ export class JointUserPage {
     await expect(invite).toBeVisible({ timeout: 30_000 });
     await invite.locator(".invite-target-input :is(input,textarea)").fill(targetInput);
     await invite.locator(".send-invite-button").click();
-    const status = members.locator(":scope > .write-status");
+    const status = members.locator(".member-command-status");
     const displayLabel = expectedDisplayLabel ?? targetId;
     const expected =
       expectStatus ??

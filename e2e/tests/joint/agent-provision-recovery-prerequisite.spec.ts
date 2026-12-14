@@ -133,8 +133,7 @@ test("Agent creation continues through the four stages with an active recovery p
     expect(recovery.status()).toBe(200);
     const policy = (await recovery.json()).active_policy;
     expect(policy.account_id).toEqual(session.accountId);
-    // The complete outcome carries private pairing material. Retain only its
-    // public locator; never attach or persist the response body.
+    // Retain only the public Agent locator.
     const agentId = (await (await complete).json()).agent_id;
     expect(agentId).toMatch(/^ak:did_core:/);
     await expect(page.locator(".agent-admin .write-status"))
@@ -147,7 +146,7 @@ test("Agent creation continues through the four stages with an active recovery p
   }
 });
 
-for (const cut of ["inception", "provision", "did-binding"] as const) {
+for (const cut of ["prepare", "provision", "complete"] as const) {
   test(`Agent resumes its original durable ceremony after a lost ${cut} response @agent-provision-durable-recovery`, async ({ browser, request }) => {
     const session = await createDpopUserSession(request, `agent-crash-${cut}`, {});
     if (!session) throw new Error("real Coauth session is required");
@@ -160,7 +159,7 @@ for (const cut of ["inception", "provision", "did-binding"] as const) {
     });
     const page = user.page;
     const commitHashes: string[] = [];
-    const didHashes: string[] = [];
+    const prepareHashes: string[] = [];
     let stopped = false;
     let observedCut = false;
     let acceptedStage = "";
@@ -179,15 +178,17 @@ for (const cut of ["inception", "provision", "did-binding"] as const) {
         const outbound = route.request();
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") { await route.continue(); return; }
-        const isDid = path === "/_arkret/root/identity/submit-did-operation";
-        const isCommit = path === "/_arkret/self/agents" && outbound.postDataJSON()?.phase === "commit";
         if (stopped) { await route.abort("failed"); return; }
-        if (isDid) didHashes.push(digest(outbound.postData() ?? ""));
-        if (isCommit) commitHashes.push(digest(outbound.postData() ?? ""));
-        if (isDid) didCalls++;
-        const target = cut === "inception" ? isDid && didCalls === 1
-          : cut === "provision" ? isCommit && commitHashes.length === 1
-            : isDid && didCalls === 2;
+        if (path === "/_arkret/root/identity/submit-did-operation") didCalls++;
+        if (path !== "/_arkret/self/agents") { await route.continue(); return; }
+        const phase = outbound.postDataJSON()?.phase;
+        if (phase === "prepare") {
+          expect(outbound.postDataJSON().did).toMatch(/^did:key:/);
+          prepareHashes.push(digest(outbound.postData() ?? ""));
+        }
+        if (phase === "commit") commitHashes.push(digest(outbound.postData() ?? ""));
+        const target = cut === "prepare" ? phase === "prepare"
+          : phase === "commit" && commitHashes.length === (cut === "provision" ? 1 : 2);
         if (!target || observedCut) { await route.continue(); return; }
         const accepted = await route.fetch({ maxRetries: 0 });
         expect(accepted.ok()).toBe(true);
@@ -215,14 +216,15 @@ for (const cut of ["inception", "provision", "did-binding"] as const) {
         throw error;
       }
       await cutReached;
-      expect(acceptedStage).toBe(cut === "provision" ? "awaiting_pcr_genesis" : "accepted");
+      expect(acceptedStage).toBe({ prepare: "awaiting_controller_event", provision: "awaiting_pcr_genesis", complete: "complete" }[cut]);
       await expect(page.locator(".agent-admin .write-status")).toContainText("remains recoverable");
       await page.unroute("**/_arkret/**");
       stopped = false;
       page.on("request", outbound => {
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") return;
-        if (path === "/_arkret/root/identity/submit-did-operation") didHashes.push(digest(outbound.postData() ?? ""));
+        if (path === "/_arkret/root/identity/submit-did-operation") didCalls++;
+        if (path === "/_arkret/self/agents" && outbound.postDataJSON()?.phase === "prepare") prepareHashes.push(digest(outbound.postData() ?? ""));
         if (path === "/_arkret/self/agents" && outbound.postDataJSON()?.phase === "commit") commitHashes.push(digest(outbound.postData() ?? ""));
       });
       const complete = page.waitForResponse(response => response.status() === 201
@@ -232,10 +234,10 @@ for (const cut of ["inception", "provision", "did-binding"] as const) {
       await page.goto("/", { waitUntil: "domcontentloaded" });
       expect((await (await complete).json()).status).toBe("complete");
       expect(new Set(commitHashes).size, "no replacement provision Event or publication evidence").toBe(1);
-      expect(new Set(didHashes).size, "only the original inception and binding operations").toBe(2);
-      if (cut === "provision") expect(commitHashes.filter(hash => hash === commitHashes[0]).length).toBeGreaterThan(1);
-      if (cut === "inception") expect(didHashes.filter(hash => hash === didHashes[0]).length).toBeGreaterThan(1);
-      if (cut === "did-binding") expect(didHashes.filter(hash => hash === didHashes[1]).length).toBeGreaterThan(1);
+      expect(new Set(prepareHashes).size, "one original did:key and allocation request").toBe(1);
+      expect(didCalls, "a did:key birth anchor needs no external DID operation").toBe(0);
+      expect(prepareHashes.length).toBeGreaterThanOrEqual(cut === "prepare" ? 2 : 1);
+      expect(commitHashes.length).toBeGreaterThanOrEqual(cut === "prepare" ? 2 : 3);
       expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes("agent.did.keys")).length)).toBe(0);
     } finally { await user.close(); }
   });

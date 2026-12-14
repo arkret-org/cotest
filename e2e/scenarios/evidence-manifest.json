@@ -1003,6 +1003,7 @@
       "realism_level": "server-contract",
       "evidence_class": "server-contract",
       "real_services": [
+        "coauth",
         "coland"
       ],
       "mocks": [],

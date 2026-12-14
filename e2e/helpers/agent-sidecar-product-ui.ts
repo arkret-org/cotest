@@ -189,10 +189,16 @@ export async function pairManagedSavfoxAgent(
   await verifySavfoxListener(savfox);
 }
 
-export async function authorizeSavfoxRuntime(inkson: Page, savfox: Page, pairing: { agentId: string }): Promise<void> {
+type AuthorizedRuntime = { authorized_event_ref: string; key_id: string; verification_method: string };
+
+export async function authorizeSavfoxRuntime(
+  inkson: Page, savfox: Page, pairing: { agentId: string }, previous?: AuthorizedRuntime,
+): Promise<AuthorizedRuntime> {
   const target = inkson.locator(".agent-runtime-target");
   const config = JSON.parse(await target.innerText());
   expect(config.agent_account_id.principal_id).toBe(pairing.agentId);
+  expect(config.authorized_event_ref).toBe(previous?.authorized_event_ref);
+  expect(config.verification_method).toBe(previous?.verification_method);
   const field = (name: string) => savfox.locator(".form-group.form-field")
     .filter({ has: savfox.getByText(name, { exact: true }) })
     .locator("input, textarea");
@@ -215,15 +221,50 @@ export async function authorizeSavfoxRuntime(inkson: Page, savfox: Page, pairing
   const verified = inkson.locator(".agent-key-verified-box");
   await verified.locator(".agent-key-details-collapsible").getByRole("button").click();
   await expect(verified).toContainText(parts[1]);
-  const accepted = inkson.waitForResponse(response => response.request().method() === "POST"
-    && new URL(response.url()).pathname === "/_arkret/self/events"
-    && response.request().postDataJSON()?.event?.kind === "ak.agent.key.authorize", { timeout: 180_000 });
+  const authorizes = (request: Request) => request.method() === "POST"
+    && new URL(request.url()).pathname === EVENTS_SUBMIT_PATH
+    && request.postDataJSON()?.event?.kind === "ak.agent.key.authorize";
+  // Lose the accepted replacement receipt. A retry must use the exact
+  // controller original and claim, including the prior authorization set.
+  let lost = false;
+  let frozen = "";
+  const cut = async (route: Route) => {
+    if (!authorizes(route.request())) return route.continue();
+    const body = route.request().postDataJSON();
+    if (lost) {
+      expect(canonicalJson(body) === frozen, "replayed authorization changed").toBe(true);
+      return route.continue();
+    }
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    assertAuthoritySubmitOutcome(await response.json(), body.event, "replacement before receipt loss");
+    frozen = canonicalJson(body);
+    lost = true;
+    await route.abort("failed");
+  };
+  if (previous) await inkson.route(isEventsSubmit, cut);
+  const accepted = inkson.waitForResponse(response => authorizes(response.request()), { timeout: 180_000 });
   await inkson.locator(".agent-key-authorize-submit").click();
+  if (previous) {
+    await expect.poll(() => lost, { timeout: 120_000 }).toBe(true);
+    await inkson.reload({ waitUntil: "domcontentloaded" });
+    await actorRow(inkson, ".agent-admin-row", accountActorId(pairing.agentId)).click();
+  }
   const response = await accepted;
+  if (previous) await inkson.unroute(isEventsSubmit, cut);
   expect(response.status()).toBe(200);
   const submission = response.request().postDataJSON();
   expect(canonicalJson(submission.agent_runtime_key_claim) === canonicalJson(claim)).toBe(true);
   expect(submission).not.toHaveProperty("expected_commit_id");
+  const payload = submission.event.payload;
+  expect(payload.supersedes ?? []).toEqual(previous ? [{
+    key_id: previous.key_id, authorized_event_ref: previous.authorized_event_ref,
+  }] : []);
+  if (previous) {
+    expect(submission.event.event_id).not.toBe(previous.authorized_event_ref);
+    expect(payload.verification_method).not.toBe(previous.verification_method);
+    expect(payload.key_id).not.toBe(previous.key_id);
+  }
   assertAuthoritySubmitOutcome(await response.json(), submission.event, "runtime authorization");
   await expect(target).toContainText(submission.event.event_id, { timeout: 120_000 });
   const connection = JSON.parse(await target.innerText());
@@ -234,9 +275,11 @@ export async function authorizeSavfoxRuntime(inkson: Page, savfox: Page, pairing
   await savfox.getByRole("button", { name: "Verify runtime-self & Save", exact: true }).click();
   await expect(savfox.locator(".arkret-pairing")).toContainText("Agent runtime-self verified and channel saved", { timeout: 180_000 });
   await savfox.getByRole("button", { name: "Back to channels", exact: true }).click();
+  return { authorized_event_ref: submission.event.event_id, key_id: payload.key_id,
+    verification_method: payload.verification_method };
 }
 
-async function verifySavfoxListener(savfox: Page): Promise<void> {
+export async function verifySavfoxListener(savfox: Page): Promise<void> {
   const arkretCard = savfox
     .locator(".channels-card")
     .filter({ hasText: "Arkret" });
@@ -302,7 +345,7 @@ export async function joinAgentToRealm(
     const join = eventSubmissions(joinResponse.request().postData()).find(isTargetJoin)!;
     assertAuthoritySubmitOutcome(joinOutcome, join, "normal controller-authored Agent first join");
     await expect(page.locator(".add-realm-agent-modal")).toHaveCount(0, { timeout: 180_000 });
-    await expect(page.locator(".realm-members-panel > .write-status")).toContainText(
+    await expect(page.locator(".realm-members-panel .member-command-status")).toContainText(
       "added agent",
       { timeout: 180_000 },
     );

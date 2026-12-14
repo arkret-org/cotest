@@ -49,7 +49,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
       holder.sendTimelineMessage(last, `stable Realm message ${stamp}`),
     ]);
     const event = ingressEvents(decodeEventIngressBody(accepted.request().postDataJSON()))
-      .find(row => row.realm_id === last && row.kind === "ak.message.create")!;
+      .find(row => eventIsInRealm(row, last) && row.kind === "ak.message.create")!;
     expect(event.payload?.encrypted_content).toBeTruthy();
     assertAuthoritySubmitOutcome(await accepted.json(), event, "ten-Realm steady message");
     messageId = event.event_id;
