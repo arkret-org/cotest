@@ -573,7 +573,6 @@ test.describe("service surface contract — error envelope, pagination, idempote
         const response = await request.post(scanUrl, {
           headers: { ...authHeaders(token, "POST", scanUrl), "content-type": "application/json" },
           data: canonicalJson({
-            realm_id: realmId,
             stream_ref: { kind: "realm", realm_id: realmId },
             before_position: beforePosition,
             limit: 2,
