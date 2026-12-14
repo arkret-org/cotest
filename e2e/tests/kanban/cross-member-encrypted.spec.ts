@@ -319,7 +319,7 @@ async function waitForOriginalCreatorReady(
       "ready must carry the complete committed recovery unit").toBe(true);
     const genesis = accepted.accepted.event;
     expect(genesis.kind).toBe("ak.mls.genesis");
-    expect(genesis.realm_id === realmId).toBe(true);
+    expect(genesis.scope_ref).toEqual({ kind: "realm", realm_id: realmId });
     expect(canonicalJson(genesis) === canonicalJson(queued.signed_genesis.event)).toBe(true);
     expect(canonicalJson(accepted.canonical_accepted_bytes) === canonicalJson(queued.canonical_signed_bytes)).toBe(true);
     expect(accepted.accepted_bytes_digest === queued.canonical_bytes_digest).toBe(true);
@@ -1223,12 +1223,12 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             if (response.status() !== 200 || request.method() !== "POST"
               || new URL(response.url()).pathname !== "/_arkret/self/streams/scan"
               || request.timing().startTime < freshAttemptStartedAt) return;
-            const query = request.postDataJSON() as Record<string, unknown>;
-            if (query.realm_id === cutRealmId) freshAbsenceResponses++;
+            const query = request.postDataJSON() as { stream_ref: { realm_id?: string } };
+            if (query.stream_ref.realm_id === cutRealmId) freshAbsenceResponses++;
           });
           await creator.page.route(/\/_arkret\/self\/streams\/scan(?:\?.*)?$/, async (route) => {
             const query = route.request().postDataJSON() as Record<string, any>;
-            if (holdRetryAbsence && query.realm_id === cutRealmId) {
+            if (holdRetryAbsence && query.stream_ref.realm_id === cutRealmId) {
               retryAbsenceCuts += 1;
               await retryAbsenceResponse;
               await route.fulfill({ status: 503, contentType: "application/problem+json", body: JSON.stringify({
@@ -1709,7 +1709,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               if (request.method() !== "POST"
                   || new URL(request.url()).pathname !== "/_arkret/self/streams/scan") return;
               const body = request.postDataJSON();
-              if (body?.realm_id === realmId && body?.stream_ref?.kind === "realm"
+              if (body?.stream_ref?.kind === "realm"
                   && body.stream_ref.realm_id === realmId
                   && body.before_position === 1 && body.limit === 1) {
                 bobPrejoinOriginalReads += 1;
@@ -1981,7 +1981,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               const resp = await request.fetch(url, {
                 method: "POST",
                 data: canonicalJson({
-                  realm_id: realmId,
                   stream_ref: { kind: "realm", realm_id: realmId },
                   after_position: historyTailAfterPosition,
                   limit: 500,
@@ -2250,7 +2249,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         const rawEvents = await request.fetch(rawEventsUrl, {
           method: "POST",
           data: canonicalJson({
-            realm_id: realmId,
             stream_ref: { kind: "realm", realm_id: realmId },
             after_position: historyTailAfterPosition,
             limit: 200,

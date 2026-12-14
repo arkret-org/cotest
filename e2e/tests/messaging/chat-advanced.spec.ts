@@ -82,7 +82,7 @@ async function sendChat(page: JointUserPage, realmId: string, body: string) {
   ]);
   const original = decodeIngressEvents(response.request().postData()).find(event => event.kind === "ak.message.create")!;
   expect(response.ok()).toBe(true);
-  expect(original.realm_id).toBe(realmId);
+  expect(original.scope_ref).toEqual({ kind: "realm", realm_id: realmId });
   const outcome = await response.json() as Record<string, unknown>;
   expect(outcome.status).toBe("committed");
   assertAuthoritySubmitOutcome(outcome, original, "ordinary chat interaction");
@@ -1131,7 +1131,7 @@ test.describe("chat advanced", () => {
         ]);
         expect(response.ok(), await response.text()).toBe(true);
         const event = decodeIngressEvents(response.request().postData())
-          .find(candidate => candidate.kind === kind && candidate.realm_id === realm)!;
+          .find(candidate => candidate.kind === kind && eventIsInRealm(candidate, realm))!;
         if (!event.payload) throw new Error(`Accepted encrypted poll ${kind} lacks its signed payload`);
         const outcome = await response.json() as Record<string, unknown>;
         expect(outcome.status).toBe("committed");

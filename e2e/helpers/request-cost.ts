@@ -12,7 +12,7 @@ function publicScanCost(request: Request): PublicScanCost | null {
     const body = request.postDataJSON();
     const scope = body?.stream_ref?.kind;
     if (!["realm",  "sidecar"].includes(scope)) return null;
-    const realm = body.realm_id;
+    const realm = body.stream_ref.realm_id;
     const target = body.stream_ref[scope === "realm" ? "realm_id" : `${scope}_id`];
     if (typeof realm !== "string" || !/^ak:realm:[A-Za-z0-9_-]{40,64}$/.test(realm)
         || typeof target !== "string" || !new RegExp(`^ak:${scope}:[A-Za-z0-9_-]{40,64}$`).test(target)) return null;

@@ -265,7 +265,7 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
           });
           expect(active.authority).toEqual((originalPointer!.actor_id as { account_id: unknown }).account_id);
           expect(active.device).toBe(firstDevice);
-          expect(active.pcr).toBe(originalPointer!.realm_id);
+          expect(originalPointer!.scope_ref).toEqual({ kind: "realm", realm_id: active.pcr });
         }
         await page.reload();
         await expect(page.locator(".shell.app")).toBeVisible();

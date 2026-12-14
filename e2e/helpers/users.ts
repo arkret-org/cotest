@@ -203,7 +203,9 @@ function buildInviteLocatorUrl(
   locatorToken: string,
 ): string {
   const base = serverUrl.replace(/\/$/, "");
-  return `${base}/_arkret/open/invite-locators/resolve#token=${locatorToken}`;
+  const url = new URL(`${base}/_arkret/open/invite-locators/resolve`);
+  url.hash = new URLSearchParams({ token: locatorToken }).toString();
+  return url.href;
 }
 
 export async function issueInviteLocatorToken(
@@ -216,10 +218,10 @@ export async function issueInviteLocatorToken(
     issueUrl,
     {
       headers: authHeaders(sessionToken, "POST", issueUrl),
-      data: { ttl_seconds: 900 },
+      data: { ttl_ms: 900_000 },
     },
   );
-  expect(response.status(), await response.text()).toBe(200);
+  expect(response.status(), "invite locator issuance").toBe(200);
   expect(response.headers()["cache-control"]).toBe("private, no-store");
   const body = (await response.json()) as { locator_token: string };
   return body.locator_token;

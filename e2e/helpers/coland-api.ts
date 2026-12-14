@@ -1589,7 +1589,6 @@ export async function scanRealmStreamApi(
   const streamRef = opts.streamRef ?? { kind: "realm", realm_id: realmId };
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/streams/scan`;
   const scanRequest = {
-    realm_id: realmId,
     stream_ref: streamRef,
     after_position: opts.afterPosition ?? null,
     limit: opts.limit ?? 256,
@@ -1999,7 +1998,6 @@ function eventDigestPayload(
   const isRealmGenesis = args.kind === "ak.realm.create";
   return stripUndefined({
     kind: args.kind,
-    realm_id: isRealmGenesis ? undefined : args.realmId,
     scope_ref:
       args.scopeRef ??
       (isRealmGenesis
@@ -2228,7 +2226,7 @@ export function assertAuthoritySubmitOutcome(
   const streamRef = commit.stream_ref as Record<string, unknown> | undefined;
   const kind = stringValue(streamRef?.kind);
   expect(
-    ["realm", "sidecar"],
+    ["realm", "realm_control", "sidecar"],
     `${context}: unregistered commit stream kind ${String(kind)}`,
   ).toContain(kind);
   expect(
@@ -2268,22 +2266,7 @@ export function assertAuthoritySubmitOutcome(
 export function commitStreamRefForScope(
   envelope: Record<string, unknown>,
 ): Record<string, unknown> {
-  const scope = envelope.scope_ref as Record<string, unknown> | undefined;
-  const realmId = scope?.kind === "realm_genesis"
-    ? sdkEventDerivedIds(envelope).realm_id
-    : stringValue(envelope.realm_id) ?? stringValue(scope?.realm_id);
-  if (!realmId) {
-    throw new Error("an Event outside Realm genesis carries its realm_id");
-  }
-  switch (stringValue(scope?.kind)) {
-    case "realm_control":
-      return { kind: "realm_control", realm_id: realmId };
-    case "realm":
-    case "realm_genesis":
-      return { kind: "realm", realm_id: realmId };
-    default:
-      throw new Error("cannot derive the commit stream from an unregistered Event scope");
-  }
+  return sdkEventDerivedIds(envelope).stream_ref;
 }
 
 /// The `EventAdmissionSubmission` DTO: one producer Event and any required
@@ -2434,7 +2417,6 @@ async function readCommitStreamCut(
         "content-type": "application/json",
       },
       data: canonicalJson({
-        realm_id: realmId,
         stream_ref: streamRef,
         after_position: afterPosition,
         limit: 256,
@@ -3056,7 +3038,6 @@ export async function scanPeerRealmStreamApi(
   },
 ): Promise<StreamScanResponseBody> {
   const body = {
-    realm_id: opts.realmId,
     stream_ref: { kind: "realm", realm_id: opts.realmId },
     after_position: opts.afterPosition ?? null,
     limit: opts.limit ?? 100,

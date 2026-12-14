@@ -28,6 +28,12 @@ const automaticSignalTimes = new WeakMap<Record<string, unknown>, {
   expiresAt: unknown;
   lifetimeMs: number;
 }>();
+function signalRealm(envelope: Record<string, unknown>): string | undefined {
+  const scope = envelope.scope_ref as Record<string, unknown>;
+  const parent = scope.kind === "call" ? scope.parent_scope as Record<string, unknown> : scope;
+  return parent.kind === "realm" && typeof parent.realm_id === "string" ? parent.realm_id : undefined;
+}
+
 const preparedSignals = new WeakSet<Record<string, unknown>>();
 const openedSignals = new WeakMap<Record<string, unknown>, Record<string, unknown>>();
 
@@ -70,7 +76,6 @@ export function buildSignalEnvelope(args: {
     sentAt.getTime() + Math.min(args.lifetimeMs ?? 25_000, classCeilingMs),
   );
   const envelope: Record<string, unknown> = {
-    realm_id: args.realmId,
     scope_ref: args.scopeRef ?? { kind: "realm", realm_id: args.realmId },
     sender_actor_id: accountActorId(args.actorId),
     sender_device_id: args.deviceId,
@@ -171,7 +176,8 @@ export async function prepareSignalEnvelope(
   envelope: Record<string, unknown>,
 ): Promise<void> {
   if (preparedSignals.has(envelope)) return;
-  const realmId = String(envelope.realm_id);
+  const realmId = signalRealm(envelope);
+  if (!realmId) throw new Error("Signal requires a Realm or Realm-backed Call");
   const actorId = eventPrincipalId({ actor_id: envelope.sender_actor_id });
   const deviceId = String(envelope.sender_device_id);
   requiredEventVerificationMethod(actorId, deviceId);
@@ -299,7 +305,7 @@ export async function captureSignalEnvelopes<T>(
     function retain(frame: Record<string, unknown>) {
       if (frame.kind !== "signal") return;
       const envelope = frame.envelope as Record<string, unknown>;
-      if (envelope.realm_id === realmId && envelope.encrypted_payload !== undefined) {
+      if (signalRealm(envelope) === realmId && envelope.encrypted_payload !== undefined) {
         envelopes.push(envelope);
         frames.push(frame);
       }

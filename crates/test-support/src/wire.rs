@@ -159,6 +159,11 @@ fn validate_applet_authoring_preview(
     {
         return Ok(Err(failure(400, "authoring_request_coordinate_mismatch")));
     }
+    // Lightweight Ghosts are created directly by the Bridge Service.
+    // A manager must never generate a DID or recovery keys for them.
+    if request.purpose != arkret::AppletManagedActorPurpose::ProvisionBot {
+        return Ok(Err(failure(400, "authoring_request_coordinate_mismatch")));
+    }
     Ok(Ok(request))
 }
 
@@ -229,7 +234,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     let mut candidate = json!({
         "schema":arkret::RealmActorCreatePayload::SCHEMA,"actor_id":actor,
         "applet_id":preview.applet_package.applet_id,"service_id":preview.applet_package.service_id,
-        "actor_role":if request.purpose == arkret::AppletManagedActorPurpose::ProvisionBot {"bot"}else{"ghost"},
+        "actor_role":"bot",
         "request_id":input.request_id,"creation_scope":scope,
         "registration_ref":basis["registration_event_ref"],"creation_authorization_ref":basis["authorization_ref"],
         "initial_resolution":{"did":document.id,"method_history_head":head,"version_id":version},
@@ -243,9 +248,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         "control_method_kid":method,"expires_at":request.expires_at,
         "recovery":recovery,
     });
-    if request.purpose == arkret::AppletManagedActorPurpose::ProvisionGhost {
-        candidate["external_ref"] = basis["external_ref"].clone();
-    } else if basis["request_id"] != candidate["request_id"] {
+    if basis["request_id"] != candidate["request_id"] {
         return Ok(json!({"status":400,"error":"authoring_request_coordinate_mismatch"}));
     }
     let transcript: arkret::RealmActorCreationTranscript =
@@ -442,10 +445,17 @@ mod realm_actor_fixture_tests {
     }
 
     #[test]
-    fn current_bot_and_ghost_fixture_author_one_private_creation_original() {
+    fn bot_creation_is_private_and_ghost_cannot_use_manager_custody() {
         for ghost in [false, true] {
             let input = author_input(ghost);
             let outcome = applet_realm_actor_author(input).unwrap();
+            if ghost {
+                assert_eq!(
+                    outcome,
+                    json!({"status":400,"error":"authoring_request_coordinate_mismatch"})
+                );
+                continue;
+            }
             assert_eq!(outcome.as_object().unwrap().len(), 1);
             let event: Event = serde_json::from_value(outcome["create_event"].clone()).unwrap();
             assert_eq!(event.kind, arkret_wire::EventKind::RealmActorCreate);
@@ -564,8 +574,8 @@ mod realm_actor_fixture_tests {
 
     #[test]
     fn creation_fixture_refuses_a_different_manager_archive_private_key() {
-        for ghost in [false, true] {
-            let mut input = author_input(ghost);
+        {
+            let mut input = author_input(false);
             input["content_backup_private_key_b64url"] =
                 json!(canonical::base64url_encode([62; 32]));
             assert!(applet_realm_actor_author(input).is_err());
@@ -2339,6 +2349,7 @@ pub fn event_derived_id(event: Value) -> Result<Value> {
         "event_id": event.event_id.to_string(),
         "event_digest": event_digest,
         "realm_id": event.realm_id(),
+        "stream_ref": event.stream_ref()?,
         "object_id": object_id,
     }))
 }
@@ -2375,7 +2386,6 @@ mod tests {
         // is asserted against the actual ingress response by the live caller.
         let mut event = source["cases"][0]["event"].clone();
         event["actor_id"] = history["kat"]["outer_event"]["actor_id"].clone();
-        event["realm_id"] = history["kat"]["outer_event"]["realm_id"].clone();
         event["scope_ref"] = history["kat"]["outer_event"]["scope_ref"].clone();
         event["payload"]
             .as_object_mut()
@@ -2455,7 +2465,7 @@ mod tests {
         )?;
         // Shape/disclosure vectors only; this fixture does not prove live admission.
         Ok(json!({
-            "request": {"realm_id":realm,"stream_ref":StreamRef::Realm { realm_id: first.require_realm_id()?.clone() },"after_position":null,"limit":256},
+            "request": {"stream_ref":StreamRef::Realm { realm_id: first.require_realm_id()?.clone() },"after_position":null,"limit":256},
             "outcome": {"committed_events":[
                 {"commit":first_commit,"event":first},
                 {"commit":second_commit,"event_disclosure":{"status":"withheld"}}
@@ -2686,7 +2696,6 @@ mod tests {
         let realm = "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP";
         let draft = json!({
             "kind": "ak.message.create",
-            "realm_id": realm,
             "scope_ref": {"kind": "realm", "realm_id": realm},
             "actor_id": {
                 "kind": "account",
@@ -2778,7 +2787,6 @@ mod tests {
         let event = json!({
             "event_id": "ak:event:AU_Y0iurnoT0IOtu1_ZyZP3V36hCxZmUCbEVS2jcWjxe",
             "kind": "ak.member.state",
-            "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
             "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP"},
             "actor_id": actor_id,
             "created_at": "2026-07-07T05:45:49.000Z",
@@ -2812,7 +2820,6 @@ mod tests {
         let event = json!({
             "event_id": "ak:event:AU_Y0iurnoT0IOtu1_ZyZP3V36hCxZmUCbEVS2jcWjxe",
             "kind": "ak.strand.update",
-            "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
             "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP"},
             "actor_id": actor_id,
             "created_at": "2026-07-07T05:45:49.000Z",
@@ -2867,7 +2874,6 @@ mod tests {
         let event = json!({
             "event_id": "ak:event:AU_Y0iurnoT0IOtu1_ZyZP3V36hCxZmUCbEVS2jcWjxe",
             "kind": "ak.member.state",
-            "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
             "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP"},
             "actor_id": actor,
             "created_at": "2026-07-07T05:45:49.000Z",

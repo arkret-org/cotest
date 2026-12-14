@@ -121,10 +121,11 @@ export function sdkEventEnvelopeProof(args: {
 export function sdkEventDerivedIds(event: Record<string, unknown>): {
   event_id: string;
   realm_id: string;
+  stream_ref: Record<string, unknown>;
   object_id?: string;
 } {
   assertJsonTransportable(event, "$.event");
-  return cotestWire<{ event_id: string; realm_id: string }>(
+  return cotestWire<{ event_id: string; realm_id: string; stream_ref: Record<string, unknown> }>(
     "event-derived-id",
     event,
   );

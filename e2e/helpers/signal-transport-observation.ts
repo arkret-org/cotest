@@ -46,7 +46,7 @@ export async function observeSignalTransport(page: Page, realm: string) {
       const envelope = object(payload.envelope);
       const proof = object(envelope.proof);
       const stamp = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
-      if (envelope.realm_id !== realm || typeof proof.envelope_digest !== "string"
+      if (object(envelope.scope_ref).realm_id !== realm || typeof proof.envelope_digest !== "string"
         || !/^sha256:[a-f0-9]{64}$/.test(proof.envelope_digest)
         || typeof envelope.sent_at !== "string" || !stamp.test(envelope.sent_at)
         || typeof envelope.expires_at !== "string" || !stamp.test(envelope.expires_at)) return;

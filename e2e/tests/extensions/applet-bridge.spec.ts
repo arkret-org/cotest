@@ -796,7 +796,6 @@ test.describe("applet bridge", () => {
     const streamRef = { kind: "realm_control", realm_id: realmId };
     const original = {
       kind: "ak.realm.ghost.create",
-      realm_id: realmId,
       actor_id: serviceActorId(sourceServiceId),
       scope_ref: streamRef,
       created_at: canonicalEventTimestamp(),
@@ -1734,7 +1733,6 @@ test.describe("applet inbound transaction push — per-delivery source signature
     const appletId = args.appletId ?? typedAppletId();
     const unidentified = {
       kind: "ak.applet.bridge_error",
-      realm_id: realmId,
       scope_ref: {kind: "realm", realm_id: realmId},
       actor_id: actorId,
       created_at: canonicalEventTimestamp(),
@@ -1999,7 +1997,6 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // registration producer key.
     const serviceDraft = {
       kind: "ak.applet.bridge_error",
-      realm_id: realmId,
       scope_ref: { kind: "realm", realm_id: realmId },
       actor_id: serviceActorId(sourceServiceId),
       applet_id: registration.applet_id,

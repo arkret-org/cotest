@@ -106,7 +106,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
           const presignUrl = `${base}/_arkret/self/blob/presign`;
           const presigned = await request.post(presignUrl, {
             headers: { ...selfPathHeadersForDpopSession(flow.session, "POST", presignUrl), "content-type": "application/json" },
-            data: canonicalJson({ blob_ref: expectedRef, realm_id: realmId, purpose: "media_inline" }),
+            data: canonicalJson({ blob_ref: expectedRef, scope_ref: { kind: "realm", realm_id: realmId }, purpose: "media_inline" }),
           });
           expect(presigned.status(), await presignProblemDiagnostic(presigned)).toBe(404);
           const problem = await presigned.json();

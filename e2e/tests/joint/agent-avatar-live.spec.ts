@@ -152,7 +152,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         } });
         expect(profile.executed_by).toEqual({ kind: "account", account_id: jointUsers.aliceSession.accountId });
         expect(profile.authorization_ref).toBe(delegation);
-        expect(profile.realm_id).toBe(pcr);
+        expect(profile.scope_ref).toEqual({ kind: "realm", realm_id: pcr });
         expect(profile.payload?.object).toMatchObject({ principal_id: agent, actor_kind: "agent",
           avatar_blob_ref: avatar, accountable_principal_ids: [jointUsers.aliceSession.accountId.principal_id] });
         if (holdProfile) {

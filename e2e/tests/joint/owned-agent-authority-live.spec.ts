@@ -258,7 +258,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     let forwardedWithdrawals = 0;
     const loseWithdrawalResponse = async (route: Route) => {
       const events = decodeIngressEvents(route.request().postData());
-      const event = events.find(value => value.kind === "ak.capability.revoke" && value.realm_id === realm
+      const event = events.find(value => value.kind === "ak.capability.revoke" && eventIsInRealm(value, realm)
         && value.payload?.grant_id === second);
       if (!event) { await route.continue(); return; }
       const body = canonicalJson(route.request().postDataJSON());
@@ -339,11 +339,11 @@ async function exactPolicy(request: APIRequestContext, user: JointUserPage, real
   const url = `${colandBaseUrl()}/_arkret/self/current-state/exact`;
   const response = await request.post(url, {
     headers: { ...authHeaders(await user.currentSessionGrant(), "POST", url), "content-type": "application/json" },
-    data: canonicalJson({ realm_id: realm, selector: { kind: "policy", policy_id: id } }),
+    data: canonicalJson({ stream_ref: { kind: "realm", realm_id: realm }, selector: { kind: "policy", policy_id: id } }),
   });
   expect(response.status(), "exact administrator Policy read").toBe(200);
   const result = await response.json() as Record<string, any>;
-  expect(result.realm_id).toBe(realm);
+  expect(result.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: realm });
   expect(result.status).toBe("present");
   expect(result.current_state.selector).toEqual({ kind: "policy", policy_id: id });
   return result;
@@ -991,11 +991,11 @@ test("normal controller requests join and public review, distinct administrator 
     if (operation === "publish") {
       const url = `${colandBaseUrl()}/_arkret/self/current-state/exact`;
       const current = await request.post(url, { headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", url),
-        data: canonicalJson({ realm_id: realm, selector: { kind: "agent_interaction", agent_account_id: {
+        data: canonicalJson({ stream_ref: { kind: "realm", realm_id: realm }, selector: { kind: "agent_interaction", agent_account_id: {
           principal_id: agent, station_id: station } } }) });
       expect(current.status()).toBe(200);
       const read = await current.json();
-      expect(read.realm_id).toBe(realm);
+      expect(read.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: realm });
       expect(read.status).toBe("present");
       expect(read.current_state.selector).toEqual({ kind: "agent_interaction",
         agent_account_id: { principal_id: agent, station_id: station } });

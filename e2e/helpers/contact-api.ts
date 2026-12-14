@@ -275,7 +275,7 @@ export async function resolvePrincipalLocator(
       ...authHeaders(sessionToken, "POST", issueUrl),
       "content-type": "application/json",
     },
-    data: canonicalJson({ ttl_seconds: 900 }),
+    data: canonicalJson({ ttl_ms: 900_000 }),
   });
   const issued = await expectJsonOk<{
     locator_token: string;

@@ -1663,12 +1663,13 @@ nativePublicReplyTest.describe("Native public fixed reply @native-public-reply",
           const currentUrl = `${colandBaseUrl()}/_arkret/self/current-state/exact`;
           const current = await request.post(currentUrl, {
             headers: selfPathHeadersForDpopSession(jointUsers.aliceSession, "POST", currentUrl),
-            data: canonicalJson({ realm_id: realm, selector: { kind: "agent_interaction", agent_account_id: agentAccount } }),
+            data: canonicalJson({ stream_ref: { kind: "realm", realm_id: realm }, selector: { kind: "agent_interaction", agent_account_id: agentAccount } }),
           });
           expect(current.status()).toBe(200);
           const modeCurrent = await current.json();
-          expect(modeCurrent.entry.value.interaction_mode).toBe("public");
-          expect(modeCurrent.entry.revision.commit_id).toBe((modeOutcome.commit as Record<string, unknown>).commit_id);
+          expect(modeCurrent.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: realm });
+          expect(modeCurrent.current_state.value.interaction_mode).toBe("public");
+          expect(modeCurrent.current_state.revision.commit_id).toBe((modeOutcome.commit as Record<string, unknown>).commit_id);
           // Joining is a membership acceptance, not completion of its MLS Add.
           // Read a complete real authority cut after all intended joins, then
           // wait for the actual group to cover that cut before authoring Card

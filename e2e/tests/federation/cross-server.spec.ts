@@ -218,7 +218,6 @@ test.describe("cross-server federation", () => {
       `${colandBaseUrl("server2")}/_arkret/peer/streams/scan`,
       {
         data: canonicalJson({
-          realm_id: realmId,
           stream_ref: { kind: "realm", realm_id: realmId },
           after_position: null,
           limit: 1,
@@ -971,7 +970,7 @@ test.describe("local authoring and join", () => {
           expect(historyPages, "historical scan must make bounded progress").toBeLessThanOrEqual(100);
           const response = await request.post(scanUrl, {
             headers: { ...authHeaders(aliceToken, "POST", scanUrl), "content-type": "application/json" },
-            data: canonicalJson({ realm_id: realmId, stream_ref: streamRef, after_position: afterPosition, limit: 5 }),
+            data: canonicalJson({ stream_ref: streamRef, after_position: afterPosition, limit: 5 }),
           });
           expect(response.status(), response.ok() ? "accepted historical stream scan" : await response.text()).toBe(200);
           const scan = await response.json() as StreamScanResponseBody;

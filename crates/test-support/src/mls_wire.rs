@@ -908,7 +908,7 @@ mod scope_tests {
         let state_ref = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [4; 32]);
         let scope_cut = arkret_wire::StreamCommitId::from_digest([5; 32]);
         let mut envelope: arkret_wire::SignalEnvelope = serde_json::from_value(json!({
-            "realm_id": realm(), "scope_ref": scope(),
+            "scope_ref": scope(),
             "sender_actor_id": endpoint["actor_id"], "sender_device_id": endpoint["device_id"],
             "authority_commit_id": scope_cut,
             "signal_class": "session", "sent_at": "2026-10-05T00:00:00.000Z",

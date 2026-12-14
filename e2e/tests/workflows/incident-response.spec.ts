@@ -350,7 +350,7 @@ async function scanRealmEventsWithDpop(
   const url = `${colandBaseUrl()}/_arkret/self/streams/scan`;
   const streamRef = { kind: "realm", realm_id: realmId };
   const response = await request.post(url, {
-    data: canonicalJson({ realm_id: realmId, stream_ref: streamRef, after_position: null, limit: 100 }),
+    data: canonicalJson({ stream_ref: streamRef, after_position: null, limit: 100 }),
     headers: {
       ...selfPathHeadersForDpopSession(session, "POST", url),
       "content-type": "application/json",
