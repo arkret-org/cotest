@@ -30,6 +30,7 @@
 //     requires the endpoint to exist). This is the same "posture ⇔ surface"
 //     sanity used by registry-drift / profile-gates.
 
+import { snapshotQuery } from "../../helpers/snapshot-url";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -120,7 +121,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         mlsActivated: false,
       });
       const token = flow.session.grantJwt;
-      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head?realm_id=${encodeURIComponent(realmId)}`;
+      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head?${snapshotQuery(realmId)}`;
       let snapshot: Record<string, any> | undefined;
       await expect.poll(async () => {
         const response = await request.get(headUrl, {
@@ -136,7 +137,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         return response.status();
       }, { timeout: 30_000, intervals: [250, 500, 1_000, 2_000] }).toBe(200);
       if (!snapshot) throw new Error("signed snapshot head returned no body");
-      const exactUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/${encodeURIComponent(snapshot.snapshot_id)}?realm_id=${encodeURIComponent(realmId)}`;
+      const exactUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/${encodeURIComponent(snapshot.snapshot_id)}?${snapshotQuery(realmId)}`;
       const exact = await expectJsonOk(await request.get(exactUrl, {
         headers: authHeaders(token, "GET", exactUrl),
       }), "read exact signed snapshot");

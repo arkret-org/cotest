@@ -1,3 +1,4 @@
+import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
 import { eventIsInRealm } from "../../helpers/event-ingress";
 import { expect, test, type Page, type Response } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
@@ -598,7 +599,7 @@ async function recordResponse(
     path,
     status: response.status(),
     observedAt,
-    requestRealmId: new URL(response.url()).searchParams.get("realm_id") ?? undefined,
+    requestRealmId: requestedSnapshotRealm(new URL(response.url())),
     requestBody,
     responseBody,
     errorCode: errorCode(responseBody),

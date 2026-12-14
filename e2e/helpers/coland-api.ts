@@ -1,3 +1,4 @@
+import { snapshotQuery } from "./snapshot-url";
 import {
   createHash,
   createPrivateKey,
@@ -2648,7 +2649,7 @@ export async function resolveDefaultStrandId(
 
 export function realmSnapshotHeadUrl(baseUrl: string, realmId: string): string {
   const url = new URL(`${baseUrl}/_arkret/self/realm-state-snapshot/head`);
-  url.searchParams.set("realm_id", realmId);
+  url.search = snapshotQuery(realmId);
   return url.toString();
 }
 

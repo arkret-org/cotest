@@ -16,6 +16,7 @@
 // Phase B uses the ordinary data Event's explicit position CAS. Phase C
 // verifies independent Space lifecycles and the live-dependent refusal.
 
+import { snapshotQuery } from "../../helpers/snapshot-url";
 import { type APIRequestContext, expect, test } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import type {
@@ -134,7 +135,7 @@ test.describe("core object invariants", () => {
       // Check membership in the signed Realm snapshot and creator identity in
       // the committed genesis Event.
       const snapshotUrl = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
-      snapshotUrl.searchParams.set("realm_id", realmId);
+      snapshotUrl.search = snapshotQuery(realmId);
       const realmRes = await request.get(snapshotUrl.toString(), {
         headers: authFor("GET", snapshotUrl.toString()),
       });
@@ -476,7 +477,7 @@ test.describe("core object invariants", () => {
     await submit(move, "establish live Strand placement");
     const snapshotEntries = async () => {
       const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
-      url.searchParams.set("realm_id", realmId);
+      url.search = snapshotQuery(realmId);
       const response = await request.get(url.toString(), {
         headers: authHeaders(token, "GET", url.toString()),
       });

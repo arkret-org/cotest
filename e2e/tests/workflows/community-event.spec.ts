@@ -1,3 +1,4 @@
+import { requestedSnapshotRealm } from "../../helpers/snapshot-url";
 import { acceptPrivateRealmInviteLink } from "../../helpers/private-realm-invitation";
 import { withDiscussionUsersPanel } from "../../helpers/product-locators";
 // A single project carried from browser-owned registration to shared delivery.
@@ -121,7 +122,7 @@ test("three browser-owned members deliver a community event through encrypted di
         const snapshot = await response.json().catch(() => undefined);
         const entries = snapshot?.current_state_entries;
         if (!Array.isArray(entries)) return;
-        const scopeRealm = url.searchParams.get("realm_id");
+        const scopeRealm = requestedSnapshotRealm(url);
         const mls = entries.find(entry => entry.selector?.kind === "mls_group"
           && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === scopeRealm)?.value;
         const members = new Set<string>(entries.filter(entry => entry.selector?.kind === "member_state"

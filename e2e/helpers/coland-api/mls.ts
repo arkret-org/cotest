@@ -11,6 +11,7 @@
 // opaque state blobs between those steps and the Station. The order follows
 // `cotest/src/scenarios/mls_lifecycle_live.rs`.
 
+import { snapshotQuery } from "../snapshot-url";
 import { createHash, createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { mkdtemp } from "node:fs/promises";
 import path from "node:path";
@@ -253,7 +254,7 @@ export async function readScopeMlsGroupCurrentApi(
   server?: ColandKey,
 ): Promise<MlsGroupValue | undefined> {
   const url = new URL(`${colandBaseUrl(server)}/_arkret/self/realm-state-snapshot/head`);
-  url.searchParams.set("realm_id", realmId);
+  url.search = snapshotQuery(realmId);
   const deadline = Date.now() + 30_000;
   let response;
   for (;;) {
