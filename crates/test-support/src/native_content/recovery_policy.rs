@@ -11,7 +11,9 @@ pub async fn approved_recovery_policy_submission(
     http: &arkret_http_client::Client,
     event: arkret_wire::Event,
 ) -> Result<arkret_wire::EventAdmissionSubmission> {
-    let description = http.describe().await?;
+    let description = http
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     let authority = description
         .authentication_metadata
         .account_authority

@@ -232,7 +232,10 @@ impl AgentRuntimeHandle {
             "accepted Agent controller binding changed"
         );
         let open = sdk(http.clone(), station_base, None)?;
-        let describe = open.describe().await.context("pairing/describe")?;
+        let describe = open
+            .describe_for_role(arkret_wire::ServiceKind::Station)
+            .await
+            .context("pairing/describe")?;
         let authority = describe
             .authentication_metadata
             .account_authority
@@ -308,10 +311,8 @@ impl AgentRuntimeHandle {
             now,
             now + chrono::Duration::minutes(5),
         )?;
-        let admission = EventAdmissionSubmission::with_agent_runtime_key_claim(
-            authorize.into_event(),
-            claim,
-        );
+        let admission =
+            EventAdmissionSubmission::with_agent_runtime_key_claim(authorize.into_event(), claim);
         let producer = arkret_identity::ProducerVerificationContext {
             actor: ActorId::account(controller_account.clone()),
             verification_method: controller_device_method.clone(),

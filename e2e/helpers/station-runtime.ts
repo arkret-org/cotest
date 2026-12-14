@@ -36,7 +36,7 @@ export async function restartRunnerStation(request: APIRequestContext) {
   expect(typeof after.current_process_started_at).toBe("string");
   expect(after.terminated_processes?.some(identity => identity.process_id === oldPid)).toBe(true);
   await expect.poll(async () => {
-    try { return (await request.get(`${colandBaseUrl()}/_arkret/describe`, { timeout: 5_000 })).ok(); }
+    try { return (await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`, { timeout: 5_000 })).ok(); }
     catch { return false; }
   }, { timeout: 120_000 }).toBe(true);
   return { old_station_pid: oldPid, new_station_pid: after.current_process_id,

@@ -435,7 +435,7 @@ export async function registerCoauthPasswordAccount(
   const password = opts.password ?? "1amTester!";
   const email = `${slug}@example.test`;
   const displayName = `E2E ${slug}`;
-  const describeUrl = `${colandBaseUrl(opts.server)}/_arkret/describe`;
+  const describeUrl = `${colandBaseUrl(opts.server)}/_arkret/describe?service_kind=station`;
   const describeDeadline = Date.now() + 45_000;
   let describeResponse = await request.get(describeUrl);
   // The runner's proxy can return 502 while a Station process is recovering.

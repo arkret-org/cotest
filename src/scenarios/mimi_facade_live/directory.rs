@@ -14,7 +14,9 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
             }),
         ))
         .build()?;
-    let description = http.describe().await?;
+    let description = http
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     let binding = arkret_models_discovery::StationConnectionBinding::from_description(
         &server.base_url(),
         &description,

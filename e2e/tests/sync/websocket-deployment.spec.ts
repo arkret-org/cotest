@@ -9,7 +9,7 @@ test("public HTTPS deployment delivers the same-origin WSS challenge @fully-impl
     await test.step(station, async () => {
       const base = new URL(colandBaseUrl(station));
       expect(base.protocol).toBe("https:");
-      const response = await request.get(new URL("/_arkret/describe", base).href, {
+      const response = await request.get(new URL("/_arkret/describe?service_kind=station", base).href, {
       });
       expect(response.status()).toBe(200);
       const description = await response.json();

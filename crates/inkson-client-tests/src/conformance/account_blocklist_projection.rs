@@ -719,7 +719,10 @@ pub(crate) async fn native_account_session_capsule(
     let crate::harness::ClientSession::Canonical { grant, signing_key } = client.session() else {
         bail!("native Account evidence requires an issuer-backed DPoP grant");
     };
-    let description = client.sdk().describe().await?;
+    let description = client
+        .sdk()
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     let authority = description
         .authentication_metadata
         .account_authority

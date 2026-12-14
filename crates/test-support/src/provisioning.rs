@@ -76,7 +76,7 @@ pub async fn describe_station(
     endpoints: &DeploymentEndpoints,
 ) -> Result<StationFacts> {
     let url = format!(
-        "{}/_arkret/describe",
+        "{}/_arkret/describe?service_kind=station",
         endpoints.coland_base_url.trim_end_matches('/')
     );
     let described = http::get_plain_json(http, &url)

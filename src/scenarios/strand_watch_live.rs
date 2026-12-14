@@ -59,7 +59,9 @@ pub async fn signed_snapshot(
             realm_id: (realm).clone(),
         })
         .await?;
-    let described = http.describe().await?;
+    let described = http
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     verify_governing_snapshot(client, &described.service_id, &snapshot).await?;
     Ok(snapshot)
 }

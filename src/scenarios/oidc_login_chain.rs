@@ -7,7 +7,12 @@ use serde_json::json;
 pub async fn canonical_oidc_login_chain_api_migration() -> Result<()> {
     let fixture = super::_helpers::canonical_api::fixture("oidc-chain").await?;
     let client = &fixture.client;
-    let describe = serde_json::to_value(client.sdk().describe().await?)?;
+    let describe = serde_json::to_value(
+        client
+            .sdk()
+            .describe_for_role(arkret_wire::ServiceKind::Station)
+            .await?,
+    )?;
     let metadata = &describe["authentication_metadata"];
     let oidc = metadata["methods"]
         .as_array()

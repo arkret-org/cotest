@@ -127,10 +127,10 @@ pub(super) async fn run(
     let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let old_key = old.federation_signing_key()?;
     let new_key = new.federation_signing_key()?;
-    let old_method =
-        DidUrl::new(format!("{}#station-signing", old.service_did())).map_err(anyhow::Error::msg)?;
-    let new_method =
-        DidUrl::new(format!("{}#station-signing", new.service_did())).map_err(anyhow::Error::msg)?;
+    let old_method = DidUrl::new(format!("{}#station-signing", old.service_did()))
+        .map_err(anyhow::Error::msg)?;
+    let new_method = DidUrl::new(format!("{}#station-signing", new.service_did()))
+        .map_err(anyhow::Error::msg)?;
     let snapshot = coland_services::authority_commit::build_signed_realm_state_snapshot(
         &material,
         old_method.clone(),

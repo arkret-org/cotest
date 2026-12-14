@@ -22,12 +22,16 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
     );
 
     let sdk = server.sdk()?;
-    let description = sdk.describe().await?;
+    let description = sdk
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     assert_eq!(description.protocol_version.as_str(), "1.0");
     assert_eq!(description.service_kind, arkret_wire::ServiceKind::Station);
 
     let server_describe = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;
@@ -138,8 +142,7 @@ async fn probe_operation(
     let method = reqwest::Method::from_bytes(descriptor.http_method.as_bytes())?;
     let http = server.http();
     let raw: &reqwest::Client = &http;
-    let mut request = raw
-        .request(method.clone(), server.url(&path));
+    let mut request = raw.request(method.clone(), server.url(&path));
     if !matches!(method.as_str(), "GET" | "HEAD" | "DELETE") {
         request = request
             .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -174,7 +177,10 @@ async fn probe_operation(
 pub async fn advertised_operations_are_mounted_and_selectable() -> Result<()> {
     let scaffold = TestScaffold::fresh("advertised-mounted").await?;
     let server = scaffold.server();
-    let description = server.sdk()?.describe().await?;
+    let description = server
+        .sdk()?
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     description.validate()?;
 
     let mut unmounted = Vec::new();

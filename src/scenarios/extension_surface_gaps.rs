@@ -28,7 +28,9 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
     let group = TestServerGroup::single("extension-surface-applet").await?;
     let server = group.server(0);
     let describe = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;
@@ -90,7 +92,9 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
         .await?;
 
     let describe = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;
@@ -181,7 +185,9 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
     )
     .await?;
     let describe = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;

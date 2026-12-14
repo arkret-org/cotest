@@ -933,7 +933,10 @@ impl ArkretServer {
             .arg("--env")
             .arg(format!("COLAND_PUBLIC_BASE_URL={public_base_url}"))
             .arg("--env")
-            .arg(format!("COLAND_STATION_SIGNING_KEY={}", station_signing_key))
+            .arg(format!(
+                "COLAND_STATION_SIGNING_KEY={}",
+                station_signing_key
+            ))
             .arg("--env")
             .arg("COLAND_DEVELOPMENT_MODE=1")
             .arg("--env")
@@ -2853,7 +2856,7 @@ async fn fetch_service_identity(
     base_url: &Url,
     tls: Option<&HarnessTls>,
 ) -> Result<(DidCoreId, Did, TrustDomainId)> {
-    let url = base_url.join("/_arkret/describe")?;
+    let url = base_url.join("/_arkret/describe?service_kind=station")?;
     let response = probe_http_client(tls)?
         .get(url.clone())
         .send()

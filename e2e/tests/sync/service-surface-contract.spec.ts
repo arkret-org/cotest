@@ -187,7 +187,22 @@ async function startSharedDescribeBinding(
     }
 
     const serviceKind = requestUrl.searchParams.get("service_kind");
-    const description = serviceKind ? descriptions[serviceKind] : undefined;
+    if (serviceKind === null) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          type: "https://arkret.org/problems/param_missing",
+          title: "Param missing",
+          status: 400,
+          detail: "service_kind is required when multiple roles share this binding",
+          instance: `ak:request:${randomUUID()}`,
+        }),
+      );
+      return;
+    }
+    const description = Object.hasOwn(descriptions, serviceKind)
+      ? descriptions[serviceKind]
+      : undefined;
     if (!description) {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(
@@ -195,9 +210,7 @@ async function startSharedDescribeBinding(
           type: "https://arkret.org/problems/param_invalid",
           title: "Param invalid",
           status: 400,
-          detail: serviceKind
-            ? `service_kind ${JSON.stringify(serviceKind)} is not available on this binding`
-            : "service_kind is required when multiple roles share this binding",
+          detail: `service_kind ${JSON.stringify(serviceKind)} is not available on this binding`,
           instance: `ak:request:${randomUUID()}`,
         }),
       );
@@ -239,7 +252,7 @@ test.describe("describes coland surface @fully-implemented", () => {
     //
     // Asserts the canonical fields are present, conformance claims remain
     // bound to supported profiles, and dev-mode posture forces verified_profiles == [].
-    const resp = await request.get(`${colandBaseUrl()}/_arkret/describe`);
+    const resp = await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`);
     expect(resp.status()).toBe(200);
     expect(resp.headers()["content-type"] ?? "").toContain("application/json");
     const body = await resp.json();
@@ -285,6 +298,10 @@ test.describe("describes coland surface @fully-implemented", () => {
   test("coland describe accepts only its registered role selector", async ({
     request,
   }) => {
+    const missing = await request.get(`${colandBaseUrl()}/_arkret/describe`);
+    expect(missing.status()).toBe(400);
+    expect(wireErrCode(await missing.json())).toBe("param_missing");
+
     const selected = await request.get(
       `${colandBaseUrl()}/_arkret/describe?service_kind=station`,
     );
@@ -324,13 +341,15 @@ test.describe("shared public describe binding @fully-implemented", () => {
     try {
       const missing = await request.get(`${shared.baseUrl}/_arkret/describe`);
       expect(missing.status()).toBe(400);
-      expect(wireErrCode(await missing.json())).toBe("param_invalid");
+      expect(wireErrCode(await missing.json())).toBe("param_missing");
 
-      const invalid = await request.get(
-        `${shared.baseUrl}/_arkret/describe?service_kind=directory_service`,
-      );
-      expect(invalid.status()).toBe(400);
-      expect(wireErrCode(await invalid.json())).toBe("param_invalid");
+      for (const kind of ["", "directory_service", "constructor"]) {
+        const invalid = await request.get(
+          `${shared.baseUrl}/_arkret/describe?service_kind=${kind}`,
+        );
+        expect(invalid.status()).toBe(400);
+        expect(wireErrCode(await invalid.json())).toBe("param_invalid");
+      }
 
       const selectedStation = await request.get(
         `${shared.baseUrl}/_arkret/describe?service_kind=station`,
@@ -366,7 +385,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
         signature?: unknown;
         timestamp?: unknown;
       };
-      const resp = await request.get(`${colandBaseUrl()}/_arkret/describe`);
+      const resp = await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`);
       expect(resp.status()).toBe(200);
       const body = await resp.json();
       const supported = body.supported_profiles as string[];

@@ -158,7 +158,9 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
     let before = resolution(station).await?;
     let initial_description = serde_json::from_value(
         expect_json(
-            station.http().get(station.url("/_arkret/describe")),
+            station
+                .http()
+                .get(station.url("/_arkret/describe?service_kind=station")),
             StatusCode::OK,
         )
         .await?,
@@ -196,7 +198,9 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
     ensure!(verify_service_resolution_floor(&before, &floor(&after)?).is_err());
     let target_description: arkret_models_discovery::ServiceDescribe = serde_json::from_value(
         expect_json(
-            station.http().get(station.url("/_arkret/describe")),
+            station
+                .http()
+                .get(station.url("/_arkret/describe?service_kind=station")),
             StatusCode::OK,
         )
         .await?,
@@ -255,7 +259,9 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
     );
     let old_description: arkret_models_discovery::ServiceDescribe = serde_json::from_value(
         expect_json(
-            station.http().get(old_origin.join("_arkret/describe")?),
+            station
+                .http()
+                .get(old_origin.join("_arkret/describe?service_kind=station")?),
             StatusCode::OK,
         )
         .await?,

@@ -7,7 +7,9 @@ pub async fn principal_bridge_contracts_are_discoverable() -> Result<()> {
     let server = ArkretServer::spawn("bridge-contracts").await?;
 
     let describe = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;

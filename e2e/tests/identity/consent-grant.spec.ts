@@ -273,7 +273,7 @@ test.describe("MIMI complete Consent", () => {
       service_id: string;
       trust_domain: string;
     }>(
-      await request.get(`${colandBaseUrl()}/_arkret/describe`),
+      await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`),
       "MIMI consent destination describe",
     );
 

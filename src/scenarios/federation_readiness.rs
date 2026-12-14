@@ -15,12 +15,16 @@ pub async fn two_sut_instances_are_isolated_and_federation_ready() -> Result<()>
     let server_b = scaffold.server(1);
 
     let describe_a = expect_json(
-        server_a.http().get(server_a.url("/_arkret/describe")),
+        server_a
+            .http()
+            .get(server_a.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;
     let describe_b = expect_json(
-        server_b.http().get(server_b.url("/_arkret/describe")),
+        server_b
+            .http()
+            .get(server_b.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;

@@ -76,7 +76,12 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
     let wire = artifact("registry/forbidden-wire-fields.json")?;
     let terms = artifact("registry/forbidden-model-terms.json")?;
     let scanner = ForbiddenWireScanner::new(wire.clone(), kinds.clone())?;
-    let describe = serde_json::to_value(client.sdk().describe().await?)?;
+    let describe = serde_json::to_value(
+        client
+            .sdk()
+            .describe_for_role(arkret_wire::ServiceKind::Station)
+            .await?,
+    )?;
     let roles = profiles["profile_roles"]
         .as_object()
         .context("canonical profile roles")?;

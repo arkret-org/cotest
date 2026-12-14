@@ -39,7 +39,12 @@ pub async fn joint_service_smoke_run() -> Result<()> {
     let description: arkret::ServiceDescribe = stack
         .coland
         .http()
-        .get(stack.coland.base_url().join("/_arkret/describe")?)
+        .get(
+            stack
+                .coland
+                .base_url()
+                .join("/_arkret/describe?service_kind=station")?,
+        )
         .send()
         .await?
         .error_for_status()?

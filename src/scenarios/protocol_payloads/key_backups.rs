@@ -304,7 +304,9 @@ pub(super) async fn list_backups(
 
 async fn describe_backup_operations(server: &ArkretServer) -> Result<()> {
     let description = expect_json(
-        server.http().get(server.url("/_arkret/describe")),
+        server
+            .http()
+            .get(server.url("/_arkret/describe?service_kind=station")),
         StatusCode::OK,
     )
     .await?;

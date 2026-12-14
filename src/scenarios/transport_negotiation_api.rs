@@ -74,7 +74,7 @@ pub async fn transport_negotiation_api_migration() -> Result<()> {
     for station in [source, recipient] {
         let describe: arkret_models_discovery::ServiceDescribe = station
             .http()
-            .get(station.url("/_arkret/describe"))
+            .get(station.url("/_arkret/describe?service_kind=station"))
             .send()
             .await?
             .error_for_status()?

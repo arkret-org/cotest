@@ -370,7 +370,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
     //         — 200/400/401/405/501 — is acceptable; 404 alone would mean the
     //         advertised posture is a lie).
 
-    const describeResp = await request.get(`${colandBaseUrl()}/_arkret/describe`);
+    const describeResp = await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`);
     if (!describeResp.ok()) {
       // coland might be on an older build without /server/describe at all;
       // that's a different bug, surfaced by service-surface-contract. Skip

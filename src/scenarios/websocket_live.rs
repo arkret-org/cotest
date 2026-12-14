@@ -922,7 +922,10 @@ pub async fn realm_head(
 pub async fn advertised_websocket(
     server: &ArkretServer,
 ) -> Result<arkret_models_discovery::ServiceDescribe> {
-    let description = server.sdk()?.describe().await?;
+    let description = server
+        .sdk()?
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
     description.validate()?;
     ensure!(
         description

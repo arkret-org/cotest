@@ -167,7 +167,7 @@ privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => 
         throw new Error("search privacy acceptance requires the complete Sidecar chain");
       }
       const stationDescribe = await expectJsonOk(
-        await request.get(`${colandBaseUrl()}/_arkret/describe`),
+        await request.get(`${colandBaseUrl()}/_arkret/describe?service_kind=station`),
         "Station describe for approval notifications",
       );
       expect(Array.isArray(stationDescribe.supported_features)).toBe(true);

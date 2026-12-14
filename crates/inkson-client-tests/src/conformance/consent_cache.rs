@@ -372,7 +372,7 @@ async fn excluded_discovery(context: &ConsentCallContext) -> Result<()> {
     );
     let description: arkret::ServiceDescribe = station
         .http()
-        .get(station.url("/_arkret/describe"))
+        .get(station.url("/_arkret/describe?service_kind=station"))
         .send()
         .await?
         .error_for_status()?

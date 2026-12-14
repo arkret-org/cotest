@@ -1198,7 +1198,7 @@ export class JointUserPage {
       );
     } else {
       const describe = await this.session.context.request.get(
-        `${this.serverUrl.replace(/\/$/, "")}/_arkret/describe`,
+        `${this.serverUrl.replace(/\/$/, "")}/_arkret/describe?service_kind=station`,
         {
           headers: {
           },

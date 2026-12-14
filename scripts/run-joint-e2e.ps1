@@ -2576,10 +2576,11 @@ function Get-DescribedServiceId {
     param(
         [Parameter(Mandatory = $true)][string]$BaseUrl,
         [Parameter(Mandatory = $true)][string]$ServiceName,
+        [string]$ServiceKind = "station",
         [int]$TimeoutSeconds = 60
     )
 
-    $url = "$($BaseUrl.TrimEnd('/'))/_arkret/describe"
+    $url = "$($BaseUrl.TrimEnd('/'))/_arkret/describe?service_kind=$([Uri]::EscapeDataString($ServiceKind))"
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $lastError = $null
     while ((Get-Date) -lt $deadline) {
@@ -2608,10 +2609,11 @@ function Get-DescribedServiceDid {
     param(
         [Parameter(Mandatory = $true)][string]$BaseUrl,
         [Parameter(Mandatory = $true)][string]$ServiceName,
+        [string]$ServiceKind = "station",
         [int]$TimeoutSeconds = 60
     )
 
-    $url = "$($BaseUrl.TrimEnd('/'))/_arkret/describe"
+    $url = "$($BaseUrl.TrimEnd('/'))/_arkret/describe?service_kind=$([Uri]::EscapeDataString($ServiceKind))"
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     $lastError = $null
     while ((Get-Date) -lt $deadline) {

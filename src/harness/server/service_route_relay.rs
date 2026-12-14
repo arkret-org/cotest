@@ -180,19 +180,20 @@ impl Relay {
         )?;
         let body = req.payload_with_max_size(16 * 1024 * 1024).await?.to_vec();
         let recorded = if arkret_wire::ServiceOperationId::from_http_request(
-            req.method().as_str(), req.uri().path(),
+            req.method().as_str(),
+            req.uri().path(),
         )
-            .map(arkret_wire::ServiceOperationId::as_str)
-            .is_some_and(|operation| {
-                matches!(
-                    operation,
-                    arkret_wire::ServiceOperationId::PEER_APPLET_CONFIGURATION_COMMAND_SUBMIT_V1
-                        | arkret_wire::ServiceOperationId::PEER_CONSENT_READ_CURRENT_V1
-                        | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_REQUEST_V1
-                        | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PROXY_V1
-                        | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PUBLISH_EFFECTS_V1
-                )
-            }) {
+        .map(arkret_wire::ServiceOperationId::as_str)
+        .is_some_and(|operation| {
+            matches!(
+                operation,
+                arkret_wire::ServiceOperationId::PEER_APPLET_CONFIGURATION_COMMAND_SUBMIT_V1
+                    | arkret_wire::ServiceOperationId::PEER_CONSENT_READ_CURRENT_V1
+                    | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_REQUEST_V1
+                    | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PROXY_V1
+                    | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PUBLISH_EFFECTS_V1
+            )
+        }) {
             let public = self.public_base.join(
                 req.uri()
                     .path_and_query()
