@@ -288,7 +288,7 @@ impl AgentRuntimeHandle {
             },
             ActorId::account(account.clone()),
             ActorId::account(controller_account.clone()),
-            state.controller_authorization_ref.clone(),
+            state.principal_control_realm_id.event_id(),
             now,
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?;

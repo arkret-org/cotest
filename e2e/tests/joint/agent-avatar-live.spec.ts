@@ -130,7 +130,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         if (result.status === "complete") {
           agent = result.agent_id;
           pcr = result.principal_control_realm_id;
-          delegation = result.controller_authorization_ref;
+          delegation = result.principal_control_realm_id.replace(/^ak:realm:/, "ak:event:");
           if (mode === "lost-responses" && generation === 1) {
             await route.abort("failed");
             lostProvision = true;

@@ -1276,8 +1276,9 @@ impl ArkretServer {
         }
         let created = Utc::now().timestamp();
         let keyid = format!("{}#federation-fanout-key", source.service_did());
+        let nonce = arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
         let signature_input = format!(
-            "{};created={created};expires={};keyid=\"{keyid}\";alg=\"ed25519\"",
+            "{};created={created};expires={};nonce=\"{nonce}\";keyid=\"{keyid}\";alg=\"ed25519\"",
             format_signature_input_component_list("sig1", &covered)
                 .map_err(|error| anyhow!("{error}"))?,
             created

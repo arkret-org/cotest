@@ -92,14 +92,7 @@ impl ProvisionEvidence {
                         .executed_by
                         .clone()
                         .context("controller execution missing")?,
-                    DidUrl::new(
-                        original
-                            .authorization_ref
-                            .as_ref()
-                            .context("controller delegation missing")?
-                            .as_str(),
-                    )
-                    .map_err(anyhow::Error::msg)?,
+                    original.require_realm_id()?.event_id(),
                     Utc::now(),
                 )?
                 .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
@@ -626,7 +619,7 @@ impl ProvisionEvidence {
 
     async fn reject_second_pcr_claim(
         &mut self,
-        server: &ArkretServer,
+        _server: &ArkretServer,
         controller: &TestActorClient,
         original: &AgentProvisionCommitRequestBody,
         provision_event: &Event,
@@ -642,25 +635,11 @@ impl ProvisionEvidence {
             .map_err(anyhow::Error::msg)?;
         let local_id = format!("genesis-claim-collision-{}", unique_uuid7());
         let root_seed = arkret_canonical::sha256_bytes(local_id.as_bytes());
-        let next_seed = arkret_canonical::sha256_bytes(format!("{local_id}:next").as_bytes());
-        let endpoint = url::Url::parse(&server.url("/"))?;
-        let next_key = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            SigningKey::from_bytes(&next_seed)
-                .verifying_key()
-                .as_bytes(),
+        let public = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+            SigningKey::from_bytes(&root_seed).verifying_key().as_bytes(),
         );
-        let inception = arkret_signatures::webvh::prepare_agent_inception(
-            &arkret_signatures::webvh::AgentInceptionInput {
-                principal_endpoint: &endpoint,
-                local_id: &local_id,
-                controller_principal_id: &account_id.principal_id,
-                version_created_at: Utc::now() - chrono::Duration::seconds(5),
-                root_seed: &root_seed,
-                next_root_public_key_multibase: &next_key,
-            },
-        )?;
-        submit_did_operation(server, &inception.submit_body).await?;
-        let did = Did::new(inception.did.clone())?;
+        let did = Did::new(format!("did:key:{public}"))?;
+        let head = arkret_canonical::sha256_digest(did.as_str().as_bytes());
         let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
             .map_err(anyhow::Error::msg)?;
         let idempotency_key = IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?;
@@ -686,7 +665,8 @@ impl ProvisionEvidence {
         ensure!(
             prepared.agent_id != original.agent_id
                 && prepared.initial_resolution.did == did
-                && prepared.initial_resolution.version_id == inception.version_id,
+                && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
+                && prepared.initial_resolution.method_history_head == head,
             "the collision must use a distinct real accepted Agent inception"
         );
         let scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
@@ -700,7 +680,6 @@ impl ProvisionEvidence {
                 &prepared.controller_realm_id,
                 &prepared.agent_id,
                 &original.principal_control_realm_id,
-                &prepared.controller_authorization_ref,
                 &slug,
                 &scope_digest,
                 arkret_models_identity::handle::HandleVisibility::Private,
@@ -758,27 +737,17 @@ impl ProvisionEvidence {
 
     pub(super) async fn founded(
         &mut self,
-        server: &ArkretServer,
+        _server: &ArkretServer,
         controller: &TestActorClient,
         body: &AgentProvisionRequestBody,
         outcome: &AgentProvisionResponseBody,
         genesis: &Event,
         commit: &StreamCommit,
     ) -> Result<()> {
-        let AgentProvisionResponseBody::AwaitingDidBinding(waiting) = outcome else {
-            bail!("genesis did not stop before the continuous DID binding");
+        let AgentProvisionResponseBody::Complete(waiting) = outcome else {
+            bail!("accepted genesis did not complete provisioning");
         };
-        self.invisible(controller, &waiting.agent_id).await?;
-        let public = Self::public_document(server, &waiting.did).await?;
-        ensure!(
-            public
-                .get("service")
-                .and_then(Value::as_array)
-                .is_none_or(|services| services
-                    .iter()
-                    .all(|service| service["type"] != "ArkretPrincipalControlRealm")),
-            "genesis published the Agent PCR service before continuous DID entry 1"
-        );
+        ensure!(waiting.principal_control_realm_id == genesis.require_realm_id()?);
         self.forward_assertions += 1;
         ensure!(
             self.state(
@@ -815,10 +784,10 @@ impl ProvisionEvidence {
             self.snapshot().await? == before,
             "genesis replay changed durable state"
         );
-        let replay = provision(controller, body, StatusCode::OK).await?;
+        let replay = provision(controller, body, StatusCode::CREATED).await?;
         ensure!(
             serde_json::to_value(replay)? == serde_json::to_value(outcome)?,
-            "provision recovery changed its awaiting-DID binding"
+            "provision recovery changed its complete outcome"
         );
         self.forward_assertions += 5;
 
@@ -863,7 +832,7 @@ impl ProvisionEvidence {
 
     pub(super) async fn bound(
         &mut self,
-        server: &ArkretServer,
+        _server: &ArkretServer,
         controller: &TestActorClient,
         outcome: &AgentProvisionComplete,
         body: &AgentProvisionRequestBody,
@@ -872,30 +841,19 @@ impl ProvisionEvidence {
             self.state(&outcome.principal_control_realm_id, &outcome.agent_id)
                 .await?
                 == Some(json!("active")),
-            "accepted DID binding did not activate the Agent"
+            "accepted genesis did not activate the Agent"
         );
         ensure!(
             Some(
                 self.genesis_cut(&outcome.principal_control_realm_id)
                     .await?
             ) == self.genesis_cut,
-            "DID binding or provision completion rewrote the accepted genesis lifecycle cut"
+            "provision completion rewrote the accepted genesis lifecycle cut"
         );
         self.forward_assertions += 1;
-        ensure!(!outcome.pairing_request_id.as_str().is_empty() && outcome.pairing_code.is_some());
-        let public = Self::public_document(server, &outcome.did).await?;
-        let services = public
-            .get("service")
-            .and_then(Value::as_array)
-            .context("bound Agent has no DID services")?;
-        ensure!(
-            services
-                .iter()
-                .filter(|service| service["type"] == "ArkretPrincipalControlRealm")
-                .count()
-                == 1,
-            "DID entry 1 does not expose exactly one accepted Agent PCR binding"
-        );
+        ensure!(outcome.agent_account_id.principal_id == outcome.agent_id
+            && outcome.agent_account_id.station_id == outcome.controller_account_id.station_id
+            && !outcome.station_base_url.is_empty() && !outcome.auth_base_url.is_empty());
         self.forward_assertions += 1;
         let view: arkret_models_collaboration::agent_operations::AgentView =
             serde_json::from_value(
@@ -935,34 +893,11 @@ impl ProvisionEvidence {
                 .core_id,
             &original.requested_scope,
         )?;
-        let endpoint = services
-            .iter()
-            .find(|s| s["type"] == "ArkretPrincipalControlRealm")
-            .and_then(|s| s.get("serviceEndpoint"))
-            .and_then(Value::as_object)
-            .context("bound PCR service has no structured endpoint")?;
         ensure!(
-            endpoint.len() == 4
-                && endpoint.get("realm_id") == Some(&json!(outcome.principal_control_realm_id))
-                && endpoint.get("requested_scope_digest") == Some(&json!(scope_digest))
-                && endpoint.get("controller_did")
-                    == Some(&json!(
-                        controller
-                            .principal
-                            .as_ref()
-                            .context("controller principal")?
-                            .core_id
-                    ))
-                && endpoint.get("authorization_ref")
-                    == Some(&json!(
-                        view.key_state
-                            .as_ref()
-                            .context("controller-private key state")?
-                            .controller_authorization_ref
-                    ))
-                && original.provision_event.event.payload["requested_scope_digest"]
-                    == json!(scope_digest),
-            "DID binding did not preserve the SDK commitment and closed tuple"
+            original.provision_event.event.payload["requested_scope_digest"] == json!(scope_digest)
+                && original.provision_event.event.payload.get("controller_authorization_ref").is_none()
+                && view.key_state.as_ref().context("controller-private key state")?.principal_control_realm_id == outcome.principal_control_realm_id,
+            "controller scope or Agent PCR differs from the provision"
         );
         let before = self.snapshot().await?;
         let replay = provision(controller, body, StatusCode::CREATED).await?;

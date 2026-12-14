@@ -49,9 +49,6 @@ fn consume(schema_ref: &str, instance: &Value) -> Result<Result<(), String>> {
                 Some("awaiting_pcr_genesis") => {
                     decode::<AgentProvisionAwaitingPcrGenesis>(instance)
                 }
-                Some("awaiting_did_binding") => {
-                    decode::<AgentProvisionAwaitingDidBinding>(instance)
-                }
                 Some("complete") => decode::<AgentProvisionComplete>(instance),
                 _ => return Err(anyhow!("unknown Agent provision outcome status")),
             };

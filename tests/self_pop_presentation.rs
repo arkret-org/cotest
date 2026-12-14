@@ -55,11 +55,13 @@ fn sign_self_request(
         .iter()
         .map(|component| format!("\"{}\"", component.canonical_name()))
         .collect::<Vec<_>>();
+    let nonce = arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
     let params_value = format!(
-        "({});created={created};expires={expires};keyid=\"{key_id}\";alg=\"ed25519\"",
+        "({});created={created};expires={expires};nonce=\"{nonce}\";keyid=\"{key_id}\";alg=\"ed25519\"",
         names.join(" ")
     );
     let signature_input = SignatureInput {
+        nonce,
         label: "sig1".to_owned(),
         covered_components: covered,
         created,

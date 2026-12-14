@@ -342,8 +342,9 @@ impl RecorderService {
             Component::Header("idempotency-key".into()),
         ];
         let now = chrono::Utc::now().timestamp();
+        let nonce = arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
         let input = format!(
-            "{};created={now};expires={};keyid=\"{}\";alg=\"ed25519\"",
+            "{};created={now};expires={};nonce=\"{nonce}\";keyid=\"{}\";alg=\"ed25519\"",
             format_signature_input_component_list("sig1", &covered)?,
             now + 300,
             self.method

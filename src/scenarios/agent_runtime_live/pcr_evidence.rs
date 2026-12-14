@@ -477,8 +477,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         (
             "unaccepted_delegation",
             agent.agent_pcr.clone(),
-            DidUrl::new(format!("{}#unaccepted-controller-purpose", agent.agent_did))
-                .map_err(anyhow::Error::msg)?,
+            ordinary.event_id(),
         ),
     ] {
         let delta: arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload =

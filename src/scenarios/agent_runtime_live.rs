@@ -1,12 +1,9 @@
 //! A live Agent from provision to runtime session on one Station
 //! (`key-management.md` sections 3.6.1 and 3.6.3).
 //!
-//! The controller publishes the Agent's PCR-independent `did:webvh`
-//! inception, prepares the provision, freezes the Agent PCR genesis locally,
-//! commits the controller-signed `ak.agent.provision` (the Station writes the
-//! four provision typed results), submits the genesis separately (admitted by
-//! reverse lookup of the forward declaration), publishes the continuous DID
-//! binding update and completes the provision with a pairing handle. The
+//! The controller generates an Ed25519 did:key, signs the birth assertion,
+//! freezes PCR genesis, then commits the provision and genesis separately.
+//! Legacy pairing scenarios request their own handle after completion. The
 //! runtime submits its key candidate with proof of possession, the controller
 //! approves it with the exact `ak.agent.key.authorize` and a requested-scope
 //! disclosure, and the Station activates the runtime once that Event's Agent
@@ -237,26 +234,6 @@ fn sign(authored: arkret_wire::AuthoredEvent, method: &DidUrl, seed: [u8; 32]) -
     Ok(authored.into_event())
 }
 
-/// Submit one DID log operation to the Station that hosts the DID.
-async fn submit_did_operation(
-    server: &ArkretServer,
-    body: &arkret_models_identity::identity::DidOperationSubmitRequestBody,
-) -> Result<()> {
-    let accepted = expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/root/identity/submit-did-operation"))
-            .json(body),
-        StatusCode::OK,
-    )
-    .await?;
-    ensure!(
-        matches!(accepted["status"].as_str(), Some("accepted" | "duplicate")),
-        "the Agent DID operation was not accepted: {accepted}"
-    );
-    Ok(())
-}
-
 async fn provision(
     controller: &TestActorClient,
     body: &AgentProvisionRequestBody,
@@ -274,7 +251,7 @@ pub struct AgentRuntimeSession {
     pub agent_did: Did,
     pub agent_account: AccountId,
     pub agent_pcr: RealmId,
-    pub delegation: DidUrl,
+    pub delegation: arkret_wire::EventId,
     pub runtime_key: SigningKey,
     pub verification_method: DidUrl,
     pub key_authorization: EventId,
@@ -293,7 +270,7 @@ struct UnpairedAgent {
     agent_did: Did,
     agent_account: AccountId,
     agent_pcr: RealmId,
-    delegation: DidUrl,
+    delegation: arkret_wire::EventId,
     history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     custody_authorization: EventId,
     bootstrap: AgentPairingBootstrap,
@@ -306,7 +283,7 @@ struct AgentPairedPrincipal {
     agent_did: Did,
     agent_account: AccountId,
     agent_pcr: RealmId,
-    delegation: DidUrl,
+    delegation: arkret_wire::EventId,
     runtime_key: SigningKey,
     verification_method: DidUrl,
     key_authorization: EventId,
@@ -714,10 +691,16 @@ impl AgentRuntimeSession {
         ))
         .await?;
         let complete = bound.complete;
-        let pairing_code = complete
-            .pairing_code
-            .clone()
-            .context("the complete outcome carries the pairing code")?;
+        // Only the legacy pairing scenario requests a separate handle.
+        use arkret_models_collaboration::agent_operations::{AgentRenewPairingRequestBody, AgentRenewPairingResponseBody};
+        let renewed: AgentRenewPairingResponseBody = serde_json::from_value(expect_json(
+            controller.post(&format!("/_arkret/self/agents/{}/renew-pairing", complete.agent_id))
+                .header("Idempotency-Key", arkret_identifiers::new_prefixed_uuid7("ak:request:"))
+                .json(&AgentRenewPairingRequestBody::default()),
+            StatusCode::OK,
+        ).await?)?;
+        ensure!(renewed.agent_id == complete.agent_id && renewed.principal_control_realm_id == complete.principal_control_realm_id);
+        let pairing_code = renewed.pairing_code.clone();
         ensure!(
             pairing_code.len() == 8 && pairing_code.bytes().all(|byte| byte.is_ascii_digit()),
             "the live Station must mint an eight-digit decimal Agent pairing code"
@@ -725,7 +708,7 @@ impl AgentRuntimeSession {
 
         // 7. Resolve the pairing handle before the receiving runtime chooses its key.
         let pairing_token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
-            "r": complete.pairing_request_id,
+            "r": renewed.pairing_request_id,
             "c": pairing_code,
         }))?);
         let bootstrap: AgentPairingBootstrap = serde_json::from_value(
@@ -749,7 +732,7 @@ impl AgentRuntimeSession {
             runtime_identity.controller_account_id == *controller_account,
             "the pairing runtime identity names another controller"
         );
-        ensure!(bootstrap.pairing_expires_at == complete.expires_at);
+        ensure!(bootstrap.pairing_expires_at == renewed.expires_at);
         Ok(UnpairedAgent {
             local_id: bound.local_id,
             agent_did: bound.agent_did,
@@ -1053,7 +1036,7 @@ struct BoundAgentProvision {
     agent_did: Did,
     agent_account: AccountId,
     agent_pcr: RealmId,
-    delegation: DidUrl,
+    delegation: arkret_wire::EventId,
     history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     custody_authorization: EventId,
     complete: arkret_models_collaboration::agent_operations::AgentProvisionComplete,
@@ -1085,32 +1068,13 @@ async fn provision_bound_agent(
     )
     .await?;
 
-    // 1. The PCR-independent inception, controller-signed.
     let local_id = format!("{label}-{}", unique_uuid7());
-    let root_seed: [u8; 32] = arkret_canonical::sha256_bytes(local_id.as_bytes());
-    let binding_seed: [u8; 32] =
-        arkret_canonical::sha256_bytes(format!("{local_id}:binding").as_bytes());
-    let successor_seed: [u8; 32] =
-        arkret_canonical::sha256_bytes(format!("{local_id}:successor").as_bytes());
-    let endpoint = url::Url::parse(&server.url("/"))?;
-    let inception = arkret_signatures::webvh::prepare_agent_inception(
-        &arkret_signatures::webvh::AgentInceptionInput {
-            principal_endpoint: &endpoint,
-            local_id: &local_id,
-            controller_principal_id: &controller_account.principal_id,
-            // WebVH entries carry second-granularity versionTime and each
-            // entry must be strictly later than its predecessor.
-            version_created_at: Utc::now() - chrono::Duration::seconds(5),
-            root_seed: &root_seed,
-            next_root_public_key_multibase: &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-                SigningKey::from_bytes(&binding_seed)
-                    .verifying_key()
-                    .as_bytes(),
-            ),
-        },
-    )?;
-    submit_did_operation(server, &inception.submit_body).await?;
-    let agent_did = Did::new(inception.did.clone())?;
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|error| anyhow::anyhow!("Agent birth entropy: {error}"))?;
+    let birth_key = SigningKey::from_bytes(&seed);
+    let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(birth_key.verifying_key().as_bytes());
+    let agent_did = Did::new(format!("did:key:{multibase}"))?;
+    let head = arkret_canonical::sha256_digest(agent_did.as_str().as_bytes());
 
     // 2. Prepare pins the accepted inception.
     let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
@@ -1161,14 +1125,12 @@ async fn provision_bound_agent(
     };
     ensure!(
         prepared.initial_resolution.did == agent_did
-            && prepared.initial_resolution.version_id == inception.version_id
-            && prepared.initial_resolution.method_history_head
-                == arkret_canonical::canonical_sha256(&inception.log_entry)?.as_str(),
+            && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
+            && prepared.initial_resolution.method_history_head == head,
         "prepare did not pin the submitted inception"
     );
     let agent_id = prepared.agent_id.clone();
     let agent_account = AccountId::new(agent_id.clone(), station.clone());
-    let delegation = prepared.controller_authorization_ref.clone();
     let requested_scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
         &agent_id,
         &controller_account.principal_id,
@@ -1176,26 +1138,27 @@ async fn provision_bound_agent(
     )?;
 
     // 3. The controller freezes the Agent PCR genesis locally.
+    let salt = arkret_wire::GenesisSalt::generate()?;
+    let proof = arkret_signatures::agent::sign_agent_birth_anchor(&birth_key, &agent_id, controller_account, &salt, &requested_scope_digest)?;
     let genesis = sign(
-        arkret_bootstrap::build_agent_pcr_create(arkret_bootstrap::AgentPcrCreateEventInput {
+        arkret_bootstrap::build_owned_agent_genesis(arkret_bootstrap::AgentPcrCreateEventInput {
             payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
                 agent_id: agent_id.clone(),
                 governance_station_id: station.clone(),
                 initial_resolution: prepared.initial_resolution.clone(),
-                genesis_salt: arkret_wire::GenesisSalt::generate()?,
+                genesis_salt: salt,
                 trust_domain: server.trust_domain().clone(),
                 initial_join_rule: arkret_wire::JoinRule::Closed,
                 initial_history_access: arkret_wire::HistoryAccess::SinceJoin,
                 initial_discoverability: arkret_wire::Discoverability::Secret,
             },
             executed_by: ActorId::account(controller_account.clone()),
-            authorization_ref: arkret_wire::AuthorizationRef::new(delegation.as_str())
-                .map_err(anyhow::Error::msg)?,
             created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
-        })?,
+        }, proof)?,
         &device_method,
         device_seed,
     )?;
+    let delegation = genesis.event_id.clone();
     let agent_pcr = genesis.require_realm_id().expect("Realm event").clone();
 
     if let Some(evidence) = evidence.as_deref_mut() {
@@ -1211,7 +1174,6 @@ async fn provision_bound_agent(
             &prepared.controller_realm_id,
             &agent_id,
             &agent_pcr,
-            &delegation,
             &slug,
             &requested_scope_digest,
             arkret_models_identity::handle::HandleVisibility::Private,
@@ -1281,11 +1243,7 @@ async fn provision_bound_agent(
             && commit.stream_position == 0,
         "the Agent PCR genesis is not position zero of its own stream"
     );
-    let awaiting = provision(controller, &commit_body, StatusCode::OK).await?;
-    ensure!(
-        matches!(awaiting, AgentProvisionResponseBody::AwaitingDidBinding(_)),
-        "an accepted genesis awaits the DID binding update: {awaiting:?}"
-    );
+    let awaiting = provision(controller, &commit_body, StatusCode::CREATED).await?;
     if let Some(evidence) = evidence.as_deref_mut() {
         evidence
             .founded(
@@ -1299,26 +1257,7 @@ async fn provision_bound_agent(
             .await?;
     }
 
-    // 6. The continuous DID update binds the create-locked tuple.
-    let update = arkret_signatures::webvh::prepare_agent_binding_update(
-        &arkret_signatures::webvh::AgentBindingUpdateInput {
-            did: agent_did.as_str(),
-            local_id: &local_id,
-            previous_entries: std::slice::from_ref(&inception.log_entry),
-            version_created_at: Utc::now(),
-            current_root_seed: &binding_seed,
-            next_root_public_key_multibase: &arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-                SigningKey::from_bytes(&successor_seed)
-                    .verifying_key()
-                    .as_bytes(),
-            ),
-            controller_principal_id: &controller_account.principal_id,
-            principal_control_realm_id: &agent_pcr,
-            requested_scope_digest: &requested_scope_digest,
-        },
-    )?;
-    submit_did_operation(server, &update.submit_body).await?;
-    let complete = provision(controller, &commit_body, StatusCode::CREATED).await?;
+    let complete = awaiting;
     let AgentProvisionResponseBody::Complete(complete) = complete else {
         bail!("the bound Agent completes provisioning: {complete:?}");
     };
