@@ -909,6 +909,8 @@ pub(crate) fn signed_member_consume(
     let bob_signer = bob.mls_identity()?;
     let receipt = bob_signer.sign_recipient_mls_durable_receipt(
         arkret_models_crypto::RecipientMlsDurableReceipt {
+            claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+
             domain: arkret_wire::NonEmptyString::new(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
@@ -964,7 +966,7 @@ pub(crate) async fn consume_member_welcome(
             let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
                 serde_json::from_slice(&response)?;
             ensure!(
-                result.consume_receipt.claim_id == consume.claim_id,
+                result.consume_receipt.recipient_durable_receipt.claim_id == consume.claim_id,
                 "consume receipt names another claim"
             );
             break;

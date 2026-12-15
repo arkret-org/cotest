@@ -248,7 +248,6 @@ pub async fn seal_device_message(
             custody.recovery_policy_ref,
             custody.recipient_key_ref.to_string(),
             &public[prefix..],
-            None,
             &signing_key,
         )
     })

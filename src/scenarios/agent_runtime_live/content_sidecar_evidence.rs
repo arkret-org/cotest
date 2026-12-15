@@ -1505,7 +1505,6 @@ pub(super) async fn recover_on_new_device(
         &arkret_wire::CommittedEventView,
         arkret_models_crypto::ContentEndpoint,
     )>,
-    custody: Option<(&ActorId, &EventId)>,
     backup_verifier: &ed25519_dalek::VerifyingKey,
 ) -> Result<Vec<Vec<u8>>> {
     use arkret_models_crypto::*;
@@ -1551,8 +1550,6 @@ pub(super) async fn recover_on_new_device(
                 request_id: arkret_wire::RequestId::new_v7_at(
                     chrono::Utc::now().timestamp_millis().max(0) as u64,
                 ),
-                subject_actor_id: custody.map(|(actor, _)| actor.clone()),
-                custody_authorization_ref: custody.map(|(_, reference)| reference.clone()),
                 content_history: Some(access.clone()),
             },
         )
@@ -1580,8 +1577,6 @@ pub(super) async fn recover_on_new_device(
         issued_at: challenge.issued_at,
         expires_at: challenge.expires_at,
         content_history: Some(access),
-        subject_actor_id: custody.map(|(actor, _)| actor.clone()),
-        custody_authorization_ref: custody.map(|(_, reference)| reference.clone()),
         signature_proof: KeyBackupUnlockSignatureProof {
             verification_method: DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
                 .map_err(anyhow::Error::msg)?,
@@ -1599,7 +1594,6 @@ pub(super) async fn recover_on_new_device(
     let backup = sdk
         .unlock_key_backup(backup_id, &KeysBackupsUnlockRequestBody { proof })
         .await?;
-    ensure!(backup.custody_authorization_ref.as_ref() == custody.map(|(_, reference)| reference));
     match &producer.endpoint {
         arkret_wire::EndpointId::Device { .. } => {
             ensure!(
@@ -1965,6 +1959,7 @@ async fn exercise_sidecar(
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
@@ -2368,7 +2363,6 @@ async fn exercise_sidecar(
                 &recovery_mnemonic,
                 producer,
                 Some((&original_reply, reply_producer)),
-                None,
                 &verifier
             )
             .await?

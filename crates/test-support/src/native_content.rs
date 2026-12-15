@@ -42,9 +42,6 @@ pub async fn root_context(
                     && create.commit.stream_position == 0,
                 "wrong Sidecar creation"
             );
-            let payload: arkret_models_collaboration::events_payloads::RealmCreatePayload =
-                serde_json::from_value(serde_json::to_value(&create.event.payload)?)?;
-            payload.object.validate()?;
             let request = arkret::MlsMemberRosterAuthorityReadRequestBody {
                 installation_nonce: None,
                 full_manifest_digest: None,
@@ -74,10 +71,7 @@ pub async fn root_context(
                 &pages,
                 &request,
                 group.group_ciphersuite_canonical_id()?,
-                payload
-                    .object
-                    .encryption_mode
-                    .ok_or_else(|| anyhow::anyhow!("missing private protection"))?,
+                &create.event,
             )?;
             source.check_session()?;
             return Ok(context);
@@ -242,7 +236,6 @@ pub async fn prepare(
     policy: RecoveryPolicyRef,
     recipient: String,
     public: &[u8],
-    custody: Option<(arkret::ActorId, EventId)>,
     signer: &ed25519_dalek::SigningKey,
 ) -> Result<EventContentMaterial> {
     use std::io::Write as _;
@@ -274,7 +267,6 @@ pub async fn prepare(
         &policy,
         &recipient,
         public,
-        &custody,
     ))?;
     std::fs::create_dir_all(directory)?;
     let file_path = directory.join(format!("{operation}.json"));
@@ -310,7 +302,6 @@ pub async fn prepare(
             ))?,
             series_sequence: 0,
             supersedes: None,
-            custody,
         }
         .seal(vec![entry], public, |bytes| {
             Ok(signer.sign(bytes).to_bytes().to_vec())

@@ -121,7 +121,7 @@ pub async fn events_keys_device_blob_push_surfaces_work() -> Result<()> {
     blob::run(&server, &token)
         .await
         .context("protocol payload blob")?;
-    push::run(&server, &token)
+    push::run(&event_client)
         .await
         .context("protocol payload push")?;
     Ok(())

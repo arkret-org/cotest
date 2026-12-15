@@ -136,8 +136,6 @@ pub(in crate::conformance::recovery_transaction_faults::native::inventory) async
                     chrono::Utc::now().timestamp_millis().max(0) as u64,
                 ),
                 content_history: None,
-                subject_actor_id: None,
-                custody_authorization_ref: None,
             },
         )
         .await

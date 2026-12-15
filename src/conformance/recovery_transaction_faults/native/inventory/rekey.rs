@@ -578,7 +578,6 @@ pub(super) async fn prepare_root(
         series_id,
         series_sequence,
         supersedes,
-        custody: None,
     }
     .seal(vec![root.clone()], recipient_public, |input| {
         Ok(member.key.sign(input).to_bytes().to_vec())

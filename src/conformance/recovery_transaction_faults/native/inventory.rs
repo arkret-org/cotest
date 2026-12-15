@@ -294,7 +294,6 @@ pub(super) async fn provision(
         series_id: arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?,
         series_sequence: 0,
         supersedes: None,
-        custody: None,
     }
     .seal(
         vec![root.clone()],
@@ -553,8 +552,6 @@ pub(super) async fn verify(
                 request_id: arkret_wire::RequestId::new_v7_at(
                     chrono::Utc::now().timestamp_millis().max(0) as u64,
                 ),
-                subject_actor_id: None,
-                custody_authorization_ref: None,
                 content_history: Some(ContentHistoryBackupAccess {
                     source: arkret_wire::CommittedEventRef {
                         event_id: message.event.event_id.clone(),

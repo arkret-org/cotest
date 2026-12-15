@@ -162,6 +162,7 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
     // metadata instead of rebuilding any issuer fact locally.
     let push_url = server.url("/_arkret/edge/push/register-device");
     let push_body = arkret_models_integration::PushRegisterDeviceRequestBody {
+        request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
         device_id: arkret_wire::DeviceId::new(device_id.clone())?,
         push_gateway_url: "https://floria.example/_arkret/edge/push/notify".to_owned(),
         push_key: arkret_models_integration::PushKey::new("webpush:opaque-token")

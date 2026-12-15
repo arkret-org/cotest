@@ -11,11 +11,18 @@ const INTERACTIVE: &[&str] = &[
 const KEYPACKAGE_UPLOAD: &str = "ak.self.keys.keypackages.upload.create.v1";
 const KEYPACKAGE_CONSUME: &str = "ak.self.keys.keypackages.command.consume.v1";
 
+const E2EE: [&str; 4] = [
+    KEYPACKAGE_UPLOAD,
+    KEYPACKAGE_CONSUME,
+    "ak.self.keys.keypackages.read.claim.v1",
+    "ak.self.keys.keypackages.read.disposal.v1",
+];
+
 fn complete_runtime_scope() -> Vec<String> {
     INTERACTIVE
         .iter()
         .copied()
-        .chain([KEYPACKAGE_UPLOAD, KEYPACKAGE_CONSUME])
+        .chain(E2EE)
         .map(str::to_owned)
         .collect()
 }
@@ -72,17 +79,23 @@ fn accepted_key_floor_precedes_session_floor() {
 }
 
 #[test]
-fn initial_e2ee_selection_requires_its_upload_floor() {
-    let initial = assess_agent_runtime_provision_scope([KEYPACKAGE_CONSUME])
-        .unwrap()
-        .unwrap();
-    assert_eq!(initial.layer, AgentRuntimeScopeLayer::Provision);
-    assert_eq!(initial.missing_operations, [KEYPACKAGE_UPLOAD]);
-    let key = assess_agent_runtime_key_scope([KEYPACKAGE_CONSUME])
-        .unwrap()
-        .unwrap();
-    assert_eq!(key.layer, AgentRuntimeScopeLayer::KeyAuthorization);
-    assert_eq!(key.missing_operations, [KEYPACKAGE_UPLOAD]);
+fn initial_e2ee_selection_requires_each_operation() {
+    for omitted in E2EE {
+        let operations = E2EE
+            .into_iter()
+            .filter(|op| *op != omitted)
+            .collect::<Vec<_>>();
+        let initial = assess_agent_runtime_provision_scope(&operations)
+            .unwrap()
+            .unwrap();
+        assert_eq!(initial.layer, AgentRuntimeScopeLayer::Provision);
+        assert_eq!(initial.missing_operations, [omitted]);
+        let key = assess_agent_runtime_key_scope(&operations)
+            .unwrap()
+            .unwrap();
+        assert_eq!(key.layer, AgentRuntimeScopeLayer::KeyAuthorization);
+        assert_eq!(key.missing_operations, [omitted]);
+    }
 }
 
 #[test]

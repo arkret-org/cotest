@@ -3,7 +3,7 @@
 use std::fs;
 
 use anyhow::{Context, Result, bail};
-use arkret_wire::{EventId, ExporterLabelId, RealmId, ScopeRef};
+use arkret_wire::{ExporterLabelId, RealmId, ScopeRef};
 use hmac::digest::KeyInit;
 use hmac::{Hmac, Mac};
 use serde_json::Value;
@@ -300,7 +300,7 @@ fn run_reaction(case: &Value) -> Result<()> {
     assert_hex("reaction routing root", &root, input, "routing_root_hex")?;
     let context = arkret::mls::ReactionRoutingKeyContext {
         effective_scope: scope,
-        target_ref: EventId::new(required_str(input, "target_ref")?.to_owned())?,
+        target_ref: arkret_wire::MessageId::new(required_str(input, "target_ref")?.to_owned())?,
         routing_window: required_u64(input, "routing_window")?,
     };
     let canonical = String::from_utf8(arkret_canonical::canonical_json_bytes(&context)?)?;

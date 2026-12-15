@@ -2,7 +2,7 @@
 
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_crypto::*;
-use arkret_wire::{AccountId, ActorId, DidUrl, ScopeRef};
+use arkret_wire::{AccountId, DidUrl, ScopeRef};
 use chrono::Utc;
 use ed25519_dalek::Signer as _;
 use serde_json::json;
@@ -33,7 +33,6 @@ pub async fn approved_recovery_policy_submission(
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentHistoryCustody {
-    pub custodian_actor_id: ActorId,
     pub recovery_policy_ref: RecoveryPolicyRef,
     pub recipient_key_ref: DidUrl,
 }
@@ -86,7 +85,6 @@ pub fn controller_history_custody(
         "controller backup-HPKE recipient is ambiguous"
     );
     Ok(AgentHistoryCustody {
-        custodian_actor_id: ActorId::account(account.clone()),
         recovery_policy_ref: RecoveryPolicyRef {
             policy_id: summary.policy_id.clone(),
             policy_revision: summary.policy_revision,
@@ -176,7 +174,7 @@ pub async fn ensure_controller_recovery_policy(
         ScopeRef::Realm {
             realm_id: pcr.clone(),
         },
-        ActorId::account(account.clone()),
+        arkret_wire::ActorId::account(account.clone()),
         serde_json::from_value(json!({"policy_id":policy_id,"value":policy}))?,
     )?
     .author_with_digest_suite(issued, arkret_canonical::DigestSuite::Sha256)?;
@@ -191,7 +189,7 @@ pub async fn ensure_controller_recovery_policy(
         arkret_signatures::SignEventOptions::new().with_created_at(issued),
     )?;
     let context = arkret_identity::ProducerVerificationContext {
-        actor: ActorId::account(account.clone()),
+        actor: arkret_wire::ActorId::account(account.clone()),
         verification_method: device_method.clone(),
         public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: signing_key.verifying_key().to_bytes().to_vec(),

@@ -22,8 +22,8 @@ use arkret_signatures::{
     verify_ed25519_detached_jws_proof_with_digest_suite,
 };
 use arkret_wire::{
-    AccountId, ActorId, Audience, AuthoredEvent, CommitStreamHead, Did, DidCoreId, DidUrl,
-    EventId, EventKind, OperationId, RealmId, ScopeRef, StreamCommitId, StreamRef,
+    AccountId, ActorId, Audience, AuthoredEvent, CommitStreamHead, Did, DidCoreId, DidUrl, EventId,
+    EventKind, OperationId, RealmId, ScopeRef, StreamCommitId, StreamRef,
 };
 use coland_domain::hlc::ServerHlc;
 use coland_domain::reducer::{ProjectionEffect, ProjectionState};
@@ -1221,7 +1221,10 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
     )?;
     let realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x41; 32]));
     let realm_str = realm.to_string();
-    let alice = closure_account_actor("ak:did_core:web:alice.example", "ak:did_core:web:ps.example")?;
+    let alice = closure_account_actor(
+        "ak:did_core:web:alice.example",
+        "ak:did_core:web:ps.example",
+    )?;
     let bob = closure_account_actor("ak:did_core:web:bob.example", "ak:did_core:web:ps.example")?;
     let mut state = ProjectionState::new();
     state
@@ -1247,7 +1250,8 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
         1,
         4,
     );
-    let binding_rev_4 = MlsGovernanceBindingPayload::realm(realm.clone(), base_ref.clone(), 0, 1, 4)?;
+    let binding_rev_4 =
+        MlsGovernanceBindingPayload::realm(realm.clone(), base_ref.clone(), 0, 1, 4)?;
     verify_current_send_governance_binding(&binding_rev_4, &send_rev_4)
         .map_err(|err| anyhow!("valid rev-4 binding failed: {err:?}"))?;
 
@@ -1263,13 +1267,14 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
                     json!({"realm_id": realm, "title": "Reordered"}),
                 );
                 let _ = state.apply_projected(&profile_op, &hlc);
-                let rev_unchanged = verify_current_send_governance_binding(&binding_rev_4, &send_rev_4).is_ok()
-                    && !changed.iter().any(|field| {
-                        matches!(
-                            *field,
-                            "key_access_members" | "mls_group_state" | "epoch_key_access"
-                        )
-                    });
+                let rev_unchanged =
+                    verify_current_send_governance_binding(&binding_rev_4, &send_rev_4).is_ok()
+                        && !changed.iter().any(|field| {
+                            matches!(
+                                *field,
+                                "key_access_members" | "mls_group_state" | "epoch_key_access"
+                            )
+                        });
                 json!({
                     "decision": "accept",
                     "key_access_revision_changed": !rev_unchanged,
@@ -1283,11 +1288,17 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
                 // membership still rejects the non-member producer before MLS evaluation.
                 let binding_ok =
                     verify_current_send_governance_binding(&binding_rev_4, &send_rev_4).is_ok();
-                ensure!(binding_ok, "{name} expected current rev-4 MLS binding to match");
+                ensure!(
+                    binding_ok,
+                    "{name} expected current rev-4 MLS binding to match"
+                );
                 let is_joined = state
                     .member(&realm_str, &bob.to_string())
                     .is_some_and(|m| m.state == "join");
-                ensure!(!is_joined, "{name} expected bob to remain non-member in ProjectionState");
+                ensure!(
+                    !is_joined,
+                    "{name} expected bob to remain non-member in ProjectionState"
+                );
                 json!({
                     "decision": if is_joined { "accept" } else { "reject" },
                     "reason": if is_joined { "ok" } else { "not_member" },
@@ -1310,7 +1321,9 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
                     verify_current_send_governance_binding(&binding_rev_4, &send_rev_5),
                     Err(MlsGovernanceBindingRejection::EpochUpdateRequired)
                 ));
-                ensure!(verify_current_send_governance_binding(&binding_rev_5, &send_rev_5).is_ok());
+                ensure!(
+                    verify_current_send_governance_binding(&binding_rev_5, &send_rev_5).is_ok()
+                );
                 // Advancing MLS key_access_revision in the SDK gate never materializes a Join
                 // row in coland's ProjectionState.
                 let bob_admitted = state
@@ -1342,12 +1355,18 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
     let hlc = ServerHlc::new("did:web:ps.example");
     let default_realm =
         RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x51; 32]));
-    let alice = closure_account_actor("ak:did_core:web:alice.example", "ak:did_core:web:ps.example")?;
+    let alice = closure_account_actor(
+        "ak:did_core:web:alice.example",
+        "ak:did_core:web:ps.example",
+    )?;
     let alice_other_station = closure_account_actor(
         "ak:did_core:web:alice.example",
         "ak:did_core:web:other.example",
     )?;
-    let admin = closure_account_actor("ak:did_core:web:admin.example", "ak:did_core:web:ps.example")?;
+    let admin = closure_account_actor(
+        "ak:did_core:web:admin.example",
+        "ak:did_core:web:ps.example",
+    )?;
 
     for sample in required_array(case, "samples")? {
         let name = required_str(sample, "name")?;
@@ -1453,7 +1472,8 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
                 let join_commit = StreamCommitId::from_digest([0x52; 32]);
-                let permanent = matches!(AccountStatus::ErasurePending, AccountStatus::ErasurePending);
+                let permanent =
+                    matches!(AccountStatus::ErasurePending, AccountStatus::ErasurePending);
                 let mut writes = 0_u64;
                 let mut current_join_commit = Some(join_commit.clone());
                 for attempt in 0..2 {
@@ -1587,7 +1607,8 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                 let member_state = state
                     .member(default_realm.as_str(), &alice.to_string())
                     .map(|m| m.state.as_str());
-                // Banned rows are ineligible for cleanup-leave rewrite; ProjectionState stays "ban".
+                // Banned rows are ineligible for cleanup-leave rewrite; ProjectionState stays
+                // "ban".
                 let writes = if member_state == Some("join") { 1 } else { 0 };
                 json!({
                     "writes": writes,
@@ -1602,7 +1623,8 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
-                // Exact AccountId match includes station_id; same principal on another station is denied.
+                // Exact AccountId match includes station_id; same principal on another station is
+                // denied.
                 let same_account = alice == alice_other_station;
                 ensure!(!same_account && basis_commit == basis_commit);
                 json!({
@@ -1632,8 +1654,7 @@ fn sign_and_verify_device_revision(
     signer_method: &DidUrl,
     expected_device_key: &PublicKeyMaterial,
 ) -> Result<bool> {
-    let created_at = "2026-12-12T02:00:00.000Z"
-        .parse::<chrono::DateTime<chrono::Utc>>()?
+    let created_at = "2026-12-12T02:00:00.000Z".parse::<chrono::DateTime<chrono::Utc>>()?
         + chrono::Duration::seconds(i64::try_from(pos)?);
     let actor_core = arkret_identifiers::project_did_to_core_id(signer_did)?;
     let raw = arkret_wire::test_support::raw_event_at(
@@ -1650,7 +1671,11 @@ fn sign_and_verify_device_revision(
         }),
         created_at,
     )?;
-    let signer = Ed25519PayloadSigner::new(signer_key.clone(), signer_did.clone(), signer_method.clone());
+    let signer = Ed25519PayloadSigner::new(
+        signer_key.clone(),
+        signer_did.clone(),
+        signer_method.clone(),
+    );
     let mut authored = AuthoredEvent::finalize_with_digest_suite(raw, DigestSuite::Sha256)?;
     sign_event(
         &mut authored,
@@ -1715,20 +1740,16 @@ fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
                     .as_array()
                     .ok_or_else(|| anyhow!("{name} version entry must be [pos, signer]"))?;
                 let pos = pair[0].as_u64().ok_or_else(|| anyhow!("pos must be u64"))?;
-                let signer_label = pair[1].as_str().ok_or_else(|| anyhow!("signer must be str"))?;
+                let signer_label = pair[1]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("signer must be str"))?;
                 let (sk, method) = if signer_label == "A" {
                     (&key_a, &method_a)
                 } else {
                     (&key_c, &method_c)
                 };
-                let signed_by_verified_a = sign_and_verify_device_revision(
-                    &realm,
-                    pos,
-                    sk,
-                    &alice_did,
-                    method,
-                    &pub_a,
-                )?;
+                let signed_by_verified_a =
+                    sign_and_verify_device_revision(&realm, pos, sk, &alice_did, method, &pub_a)?;
                 ensure!(
                     signed_by_verified_a == (signer_label == "A"),
                     "{name} signature verification mismatch for signer {signer_label}"
@@ -1782,7 +1803,9 @@ fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
             // Unbridged stream gap pins the confirmed start only once the resume cut is contiguous.
             let mut marked = Vec::new();
             for known in required_array(sample, "known_positions")? {
-                let pos = known.as_u64().ok_or_else(|| anyhow!("known pos must be u64"))?;
+                let pos = known
+                    .as_u64()
+                    .ok_or_else(|| anyhow!("known pos must be u64"))?;
                 if pos > resume_head.stream_position {
                     marked.push(pos);
                 }
@@ -1796,13 +1819,21 @@ fn run_direct_revision_device_recognition_case(case: &Value) -> Result<()> {
             let comparison_sample = &case.pointer("/samples/0");
             let _ = comparison_sample;
             // Verify scope/round/authorization isolation invariants against real identifiers.
-            let other_realm = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x64; 32]));
+            let other_realm =
+                RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x64; 32]));
             ensure!(other_realm != realm && !cases.is_empty());
             let wrong_key = PublicKeyMaterial::Ed25519Raw {
                 bytes: key_c.verifying_key().to_bytes().to_vec(),
             };
             ensure!(
-                !sign_and_verify_device_revision(&realm, cut + 1, &key_a, &alice_did, &method_a, &wrong_key)?,
+                !sign_and_verify_device_revision(
+                    &realm,
+                    cut + 1,
+                    &key_a,
+                    &alice_did,
+                    &method_a,
+                    &wrong_key
+                )?,
                 "isolated evidence accepted cross-key signature"
             );
             json!({
@@ -1832,7 +1863,8 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
     let sample = &samples[0];
     let name = required_str(sample, "name")?;
 
-    let comparison = ContactComparison::from_canonical_bytes(&canonical_json_bytes(&sample["comparison"])?)?;
+    let comparison =
+        ContactComparison::from_canonical_bytes(&canonical_json_bytes(&sample["comparison"])?)?;
     verify_contact_comparison(&comparison)?;
 
     let mut candidate_is_peer = None;
@@ -1854,7 +1886,8 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
             }
             ContactVerification::Introduction(proof) => {
                 verify_contact_introduction(proof)?;
-                candidate_is_peer = Some(proof.core.candidate.device_id == comparison.core.request.peer.device_id);
+                candidate_is_peer =
+                    Some(proof.core.candidate.device_id == comparison.core.request.peer.device_id);
             }
         }
     }
@@ -1869,6 +1902,11 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
         "can_introduce": false,
     });
     assert_expected_subset(name, expected(sample)?, &observed)?;
-    record_step(VECTOR_ID_CONTACT_DEVICE_VERIFICATION, name, sample, &observed);
+    record_step(
+        VECTOR_ID_CONTACT_DEVICE_VERIFICATION,
+        name,
+        sample,
+        &observed,
+    );
     Ok(())
 }

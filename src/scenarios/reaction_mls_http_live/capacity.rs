@@ -256,7 +256,7 @@ impl Seed<'_> {
                 self.reference.clone(),
                 self.group.local_content_sender_domain()?,
                 arkret::EventContentRoutingContext::Reaction {
-                    target_ref: self.target.clone(),
+                    target_ref: arkret_wire::MessageId::from_event_id(self.target),
                     routing_window: window(at)?,
                     routing_tag: key,
                 },

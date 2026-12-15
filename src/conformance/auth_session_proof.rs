@@ -822,26 +822,26 @@ pub fn run_dpop_target_uri_binding_vector() -> Result<()> {
         let name = required_str(req, "name")?;
         let trusted_proxy = req["trusted_proxy"].as_bool().unwrap_or(false);
         let scrubbed = req["headers_scrubbed_at_edge"].as_bool().unwrap_or(false);
-        let reconstructed_uri = if let Some(external) = req.get("external_uri").and_then(Value::as_str)
-        {
-            Some(external.to_owned())
-        } else if trusted_proxy && scrubbed {
-            match (
-                req.get("forwarded_proto").and_then(Value::as_str),
-                req.get("forwarded_host").and_then(Value::as_str),
-                req.get("request_uri").and_then(Value::as_str),
-            ) {
-                (Some(proto), Some(host), Some(raw_uri)) => {
-                    let parsed = url::Url::parse(raw_uri)?;
-                    Some(format!("{proto}://{host}{}", parsed.path()))
+        let reconstructed_uri =
+            if let Some(external) = req.get("external_uri").and_then(Value::as_str) {
+                Some(external.to_owned())
+            } else if trusted_proxy && scrubbed {
+                match (
+                    req.get("forwarded_proto").and_then(Value::as_str),
+                    req.get("forwarded_host").and_then(Value::as_str),
+                    req.get("request_uri").and_then(Value::as_str),
+                ) {
+                    (Some(proto), Some(host), Some(raw_uri)) => {
+                        let parsed = url::Url::parse(raw_uri)?;
+                        Some(format!("{proto}://{host}{}", parsed.path()))
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        } else {
-            req.get("request_uri")
-                .and_then(Value::as_str)
-                .map(ToOwned::to_owned)
-        };
+            } else {
+                req.get("request_uri")
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            };
 
         let accepted = match reconstructed_uri {
             Some(uri) => {
@@ -944,9 +944,7 @@ pub fn run_http_signature_operation_route_binding_vector() -> Result<()> {
             req_uri,
             authority,
             path,
-            all_headers
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str())),
+            all_headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
             req_body,
             &key.verifying_key(),
             &policy,

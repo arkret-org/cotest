@@ -11,11 +11,10 @@
 
 use anyhow::{Context, Result, bail};
 use arkret::{
-    Hash, KeyPackageConsumeReceipt, KeyPackagesConsumeFields, KeyPackagesRevokeFields,
-    KeyPackagesUploadFields, keypackages_consume_signing_input, keypackages_revoke_signing_input,
-    keypackages_upload_signing_input, late_device_join_steps, sign_keypackages_consume_request,
-    sign_keypackages_revoke_request, sign_keypackages_upload_request,
-    verify_keypackage_signing_input,
+    Hash, KeyPackageConsumeReceipt, KeyPackagesConsumeRequestBody, KeyPackagesRevokeFields,
+    KeyPackagesUploadFields, keypackages_revoke_signing_input, keypackages_upload_signing_input,
+    late_device_join_steps, sign_keypackages_consume_request, sign_keypackages_revoke_request,
+    sign_keypackages_upload_request, verify_keypackage_signing_input,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -71,13 +70,11 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
                 )
             }
             "consume_single_claim" => {
-                let unsigned: KeyPackagesConsumeFields = serde_json::from_value(
-                    case.get("unsigned_request")
-                        .cloned()
-                        .context("consume case missing unsigned_request")?,
+                let unsigned: KeyPackagesConsumeRequestBody = serde_json::from_value(
+                    fixture["cases"][2]["signed_receipt"]["recipient_durable_receipt"].clone(),
                 )?;
                 (
-                    keypackages_consume_signing_input(&unsigned)?,
+                    unsigned.canonical_signing_bytes()?,
                     sign_keypackages_consume_request(&unsigned, kid, &seed)?,
                 )
             }
@@ -118,7 +115,21 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
                 .context("KeyPackage transcript case missing signature")?,
             "case {name}"
         );
-        verify_keypackage_signing_input(&public_key, kid, &actual_input, &signature)?;
+        if name == "consume_receipt_single_source_coordinates" {
+            let station = &fixture["station_test_key"];
+            verify_keypackage_signing_input(
+                &decode_32(station, "public_key")?,
+                station["kid"].as_str().unwrap(),
+                &actual_input,
+                &signature,
+            )?;
+            assert!(
+                verify_keypackage_signing_input(&public_key, kid, &actual_input, &signature)
+                    .is_err()
+            );
+        } else {
+            verify_keypackage_signing_input(&public_key, kid, &actual_input, &signature)?;
+        }
     }
 
     let upload_case = &fixture["cases"][0];
@@ -142,10 +153,10 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
 
 #[test]
 fn agent_welcome_is_not_consumed_by_human_device_recovery() -> Result<()> {
-    let agent_id = arkret::DidCoreId::new("ak:did_core:web:summary-agent.example")?;
+    let agent_id = arkret::DidCoreId::new("ak:did_core:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH")?;
     let endpoint = arkret::MlsEndpointIdentity::agent_runtime(
         agent_id,
-        arkret::DidUrl::new("did:web:summary-agent.example#runtime-1")
+        arkret::DidUrl::new("did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH#runtime-1")
             .map_err(anyhow::Error::msg)?,
         arkret::EventId::new("ak:event:AZ405CdsF4uWwxBhArLvqgzVvWHWYcB3QJ6845E-2ET3")?,
     )?;

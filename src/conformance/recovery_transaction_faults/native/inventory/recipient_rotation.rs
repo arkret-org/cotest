@@ -273,7 +273,6 @@ pub(in super::super) async fn run(
             series_id: series.clone(),
             series_sequence: packets.len() as u64,
             supersedes,
-            custody: None,
         }
         .seal(entries.to_vec(), &keys.backup_hpke_public_key, |bytes| {
             Ok(member.key.sign(bytes).to_bytes().to_vec())

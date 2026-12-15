@@ -605,7 +605,6 @@ async fn run_at_two_stations_inner(
     let info_ref = arkret_wire::BlobRef::from_bytes(&info).to_string();
     let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis_payload = arkret::MlsGenesisPayload {
-        encryption_backup_strategy: None,
         cipher_suite: arkret::NonEmptyString::new(ACTIVE_SUITE.to_owned())
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::new(info_ref)?,

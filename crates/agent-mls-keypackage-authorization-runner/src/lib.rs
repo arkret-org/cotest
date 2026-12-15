@@ -165,7 +165,24 @@ fn carrier(case: &FixtureCase) -> Result<MlsWelcomeEnvelope, AdmissionRejection>
     if let Some(device_id) = &case.device_authorize_event_id {
         value["recipient_device_id"] = Value::String(device_id.clone());
     }
-    serde_json::from_value(value).map_err(|_| AdmissionRejection::CarrierBindingInvalid)
+    let parsed: MlsWelcomeEnvelope =
+        serde_json::from_value(value).map_err(|_| AdmissionRejection::CarrierBindingInvalid)?;
+    let birth_multibase = case
+        .claim_principal_id
+        .strip_prefix("ak:did_core:key:")
+        .ok_or(AdmissionRejection::CarrierBindingInvalid)?;
+    let (base, fragment) = case
+        .current_verification_method
+        .split_once('#')
+        .ok_or(AdmissionRejection::CarrierBindingInvalid)?;
+    if base.strip_prefix("did:key:") != Some(birth_multibase)
+        || fragment.is_empty()
+        || fragment == birth_multibase
+        || fragment.starts_with("ak:")
+    {
+        return Err(AdmissionRejection::CarrierBindingInvalid);
+    }
+    Ok(parsed)
 }
 
 fn active_view(case: &FixtureCase) -> Result<AgentMlsSignerView> {
@@ -250,7 +267,10 @@ fn admit_and_encrypt(
 fn expected_rejection(case_id: &str) -> Option<AdmissionRejection> {
     match case_id {
         "current_agent_authorization_is_accepted" => None,
-        "delegated_device_binding_is_rejected" | "cross_principal_binding_is_rejected" => {
+        "delegated_device_binding_is_rejected"
+        | "cross_principal_binding_is_rejected"
+        | "birth_key_fragment_as_runtime_key_is_rejected"
+        | "retired_webvh_agent_identity_is_rejected" => {
             Some(AdmissionRejection::CarrierBindingInvalid)
         }
         "leaf_signature_key_mismatch_is_rejected"
@@ -270,7 +290,7 @@ pub fn run_agent_mls_keypackage_authorization_suite()
     ensure!(fixture.runner.kind == "named_suite");
     ensure!(fixture.runner.entrypoint == AGENT_MLS_KEYPACKAGE_AUTHORIZATION_ENTRYPOINT);
     ensure!(fixture.covers_vectors == [VECTOR_ID]);
-    ensure!(fixture.cases.len() == 8);
+    ensure!(fixture.cases.len() == 10);
 
     let mut sink = EncryptionSink::default();
     let mut results = Vec::with_capacity(fixture.cases.len());
@@ -335,9 +355,9 @@ mod tests {
     #[test]
     fn executes_all_fixture_cases_through_production_binding() {
         let result = run_agent_mls_keypackage_authorization_suite().unwrap();
-        assert_eq!(result.cases.len(), 8);
+        assert_eq!(result.cases.len(), 10);
         assert_eq!(result.accepted_effects, 1);
-        assert_eq!(result.rejected_zero_effects, 7);
+        assert_eq!(result.rejected_zero_effects, 9);
         assert!(result.cases.iter().all(|case| case.assertions >= 4));
     }
 

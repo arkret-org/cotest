@@ -7,18 +7,16 @@ use super::SuiteExecutionResult;
 mod schema;
 pub(super) use schema::REVIEWED_SCHEMA_CASES;
 
-pub(super) const REVIEWED_PRODUCTION_CASES: [&str; 15] = [
+pub(super) const REVIEWED_PRODUCTION_CASES: [&str; 13] = [
     "agent_provision",
     "agent_pcr_genesis_forward_declaration",
     "agent_pcr_genesis_without_declaration_rejected",
     "two_provisions_declaring_one_realm_id_rejected",
     "agent_pcr_genesis_same_batch_rejected",
-    "agent_pairing_expiry",
     "agent_session_grant_replay",
-    "agent_repairing_supersede",
     "agent_requested_scope_privacy",
     "agent_pcr_separation",
-    "agent_runtime_key_binding",
+    "agent_runtime_key_authorization",
     "agent_controller_lifecycle",
     "agent_longevity_no_expiry",
     "agent_act_on_behalf",
@@ -68,17 +66,25 @@ pub fn run_agent_vectors_production_suite() -> Result<SuiteExecutionResult> {
                     let pairing =
                         crate::scenarios::agent_runtime_live::run_agent_pairing_expiry_production()
                             .await?;
-                    execution.cases.extend(pairing.cases);
                     let session = crate::scenarios::agent_runtime_live::run_agent_session_grant_replay_production().await?;
                     execution.cases.extend(session.cases);
                     let repairing = crate::scenarios::agent_runtime_live::run_agent_repairing_production().await?;
-                    execution.cases.extend(repairing.cases);
                     let privacy = crate::scenarios::agent_runtime_live::run_agent_requested_scope_privacy_production().await?;
                     execution.cases.extend(privacy.cases);
                     let pcr = crate::scenarios::agent_runtime_live::run_agent_pcr_profile_admission().await?;
                     execution.cases.extend(pcr.cases);
                     let binding = crate::scenarios::agent_runtime_live::run_agent_runtime_binding_admission().await?;
-                    execution.cases.extend(binding.cases);
+                    let key_auth_assertions: usize = pairing
+                        .cases
+                        .iter()
+                        .chain(&repairing.cases)
+                        .chain(&binding.cases)
+                        .map(|case| case.assertions)
+                        .sum();
+                    execution.cases.push(super::CaseExecutionResult {
+                        case_id: "agent_runtime_key_authorization".to_owned(),
+                        assertions: key_auth_assertions,
+                    });
                     let lifecycle = crate::scenarios::agent_runtime_live::run_agent_controller_lifecycle_production().await?;
                     execution.cases.extend(lifecycle.cases);
                     let longevity = crate::scenarios::agent_runtime_live::run_agent_longevity_production().await?;

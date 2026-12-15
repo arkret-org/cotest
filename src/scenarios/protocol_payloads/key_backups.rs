@@ -143,8 +143,6 @@ fn signed_backup_envelope(
     );
     let mut envelope = KeyBackup {
         authorization_binding: None,
-        custodian_actor_id: None,
-        custody_authorization_ref: None,
 
         backup_id: backup_id(BACKUP_ID)?,
         actor_id: arkret_wire::ActorId::account(arkret_wire::AccountId::new(
@@ -395,8 +393,6 @@ async fn unlock_proof(
     actor_id: &str,
 ) -> Result<KeyBackupUnlockProof> {
     let request = KeysBackupsIssueUnlockChallengeRequestBody {
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
 
         request_id: arkret_wire::RequestId::new("ak:request:01964137-0000-7000-8000-000000000019")
@@ -428,8 +424,6 @@ async fn unlock_proof(
     let multibase = ed25519_pubkey_to_did_key_multibase(signing_key.verifying_key().as_bytes());
     let verification_method = format!("did:key:{multibase}#{multibase}");
     let mut proof = KeyBackupUnlockProof {
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
 
         schema: KeyBackupUnlockProof::SCHEMA.to_owned(),

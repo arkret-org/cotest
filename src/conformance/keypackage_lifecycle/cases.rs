@@ -1261,6 +1261,7 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
     )?;
     let identity = recipient.identity()?;
     let welcome_ref = arkret_wire::MlsWelcomeDeliveryId::new_v7_at(1_790_000_000_000);
+    let claim_id = arkret_wire::KeypackageClaimId::new(required_str(case, "claim_id")?.to_owned())?;
     let receipt = |identity: &ArkretMlsIdentity,
                    durable: bool|
      -> Result<arkret_models_crypto::RecipientMlsDurableReceipt> {
@@ -1268,6 +1269,8 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
             bail!("the durable receipt is signed only after the group state is stored");
         }
         let unsigned = arkret_models_crypto::RecipientMlsDurableReceipt {
+            claim_id: claim_id.clone(),
+
             domain: arkret_wire::NonEmptyString::new(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
@@ -1309,7 +1312,6 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
         };
         Ok(identity.sign_recipient_mls_durable_receipt(unsigned)?)
     };
-    let claim_id = arkret_wire::KeypackageClaimId::new(required_str(case, "claim_id")?.to_owned())?;
     let mut stored = false;
     let mut consumed = None;
     for step in string_vec(case, "sequence")? {

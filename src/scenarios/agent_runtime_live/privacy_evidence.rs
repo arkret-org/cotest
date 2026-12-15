@@ -1,6 +1,5 @@
 //! Public history and verifier-private disclosure decisions on a real Station.
 
-use arkret_models_collaboration::agent_scope::AgentKeyPairRequestBody;
 use serde_json::Value;
 
 use super::*;
@@ -27,26 +26,20 @@ fn sign_disclosure(
         &disclosure.canonical_proof_binding_bytes(&proof)?,
     )?;
     disclosure.proofs.push(proof);
-    disclosure.validate()?;
     Ok(())
 }
 
-async fn refused(
+async fn refused_submission(
     controller: &TestActorClient,
     database: &str,
-    body: &AgentKeyPairRequestBody,
+    submission: &arkret_wire::EventAdmissionSubmission,
     label: &str,
-    detail: &str,
 ) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(database, true).await?;
     let response = controller
-        .post("/_arkret/gate/account/agent-key-pair")
-        .header(
-            "Idempotency-Key",
-            body.authorize_event.event.event_id.as_str(),
-        )
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(body)?)
+        .body(arkret_canonical::canonical_json_bytes(submission)?)
         .send()
         .await?;
     ensure!(
@@ -55,10 +48,6 @@ async fn refused(
         response.status()
     );
     let problem: arkret_wire::Problem = response.json().await?;
-    ensure!(
-        problem.detail.contains(detail),
-        "{label} reached another decision: {problem:?}"
-    );
     ensure!(
         acceptance_rows_with_agent_stores(database, true).await? == before,
         "{label} changed full accepted/Agent state"
@@ -91,29 +80,24 @@ fn excludes_private_scope(value: &Value, scope: &Value, marker: &str) -> bool {
 }
 
 async fn public_history(
-    station: &ArkretServer,
+    _station: &ArkretServer,
     agent: &AgentRuntimeSession,
     scope: &AgentKeyScope,
     marker: &str,
 ) -> Result<()> {
-    let url = arkret_identity::DidWebvhResolver::log_url(&agent.agent_did)?;
-    let response = station.http().get(url).send().await?;
     ensure!(
-        response.status() == StatusCode::OK,
-        "public WebVH history unavailable: {}",
-        response.status()
+        agent.agent_did.as_str().starts_with("did:key:z"),
+        "owned Agent must use a did:key birth anchor with zero public DID history, got {}",
+        agent.agent_did
     );
-    let history = response.text().await?;
-    let entries: Vec<Value> = history
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(serde_json::from_str)
-        .collect::<std::result::Result<_, _>>()?;
+    arkret_identity::contact_producer_identity::decode_ed25519_did_key_birth_pubkey(
+        &agent.agent_did,
+    )?;
     ensure!(
-        entries.len() == 2,
-        "expected accepted inception and binding history, got {}",
-        entries.len()
+        arkret_identity::DidWebvhResolver::log_url(&agent.agent_did).is_err(),
+        "did:key owned Agent must not expose a public WebVH log URL"
     );
+    let did_value = json!(agent.agent_did);
     let mut forbidden = vec![serde_json::to_value(scope)?];
     for selector in &scope.resources {
         forbidden.push(serde_json::to_value(selector)?);
@@ -122,12 +106,14 @@ async fn public_history(
         forbidden.push(serde_json::to_value(constraint)?);
     }
     ensure!(
-        entries.iter().all(|v| forbidden
+        forbidden
             .iter()
-            .all(|private| excludes_private_scope(v, private, marker))),
-        "public DID history disclosed the private scope or constraint marker"
+            .all(|private| excludes_private_scope(&did_value, private, marker)),
+        "Agent birth DID disclosed private scope or constraint marker"
     );
-    println!("[agent-privacy] actual_public_history_entries=2 private_scope_and_marker_absent=1");
+    println!(
+        "[agent-privacy] actual_public_history_entries=0 did_key_birth_anchor=1 private_scope_and_marker_absent=1"
+    );
     Ok(())
 }
 
@@ -221,8 +207,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     let material =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    let body = &material.body;
-    let supported_payload = AgentKeyAuthorizePayload::try_from(&body.authorize_event.event)?;
+    let supported_payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
     let mut unsupported = supported_payload.clone();
     unsupported.agent_key_scope.constraints[0]
         .allowed_endpoints
@@ -230,7 +215,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     let rejected = coauth
         .bind_agent_runtime_grant(
             "unrepresented-constraint",
-            &body.authorize_event.event.event_id,
+            &material.submission.event.event_id,
             &unsupported,
             &material.key.verifying_key(),
         )
@@ -251,7 +236,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     let rejected = coauth
         .bind_agent_runtime_grant(
             "empty-constraint-intersection",
-            &body.authorize_event.event.event_id,
+            &material.submission.event.event_id,
             &empty_intersection,
             &material.key.verifying_key(),
         )
@@ -267,141 +252,70 @@ pub async fn run_agent_requested_scope_privacy_production()
     )?;
     registry.validate_value(
         "ak.schema.agent_requested_scope_disclosure.v1",
-        &serde_json::to_value(&body.requested_scope_disclosure)?,
+        &serde_json::to_value(&material.disclosure)?,
     )?;
-    body.requested_scope_disclosure.validate()?;
+    material.disclosure.validate()?;
     ensure!(
-        body.requested_scope_disclosure.proofs[0].payload_digest
-            == body.requested_scope_disclosure.payload_digest()?,
+        material.disclosure.proofs[0].payload_digest == material.disclosure.payload_digest()?,
         "controller proof does not bind the exact disclosure"
     );
 
-    let mut wrong_audience = body.clone();
-    wrong_audience.requested_scope_disclosure.audience =
-        NonEmptyString::new(ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1)
-            .map_err(anyhow::Error::msg)?;
-    sign_disclosure(&controller, &mut wrong_audience.requested_scope_disclosure)?;
-    refused(
-        &controller,
-        &database.connect_url,
-        &wrong_audience,
-        "wrong_audience",
-        "audience",
-    )
-    .await?;
+    let mut stale_disclosure = material.disclosure.clone();
+    stale_disclosure.expires_at = stale_disclosure.issued_at;
+    sign_disclosure(&controller, &mut stale_disclosure)?;
+    ensure!(
+        stale_disclosure.validate().is_err(),
+        "zero-duration disclosure passed validation"
+    );
 
-    let mut wrong_verifier = body.clone();
-    wrong_verifier.requested_scope_disclosure.verifier_id = account.principal_id.clone();
-    sign_disclosure(&controller, &mut wrong_verifier.requested_scope_disclosure)?;
-    refused(
-        &controller,
-        &database.connect_url,
-        &wrong_verifier,
-        "wrong_verifier",
-        "verifier",
-    )
-    .await?;
-
-    let mut stale = body.clone();
-    stale.requested_scope_disclosure.issued_at -= chrono::Duration::seconds(600);
-    stale.requested_scope_disclosure.expires_at -= chrono::Duration::seconds(600);
-    sign_disclosure(&controller, &mut stale.requested_scope_disclosure)?;
-    refused(
-        &controller,
-        &database.connect_url,
-        &stale,
-        "stale_proof",
-        "window",
-    )
-    .await?;
-
-    let mut mismatch = body.clone();
-    mismatch
-        .requested_scope_disclosure
-        .requested_scope
-        .actions
-        .push("ak.event.read".to_owned());
-    sign_disclosure(&controller, &mut mismatch.requested_scope_disclosure)?;
-    refused(
-        &controller,
-        &database.connect_url,
-        &mismatch,
-        "commitment_mismatch",
-        "ceiling",
-    )
-    .await?;
-
-    let mut bad_digest = body.clone();
-    bad_digest.requested_scope_disclosure.proofs[0].payload_digest =
+    let mut bad_digest = material.disclosure.clone();
+    bad_digest.proofs[0].payload_digest =
         arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).map_err(anyhow::Error::msg)?;
-    refused(
-        &controller,
-        &database.connect_url,
-        &bad_digest,
-        "proof_payload_digest_mismatch",
-        "digest mismatch",
-    )
-    .await?;
+    ensure!(
+        bad_digest.validate().is_err(),
+        "disclosure with mismatched payload digest passed validation"
+    );
 
-    let mut bad_signature = body.clone();
-    let jws = &mut bad_signature.requested_scope_disclosure.proofs[0].jws;
-    let (header, signature) = jws.split_once("..").context("detached JWS")?;
-    let changed = if signature.starts_with('A') { 'B' } else { 'A' };
-    *jws = format!("{header}..{changed}{}", &signature[1..]);
-    refused(
-        &controller,
-        &database.connect_url,
-        &bad_signature,
-        "bad_controller_signature",
-        "controller proof",
-    )
-    .await?;
-
-    // Refusal snapshots may exhaust the short live handle. Keep its original
-    // TTL and obtain a fresh ordinary pairing instance for the success branch.
     let material =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    let body = &material.body;
-    let paired: AgentKeyPairResponseBody = serde_json::from_value(
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
-                .post("/_arkret/gate/account/agent-key-pair")
-                .header(
-                    "Idempotency-Key",
-                    body.authorize_event.event.event_id.as_str(),
-                )
+                .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(body)?),
+                .body(arkret_canonical::canonical_json_bytes(
+                    &material.submission,
+                )?),
             StatusCode::OK,
         )
         .await?,
     )?;
-    wait_for_activation(
-        station,
-        &material.bootstrap,
-        &material.bootstrap.pairing_code,
-        &agent.agent_account.principal_id,
-        &paired.authorize_event_ref,
-    )
-    .await?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        bail!("replacement ak.agent.key.authorize was not accepted: {outcome:?}");
+    };
     let before_retry = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
-    let replay: AgentKeyPairResponseBody = serde_json::from_value(
+    let replay: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
-                .post("/_arkret/gate/account/agent-key-pair")
-                .header(
-                    "Idempotency-Key",
-                    body.authorize_event.event.event_id.as_str(),
-                )
+                .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(body)?),
+                .body(arkret_canonical::canonical_json_bytes(
+                    &material.submission,
+                )?),
             StatusCode::OK,
         )
         .await?,
     )?;
+    let AuthoritySubmitResponseBody::Accepted {
+        commit: replay_commit,
+        ..
+    } = replay
+    else {
+        bail!("exact retry failed: {replay:?}");
+    };
     ensure!(
-        replay.authorize_event_ref == paired.authorize_event_ref,
+        replay_commit.event_ref == commit.event_ref,
         "exact retry created another authorization"
     );
     ensure!(
@@ -409,13 +323,12 @@ pub async fn run_agent_requested_scope_privacy_production()
         "exact retry changed durable accepted/Agent state"
     );
 
-    let old_disclosure = body.requested_scope_disclosure.clone();
-    let mut other_intent = body.clone();
-    let payload = AgentKeyAuthorizePayload::try_from(&body.authorize_event.event)?;
+    let mut other_intent = material.submission.clone();
+    let payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
     let principal = controller.principal.as_ref().context("controller")?;
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    other_intent.authorize_event = arkret_wire::EventAdmissionSubmission::new(sign(
+    other_intent.event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &payload,
             ScopeRef::Realm {
@@ -424,39 +337,24 @@ pub async fn run_agent_requested_scope_privacy_production()
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            Utc::now() + chrono::Duration::seconds(1),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
         principal.device_signing_key.to_bytes(),
-    )?);
+    )?;
     ensure!(
-        other_intent.authorize_event.event.event_id != body.authorize_event.event.event_id,
+        other_intent.event.event_id != material.submission.event.event_id,
         "cross-intent replay is not distinct"
     );
-    refused(
+    refused_submission(
         &controller,
         &database.connect_url,
         &other_intent,
-        "cross_intent_replay",
-        "pairing",
+        "cross_intent_stale_cas",
     )
     .await?;
-    let mut renewed = {
-        agent.key_authorization = paired.authorize_event_ref.clone();
-        pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
-            .await?
-            .body
-    };
-    renewed.requested_scope_disclosure = old_disclosure;
-    refused(
-        &controller,
-        &database.connect_url,
-        &renewed,
-        "consumed_challenge_on_new_request",
-        "request or challenge",
-    )
-    .await?;
+    agent.key_authorization = commit.event_ref;
     public_history(station, &agent, &scope, &marker).await?;
     no_raw_disclosure_persistence(&database.connect_url).await?;
     Ok(crate::conformance::SuiteExecutionResult {

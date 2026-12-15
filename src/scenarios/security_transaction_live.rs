@@ -197,8 +197,6 @@ fn rotation_plan(
     let device_id = DeviceId::new(device_id.to_owned())?;
     let mut envelope = KeyBackup {
         authorization_binding: None,
-        custodian_actor_id: None,
-        custody_authorization_ref: None,
 
         backup_id: binding.new_backups[0].backup_id.clone(),
         actor_id: ActorId::account(AccountId::new(

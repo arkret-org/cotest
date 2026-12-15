@@ -150,7 +150,6 @@ async fn genesis(
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
-        encryption_backup_strategy: None,
         cipher_suite: arkret_wire::NonEmptyString::new(mls::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::from_bytes(&info),

@@ -20,30 +20,32 @@ use arkret_models_integration::{
 use arkret_wire::DeviceId;
 use reqwest::StatusCode;
 
-use crate::harness::{ArkretServer, expect_api_error, expect_response};
+use crate::harness::{TestActorClient, expect_api_error, expect_response};
 
-const REGISTERED_DEVICE_ID: &str = "ak:device:01904100-0000-7000-8000-0000000000a1";
 const NOT_ONBOARDED_GATEWAY_URL: &str = "https://push.example";
 const APP_ID: &str = "inkson";
 
-pub async fn run(server: &ArkretServer, token: &str) -> Result<()> {
+pub async fn run(client: &TestActorClient) -> Result<()> {
+    let request_id = arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?;
     // Retrying must not turn a refused registration into a half-installed one.
     for attempt in ["first", "retry"] {
-        register_with_not_onboarded_gateway(server, token)
+        register_with_not_onboarded_gateway(client, &request_id)
             .await
             .with_context(|| format!("{attempt} registration with a non-onboarded Gateway"))?;
     }
-    unregister_is_idempotent_without_installation(server, token).await
+    unregister_is_idempotent_without_installation(client).await
 }
 
-async fn register_with_not_onboarded_gateway(server: &ArkretServer, token: &str) -> Result<()> {
+async fn register_with_not_onboarded_gateway(
+    client: &TestActorClient,
+    request_id: &arkret_wire::RequestId,
+) -> Result<()> {
     let problem = expect_api_error(
-        server
-            .http()
-            .post(server.url("/_arkret/edge/push/register-device"))
-            .bearer_auth(token)
+        client
+            .post("/_arkret/edge/push/register-device")
             .json(&PushRegisterDeviceRequestBody {
-                device_id: DeviceId::new(REGISTERED_DEVICE_ID)?,
+                request_id: request_id.clone(),
+                device_id: DeviceId::new(client.device_id.clone())?,
                 push_gateway_url: NOT_ONBOARDED_GATEWAY_URL.to_owned(),
                 push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
                 platform: Some("desktop".to_owned()),
@@ -63,20 +65,16 @@ async fn register_with_not_onboarded_gateway(server: &ArkretServer, token: &str)
     Ok(())
 }
 
-async fn unregister_is_idempotent_without_installation(
-    server: &ArkretServer,
-    token: &str,
-) -> Result<()> {
+async fn unregister_is_idempotent_without_installation(client: &TestActorClient) -> Result<()> {
     let response = expect_response(
-        server
-            .http()
-            .post(server.url("/_arkret/edge/push/unregister-device"))
-            .bearer_auth(token)
-            .json(&PushUnregisterDeviceRequestBody {
-                device_id: DeviceId::new(REGISTERED_DEVICE_ID)?,
-                push_key: None,
-                app_id: Some(APP_ID.to_owned()),
-            }),
+        client.post("/_arkret/edge/push/unregister-device").json(
+            &PushUnregisterDeviceRequestBody {
+                registration_id: arkret_models_integration::PushRegistrationId::new(
+                    "registration-never-installed",
+                )
+                .map_err(anyhow::Error::msg)?,
+            },
+        ),
         StatusCode::NO_CONTENT,
     )
     .await?;

@@ -1,8 +1,8 @@
 //! Executable protocol-version bootstrap vectors.
 //!
-//! The runner drives the SDK's public typed carriers. Rejected input is compared against the complete durable consumer
-//! state, while the supported ServiceDescribe control installs its decoded
-//! route in a real map.
+//! The runner drives the SDK's public typed carriers. Rejected input is compared against the
+//! complete durable consumer state, while the supported ServiceDescribe control installs its
+//! decoded route in a real map.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -58,7 +58,6 @@ impl Carrier {
             other => anyhow::bail!("unknown protocol-version fixture carrier {other}"),
         }
     }
-
 }
 
 fn spec_artifacts_root() -> PathBuf {

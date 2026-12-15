@@ -498,7 +498,7 @@ mod tests {
     fn executes_every_station_and_client_case() {
         let execution = run_strand_watch_current_suite().unwrap();
         assert_eq!(execution.entrypoint, STRAND_WATCH_CURRENT_ENTRYPOINT);
-        assert_eq!(execution.cases.len(), 58);
+        assert_eq!(execution.cases.len(), 64);
         assert_eq!(execution.typed_outcomes, 3);
         assert_eq!(execution.non_enumerating_rejections, 4);
         assert_eq!(execution.stale_authoring_blocks, 2);

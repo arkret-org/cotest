@@ -185,8 +185,6 @@ impl RotationAuthor {
     ) -> Result<KeyBackup> {
         let mut envelope = KeyBackup {
             authorization_binding: None,
-            custodian_actor_id: None,
-            custody_authorization_ref: None,
 
             backup_id: BackupId::new(backup_id.to_owned())?,
             actor_id: ActorId::account(self.account.clone()),
@@ -1596,8 +1594,6 @@ async fn unlock(
                     "/_arkret/self/keys/backups/{backup_id}/unlock-challenge"
                 ))
                 .json(&KeysBackupsIssueUnlockChallengeRequestBody {
-                    subject_actor_id: None,
-                    custody_authorization_ref: None,
                     content_history: None,
 
                     request_id: arkret_wire::RequestId::new(request_id)
@@ -1609,8 +1605,6 @@ async fn unlock(
     )?;
     challenge.validate_at(Utc::now())?;
     let mut proof = KeyBackupUnlockProof {
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
 
         schema: KeyBackupUnlockProof::SCHEMA.to_owned(),
@@ -1664,8 +1658,6 @@ async fn recovery_session_unlock(
     };
 
     let mut proof = KeyBackupUnlockProof {
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
 
         schema: KeyBackupUnlockProof::SCHEMA.to_owned(),
@@ -2390,10 +2382,9 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
             .await?,
         )?;
     ensure!(
-        outcome.proof_summary.as_ref().is_some_and(|summary| {
-            summary.kind == arkret_models_crypto::RecoveryProofKind::RecoveryUnlock
-                && summary.verification_method.as_ref() == Some(recovery_method)
-        }),
+        outcome.proof_summary.kind == arkret_models_crypto::RecoveryProofKind::RecoveryUnlock
+            && outcome.proof_summary.proof_digest.as_str()
+                == arkret_canonical::canonical_sha256(&transcript)?,
         "the recovery session did not record the recovery_unlock proof"
     );
     let verified: RecoverySession = serde_json::from_value(
@@ -2462,6 +2453,21 @@ async fn recovery_unlock_delete(
         )
         .await?,
     )?;
+    let replay = expect_json(
+        client
+            .post(&format!(
+                "/_arkret/self/keys/backups/{backup_id}/delete-challenge"
+            ))
+            .json(&KeysBackupsIssueDeleteChallengeRequestBody {
+                request_id: request_id.clone(),
+            }),
+        StatusCode::OK,
+    )
+    .await?;
+    ensure!(
+        replay == serde_json::to_value(&challenge)?,
+        "a valid challenge was replaced on retry"
+    );
     let canonical = arkret_canonical::canonical_json_bytes(
         &challenge.delete_intent_transcript(Some(reason.as_str())),
     )?;
@@ -2497,6 +2503,31 @@ async fn recovery_unlock_delete(
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
         .await?;
+    if response.status() == StatusCode::OK {
+        let issue_retry = client
+            .post(&format!(
+                "/_arkret/self/keys/backups/{backup_id}/delete-challenge"
+            ))
+            .json(&KeysBackupsIssueDeleteChallengeRequestBody {
+                request_id: body.request_id.clone(),
+            })
+            .send()
+            .await?;
+        ensure!(
+            issue_retry.status() == StatusCode::CONFLICT,
+            "consumed challenge identity reopened"
+        );
+        let delete_retry = client
+            .post(&format!("/_arkret/self/keys/backups/{backup_id}/delete"))
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(arkret_canonical::canonical_json_bytes(&body)?)
+            .send()
+            .await?;
+        ensure!(
+            delete_retry.status() == StatusCode::OK,
+            "original delete result unavailable"
+        );
+    }
     Ok((response, challenge_id))
 }
 

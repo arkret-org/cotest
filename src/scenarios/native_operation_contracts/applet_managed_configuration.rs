@@ -226,7 +226,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     );
     let before_previews =
         effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    let bot_request = AppletBotPreviewRequestBody {
+    let bot_request = AppletBotPrepareRequestBody {
         service_id: service.package.service_id.clone(),
         effective_scope: effective_scope.clone(),
         request_id: arkret_identifiers::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
@@ -234,7 +234,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         ))?,
         display_name: Some("Preview only Bot".into()),
     };
-    let bot: AppletBotPreviewResponseBody = serde_json::from_value(
+    let bot: AppletBotPrepareResponseBody = serde_json::from_value(
         expect_json(
             service.service_request(
                 &governor.station,

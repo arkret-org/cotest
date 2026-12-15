@@ -1,4 +1,5 @@
-//! Executable conformance for content history encryption, HPKE grants, recovery inventory, and root backup KATs.
+//! Executable conformance for content history encryption, HPKE grants, recovery inventory, and root
+//! backup KATs.
 
 use anyhow::{Result, anyhow, ensure};
 use arkret_canonical::{base64url_decode, base64url_encode, canonical_json_bytes};
@@ -12,8 +13,8 @@ use arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip
 use arkret_models_crypto::{
     ContentCleanupInventory, ContentContext, ContentRecoveryCheckpoint, ContentRecoveryInventory,
     ContentRecoveryInventoryEntry, ContentRootContext, ContentRootSecret, EncryptedEnvelope,
-    EventContentMaterial, EventContentPreEncryptionHeader, EventContentRoutingContext, HistoryGrant,
-    KeyBackup, KeyBackupSignatureProof,
+    EventContentMaterial, EventContentPreEncryptionHeader, EventContentRoutingContext,
+    HistoryGrant, KeyBackup, KeyBackupSignatureProof,
 };
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde_json::{Value, json};
@@ -111,7 +112,10 @@ fn verify_recovery_inventory_and_cleanup(f: &Value) -> Result<()> {
         cleanup_digest.as_str() == format!("sha256:{}", hex::encode(expected_cleanup.finalize())),
         "cleanup inventory domain-separated digest mismatch"
     );
-    ensure!(digest != cleanup_digest, "inventory and cleanup digests must separate");
+    ensure!(
+        digest != cleanup_digest,
+        "inventory and cleanup digests must separate"
+    );
 
     let context: ContentRootContext = serde_json::from_value(f["kat"]["root_context"].clone())?;
     inventory.entries.push(ContentRecoveryInventoryEntry {
@@ -171,8 +175,11 @@ fn verify_kat_exporter_body_and_metadata(f: &Value) -> Result<()> {
     tampered.material.outer_event["x_vendor"] = json!(true);
     ensure!(open_content(&root, &tampered, &sealed).is_err());
     let mut wrong_sig_key = h.clone();
-    wrong_sig_key.material.content_context.producer.signature_key_base64url =
-        base64url_encode([3; 32]);
+    wrong_sig_key
+        .material
+        .content_context
+        .producer
+        .signature_key_base64url = base64url_encode([3; 32]);
     ensure!(open_content(&root, &wrong_sig_key, &sealed).is_err());
     let mut wrong_auth_ref = h.clone();
     wrong_auth_ref
@@ -249,7 +256,12 @@ fn verify_hpke_grants(f: &Value) -> Result<()> {
 
     for (entry, kat) in grant.entries.iter().zip(kat_entries) {
         ensure!(hex::encode(history_grant_header(&grant, &entry.selector)?) == kat["info_hex"]);
-        let key = open_history_key(&grant, &entry.selector, &private, &entry.sealed_key_base64url)?;
+        let key = open_history_key(
+            &grant,
+            &entry.selector,
+            &private,
+            &entry.sealed_key_base64url,
+        )?;
         ensure!(hex::encode(key.as_slice()) == kat["plaintext_hex"]);
 
         let sealed = seal_history_key(&grant, &entry.selector, &key)?;
@@ -310,7 +322,9 @@ fn verify_root_backup_keybag(f: &Value) -> Result<()> {
     .map_err(|_| anyhow!("kat.signing_seed_hex must be 32 bytes"))?;
     let signing = SigningKeyBytes::new(signing_seed);
 
-    let verify = |bytes: &[u8], proof: &KeyBackupSignatureProof| -> std::result::Result<(), arkret_crypto::Error> {
+    let verify = |bytes: &[u8],
+                  proof: &KeyBackupSignatureProof|
+     -> std::result::Result<(), arkret_crypto::Error> {
         let sig_bytes = base64url_decode(proof.signature.as_str())
             .map_err(|err| arkret_crypto::Error::Crypto(err.to_string()))?;
         let signature = Signature::from_slice(&sig_bytes)
@@ -318,11 +332,14 @@ fn verify_root_backup_keybag(f: &Value) -> Result<()> {
         signing
             .verifying_key()
             .verify(bytes, &signature)
-            .map_err(|_| arkret_crypto::Error::Crypto("original backup signature failed".to_owned()))
+            .map_err(|_| {
+                arkret_crypto::Error::Crypto("original backup signature failed".to_owned())
+            })
     };
 
     ensure!(hex::encode(content_root_backup_info(&envelope)?) == f["root_backup"]["info_hex"]);
-    let bag = open_content_root_backup(&envelope, &material.backup_hpke_derived_private_key, verify)?;
+    let bag =
+        open_content_root_backup(&envelope, &material.backup_hpke_derived_private_key, verify)?;
     ensure!(serde_json::to_value(bag)? == f["root_backup"]["plaintext"]);
     ensure!(open_content_root_backup(&envelope, &[9; 32], verify).is_err());
     Ok(())

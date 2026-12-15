@@ -236,9 +236,9 @@ pub fn build_profile_gate_report_with_evidence(
                  cotest gate cannot validate a group that is no longer published"
             );
         }
-        let requirement = vector_group_requirements.get(*group_id).ok_or_else(|| {
-            anyhow!("vector group {group_id} missing vector_group_requirements")
-        })?;
+        let requirement = vector_group_requirements
+            .get(*group_id)
+            .ok_or_else(|| anyhow!("vector group {group_id} missing vector_group_requirements"))?;
 
         let mut required_pairs: Vec<(String, Option<String>)> = Vec::new();
         if let Some(suite_items) = requirement
@@ -264,7 +264,9 @@ pub fn build_profile_gate_report_with_evidence(
             }
         }
         if required_pairs.is_empty() {
-            bail!("vector group {group_id} declares neither required_runner_suites nor required_fixtures");
+            bail!(
+                "vector group {group_id} declares neither required_runner_suites nor required_fixtures"
+            );
         }
 
         let mut required = Vec::new();

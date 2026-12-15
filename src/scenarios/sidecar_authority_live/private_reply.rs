@@ -139,6 +139,7 @@ async fn confirm_current_audience(
         .find(|a| &a.agent_account_id == agent)
         .context("current project Agent")?;
     let audience = SidecarAudienceConfirmPayload {
+        epoch: None,
         expected_audience_revision: view.audience_state.audience_revision,
         participant_authority: current.clone(),
         participant_authority_digest: current.digest()?,
@@ -560,6 +561,8 @@ async fn admit_and_consume(
         serde_json::from_slice(&std::fs::read(&journal_path)?)?;
     agent_group = arkret::ArkretMlsGroup::restore_from_state_record(&restored)?;
     let receipt = arkret_models_crypto::RecipientMlsDurableReceipt {
+        claim_id: arkret_wire::KeypackageClaimId::new(selected.claim_id.clone())?,
+
         domain: arkret_wire::NonEmptyString::new(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1,
         )
@@ -606,10 +609,8 @@ async fn admit_and_consume(
             .await?;
     }
     let signed_digest = arkret_models_crypto::keypackages_consume_request_digest(&consume)?;
-    let unsigned = arkret_models_crypto::KeyPackagesConsumeFields {
-        claim_id: consume.claim_id.clone(),
-        recipient_durable_receipt: consume.recipient_durable_receipt.clone(),
-    };
+    let mut unsigned = serde_json::to_value(&consume)?;
+    unsigned.as_object_mut().unwrap().remove("signature");
     ensure!(signed_digest != arkret_canonical::canonical_sha256(&unsigned)?);
     let consumed = agent
         .runtime

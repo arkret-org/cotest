@@ -171,6 +171,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
         .len();
     let push_key = format!("native-erasure-{}", uuid::Uuid::new_v4().simple());
     let request = PushRegisterDeviceRequestBody {
+        request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
         device_id: arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
         push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
         push_key: arkret_models_integration::PushKey::new(push_key.clone())
@@ -415,7 +416,7 @@ impl NativeErasurePushFixture {
         let gateway = &after["gateway_registrations"][0];
         let stored: arkret_models_integration::PushRegistrationInstallationReceipt =
             serde_json::from_str(
-                gateway["receipt_json"]
+                gateway["revocation_receipt_json"]
                     .as_str()
                     .context("Gateway original receipt")?,
             )?;

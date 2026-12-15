@@ -141,9 +141,9 @@ pub fn run_visibility_policy_suite() -> Result<SuiteExecutionResult> {
                 "ak.vector.e2ee.mls_activation_irreversible.v1" => 4,
                 "ak.vector.e2ee.plaintext_write_after_activation_rejected.v1" => 3,
                 "ak.vector.e2ee.ciphertext_write_before_activation_rejected.v1" => 4,
-                "ak.vector.history_access.since_join_prejoin_denied.v1" => history["events"]
-                    .as_array()
-                    .map_or(1, Vec::len),
+                "ak.vector.history_access.since_join_prejoin_denied.v1" => {
+                    history["events"].as_array().map_or(1, Vec::len)
+                }
                 "ak.vector.preview.token_scoped_stripped_state.v1" => 2,
                 other => bail!("unexpected visibility case {other}"),
             };

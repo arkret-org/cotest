@@ -263,10 +263,9 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         120000,
     )
     .await?;
-    let token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&json!({
-        "r":pending.bootstrap.pairing_request_id,"c":pending.bootstrap.pairing_code,
-    }))?);
-    ensure!(pending.bootstrap.pairing_expires_at > Utc::now() + chrono::Duration::seconds(90));
+    ensure!(
+        pending.claim.proof_of_possession.expires_at > Utc::now() + chrono::Duration::seconds(90)
+    );
     let terminal_started = Instant::now();
     repairing_evidence::lifecycle(material.controller, material.agent, "deactivate").await?;
     let deadline = terminal_started + Duration::from_secs(60);
@@ -289,59 +288,15 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     );
     refusal(&runtime, "/_arkret/self/signal", &presence).await?;
     refusal(&runtime, "/_arkret/self/signal", &direct_presence).await?;
-    let response = material
-        .station
-        .http()
-        .post(material.station.url("/_arkret/open/agent-pairing/resolve"))
-        .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(
-            &arkret_models_collaboration::agent_operations::AgentPairingResolveRequestBody {
-                pairing_token: token,
-            },
-        )?)
-        .send()
-        .await?;
     ensure!(
-        response.status() == StatusCode::NOT_FOUND
-            && Utc::now() < pending.bootstrap.pairing_expires_at,
-        "terminal open handle remained resolvable or the test waited for TTL expiry"
+        Utc::now() < pending.claim.proof_of_possession.expires_at,
+        "the test waited for claim TTL expiry instead of exercising deactivation"
     );
     let response = material
         .controller
-        .post(&format!(
-            "/_arkret/self/agents/{}/renew-pairing",
-            material.agent.agent_account.principal_id
-        ))
-        .header(
-            "Idempotency-Key",
-            arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-        )
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(
-            &arkret_models_collaboration::agent_operations::AgentRenewPairingRequestBody {
-                pairing_ttl_ms: Some(120000),
-            },
-        )?)
-        .send()
-        .await?;
-    ensure!(response.status().is_client_error());
-    let problem: arkret_wire::Problem = response.json().await?;
-    ensure!(
-        problem
-            .extensions
-            .get("reason_code")
-            .and_then(serde_json::Value::as_str)
-            == Some(arkret_wire::ReasonCode::AGENT_DEACTIVATED)
-    );
-    let response = material
-        .controller
-        .post("/_arkret/gate/account/agent-key-pair")
-        .header(
-            "Idempotency-Key",
-            pending.body.authorize_event.event.event_id.as_str(),
-        )
-        .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(&pending.body)?)
+        .body(arkret_canonical::canonical_json_bytes(&pending.submission)?)
         .send()
         .await?;
     ensure!(response.status().is_client_error());

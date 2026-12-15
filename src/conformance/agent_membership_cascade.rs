@@ -166,7 +166,7 @@ fn validate_cleanup_intent_digest_and_states(
         }),
         controller_terminal_event_id: terminal_event_id,
         expected_agent_ids: vec![arkret_wire::ActorId::account(arkret_wire::AccountId::new(
-            DidCoreId::new("ak:did_core:webvh:z6mkfixtureagentexample")?,
+            DidCoreId::new("ak:did_core:key:z6MkiYpmbjpC2bLj7dLz6KEoV4imdzWa5prKs6CeoM2nxeLf")?,
             DidCoreId::new("ak:did_core:web:agent-station.example")?,
         ))],
         cleanup_intent_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,

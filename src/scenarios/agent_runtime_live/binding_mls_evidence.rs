@@ -131,8 +131,8 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let station = &deployment.station;
     let controller = &deployment.controller;
     let owner = &deployment.account;
-    let agent = crate::harness::heap_future(|| {
-        AgentRuntimeSession::provision_for_initial_pairing(
+    let bound = crate::harness::heap_future(|| {
+        provision_bound_agent(
             station,
             (controller, owner),
             "savfox-receiving-agent",
@@ -141,40 +141,107 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         )
     })
     .await?;
-    let bootstrap = &agent.bootstrap;
-    let native = NativeBinding::with_executable(host, bootstrap, owner)?;
-    let runtime = native.request("create")?;
-    let pending = candidate(station, &runtime).await?;
-    let (authorization, authorize, disclosure) =
-        agent.initial_approval(controller, owner, &scope, scope.clone(), &runtime, &pending)?;
-    ensure!(authorization.supersedes.is_empty());
-    let body = AgentKeyPairRequestBody {
-        pairing_request_id: bootstrap.pairing_request_id.clone(),
-        approval_request_id: pending.approval_request_id,
-        requested_scope_disclosure: disclosure,
-        authorize_event: arkret_wire::EventAdmissionSubmission::new(authorize),
-    };
-    let pair = submit_controller_approval(&deployment, &body).await?;
-    ensure!(pair.authorize_event_ref == body.authorize_event.event.event_id);
-    let activation = wait_for_activation(
+    let verification_method =
+        DidUrl::new(format!("{}#{RUNTIME_FRAGMENT}", bound.agent_did.as_str()))
+            .map_err(anyhow::Error::msg)?;
+    let native = NativeBinding::with_executable(
+        host,
         station,
-        bootstrap,
-        &bootstrap.pairing_code,
-        &agent.agent_account.principal_id,
-        &pair.authorize_event_ref,
-    )
-    .await?;
+        &bound.agent_account,
+        &bound.agent_pcr,
+        owner,
+        &verification_method,
+    )?;
+    let claim = native.claim("create")?;
+    let view: AgentGetResponseBody = serde_json::from_value(
+        expect_json(
+            controller.get(&format!(
+                "/_arkret/self/agents/{}",
+                bound.agent_account.principal_id
+            )),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AgentGetResponseBody::Controller(ctrl_view) = view else {
+        bail!("expected controller Agent projection");
+    };
+    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let authorization = AgentKeyAuthorizePayload {
+        agent_id: bound.agent_account.principal_id.clone(),
+        key_id: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+        verification_method: verification_method.clone(),
+        public_key: arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+            kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
+            kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+            algorithm: NonEmptyString::new(claim.public_key.algorithm.as_str())
+                .map_err(anyhow::Error::msg)?,
+            key: claim.public_key.key.clone(),
+            key_digest: None,
+        },
+        accountable_principal_id: owner.principal_id.clone(),
+        agent_key_scope: scope.clone(),
+        audience: vec![station.service_id().to_string()],
+        issued_at: now,
+        expires_at: None,
+        supersedes: Vec::new(),
+        revocation_check_ref: None,
+        runtime_attestation: None,
+        expected_control_commit_id: ctrl_view.key_state.control_commit_id,
+    };
+    let authorize = author(
+        controller,
+        owner,
+        &bound.agent_account,
+        &bound.agent_pcr,
+        &bound.delegation,
+        &authorization,
+    )?;
+    let submission = arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+        authorize.clone(),
+        claim.clone(),
+    );
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
+        expect_json(
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&submission)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        bail!("Savfox runtime ak.agent.key.authorize was not accepted: {outcome:?}");
+    };
+    let authorize_event_ref = commit.event_ref;
     coauth_session_evidence::wait_for_issuer_authorization(
         &deployment.coauth.pg.connect_url,
-        &pair.authorize_event_ref,
+        &authorize_event_ref,
     )
     .await?;
+    let active_view: AgentGetResponseBody = serde_json::from_value(
+        expect_json(
+            controller.get(&format!(
+                "/_arkret/self/agents/{}",
+                bound.agent_account.principal_id
+            )),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AgentGetResponseBody::Controller(active_ctrl) = active_view else {
+        bail!("expected active controller Agent projection");
+    };
     ensure!(
-        activation.authorized_verification_method.as_ref() == Some(&runtime.verification_method)
+        active_ctrl
+            .key_state
+            .authorized_verification_method
+            .as_ref()
+            == Some(&verification_method)
     );
 
     let founded = crate::harness::heap_future(|| {
-        direct_evidence::found_for_accounts(controller, owner, &agent.agent_account, station)
+        direct_evidence::found_for_accounts(controller, owner, &bound.agent_account, station)
     })
     .await?;
     let realm_scope = ScopeRef::Realm {
@@ -190,21 +257,31 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let mut channel: Value = serde_json::from_slice(&std::fs::read(&channel_file)?)?;
     ensure!(channel["config"]["requestedScope"] == json!(actions));
     let config = &mut channel["config"];
-    config["authorizedEventRef"] = json!(pair.authorize_event_ref);
+    config["authorizedEventRef"] = json!(authorize_event_ref);
     config["signerResolutionEvidenceRef"] = json!(
-        activation
+        active_ctrl
+            .key_state
             .signer_resolution_evidence_ref
             .context("Station signer evidence ref")?
     );
     config["currentSignerEvidence"] = json!(
-        activation
+        active_ctrl
+            .key_state
             .current_signer_evidence
             .context("Station signer evidence")?
     );
     std::fs::write(channel_file, serde_json::to_vec(&channel)?)?;
     std::fs::write(
         &native.bootstrap_file,
-        serde_json::to_vec(&json!({"bootstrap":bootstrap,"controller":owner,"scope":realm_scope}))?,
+        serde_json::to_vec(&json!({
+            "base_url": station.base_url(),
+            "service_id": station.service_id(),
+            "agent_id": bound.agent_account.principal_id,
+            "controller": owner,
+            "principal_control_realm_id": bound.agent_pcr,
+            "verification_method": verification_method,
+            "scope": realm_scope,
+        }))?,
     )?;
 
     let mut gateway = Gateway::start(&native, station)?;
@@ -223,21 +300,21 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         controller,
         direct_mls_evidence::Recipient {
             controller: owner,
-            account: &agent.agent_account,
-            method: &runtime.verification_method,
-            authorization: &pair.authorize_event_ref,
+            account: &bound.agent_account,
+            method: &verification_method,
+            authorization: &authorize_event_ref,
         },
         &founded,
         &package,
     ))
     .await?;
     let event = &added.accepted.event.event_id;
-    let claim = &added.claim.claim_id;
+    let claim_id = &added.claim.claim_id;
     gateway
         .wait_for("durable Welcome consumption", || {
             let observation = native.invoke("mls-observe")?;
             Ok((observation["checkpoint"]["event"] == json!(event)
-                && consumed(&observation, &package, claim))
+                && consumed(&observation, &package, claim_id))
             .then_some(()))
         })
         .await?;
@@ -248,7 +325,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     ensure!(
         checkpoint["event"] == json!(event)
             && checkpoint["epoch"] == 1
-            && consumed(&reopened, &package, claim),
+            && consumed(&reopened, &package, claim_id),
         "reopened product store lost the exact accepted Add or consumed package"
     );
     let leaves: Vec<arkret::mls::MlsVerifiedLeafBinding> =
@@ -273,17 +350,17 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
                         .encode(principal.device_signing_key.verifying_key().to_bytes()))
     );
     let recipient_endpoint = MlsEndpointIdentity::agent_runtime(
-        agent.agent_account.principal_id.clone(),
-        runtime.verification_method.clone(),
-        pair.authorize_event_ref,
+        bound.agent_account.principal_id.clone(),
+        verification_method,
+        authorize_event_ref,
     )?;
     ensure!(leaves.iter().any(|leaf| leaf.leaf_index == 1
-        && leaf.actor_id == ActorId::account(agent.agent_account.clone())
+        && leaf.actor_id == ActorId::account(bound.agent_account.clone())
         && leaf.endpoint == recipient_endpoint
-        && leaf.signature_key == runtime.public_key.key));
+        && leaf.signature_key == claim.public_key.key));
     println!(
         "[savfox-mls-recipient] host=arkret_gateway_conformance gateway_entrypoint=savfox_gateway_server::run_main first_native_pairing=1 controller_claim={} savfox_consumed_package={} installed_commit={} reopened_epoch=1 verified_leaves=2",
-        claim, package, event
+        claim_id, package, event
     );
     Ok(())
 }

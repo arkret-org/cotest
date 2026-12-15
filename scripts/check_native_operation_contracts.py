@@ -1264,7 +1264,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     push_gateway_receipt(proof,revoke,evidence["revoke_receipt"])
     rows=after["gateway_registrations"]
     require(len(rows)==1 and rows[0]["state"]=="revoked" and rows[0]["has_route_ciphertext"] is False and
-            json.loads(rows[0]["receipt_json"])==evidence["revoke_receipt"]["receipt"],
+            json.loads(rows[0]["revocation_receipt_json"])==evidence["revoke_receipt"]["receipt"],
             "active Gateway retained a route or another stored receipt after Completed")
     rejected={"push_target_id":active["push_target_id"],"outcomes":[{"device_id":active["device_id"],"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     require(evidence["stopped_notify"]==rejected and evidence["gateway"]["provider"]["provider_received"]==evidence["provider_before"],
@@ -2068,7 +2068,8 @@ def push_gateway(evidence):
     apply_headers = push_gateway_actual(evidence, "apply", apply_operation, request, response)
     push_gateway_receipt(evidence, request, response)
     registered = evidence["registered"]
-    require(request["state"] == "active" and all(registered[field] == request[field] for field in ("registration_id", "push_target_id")) and
+    require("request_id" not in request and evidence["registration"]["request_id"].startswith("ak:request:") and
+            request["state"] == "active" and all(registered[field] == request[field] for field in ("registration_id", "push_target_id")) and
             request["device_id"] == evidence["registration"]["device_id"] == device and
             request["push_key"] == evidence["registration"]["push_key"] and
             request["app_id"] == evidence["registration"]["app_id"] == "org.arkret.native-push",
@@ -2132,12 +2133,11 @@ def push_gateway(evidence):
     push_gateway_receipt(evidence, revoked, revoked_response)
     terminal = evidence["after_revoke"]["gateway_registrations"]
     require(len(terminal) == 1 and terminal[0]["state"] == "revoked" and terminal[0]["route_ciphertext"] is None and
-            json.loads(terminal[0]["receipt_json"]) == revoked_response["receipt"] and evidence["after_revoke"] == evidence["after_revive"],
+            json.loads(terminal[0]["receipt_json"]) == response["receipt"] and
+            json.loads(terminal[0]["revocation_receipt_json"]) == revoked_response["receipt"] and evidence["after_revoke"] == evidence["after_revive"],
             "revocation did not durably tombstone the provider route without revival")
-    revived = evidence["revive_exchange"][0]
-    push_gateway_actual(evidence, "revive_exchange", apply_operation, request, revived["response"], 409)
-    require(revived["response"]["type"] == "https://arkret.org/problems/duplicate_conflict",
-            "terminal active replay did not fail closed with exact conflict")
+    push_gateway_actual(evidence, "revive_exchange", apply_operation, request, response)
+    require(evidence["historical_receipt"] == response, "active replay changed historical receipt")
     rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"device_id":device,"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     require(evidence["revoked_notify"] == rejected, "revoked target remained dispatchable")
     push_gateway_actual(evidence, "revoked_notify_exchange", notify_operation, notify, rejected)

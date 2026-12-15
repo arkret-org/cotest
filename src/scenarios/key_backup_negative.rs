@@ -243,8 +243,6 @@ fn backup_body(
         crate::harness::event_signing_identity_for_device(&actor.actor, device_id);
     let mut backup = KeyBackup {
         authorization_binding: None,
-        custodian_actor_id: None,
-        custody_authorization_ref: None,
 
         backup_id: BackupId::new(backup_id.to_owned())?,
         actor_id: arkret_wire::ActorId::account(arkret_wire::AccountId::new(

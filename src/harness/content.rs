@@ -165,7 +165,6 @@ pub async fn prepare_device(
             custody.recovery_policy_ref,
             custody.recipient_key_ref.to_string(),
             &public[prefix..],
-            None,
             &principal.device_signing_key,
         )
     })
@@ -210,10 +209,6 @@ pub async fn prepare_agent(
         agent.history_custody.recovery_policy_ref.clone(),
         agent.history_custody.recipient_key_ref.to_string(),
         &agent.history_recipient_public,
-        Some((
-            agent.history_custody.custodian_actor_id.clone(),
-            agent.custody_authorization.clone(),
-        )),
         &agent.runtime_key,
     )
     .await
@@ -322,7 +317,6 @@ async fn prepare(
     policy: RecoveryPolicyRef,
     recipient: String,
     public: &[u8],
-    custody: Option<(arkret::ActorId, EventId)>,
     signer: &ed25519_dalek::SigningKey,
 ) -> Result<EventContentMaterial> {
     let http = client.sdk();
@@ -342,7 +336,6 @@ async fn prepare(
             policy,
             recipient,
             public,
-            custody,
             signer,
         )
     })

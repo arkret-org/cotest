@@ -529,6 +529,8 @@ pub(super) async fn join(
     )?;
     let receipt = agent.identity().sign_recipient_mls_durable_receipt(
         arkret_models_crypto::RecipientMlsDurableReceipt {
+            claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+
             domain: NonEmptyString::new(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )

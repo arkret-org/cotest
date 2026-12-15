@@ -59,7 +59,6 @@ pub(in super::super) async fn publish(material: &Material) -> Result<Vec<KeyBack
                     prior.signing_payload_bytes()?,
                 ))?,
             )),
-            custody: None,
         }
         .seal(
             vec![material.root.clone()],

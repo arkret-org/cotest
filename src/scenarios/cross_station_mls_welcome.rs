@@ -1006,6 +1006,8 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         .await?
         .error_for_status()?;
     let receipt = arkret_models_crypto::RecipientMlsDurableReceipt {
+        claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+
         domain: arkret_wire::NonEmptyString::new(
             arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
         )

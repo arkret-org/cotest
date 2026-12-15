@@ -12,6 +12,7 @@ import {
   accountSubscribeFramesApi,
   authHeaders,
   canonicalJson,
+  typedId,
   createRealmApi,
   grantCapabilityEventApi,
   replaceAccountDataApi,
@@ -430,6 +431,7 @@ test.describe("personal blocklist", () => {
       {
         headers: { ...authHeaders(aliceToken, "POST", `${colandBaseUrl()}/_arkret/edge/push/register-device`), "content-type": "application/json" },
         data: canonicalJson({
+          request_id: typedId("request"),
           device_id: alice.deviceId,
           push_gateway_url: "https://push.example",
           push_key: `s31e112-${stamp}`,

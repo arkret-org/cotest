@@ -507,133 +507,117 @@ pub fn run_e2ee_key_source_vector() -> Result<()> {
 }
 
 /// VECT-MB-7b — REAL SFrame frame-key derivation
-/// (media-service-binding.md §8.1, byte-locked label + canonical Context).
-///
-/// The spec derives the 32-byte SFrame frame key as
-/// `MLS-Exporter(label="ak.rtc-frame-key/v1", Context, 32)` where
-/// `Context = canonical_json({realm_id, call_id, focus_id, epoch_id,
-/// participant_id, device_id})`. A live MLS group / RFC 9420 exporter is
-/// NOT available under cotest's pure-vector slice, so this vector pins the two
-/// halves cotest CAN verify cryptographically:
-///   1. the Context is the byte-correct canonical JSON of the EXACT 6-tuple (an empty / epoch-only
-///      / missing-sender Context MUST fail closed);
-///   2. running a real RFC-5869 HKDF over a fixed exporter secret with the byte-correct `label ||
-///      0x00 || Context` info yields a deterministic 32-byte key (golden vector) — proving the
-///      derivation is a genuine KDF over the right inputs, not a length check.
-///
-/// LIVE RESIDUAL: substituting cotest's fixed exporter secret for a real MLS
-/// group's exporter secret (RFC 9420 §8) requires a live MLS group; that is the
-/// activated-call residual deferred to the live round.
+/// (media-service-binding.md §8.1, closed direct/focus `FrameKeyContext` + MLS-Exporter KATs).
 fn run_sframe_frame_key_derivation_vector() -> Result<()> {
-    // The canonical Context MUST be exactly this 6-tuple.
-    let realm_id = "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1";
-    let call_id = "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz";
-    let focus_id = "fra-1";
-    let epoch_id = "ak:mls_epoch:7";
-    let participant_id = "ak:rtc_participant:0198c2f4-0000-7000-8000-000000000000";
-    let device_id = "ak:device:01964137-0000-7000-8000-000000000000";
+    use arkret_crypto::sframe::{FrameKeyContext, MlsExporterSource, derive_frame_key};
 
-    let context = sframe_context(
-        realm_id,
-        call_id,
-        focus_id,
-        epoch_id,
-        participant_id,
-        device_id,
-    )?;
+    struct FixedSecretMlsExporter([u8; 32]);
+    impl MlsExporterSource for FixedSecretMlsExporter {
+        fn verify_call_epoch(
+            &self,
+            _parent_scope: &arkret_wire::ScopeRef,
+            _call_id: &arkret_wire::CallId,
+            _epoch_id: u64,
+        ) -> arkret_crypto::Result<()> {
+            Ok(())
+        }
 
-    // Context MUST bind all sender fields. An empty / epoch-only Context fails
-    // closed (e2ee_key_source_unauthorised). Model the gate: a Context missing
-    // any of the 6 fields is rejected.
-    let context_value: serde_json::Value = serde_json::from_slice(&context)
-        .map_err(|err| anyhow!("Context is not valid JSON: {err}"))?;
-    for field in [
-        "realm_id",
-        "call_id",
-        "focus_id",
-        "epoch_id",
-        "participant_id",
-        "device_id",
-    ] {
-        if context_value.get(field).and_then(|v| v.as_str()).is_none() {
-            bail!(
-                "SFrame Context MUST bind `{field}`; an epoch-only / missing-sender Context \
-                 fails closed (e2ee_key_source_unauthorised)"
-            );
+        fn export_secret(
+            &self,
+            label: &str,
+            context: &[u8],
+            length: usize,
+        ) -> arkret_crypto::Result<zeroize::Zeroizing<Vec<u8>>> {
+            arkret::mls::mls_exporter_from_secret(&self.0, label, context, length)
+                .map_err(|err| arkret_crypto::Error::Protocol(err.to_string()))
         }
     }
 
-    // Fixed exporter secret stands in for the MLS group's exporter secret. The
-    // info string is `label || 0x00 || Context` — the byte-correct domain-
-    // separated input.
-    const EXPORTER_SECRET: [u8; 32] = [0x42u8; 32];
-    let mut info = Vec::with_capacity(ExporterLabelId::RTC_FRAME_KEY_V1.len() + 1 + context.len());
-    info.extend_from_slice(ExporterLabelId::RTC_FRAME_KEY_V1.as_bytes());
-    info.push(0x00);
-    info.extend_from_slice(&context);
+    let fixture: Value = serde_json::from_slice(&std::fs::read(super::fixture_path(
+        "media-binding-fixture.json",
+    ))?)?;
+    let case = fixture["cases"]
+        .as_array()
+        .and_then(|cases| cases.iter().find(|c| c["name"] == "e2ee_key_source"))
+        .ok_or_else(|| anyhow!("media-binding-fixture missing e2ee_key_source case"))?;
+    let kat = &case["exporter_kat"];
+    let secret_bytes = hex::decode(
+        kat["exporter_secret_hex"]
+            .as_str()
+            .ok_or_else(|| anyhow!("missing exporter_secret_hex"))?,
+    )?;
+    let exporter = FixedSecretMlsExporter(
+        secret_bytes
+            .try_into()
+            .map_err(|_| anyhow!("exporter_secret_hex must be 32 bytes"))?,
+    );
 
-    let hk = Hkdf::<Sha256>::new(None, &EXPORTER_SECRET);
-    let mut frame_key = [0u8; 32];
-    hk.expand(&info, &mut frame_key)
-        .map_err(|err| anyhow!("HKDF expand failed: {err}"))?;
-
-    // Golden key pin: the deterministic 32-byte output over the fixed secret +
-    // byte-correct label + canonical Context. A drift in label, separator, or
-    // Context JCS changes these bytes.
-    const EXPECTED_KEY_HEX: &str =
-        "d07379ecad8758632937ebb8541418451bc5d31f5d7cd82ef49a866f9534e09d";
-    let actual_key_hex = hex_lower(&frame_key);
-    if actual_key_hex != EXPECTED_KEY_HEX {
-        bail!(
-            "SFrame frame-key golden vector drifted:\n  expected {EXPECTED_KEY_HEX}\n  actual   {actual_key_hex}\n(label / 0x00 / Context JCS changed)"
-        );
+    let vectors = kat["vectors"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing exporter_kat.vectors"))?;
+    if vectors.is_empty() {
+        bail!("exporter_kat.vectors must not be empty");
     }
 
-    // A different Context (e.g. another device) MUST derive a different key —
-    // the key is sender-bound, not call-wide.
-    let other_context = sframe_context(
-        realm_id,
-        call_id,
-        focus_id,
-        epoch_id,
-        participant_id,
-        "ak:device:01964137-0000-7000-8000-0000000000ff",
-    )?;
-    let mut other_info = Vec::new();
-    other_info.extend_from_slice(ExporterLabelId::RTC_FRAME_KEY_V1.as_bytes());
-    other_info.push(0x00);
-    other_info.extend_from_slice(&other_context);
-    let mut other_key = [0u8; 32];
-    Hkdf::<Sha256>::new(None, &EXPORTER_SECRET)
-        .expand(&other_info, &mut other_key)
-        .map_err(|err| anyhow!("HKDF expand (other) failed: {err}"))?;
-    if other_key == frame_key {
-        bail!("a different sender device produced the same frame key — Context is not bound");
+    let mut seen_keys = std::collections::BTreeMap::<String, Vec<u8>>::new();
+    for vector in vectors {
+        let name = vector["name"]
+            .as_str()
+            .ok_or_else(|| anyhow!("vector missing name"))?;
+        let ctx: FrameKeyContext = serde_json::from_value(vector["context"].clone())
+            .map_err(|err| anyhow!("vector {name} FrameKeyContext deserialize failed: {err}"))?;
+        let jcs = arkret_canonical::canonical_json_bytes(&ctx)
+            .map_err(|err| anyhow!("vector {name} canonical_json_bytes failed: {err}"))?;
+        let expected_jcs = vector["context_jcs_utf8"]
+            .as_str()
+            .ok_or_else(|| anyhow!("vector {name} missing context_jcs_utf8"))?;
+        if std::str::from_utf8(&jcs)? != expected_jcs {
+            bail!("vector {name} JCS drifted from fixture");
+        }
+        let derived = derive_frame_key(&exporter, &ctx)
+            .map_err(|err| anyhow!("vector {name} derive_frame_key failed: {err}"))?;
+        let expected_hex = vector["expected_frame_key_hex"]
+            .as_str()
+            .ok_or_else(|| anyhow!("vector {name} missing expected_frame_key_hex"))?;
+        let actual_hex = hex_lower(&derived);
+        if actual_hex != expected_hex {
+            bail!(
+                "SFrame frame-key KAT {name} drifted:\n  expected {expected_hex}\n  actual   {actual_hex}"
+            );
+        }
+        seen_keys.insert(name.to_owned(), derived.to_vec());
+    }
+
+    if seen_keys.get("direct_epoch_zero") == seen_keys.get("focus_epoch_zero") {
+        bail!("direct and focus branches collided at epoch 0");
+    }
+    if seen_keys.get("focus_epoch_zero") == seen_keys.get("focus_epoch_zero_distinct_endpoint") {
+        bail!("distinct sender endpoints produced the same SFrame frame key");
+    }
+
+    // Closed-schema negative checks: integer or prefixed epoch_id and cross-branch fields fail
+    // closed.
+    let base_focus = &vectors
+        .iter()
+        .find(|v| v["name"] == "focus_epoch_zero")
+        .ok_or_else(|| anyhow!("missing focus_epoch_zero"))?["context"];
+    let mut bad_int_epoch = base_focus.clone();
+    bad_int_epoch["epoch_id"] = json!(0);
+    if serde_json::from_value::<FrameKeyContext>(bad_int_epoch).is_ok() {
+        bail!("JSON integer epoch_id must be rejected");
+    }
+    let mut bad_prefixed_epoch = base_focus.clone();
+    bad_prefixed_epoch["epoch_id"] = json!("ak:mls_epoch:0");
+    if serde_json::from_value::<FrameKeyContext>(bad_prefixed_epoch).is_ok() {
+        bail!("prefixed epoch_id must be rejected");
+    }
+    let mut bad_cross_branch = base_focus.clone();
+    bad_cross_branch["actor_id"] = vectors[0]["context"]["actor_id"].clone();
+    if serde_json::from_value::<FrameKeyContext>(bad_cross_branch).is_ok() {
+        bail!("focus branch carrying actor_id must be rejected");
     }
 
     Ok(())
-}
-
-/// Canonical SFrame `Context` bytes (media-service-binding.md §8.1): the JCS of
-/// exactly `{realm_id, call_id, focus_id, epoch_id, participant_id,
-/// device_id}`.
-fn sframe_context(
-    realm_id: &str,
-    call_id: &str,
-    focus_id: &str,
-    epoch_id: &str,
-    participant_id: &str,
-    device_id: &str,
-) -> Result<Vec<u8>> {
-    arkret_canonical::canonical_json_bytes(&json!({
-        "realm_id": realm_id,
-        "call_id": call_id,
-        "focus_id": focus_id,
-        "epoch_id": epoch_id,
-        "participant_id": participant_id,
-        "device_id": device_id,
-    }))
-    .map_err(|err| anyhow!("SFrame Context JCS encoding failed: {err}"))
 }
 
 // ─── VECT-MB-8 — participant_id_unrecognised ─────────────────────────

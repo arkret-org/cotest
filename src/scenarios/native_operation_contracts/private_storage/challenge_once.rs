@@ -125,8 +125,6 @@ fn unlock_request(
     );
     let mut proof = KeyBackupUnlockProof {
         schema: KeyBackupUnlockProof::SCHEMA.into(),
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
         authority: KeyBackupUnlockAuthority::CurrentDevice {
             challenge_id: challenge.challenge_id.clone(),
@@ -405,8 +403,6 @@ pub(super) async fn run(
         request_id: arkret_wire::RequestId::new_v7_at(
             chrono::Utc::now().timestamp_millis().max(0) as u64
         ),
-        subject_actor_id: None,
-        custody_authorization_ref: None,
         content_history: None,
     };
     let challenge: KeysBackupsUnlockChallenge = serde_json::from_value(

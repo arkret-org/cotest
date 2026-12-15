@@ -1,13 +1,9 @@
-//! Real pending runtime binding, platform persistence and controller approval.
+//! Direct runtime key claim binding, platform persistence and controller approval.
 
 use std::path::PathBuf;
 
-use arkret_models_collaboration::agent_operations::{
-    AgentRenewPairingRequestBody, AgentRenewPairingResponseBody, AgentView,
-};
-use arkret_models_collaboration::agent_scope::{
-    AgentKeyPairRequestBody, AgentRuntimeApprovalRequestBody,
-};
+use arkret_models_collaboration::agent_operations::AgentGetResponseBody;
+use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 use serde_json::Value;
 
 use super::*;
@@ -26,27 +22,48 @@ struct NativeBinding {
 }
 
 impl NativeBinding {
-    fn new(bootstrap: &AgentPairingBootstrap, controller: &AccountId) -> Result<Self> {
+    fn new(
+        station: &ArkretServer,
+        agent_account: &AccountId,
+        agent_pcr: &RealmId,
+        controller: &AccountId,
+        verification_method: &DidUrl,
+    ) -> Result<Self> {
         let worker = PathBuf::from(
             std::env::var("COTEST_SAVFOX_BINDING_WORKER")
                 .context("real Savfox native binding worker required")?,
         );
-        Self::with_executable(worker, bootstrap, controller)
+        Self::with_executable(
+            worker,
+            station,
+            agent_account,
+            agent_pcr,
+            controller,
+            verification_method,
+        )
     }
 
     fn with_executable(
         worker: PathBuf,
-        bootstrap: &AgentPairingBootstrap,
+        station: &ArkretServer,
+        agent_account: &AccountId,
+        agent_pcr: &RealmId,
         controller: &AccountId,
+        verification_method: &DidUrl,
     ) -> Result<Self> {
         ensure!(worker.is_file(), "native binding worker is absent");
         let home = tempfile::tempdir()?;
         let bootstrap_file = home.path().join("owned-bootstrap.json");
         std::fs::write(
             &bootstrap_file,
-            arkret_canonical::canonical_json_bytes(
-                &json!({"bootstrap":bootstrap,"controller":controller}),
-            )?,
+            arkret_canonical::canonical_json_bytes(&json!({
+                "base_url": station.base_url(),
+                "service_id": station.service_id(),
+                "agent_id": agent_account.principal_id,
+                "controller": controller,
+                "principal_control_realm_id": agent_pcr,
+                "verification_method": verification_method,
+            }))?,
         )?;
         Ok(Self {
             worker,
@@ -80,7 +97,7 @@ impl NativeBinding {
         Ok(serde_json::from_slice(&std::fs::read(result_file)?)?)
     }
 
-    fn request(&self, operation: &str) -> Result<AgentRuntimeApprovalRequestBody> {
+    fn claim(&self, operation: &str) -> Result<arkret_wire::AgentRuntimeKeyClaim> {
         Ok(serde_json::from_value(self.invoke(operation)?)?)
     }
 }
@@ -99,160 +116,12 @@ impl Drop for NativeBinding {
     }
 }
 
-async fn renew(
-    station: &ArkretServer,
-    controller: &TestActorClient,
-    agent: &AgentRuntimeSession,
-) -> Result<AgentPairingBootstrap> {
-    let renewed: AgentRenewPairingResponseBody = serde_json::from_value(
-        expect_json(
-            controller
-                .post(&format!(
-                    "/_arkret/self/agents/{}/renew-pairing",
-                    agent.agent_account.principal_id
-                ))
-                .header(
-                    "Idempotency-Key",
-                    arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-                )
-                .json(&AgentRenewPairingRequestBody {
-                    pairing_ttl_ms: Some(120_000),
-                }),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(
-        &json!({"r":renewed.pairing_request_id,"c":renewed.pairing_code}),
-    )?);
-    Ok(serde_json::from_value(expect_json(station.http().post(station.url("/_arkret/open/agent-pairing/resolve"))
-        .json(&arkret_models_collaboration::agent_operations::AgentPairingResolveRequestBody { pairing_token: token }), StatusCode::OK).await?)?)
-}
-
-async fn candidate(
-    station: &ArkretServer,
-    body: &AgentRuntimeApprovalRequestBody,
-) -> Result<AgentRuntimeApprovalResponseBody> {
-    Ok(serde_json::from_value(
-        expect_json(
-            station
-                .http()
-                .post(station.url("/_arkret/open/agent-pairing/runtime-key-requests"))
-                .json(body),
-            StatusCode::OK,
-        )
-        .await?,
-    )?)
-}
-
-async fn notifications(
-    controller: &TestActorClient,
-    after: Option<&str>,
-    approval: &OpaqueLocalId,
-) -> Result<(String, String)> {
-    let request = controller.get("/_arkret/self/account/subscribe");
-    let request = if let Some(cursor) = after {
-        request.query(&[("after", cursor), ("catchup", "true")])
-    } else {
-        request
-    };
-    let delta = crate::harness::expect_account_subscribe_delta(request, StatusCode::OK).await?;
-    let frame: arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame =
-        serde_json::from_value(delta.clone())?;
-    let items = frame
-        .notifications
-        .context("actual notification delta")?
-        .items;
-    let found: Vec<_> = items
-        .iter()
-        .filter(|item| {
-            serde_json::to_value(item)
-                .ok()
-                .is_some_and(|v| v["data"]["approval_request_id"] == approval.as_str())
-        })
-        .collect();
-    ensure!(
-        found.len() == 1,
-        "delta lacks exactly one actual pending approval upsert"
-    );
-    let item = serde_json::to_value(found[0])?;
-    ensure!(
-        item["action"] == "upsert",
-        "same binding emitted a terminal notification"
-    );
-    for key in [
-        "pairing_code",
-        "proof_of_possession",
-        "runtime_attestation",
-        "public_key",
-        "requested_scope_disclosure",
-        "authorize_event",
-    ] {
-        ensure!(
-            !serde_json::to_string(&item)?.contains(&format!("\"{key}\"")),
-            "notification disclosed {key}"
-        );
-    }
-    Ok((
-        frame.cursor.context("actual account cursor")?,
-        item["id"]
-            .as_str()
-            .context("notification identity")?
-            .to_owned(),
-    ))
-}
-
-async fn refused_request(
-    station: &ArkretServer,
-    database: &str,
-    value: Value,
-    label: &str,
-    schema: bool,
-) -> Result<()> {
-    let before = acceptance_rows_with_agent_stores(database, true).await?;
-    let response = station
-        .http()
-        .post(station.url("/_arkret/open/agent-pairing/runtime-key-requests"))
-        .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(&value)?)
-        .send()
-        .await?;
-    ensure!(
-        response.status().is_client_error(),
-        "{label} accepted a bad possession request"
-    );
-    let problem: arkret_wire::Problem = response.json().await?;
-    ensure!(
-        (problem.code() == arkret_wire::ErrorCode::SCHEMA_VIOLATION) == schema,
-        "{label} stopped at the wrong gate: {problem:?}"
-    );
-    if label == "different_stable_binding" {
-        ensure!(
-            problem.status == 409
-                && problem
-                    .extensions
-                    .get("reason_code")
-                    .and_then(Value::as_str)
-                    == Some("agent_runtime_request_conflict"),
-            "different binding classification: {problem:?}"
-        );
-    }
-    ensure!(
-        acceptance_rows_with_agent_stores(database, true).await? == before,
-        "{label} changed complete accepted/Agent state"
-    );
-    println!(
-        "[agent-binding] refused={label} code={} status={} full_business_footprint_unchanged=1",
-        problem.code(),
-        problem.status
-    );
-    Ok(())
-}
-
 fn author(
     controller: &TestActorClient,
     account: &AccountId,
-    agent: &AgentRuntimeSession,
+    agent_account: &AccountId,
+    agent_pcr: &RealmId,
+    delegation: &EventId,
     payload: &AgentKeyAuthorizePayload,
 ) -> Result<Event> {
     let principal = controller.principal.as_ref().context("controller device")?;
@@ -262,11 +131,11 @@ fn author(
         arkret_event_draft::build_agent_key_authorize_intent(
             payload,
             ScopeRef::Realm {
-                realm_id: agent.agent_pcr.clone(),
+                realm_id: agent_pcr.clone(),
             },
-            ActorId::account(agent.agent_account.clone()),
+            ActorId::account(agent_account.clone()),
             ActorId::account(account.clone()),
-            agent.delegation.clone(),
+            delegation.clone(),
             Utc::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
@@ -275,15 +144,27 @@ fn author(
     )
 }
 
-async fn approval_body(
+async fn build_claim_submission(
     station: &ArkretServer,
     controller: &TestActorClient,
     account: &AccountId,
     agent: &AgentRuntimeSession,
-    bootstrap: &AgentPairingBootstrap,
-    runtime: &AgentRuntimeApprovalRequestBody,
-    approval: &AgentRuntimeApprovalResponseBody,
-) -> Result<AgentKeyPairRequestBody> {
+    verification_method: &DidUrl,
+    claim: &arkret_wire::AgentRuntimeKeyClaim,
+) -> Result<arkret_wire::EventAdmissionSubmission> {
+    let view: AgentGetResponseBody = serde_json::from_value(
+        expect_json(
+            controller.get(&format!(
+                "/_arkret/self/agents/{}",
+                agent.agent_account.principal_id
+            )),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AgentGetResponseBody::Controller(ctrl_view) = view else {
+        bail!("expected controller Agent projection");
+    };
     let accepted = controller
         .sdk()
         .committed_event_get(&agent.key_authorization)
@@ -291,113 +172,66 @@ async fn approval_body(
     let mut payload = AgentKeyAuthorizePayload::try_from(
         accepted.reducer_input().context("original accepted key")?,
     )?;
-    payload.supersedes = vec![
-        arkret_models_collaboration::events_payloads::agent::AgentKeySupersession {
-            key_id: payload.key_id.clone(),
-            authorized_event_ref: agent.key_authorization.clone(),
-        },
-    ];
+    payload.supersedes = ctrl_view
+        .key_state
+        .active_authorizations
+        .iter()
+        .map(|dot| AgentKeySupersession {
+            key_id: dot.key_id.clone(),
+            authorized_event_ref: dot.authorized_event_ref.clone(),
+        })
+        .collect();
     payload.key_id =
-        NonEmptyString::new(runtime.verification_method.as_str()).map_err(anyhow::Error::msg)?;
-    payload.verification_method = runtime.verification_method.clone();
-    payload.public_key = runtime.public_key.clone();
-    payload.runtime_attestation = runtime.runtime_attestation.clone();
+        NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?;
+    payload.verification_method = verification_method.clone();
+    payload.public_key = arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+        kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
+        kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+        algorithm: NonEmptyString::new(claim.public_key.algorithm.as_str())
+            .map_err(anyhow::Error::msg)?,
+        key: claim.public_key.key.clone(),
+        key_digest: None,
+    };
+    payload.audience = vec![station.service_id().to_string()];
     payload.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let binding = arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest(
-        &runtime.agent_id,
-        &runtime.pairing_request_id,
-        &runtime.verification_method,
-        &runtime.public_key,
-        runtime.runtime_attestation.as_ref(),
+    payload.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
+    let event = author(
+        controller,
+        account,
+        &agent.agent_account,
+        &agent.agent_pcr,
+        &agent.delegation,
+        &payload,
     )?;
-    ensure!(
-        binding == runtime.proof_of_possession.runtime_key_binding_digest,
-        "actual runtime binding differs from source bytes"
-    );
-    let _digest = agent_key_pairing_request_binding_digest(
-        "ak.gate.account.command.pair_agent_key.v1",
-        &account.principal_id,
-        &runtime.agent_id,
-        &bootstrap.pairing_request_id,
-        &approval.approval_request_id,
-        bootstrap.pairing_expires_at,
-        station.service_id(),
-        &binding,
-    )?;
-    let principal = controller.principal.as_ref().context("controller")?;
-    let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
-        .map_err(anyhow::Error::msg)?;
-    Ok(AgentKeyPairRequestBody {
-        pairing_request_id: bootstrap.pairing_request_id.clone(),
-        approval_request_id: approval.approval_request_id.clone(),
-        requested_scope_disclosure: requested_scope_disclosure(
-            account,
-            (method, principal.device_signing_key.to_bytes()),
-            &runtime.agent_id,
-            station.service_id(),
-            &bootstrap.pairing_request_id,
-            &payload.agent_key_scope,
-        )?,
-        authorize_event: arkret_wire::EventAdmissionSubmission::new(author(
-            controller, account, agent, &payload,
-        )?),
-    })
+    Ok(arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(event, claim.clone()))
 }
 
-async fn submit_controller_approval(
-    deployment: &ActualAgentDeployment,
-    body: &AgentKeyPairRequestBody,
-) -> Result<AgentKeyPairResponseBody> {
-    let url = format!(
-        "{}/_arkret/gate/account/agent-key-pair",
-        deployment.coauth.base_url()
-    );
-    let request = deployment
-        .controller
-        .authorize(deployment.station.http().post(url))
-        .header(
-            "Idempotency-Key",
-            body.authorize_event.event.event_id.as_str(),
-        )
-        .canonical_json(body)?;
-    Ok(serde_json::from_value(
-        expect_json(request, StatusCode::OK).await?,
-    )?)
-}
-
-// Exercise the owning Station's normal controller route so each refusal checks
-// the frozen candidate and its original business-state footprint.
-async fn refused_approval(
+async fn refused_claim_submission(
     controller: &TestActorClient,
     database: &str,
-    body: &AgentKeyPairRequestBody,
+    value: Value,
     label: &str,
-    needle: &str,
+    schema: bool,
 ) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(database, true).await?;
     let response = controller
-        .post("/_arkret/gate/account/agent-key-pair")
-        .header(
-            "Idempotency-Key",
-            body.authorize_event.event.event_id.as_str(),
-        )
+        .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
-        .body(arkret_canonical::canonical_json_bytes(body)?)
+        .body(arkret_canonical::canonical_json_bytes(&value)?)
         .send()
         .await?;
     ensure!(
         response.status().is_client_error(),
-        "{label} approved a stale binding"
+        "{label} accepted a bad claim submission"
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem.code() != arkret_wire::ErrorCode::SCHEMA_VIOLATION
-            && problem.detail.contains(needle),
-        "{label} missed approval binding admission: {problem:?}"
+        (problem.code() == arkret_wire::ErrorCode::SCHEMA_VIOLATION) == schema,
+        "{label} stopped at the wrong gate: {problem:?}"
     );
     ensure!(
         acceptance_rows_with_agent_stores(database, true).await? == before,
-        "{label} changed complete state"
+        "{label} changed complete accepted/Agent state"
     );
     println!(
         "[agent-binding] refused={label} code={} status={} full_business_footprint_unchanged=1",
@@ -432,65 +266,29 @@ pub async fn run_agent_runtime_binding_admission()
         )
     })
     .await?;
-    let bootstrap = renew(station, controller, &agent).await?;
-    let native = NativeBinding::new(&bootstrap, account)?;
-    let first = native.request("create")?;
-    let approval = candidate(station, &first).await?;
-    let (cursor, notification) =
-        notifications(controller, None, &approval.approval_request_id).await?;
-    let frozen = approval_body(
-        station, controller, account, &agent, &bootstrap, &first, &approval,
-    )
-    .await?;
-    let restart = native.request("load")?;
-    let recreated = native.request("recreate")?;
+    let method = DidUrl::new(format!(
+        "{}#runtime-native-{}",
+        agent.agent_did.as_str(),
+        unique_uuid7()
+    ))
+    .map_err(anyhow::Error::msg)?;
+    let native = NativeBinding::new(
+        station,
+        &agent.agent_account,
+        &agent.agent_pcr,
+        account,
+        &method,
+    )?;
+    let first = native.claim("create")?;
+    let restart = native.claim("load")?;
+    let recreated = native.claim("recreate")?;
     ensure!(
-        first.public_key == restart.public_key
-            && restart.public_key == recreated.public_key
-            && first.proof_of_possession.runtime_key_binding_digest
-                == recreated.proof_of_possession.runtime_key_binding_digest,
+        first.public_key == restart.public_key && restart.public_key == recreated.public_key,
         "platform runtime key changed across process restart/channel recreation"
     );
     ensure!(
         first.proof_of_possession.created_at != recreated.proof_of_possession.created_at,
-        "native retry did not refresh the possession proof"
-    );
-    let retry = candidate(station, &recreated).await?;
-    ensure!(
-        retry.approval_request_id == approval.approval_request_id,
-        "stable proof refresh replaced approval identity"
-    );
-    let (_, retry_notification) =
-        notifications(controller, Some(&cursor), &retry.approval_request_id).await?;
-    ensure!(
-        notification == retry_notification,
-        "stable proof refresh replaced notification identity"
-    );
-    let view: AgentView = serde_json::from_value(
-        expect_json(
-            controller.get(&format!(
-                "/_arkret/self/agents/{}",
-                agent.agent_account.principal_id
-            )),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let pending = serde_json::to_value(view.key_state.context("actual authenticated key state")?)?;
-    for key in [
-        "pairing_code",
-        "requested_scope_disclosure",
-        "authorize_event",
-    ] {
-        ensure!(
-            pending.get(key).is_none(),
-            "controller projection exposed {key}"
-        );
-    }
-    ensure!(
-        first.public_key.kid.as_str() == first.verification_method.as_str()
-            && first.proof_of_possession.verification_method == first.verification_method,
-        "runtime method aliases are not byte-identical"
+        "native retry did not refresh the claim possession proof"
     );
     ensure!(
         first
@@ -504,70 +302,26 @@ pub async fn run_agent_runtime_binding_admission()
                 .expires_at
                 .timestamp_subsec_nanos()
                 % 1_000_000
-                == 0
-            && first.proof_of_possession.expires_at
-                <= first.proof_of_possession.created_at + chrono::Duration::seconds(300),
-        "producer did not floor/bound actual proof instants"
+                == 0,
+        "producer did not floor actual proof instants"
     );
-    let method = first.verification_method.clone();
-    let mut other_seed = [0u8; 32];
-    getrandom::fill(&mut other_seed).map_err(|e| anyhow::anyhow!("runtime entropy: {e}"))?;
-    let other_key = SigningKey::from_bytes(&other_seed);
-    let different =
-        arkret_signatures::agent::RuntimeKeyRequestBuilder::new_with_verification_method(
-            &other_key,
-            bootstrap.clone(),
-            &method,
-        )
-        .build_approval_request()?
-        .body;
-    refused_request(
-        station,
-        database,
-        serde_json::to_value(different)?,
-        "different_stable_binding",
-        false,
-    )
-    .await?;
+    let frozen =
+        build_claim_submission(station, controller, account, &agent, &method, &recreated).await?;
     for (label, field, replacement) in [
         (
-            "wrong_secret",
-            "/pairing_code",
-            Value::String("00000000".into()),
-        ),
-        (
-            "wrong_proof_handle",
-            "/proof_of_possession/challenge",
-            Value::String(format!("agent_pairing_request:{}", unique_uuid7())),
-        ),
-        (
-            "wrong_service",
-            "/proof_of_possession/audience_id",
+            "wrong_target_account",
+            "/agent_runtime_key_claim/controller_account_id/principal_id",
             serde_json::to_value(&agent.agent_account.principal_id)?,
         ),
         (
-            "wrong_binding_digest",
-            "/proof_of_possession/runtime_key_binding_digest",
-            Value::String(format!("sha256:{}", "0".repeat(64))),
-        ),
-        (
             "wrong_raw_signature",
-            "/proof_of_possession/signature",
+            "/agent_runtime_key_claim/proof_of_possession/signature",
             Value::String(URL_SAFE_NO_PAD.encode([0u8; 64])),
         ),
-        (
-            "wrong_kid",
-            "/public_key/kid",
-            Value::String(format!("{}#wrong-runtime", agent.agent_did)),
-        ),
     ] {
-        let mut bad = serde_json::to_value(&recreated)?;
-        if label == "wrong_secret" && bad["pairing_code"] == replacement {
-            bad["pairing_code"] = Value::String("11111111".into());
-        } else {
-            *bad.pointer_mut(field).context("SDK negative field")? = replacement;
-        }
-        refused_request(station, database, bad, label, false).await?;
+        let mut bad = serde_json::to_value(&frozen)?;
+        *bad.pointer_mut(field).context("SDK negative field")? = replacement;
+        refused_claim_submission(controller, database, bad, label, false).await?;
     }
     let expiry =
         arkret_canonical::format_timestamp_canonical(recreated.proof_of_possession.expires_at);
@@ -575,127 +329,62 @@ pub async fn run_agent_runtime_binding_admission()
         ("microsecond_wire", expiry.replace('Z', "997Z")),
         ("offset_wire", expiry.replace('Z', "+00:00")),
     ] {
-        let mut bad = serde_json::to_value(&recreated)?;
-        bad["proof_of_possession"]["expires_at"] = Value::String(wire);
-        refused_request(station, database, bad, label, true).await?;
+        let mut bad = serde_json::to_value(&frozen)?;
+        bad["agent_runtime_key_claim"]["proof_of_possession"]["expires_at"] = Value::String(wire);
+        refused_claim_submission(controller, database, bad, label, true).await?;
     }
-    let mut extra = serde_json::to_value(&recreated)?;
-    extra["proof_of_possession"]["extra_field"] = json!(true);
-    refused_request(station, database, extra, "closed_possession_shape", true).await?;
-    let mut long = serde_json::to_value(&recreated)?;
-    long["proof_of_possession"]["expires_at"] =
-        json!(arkret_canonical::format_timestamp_canonical(
-            recreated.proof_of_possession.created_at + chrono::Duration::seconds(301)
-        ));
-    refused_request(
-        station,
-        database,
-        long,
-        "possession_window_over_300_seconds",
-        false,
-    )
-    .await?;
-    let mut wrong_approval = frozen.clone();
-    wrong_approval.approval_request_id =
-        OpaqueLocalId::new(format!("agent_runtime_approval:{}", unique_uuid7(),))
-            .map_err(anyhow::Error::msg)?;
-    refused_approval(
-        controller,
-        database,
-        &wrong_approval,
-        "different_controller_approval_instance",
-        "candidate",
-    )
-    .await?;
-    let mut bad = frozen.clone();
-    let mut payload = AgentKeyAuthorizePayload::try_from(&bad.authorize_event.event)?;
-    payload.expected_control_commit_id = arkret_wire::StreamCommitId::from_digest([0; 32]);
-    bad.authorize_event =
-        arkret_wire::EventAdmissionSubmission::new(author(controller, account, &agent, &payload)?);
-    refused_approval(
-        controller,
-        database,
-        &bad,
-        "persisted_request_binding_recomputed",
-        "request_canonical_digest",
-    )
-    .await?;
+    let mut extra = serde_json::to_value(&frozen)?;
+    extra["agent_runtime_key_claim"]["proof_of_possession"]["extra_field"] = json!(true);
+    refused_claim_submission(controller, database, extra, "closed_possession_shape", true).await?;
     ensure!(
         native.invoke("lose_key")?["bound_key_missing_stopped_request"] == true,
         "lost-key runtime continued"
     );
-    let renewed = renew(station, controller, &agent).await?;
-    ensure!(
-        renewed.pairing_request_id != bootstrap.pairing_request_id,
-        "lost-key recovery reused old handle"
-    );
-    refused_approval(
-        controller,
-        database,
-        &frozen,
-        "stale_controller_approval",
-        "pairing",
-    )
-    .await?;
     drop(native);
-    let new_native = NativeBinding::new(&renewed, account)?;
-    let request = new_native.request("create")?;
-    let new_approval = candidate(station, &request).await?;
-    let body = approval_body(
+
+    let replacement_method = DidUrl::new(format!(
+        "{}#runtime-native-{}",
+        agent.agent_did.as_str(),
+        unique_uuid7()
+    ))
+    .map_err(anyhow::Error::msg)?;
+    let new_native = NativeBinding::new(
+        station,
+        &agent.agent_account,
+        &agent.agent_pcr,
+        account,
+        &replacement_method,
+    )?;
+    let request = new_native.claim("create")?;
+    let submission = build_claim_submission(
         station,
         controller,
         account,
         &agent,
-        &renewed,
+        &replacement_method,
         &request,
-        &new_approval,
     )
     .await?;
-    let refreshed = new_native.request("load")?;
-    let refresh = candidate(station, &refreshed).await?;
-    ensure!(
-        refresh.approval_request_id == new_approval.approval_request_id,
-        "proof refresh invalidated frozen controller approval"
-    );
-    let paired = submit_controller_approval(&deployment, &body).await?;
-    wait_for_activation(
-        station,
-        &renewed,
-        &renewed.pairing_code,
-        &agent.agent_account.principal_id,
-        &paired.authorize_event_ref,
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
+        expect_json(
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&submission)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        bail!("native claim authorization was not accepted: {outcome:?}");
+    };
+    coauth_session_evidence::wait_for_issuer_authorization(
+        &deployment.coauth.pg.connect_url,
+        &commit.event_ref,
     )
     .await?;
-    ensure!(
-        paired.authorize_event_ref == body.authorize_event.event.event_id,
-        "frozen approval authorized another Event"
-    );
-    // Exercise nonempty optional attestation bytes on the same real consumer.
-    agent.key_authorization = paired.authorize_event_ref.clone();
-    let attested_bootstrap = renew(station, controller, &agent).await?;
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed)
-        .map_err(|error| anyhow::anyhow!("attested runtime entropy: {error}"))?;
-    let key = SigningKey::from_bytes(&seed);
-    let method = attested_bootstrap
-        .validated_runtime_identity()
-        .map_err(anyhow::Error::msg)?
-        .verification_method
-        .clone();
-    let attested = arkret_signatures::agent::RuntimeKeyRequestBuilder::new_with_verification_method(
-        &key, attested_bootstrap, &method)
-        .runtime_attestation(arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayloadRuntimeAttestation {
-            kind: arkret_models_collaboration::events_payloads::agent::AgentKeyRuntimeAttestationKind::SelfAsserted,
-            software: Some(format!("cotest-private-attestation-{}", unique_uuid7())), version: None, attestation_ref: None, recipient_hpke_key_base64url: None,
-        }).build_approval_request()?.body;
-    ensure!(
-        attested.runtime_attestation.is_some(),
-        "attestation privacy input was empty"
-    );
-    let attested_approval = candidate(station, &attested).await?;
-    notifications(controller, None, &attested_approval.approval_request_id).await?;
+    agent.key_authorization = commit.event_ref;
     println!(
-        "[agent-binding] actual_native_persistence=1 stable_notification_upsert=1 same_binding_approval_preserved=1 lost_key_stop_and_renew=1 actual_final_binding_admission=1"
+        "[agent-binding] actual_native_persistence=1 direct_claim_admission=1 lost_key_stop_and_replace=1"
     );
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",

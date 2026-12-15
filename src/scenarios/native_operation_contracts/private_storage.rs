@@ -101,16 +101,12 @@ pub(super) async fn run() -> Result<()> {
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(client,&deployment.account,principal.device_id.as_str(),&pointer).await?;
         let accepted_pointer=crate::scenarios::mls_lifecycle_live::accepted_full_view(client,&pointer.event_id).await?;
         let challenge_request = KeysBackupsIssueUnlockChallengeRequestBody {
-    subject_actor_id: None,
-    custody_authorization_ref: None,
     content_history: None,
  request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64) };
         let challenge: KeysBackupsUnlockChallenge = serde_json::from_value(expect_json(client.post(&format!("{base}/unlock-challenge")).json(&challenge_request), reqwest::StatusCode::OK).await?)?;
         challenge.validate_at(chrono::Utc::now())?;
         ensure!(challenge.account_id==deployment.account && challenge.backup_id==envelope.backup_id && challenge.requesting_device_id==principal.device_id && challenge.ciphertext_digest==envelope.ciphertext_digest, "unlock challenge changed its accepted target");
         let mut proof = KeyBackupUnlockProof {
-    subject_actor_id: None,
-    custody_authorization_ref: None,
     content_history: None,
  schema:KeyBackupUnlockProof::SCHEMA.into(), authority:KeyBackupUnlockAuthority::CurrentDevice { challenge_id:challenge.challenge_id.clone() },
             account_id:challenge.account_id.clone(),requesting_device_id:challenge.requesting_device_id.clone(),backup_id:challenge.backup_id.clone(),backup_kind:envelope.backup_kind,series_id:challenge.series_id.clone(),ciphertext_digest:challenge.ciphertext_digest.clone(),challenge:challenge.challenge.clone(),service_id:challenge.service_id.clone(),audience:challenge.audience.clone(),issued_at:challenge.issued_at,expires_at:challenge.expires_at,

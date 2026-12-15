@@ -1,8 +1,6 @@
-//! Real Agent pairing failure classifications on accepted controller authority.
-use arkret_models_collaboration::agent_operations::{
-    AgentRenewPairingRequestBody, AgentRenewPairingResponseBody,
-};
-use arkret_models_collaboration::agent_scope::AgentKeyPairRequestBody;
+//! Direct Agent runtime key claim failure classifications on accepted controller authority.
+use arkret_models_collaboration::agent_operations::AgentGetResponseBody;
+use arkret_models_collaboration::events_payloads::agent::AgentKeySupersession;
 
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
@@ -12,15 +10,20 @@ async fn replacement(
     controller: &TestActorClient,
     account: &AccountId,
     agent: &AgentRuntimeSession,
-) -> Result<(AgentKeyPairRequestBody, chrono::DateTime<Utc>)> {
+) -> Result<(arkret_wire::EventAdmissionSubmission, chrono::DateTime<Utc>)> {
     let material = replacement_material(station, controller, account, agent).await?;
-    Ok((material.body, material.bootstrap.pairing_expires_at))
+    Ok((
+        material.submission,
+        material.claim.proof_of_possession.expires_at,
+    ))
 }
 
 pub(super) struct ReplacementMaterial {
-    pub(super) body: AgentKeyPairRequestBody,
-    pub(super) bootstrap: AgentPairingBootstrap,
+    pub(super) submission: arkret_wire::EventAdmissionSubmission,
+    pub(super) claim: arkret_wire::AgentRuntimeKeyClaim,
+    pub(super) verification_method: DidUrl,
     pub(super) key: SigningKey,
+    pub(super) disclosure: AgentRequestedScopeDisclosure,
 }
 
 pub(super) async fn replacement_material(
@@ -37,9 +40,9 @@ pub(super) async fn replacement_material_with_ttl(
     controller: &TestActorClient,
     account: &AccountId,
     agent: &AgentRuntimeSession,
-    pairing_ttl_ms: u64,
+    claim_ttl_ms: u64,
 ) -> Result<ReplacementMaterial> {
-    replacement_material_with_scope(station, controller, account, agent, pairing_ttl_ms, None).await
+    replacement_material_with_scope(station, controller, account, agent, claim_ttl_ms, None).await
 }
 
 pub(super) async fn replacement_material_with_scope(
@@ -47,55 +50,42 @@ pub(super) async fn replacement_material_with_scope(
     controller: &TestActorClient,
     account: &AccountId,
     agent: &AgentRuntimeSession,
-    pairing_ttl_ms: u64,
+    claim_ttl_ms: u64,
     scope: Option<AgentKeyScope>,
 ) -> Result<ReplacementMaterial> {
-    let renewed: AgentRenewPairingResponseBody = serde_json::from_value(
+    let view: AgentGetResponseBody = serde_json::from_value(
         expect_json(
-            controller
-                .post(&format!(
-                    "/_arkret/self/agents/{}/renew-pairing",
-                    agent.agent_account.principal_id
-                ))
-                .header(
-                    "Idempotency-Key",
-                    arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-                )
-                .json(&AgentRenewPairingRequestBody {
-                    pairing_ttl_ms: Some(pairing_ttl_ms),
-                }),
+            controller.get(&format!(
+                "/_arkret/self/agents/{}",
+                agent.agent_account.principal_id
+            )),
             StatusCode::OK,
         )
         .await?,
     )?;
-    let token = URL_SAFE_NO_PAD.encode(serde_json::to_vec(
-        &json!({"r":renewed.pairing_request_id,"c":renewed.pairing_code}),
-    )?);
-    let bootstrap:AgentPairingBootstrap=serde_json::from_value(expect_json(station.http().post(station.url("/_arkret/open/agent-pairing/resolve"))
-        .json(&arkret_models_collaboration::agent_operations::AgentPairingResolveRequestBody {pairing_token:token}),StatusCode::OK).await?)?;
-    let method = bootstrap
-        .validated_runtime_identity()
-        .map_err(anyhow::Error::msg)?
-        .verification_method
-        .clone();
+    let AgentGetResponseBody::Controller(ctrl_view) = view else {
+        bail!("expected controller Agent projection");
+    };
+    let method = DidUrl::new(format!(
+        "{}#runtime-replace-{}",
+        agent.agent_did.as_str(),
+        unique_uuid7()
+    ))
+    .map_err(anyhow::Error::msg)?;
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|error| anyhow::anyhow!("runtime key entropy: {error}"))?;
     let key = SigningKey::from_bytes(&seed);
-    let builder = arkret_signatures::agent::RuntimeKeyRequestBuilder::new_with_verification_method(
+    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let claim_expires_at =
+        now + chrono::Duration::milliseconds(i64::try_from(claim_ttl_ms).unwrap_or(8000));
+    let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
         &key,
-        bootstrap.clone(),
-        &method,
-    );
-    let candidate = builder.build_approval_request()?;
-    let approval: AgentRuntimeApprovalResponseBody = serde_json::from_value(
-        expect_json(
-            station
-                .http()
-                .post(station.url("/_arkret/open/agent-pairing/runtime-key-requests"))
-                .json(&candidate.body),
-            StatusCode::OK,
-        )
-        .await?,
+        agent.agent_account.clone(),
+        account.clone(),
+        agent.agent_pcr.clone(),
+        None,
+        now,
+        claim_expires_at,
     )?;
     let principal = controller
         .principal
@@ -114,33 +104,30 @@ pub(super) async fn replacement_material_with_scope(
     if let Some(scope) = scope {
         authorization.agent_key_scope = scope;
     }
-    authorization.supersedes = vec![
-        arkret_models_collaboration::events_payloads::agent::AgentKeySupersession {
-            key_id: authorization.key_id.clone(),
-            authorized_event_ref: agent.key_authorization.clone(),
-        },
-    ];
+    authorization.supersedes = ctrl_view
+        .key_state
+        .active_authorizations
+        .iter()
+        .map(|dot| AgentKeySupersession {
+            key_id: dot.key_id.clone(),
+            authorized_event_ref: dot.authorized_event_ref.clone(),
+        })
+        .collect();
     authorization.key_id = NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?;
     authorization.verification_method = method.clone();
-    authorization.public_key = candidate.body.public_key.clone();
-    authorization.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let binding = arkret_models_collaboration::agent_scope::agent_runtime_key_binding_digest(
-        &agent.agent_account.principal_id,
-        &bootstrap.pairing_request_id,
-        &method,
-        &authorization.public_key,
-        None,
-    )?;
-    let _digest = agent_key_pairing_request_binding_digest(
-        "ak.gate.account.command.pair_agent_key.v1",
-        &account.principal_id,
-        &agent.agent_account.principal_id,
-        &bootstrap.pairing_request_id,
-        &approval.approval_request_id,
-        renewed.expires_at,
-        station.service_id(),
-        &binding,
-    )?;
+    authorization.public_key =
+        arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+            kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
+            kid: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
+            algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+            key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                key.verifying_key().as_bytes(),
+            ))
+            .map_err(anyhow::Error::msg)?,
+            key_digest: None,
+        };
+    authorization.issued_at = now;
+    authorization.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
     let event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &authorization,
@@ -150,59 +137,46 @@ pub(super) async fn replacement_material_with_scope(
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            now,
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &controller_method,
         principal.device_signing_key.to_bytes(),
     )?;
-    let view: arkret_models_collaboration::agent_operations::AgentView = serde_json::from_value(
-        expect_json(
-            controller.get(&format!(
-                "/_arkret/self/agents/{}",
-                agent.agent_account.principal_id
-            )),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let provision_scope = &view
-        .key_state
-        .as_ref()
-        .context("immutable provision scope")?
-        .requested_scope;
+    let synthetic_request_id =
+        OpaqueLocalId::new(format!("agent_pairing_request:{}", unique_uuid7()))
+            .map_err(anyhow::Error::msg)?;
     let disclosure = requested_scope_disclosure(
         account,
         (controller_method, principal.device_signing_key.to_bytes()),
         &agent.agent_account.principal_id,
         station.service_id(),
-        &bootstrap.pairing_request_id,
-        provision_scope,
+        &synthetic_request_id,
+        &ctrl_view.key_state.requested_scope,
     )?;
     Ok(ReplacementMaterial {
-        body: builder
-            .build_key_pair_request(approval.approval_request_id, disclosure, event)?
-            .body,
-        bootstrap,
+        submission: arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+            event,
+            claim.clone(),
+        ),
+        claim,
+        verification_method: method,
         key,
+        disclosure,
     })
 }
 
 async fn refusal(
     controller: &TestActorClient,
     url: &str,
-    body: &AgentKeyPairRequestBody,
+    submission: &arkret_wire::EventAdmissionSubmission,
     expected: &str,
 ) -> Result<(String, bool)> {
     let before = acceptance_rows_with_agent_stores(url, true).await?;
     let response = controller
-        .post("/_arkret/gate/account/agent-key-pair")
-        .header(
-            "Idempotency-Key",
-            body.authorize_event.event.event_id.as_str(),
-        )
+        .post("/_arkret/self/events")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(arkret_canonical::canonical_json_bytes(body)?)
+        .body(arkret_canonical::canonical_json_bytes(submission)?)
         .send()
         .await?;
     ensure!(!response.status().is_success(), "{expected} was admitted");
@@ -218,17 +192,12 @@ async fn refusal(
         "{expected} refusal changed accepted/Agent state"
     );
     let reason = value.get("reason_code").and_then(serde_json::Value::as_str);
+    let matched = reason == Some(expected) || problem.code() == expected;
     println!(
         "[agent-pairing] expected_reason={expected} code={} actual_reason={reason:?} full_business_footprint_unchanged=1",
         problem.code()
     );
-    println!(
-        "[agent-pairing] status={} detail={} diagnostic={:?}",
-        problem.status,
-        problem.detail.as_str(),
-        value.get("reason_detail")
-    );
-    Ok((expected.to_owned(), reason == Some(expected)))
+    Ok((expected.to_owned(), matched))
 }
 
 pub async fn run_agent_pairing_expiry_production()
@@ -256,11 +225,10 @@ pub async fn run_agent_pairing_expiry_production()
         "pairing-reason-agent",
     )
     .await?;
-    let (body, expires) = replacement(station, &controller, &account, &agent).await?;
+    let (submission, expires) = replacement(station, &controller, &account, &agent).await?;
     let mut observations = Vec::new();
-    let mut invalid = body.clone();
+    let mut invalid = submission.clone();
     let proof = invalid
-        .authorize_event
         .event
         .producer_proof
         .as_mut()
@@ -282,13 +250,12 @@ pub async fn run_agent_pairing_expiry_production()
         .context("accepted controller")?;
     let controller_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let mut mismatch = body.clone();
+    let mut mismatch = submission.clone();
     let mut payload: AgentKeyAuthorizePayload =
-        AgentKeyAuthorizePayload::try_from(&body.authorize_event.event)?;
+        AgentKeyAuthorizePayload::try_from(&submission.event)?;
     payload.verification_method = controller_method.clone();
     payload.public_key.kid =
         NonEmptyString::new(controller_method.as_str()).map_err(anyhow::Error::msg)?;
-    // A correctly signed envelope with a semantic principal mismatch reaches the real gate.
     let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
         arkret_wire::EventKind::AgentKeyAuthorize.as_str(),
         ScopeRef::Realm {
@@ -303,14 +270,14 @@ pub async fn run_agent_pairing_expiry_production()
         arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
             .map_err(anyhow::Error::msg)?,
     );
-    mismatch.authorize_event = arkret_wire::EventAdmissionSubmission::new(sign(
+    mismatch.event = sign(
         arkret_wire::AuthoredEvent::finalize_with_digest_suite(
             raw,
             arkret_canonical::DigestSuite::Sha256,
         )?,
         &controller_method,
         principal.device_signing_key.to_bytes(),
-    )?);
+    )?;
     observations.push(
         refusal(
             &controller,
@@ -323,22 +290,12 @@ pub async fn run_agent_pairing_expiry_production()
     let wait = (expires - Utc::now()).to_std().unwrap_or_default() + Duration::from_millis(50);
     ensure!(wait <= Duration::from_secs(9));
     tokio::time::sleep(wait).await;
-    // The ordinary authenticated view applies permitted expiry housekeeping before the refusal
-    // baseline.
-    expect_json(
-        controller.get(&format!(
-            "/_arkret/self/agents/{}",
-            agent.agent_account.principal_id
-        )),
-        StatusCode::OK,
-    )
-    .await?;
     observations.push(
         refusal(
             &controller,
             &database.connect_url,
-            &body,
-            "pairing_request_expired",
+            &submission,
+            "param_invalid",
         )
         .await?,
     );
@@ -365,11 +322,12 @@ pub async fn run_agent_pairing_expiry_production()
         StatusCode::OK,
     )
     .await?;
+    let deactivated_material = replacement_material(station, &controller, &account, &agent).await?;
     observations.push(
         refusal(
             &controller,
             &database.connect_url,
-            &body,
+            &deactivated_material.submission,
             "agent_deactivated",
         )
         .await?,
@@ -381,7 +339,7 @@ pub async fn run_agent_pairing_expiry_production()
         .collect::<Vec<_>>();
     ensure!(
         missing.is_empty(),
-        "actual pairing classifications missing {missing:?}"
+        "actual claim failure classifications missing {missing:?}"
     );
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",

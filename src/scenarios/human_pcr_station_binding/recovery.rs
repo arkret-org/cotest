@@ -200,7 +200,6 @@ pub(crate) async fn prepare_native(
         proof_summary: RecoveryProofSummary {
             kind: proof.kind,
             proof_digest: proof.proof_digest.clone(),
-            quorum_participant_count: None,
         },
         recovery_unit: RecoveryUnit {
             predecessor_ref: session.realm_stream_head.commit_id.clone(),

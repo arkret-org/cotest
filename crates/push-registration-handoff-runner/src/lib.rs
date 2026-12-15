@@ -206,13 +206,21 @@ async fn supersede(h: &Harness) -> Result<usize> {
         "provider-new",
         Some(old.registration_id().as_str()),
     )?;
-    apply(h, &source, &old).await?;
+    let mut new = new;
+    if let PushRegistrationHandoffRequestBody::Active { push_target_id, .. } = &mut new {
+        *push_target_id = arkret_wire::PushTargetId::new(TARGET_B)?;
+    }
+    let old_receipt = apply(h, &source, &old).await?;
     let installed = apply(h, &source, &new).await?;
     receipt(&installed, &new, &source, &h.gateway, "provider-new")?;
-    must_conflict(
-        h.store.apply(source.clone(), h.gateway.clone(), old).await,
-        "delayed predecessor",
-    )?;
+    ensure!(
+        apply(h, &source, &old).await? == old_receipt,
+        "delayed predecessor changed its immutable receipt"
+    );
+    ensure!(
+        resolve(h, &source, &old).await?.is_none(),
+        "predecessor target remained live after salt rotation"
+    );
     ensure!(
         resolve(h, &source, &new)
             .await?
@@ -228,15 +236,14 @@ async fn supersede(h: &Harness) -> Result<usize> {
 async fn revoke(h: &Harness) -> Result<usize> {
     let source = core("did:web:station-revoke.example")?;
     let active = active("registration_revoked_0000000001", "provider-delayed", None)?;
+    let original = apply(h, &source, &active).await?;
     let revoked = revoked(&active)?;
     let tombstone = apply(h, &source, &revoked).await?;
     receipt(&tombstone, &revoked, &source, &h.gateway, "")?;
-    must_conflict(
-        h.store
-            .apply(source.clone(), h.gateway.clone(), active.clone())
-            .await,
-        "active after tombstone",
-    )?;
+    ensure!(
+        apply(h, &source, &active).await? == original,
+        "delayed active changed its historical receipt"
+    );
     ensure!(resolve(h, &source, &active).await?.is_none());
     ensure!(
         serde_json::to_vec(&tombstone)? == serde_json::to_vec(&apply(h, &source, &revoked).await?)?
@@ -256,7 +263,6 @@ async fn identities(h: &Harness) -> Result<usize> {
             &h.gateway,
             &req,
             &SigningKey::from_bytes(&[23; 32]),
-            "wrong-source"
         )
         .await?
             == StatusCode::UNAUTHORIZED
@@ -268,7 +274,6 @@ async fn identities(h: &Harness) -> Result<usize> {
             &wrong_gateway,
             &req,
             &SigningKey::from_bytes(&SOURCE_SEED),
-            "wrong-destination"
         )
         .await?
             == StatusCode::FORBIDDEN
@@ -334,7 +339,6 @@ async fn apply(
         &h.gateway,
         request,
         &SigningKey::from_bytes(&SOURCE_SEED),
-        &format!("cotest-{}", Uuid::new_v4().simple()),
     )
     .await?;
     let status = response.status_code;
@@ -402,9 +406,8 @@ async fn http_status(
     destination: &DidCoreId,
     req: &PushRegistrationHandoffRequestBody,
     signing: &SigningKey,
-    idempotency: &str,
 ) -> Result<StatusCode> {
-    signed_http_response(h, source, destination, req, signing, idempotency)
+    signed_http_response(h, source, destination, req, signing)
         .await?
         .status_code
         .ok_or_else(|| anyhow!("HTTP status missing"))
@@ -416,11 +419,14 @@ async fn signed_http_response(
     destination: &DidCoreId,
     req: &PushRegistrationHandoffRequestBody,
     signing: &SigningKey,
-    idempotency: &str,
 ) -> Result<salvo::Response> {
     let expected = SigningKey::from_bytes(&SOURCE_SEED);
     let mut principal = NotifyServicePrincipalConfig::default();
-    principal.signature_verification_method = Some(format!("{}#push", source.as_str()));
+    principal.signature_verification_method = Some(format!(
+        "{}#push",
+        source.as_str().replacen("ak:did_core:", "did:", 1)
+    ));
+    principal.service_kind = Some("station".to_owned());
     principal.signature_public_key_hex = Some(hex::encode(expected.verifying_key().to_bytes()));
     let mut auth = NotifyAuthConfig::default();
     auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
@@ -429,6 +435,9 @@ async fn signed_http_response(
     auth.service_principals = HashMap::from([(source.as_str().to_owned(), principal)]);
     let mut state = AppState::new(Arc::new(PushkinRegistry::new(HashMap::new())));
     state.notify_auth = auth;
+    let resolution = gateway_resolution();
+    state.public_base_url = resolution.projection().unwrap().base_url;
+    state.gateway_service_resolution = Some(Arc::new(resolution));
     state.notify_nonce_store = Some(Arc::new(NonceStore::memory(Duration::from_secs(300))));
     state.registration_handoff = Some(h.store.clone());
     let service = salvo::Service::new(build_router(Arc::new(state)));
@@ -441,10 +450,8 @@ async fn signed_http_response(
         authority: "127.0.0.1".to_owned(),
         path: "/_arkret/edge/push/registrations/apply".to_owned(),
         headers: vec![
-
             ("source-service-id".into(), source.as_str().into()),
             ("destination-service-id".into(), destination.as_str().into()),
-            ("idempotency-key".into(), idempotency.into()),
             ("content-digest".into(), digest.clone()),
         ],
         body_digest: Some(digest.clone()),
@@ -452,16 +459,18 @@ async fn signed_http_response(
     let signed = sign_http_message_for_scenario(
         &parts,
         HttpSignatureScenario::ServiceToServiceV1,
-        &["content-digest", "idempotency-key"],
+        &["content-digest"],
         "sig1",
-        &format!("{}#push", source.as_str()),
+        &format!(
+            "{}#push",
+            source.as_str().replacen("ak:did_core:", "did:", 1)
+        ),
         now()?,
         signing,
     )?;
     Ok(TestClient::post(url)
         .add_header(SOURCE_SERVICE_ID_HEADER, source.as_str(), true)
         .add_header(DESTINATION_SERVICE_ID_HEADER, destination.as_str(), true)
-        .add_header("Idempotency-Key", idempotency, true)
         .add_header("Content-Digest", digest, true)
         .add_header("Signature-Input", signed.signature_input_header, true)
         .add_header("Signature", signed.signature_header, true)
@@ -576,6 +585,58 @@ fn c(name: &str, steps: &[&str], variants: &[&str], expected: &str) -> Case {
         expected: expected.into(),
     }
 }
+fn gateway_resolution() -> arkret_models_identity::AuthenticatedServiceResolution {
+    use arkret_models_identity::{
+        DidBindingEvidenceKind, DidBindingEvidenceReceipt, DidDocument,
+        ResolutionMethodEvidenceBoundary, ResolutionMethodHistoryEvidence,
+    };
+
+    let did = arkret_wire::Did::new("did:web:gateway.example").unwrap();
+    let document: DidDocument = serde_json::from_value(json!({
+        "@context": ["https://www.w3.org/ns/did/v1"],
+        "id": did,
+        "verificationMethod": [{
+            "id": "did:web:gateway.example#receipt",
+            "controller": "did:web:gateway.example",
+            "type": "Multikey",
+            "publicKeyMultibase": "z6MkvDqGT54cXesYGvABpF1UapVNwjCqRcafi4Px6Thv5T3Z"
+        }],
+        "authentication": ["did:web:gateway.example#receipt"],
+        "assertionMethod": ["did:web:gateway.example#receipt"],
+        "service": [{
+            "id": "did:web:gateway.example#gateway",
+            "type": "ArkretService",
+            "service_kind": "push_gateway",
+            "serviceEndpoint": "https://gateway.example/"
+        }]
+    }))
+    .unwrap();
+    let digest = arkret_models_identity::normalized_did_document_digest(&document).unwrap();
+    let version = format!(
+        "synthetic-jcs-sha256:{}",
+        digest.as_str().trim_start_matches("sha256:")
+    );
+    arkret_models_identity::AuthenticatedServiceResolution {
+        service_id: arkret_wire::project_did_to_core_id(&did).unwrap(),
+        service_kind: arkret_wire::ServiceKind::PushGateway.as_str().to_owned(),
+        method_history_evidence: ResolutionMethodHistoryEvidence::DidWebDocument {
+            boundary: ResolutionMethodEvidenceBoundary {
+                from_method_history_head: digest.to_string(),
+                from_version_id: version.clone(),
+                to_method_history_head: digest.to_string(),
+                to_version_id: version,
+            },
+            evidence: DidBindingEvidenceReceipt {
+                kind: DidBindingEvidenceKind::AkDidBindingEvidenceV1,
+                method: "web".to_owned(),
+                document_digest: digest,
+                method_proofs: Vec::new(),
+            },
+        },
+        normalized_did_document: document,
+    }
+}
+
 fn expected() -> Vec<Case> {
     vec![
         c(
@@ -610,6 +671,7 @@ fn expected() -> Vec<Case> {
         c(
             "revoke_wins_over_delayed_install",
             &[
+                "install_registration_0001",
                 "commit_revoked_tombstone_for_registration_0001",
                 "deliver_delayed_active_body_for_registration_0001",
             ],
@@ -664,10 +726,16 @@ mod tests {
         assert!(r.cases.iter().all(|c| c.assertions > 0));
     }
 
+    /// Gating: Gateway acceptance requires the durable PostgreSQL retry ledger.
+    /// Tier: live
     #[tokio::test]
+    #[ignore = "requires real PostgreSQL via COTEST_FLORIA_HANDOFF_DATABASE_URL"]
     async fn notify_unknown_target_expands_formal_fixture_across_all_devices() {
         let operation = "ak.edge.push.command.notify.v1";
-        assert_eq!(operation, arkret_wire::ServiceOperationId::EDGE_PUSH_COMMAND_NOTIFY_V1);
+        assert_eq!(
+            operation,
+            arkret_wire::ServiceOperationId::EDGE_PUSH_COMMAND_NOTIFY_V1
+        );
         let fixture: serde_json::Value =
             serde_json::from_slice(&std::fs::read(fixture_path()).unwrap()).unwrap();
         let request: PushNotifyRequestBody =
@@ -686,9 +754,12 @@ mod tests {
         let gateway = core(GATEWAY_DID).unwrap();
         let signing = SigningKey::from_bytes(&SOURCE_SEED);
         let mut principal = NotifyServicePrincipalConfig::default();
-        principal.signature_verification_method = Some(format!("{}#push", source.as_str()));
+        principal.signature_verification_method = Some(format!(
+            "{}#push",
+            source.as_str().replacen("ak:did_core:", "did:", 1)
+        ));
         principal.signature_public_key_hex = Some(hex::encode(signing.verifying_key().to_bytes()));
-        principal.service_kind = Some("principal".to_owned());
+        principal.service_kind = Some("station".to_owned());
         let mut auth = NotifyAuthConfig::default();
         auth.gateway_service_did = Some(GATEWAY_DID.to_owned());
         auth.require_message_signatures = true;
@@ -697,10 +768,24 @@ mod tests {
         auth.service_principals = HashMap::from([(source.as_str().to_owned(), principal)]);
         let mut state = AppState::new(Arc::new(PushkinRegistry::new(HashMap::new())));
         state.notify_auth = auth;
+        state.notify_retry_queue = Some(Arc::new(
+            floria::retry_queue::RetryQueue::postgres(
+                Default::default(),
+                std::env::var(DATABASE_URL_ENV).unwrap(),
+                gateway.to_string(),
+                floria::retry_queue::RetryQueueCipher::new(&[13; 32]),
+            )
+            .await
+            .unwrap(),
+        ));
+        let resolution = gateway_resolution();
+        state.public_base_url = resolution.projection().unwrap().base_url;
+        state.gateway_service_resolution = Some(Arc::new(resolution));
         state.notify_nonce_store = Some(Arc::new(NonceStore::memory(Duration::from_secs(300))));
         let service = salvo::Service::new(build_router(Arc::new(state)));
         let body = arkret_canonical::canonical::canonical_json_bytes(&request).unwrap();
         let digest = ContentDigest::compute(&body, ContentDigestAlgorithm::Sha256).wire_value;
+        let key = Uuid::new_v4().to_string();
         let url = "http://127.0.0.1/_arkret/edge/push/notify";
         let parts = SignedRequestParts {
             method: "POST".to_owned(),
@@ -708,10 +793,9 @@ mod tests {
             authority: "127.0.0.1".to_owned(),
             path: "/_arkret/edge/push/notify".to_owned(),
             headers: vec![
-
                 ("source-service-id".into(), source.as_str().into()),
                 ("destination-service-id".into(), gateway.as_str().into()),
-                ("idempotency-key".into(), "unknown-target-fixture".into()),
+                ("idempotency-key".into(), key.clone()),
                 ("content-digest".into(), digest.clone()),
             ],
             body_digest: Some(digest.clone()),
@@ -721,7 +805,10 @@ mod tests {
             HttpSignatureScenario::ServiceToServiceV1,
             &["content-digest", "idempotency-key"],
             "sig1",
-            &format!("{}#push", source.as_str()),
+            &format!(
+                "{}#push",
+                source.as_str().replacen("ak:did_core:", "did:", 1)
+            ),
             now().unwrap(),
             &signing,
         )
@@ -729,7 +816,7 @@ mod tests {
         let mut response = TestClient::post(url)
             .add_header(SOURCE_SERVICE_ID_HEADER, source.as_str(), true)
             .add_header(DESTINATION_SERVICE_ID_HEADER, gateway.as_str(), true)
-            .add_header("Idempotency-Key", "unknown-target-fixture", true)
+            .add_header("Idempotency-Key", key, true)
             .add_header("Content-Digest", digest, true)
             .add_header("Signature-Input", signed.signature_input_header, true)
             .add_header("Signature", signed.signature_header, true)
@@ -737,7 +824,13 @@ mod tests {
             .body(body)
             .send(&service)
             .await;
-        assert_eq!(response.status_code, Some(StatusCode::OK));
+        if response.status_code != Some(StatusCode::OK) {
+            let status = response.status_code;
+            panic!(
+                "notify failed: {status:?}: {:?}",
+                response.take_string().await
+            );
+        }
         let actual = response
             .take_json::<PushNotifyResponseBody>()
             .await

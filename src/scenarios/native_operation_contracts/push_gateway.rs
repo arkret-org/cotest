@@ -259,6 +259,7 @@ pub(super) async fn run() -> Result<()> {
         let mut cursor = gateway.observations()?["forwarded"].as_array().context("Gateway ingress observations")?.len();
         let push_key = format!("native-push-{}",uuid::Uuid::new_v4().simple());
         let registration = PushRegisterDeviceRequestBody {
+            request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
             device_id:arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
             push_gateway_url:format!("{}/_arkret/edge/push/notify",gateway.server.base_url),
             push_key:arkret_models_integration::PushKey::new(push_key.clone()).map_err(anyhow::Error::msg)?,
@@ -276,6 +277,9 @@ pub(super) async fn run() -> Result<()> {
         receipt(&gateway,&source.station,&request,&accepted)?;
         ensure!(request.registration_id()==&registered.registration_id && request.push_target_id()==&registered.push_target_id && request.device_id()==&registration.device_id,"Gateway request changed the Station-derived registration identity");
         let installed = footprint(&source.station,&gateway).await?;
+        let recovered = source.controller.sdk().push_register_device(&registration).await?;
+        ensure!(recovered==registered && record_forwarded(&gateway,&mut cursor)?.is_empty() && footprint(&source.station,&gateway).await?==installed,"registration retry changed installation or contacted Gateway");
+        ensure!(apply[0]["request"].get("request_id").is_none(),"Station forwarded the client intent ID to Gateway");
         let source_client = client(&source.station,&gateway)?;
         wait_for_fresh_transport_signature().await;
         let replay = source_client.push_apply_registration(&request,source.station.service_id(),&gateway.identity.service_id).await?;
@@ -314,15 +318,15 @@ pub(super) async fn run() -> Result<()> {
         let revoke_exchange = record_forwarded(&gateway,&mut cursor)?;
         receipt(&gateway,&source.station,&revoked,&revoked_response)?;
         let after_revoke = footprint(&source.station,&gateway).await?;
-        let revive_error = source_client.push_apply_registration(&request,source.station.service_id(),&gateway.identity.service_id).await.err().context("revoked registration was revived by its old active request")?;
+        let historical = source_client.push_apply_registration(&request,source.station.service_id(),&gateway.identity.service_id).await?;
         let revive_exchange = record_forwarded(&gateway,&mut cursor)?;
         let after_revive = footprint(&source.station,&gateway).await?;
-        ensure!(revive_exchange.len()==1 && revive_exchange[0]["status"]==409 && revive_exchange[0]["response"]["type"]=="https://arkret.org/problems/duplicate_conflict" && after_revoke==after_revive,"terminal revoke did not preserve its zero-write active replay refusal");
+        ensure!(revive_exchange.len()==1 && revive_exchange[0]["status"]==200 && historical==accepted && after_revoke==after_revive,"active replay must recover only the immutable receipt after terminal revoke");
         let revoked_notify = source_client.push_notify(&notify,&format!("revoked-{notify_key}"),source.station.service_id(),&gateway.identity.service_id).await?;
         let revoked_notify_exchange = record_forwarded(&gateway,&mut cursor)?;
         ensure!(revoked_notify.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::rejected(registration.device_id.clone(),arkret_models_integration::PushNotifyReasonCode::PushTargetUnknown,None)] && gateway.observations()?["provider"]["provider_received"]==provider_after_notify["provider_received"] && after_revoke==footprint(&source.station,&gateway).await?,"revoked target was dispatched or mutated durable facts");
         ensure!(initial["canonical_events"]==after_revive["canonical_events"] && initial["stream_commits"]==after_revive["stream_commits"],"service-local push effects changed canonical governance originals");
-        Ok::<_,anyhow::Error>(json!({"source_station":source.station.service_id(),"other_station":wrong.station.service_id(),"device":registration.device_id,"registration":registration,"registered":registered,"initial":initial,"apply":apply,"accepted_request":request,"accepted":accepted,"installed":installed,"replay":replay,"replay_exchange":replay_exchange,"after_replay":after_replay,"changed_error":changed_error.to_string(),"changed_exchange":changed_exchange,"after_changed":after_changed,"notify":notify,"notify_key":notify_key,"notified":notified,"notify_exchange":notify_exchange,"after_notify":after_notify,"provider_after_notify":provider_after_notify,"duplicate":duplicate,"duplicate_exchange":duplicate_exchange,"provider_after_duplicate":provider_after_duplicate,"wrong_error":wrong_error.to_string(),"wrong_exchange":wrong_exchange,"wrong_before":wrong_before,"wrong_after":wrong_after,"revoked":revoked,"revoked_response":revoked_response,"revoke_exchange":revoke_exchange,"after_revoke":after_revoke,"revive_error":revive_error.to_string(),"revive_exchange":revive_exchange,"after_revive":after_revive,"revoked_notify":revoked_notify,"revoked_notify_exchange":revoked_notify_exchange,"gateway":gateway.observations()?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,wrong.coauth.server.native_process_identity()?,wrong.station.native_process_identity()?,gateway.server.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"source_station":source.station.service_id(),"other_station":wrong.station.service_id(),"device":registration.device_id,"registration":registration,"registered":registered,"initial":initial,"apply":apply,"accepted_request":request,"accepted":accepted,"installed":installed,"replay":replay,"replay_exchange":replay_exchange,"after_replay":after_replay,"changed_error":changed_error.to_string(),"changed_exchange":changed_exchange,"after_changed":after_changed,"notify":notify,"notify_key":notify_key,"notified":notified,"notify_exchange":notify_exchange,"after_notify":after_notify,"provider_after_notify":provider_after_notify,"duplicate":duplicate,"duplicate_exchange":duplicate_exchange,"provider_after_duplicate":provider_after_duplicate,"wrong_error":wrong_error.to_string(),"wrong_exchange":wrong_exchange,"wrong_before":wrong_before,"wrong_after":wrong_after,"revoked":revoked,"revoked_response":revoked_response,"revoke_exchange":revoke_exchange,"after_revoke":after_revoke,"historical_receipt":historical,"revive_exchange":revive_exchange,"after_revive":after_revive,"revoked_notify":revoked_notify,"revoked_notify_exchange":revoked_notify_exchange,"gateway":gateway.observations()?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,wrong.coauth.server.native_process_identity()?,wrong.station.native_process_identity()?,gateway.server.native_process_identity()?]}))
     }).await;
     retain_attempt("push-gateway", &observations)?;
     let mut artifact = result?;

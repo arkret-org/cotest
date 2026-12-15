@@ -342,7 +342,8 @@ impl RecorderService {
             Component::Header("idempotency-key".into()),
         ];
         let now = chrono::Utc::now().timestamp();
-        let nonce = arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
+        let nonce = arkret_signatures::http_signature::fresh_transport_nonce()
+            .expect("transport randomness");
         let input = format!(
             "{};created={now};expires={};nonce=\"{nonce}\";keyid=\"{}\";alg=\"ed25519\"",
             format_signature_input_component_list("sig1", &covered)?,
@@ -539,12 +540,12 @@ pub(crate) async fn installation_request_for_package(
         "actor_policy":{"ghost_actor_mode":"policy_declared"},"e2ee_policy":{"mls_join_allowed":false},"widget_policy":{"widget_allowed":false},
         "registration_event":registration,"capability_grant_events":[grant]
     }))?;
-    let preview: AppletInstallPreviewResponseBody = serde_json::from_value(
+    let preview: AppletInstallPrepareResponseBody = serde_json::from_value(
         expect_json(
             member
                 .client
                 .post("/_arkret/self/applets/install/prepare")
-                .json(&AppletInstallPreviewRequestBody {
+                .json(&AppletInstallPrepareRequestBody {
                     applet_package: package.clone(),
                     authoring_request_basis: basis.clone(),
                 }),

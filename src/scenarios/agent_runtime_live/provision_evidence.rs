@@ -61,7 +61,8 @@ impl ProvisionEvidence {
     pub(super) async fn reject_key_scope_expansion(
         &mut self,
         controller: &TestActorClient,
-        request: &arkret_models_collaboration::agent_scope::AgentKeyPairRequestBody,
+        original: &Event,
+        claim: &arkret_wire::AgentRuntimeKeyClaim,
         authorization: &AgentKeyAuthorizePayload,
         method: &DidUrl,
         seed: [u8; 32],
@@ -82,7 +83,6 @@ impl ProvisionEvidence {
                 }))?),
                 _ => payload.agent_key_scope.constraints.clear(),
             }
-            let original = &request.authorize_event.event;
             let event = sign(
                 arkret_event_draft::build_agent_key_authorize_intent(
                     &payload,
@@ -99,58 +99,33 @@ impl ProvisionEvidence {
                 method,
                 seed,
             )?;
-            let mut rejected = request.clone();
-            rejected.authorize_event = arkret_wire::EventAdmissionSubmission::new(event);
-            if label == "wider_action" {
-                let before = self.snapshot().await?;
-                let response = controller
-                    .post("/_arkret/self/events")
-                    .canonical_json(&rejected.authorize_event)?
-                    .send()
-                    .await?;
-                let status = response.status();
-                let problem: arkret_wire::Problem = response.json().await?;
-                ensure!(
-                    status.is_client_error() && problem.error_code().is_some(),
-                    "direct key authorize bypassed its public admission gate: {}: {}",
-                    problem.code(),
-                    problem.detail
-                );
-                ensure!(
-                    self.snapshot().await? == before,
-                    "direct key authorization changed accepting or Agent state"
-                );
-                println!(
-                    "[agent-provision-scope] direct_key_authorize_rejected={} full_footprint_unchanged=1",
-                    problem.code()
-                );
-                self.scope_assertions += 1;
-            }
+            let rejected = arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
+                event,
+                claim.clone(),
+            );
             let before = self.snapshot().await?;
-            let problem = crate::harness::expect_api_error(
-                controller
-                    .post("/_arkret/gate/account/agent-key-pair")
-                    .header(
-                        "idempotency-key",
-                        rejected.authorize_event.event.event_id.as_str(),
-                    )
-                    .canonical_json(&rejected)?,
-                StatusCode::BAD_REQUEST,
-                "param_invalid",
-            )
-            .await?;
+            let response = controller
+                .post("/_arkret/self/events")
+                .canonical_json(&rejected)?
+                .send()
+                .await?;
+            let status = response.status();
+            let problem: arkret_wire::Problem = response.json().await?;
             ensure!(
-                problem
-                    .detail
-                    .contains("within the provisioned requested_scope"),
-                "{label} did not reach the provision ceiling: {}",
+                status.is_client_error() && problem.error_code().is_some(),
+                "{label} bypassed direct key authorize admission gate: {}: {}",
+                problem.code(),
                 problem.detail
             );
             ensure!(
                 self.snapshot().await? == before,
                 "{label} changed accepting or Agent state"
             );
-            self.scope_assertions += 2;
+            println!(
+                "[agent-provision-scope] direct_key_authorize_rejected={label}:{} full_footprint_unchanged=1",
+                problem.code()
+            );
+            self.scope_assertions += if label == "wider_action" { 3 } else { 2 };
         }
         Ok(())
     }
@@ -636,7 +611,9 @@ impl ProvisionEvidence {
         let local_id = format!("genesis-claim-collision-{}", unique_uuid7());
         let root_seed = arkret_canonical::sha256_bytes(local_id.as_bytes());
         let public = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-            SigningKey::from_bytes(&root_seed).verifying_key().as_bytes(),
+            SigningKey::from_bytes(&root_seed)
+                .verifying_key()
+                .as_bytes(),
         );
         let did = Did::new(format!("did:key:{public}"))?;
         let head = arkret_canonical::sha256_digest(did.as_str().as_bytes());
@@ -851,9 +828,12 @@ impl ProvisionEvidence {
             "provision completion rewrote the accepted genesis lifecycle cut"
         );
         self.forward_assertions += 1;
-        ensure!(outcome.agent_account_id.principal_id == outcome.agent_id
-            && outcome.agent_account_id.station_id == outcome.controller_account_id.station_id
-            && !outcome.station_base_url.is_empty() && !outcome.auth_base_url.is_empty());
+        ensure!(
+            outcome.agent_account_id.principal_id == outcome.agent_id
+                && outcome.agent_account_id.station_id == outcome.controller_account_id.station_id
+                && !outcome.station_base_url.is_empty()
+                && !outcome.auth_base_url.is_empty()
+        );
         self.forward_assertions += 1;
         let view: arkret_models_collaboration::agent_operations::AgentView =
             serde_json::from_value(
@@ -895,8 +875,18 @@ impl ProvisionEvidence {
         )?;
         ensure!(
             original.provision_event.event.payload["requested_scope_digest"] == json!(scope_digest)
-                && original.provision_event.event.payload.get("controller_authorization_ref").is_none()
-                && view.key_state.as_ref().context("controller-private key state")?.principal_control_realm_id == outcome.principal_control_realm_id,
+                && original
+                    .provision_event
+                    .event
+                    .payload
+                    .get("controller_authorization_ref")
+                    .is_none()
+                && view
+                    .key_state
+                    .as_ref()
+                    .context("controller-private key state")?
+                    .principal_control_realm_id
+                    == outcome.principal_control_realm_id,
             "controller scope or Agent PCR differs from the provision"
         );
         let before = self.snapshot().await?;

@@ -194,7 +194,9 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         ensure!(restored.epoch()==1 && restored.group_id()==group_id,"recipient durable snapshot did not restore the accepted group");
         bob.client.post("/_arkret/self/device-messages/ack").json(&DeviceMessagesAcknowledgementRequestBody { acknowledgement_token:ack }).send().await?.error_for_status()?;
         phase.mark("keypackage_consume", line!());
-        let receipt=RecipientMlsDurableReceipt { domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_id:claim_request.claim_request_id.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_group_id:group_id.clone(),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
+        let receipt=RecipientMlsDurableReceipt {
+            claim_id: claim.claim_id.clone().parse()?,
+ domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_id:claim_request.claim_request_id.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_group_id:group_id.clone(),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
         let signer=bob.mls_identity()?;
         let consume=signer.signed_key_packages_consume_request(claim.claim_id.clone().parse()?,signer.sign_recipient_mls_durable_receipt(receipt)?)?;
         let consumed=expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?;
@@ -271,9 +273,9 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         .validate_shape()
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        consumed.consume_receipt.claim_id == request.claim_id
+        consumed.consume_receipt.recipient_durable_receipt.claim_id == request.claim_id
             && serde_json::to_value(&consumed.consume_receipt.recipient_durable_receipt)?
-                == serde_json::to_value(&request.recipient_durable_receipt)?
+                == serde_json::to_value(&request)?
             && consumed.consume_receipt.request_digest.as_str()
                 == keypackages_consume_request_digest(&request)?,
         "native consume receipt changed its exact request"

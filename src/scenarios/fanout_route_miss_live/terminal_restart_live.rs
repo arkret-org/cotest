@@ -499,9 +499,7 @@ pub async fn departure_survives_restart(ban: bool) -> Result<()> {
             .context("Realm lifecycle rows")?
             .iter()
             .all(|row| {
-                row["realm_id"] != fixture.realm
-                    || (row["state_family"] != "realm_tombstone"
-                        && row["state_family"] != "realm_destroy")
+                row["realm_id"] != fixture.realm || row["state_family"] != "realm_tombstone"
             }),
         "departure forged a Realm terminal projection"
     );

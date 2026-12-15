@@ -316,7 +316,6 @@ impl ConsentCallContext {
                 realm.as_str(),
                 EventKind::MlsGenesis.as_str(),
                 canonical(serde_json::to_value(arkret::MlsGenesisPayload {
-                    encryption_backup_strategy: None,
                     cipher_suite: arkret::NonEmptyString::new(ACTIVE_SUITE.to_owned())
                         .map_err(anyhow::Error::msg)?,
                     group_info_ref: arkret_wire::BlobRef::new(

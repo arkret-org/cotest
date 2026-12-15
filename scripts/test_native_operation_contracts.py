@@ -606,7 +606,7 @@ def push_gateway_component_fixture():
     revoked = {field:request[field] for field in ("registration_id","push_target_id","device_id")} | {"state":"revoked"}
     revoked_response = response(revoked)
     terminal = copy.deepcopy(installed)
-    terminal["gateway_registrations"][0].update(state="revoked",route_ciphertext=None,receipt_json=json.dumps(revoked_response["receipt"]))
+    terminal["gateway_registrations"][0].update(state="revoked",route_ciphertext=None,revocation_receipt_json=json.dumps(revoked_response["receipt"]))
     changed = copy.deepcopy(request)
     changed["push_key"] = "different-provider-token"
     problem = {"type":"https://arkret.org/problems/duplicate_conflict","status":409}
@@ -614,7 +614,8 @@ def push_gateway_component_fixture():
     rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"device_id":device,"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     value = {"source_station":source,"other_station":other,"device":device,"gateway":gateway,
              "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("registration_id","push_target_id")},
-             "registration":{key:request[key] for key in ("device_id","push_key","app_id")},"initial":initial,"installed":installed,
+             "historical_receipt":copy.deepcopy(accepted),
+             "registration":{key:request[key] for key in ("device_id","push_key","app_id")}|{"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
              "after_replay":copy.deepcopy(installed),"after_changed":copy.deepcopy(installed),"after_notify":copy.deepcopy(installed),
              "replay":copy.deepcopy(accepted),"notify":notify,"notified":notified,"duplicate":copy.deepcopy(notified),"notify_key":"component-notify-key",
              "provider_after_notify":copy.deepcopy(provider),"provider_after_duplicate":copy.deepcopy(provider),
@@ -645,7 +646,7 @@ def push_gateway_component_fixture():
     actual("duplicate_exchange",wakeup,notify,notified)
     actual("wrong_exchange",wakeup,notify,denied,401,other)
     actual("revoke_exchange",apply,revoked,revoked_response)
-    actual("revive_exchange",apply,request,problem,409)
+    actual("revive_exchange",apply,request,accepted)
     actual("revoked_notify_exchange",wakeup,notify,rejected)
     return value
 

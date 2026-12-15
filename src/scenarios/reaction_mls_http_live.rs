@@ -200,7 +200,6 @@ async fn genesis(
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
-        encryption_backup_strategy: None,
         cipher_suite: arkret_wire::NonEmptyString::new(lifecycle::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::from_bytes(&info),
@@ -262,7 +261,7 @@ fn tag(
         &root,
         &arkret_mls::exporter_kdf::ReactionRoutingKeyContext {
             effective_scope: scope.clone(),
-            target_ref: target.clone(),
+            target_ref: arkret_wire::MessageId::from_event_id(target),
             routing_window: window(at)?,
         },
     )?;
@@ -320,7 +319,7 @@ async fn seal(
         domain.reference.clone(),
         group.local_content_sender_domain()?,
         arkret::EventContentRoutingContext::Reaction {
-            target_ref: domain.target.clone(),
+            target_ref: arkret_wire::MessageId::from_event_id(domain.target),
             routing_window: window(domain.at)?,
             routing_tag: key,
         },

@@ -647,9 +647,7 @@ async fn run(
     ensure!(sibling.device_id != controller.client.device_id);
     let verifier = agent.runtime_key.verifying_key();
     let opened = heap_future(|| {
-        recover_on_new_device(
-            &sibling, &recovered, &mnemonic, producer, None, None, &verifier,
-        )
+        recover_on_new_device(&sibling, &recovered, &mnemonic, producer, None, &verifier)
     })
     .await?;
     ensure!(

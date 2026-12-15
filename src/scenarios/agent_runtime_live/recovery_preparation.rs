@@ -65,7 +65,7 @@ async fn exercise(
         )?);
     }
     let paired = crate::harness::heap_future(|| {
-        AgentRuntimeSession::establish_with_bootstrap(
+        AgentRuntimeSession::establish_direct_paired(
             station,
             &issuer,
             (&deployment.controller, &deployment.account),
@@ -107,35 +107,28 @@ async fn exercise(
         Some(approved),
     )
     .await?;
-    let event = &material.body.authorize_event.event;
-    let response: AgentKeyPairResponseBody = serde_json::from_value(
+    let event = &material.submission.event;
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             deployment
                 .controller
-                .authorize(station.http().post(format!(
-                    "{}/_arkret/gate/account/agent-key-pair",
-                    deployment.coauth.base_url()
-                )))
-                .header("Idempotency-Key", event.event_id.as_str())
+                .post("/_arkret/self/events")
                 .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(&material.body)?),
+                .body(arkret_canonical::canonical_json_bytes(
+                    &material.submission,
+                )?),
             StatusCode::OK,
         )
         .await?,
     )?;
-    ensure!(response.authorize_event_ref == event.event_id);
-    wait_for_activation(
-        station,
-        &material.bootstrap,
-        &material.bootstrap.pairing_code,
-        &first.agent_account.principal_id,
-        &response.authorize_event_ref,
-    )
-    .await?;
+    let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
+        bail!("replacement ak.agent.key.authorize was not accepted: {outcome:?}");
+    };
+    ensure!(commit.event_ref == event.event_id);
     let payload = AgentKeyAuthorizePayload::try_from(event)?;
     coauth_session_evidence::wait_for_issuer_authorization(
         &deployment.coauth.pg.connect_url,
-        &response.authorize_event_ref,
+        &commit.event_ref,
     )
     .await
     .context("issuer observed the replacement authorization through the native handoff")?;
@@ -151,7 +144,7 @@ async fn exercise(
             deployment.coauth.base_url(),
             &deployment.coauth.pg.connect_url,
             &first.agent_account.principal_id,
-            &response.authorize_event_ref,
+            &commit.event_ref,
             &payload.verification_method,
             &material.key,
             operations,

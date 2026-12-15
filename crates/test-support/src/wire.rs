@@ -404,29 +404,16 @@ mod realm_actor_fixture_tests {
             canonical::DigestSuite::Sha256,
             [41; 32],
         ));
-        let mut basis = json!({"schema":if ghost {arkret::AppletGhostAuthoringRequestBasis::SCHEMA}else{arkret::AppletBotAuthoringRequestBasis::SCHEMA},
-            "purpose":if ghost {"provision_ghost"}else{"provision_bot"},"target_station_id":station_id,
+        let request_id = "ak:request:01904100-0000-7000-8000-aaaaaaaaaaaa";
+        let basis = json!({"schema":arkret::AppletBotAuthoringRequestBasis::SCHEMA,
+            "purpose":"provision_bot","target_station_id":station_id,
             "applet_id":package.applet_id,"service_id":service,"effective_scope":{"kind":"realm","realm_id":realm},
             "registration_event_ref":arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[42;32]),
             "authorization_ref":arkret_wire::GrantId::from_event_id(&arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[43;32])),
-            "registration_epoch_evidence":evidence,"package_digest":package.package_digest});
-        let request_id = "ak:request:01904100-0000-7000-8000-aaaaaaaaaaaa";
-        if ghost {
-            basis["external_ref"] =
-                json!({"protocol":"bridge","instance_id":"fixture","external_id":"external-user"});
-        } else {
-            basis["request_id"] = json!(request_id);
-        }
+            "registration_epoch_evidence":evidence,"package_digest":package.package_digest,
+            "request_id":request_id});
         let now = canonical::normalize_timestamp_canonical(Utc::now());
-        let request = if ghost {
-            arkret::AppletManagedActorAuthoringRequest::sign_ghost(
-                serde_json::from_value(basis).unwrap(),
-                station_id.clone(),
-                now,
-                now + chrono::Duration::minutes(5),
-                &signer,
-            )
-        } else {
+        let mut request = json!(
             arkret::AppletManagedActorAuthoringRequest::sign_bot(
                 serde_json::from_value(basis).unwrap(),
                 station_id.clone(),
@@ -434,8 +421,19 @@ mod realm_actor_fixture_tests {
                 now + chrono::Duration::minutes(5),
                 &signer,
             )
+            .unwrap()
+        );
+        if ghost {
+            request["purpose"] = json!("provision_ghost");
+            request["basis"]["purpose"] = json!("provision_ghost");
+            request["basis"]["schema"] = json!("ak.schema.applet_ghost_authoring_request_basis.v1");
+            request["basis"]
+                .as_object_mut()
+                .unwrap()
+                .remove("request_id");
+            request["basis"]["external_ref"] =
+                json!({"protocol":"bridge","instance_id":"fixture","external_id":"external-user"});
         }
-        .unwrap();
         json!({"authoring_request":request,"applet_package":package,"inception":inception(31,33,61),
             "control_seed_b64url":canonical::base64url_encode([33;32]),"request_id":request_id,
             "content_backup_private_key_b64url":canonical::base64url_encode([61;32]),

@@ -1185,7 +1185,7 @@ impl TestActorClient {
     /// `read-receipts.md` §6.6 keeps this Event off the shared Realm timeline:
     /// the device authors and signs the complete cursor, submits it through
     /// `ak.self.actor_private_events.command.submit.v1`
-    /// (`POST /_arkret/self/read-cursors`, service-http-binding.md), and the
+    /// (`POST /_arkret/self/actor-private-events`, service-http-binding.md), and the
     /// service forwards those exact bytes without rebuilding or re-signing
     /// them. Submitting through the shared Realm surface instead would test a
     /// path the cursor is defined not to take.

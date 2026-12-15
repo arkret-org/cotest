@@ -967,6 +967,8 @@ async fn run_lifecycle(
     let bob_signer = bob.mls_identity()?;
     let consume = |welcome_digest: arkret_wire::Hash, mls_epoch: u64| -> Result<_> {
         let receipt = arkret_models_crypto::RecipientMlsDurableReceipt {
+            claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
+
             domain: arkret_wire::NonEmptyString::new(
                 arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1.to_owned(),
             )
@@ -1040,7 +1042,12 @@ async fn run_lifecycle(
     let outcome: arkret_models_crypto::KeyPackagesConsumeResponseBody =
         serde_json::from_slice(&consumed)?;
     ensure!(
-        outcome.consume_receipt.claim_id.as_str() == claim.claim_id,
+        outcome
+            .consume_receipt
+            .recipient_durable_receipt
+            .claim_id
+            .as_str()
+            == claim.claim_id,
         "the consume receipt names another claim"
     );
     let (status, replayed) = post_bytes_at(
@@ -1235,11 +1242,11 @@ pub(crate) async fn assert_closed_upload_boundary(
         negatives.push(("invalid_signature_algorithm".to_owned(), candidate));
     }
     let mut candidate = original.clone();
-    candidate["endpoint_signature"]
-        .as_object_mut()
-        .unwrap()
-        .remove("signature_algorithm");
-    negatives.push(("missing_signature_algorithm".to_owned(), candidate));
+    candidate["endpoint_signature"]["signature_algorithm"] = json!("Ed25519");
+    negatives.push(("redundant_signature_algorithm".to_owned(), candidate));
+    let mut candidate = original.clone();
+    candidate["principal_id"] = json!(upload.actor_id.signing_principal_id());
+    negatives.push(("redundant_upload_principal".to_owned(), candidate));
     let mut candidate = original.clone();
     candidate["endpoint_signature"]["signature"] = json!("AA");
     negatives.push(("invalid_signature_bytes".to_owned(), candidate));
@@ -1280,7 +1287,7 @@ pub(crate) async fn assert_closed_upload_boundary(
     negatives.push(("truncated_entries".to_owned(), truncated));
     let mut wrong_station = upload.unsigned();
     wrong_station.actor_id = ActorId::account(AccountId::new(
-        upload.principal_id.clone(),
+        upload.actor_id.signing_principal_id().clone(),
         arkret_wire::DidCoreId::new("ak:did_core:web:another-station.example")?,
     ));
     let signature = arkret_signatures::keypackages::sign_keypackages_upload_request(

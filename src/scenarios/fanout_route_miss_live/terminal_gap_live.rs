@@ -161,9 +161,7 @@ fn no_terminal_label(rows: &Value, realm: &str) -> Result<()> {
             .as_array()
             .context("lifecycle rows")?
             .iter()
-            .all(|row| row["realm_id"] != realm
-                || (row["state_family"] != "realm_tombstone"
-                    && row["state_family"] != "realm_destroy")),
+            .all(|row| row["realm_id"] != realm || row["state_family"] != "realm_tombstone"),
         "departure synthesized Realm terminal state"
     );
     Ok(())

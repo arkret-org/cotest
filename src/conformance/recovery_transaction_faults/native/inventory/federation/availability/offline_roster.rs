@@ -367,7 +367,10 @@ pub(super) async fn run(
         );
         let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
             serde_json::from_slice(&bytes)?;
-        ensure!(result.consume_receipt.claim_id == entry.claim_attestation.claim_id);
+        ensure!(
+            result.consume_receipt.recipient_durable_receipt.claim_id
+                == entry.claim_attestation.claim_id
+        );
         if let Some(first) = &original {
             ensure!(first == &bytes, "consume replay changed the receipt");
         }

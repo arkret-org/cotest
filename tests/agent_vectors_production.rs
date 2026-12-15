@@ -19,7 +19,7 @@ fn agent_genesis_cases_cross_real_http_admission_and_preserve_rejected_state() -
     let reviewed = cotest::conformance::reviewed_agent_production_case_ids();
     assert_eq!(
         cases.len(),
-        96,
+        99,
         "review the complete canonical Agent inventory"
     );
     assert_eq!(reviewed.len(), cases.len());
@@ -71,12 +71,12 @@ fn agent_genesis_cases_cross_real_http_admission_and_preserve_rejected_state() -
         execution
             .cases
             .iter()
-            .any(|case| case.case_id == "agent_runtime_key_binding" && case.assertions == 13)
+            .any(|case| case.case_id == "agent_runtime_key_authorization" && case.assertions == 30)
     );
     assert!(
         !missing
             .iter()
-            .any(|case| case == "agent_runtime_key_binding")
+            .any(|case| case == "agent_runtime_key_authorization")
     );
     assert!(
         execution
@@ -95,17 +95,6 @@ fn agent_genesis_cases_cross_real_http_admission_and_preserve_rejected_state() -
         !missing
             .iter()
             .any(|case| case == "agent_requested_scope_privacy")
-    );
-    assert!(
-        execution
-            .cases
-            .iter()
-            .any(|case| case.case_id == "agent_repairing_supersede" && case.assertions == 8)
-    );
-    assert!(
-        !missing
-            .iter()
-            .any(|case| case == "agent_repairing_supersede")
     );
     assert!(
         execution
@@ -135,13 +124,6 @@ fn agent_genesis_cases_cross_real_http_admission_and_preserve_rejected_state() -
             .iter()
             .any(|case| case == "two_provisions_declaring_one_realm_id_rejected")
     );
-    assert!(
-        execution
-            .cases
-            .iter()
-            .any(|case| case.case_id == "agent_pairing_expiry" && case.assertions == 9)
-    );
-    assert!(!missing.iter().any(|case| case == "agent_pairing_expiry"));
     assert!(execution.cases.iter().all(|case| case.assertions > 0));
     assert!(execution.cases.iter().any(|case| case.case_id
         == "agent_pcr_genesis_same_batch_rejected"
