@@ -10,7 +10,40 @@ use garth::{CursorScope, CursorStore, FileStore};
 
 use super::*;
 
-async fn window(reader: &TestActorClient, stream: &StreamRef) -> Result<RealmStreamWindow> {
+async fn verify_window_audience(
+    expected: &StreamRef,
+    station: &crate::harness::ArkretServer,
+    entry: &arkret_models_collaboration::sync_frames::account_subscribe::SidecarSyncEntry,
+) -> Result<()> {
+    ensure!(&entry.window.stream_ref == expected);
+    let resolution = serde_json::from_value(
+        crate::harness::expect_json(
+            station.http().get(station.url(&format!(
+                "/_arkret/open/services/{}/resolution",
+                station.service_id()
+            ))),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    garth::verify_sidecar_audience_state(
+        entry
+            .audience_state
+            .as_ref()
+            .context("missing current audience")?,
+        expected,
+        station.service_id(),
+        &resolution,
+        None,
+    )?;
+    Ok(())
+}
+
+async fn window(
+    station: &crate::harness::ArkretServer,
+    reader: &TestActorClient,
+    stream: &StreamRef,
+) -> Result<RealmStreamWindow> {
     let request = AccountSubscribeParameters {
         filter: Some(window_filter(stream)),
         ..Default::default()
@@ -24,11 +57,10 @@ async fn window(reader: &TestActorClient, stream: &StreamRef) -> Result<RealmStr
         .frames
         .iter()
         .flat_map(|f| f.sidecar_windows.iter().flatten())
-        .map(|entry| &entry.window)
-        .find(|w| &w.stream_ref == stream)
+        .find(|entry| &entry.window.stream_ref == stream)
         .context("missing selected personal history window")?;
-    ensure!(&window.stream_ref == stream);
-    Ok(window.clone())
+    verify_window_audience(stream, station, window).await?;
+    Ok(window.window.clone())
 }
 
 fn window_filter(stream: &StreamRef) -> AccountFilter {
@@ -68,7 +100,7 @@ async fn websocket_window(
     let next = ws::until(&mut socket, |frame| {
         matches!(frame, WebSocketServerFrame::Data {
         channel_id, payload: WebSocketDataPayload::Account(frame)
-    } if channel_id == channel && frame.realms.as_ref().is_some_and(|r| !r.entries.is_empty()))
+    } if channel_id == channel && frame.sidecar_windows.as_ref().is_some_and(|windows| !windows.is_empty()))
     })
     .await?;
     let WebSocketServerFrame::Data {
@@ -89,6 +121,7 @@ async fn websocket_window(
     else {
         bail!("unexpected private WebSocket streams")
     };
+    verify_window_audience(&expected.stream_ref, station, detail).await?;
     let actual = &detail.window;
     ensure!(
         actual.stream_ref == expected.stream_ref
@@ -195,6 +228,7 @@ async fn resume_after_pcr_change(
     )
     .await?;
     tokio::time::timeout(ws::WAIT, async {
+        let mut refreshed = false;
         loop {
             match ws::next(&mut socket).await? {
                 WebSocketServerFrame::Data {
@@ -204,6 +238,8 @@ async fn resume_after_pcr_change(
                     frame.validate()?;
                     ensure!(frame.realms.is_none());
                     for entry in frame.sidecar_windows.iter().flatten() {
+                        verify_window_audience(target, station, entry).await?;
+                        refreshed = true;
                         ensure!(
                             &entry.window.stream_ref == target
                                 && entry
@@ -221,6 +257,7 @@ async fn resume_after_pcr_change(
                     frame.validate()?;
                     ensure!(frame.interrupt()?.is_none());
                     if frame.kind == AccountSubscribeFrameKind::CatchupComplete {
+                        ensure!(refreshed, "reconnect finished without audience");
                         return Ok::<_, anyhow::Error>(());
                     }
                 }
@@ -247,7 +284,7 @@ async fn original(
     station: &crate::harness::ArkretServer,
     checkpoint_file: &Path,
 ) -> Result<(RealmStateSnapshot, CommittedEventFullView, String)> {
-    let window = window(reader, stream).await?;
+    let window = window(station, reader, stream).await?;
     let basis = window
         .window_start_basis
         .as_ref()
@@ -536,8 +573,8 @@ pub(super) async fn verify(
     };
     let owner = &controller.client;
     // Reserve the first cuts, advance the private stream once, then recover its one-row tail.
-    window(reader, stream).await?;
-    window(owner, stream).await?;
+    window(station, reader, stream).await?;
+    window(station, owner, stream).await?;
     let (message, _) = controller_message(controller, group, add, strand).await?;
     let CommittedEventView::Full(message_original) =
         owner.sdk().committed_event_get(&message.event_id).await?
@@ -643,7 +680,7 @@ pub(super) async fn verify(
 
     // Give the post-update cut a unique Sidecar head before reserving its successor.
     controller_message(controller, group, add, strand).await?;
-    window(owner, stream).await?;
+    window(station, owner, stream).await?;
     controller_message(controller, group, add, strand).await?;
     let (owner_original, ..) = original(
         owner,
@@ -679,6 +716,44 @@ pub(super) async fn verify(
         .sdk()
         .own_station_result_client()?
         .context("missing Agent session")?;
+    let mut request = AccountSubscribeParameters {
+        filter: Some(window_filter(stream)),
+        ..Default::default()
+    };
+    let initial = owner.sdk().account_subscribe_batch(&request).await?;
+    let prior = initial
+        .frames
+        .iter()
+        .flat_map(|f| f.sidecar_windows.iter().flatten())
+        .next()
+        .context("owner initial window")?;
+    verify_window_audience(stream, station, prior).await?;
+    request.after = Some(initial.cursor);
+    request.catchup = Some(true);
+    let resumed = owner.sdk().account_subscribe_batch(&request).await?;
+    let same = resumed
+        .frames
+        .iter()
+        .flat_map(|f| f.sidecar_windows.iter().flatten())
+        .next()
+        .context("owner reconnect window")?;
+    verify_window_audience(stream, station, same).await?;
+    let before = prior.audience_state.as_ref().context("initial audience")?;
+    let reconnected = same
+        .audience_state
+        .as_ref()
+        .context("reconnected audience")?;
+    garth::check_sidecar_audience_successor(before, reconnected)?;
+    ensure!(
+        before.audience_revision == reconnected.audience_revision
+            && before.confirmation_pending == reconnected.confirmation_pending
+    );
+    ensure!(
+        same.window.head_commit_ref == prior.window.head_commit_ref
+            && same.committed_events.is_empty()
+    );
+    request.after = Some(resumed.cursor);
+    request.catchup = Some(false);
     let mut removed = None;
     for membership in ["leave", "join"] {
         let mut payload =
@@ -697,6 +772,34 @@ pub(super) async fn verify(
             &revision,
         )
         .await?;
+        if membership == "leave" {
+            // Only the parent enrollment changed. No Remove or private business Event yet.
+            let changed = owner.sdk().account_subscribe_batch(&request).await?;
+            let next = changed
+                .frames
+                .iter()
+                .flat_map(|f| f.sidecar_windows.iter().flatten())
+                .next()
+                .context("missing audience-only update")?;
+            verify_window_audience(stream, station, next).await?;
+            ensure!(
+                next.window.stream_ref == *stream
+                    && next.window.head_commit_ref == same.window.head_commit_ref
+                    && next.committed_events.is_empty()
+            );
+            let updated = next.audience_state.as_ref().context("updated audience")?;
+            garth::check_sidecar_audience_successor(reconnected, updated)?;
+            ensure!(updated.audience_revision > reconnected.audience_revision);
+            crate::harness::expect_api_error(
+                reader.get("/_arkret/self/account/subscribe").query(&[(
+                    "filter",
+                    arkret_canonical::canonical::canonical_json_string(&window_filter(stream))?,
+                )]),
+                StatusCode::FORBIDDEN,
+                arkret_wire::ErrorCode::CAPABILITY_DENIED,
+            )
+            .await?;
+        }
         if membership == "leave"
             && let Some((runtime, first)) = readmission
         {
@@ -788,7 +891,7 @@ pub(super) async fn verify(
                 || (status == StatusCode::SERVICE_UNAVAILABLE
                     && problem.code() == arkret_wire::ErrorCode::REALM_STATE_SNAPSHOT_UNAVAILABLE)
         );
-        window(reader, stream).await?;
+        window(station, reader, stream).await?;
         controller_message(controller, group, &second.state, strand).await?;
         let mut reopened =
             garth::own_station_results::OwnStationReplica::for_stream(stream.clone());

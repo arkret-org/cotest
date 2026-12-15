@@ -104,7 +104,6 @@ async fn activate_rsvp_mls(client: &TestActorClient, realm_id: &str) -> Result<R
         ratchet_tree_ref: arkret_wire::BlobRef::new(tree_ref)?,
         creator_leaf_authority,
         governance_binding: binding,
-        encryption_backup_strategy: None,
         created_at: chrono::Utc::now(),
     };
     genesis_payload.validate()?;
