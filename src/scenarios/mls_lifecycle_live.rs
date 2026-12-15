@@ -7,8 +7,8 @@
 //! its registered surfaces:
 //!
 //! * Bob publishes KeyPackages whose LeafNode carries the complete ActorId under his device key; an
-//!   entry naming a suite other than the one its bytes declare is refused with
-//!   `unsupported_ciphersuite` and stores nothing.
+//!   entry naming a suite other than the one its bytes declare is refused with `param_invalid` and
+//!   the batch stores nothing.
 //! * Alice's self claim linearizes the `published -> claimed` CAS with its ledger: the exact replay
 //!   returns the byte-identical outcome, the same `claim_request_id` with another canonical digest
 //!   is `duplicate_conflict` and claims nothing, and a genuinely new attempt under a new id still
@@ -557,8 +557,6 @@ async fn run_lifecycle(
     let bob_identity = bob.mls_identity()?;
     let first = bob_identity.key_package_record()?;
     let second = bob_identity.key_package_record()?;
-    let mut mislabeled = bob_identity.key_package_record()?;
-    mislabeled.cipher_suites = vec![RESERVED_SUITE.to_owned()];
     let valid_upload = bob_identity.signed_key_packages_upload_request(
         &[first.clone(), second.clone()],
         bob.method.as_str(),
@@ -597,39 +595,62 @@ async fn run_lifecycle(
             bob.method.as_str(),
             &bob.key.to_bytes(),
         )?;
-        let response: KeyPackagesUploadResponseBody = serde_json::from_value(
-            expect_json(
-                bob.client
-                    .post("/_arkret/self/keys/keypackages/upload")
-                    .header("content-type", "application/json")
-                    .body(arkret_canonical::canonical_json_bytes(
-                        &unsigned.into_signed(signature),
-                    )?),
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
+        let response = expect_json(
+            bob.client
+                .post("/_arkret/self/keys/keypackages/upload")
+                .header("content-type", "application/json")
+                .body(arkret_canonical::canonical_json_bytes(
+                    &unsigned.into_signed(signature),
+                )?),
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
         ensure!(
-            response.accepted_count == 0
-                && response.rejections.len() == 1
-                && response.rejections[0].reason_code.as_str() == "claim_generation_mismatch",
-            "{label} was accepted: {response:?}"
+            response.to_string().contains("param_invalid"),
+            "{label}: {response}"
         );
         ensure!(
             upload_durable_cut(&database_url).await? == before,
             "{label} wrote durable state"
         );
     }
-    let mut unsigned = valid_upload.unsigned();
-    unsigned
-        .keypackages
-        .push(mls_key_package_record_upload_entry(&mislabeled).map_err(anyhow::Error::msg)?);
-    let signature = arkret_signatures::keypackages::sign_keypackages_upload_request(
-        &unsigned,
-        bob.method.as_str(),
-        &bob.key.to_bytes(),
-    )?;
-    let upload = unsigned.into_signed(signature);
+    let before = upload_durable_cut(&database_url).await?;
+    for cause in ["suite", "capabilities", "digest"] {
+        let mut unsigned = valid_upload.unsigned();
+        let entry = &mut unsigned.keypackages[1];
+        match cause {
+            "suite" => entry.cipher_suites = vec![RESERVED_SUITE.to_owned()],
+            "capabilities" => {
+                ensure!(entry.capabilities != ["ak.content.v1"]);
+                entry.capabilities = vec!["ak.content.v1".to_owned()];
+            }
+            _ => entry.keypackage_ref = format!("sha256:{}", "a".repeat(64)),
+        }
+        let input = arkret_models_crypto::keypackages_upload_signing_input(&unsigned)?;
+        let signature = arkret_signatures::keypackages::keypackage_signature_from_bytes(
+            bob.method.as_str(),
+            &bob.key.sign(&input).to_bytes(),
+        )?;
+        let response = expect_json(
+            bob.client
+                .post("/_arkret/self/keys/keypackages/upload")
+                .header("content-type", "application/json")
+                .body(arkret_canonical::canonical_json_bytes(
+                    &unsigned.into_signed(signature),
+                )?),
+            StatusCode::BAD_REQUEST,
+        )
+        .await?;
+        ensure!(
+            response.to_string().contains("param_invalid"),
+            "{cause}: {response}"
+        );
+        ensure!(
+            upload_durable_cut(&database_url).await? == before,
+            "{cause} changed inventory"
+        );
+    }
+    let upload = valid_upload;
     let uploaded: KeyPackagesUploadResponseBody = serde_json::from_value(
         expect_json(
             bob.client
@@ -644,24 +665,17 @@ async fn run_lifecycle(
         uploaded.accepted_count == 2,
         "the two active-suite KeyPackages were not both published: {uploaded:?}"
     );
-    ensure!(
-        uploaded.rejections.len() == 1
-            && uploaded.rejections[0].reason_code.as_str() == "unsupported_ciphersuite",
-        "the mislabeled suite was not refused as unsupported_ciphersuite: {uploaded:?}"
-    );
+    ensure!(uploaded.rejections.is_empty(), "valid batch: {uploaded:?}");
     let published = [
         first.keypackage_ref.to_string(),
         second.keypackage_ref.to_string(),
     ];
     ensure!(
-        uploaded
-            .keypackage_refs
-            .iter()
-            .all(|reference| published.contains(reference))
-            && !uploaded
-                .keypackage_refs
-                .contains(&mislabeled.keypackage_ref.to_string()),
-        "the Station stored a KeyPackage outside the active-suite pair: {uploaded:?}"
+        uploaded.keypackage_refs.len() == published.len()
+            && published
+                .iter()
+                .all(|key| uploaded.keypackage_refs.contains(key)),
+        "unexpected accepted references: {uploaded:?}"
     );
 
     let scope = ScopeRef::Realm {
