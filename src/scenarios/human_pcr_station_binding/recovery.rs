@@ -333,7 +333,9 @@ impl PreparedCandidate {
             holder_jkt: initial.session_public_key.thumbprint_sha256()?,
             session_intent_digest:
                 arkret_models_identity::RecoveryCompletionGrantRequestBody::session_intent_digest(
-                    &receipt, &initial,
+                    &receipt.transaction_id,
+                    &receipt.receipt_digest()?,
+                    &initial,
                 )?,
             issued_at: proof_at,
             expires_at: (proof_at + chrono::Duration::seconds(300)).min(handoff_expires),
@@ -345,7 +347,10 @@ impl PreparedCandidate {
             &possession.canonical_signing_bytes()?,
         )?;
         let request = arkret_models_identity::RecoveryCompletionGrantRequestBody::new(
-            receipt, initial, possession,
+            receipt.transaction_id.clone(),
+            receipt.receipt_digest()?,
+            initial,
+            possession,
         )?;
         Ok(CompletedCandidate {
             candidate,
@@ -510,11 +515,11 @@ pub(super) async fn verify_recovery_generation_boundary(
     let current = complete_native(fixture, &authority.method, authority.seed).await?;
     ensure!(
         stale
-            .request
-            .terminal_receipt
+            .completion
+            .recovery_receipt
             .new_model_generation_ref
             .checked_add(1)
-            == Some(current.request.terminal_receipt.new_model_generation_ref)
+            == Some(current.completion.recovery_receipt.new_model_generation_ref)
             && stale
                 .completion
                 .completion_attestation
@@ -547,17 +552,18 @@ pub(super) async fn verify_recovery_generation_boundary(
         .issue_recovery_completion_grant(&current.request)
         .await?;
     let grant = accepted.issued_session;
+    let current_receipt = &current.completion.recovery_receipt;
     grant.validate_binding(
-        &current.request.terminal_receipt.session_grant_ref.issuer_id,
-        &current.request.terminal_receipt.account_id,
+        &current_receipt.session_grant_ref.issuer_id,
+        &current_receipt.account_id,
         &current.request.initial_session.audience_id,
         &current.request.initial_session.session_public_key,
         chrono::Utc::now(),
     )?;
     ensure!(
-        grant.account_id == current.request.terminal_receipt.account_id
-            && grant.device_id.as_ref() == Some(&current.request.terminal_receipt.new_device_id)
-            && grant.issuer_id == current.request.terminal_receipt.session_grant_ref.issuer_id,
+        grant.account_id == current_receipt.account_id
+            && grant.device_id.as_ref() == Some(&current_receipt.new_device_id)
+            && grant.issuer_id == current_receipt.session_grant_ref.issuer_id,
         "completion changed the full Account, issuer or accepted replacement Device"
     );
     garth::SessionGrantState::from_initial_registration_outcome(

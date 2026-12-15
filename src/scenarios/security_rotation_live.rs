@@ -2045,10 +2045,9 @@ async fn quorum_delete(
         )
         .await?,
     )?;
-    let canonical = arkret_canonical::canonical_json_bytes(
-        &challenge.delete_intent_transcript(Some(reason.as_str())),
-    )?;
-    let digest = challenge.delete_intent_digest(Some(reason.as_str()))?;
+    let transcript = challenge.delete_intent_transcript_for_device_quorum(Some(reason.as_str()), 2);
+    let canonical = arkret_canonical::canonical_json_bytes(&transcript)?;
+    let digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?;
     let signatures = signers
         .iter()
         .map(|(device, seed)| -> Result<HighRiskDeviceQuorumSignature> {

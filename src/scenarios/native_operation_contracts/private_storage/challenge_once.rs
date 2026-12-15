@@ -168,13 +168,16 @@ fn delete_request(
     let HighRiskAuthorityProof::RecoveryUnlock(authority) = &mut request.proof else {
         anyhow::bail!("native combination requires the separately verified recovery factor");
     };
-    authority.proof.payload_digest = challenge.delete_intent_digest(request.reason.as_deref())?;
+    let transcript = challenge.delete_intent_transcript_for_recovery_unlock(
+        request.reason.as_deref(),
+        &authority.recovery_session_id,
+    );
+    authority.proof.payload_digest =
+        arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?;
     authority.proof.created_at = challenge.issued_at;
     authority.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
         signer,
-        &arkret_canonical::canonical_json_bytes(
-            &challenge.delete_intent_transcript(request.reason.as_deref()),
-        )?,
+        &arkret_canonical::canonical_json_bytes(&transcript)?,
     )?;
     request.validate()?;
     Ok(request)

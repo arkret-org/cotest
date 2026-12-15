@@ -43,8 +43,8 @@ pub(super) async fn run() -> Result<()> {
         let response: IssueRecoveryCompletionGrantResponseBody = serde_json::from_value(issued.clone())?;
         let grant = response.issued_session;
         grant.validate_binding(
-            &completed.request.terminal_receipt.session_grant_ref.issuer_id,
-            &completed.request.terminal_receipt.account_id,
+            &completed.completion.recovery_receipt.session_grant_ref.issuer_id,
+            &completed.completion.recovery_receipt.account_id,
             &completed.request.initial_session.audience_id,
             &completed.request.initial_session.session_public_key,
             chrono::Utc::now(),

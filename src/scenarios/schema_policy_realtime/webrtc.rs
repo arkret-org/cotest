@@ -164,23 +164,13 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         )
     };
     let (a, b, c, d) = tokio::try_join!(issue(), issue(), issue(), issue())?;
-    let (_, seed) = crate::harness::test_service_signing_key("rtc-media");
-    let key = ed25519_dalek::SigningKey::from_bytes(&seed);
-    let anchors = arkret_signatures::media::MediaServiceAnchors::new([(
-        server.service_id().clone(),
-        server.service_did().clone(),
-    )])?
-    .with_keys([(
-        format!("{}#station-signing", server.service_did()),
-        key.verifying_key(),
-    )])?;
     let mut tags = std::collections::BTreeSet::new();
     let mut buckets = std::collections::BTreeMap::new();
     for raw in [&ice, &a, &b, &c, &d] {
         use base64::Engine as _;
         let outcome: arkret_models_collaboration::objects::media::MediaIceConfigurationResponseBody =
             serde_json::from_value(raw.clone())?;
-        arkret_signatures::media::verify_ice_config_outcome(&outcome, &anchors)?;
+        arkret_signatures::media::verify_ice_config_outcome(&outcome)?;
         let username = outcome
             .ice_servers
             .iter()

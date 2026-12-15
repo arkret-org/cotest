@@ -153,13 +153,10 @@ async fn read_issuance(
         String::from_utf8_lossy(&bytes)
     );
     let outcome: IssueRecoveryCompletionGrantResponseBody = serde_json::from_slice(&bytes)?;
+    let receipt = &completed.completion.recovery_receipt;
     outcome.issued_session.validate_binding(
-        &completed
-            .request
-            .terminal_receipt
-            .session_grant_ref
-            .issuer_id,
-        &completed.request.terminal_receipt.account_id,
+        &receipt.session_grant_ref.issuer_id,
+        &receipt.account_id,
         &completed.request.initial_session.audience_id,
         &completed.request.initial_session.session_public_key,
         chrono::Utc::now(),
@@ -170,8 +167,8 @@ async fn read_issuance(
         outcome.issued_at,
     )?;
     ensure!(
-        outcome.transaction_id == completed.request.terminal_receipt.transaction_id
-            && outcome.issued_session.account_id == completed.request.terminal_receipt.account_id,
+        outcome.transaction_id == receipt.transaction_id
+            && outcome.issued_session.account_id == receipt.account_id,
         "issuer changed Recovery transaction"
     );
     Ok(outcome)

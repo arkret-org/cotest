@@ -87,7 +87,11 @@ fn completion_vector() -> Result<CompletionVector> {
         expires_at: at + Duration::minutes(5),
         allowed_operations: ACCOUNT_HANDOFF_ALLOWED_OPERATIONS,
         binding: AccountHandoffBinding::Bound {
-            principal_id: request.terminal_receipt.account_id.principal_id.clone(),
+            principal_id: request
+                .accepted_device_possession_proof
+                .account_id
+                .principal_id
+                .clone(),
             did: principal_did.parse()?,
         },
     };
@@ -133,15 +137,15 @@ fn validate_completion_vector(vector: &CompletionVector) -> Result<()> {
         vector.handoff.expires_at > vector.request.accepted_device_possession_proof.issued_at,
         "first completion has an expired handoff"
     );
-    let r = &vector.request.terminal_receipt;
+    let r = &vector.completed.recovery_receipt;
     ensure!(
         matches!(&vector.handoff.binding, AccountHandoffBinding::Bound { principal_id, .. } if principal_id == &r.account_id.principal_id),
         "completion requires this full Account's Bound handoff"
     );
     ensure!(
-        arkret_canonical::canonical_json_bytes(r)?
-            == arkret_canonical::canonical_json_bytes(&vector.completed.recovery_receipt)?,
-        "C's native closure changed the complete signed R"
+        vector.request.transaction_id == r.transaction_id
+            && vector.request.receipt_digest == r.receipt_digest()?,
+        "compact completion request changed transaction_id or receipt_digest"
     );
     arkret_signatures::recovery::verify_recovery_receipt(
         r,
@@ -165,6 +169,7 @@ fn validate_completion_vector(vector: &CompletionVector) -> Result<()> {
         .session_public_key
         .thumbprint_sha256()?;
     vector.request.validate_first_issue(
+        r,
         &vector.completed.completion_attestation,
         &vector.handoff.account_subject,
         &handoff_digest(&vector.handoff)?,
@@ -218,7 +223,7 @@ fn validate_exact_replay(vector: &CompletionVector) -> Result<()> {
     );
     vector.request.validate_exact_replay(
         &vector.request,
-        &vector.request.terminal_receipt.account_id,
+        &vector.request.accepted_device_possession_proof.account_id,
         &vector.request.accepted_device_possession_proof.holder_jkt,
     )?;
     let mut changed = vector.request.clone();
@@ -233,7 +238,7 @@ fn validate_exact_replay(vector: &CompletionVector) -> Result<()> {
         changed
             .validate_exact_replay(
                 &vector.request,
-                &vector.request.terminal_receipt.account_id,
+                &vector.request.accepted_device_possession_proof.account_id,
                 &vector.request.accepted_device_possession_proof.holder_jkt
             )
             .is_err(),
@@ -249,7 +254,7 @@ fn validate_exact_replay(vector: &CompletionVector) -> Result<()> {
             .request
             .validate_exact_replay(
                 &vector.request,
-                &vector.request.terminal_receipt.account_id,
+                &vector.request.accepted_device_possession_proof.account_id,
                 &"A".repeat(43)
             )
             .is_err(),
@@ -266,11 +271,10 @@ fn changed_request(vector: &mut CompletionVector) -> Result<()> {
 fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
     let mut cases = Vec::new();
     let mut next = vector.clone();
-    next.request.terminal_receipt.transaction_id =
-        "ak:transaction:019ba000-0000-7000-8000-000000000099".parse()?;
+    next.request.transaction_id = "ak:transaction:019ba000-0000-7000-8000-000000000099".parse()?;
     cases.push(("transaction", next));
     let mut next = vector.clone();
-    next.request.terminal_receipt.welcome_count += 1;
+    next.completed.recovery_receipt.welcome_count += 1;
     cases.push(("receipt signature", next));
     let mut next = vector.clone();
     next.completed.completion_attestation.completed_at += Duration::seconds(1);
@@ -292,7 +296,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
         "ak:device:019ba000-0000-7000-8000-000000000099".parse()?;
     cases.push(("replacement Device", next));
     let mut next = vector.clone();
-    next.request.terminal_receipt.new_model_generation_ref += 1;
+    next.completed.recovery_receipt.new_model_generation_ref += 1;
     cases.push(("generation", next));
     let mut next = vector.clone();
     next.request.initial_session.session_public_key = CanonicalSessionPublicJwk::new(format!(
@@ -308,7 +312,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
     next.request.initial_session.audience_id = "ak:did_core:web:other.example".parse()?;
     cases.push(("audience", next));
     let mut next = vector.clone();
-    next.request.terminal_receipt.session_grant_ref.issuer_id =
+    next.completed.recovery_receipt.session_grant_ref.issuer_id =
         "ak:did_core:web:other.example".parse()?;
     cases.push(("historical grant issuer", next));
     let mut next = vector.clone();
@@ -340,20 +344,19 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
         serde_json::from_value::<RecoveryCompletionGrantRequestBody>(scope).is_err(),
         "initial intent accepted a scope override"
     );
-    // Complete EAS carriers are retained; native PCR slots have no generic
-    // approval action. Even an empty supplied sidecar must not be stripped.
+    // Compact request must reject legacy inline terminal_receipt carrier.
     let mut carrier = serde_json::to_value(&vector.request)?;
-    carrier["terminal_receipt"]["recovery_unit"]["events"][0]["approval_signatures"] = json!([]);
+    carrier["terminal_receipt"] = serde_json::to_value(&vector.completed.recovery_receipt)?;
     ensure!(
-        serde_json::from_value::<RecoveryCompletionGrantRequestBody>(carrier)
-            .map_or(true, |value| value.validate_structural().is_err()),
-        "Recovery discarded an unregistered approval carrier"
+        serde_json::from_value::<RecoveryCompletionGrantRequestBody>(carrier).is_err(),
+        "compact Recovery completion request accepted legacy terminal_receipt carrier"
     );
     let proof = &vector.request.accepted_device_possession_proof;
     ensure!(
         vector
             .request
             .validate_first_issue(
+                &vector.completed.recovery_receipt,
                 &vector.completed.completion_attestation,
                 &vector.handoff.account_subject,
                 &handoff_digest(&vector.handoff)?,

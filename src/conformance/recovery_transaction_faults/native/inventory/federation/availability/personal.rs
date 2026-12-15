@@ -228,7 +228,10 @@ pub(super) async fn run(
         &replaced,
         &inventory,
         entry,
-        completed.request.terminal_receipt.new_model_generation_ref,
+        completed
+            .completion
+            .recovery_receipt
+            .new_model_generation_ref,
         authority,
         owner,
         peer,

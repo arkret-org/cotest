@@ -175,8 +175,11 @@ pub(super) async fn run() -> Result<()> {
         let trusted_base=format!("/_arkret/self/keys/backups/{}",trusted_envelope.backup_id);
         expect_json(client.put(&trusted_base).header("Idempotency-Key",arkret_identifiers::new_prefixed_uuid7("ak:request:")).json(&trusted_envelope),reqwest::StatusCode::OK).await?;
         let trusted_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{trusted_base}/delete-challenge")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
-        let trusted_proof=PayloadProof { kind:arkret_wire::proof_kind::DETACHED_JWS.into(),verification_method:trusted_method,payload_digest:trusted_challenge.delete_intent_digest(None)?,created_at:trusted_challenge.issued_at,domain:None,audience:None,proof_purpose:Some(PayloadProofPurpose::IssuerAttestation),
-            jws:arkret_signatures::sign_ed25519_detached_jws(&fixture.server.federation_signing_key()?,&arkret_canonical::canonical_json_bytes(&trusted_challenge.delete_intent_transcript(None))?)? };
+        let trusted_transcript = trusted_challenge.delete_intent_transcript_for_trusted_recovery_service(None, &recovery_session.recovery_session_id);
+        let trusted_canonical = arkret_canonical::canonical_json_bytes(&trusted_transcript)?;
+        let trusted_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&trusted_transcript)?)?;
+        let trusted_proof=PayloadProof { kind:arkret_wire::proof_kind::DETACHED_JWS.into(),verification_method:trusted_method,payload_digest:trusted_digest,created_at:trusted_challenge.issued_at,domain:None,audience:None,proof_purpose:Some(PayloadProofPurpose::IssuerAttestation),
+            jws:arkret_signatures::sign_ed25519_detached_jws(&fixture.server.federation_signing_key()?,&trusted_canonical)? };
         let trusted_request=KeysBackupsDeleteRequestBody { request_id:trusted_challenge.request_id.clone(),challenge_id:trusted_challenge.challenge_id.clone(),proof:HighRiskAuthorityProof::TrustedRecoveryService(HighRiskTrustedRecoveryServiceProofBody { kind:TrustedRecoveryServiceProofKind::TrustedRecoveryService,service_id:fixture.server.service_id().clone(),recovery_session_id:recovery_session.recovery_session_id.clone(),proof:trusted_proof }),reason:None };
         let mut wrong_service=trusted_request.clone();
         if let HighRiskAuthorityProof::TrustedRecoveryService(body)=&mut wrong_service.proof { body.service_id=deployment.account.principal_id.clone(); }

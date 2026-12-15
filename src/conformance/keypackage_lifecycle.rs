@@ -1432,7 +1432,7 @@ fn self_claim_authorization_idempotency_case(
         &typed.requester_authorization,
     )?;
     tally.check(
-        binding.starts_with(b"ak.peer-keypackage-claim-authorization-v1\n"),
+        binding.starts_with(b"ak.keypackage.peer_claim_authorization.v1\n"),
         || "self-claim authorization uses the wrong signing domain".to_owned(),
     )?;
     let request_digest = arkret_canonical::canonical_sha256(&serde_json::to_value(&typed)?)?;

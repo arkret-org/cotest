@@ -25,7 +25,6 @@
 use anyhow::{Result, anyhow, bail};
 use arkret::{ParticipantBindingContext, participant_binding_signing_input};
 use arkret_models_collaboration::events_payloads::call::ParticipantBinding;
-use arkret_models_collaboration::objects::media::MEDIA_ICE_CONFIG_SIGNING_LABEL;
 use arkret_wire::{ExporterLabelId, MEDIA_TOKEN_TTL_MAX_SECS};
 use ed25519_dalek::{Signer, SigningKey, Verifier};
 use hkdf::Hkdf;
@@ -431,7 +430,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
     if verifying.verify(&old_input, &signature).is_ok() {
         bail!("retired seven-field binding verified");
     }
-    let mut cross_input = MEDIA_ICE_CONFIG_SIGNING_LABEL.as_bytes().to_vec();
+    let mut cross_input = b"ak.media.ice_config.v1".to_vec();
     cross_input.push(0);
     cross_input.extend_from_slice(&arkret_canonical::canonical_json_bytes(&fields)?);
     if verifying.verify(&cross_input, &signature).is_ok() {
