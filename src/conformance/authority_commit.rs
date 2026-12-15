@@ -216,10 +216,7 @@ fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<
             "every independent stream allocates its own position 0"
         );
     }
-    ensure!(
-        kinds.contains("realm"),
-        "Realm streams must be present"
-    );
+    ensure!(kinds.contains("realm"), "Realm streams must be present");
 
     // A global sequence would make the three position-0 commits collide. Every
     // declared id is distinct while positions repeat across streams, which is

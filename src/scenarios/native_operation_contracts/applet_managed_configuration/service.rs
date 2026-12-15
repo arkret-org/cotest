@@ -315,7 +315,10 @@ impl ManagedService {
         let bytes = arkret_canonical::canonical_json_bytes(body)?;
         let target = governor.url(path);
         let url: url::Url = target.parse()?;
-        ensure!(operation.matches_http_request("POST", url.path()), "operation does not match {url}");
+        ensure!(
+            operation.matches_http_request("POST", url.path()),
+            "operation does not match {url}"
+        );
         let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;
         let mut headers = vec![
             ("content-type".into(), "application/json".into()),
@@ -336,7 +339,6 @@ impl ManagedService {
                 "destination-trust-domain".into(),
                 governor.trust_domain().to_string(),
             ),
-
         ];
         let mut required = vec!["content-digest"];
         if let Some(key) = idempotency_key {
@@ -383,7 +385,10 @@ impl ManagedService {
         };
         let bytes = arkret_canonical::canonical_json_bytes(body)?;
         let url = self.launch.origin.join(path)?;
-        ensure!(operation.matches_http_request("POST", url.path()), "operation does not match {url}");
+        ensure!(
+            operation.matches_http_request("POST", url.path()),
+            "operation does not match {url}"
+        );
         let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;
         let mut headers = vec![
             ("content-type".into(), "application/json".into()),
@@ -404,7 +409,6 @@ impl ManagedService {
                 "destination-trust-domain".into(),
                 governor.trust_domain().to_string(),
             ),
-
         ];
         let mut required = vec!["content-digest"];
         if let Some(key) = idempotency_key {

@@ -454,7 +454,11 @@ async fn remove_agent_leaf(
     );
     let withdrawn = owner.client.sdk().sidecar_get(sidecar).await?;
     ensure!(
-        withdrawn.participant_authority.desired_agents.as_deref().is_none_or(<[_]>::is_empty)
+        withdrawn
+            .participant_authority
+            .desired_agents
+            .as_deref()
+            .is_none_or(<[_]>::is_empty)
             && withdrawn.effective_endpoints.is_empty()
     );
     let epoch = base.epoch.checked_add(1).context("next Remove epoch")?;

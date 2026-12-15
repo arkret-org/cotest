@@ -12,8 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::helpers::{contains_key_recursive, contains_literal_recursive};
 use super::{
-    load_artifact_json, load_local_fixture_value, required_field, required_str,
-    value_array,
+    load_artifact_json, load_local_fixture_value, required_field, required_str, value_array,
 };
 use crate::transcripts::record_vector_event;
 

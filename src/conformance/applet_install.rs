@@ -32,7 +32,10 @@ pub fn run_applet_managed_actor_authority_suite() -> Result<()> {
         .ancestors()
         .nth(5)
         .context("Spec repository for the registered executor")?;
-    if !spec.join("tools/checks/check_realm_actor_contract.py").is_file() {
+    if !spec
+        .join("tools/checks/check_realm_actor_contract.py")
+        .is_file()
+    {
         bail!("The registered Realm Actor contract executor is unavailable");
     }
     let python =

@@ -75,7 +75,8 @@ pub fn record_response_at(
         return Ok(());
     };
     let Some(operation) = arkret_wire::ServiceOperationId::from_http_request(
-        request.method().as_str(), request.url().path(),
+        request.method().as_str(),
+        request.url().path(),
     ) else {
         return Ok(());
     };
@@ -147,7 +148,8 @@ fn record_json_exchange_at(
     );
     let parsed_url = url::Url::parse(url)?;
     ensure!(
-        arkret_wire::ServiceOperationId::from_http_request(method, parsed_url.path()) == Some(operation_id),
+        arkret_wire::ServiceOperationId::from_http_request(method, parsed_url.path())
+            == Some(operation_id),
         "observed request differs from its operation binding"
     );
     let response_body: Value = if operation_id.descriptor().success_shape_kind == "empty_response" {

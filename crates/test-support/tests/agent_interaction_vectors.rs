@@ -5,7 +5,8 @@ use arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload;
 fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
     let vectors: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../arkret/spec/v1/artifacts/fixtures/event-kind-payload-coverage-fixture.json"
-    )).unwrap();
+    ))
+    .unwrap();
     let mut checked = 0;
     for case in vectors["schema_validation_cases"].as_array().unwrap() {
         if case["schema_ref"]
@@ -89,26 +90,14 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
         )
         .unwrap();
         assert_eq!(
-            agent_interaction_from_verified_exact_read(
-                &outcome,
-                realm_id,
-                &agent,
-                &controller,
-                4
-            )
-            .unwrap()
-            .0,
+            agent_interaction_from_verified_exact_read(&outcome, realm_id, &agent, &controller, 4)
+                .unwrap()
+                .0,
             expected
         );
         assert!(
-            agent_interaction_from_verified_exact_read(
-                &outcome,
-                realm_id,
-                &agent,
-                &controller,
-                5
-            )
-            .is_err()
+            agent_interaction_from_verified_exact_read(&outcome, realm_id, &agent, &controller, 5)
+                .is_err()
         );
         let other_agent = arkret_wire::AccountId::new(
             agent.principal_id.clone(),
@@ -127,7 +116,6 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
     }
     let present: ExactCurrentStateReadResponseBody = serde_json::from_value(present_json).unwrap();
     assert!(
-        agent_interaction_from_verified_exact_read(&present, realm_id, &agent, &agent, 4)
-            .is_err()
+        agent_interaction_from_verified_exact_read(&present, realm_id, &agent, &agent, 4).is_err()
     );
 }

@@ -494,10 +494,7 @@ async fn a_canonical_session_authorizes_a_caller_built_request() {
         endpoints.coland_base_url.trim_end_matches('/')
     );
     let response = session
-        .authorize(
-            http.get(&url)
-                ,
-        )
+        .authorize(http.get(&url))
         .expect("authorize the request")
         .send()
         .await
@@ -528,10 +525,7 @@ async fn a_canonical_session_authorizes_a_caller_built_request() {
         ),
     };
     let refused = impostor
-        .authorize(
-            http.get(&url)
-                ,
-        )
+        .authorize(http.get(&url))
         .expect("authorize with the wrong key")
         .send()
         .await

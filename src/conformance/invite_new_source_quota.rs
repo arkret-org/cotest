@@ -352,7 +352,8 @@ impl CanonicalAdmissionCase {
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_WINDOW_SECONDS",
                 constraints
                     .window_ms
-                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_WINDOW_MS) / 1000,
+                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_WINDOW_MS)
+                    / 1000,
             ),
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_DEFAULT_PER_WINDOW",
@@ -370,7 +371,8 @@ impl CanonicalAdmissionCase {
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_RETENTION_SECONDS",
                 constraints
                     .retention_ms
-                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_RETENTION_MS) / 1000,
+                    .unwrap_or(NewSourceQuotaConstraints::DEFAULT_RETENTION_MS)
+                    / 1000,
             ),
             (
                 "COLAND_RECEIVE_POLICY_NEW_SOURCE_DEFAULT_PER_RETENTION",

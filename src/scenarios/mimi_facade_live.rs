@@ -292,7 +292,8 @@ pub(crate) async fn signed_post_from(
             _ => 0,
         };
     let keyid = format!("{}#station-signing", source.service_did());
-    let nonce = arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
+    let nonce =
+        arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
     let input = format!(
         "{};created={now};expires={};nonce=\"{nonce}\";keyid=\"{keyid}\";alg=\"ed25519\"",
         format_signature_input_component_list("sig1", &covered)?,

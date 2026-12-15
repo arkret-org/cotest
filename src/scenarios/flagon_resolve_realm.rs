@@ -20,11 +20,7 @@ pub async fn flagon_resolve_realm_unknown_is_blinded_run() -> Result<()> {
         realm_id: RealmId::new("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?,
     };
 
-    let response = client
-        .post(&url)
-        .json(&request)
-        .send()
-        .await?;
+    let response = client.post(&url).json(&request).send().await?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if status.as_u16() != 404 {
@@ -44,11 +40,7 @@ pub async fn flagon_resolve_realm_unknown_is_blinded_run() -> Result<()> {
             .expect("SDK resolve-realm body is an object")
             .remove("realm_id");
     })?;
-    let missing = client
-        .post(&url)
-        .json(&missing_realm_id)
-        .send()
-        .await?;
+    let missing = client.post(&url).json(&missing_realm_id).send().await?;
     if missing.status().as_u16() != 400 {
         bail!(
             "resolve-realm without realm_id must fail validation, got {}",

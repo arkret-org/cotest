@@ -209,10 +209,7 @@ async fn exercise() -> Result<Value> {
     );
     live_gateway.hold_revoke(&source).await?;
     let first = expect_response(
-        source
-            .http
-            .post(&path)
-            .json(&request),
+        source.http.post(&path).json(&request),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -260,10 +257,7 @@ async fn exercise() -> Result<Value> {
         "first HTTP outcome changed actual durable bytes"
     );
     let replay = expect_response(
-        source
-            .http
-            .post(&path)
-            .json(&request),
+        source.http.post(&path).json(&request),
         reqwest::StatusCode::UNAUTHORIZED,
     )
     .await?;

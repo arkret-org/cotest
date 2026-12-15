@@ -307,9 +307,9 @@ impl MlsGenesisObserver for Probe {
             self.winner(member, &event).await?;
             let payload = serde_json::to_value(&event.payload)?;
             let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
-            .as_str()
-            .is_some();
-        for case in self.for_scope(&event.scope_ref, is_sidecar)? {
+                .as_str()
+                .is_some();
+            for case in self.for_scope(&event.scope_ref, is_sidecar)? {
                 if case["expected"]["timestamp_gate_passes"] == true {
                     ensure!(
                         case["expected"]["timestamp_eligible_as_accepted_winner"] == true,

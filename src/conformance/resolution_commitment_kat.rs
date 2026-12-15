@@ -17,8 +17,7 @@ use serde_json::{Value, json};
 use super::load_artifact_json;
 
 const FIXTURE_PATH: &str = "fixtures/resolution-commitment-fixture.json";
-pub const RESOLUTION_COMMITMENT_KAT_ENTRYPOINT: &str =
-    "ak.suite.identity.resolution_commitment.v1";
+pub const RESOLUTION_COMMITMENT_KAT_ENTRYPOINT: &str = "ak.suite.identity.resolution_commitment.v1";
 
 pub fn run_resolution_commitment_kat_suite() -> Result<()> {
     let fixture = load_artifact_json(FIXTURE_PATH)?;

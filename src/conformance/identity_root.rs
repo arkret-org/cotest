@@ -209,7 +209,9 @@ pub fn run_identity_model_generation_fence_suite() -> Result<()> {
 pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
     let fixture = load_fixture_value(PCR_GENESIS_FIXTURE)?;
     if fixture.pointer("/runner/kind").and_then(Value::as_str) != Some("named_suite")
-        || fixture.pointer("/runner/entrypoint").and_then(Value::as_str)
+        || fixture
+            .pointer("/runner/entrypoint")
+            .and_then(Value::as_str)
             != Some(PCR_GENESIS_ENTRYPOINT)
     {
         bail!("{PCR_GENESIS_FIXTURE} runner drifted");
@@ -229,7 +231,8 @@ pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
     let authorize_value = authorize_section
         .get("payload")
         .ok_or_else(|| anyhow!("founding_authorize missing payload"))?;
-    let authorize_payload: DeviceAuthorizePayload = serde_json::from_value(authorize_value.clone())?;
+    let authorize_payload: DeviceAuthorizePayload =
+        serde_json::from_value(authorize_value.clone())?;
     let authorize_canonical = String::from_utf8(
         arkret_canonical::canonical::canonical_json_bytes(&authorize_payload)?,
     )?;

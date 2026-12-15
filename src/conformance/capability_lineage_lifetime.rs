@@ -225,7 +225,8 @@ fn lineage_commit(seed: u8, position: u64, time: DateTime<Utc>) -> StreamCommit 
 }
 
 fn admission_constraints(depth: u64, until_hour: i64) -> Vec<GrantConstraint> {
-    let mut temporal = GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
+    let mut temporal =
+        GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
     temporal.expires_at = Some(lineage_at(until_hour));
     vec![
         GrantConstraint::authority_control(depth, true),
@@ -452,7 +453,8 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
     let unresolved = GrantId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [99; 32]));
     let target = WireResourceSelector::realm(realm.clone());
     let now = lineage_at(0);
-    let mut global_window = GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
+    let mut global_window =
+        GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
     global_window.expires_at = Some(now + TimeDelta::minutes(120));
 
     let input = &case["input"];
