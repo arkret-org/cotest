@@ -1229,7 +1229,12 @@ export class JointUserPage {
     await members.locator(".open-invite-modal-button").click();
     const invite = this.page.locator(".invite-member-modal");
     await expect(invite).toBeVisible({ timeout: 30_000 });
-    await invite.locator(".invite-target-input :is(input,textarea)").fill(targetInput);
+    // The dialog recenters when the asynchronous contact list is populated.
+    // Let it settle before pressing Send once, and keep the receipt assertion below.
+    await expect(invite.locator(".invite-contacts-status")).toHaveText("", { timeout: 30_000 });
+    const target = invite.locator(".invite-target-input :is(input,textarea)");
+    await target.fill(targetInput);
+    await expect(target).toHaveValue(targetInput);
     await invite.locator(".send-invite-button").click();
     const status = members.locator(".member-command-status");
     const displayLabel = expectedDisplayLabel ?? targetId;

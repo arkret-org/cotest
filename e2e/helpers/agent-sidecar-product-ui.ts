@@ -21,40 +21,39 @@ export async function openSavfoxArkretChannel(
   savfoxBaseUrl: string,
   savfoxToken: string,
 ): Promise<void> {
-  await savfox.goto(`${savfoxBaseUrl}/channels/edit/arkret`, { waitUntil: "domcontentloaded" });
+  await savfox.goto(`${savfoxBaseUrl}/channels`, { waitUntil: "domcontentloaded" });
   const tokenInput = savfox.getByLabel("Gateway token", { exact: true });
-  const configureHeading = savfox.getByRole("heading", {
-    name: "Configure channel", exact: true,
-  });
-  // The Dioxus shell can render after `goto` resolves. Wait for the actual
-  // authenticated-or-login branch before deciding whether a token is needed.
-  await expect(tokenInput.or(configureHeading)).toBeVisible({
-    timeout: 30_000,
-  });
+  const add = savfox.getByRole("button", { name: "+ Add Channel", exact: true });
+  await expect(tokenInput.or(add)).toBeVisible({ timeout: 30_000 });
   if (await tokenInput.isVisible()) {
     await tokenInput.fill(savfoxToken);
-    const connect = savfox.getByRole("button", { name: "Connect" });
+    const connect = savfox.getByRole("button", { name: "Connect", exact: true });
     await expect(connect).toBeEnabled({ timeout: 30_000 });
     await connect.click();
   }
-  await expect(configureHeading).toBeVisible({ timeout: 30_000 });
-  const missingConfiguration = savfox.locator(".error-message").filter({
-    hasText: "Channel configuration was not found",
+  await expect(add).toBeVisible({ timeout: 30_000 });
+  const empty = savfox.locator(".channels-empty");
+  const instance = savfox.locator(".channels-card").filter({
+    has: savfox.locator(".channels-card__config-id").filter({ hasText: /^arkret-/ }),
   });
-  const deliveryMode = savfox.getByRole("combobox", { name: "Delivery mode", exact: true });
-  await expect.poll(async () => {
-    if (await missingConfiguration.isVisible()) return "missing";
-    return await deliveryMode.isVisible() && await deliveryMode.isEnabled() ? "loaded" : "loading";
-  }, { timeout: 30_000 }).not.toBe("loading");
-  if (await missingConfiguration.isVisible()) {
-    // An isolated gateway has no saved channel yet. Use the product's add
-    // form instead of attempting to edit a nonexistent configuration.
-    await savfox.goto(`${savfoxBaseUrl}/channels/add`, { waitUntil: "domcontentloaded" });
-    await expect(configureHeading).toBeVisible({ timeout: 30_000 });
+  await expect(empty.or(instance)).toBeVisible({ timeout: 30_000 });
+  const fresh = await empty.isVisible();
+  if (fresh) {
+    await add.click();
+  } else {
+    await instance.getByRole("button", { name: "Channel actions", exact: true }).click();
+    await savfox.getByRole("menu", { name: "Channel actions", exact: true })
+      .getByRole("menuitem", { name: "Configure", exact: true }).click();
+    await expect(savfox).toHaveURL(url => /^\/channels\/edit\/arkret-.+/.test(url.pathname));
+  }
+  await expect(savfox.getByRole("heading", { name: "Configure channel", exact: true }))
+    .toBeVisible({ timeout: 30_000 });
+  if (fresh) {
     await selectProductOptionByLabel(savfox.getByRole("combobox", {
       name: "Messaging platform", exact: true,
     }), "Arkret");
   }
+  const deliveryMode = savfox.getByRole("combobox", { name: "Delivery mode", exact: true });
   await expect(savfox.getByRole("combobox", { name: "Messaging platform", exact: true })).toHaveText("Arkret");
   // Fresh pairing must provide ordinary replies without a test-only mode fix.
   // Explicit task delivery remains a separate checkpoint workflow.

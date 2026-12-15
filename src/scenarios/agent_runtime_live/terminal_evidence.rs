@@ -13,7 +13,7 @@ pub(super) struct Materials<'a> {
     pub strand: &'a str,
     pub group: &'a mut arkret::ArkretMlsGroup,
     pub claim: &'a KeyPackagesClaimRequestBody,
-    pub consume: &'a arkret_models_crypto::KeyPackagesConsumeRequestBody,
+    pub consume: &'a arkret_models_crypto::RecipientMlsDurableReceipt,
     pub state_ref: &'a EventId,
 }
 

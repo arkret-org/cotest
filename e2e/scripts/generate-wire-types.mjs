@@ -53,7 +53,7 @@ const TARGETS = [
   { file: "applet-package.schema.json", typeName: "AppletPackage" },
   { file: "applet-install-operations.schema.json", pointer: "#/$defs/applet_install_request_body", typeName: "AppletInstallRequestBody" },
   { file: "applet-install-operations.schema.json", pointer: "#/$defs/applet_install_response_body", typeName: "AppletInstallResponseBody" },
-  { file: "applet-bot-operations.schema.json", pointer: "#/$defs/bot_preview_request_body", typeName: "AppletBotPreviewRequestBody" },
+  { file: "applet-bot-operations.schema.json", pointer: "#/$defs/bot_prepare_request_body", typeName: "AppletBotPrepareRequestBody" },
   { file: "applet-authority-material.schema.json", pointer: "#/$defs/applet_authority_material_request_body", typeName: "AppletAuthorityMaterialRequestBody" },
   { file: "applet-authority-material.schema.json", pointer: "#/$defs/response_body", typeName: "AppletAuthorityMaterialResponseBody" },
   { file: "applet-device-authentication.schema.json", typeName: "AppletManagedDeviceMetadata" },

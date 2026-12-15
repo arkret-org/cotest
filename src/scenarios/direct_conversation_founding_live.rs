@@ -905,7 +905,7 @@ pub(crate) fn signed_member_consume(
     welcome: &arkret_wire::MlsWelcomeDelivery,
     scope: &ScopeRef,
     epoch: u64,
-) -> Result<arkret_models_crypto::KeyPackagesConsumeRequestBody> {
+) -> Result<arkret_models_crypto::RecipientMlsDurableReceipt> {
     let bob_signer = bob.mls_identity()?;
     let receipt = bob_signer.sign_recipient_mls_durable_receipt(
         arkret_models_crypto::RecipientMlsDurableReceipt {

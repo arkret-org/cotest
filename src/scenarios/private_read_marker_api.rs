@@ -62,7 +62,7 @@ pub(crate) async fn advance(
             "cursor projection invented a second timestamp"
         );
     }
-    Ok(outcome)
+    Ok(*outcome)
 }
 
 pub(crate) fn position(event_id: EventId, tick: u16) -> Result<ReadCursorPosition> {

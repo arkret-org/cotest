@@ -1550,11 +1550,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
 
       const lateJoin = fault === "late-join-since-join" || fault === "late-join-full-history";
       const stamp = Date.now();
-      const [aliceSession, bobSession] = await Promise.all([
-        createDpopUserSession(request, "xmenc-alice"),
-        createDpopUserSession(request, "xmenc-bob"),
-      ]);
-      if (!aliceSession || !bobSession) {
+      const aliceSession = await createDpopUserSession(request, "xmenc-alice");
+      if (!aliceSession) {
         // Do not silently green-skip the crown-jewel cross-member decrypt path on
         // the joint harness; fail loud when the stack is declared present.
         assertJointStackNotRequired(
@@ -1568,7 +1565,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       }
 
       const alice = aliceSession.user;
-      const bob = bobSession.user;
       const profileName = `cotest-card-placement-${stamp}`;
       const profile = fault?.startsWith("card-") ? path.join(os.tmpdir(), profileName) : undefined;
       const readerProfileName = `cotest-history-reader-${stamp}`;
@@ -1587,7 +1583,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
       let alicePage = aliceFlow!.page;
       const currentAliceGrant = () => alicePage.currentSessionGrant();
       let bobPage: JointUserPage | undefined;
-      let readerSession = bobSession;
       let carolPage: JointUserPage | undefined;
       let outboundFault: Awaited<ReturnType<typeof installMlsOutboundFault>> | undefined;
       let cardFault: Awaited<ReturnType<typeof installCardPlacementFault>> | undefined;
@@ -1670,6 +1665,12 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           await testInfo.attach("kanban-501-before-membership.json", {
             contentType: "application/json", body: JSON.stringify(preJoin) });
         }
+        // Authenticate the reader after seeding. Recovery approval requires
+        // recent browser authentication, even with an active SessionGrant.
+        const bobSession = await createDpopUserSession(request, "xmenc-bob");
+        if (!bobSession) throw new Error("Bob requires a real Coauth DPoP session");
+        const bob = bobSession.user;
+        let readerSession = bobSession;
         await grantInviteConsentArkret(
           request,
           bobSession.grantJwt,
@@ -2010,8 +2011,14 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         //    card content.
         const firstReaderCost = costs.filter(entry => entry.reader === "bob").at(-1)!.cost;
         const firstBoardStart = firstReaderCost.mark();
-        await openReaderBoard(bobPage, realmId, boardId, holdPrivateState ? "Title pending sync" : boardTitle);
-        if (holdPrivateState) {
+        if (!holdPrivateState) {
+          await openReaderBoard(bobPage, realmId, boardId, boardTitle);
+        } else {
+          // The authorized metadata grant may arrive before the menu opens.
+          // Check the exact board selection using its verified title below.
+          await bobPage.page.goto(`/kanban/${realmId}/board/${boardId}`, { waitUntil: "domcontentloaded" });
+          await expect(bobPage.page.locator(".kanban-panel")).toBeVisible({ timeout: 120_000 });
+          await dismissRecoveryNags(bobPage);
           await expect.poll(() => privateReadCuts, { timeout: 90_000 }).toBeGreaterThan(0);
           // The cut withholds the Welcome claim, not independently authorized
           // history DEKs. content-history §4 allows exact metadata readback
@@ -2068,6 +2075,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
               expect(!!proof, "no private List or Card metadata without its own exact accepted grant").toBe(true);
             }
           }
+          await readyReaderBoard(bobPage, boardId, boardTitle);
           await expect(committedList.locator(".add-card-button")).toBeDisabled();
           await testInfo.attach("private-welcome-history-key-cut.json", { contentType: "application/json",
             body: JSON.stringify({ request_event_id: originalRequest.event_id,

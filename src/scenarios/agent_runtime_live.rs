@@ -1415,9 +1415,9 @@ fn persist_and_reopen_agent_welcome(
 
 /// Freeze the signed consume request before sending, so recovery cannot re-sign it.
 fn persist_and_reopen_agent_consume(
-    request: &arkret_models_crypto::KeyPackagesConsumeRequestBody,
+    request: &arkret_models_crypto::RecipientMlsDurableReceipt,
     path: &std::path::Path,
-) -> Result<arkret_models_crypto::KeyPackagesConsumeRequestBody> {
+) -> Result<arkret_models_crypto::RecipientMlsDurableReceipt> {
     use std::io::Write as _;
     request.validate_shape().map_err(anyhow::Error::msg)?;
     let bytes = arkret_canonical::canonical_json_bytes(request)?;
@@ -1429,7 +1429,7 @@ fn persist_and_reopen_agent_consume(
     #[cfg(unix)]
     std::fs::File::open(path.parent().context("consume parent")?)?.sync_all()?;
     drop(committed);
-    let recovered: arkret_models_crypto::KeyPackagesConsumeRequestBody =
+    let recovered: arkret_models_crypto::RecipientMlsDurableReceipt =
         serde_json::from_slice(&std::fs::read(path)?)?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&recovered)? == bytes,
@@ -2525,7 +2525,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     );
     let first_consume = result;
     drop(consume);
-    let consume: arkret_models_crypto::KeyPackagesConsumeRequestBody =
+    let consume: arkret_models_crypto::RecipientMlsDurableReceipt =
         serde_json::from_slice(&std::fs::read(&consume_path)?)?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&consume)? == frozen_consume,

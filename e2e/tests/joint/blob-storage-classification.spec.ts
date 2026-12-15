@@ -264,7 +264,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     if (row.encryption !== null) {
       const denied = await request.post(presignUrl, {
         headers: { ...headers("POST", presignUrl), "content-type": "application/json" },
-        data: canonicalJson({ blob_ref: row.blob_ref, purpose: "media_inline" }),
+        data: canonicalJson({ blob_ref: row.blob_ref, scope_ref: JSON.parse(scope), purpose: "media_inline" }),
       });
       expect(denied.status(), await presignProblemDiagnostic(denied)).toBe(403);
       const problem = await denied.json();

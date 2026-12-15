@@ -335,7 +335,7 @@ pub(super) async fn run(
     temporary.persist(&installed_file)?;
     drop(installed);
     std::fs::remove_file(identity_file)?;
-    let (saved_group, original_command): (_, arkret_models_crypto::KeyPackagesConsumeRequestBody) =
+    let (saved_group, original_command): (_, arkret_models_crypto::RecipientMlsDurableReceipt) =
         serde_json::from_slice(&std::fs::read(installed_file)?)?;
     let mut restored = ArkretMlsGroup::restore_from_state_record(&saved_group)?;
     let acknowledge = async || -> Result<()> {

@@ -797,7 +797,7 @@ impl Station {
                 };
                 ActorPrivateEventSubmitResponseBody::ReadCursorAdvance {
                     accepted_event_id: event.event_id.clone(),
-                    marker: winner,
+                    marker: Box::new(winner),
                 }
             }
             Decoded::Participation(payload) => {

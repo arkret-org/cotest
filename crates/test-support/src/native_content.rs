@@ -1,5 +1,5 @@
 //! Live fixture content preparation. Only authenticated native sources and
-//! actual accepted Root backup PUTs qualify the material returned here.
+//! required Root backup PUTs qualify the material returned here.
 
 use anyhow::{Context as _, Result, ensure};
 use arkret::{ArkretMlsGroup, Event, EventId, EventPayloadExt as _};
@@ -219,7 +219,7 @@ async fn shared_root_context(
 struct FrozenContent {
     intent_digest: String,
     material: EventContentMaterial,
-    backup: KeyBackup,
+    backup: Option<KeyBackup>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -256,6 +256,37 @@ pub async fn prepare(
     let root_ref = arkret::crypto::content_history::content_root_ref(&root, &context)?;
     let producer = group.local_content_endpoint()?;
     let outer = EventContentMaterial::outer_event_for(event)?;
+    // Ordinary Agent messages have no cold backup. Only the separate
+    // Sidecar publication path can deposit into the controller's series.
+    let agent = match (&author, &producer.endpoint) {
+        (
+            arkret::crypto::content_history::ContentRootBackupAuthor::Agent {
+                verification_method,
+                authorization_event_ref,
+            },
+            arkret::EndpointId::AgentRuntime {
+                verification_method: installed,
+            },
+        ) => {
+            ensure!(
+                verification_method == installed
+                    && authorization_event_ref == &producer.authorization_event_ref
+                    && producer.actor_id == event.actor_id
+                    && event.executed_by.is_none(),
+                "ordinary Agent producer changed"
+            );
+            ensure!(
+                shared_root_context(&source, group, reference).await? == context,
+                "ordinary Agent needs a verified Collaboration or Direct root"
+            );
+            true
+        }
+        (
+            arkret::crypto::content_history::ContentRootBackupAuthor::Device { .. },
+            arkret::EndpointId::Device { .. },
+        ) => false,
+        _ => anyhow::bail!("backup author differs from the installed endpoint"),
+    };
     let operation = arkret_canonical::canonical_sha256(&(
         &outer,
         arkret_canonical::canonical_sha256(&event.payload)?,
@@ -264,9 +295,7 @@ pub async fn prepare(
         &root_ref,
         &producer,
         arkret_canonical::sha256_digest(plaintext),
-        &policy,
-        &recipient,
-        public,
+        (!agent).then_some((&policy, &recipient, public)),
     ))?;
     std::fs::create_dir_all(directory)?;
     let file_path = directory.join(format!("{operation}.json"));
@@ -278,14 +307,17 @@ pub async fn prepare(
         );
         serde_json::from_slice(&std::fs::read(&file_path)?)?
     } else {
-        let entry = ContentRootBackupEntry {
-            item_kind: ContentRootItemKind::ContentEpochRoot,
-            secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
-            root_context: context.clone(),
-            root_ref: root_ref.clone(),
-            root_base64url: root.clone(),
-        };
-        let backup = arkret::crypto::content_history::ContentRootBackupDraft {
+        let backup = if agent {
+            None
+        } else {
+            let entry = ContentRootBackupEntry {
+                item_kind: ContentRootItemKind::ContentEpochRoot,
+                secret_id: format!("root_{}", root_ref.as_str().trim_start_matches("sha256:")),
+                root_context: context.clone(),
+                root_ref: root_ref.clone(),
+                root_base64url: root.clone(),
+            };
+            Some(arkret::crypto::content_history::ContentRootBackupDraft {
             backup_id: garth::mls::backup_series::fresh_backup_id()?,
             actor_id: event.actor_id.clone(),
             created_at: arkret::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
@@ -305,7 +337,8 @@ pub async fn prepare(
         }
         .seal(vec![entry], public, |bytes| {
             Ok(signer.sign(bytes).to_bytes().to_vec())
-        })?;
+        })?)
+        };
         let content_context = ContentContext {
             root_context: context.clone(),
             root_ref: root_ref.clone(),
@@ -326,7 +359,10 @@ pub async fn prepare(
             protection: ContentProtection {
                 root_refs: vec![root_ref.clone()],
                 blob_refs: vec![],
-                backup_refs: vec![backup.backup_id.clone()],
+                backup_refs: backup
+                    .iter()
+                    .map(|packet| packet.backup_id.clone())
+                    .collect(),
             },
         };
         let frozen = FrozenContent {
@@ -357,15 +393,26 @@ pub async fn prepare(
         "frozen native content intent changed"
     );
     ensure!(
-        frozen.backup.actor_id == event.actor_id
-            && frozen.material.protection.backup_refs == [frozen.backup.backup_id.clone()]
-            && frozen.material.protection.root_refs == [root_ref.clone()]
-            && frozen.backup.contents.len() == 1
-            && frozen.backup.contents[0].item_kind == SecretStorageItemKind::ContentEpochRoot
-            && frozen.backup.contents[0].root_context.as_ref() == Some(&context)
-            && frozen.backup.contents[0].root_ref.as_ref() == Some(&root_ref),
-        "frozen native Root backup differs from its complete protection references"
+        frozen.material.protection.root_refs == [root_ref.clone()]
+            && frozen.material.protection.blob_refs.is_empty(),
+        "unexpected content protection references"
     );
+    match (&frozen.backup, agent) {
+        (None, true) => ensure!(
+            frozen.material.protection.backup_refs.is_empty(),
+            "ordinary Agent cannot publish backup references"
+        ),
+        (Some(backup), false) => ensure!(
+            backup.actor_id == event.actor_id
+                && frozen.material.protection.backup_refs == [backup.backup_id.clone()]
+                && backup.contents.len() == 1
+                && backup.contents[0].item_kind == SecretStorageItemKind::ContentEpochRoot
+                && backup.contents[0].root_context.as_ref() == Some(&context)
+                && backup.contents[0].root_ref.as_ref() == Some(&root_ref),
+            "frozen native Root backup differs from its complete protection references"
+        ),
+        _ => anyhow::bail!("frozen backup does not match the producer class"),
+    }
     let key = arkret::crypto::content_history::derive_content_key(
         &root,
         &frozen.material.content_context,
@@ -378,14 +425,16 @@ pub async fn prepare(
         "frozen content key commitment changed"
     );
     source.check_session()?;
-    let result = http
-        .put_key_backup(&frozen.backup.backup_id, &frozen.backup, &operation)
-        .await?;
-    ensure!(
-        result.backup_id == frozen.backup.backup_id
-            && result.ciphertext_digest == frozen.backup.ciphertext_digest,
-        "native root PUT acknowledged another object"
-    );
+    if let Some(backup) = &frozen.backup {
+        let result = http
+            .put_key_backup(&backup.backup_id, backup, &operation)
+            .await?;
+        ensure!(
+            result.backup_id == backup.backup_id
+                && result.ciphertext_digest == backup.ciphertext_digest,
+            "native root PUT acknowledged another object"
+        );
+    }
     source.check_session()?;
     Ok(frozen.material)
 }

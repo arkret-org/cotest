@@ -387,8 +387,8 @@ async function provisionPendingAgent(
     await expect(page.locator(".agent-admin .write-status")).toContainText("Created", { timeout: 180_000 });
     expect(first.agent_account_id).toEqual(accountActorId(agentId).account_id);
     expect(first.controller_account_id).toEqual(controller.accountId);
-    expect(first.station_base_url).toBe(new URL(colandBaseUrl()).href);
-    expect(first.auth_base_url).toBe(new URL(coauthBaseUrl()!).href);
+    expect(new URL(first.station_base_url).href).toBe(new URL(colandBaseUrl()).href);
+    expect(new URL(first.auth_base_url).href).toBe(new URL(coauthBaseUrl()!).href);
 
     // Exact commit replay after those external acceptance steps returns the
     // first terminal materialization without minting another pairing handle.

@@ -569,15 +569,17 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
             crate::fixture_event_id("signal-alice-current-device-authorize"),
             recipient_account(),
         );
-        authority.product_authority = Some(Box::new(SignalProductAuthority::Realm(product)));
+        authority.product_authority =
+            Some(Box::new(SignalProductAuthority::Realm(Box::new(product))));
         let mut receiver = SignalReceiver::new();
         let outcome = receiver
             .receive(&signal, &authority, &decryptor, signal.sent_at)
             .await;
         if expected == "reject_before_high_water" {
             assert!(outcome.is_err(), "{mutation}");
-            authority.product_authority =
-                Some(Box::new(SignalProductAuthority::Realm(material.clone())));
+            authority.product_authority = Some(Box::new(SignalProductAuthority::Realm(Box::new(
+                material.clone(),
+            ))));
             assert!(matches!(
                 receiver
                     .receive(&signal, &authority, &decryptor, signal.sent_at)

@@ -569,8 +569,8 @@ export type AppletInstallResponseBody = {
   }>;
 };
 
-/** `applet-bot-operations.schema.json#/$defs/bot_preview_request_body` — closed object schema. */
-export type AppletBotPreviewRequestBody = {
+/** `applet-bot-operations.schema.json#/$defs/bot_prepare_request_body` — closed object schema. */
+export type AppletBotPrepareRequestBody = {
   "effective_scope": {
     "kind": "realm";
     "realm_id": string;
@@ -3036,6 +3036,8 @@ export type MessageAuthoringIntent = {
       "source_checkpoint_anchor_id"?: string;
     };
   };
+  "participant_authority_digest"?: string;
+  "audience_revision"?: string;
 };
 
 /** `event-payload.schema.json#/$defs/consent_peer` — closed object schema. */
@@ -6492,7 +6494,7 @@ export type AgentParticipationSetPayload = {
     "third_party_mention_delivery_allowed": boolean;
     "acting_on_behalf_allowed": boolean;
   };
-  "expected_server_revision": number;
+  "expected_server_revision": string;
 };
 
 /** `agent-operations.schema.json#/$defs/agent_participation_response_body` — closed object schema. */
@@ -6576,7 +6578,7 @@ export type ActorPrivateEventSubmitResponseBody = {
 } | {
   "event_kind": "ak.agent.participation.set";
   "accepted_event_id": string;
-  "revision": number;
+  "revision": string;
 };
 
 /** `agent-operations.schema.json#/$defs/sidecar_view` — closed object schema. */

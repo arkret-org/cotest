@@ -339,7 +339,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
             .await
     };
     ensure!(
-        matches!(check_budget().await?, SessionBudgetCheck::Current { operation, .. } if operation == budget_operation),
+        matches!(check_budget().await?, SessionBudgetCheck::Current { operation, .. } if *operation == budget_operation),
         "accepted device lacked a current session budget"
     );
     let recovery_authority = recovery::prepare_recovery_authority(&fixture.client)

@@ -1425,7 +1425,10 @@ test.describe("chat advanced", () => {
       await acceptPrivateRealmInvitation(alicePage, bobPage, realmId);
       await bobPage.completeMlsAccountRecoveryIfPrompted(bobFlow.session.recoveryKey!);
       await Promise.all([gotoChat(alicePage, realmId), gotoChat(bobPage, realmId)]);
-      await expect(alicePage.page.locator(".send-chat-button")).toBeEnabled({ timeout: 90_000 });
+      // A blank draft is never sendable. The mention helper verifies the
+      // enabled send action after selecting the recipient and filling the text.
+      await expect(alicePage.page.locator(".chat-input")).toHaveValue("");
+      await expect(alicePage.page.locator(".send-chat-button")).toBeDisabled();
       const submitted = alicePage.page.waitForResponse(
         (response) => response.url().includes("/_arkret/self/events")
           && response.request().method() === "POST"

@@ -669,13 +669,14 @@ export async function allowDirectChatReplies(page: Page, agentId: string, realmI
   expect(payload.selection.message_creation_allowed).toBe(true);
   expect(saved.ok(), "the Station must accept the owner's preference").toBe(true);
   const outcome: ActorPrivateEventSubmitResponseBody = await saved.json();
-  const revision = payload.expected_server_revision + 1;
+  expect(payload.expected_server_revision).toMatch(/^(?:0|[1-9][0-9]*)$/);
+  const revision = (BigInt(payload.expected_server_revision) + 1n).toString();
   expect(outcome).toEqual({ event_kind: event.kind, accepted_event_id: event.event_id, revision });
   expect(readback.ok()).toBe(true);
   const current: AgentParticipationResponseBody = await readback.json();
   expect(current.agent_id).toBe(agentId);
   expect(current.participation_entries).toContainEqual(expect.objectContaining({
-    target_scope: payload.target_scope, selection: payload.selection, revision: String(revision),
+    target_scope: payload.target_scope, selection: payload.selection, revision,
   }));
   await expect(preference.getByRole("status")).toHaveText("Reply preference saved for this Chat");
   return payload;
@@ -720,7 +721,7 @@ export async function agentTopicChats(page: Page, receiptPath: string, proof: Di
     await choose.selectOption(id);
     await structureWrite(page, "place", "ak.strand.update", undefined, topicId);
     const request = await allowDirectChatReplies(page, proof.agentId, requireEventRealmId(created), id);
-    expect(request.expected_server_revision).toBe(0);
+    expect(request.expected_server_revision).toBe("0");
     expect(request.selection).toEqual({
       message_creation_allowed: true, reaction_addition_allowed: false, reaction_removal_allowed: false,
       third_party_mention_delivery_allowed: false, acting_on_behalf_allowed: false,

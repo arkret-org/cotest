@@ -11,8 +11,8 @@
 
 use anyhow::{Context, Result, bail};
 use arkret::{
-    Hash, KeyPackageConsumeReceipt, KeyPackagesConsumeRequestBody, KeyPackagesRevokeFields,
-    KeyPackagesUploadFields, keypackages_revoke_signing_input, keypackages_upload_signing_input,
+    Hash, KeyPackageConsumeReceipt, KeyPackagesRevokeFields, KeyPackagesUploadFields,
+    RecipientMlsDurableReceipt, keypackages_revoke_signing_input, keypackages_upload_signing_input,
     late_device_join_steps, sign_keypackages_consume_request, sign_keypackages_revoke_request,
     sign_keypackages_upload_request, verify_keypackage_signing_input,
 };
@@ -70,7 +70,7 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
                 )
             }
             "consume_single_claim" => {
-                let unsigned: KeyPackagesConsumeRequestBody = serde_json::from_value(
+                let unsigned: RecipientMlsDurableReceipt = serde_json::from_value(
                     fixture["cases"][2]["signed_receipt"]["recipient_durable_receipt"].clone(),
                 )?;
                 (
@@ -153,7 +153,8 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
 
 #[test]
 fn agent_welcome_is_not_consumed_by_human_device_recovery() -> Result<()> {
-    let agent_id = arkret::DidCoreId::new("ak:did_core:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH")?;
+    let agent_id =
+        arkret::DidCoreId::new("ak:did_core:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH")?;
     let endpoint = arkret::MlsEndpointIdentity::agent_runtime(
         agent_id,
         arkret::DidUrl::new("did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH#runtime-1")

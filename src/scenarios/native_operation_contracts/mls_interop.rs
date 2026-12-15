@@ -266,7 +266,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     phase.mark("verify_consume_receipt", line!());
     let consumed: KeyPackagesConsumeResponseBody =
         serde_json::from_value(artifact["consumed"].clone())?;
-    let request: KeyPackagesConsumeRequestBody =
+    let request: RecipientMlsDurableReceipt =
         serde_json::from_value(artifact["consume_request"].clone())?;
     consumed
         .consume_receipt
