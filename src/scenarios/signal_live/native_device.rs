@@ -120,7 +120,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     )
     .await?;
     ensure!(
-        claimed.device_pairing_request_id == staged.device_pairing_request_id
+        claimed.bootstrap.device_pairing_request_id == staged.device_pairing_request_id
             && serde_json::to_value(&claimed.target_proof)? == serde_json::to_value(&target)?
     );
     let keys = deployment
@@ -161,11 +161,11 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     .await?;
     ensure!(
         paired.device_id == device_id
-            && paired.authorized_event_ref.event_id == approval.authorize_event.event.event_id
+            && paired.authorized_event_ref == approval.authorize_event.event.event_id
     );
     let accepted = accepted_full_view(
         &deployment.controller,
-        &paired.authorized_event_ref.event_id,
+        &paired.authorized_event_ref,
     )
     .await?;
     ensure!(accepted.event == approval.authorize_event.event);
@@ -210,7 +210,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     principal.device_signing_key = key;
     principal.device_hpke_private_key =
         Some(hpke.backup_hpke_serialized_private_key.to_vec().into());
-    principal.founding_authorize_event_id = paired.authorized_event_ref.event_id;
+    principal.founding_authorize_event_id = paired.authorized_event_ref;
     principal.root_key_seed = [0; 32];
     principal.native_root_rotation = None;
     let client = deployment

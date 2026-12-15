@@ -965,8 +965,14 @@ pub(crate) async fn consume_member_welcome(
         if status == StatusCode::OK {
             let result: arkret_models_crypto::KeyPackagesConsumeResponseBody =
                 serde_json::from_slice(&response)?;
+            let receipt = result
+                .consume_receipt
+                .reconstruct(consume.clone())
+                .map_err(anyhow::Error::msg)?;
             ensure!(
-                result.consume_receipt.recipient_durable_receipt.claim_id == consume.claim_id,
+                receipt.request_digest.as_str()
+                    == arkret_models_crypto::keypackages_consume_request_digest(&consume)
+                        .map_err(anyhow::Error::msg)?,
                 "consume receipt names another claim"
             );
             break;

@@ -1839,10 +1839,9 @@ pub async fn original_human_signer_fact(
                 actor: event.actual_signer().clone(),
                 device_id: producer.device_id.clone(),
                 verification_method: proof.verification_method.clone(),
-                committed_event_ref: arkret_wire::CommittedEventRef {
+                committed_event_ref: arkret::HistoricalTargetRef {
                     event_id: event.event_id.clone(),
                     commit_id: commit.commit_id.clone(),
-                    stream_ref: commit.stream_ref.clone(),
                     stream_position: commit.stream_position,
                 },
             },

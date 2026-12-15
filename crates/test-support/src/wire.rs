@@ -654,10 +654,9 @@ fn historical_human_selector(
             actor: arkret_wire::ActorId::account(producer.account_id),
             device_id: producer.device_id,
             verification_method: proof.verification_method.clone(),
-            committed_event_ref: arkret_wire::CommittedEventRef {
+            committed_event_ref: arkret_models_identity::HistoricalTargetRef {
                 event_id: event.event_id.clone(),
                 commit_id: commit.commit_id.clone(),
-                stream_ref: commit.stream_ref.clone(),
                 stream_position: commit.stream_position,
             },
         },
@@ -2004,14 +2003,8 @@ pub fn human_session_grant_request(input: Value) -> Result<Value> {
     )
     .map_err(anyhow::Error::msg)?;
     let proof = unsigned.attach_signature(signature)?;
-    let request = arkret::session_grant::human_session_grant_request(
-        request_id,
-        input.account_id.principal_id,
-        input.device_id,
-        audience,
-        proof,
-    )
-    .context("build human session-grant request")?;
+    let request = arkret::session_grant::human_session_grant_request(proof)
+        .context("build human session-grant request")?;
     serde_json::to_value(request).context("serialize human session-grant request")
 }
 

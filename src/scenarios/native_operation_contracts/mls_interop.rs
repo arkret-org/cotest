@@ -268,23 +268,22 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         serde_json::from_value(artifact["consumed"].clone())?;
     let request: RecipientMlsDurableReceipt =
         serde_json::from_value(artifact["consume_request"].clone())?;
-    consumed
+    let receipt = consumed
         .consume_receipt
-        .validate_shape()
+        .reconstruct(request.clone())
         .map_err(anyhow::Error::msg)?;
+    receipt.validate_shape().map_err(anyhow::Error::msg)?;
     ensure!(
-        consumed.consume_receipt.recipient_durable_receipt.claim_id == request.claim_id
-            && serde_json::to_value(&consumed.consume_receipt.recipient_durable_receipt)?
-                == serde_json::to_value(&request)?
-            && consumed.consume_receipt.request_digest.as_str()
-                == keypackages_consume_request_digest(&request)?,
+        receipt.request_digest.as_str() == keypackages_consume_request_digest(&request)?
+            && consumed.consume_signing_key.verification_method.as_str()
+                == receipt.signature.kid.as_str(),
         "native consume receipt changed its exact request"
     );
     verify_native_station_keypackage_signature(
         &observations,
-        &consumed.consume_receipt.signature,
-        consumed.consume_receipt.consumed_at,
-        &consumed.consume_receipt.canonical_signing_bytes()?,
+        &receipt.signature,
+        receipt.consumed_at,
+        &receipt.canonical_signing_bytes()?,
     )?;
     phase.mark("verify_stream_commits", line!());
     let views = ["realm_genesis", "accepted_genesis", "committed"]

@@ -2486,18 +2486,19 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     );
     let consumed: arkret_models_crypto::KeyPackagesConsumeResponseBody =
         serde_json::from_slice(&result)?;
-    consumed
+    let receipt = consumed
         .consume_receipt
-        .validate_shape()
+        .reconstruct(consume.clone())
         .map_err(anyhow::Error::msg)?;
+    receipt.validate_shape().map_err(anyhow::Error::msg)?;
     let service_document = arkret_identity::authenticated_service_document_at(
         &station_resolution,
         station.service_id(),
-        consumed.consume_receipt.consumed_at,
+        receipt.consumed_at,
     )
     .map_err(anyhow::Error::msg)?;
     let receipt_method =
-        DidUrl::new(consumed.consume_receipt.signature.kid.as_str()).map_err(anyhow::Error::msg)?;
+        DidUrl::new(receipt.signature.kid.as_str()).map_err(anyhow::Error::msg)?;
     arkret_identity::validate_verification_method_relationship(
         &service_document,
         &receipt_method,
@@ -2513,14 +2514,16 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     arkret_signatures::keypackages::verify_keypackage_signing_input(
         &receipt_key,
         receipt_method.as_str(),
-        &consumed.consume_receipt.canonical_signing_bytes()?,
-        &consumed.consume_receipt.signature,
+        &receipt.canonical_signing_bytes()?,
+        &receipt.signature,
     )
     .map_err(anyhow::Error::msg)?;
     ensure!(
-        consumed.consume_receipt.recipient_durable_receipt.claim_id == consume.claim_id
-            && serde_json::to_value(&consumed.consume_receipt.recipient_durable_receipt)?
-                == serde_json::to_value(&consume)?,
+        receipt.request_digest.as_str()
+            == arkret_models_crypto::keypackages_consume_request_digest(&consume)
+                .map_err(anyhow::Error::msg)?
+            && consumed.consume_signing_key.verification_method.as_str()
+                == receipt.signature.kid.as_str(),
         "Agent consume outcome changed the exact claim or durable receipt"
     );
     let first_consume = result;
@@ -2684,7 +2687,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
             sender: arkret::HistoricalSignerKeyQuerySender::Agent {
                 actor: ActorId::account(agent.agent_account.clone()),
                 verification_method: agent.verification_method.clone(),
-                committed_event_ref: target,
+                committed_event_ref: arkret::HistoricalTargetRef::from_committed_ref(&target),
             },
         }],
     };

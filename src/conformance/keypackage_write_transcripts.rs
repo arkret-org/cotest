@@ -21,16 +21,25 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
         "KeyPackage write-transcript entrypoint drifted"
     );
 
-    let test_key = required_field(&fixture, "test_key")?;
-    ensure!(
-        required_str(test_key, "algorithm")? == "Ed25519",
-        "KeyPackage transcript KAT must remain Ed25519"
-    );
-    let public_key: [u8; 32] = URL_SAFE_NO_PAD
-        .decode(required_str(test_key, "public_key")?)?
-        .try_into()
-        .map_err(|bytes: Vec<u8>| anyhow!("public key has {} bytes, expected 32", bytes.len()))?;
-    let verifying_key = VerifyingKey::from_bytes(&public_key)?;
+    let parse_verifying_key = |field_name: &str| -> Result<VerifyingKey> {
+        let key_obj = required_field(&fixture, field_name)?;
+        if let Some(alg) = key_obj.get("algorithm").and_then(serde_json::Value::as_str) {
+            ensure!(
+                alg == "Ed25519",
+                "KeyPackage transcript KAT {field_name} must remain Ed25519"
+            );
+        }
+        let public_key: [u8; 32] = URL_SAFE_NO_PAD
+            .decode(required_str(key_obj, "public_key")?)?
+            .try_into()
+            .map_err(|bytes: Vec<u8>| {
+                anyhow!("{field_name} public key has {} bytes, expected 32", bytes.len())
+            })?;
+        Ok(VerifyingKey::from_bytes(&public_key)?)
+    };
+    let human_key = parse_verifying_key("test_key")?;
+    let agent_key = parse_verifying_key("agent_upload_test_key")?;
+    let station_key = parse_verifying_key("station_test_key")?;
 
     let mut results = Vec::new();
     for case in value_array(required_field(&fixture, "cases")?, "cases")? {
@@ -72,6 +81,15 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
             "{name}: domain-prefixed signing input drifted"
         );
 
+        // Ruling 1430: strictly select the single verifying key declared by
+        // `signer_role`; never fall back to loop-trying keys.
+        let verifying_key = match required_str(case, "signer_role")? {
+            "human_device" | "endpoint" => &human_key,
+            "agent_runtime" => &agent_key,
+            "station" => &station_key,
+            other => anyhow::bail!("{name}: unknown signer_role `{other}`"),
+        };
+
         let signature_bytes = URL_SAFE_NO_PAD.decode(required_str(case, "signature")?)?;
         let signature = Signature::from_slice(&signature_bytes)?;
         verifying_key.verify(&signing_input, &signature)?;
@@ -99,4 +117,15 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
     };
     execution.assert_complete_against(&fixture)?;
     Ok(execution)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keypackage_write_transcripts_suite_runs_clean() {
+        let execution = run_keypackage_write_transcripts_suite().unwrap();
+        assert!(execution.cases.len() >= 4);
+    }
 }

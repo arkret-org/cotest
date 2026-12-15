@@ -153,8 +153,8 @@ fn session_grant_request_value(
         .get("request")
         .cloned()
         .ok_or_else(|| anyhow!("session grant vector missing request"))?;
-    request["audience_id"] = json!(audience);
     request["accepted_device_possession_proof"]["audience_id"] = json!(audience);
+    request["accepted_device_possession_proof"]["account_id"]["station_id"] = json!(audience);
     request["accepted_device_possession_proof"]["session_intent_digest"] =
         json!(session_intent_digest);
     Ok(request)
@@ -174,7 +174,8 @@ fn issue_session_grant(
     let SessionGrantRequestBody::Human(request) = request else {
         return Err(arkret_wire::ReasonCode::PROOF_INVALID);
     };
-    if request.audience_id.as_str() != target_audience {
+    let proof = &request.accepted_device_possession_proof;
+    if proof.audience_id.as_str() != target_audience {
         return Err(arkret_wire::ErrorCode::AUDIENCE_MISMATCH);
     }
     if request.validate().is_err() {
@@ -182,9 +183,9 @@ fn issue_session_grant(
     }
 
     Ok(SessionGrantResponseBody {
-        account_id: AccountId::new(request.principal_id.clone(), request.audience_id.clone()),
-        device_id: Some(request.device_id.clone()),
-        issuer_id: request.audience_id.clone(),
+        account_id: proof.account_id.clone(),
+        device_id: Some(proof.device_id.clone()),
+        issuer_id: proof.audience_id.clone(),
         session_grant: arkret_wire::SessionGrantSecret::new("A".repeat(43))
             .map_err(|_| arkret_wire::ReasonCode::PROOF_INVALID)?,
         expires_at: now + server_max_ttl,
@@ -197,7 +198,7 @@ fn issue_session_grant(
             r#"{"crv":"Ed25519","kty":"OKP","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}"#,
         )
         .map_err(|_| arkret_wire::ReasonCode::PROOF_INVALID)?,
-        audience_id: request.audience_id.clone(),
+        audience_id: proof.audience_id.clone(),
         granted_scope: STANDARD_INITIAL_SESSION_GRANT_OPERATIONS
             .iter()
             .map(|operation| operation.as_str().to_owned())
@@ -233,7 +234,6 @@ fn validate_closed_human_session_shapes() -> Result<()> {
         holder_jkt,
     )?;
     let refresh = json!({
-        "session_grant": secret,
         "audience_id": audience,
         "device_id": device_id,
         "accepted_device_possession_proof": {
@@ -252,7 +252,7 @@ fn validate_closed_human_session_shapes() -> Result<()> {
         }
     });
     let parsed: SessionGrantRefreshRequestBody = serde_json::from_value(refresh.clone())?;
-    parsed.validate()?;
+    parsed.validate(&secret)?;
 
     let request_id = "ak:request:0196419b-0000-7000-8000-000000000002".parse()?;
     let issue_intent = human_session_grant_intent_digest(
@@ -263,10 +263,6 @@ fn validate_closed_human_session_shapes() -> Result<()> {
         holder_jkt,
     )?;
     let mut issue = json!({
-        "request_id": request_id,
-        "principal_id": principal_id,
-        "device_id": device_id,
-        "audience_id": audience,
         "accepted_device_possession_proof": {
             "context": ProofContextId::SESSION_GRANT_ACCEPTED_DEVICE_POSSESSION_PROOF_V1,
             "purpose": "session_grant_issue",
@@ -479,9 +475,12 @@ pub fn run_auth_session_grant_audience_binding_vector() -> Result<()> {
     let target_audience = required_str(vector, "target_audience")?;
     let server_max_ttl = Duration::seconds(required_u64(vector, "server_max_ttl_seconds")? as i64);
 
-    let principal_id = did(required_str(fixture_request, "principal_id")?)?;
-    let device_id = device(required_str(fixture_request, "device_id")?)?;
-    let request_id = required_str(fixture_request, "request_id")?.parse()?;
+    let principal_id = did(required_str(
+        crate::conformance::required_field(fixture_proof, "account_id")?,
+        "principal_id",
+    )?)?;
+    let device_id = device(required_str(fixture_proof, "device_id")?)?;
+    let request_id = required_str(fixture_proof, "request_id")?.parse()?;
     let holder_jkt = required_str(fixture_proof, "holder_jkt")?;
     let target = did(target_audience)?;
     let expected_digest = human_session_grant_intent_digest(

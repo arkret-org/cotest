@@ -223,7 +223,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         "exact pairing retry changed the original terminal outcome"
     );
     ensure!(
-        paired.device_id == device_id && paired.authorized_event_ref.event_id == event_id,
+        paired.device_id == device_id && paired.authorized_event_ref == event_id,
         "pair outcome changed the candidate authorization"
     );
     let status = public
@@ -399,7 +399,7 @@ pub(super) async fn refresh_for_device(
     .map_err(anyhow::Error::msg)?;
     let proof = unsigned.attach_signature(signature)?;
     let request = arkret::session_grant::human_session_grant_refresh_request(
-        secret,
+        &secret,
         Some(audience_id),
         original.device_id.clone(),
         proof,

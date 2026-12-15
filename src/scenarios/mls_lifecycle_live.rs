@@ -1041,13 +1041,12 @@ async fn run_lifecycle(
     );
     let outcome: arkret_models_crypto::KeyPackagesConsumeResponseBody =
         serde_json::from_slice(&consumed)?;
+    let receipt = outcome
+        .consume_receipt
+        .reconstruct(exact.clone())
+        .map_err(anyhow::Error::msg)?;
     ensure!(
-        outcome
-            .consume_receipt
-            .recipient_durable_receipt
-            .claim_id
-            .as_str()
-            == claim.claim_id,
+        receipt.recipient_durable_receipt.claim_id.as_str() == claim.claim_id,
         "the consume receipt names another claim"
     );
     let (status, replayed) = post_bytes_at(

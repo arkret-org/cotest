@@ -197,7 +197,7 @@ pub(super) async fn run() -> Result<()> {
             principal.device_signing_key.sign(&unsigned.canonical_signing_bytes()?).to_bytes(),
         )).map_err(anyhow::Error::msg)?;
         let possession = unsigned.attach_signature(signature)?;
-        let request = arkret::session_grant::human_session_grant_refresh_request(issued.session_grant.clone(), Some(claims.audience_id), principal.device_id.clone(), possession)?;
+        let request = arkret::session_grant::human_session_grant_refresh_request(&issued.session_grant, Some(claims.audience_id), principal.device_id.clone(), possession)?;
         let refreshed = post(&deployment, "/_arkret/gate/account/session-grants/refresh", SCOPE[1], issued.session_grant.as_str(), &holder_key, &request).await?;
         let retry = post(&deployment, "/_arkret/gate/account/session-grants/refresh", SCOPE[1], issued.session_grant.as_str(), &holder_key, &request).await?;
         ensure!(refreshed == retry, "native refresh retry changed its accepted original");

@@ -179,8 +179,7 @@ pub(super) async fn renew_with_real_issuer(
         .current_signer_evidence
         .as_mut()
         .context("mutated compact signer root")?
-        .signer_resolution_evidence_ref = reference.clone();
-    replayed.signer_resolution_evidence_ref = Some(reference);
+        .signer_resolution_evidence_ref = reference;
     ensure!(replayed.validate_signer_evidence_delivery().is_err());
     let mut wrong_subject = current.clone();
     let root = &mut wrong_subject
@@ -194,8 +193,7 @@ pub(super) async fn renew_with_real_issuer(
         .current_signer_evidence
         .as_mut()
         .context("mutated subject root")?
-        .signer_resolution_evidence_ref = reference.clone();
-    wrong_subject.signer_resolution_evidence_ref = Some(reference);
+        .signer_resolution_evidence_ref = reference;
     ensure!(wrong_subject.validate_signer_evidence_delivery().is_err());
     let mut unsigned = current.clone();
     if let Some(source) = unsigned.current_key_authorization.as_mut() {
@@ -410,15 +408,11 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         "runtime binding did not advance to the same-key replacement"
     );
     ensure!(state.authorized_verification_method.as_ref() == Some(&payload.verification_method));
-    let reference = state
-        .signer_resolution_evidence_ref
-        .as_ref()
-        .context("renewed signer evidence reference")?;
-    state
+    let current_evidence = state
         .current_signer_evidence
         .as_ref()
-        .context("renewed signer evidence")?
-        .validate_against(reference)?;
+        .context("renewed signer evidence")?;
+    current_evidence.validate_against(&current_evidence.signer_resolution_evidence_ref)?;
     let [dot] = state.active_authorizations.as_slice() else {
         bail!("same-key renewal merged permission heads");
     };

@@ -448,10 +448,9 @@ fn signer_query(
                 actor: full.event.actor_id.clone(),
                 device_id: device.device_id,
                 verification_method: proof.verification_method.clone(),
-                committed_event_ref: arkret::CommittedEventRef {
+                committed_event_ref: arkret::HistoricalTargetRef {
                     event_id: full.event.event_id.clone(),
                     commit_id: full.commit.commit_id.clone(),
-                    stream_ref: full.commit.stream_ref.clone(),
                     stream_position: full.commit.stream_position,
                 },
             },

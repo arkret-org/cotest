@@ -57,7 +57,7 @@ pub(super) async fn run() -> Result<()> {
         let crate::harness::ClientSession::Canonical{grant,signing_key}=deployment.controller.session() else {anyhow::bail!("pairing approval needs the real controller grant")};
         let claim=super::session_grants::post(&deployment,"/_arkret/gate/account/device-pairing/code-claims",SCOPE[1],grant,signing_key,&DevicePairingCodeClaimRequestBody{pairing_code:staged.pairing_code.clone()}).await?;
         let claimed:DevicePairingCodeClaimResponseBody=serde_json::from_value(claim.clone())?;
-        ensure!(claimed.device_pairing_request_id==staged.device_pairing_request_id && serde_json::to_value(&claimed.target_proof)?==serde_json::to_value(&target)?,"code claim substituted another target");
+        ensure!(claimed.bootstrap.device_pairing_request_id==staged.device_pairing_request_id && serde_json::to_value(&claimed.target_proof)?==serde_json::to_value(&target)?,"code claim substituted another target");
         let keys=deployment.controller.sdk().keys_query(&serde_json::from_value(json!({"device_keys":[{"account_id":deployment.account,"device_ids":[principal.device_id]}]}))?).await?;
         let keys=serde_json::to_value(keys)?;
         let generations=keys["device_generations"].as_array().context("native device generations absent")?.iter().filter(|row|row["account_id"]==json!(deployment.account)).collect::<Vec<_>>();
@@ -71,8 +71,8 @@ pub(super) async fn run() -> Result<()> {
         let publication=deployment.controller.verify_publication(approval.clone())?;
         let accepted=super::session_grants::post(&deployment,"/_arkret/gate/account/device-pair",arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_DEVICE_V1,grant,signing_key,&publication).await?;
         let paired:AccountDevicePairResponseBody=serde_json::from_value(accepted.clone())?;
-        ensure!(paired.device_id==device_id && paired.authorized_event_ref.event_id==approval.authorize_event.event.event_id,"native pairing admitted another Device");
-        let view=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&paired.authorized_event_ref.event_id).await?;
+        ensure!(paired.device_id==device_id && paired.authorized_event_ref==approval.authorize_event.event.event_id,"native pairing admitted another Device");
+        let view=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&paired.authorized_event_ref).await?;
         let originals=pending(&deployment.coauth.pg.connect_url,staged.device_pairing_request_id.as_str()).await?;
         ensure!(originals["stage"]["value"]==serde_json::to_value(&staged)? && originals["finalize"]["value"]==finalized &&
             originals["admission"]["value"]==accepted && originals["authorization_submission"]["value"]==serde_json::to_value(&approval.authorize_event)? &&

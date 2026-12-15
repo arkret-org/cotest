@@ -258,18 +258,13 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     ensure!(channel["config"]["requestedScope"] == json!(actions));
     let config = &mut channel["config"];
     config["authorizedEventRef"] = json!(authorize_event_ref);
-    config["signerResolutionEvidenceRef"] = json!(
-        active_ctrl
-            .key_state
-            .signer_resolution_evidence_ref
-            .context("Station signer evidence ref")?
-    );
-    config["currentSignerEvidence"] = json!(
-        active_ctrl
-            .key_state
-            .current_signer_evidence
-            .context("Station signer evidence")?
-    );
+    let current_signer_evidence = active_ctrl
+        .key_state
+        .current_signer_evidence
+        .context("Station signer evidence")?;
+    config["signerResolutionEvidenceRef"] =
+        json!(current_signer_evidence.signer_resolution_evidence_ref);
+    config["currentSignerEvidence"] = json!(current_signer_evidence);
     std::fs::write(channel_file, serde_json::to_vec(&channel)?)?;
     std::fs::write(
         &native.bootstrap_file,
