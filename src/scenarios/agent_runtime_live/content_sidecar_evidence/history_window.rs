@@ -756,8 +756,7 @@ pub(super) async fn verify(
     request.catchup = Some(false);
     let mut removed = None;
     for membership in ["leave", "join"] {
-        let mut payload =
-            json!({"member_id":ActorId::account(agent.clone()),"membership":membership});
+        let mut payload = json!({"realm_id":enrollment_project,"member_id":ActorId::account(agent.clone()),"membership":membership});
         if membership == "join" {
             payload["agent_controller_binding"] =
                 enrollment.payload["agent_controller_binding"].clone();

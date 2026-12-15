@@ -1245,7 +1245,7 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
             realm.as_str(),
             "ak.member.state",
             json!({
-        "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"}),
+        "realm_id":realm,"member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"}),
         )
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
@@ -1383,7 +1383,7 @@ async fn verify_queued_history_loss(
             .author_event(
                 realm.as_str(),
                 "ak.member.state",
-                json!({"member_id":ActorId::account(agent.clone()),"membership":"leave"}),
+                json!({"realm_id":realm,"member_id":ActorId::account(agent.clone()),"membership":"leave"}),
             )
             .await?;
         let accepted = submit_and_expect_commit(
@@ -2798,7 +2798,7 @@ async fn exercise_sidecar(
             source_realm.as_str(),
             "ak.member.state",
             json!({
-                "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
+                "realm_id":source_realm,"member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
             }),
         )
         .await?;

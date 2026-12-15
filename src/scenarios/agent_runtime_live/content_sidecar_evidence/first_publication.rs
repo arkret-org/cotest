@@ -557,6 +557,7 @@ async fn run(
             enrollment.require_realm_id()?.as_str(),
             "ak.member.state",
             json!({
+                "realm_id":enrollment.require_realm_id()?,
                 "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
             }),
         )
