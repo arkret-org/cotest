@@ -26,39 +26,56 @@ const KEYPACKAGE_TRANSCRIPT_FIXTURE: &str = "fixtures/keypackage-write-transcrip
 #[test]
 fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> {
     let fixture = arkret_schema_conformance::spec_json_artifact(KEYPACKAGE_TRANSCRIPT_FIXTURE)?;
-    let test_key = fixture
-        .get("test_key")
-        .context("KeyPackage transcript fixture missing test_key")?;
-    let kid = test_key
-        .get("kid")
-        .and_then(Value::as_str)
-        .context("KeyPackage transcript fixture missing test_key.kid")?;
-    let seed = decode_32(test_key, "private_key_seed")?;
-    let public_key = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
-    assert_eq!(
-        URL_SAFE_NO_PAD.encode(public_key),
-        test_key
-            .get("public_key")
-            .and_then(Value::as_str)
-            .context("KeyPackage transcript fixture missing test_key.public_key")?
-    );
-
-    for case in fixture
+    let cases = fixture
         .get("cases")
         .and_then(Value::as_array)
-        .context("KeyPackage transcript fixture missing cases[]")?
-    {
+        .context("KeyPackage transcript fixture missing cases[]")?;
+    let named = |name: &str| {
+        cases
+            .iter()
+            .find(|case| case["name"] == name)
+            .with_context(|| format!("missing case {name}"))
+    };
+    let upload_case = named("upload_batch_required_fields")?;
+    let agent_case = named("upload_batch_agent_runtime")?;
+    assert_eq!(agent_case["signer_role"], "agent_runtime");
+    let receipt_case = named("consume_receipt_single_source_coordinates")?;
+    for case in cases {
         let name = case
             .get("name")
             .and_then(Value::as_str)
             .context("KeyPackage transcript case missing name")?;
+        let test_key = fixture
+            .get(if name == "upload_batch_agent_runtime" {
+                "agent_upload_test_key"
+            } else {
+                "test_key"
+            })
+            .context("KeyPackage transcript fixture missing test_key")?;
+        let kid = test_key
+            .get("kid")
+            .and_then(Value::as_str)
+            .context("KeyPackage transcript fixture missing test_key.kid")?;
+        let seed = decode_32(test_key, "private_key_seed")?;
+        let public_key = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(public_key),
+            test_key
+                .get("public_key")
+                .and_then(Value::as_str)
+                .context("KeyPackage transcript fixture missing test_key.public_key")?
+        );
+
         let expected_input = URL_SAFE_NO_PAD.decode(
             case.get("signing_input_base64url")
                 .and_then(Value::as_str)
                 .context("KeyPackage transcript case missing signing input")?,
         )?;
         let (actual_input, signature) = match name {
-            "upload_batch_required_fields" | "upload_batch_device" | "upload_batch_agent" => {
+            "upload_batch_required_fields"
+            | "upload_batch_device"
+            | "upload_batch_agent"
+            | "upload_batch_agent_runtime" => {
                 let unsigned: KeyPackagesUploadFields = serde_json::from_value(
                     case.get("unsigned_request")
                         .cloned()
@@ -71,7 +88,7 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
             }
             "consume_single_claim" => {
                 let unsigned: RecipientMlsDurableReceipt = serde_json::from_value(
-                    fixture["cases"][2]["signed_receipt"]["recipient_durable_receipt"].clone(),
+                    receipt_case["signed_receipt"]["recipient_durable_receipt"].clone(),
                 )?;
                 (
                     unsigned.canonical_signing_bytes()?,
@@ -132,7 +149,10 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
         }
     }
 
-    let upload_case = &fixture["cases"][0];
+    let human = &fixture["test_key"];
+    let kid = human["kid"].as_str().context("missing human key id")?;
+    let seed = decode_32(human, "private_key_seed")?;
+    let public_key = decode_32(human, "public_key")?;
     let upload: KeyPackagesUploadFields =
         serde_json::from_value(upload_case["unsigned_request"].clone())?;
     let signature = sign_keypackages_upload_request(&upload, kid, &seed)?;
