@@ -4,8 +4,8 @@
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, Event, EventId};
 use arkret_models_crypto::{
-    ContentContext, ContentEncryptionAlgorithm, ContentProtection, ContentPurpose,
-    ContentRootContext, EventContentMaterial,
+    ContentEncryptionAlgorithm, ContentProtection, ContentPurpose, ContentRootContext,
+    EventContentMaterial,
 };
 
 pub fn material(
@@ -32,15 +32,15 @@ pub fn material(
     };
     let root = group.export_content_root(&root_context)?;
     let root_ref = arkret::crypto::content_history::content_root_ref(&root, &root_context)?;
-    let context = ContentContext {
-        root_context,
+    let context = arkret_models_crypto::ContentKdfContext {
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer: group.local_content_endpoint()?,
         content_key_salt: arkret::crypto::content_history::fresh_content_key_salt()?,
-    };
+    }
+    .resolve(root_context)?;
     let key = arkret::crypto::content_history::derive_content_key(&root, &context)?;
     Ok(EventContentMaterial {
         key_commitment: arkret::crypto::content_history::content_key_commitment(&context, &key)?,

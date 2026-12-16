@@ -4,9 +4,8 @@
 use anyhow::{Context, Result, anyhow};
 use arkret_canonical::canonical_sha256;
 use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
-use arkret_wire::{AccountId, DidCoreId};
 
-use crate::harness::{ArkretServer, actor_core_id, invite_create_payload, submitted_event_id};
+use crate::harness::{ArkretServer, invite_create_payload, submitted_event_id};
 use crate::scenarios::identity_test_support::actor_did_for_service_did;
 
 pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
@@ -89,10 +88,6 @@ pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
             serde_json::to_value(
                 arkret_models_collaboration::governance::membership_invite::InviteAcceptPayload::directed(
                     arkret_wire::InviteId::from_event_id(&submitted_event_id(&invite)?),
-                    AccountId::new(
-                        DidCoreId::new(actor_core_id(&bob.actor)?)?,
-                        DidCoreId::new(bob.service_id().to_owned())?,
-                    ),
                     arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
                 ),
             )?,

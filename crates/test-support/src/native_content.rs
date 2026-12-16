@@ -46,7 +46,6 @@ pub async fn root_context(
                 installation_nonce: None,
                 full_manifest_digest: None,
                 effective_scope: group.scope().clone(),
-                mls_group_id: group.scope().canonical_mls_group_id()?,
                 target_commit_event_ref: reference.clone(),
                 target_epoch: group.epoch(),
                 caller_actor_id: group.local_content_endpoint()?.actor_id,
@@ -339,15 +338,15 @@ pub async fn prepare(
             Ok(signer.sign(bytes).to_bytes().to_vec())
         })?)
         };
-        let content_context = ContentContext {
-            root_context: context.clone(),
+        let content_context = arkret_models_crypto::ContentKdfContext {
             root_ref: root_ref.clone(),
             purpose: ContentPurpose::EventBody,
             encryption_scheme: arkret::EncryptedPayloadScheme::EpochContentAead,
             encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
             producer: producer.clone(),
             content_key_salt: arkret::crypto::content_history::fresh_content_key_salt()?,
-        };
+        }
+        .resolve(context.clone())?;
         let key = arkret::crypto::content_history::derive_content_key(&root, &content_context)?;
         let material = EventContentMaterial {
             key_commitment: arkret::crypto::content_history::content_key_commitment(

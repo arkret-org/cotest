@@ -13,7 +13,7 @@ pub(super) async fn exercise(
     accepted_add: &arkret_wire::CommittedEventFullView,
     room: &str,
 ) -> Result<Value> {
-    let identity = bob.mls_identity()?;
+    let identity = bob.mls_identity().await?;
     let material = identity.key_package_record()?;
     let upload = identity
         .signed_key_packages_upload_request(std::slice::from_ref(&material), bob.method.as_str())?;
@@ -74,7 +74,7 @@ pub(super) async fn exercise(
     let post = || {
         crate::scenarios::mimi_facade_live::signed_post_inner(
             station,
-            "/_arkret/open/mimi/key-material",
+            "/_arkret/peer/mimi/key-material/request",
             Some(room),
             station.service_id().as_str(),
             &request_wire,
@@ -136,15 +136,15 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .claim_outcome
         .context("actual MIMI claim original")?;
     let request: KeyPackagesClaimRequestBody = serde_json::from_value(evidence["request"].clone())?;
-    ensure!(
-        json!(outcome.claim_receipt.request) == json!(request.unsigned_request()),
-        "MIMI claim receipt changed signed participant request"
-    );
+    outcome
+        .validate_for_request(&request)
+        .map_err(anyhow::Error::msg)
+        .context("MIMI claim receipt changed signed participant request")?;
     use arkret_signatures::http_signature::Component;
     for exchange in observations
         .exchanges
         .iter()
-        .filter(|row| row.operation_id.as_str() == "ak.open.mimi.exchange.request_key_material.v1")
+        .filter(|row| row.operation_id.as_str() == "ak.peer.mimi.key_material.exchange.request.v1")
     {
         let required = [
             "source-trust-domain",

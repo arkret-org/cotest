@@ -83,7 +83,7 @@ const isEventsSubmit = ({ pathname }: URL) => pathname === EVENTS_SUBMIT_PATH;
 type DirectConversationBinding = {
   realm_id: string;
   main_strand_id: string;
-  binding_event_ref: string;
+  binding_event_id: string;
 };
 
 // One joint chain, not a set of independent unit tests: a single Agent goes
@@ -1124,9 +1124,9 @@ privatePairingTest("fresh Agent pairing gates the first send until binding and a
     expect(founding).toHaveLength(4);
     expect(foundingOutcome.commits).toHaveLength(4);
     for (let i = 0; i < 4; i += 1) {
-      expect(foundingOutcome.commits[i].event_ref).toBe(founding[i].event_id);
+      expect(foundingOutcome.commits[i].event_id).toBe(founding[i].event_id);
       expect(foundingOutcome.commits[i].stream_position).toBe(i);
-      expect(foundingOutcome.commits[i].previous_commit_ref ?? null).toBe(i ? foundingOutcome.commits[i - 1].commit_id : null);
+      expect(foundingOutcome.commits[i].previous_commit_id ?? null).toBe(i ? foundingOutcome.commits[i - 1].commit_id : null);
     }
     await expect.poll(() => heldResolves).toBeGreaterThan(0);
     await expect(inkson.locator(".chat-panel")).toBeVisible();
@@ -1392,7 +1392,7 @@ async function readNativeCommittedEvent(request: APIRequestContext, session: Dpo
   const view = await response.json() as { event: SubmittedEvent; commit: Record<string, unknown> };
   expect(Boolean(view.event && view.commit)).toBe(true);
   expect(view.event.event_id).toBe(eventId);
-  expect(view.commit.event_ref).toBe(eventId);
+  expect(view.commit.event_id).toBe(eventId);
   return view;
 }
 
@@ -1885,7 +1885,7 @@ function mlsTransactionEvents(postData: string | null): MlsTransactionEvent[] {
         nextEpoch: nextEpoch === undefined ? undefined : uint64Decimal(nextEpoch),
         governanceMetadata: typeof governanceBinding === "object" && governanceBinding !== null
           ? Object.fromEntries([
-              "effective_scope", "base_group_state_ref", "previous_epoch",
+              "effective_scope", "base_group_state_event_id", "previous_epoch",
               "next_epoch", "key_access_revision",
             ].map((field) => [field, (governanceBinding as Record<string, unknown>)[field]]))
           : undefined,
@@ -2048,11 +2048,11 @@ function trackDirectConversationBindings(page: Page): {
         .then((body: Record<string, unknown>) => {
           const coordinates = body.coordinates as Record<string, unknown> | undefined;
           if (body.state !== "found" || !coordinates) return null;
-          const { realm_id, main_strand_id, binding_event_ref } = coordinates;
+          const { realm_id, main_strand_id, binding_event_id } = coordinates;
           return typeof realm_id === "string" && realm_id !== "" &&
             typeof main_strand_id === "string" && main_strand_id !== "" &&
-            typeof binding_event_ref === "string" && binding_event_ref !== ""
-            ? { realm_id, main_strand_id, binding_event_ref }
+            typeof binding_event_id === "string" && binding_event_id !== ""
+            ? { realm_id, main_strand_id, binding_event_id }
             : null;
         })
         .catch(() => null),

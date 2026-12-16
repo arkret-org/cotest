@@ -9,9 +9,9 @@ use serde_json::Value;
 use crate::conformance::{CaseExecutionResult, load_fixture_value, spec_artifacts_root};
 
 pub(crate) const REVIEWED_SCHEMA_CASES: [&str; 13] = [
-    "agent_provision_prepare_outcome_omits_unavailable_pcr_id",
-    "agent_provision_prepare_outcome_rejects_future_pcr_id",
-    "agent_provision_commit_outcome_requires_declared_pcr_id",
+    "agent_provision_rejects_intermediate_allocation",
+    "agent_provision_rejects_intermediate_pcr",
+    "agent_provision_rejects_partial_commit",
     "agent_provision_accepted_genesis_completes_without_pairing",
     "agent_provision_payload_single_event_valid",
     "agent_provision_payload_rejects_nested_proof",
@@ -39,24 +39,7 @@ fn consume(schema_ref: &str, instance: &Value) -> Result<Result<(), String>> {
             decode::<arkret_wire::AgentRuntimeKeyClaim>(instance)
         }
         "schemas/agent-operations.schema.json#/$defs/agent_provision_response_body" => {
-            let union = decode::<AgentProvisionResponseBody>(instance);
-            // Preserve the concrete branch's refusal diagnostic. The normal
-            // untagged wire union also has to reach the same accept/reject.
-            let branch = match instance["status"].as_str() {
-                Some("awaiting_controller_event") => {
-                    decode::<AgentProvisionAwaitingControllerEvent>(instance)
-                }
-                Some("awaiting_pcr_genesis") => {
-                    decode::<AgentProvisionAwaitingPcrGenesis>(instance)
-                }
-                Some("complete") => decode::<AgentProvisionComplete>(instance),
-                _ => return Err(anyhow!("unknown Agent provision outcome status")),
-            };
-            ensure!(
-                union.is_ok() == branch.is_ok(),
-                "wire outcome union disagrees with its concrete branch"
-            );
-            branch
+            decode::<AgentProvisionResponseBody>(instance)
         }
         "schemas/agent-provision.schema.json" => decode::<AgentProvisionPayload>(instance)
             .and_then(|()| {
@@ -134,10 +117,28 @@ pub(super) fn run_schema_cases() -> Result<Vec<CaseExecutionResult>> {
                 .and_then(|value| value.strip_prefix("contains:"))
                 .ok_or_else(|| anyhow!("{name}: no concrete refusal discriminator"))?;
             let error = typed.unwrap_err();
-            ensure!(
-                error.contains(required),
-                "{name}: wrong DTO refusal branch: {error}"
-            );
+            if reference.ends_with("#/$defs/agent_provision_response_body") {
+                // These vectors specify the JSON Schema missing-property diagnostic.
+                // The closed Rust DTO sees the retired allocation field first in JCS order.
+                let arkret_schema::SchemaError::Validation(issue) = schema.unwrap_err() else {
+                    return Err(anyhow!("{name}: missing schema issue"));
+                };
+                ensure!(
+                    issue.keyword == "required"
+                        && issue.message.replace('"', "'").contains(required),
+                    "{name}: wrong missing-property diagnostic: {issue:?}"
+                );
+                ensure!(
+                    error.contains("unknown field ") && error.contains("allocation_handle"),
+                    "{name}: wrong closed DTO refusal: {error}"
+                );
+                assertions += 1;
+            } else {
+                ensure!(
+                    error.contains(required),
+                    "{name}: wrong DTO refusal branch: {error}"
+                );
+            }
             assertions += 1;
         }
         results.push(CaseExecutionResult {

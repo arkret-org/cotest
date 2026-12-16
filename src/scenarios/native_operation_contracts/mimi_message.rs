@@ -63,7 +63,7 @@ pub(super) async fn exercise(
     let request: MimiSubmitMessageRequestBody = serde_json::from_value(
         json!({"sender_actor_id":alice.actor,"sender_endpoint":{"kind":"device","device_id":alice.device},"event_submission":{"event":original},"ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},"mls_group_id":scope.canonical_mls_group_id()?,"epoch":sender.epoch().to_string(),"associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}}),
     )?;
-    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let mut refusals = Vec::new();
     for field in [
         "sender",
@@ -119,7 +119,7 @@ pub(super) async fn exercise(
     );
     let (status, response) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
-        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/messages"),
         Some(room),
         station.service_id().as_str(),
         &json!(request),
@@ -184,7 +184,7 @@ pub(super) async fn exercise(
     );
     let (retry_status, retry_response) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
-        &format!("/_arkret/open/mimi/strands/{strand}/messages"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/messages"),
         Some(room),
         station.service_id().as_str(),
         &json!(request),
@@ -324,7 +324,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .exchanges
         .iter()
         .find(|exchange| {
-            exchange.operation_id.as_str() == "ak.open.mimi.command.submit_message.v1"
+            exchange.operation_id.as_str() == "ak.peer.mimi.message.command.submit.v1"
                 && exchange.request_body == evidence["request"]
                 && exchange.response_body == evidence["response"]
         })
@@ -438,9 +438,14 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         .context("governor database")?
         .to_owned();
     let device = remote.device.to_string();
-    let origin = tokio::task::spawn_blocking(move || -> Result<Value> {
+    let (template, resolutions, bundle) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
-        Ok(conn.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1",&[&device])?.get(0))
+        let origin:Value=conn.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1",&[&device])?.get(0);
+        let archive:coland_storage::ForwardEvidenceArchive=serde_json::from_value(origin)?;
+        let id=archive.evidence.device_projection_attestation.attestation.endpoint_auth_bundle_id.as_ref().context("missing retained remote endpoint bundle ID")?;
+        let entry:Value=conn.query_one("SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",&[&id.as_str()])?.get(0);
+        ensure!(entry["endpoint_auth_bundle_id"]==json!(id),"remote endpoint bundle changed");
+        Ok((archive.evidence,archive.service_resolutions,entry))
     }).await??;
     let mut body = json!({"sender_actor_id":remote.actor,"sender_endpoint":{"kind":"device","device_id":remote.device},
         "event_submission":{"event":event}});
@@ -449,9 +454,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             .context("remote Device MIMI body")?
             .extend(slots);
     }
-    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
-    let template: arkret_models_identity::ForwardAccountDeviceSignerEvidence =
-        serde_json::from_value(origin)?;
+    let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
+    body["service_resolutions"] = serde_json::to_value(&resolutions)?;
+    body["endpoint_auth_bundles"] = json!([bundle]);
     let method = template
         .device_projection_attestation
         .proof
@@ -462,15 +467,23 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         use arkret_event_draft::EventContentEnvelopesExt as _;
         use arkret_models_collaboration::content_history::ContentBackupSource;
         use arkret_models_crypto::{ContentBackupSourceDraft, KeyOperationSignature};
-        use arkret_wire::{Base64UrlString, Hash, NonEmptyString};
+        use arkret_wire::{Base64UrlString, NonEmptyString};
         use ed25519_dalek::Signer as _;
 
         // The fixture acts as the submitting provider. The originating Device
         // already used its real Station to accept the referenced root backups.
         let attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let proof = event
+            .producer_proof
+            .as_ref()
+            .context("missing original producer proof")?;
         let draft = ContentBackupSourceDraft {
             event_ref: event.event_id.clone(),
-            event_original_digest: Hash::new(arkret_canonical::canonical_sha256(&event)?)?,
+            producer_verification_method: proof.verification_method.clone(),
+            producer_signature: proof
+                .signature
+                .clone()
+                .context("missing original producer signature")?,
             producer,
             effective_scope: event.scope_ref.clone(),
             destination_service_id: governor.service_id().clone(),
@@ -489,9 +502,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         };
         let source = ContentBackupSource {
             attestation: draft.into_attestation(signature)?,
-            origin_resolution: template.service_resolution.clone(),
+            service_resolution_index: template.service_resolution_index,
         };
-        arkret::verify_content_backup_source_signature(&source)?;
+        arkret::verify_content_backup_source_signature(&source, &resolutions)?;
         let omission =
             arkret_models_collaboration::mimi_operations::mimi_forward_body_digest(&body)?;
         body["content_backup_source"] = serde_json::to_value(source)?;

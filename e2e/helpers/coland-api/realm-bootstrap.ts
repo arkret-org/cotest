@@ -8,6 +8,7 @@ export async function postFrozenRealmBootstrap(
   token: string,
   url: string,
   submission: string,
+  idempotencyKey: string,
 ): Promise<APIResponse> {
   const deadline = Date.now() + 30_000;
   for (let retry = 0; ; retry += 1) {
@@ -15,6 +16,7 @@ export async function postFrozenRealmBootstrap(
       headers: {
         ...authHeaders(token, "POST", url),
         "content-type": "application/json",
+        "Idempotency-Key": idempotencyKey,
       },
       data: submission,
       timeout: Math.max(1, deadline - Date.now()),

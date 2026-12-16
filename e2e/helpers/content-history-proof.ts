@@ -31,7 +31,7 @@ export function contentHistoryProof(
         && entry.selector.source_event_ref === source.event_id
         && entry.selector.content_path === "/payload/object/encrypted_metadata")) continue;
     const originalRequest = scan.events.find(event => event.kind === "ak.mls.history_request"
-      && event.event_id === granted.recipient_key_event_ref);
+      && event.event_id === granted.recipient_key_event_id);
     if (!originalRequest) continue;
     const requested = originalRequest.payload as Record<string, any>;
     requireFact([source, originalRequest, grant].every(event => eventIsInRealm(event, expected.realmId)),

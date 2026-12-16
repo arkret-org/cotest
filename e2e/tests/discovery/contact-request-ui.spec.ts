@@ -1,54 +1,28 @@
-import { createHash } from "node:crypto";
 import { expect, test, type Response } from "../../helpers/arkret-test";
-import { canonicalJson, accountActorId, sdkEventDerivedIds } from "../../helpers/coland-api";
+import { accountActorId, sdkEventDerivedIds } from "../../helpers/coland-api";
 import type { ContactOperationResponseBody, ContactRespondRequestBody } from "../../helpers/generated/spec-wire-objects";
 import { openRegisteredUserPage, type JointUser } from "../../helpers/users";
 import { observeRequestCost } from "../../helpers/request-cost";
 
-function isContactPhase(response: Response, endpoint: string, phase: string): boolean {
-  return new URL(response.url()).pathname.endsWith(`/_arkret/self/contacts/${endpoint}`)
-    && response.request().method() === "POST" && response.request().postDataJSON()?.phase === phase;
-}
-
-async function expectFrozenResponse(prepared: Response, committed: Response, recipient: JointUser) {
-  expect(prepared.status()).toBe(200);
-  const outcome = await prepared.json() as ContactOperationResponseBody;
-  if (outcome.status !== "prepared" || outcome.operation_kind !== "response") {
-    throw new Error("The recipient did not prepare its Contact response");
-  }
-  const prepare = prepared.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "prepare" }>;
-  const commit = committed.request().postDataJSON() as Extract<ContactRespondRequestBody, { phase: "commit" }>;
-  expect(commit).toMatchObject({ phase: "commit", contact_operation_id: prepare.contact_operation_id,
-    reservation_handle: outcome.reservation_handle });
-  expect(commit.idempotency_key).not.toBe(prepare.idempotency_key);
-  expect(await prepared.request().headerValue("Idempotency-Key")).toBe(prepare.idempotency_key);
-  expect(await committed.request().headerValue("Idempotency-Key")).toBe(commit.idempotency_key);
-  expect(outcome.contact_operation_id).toBe(prepare.contact_operation_id);
-  const bytes = Buffer.from(outcome.event_draft.unsigned_event_base64url, "base64url");
-  const unsigned = JSON.parse(bytes.toString("utf8"));
-  expect(canonicalJson(unsigned)).toBe(bytes.toString("utf8"));
-  expect(`sha256:${createHash("sha256").update(bytes).digest("hex")}`).toBe(outcome.event_draft.event_digest);
-  const { event_id, producer_proof, unsigned: reducerFields, ...payload } = commit.signed_event;
-  expect(reducerFields).toBeUndefined();
-  expect(payload, "signing preserves every field of the original prepared Event").toEqual(unsigned);
+async function expectFrozenResponse(committed: Response, requested: Response, recipient: JointUser) {
+  const body = committed.request().postDataJSON() as ContactRespondRequestBody;
+  expect(Object.keys(body)).toEqual(["signed_event"]);
+  expect(await committed.request().headerValue("Idempotency-Key")).toBeTruthy();
+  const {event_id,producer_proof,...unsigned}=body.signed_event;
   expect(event_id).toBe(sdkEventDerivedIds(unsigned).event_id);
-  expect(commit.signed_event.actor_id).toEqual(accountActorId(recipient.id));
-  expect(commit.signed_event.executed_by).toBeUndefined();
-  expect(producer_proof.event_digest).toBe(outcome.event_draft.event_digest);
-  expect(producer_proof.verification_method).toBe(`${recipient.did}#${recipient.deviceId}`);
-  expect(commit.signed_event.payload).toMatchObject({ peer: prepare.peer, request_event_ref: prepare.request_event_ref });
-  expect(committed.status(), "the recipient's original signed commit is accepted").toBe(200);
-  const accepted = await committed.json() as ContactOperationResponseBody;
-  if (accepted.status !== "accepted" || accepted.operation_kind !== "response") {
-    throw new Error("The exact Contact response has no final acceptance receipt");
-  }
-  expect(accepted.contact_operation_id).toBe(prepare.contact_operation_id);
-  const receipt = accepted.normal_response_acceptance_receipt;
-  expect(receipt.response_event_ref).toBe(event_id);
-  expect(receipt.producer_signer.verification_method).toBe(producer_proof.verification_method);
-  expect(receipt.request_receipt.core.request_event_ref).toBe(prepare.request_event_ref);
-  expect(receipt.request_receipt.core.peer).toEqual({ kind: "human", account_id: accountActorId(recipient.id).account_id });
-  return receipt;
+  expect(unsigned.actor_id).toEqual(accountActorId(recipient.id));
+  expect(unsigned.kind).toBe("ak.contact.accepted");
+  expect(unsigned).not.toHaveProperty("executed_by");
+  expect(producer_proof).toMatchObject({verification_method:`${recipient.did}#${recipient.deviceId}`});
+  const original=requested.request().postDataJSON().signed_event;
+  const receipt=await requested.json();
+  expect(receipt.acceptance_receipt_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  expect(unsigned.payload).toMatchObject({peer:{kind:"human",account_id:original.actor_id.account_id},
+    request_event_id:original.event_id,request_acceptance_receipt_digest:receipt.acceptance_receipt_digest});
+  expect(committed.status()).toBe(200);
+  const accepted=await committed.json() as ContactOperationResponseBody;
+  expect(accepted).toEqual({status:"accepted",operation_kind:"response",head_event_id:event_id,
+    version:unsigned.payload.version,acceptance_receipt_digest:expect.stringMatching(/^sha256:[0-9a-f]{64}$/)});
 }
 
 for (const coldRecipient of [false, true]) {
@@ -80,7 +54,7 @@ test(`cold requester signs a real locator Contact request; recipient=${coldRecip
     await form.locator(".contact-message-input textarea").fill("Please coordinate the project artwork with me.");
     const committed = alice.page.page.waitForResponse(response => {
       if (!new URL(response.url()).pathname.endsWith("/_arkret/self/contacts/request") || response.request().method() !== "POST") return false;
-      return response.request().postDataJSON()?.phase === "commit";
+      return response.request().postDataJSON()?.signed_event?.kind === "ak.contact.requested";
     }, { timeout: 90_000 });
     await form.locator(".send-contact-request-button").click();
     const requested = await committed;
@@ -99,17 +73,10 @@ test(`cold requester signs a real locator Contact request; recipient=${coldRecip
     // for Online here would hide the bootstrap transition reported in #32.
     const incoming = bob.page.page.locator("button.contact-accept");
     await expect(incoming).toHaveCount(1, { timeout: 90_000 });
-    const preparedResponse = bob.page.page.waitForResponse(response => isContactPhase(response, "respond", "prepare"), { timeout: 60_000 });
-    const committedResponse = bob.page.page.waitForResponse(response => isContactPhase(response, "respond", "commit"), { timeout: 90_000 })
-      .then(response => ({ response }), error => ({ error }));
+    const committedResponse = bob.page.page.waitForResponse(response =>
+      response.request().method()==="POST" && new URL(response.url()).pathname.endsWith("/_arkret/self/contacts/respond"), { timeout: 90_000 });
     await incoming.click();
-    const prepared = await preparedResponse;
-    expect(prepared.status()).toBe(200);
-    expect(await prepared.json()).toMatchObject({ status: "prepared", operation_kind: "response" });
-    const completion = await committedResponse;
-    if ("error" in completion) throw completion.error;
-    const receipt = await expectFrozenResponse(prepared, completion.response, bob.user);
-    expect(receipt.request_receipt.core).toEqual((await requested.json()).request_acceptance_receipt.core);
+    await expectFrozenResponse(await committedResponse,requested,bob.user);
     await expect(bob.page.page.locator(".connection-status .status-label")).toHaveText(/^Online(?:$|:)/, { timeout: 90_000 });
     await expect(bob.page.page.locator("button.contact-message")).toHaveCount(1, { timeout: 90_000 });
     await alice.page.page.reload({ waitUntil: "domcontentloaded" });

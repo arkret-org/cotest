@@ -143,7 +143,7 @@ impl CallAdmissionObserver {
                 _ => anyhow::bail!("recovery did not resolve the accepted participant"),
             };
             let response: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody = serde_json::from_value(
-                cotest::harness::expect_json(holder.client.post("/_arkret/self/rtc/token").json(&request), reqwest::StatusCode::OK).await?
+                cotest::harness::expect_json(holder.client.post("/_arkret/self/rtc/media-tokens/issue").json(&request), reqwest::StatusCode::OK).await?
             )?;
             media_verification::verify_actual_outcome(holder, &request, &response).await?;
             ensure!(
@@ -425,7 +425,10 @@ async fn exercise_token_invitation_mismatches(
             )
         };
         let problem = cotest::harness::expect_json(
-            holder.client.post("/_arkret/self/rtc/token").json(&request),
+            holder
+                .client
+                .post("/_arkret/self/rtc/media-tokens/issue")
+                .json(&request),
             status,
         )
         .await
@@ -465,7 +468,10 @@ async fn token_status(
     status: reqwest::StatusCode,
 ) -> Result<()> {
     cotest::harness::expect_json(
-        holder.client.post("/_arkret/self/rtc/token").json(request),
+        holder
+            .client
+            .post("/_arkret/self/rtc/media-tokens/issue")
+            .json(request),
         status,
     )
     .await?;
@@ -478,7 +484,10 @@ async fn token_precondition(
     detail: &str,
 ) -> Result<()> {
     let problem = cotest::harness::expect_json(
-        member.client.post("/_arkret/self/rtc/token").json(request),
+        member
+            .client
+            .post("/_arkret/self/rtc/media-tokens/issue")
+            .json(request),
         reqwest::StatusCode::CONFLICT,
     )
     .await?;
@@ -529,7 +538,7 @@ async fn run_at_accepted_mls(
         .client
         .sdk()
         .base_url()
-        .join("/_arkret/self/rtc/token")?
+        .join("/_arkret/self/rtc/media-tokens/issue")?
         .to_string();
     let media: RealmMediaServicePayload = serde_json::from_value(
         serde_json::json!({"value":{"service_id":holder.account.station_id,"foci":[{"focus_id":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}}),
@@ -875,7 +884,7 @@ fn run_call_cases<'a>(
             let response: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody =
             serde_json::from_value(
                 cotest::harness::expect_json(
-                    holder.client.post("/_arkret/self/rtc/token").json(&request),
+                    holder.client.post("/_arkret/self/rtc/media-tokens/issue").json(&request),
                     reqwest::StatusCode::OK,
                 )
                 .await?,
@@ -1019,25 +1028,10 @@ fn run_call_cases<'a>(
                     .contains("rolls back a known current cut"),
                 "delayed full read failed at another boundary: {delayed}"
             );
-            for (path, submitted, original) in [
-                (
-                    "/_arkret/self/consent/results/replace",
-                    serde_json::to_value(original_grant)?,
-                    &granted,
-                ),
-                (
-                    "/_arkret/self/consent/results/replace",
-                    serde_json::to_value(original_revoke)?,
-                    &revoked,
-                ),
-            ] {
-                let replay = cotest::harness::expect_json(
-                    holder.client.post(path).json(&submitted),
-                    reqwest::StatusCode::OK,
-                )
-                .await?;
+            for (submitted, original) in [(original_grant, &granted), (original_revoke, &revoked)] {
+                let replay = super::consent_set::replay(holder, submitted).await?;
                 ensure!(
-                    replay == serde_json::to_value(&original.view)?,
+                    replay == original.view,
                     "exact retry changed its original accepted outcome"
                 );
             }
@@ -1177,7 +1171,7 @@ fn run_call_cases<'a>(
                 nonce: arkret_canonical::base64url_encode(intent_nonce),
                 proof: CallVoluntaryJoinProof {
                     verification_method: holder.method.to_string(),
-                    jws: String::new(),
+                    signature: String::new(),
                 },
             });
             arkret_signatures::call_invitation::sign_call_voluntary_join(
@@ -1358,7 +1352,7 @@ async fn next_product_frame(
                     envelope,
                     delivery_authority,
                 } => {
-                    if envelope.proof.envelope_digest != expected.proof.envelope_digest {
+                    if envelope.envelope_digest()? != expected.envelope_digest()? {
                         continue;
                     }
                     ensure!(
@@ -1429,10 +1423,7 @@ async fn exercise_inflight_product_revoke(
             } else {
                 ProductRail::Http(ready_signal_rail(holder).await?)
             };
-            let selected = vec![(
-                holder.account.clone(),
-                request.envelope.proof.envelope_digest.clone(),
-            )];
+            let selected = vec![(holder.account.clone(), request.envelope.envelope_digest()?)];
             let pause = probe_file.with_extension("0.pause");
             for extension in ["reached.json", "outcome.json"] {
                 match std::fs::remove_file(pause.with_extension(extension)) {
@@ -1660,7 +1651,7 @@ async fn next_exact_frame(
                     envelope,
                     delivery_authority,
                 } => {
-                    if envelope.proof.envelope_digest != expected.proof.envelope_digest {
+                    if envelope.envelope_digest()? != expected.envelope_digest()? {
                         continue;
                     }
                     ensure!(

@@ -29,10 +29,10 @@ use arkret_models_collaboration::governance::membership_invite::MembershipPayloa
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::{sign_detached_object, verify_detached_object_signature};
 use arkret_wire::{
-    AccountId, ActorId, Base64UrlString, DetachedSignatureAlgorithm, DetachedSignatureContext,
-    DeviceId, DidCoreId, DidUrl, EndpointId, ErrorCode, Event, EventAdmissionSubmission, EventId,
-    EventKind, Hash, KeypackageClaimId, MlsCommitSubmission, MlsWelcomeDelivery,
-    MlsWelcomeDeliveryId, RealmId, ScopeRef, StreamCommit, UuidV7,
+    AccountId, ActorId, Base64UrlString, DetachedSignatureContext, DeviceId, DidCoreId, DidUrl,
+    EndpointId, ErrorCode, Event, EventAdmissionSubmission, EventId, EventKind, KeypackageClaimId,
+    MlsCommitSubmission, MlsWelcomeDelivery, MlsWelcomeDeliveryId, RealmId, ScopeRef, StreamCommit,
+    UuidV7,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
@@ -374,7 +374,7 @@ impl World {
     fn commit_event_at_epoch(&self, adds: &[&str], previous_epoch: u64) -> Result<Event> {
         let base = EventId::from_digest(DigestSuite::Sha256, [0x92; 32]);
         let payload = json!({
-            "base_group_state_ref": base,
+            "base_group_state_event_id": base,
             "previous_epoch": (previous_epoch).to_string(),
             "next_epoch": (previous_epoch + 1).to_string(),
             "covers_key_access_revision": (previous_epoch).to_string(),
@@ -386,7 +386,7 @@ impl World {
             "ratchet_tree_ref": arkret_wire::BlobRef::from_bytes(b"tree"),
             "governance_binding": {
                 "effective_scope": self.scope,
-                "base_group_state_ref": base,
+                "base_group_state_event_id": base,
                 "previous_epoch": (previous_epoch).to_string(),
                 "next_epoch": (previous_epoch + 1).to_string(),
                 "key_access_revision": (previous_epoch).to_string(),
@@ -476,8 +476,8 @@ impl World {
             "commit_id": commit_id,
             "stream_ref": event.stream_ref()?,
             "stream_position": 7,
-            "previous_commit_ref": "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
-            "event_ref": event.event_id,
+            "previous_commit_id": "ak:stream_commit:ARNRmzDi2r78zveOLmoHOb6AephFMwVuGE1fwXmCoeo4",
+            "event_id": event.event_id,
             "governance_generation": "0",
             "authority_ref": event.event_id,
             "committed_at": committed_at,
@@ -777,6 +777,7 @@ fn governance_submit(world: &World, variant: &Value) -> Result<Value> {
         let carried = routed.remove(target);
         let request = PeerAuthoritySubmitRequestBody::CommittedReplication(
             PeerCommittedReplicationRequestBody {
+                endpoint_auth_bundles: vec![],
                 branch: CommittedReplicationBranch::CommittedReplication,
                 replications: vec![CommittedEventSubmission {
                     join_admission_receipt_digest: None,
@@ -997,9 +998,9 @@ impl MemberStation {
             )?,
             producer_signer_fact: None,
             genesis_event_ref: if event.kind == EventKind::MlsCommit {
-                Some(match variant.get("genesis_event_ref") {
+                Some(match variant.get("genesis_event_id") {
                     Some(value) => world
-                        .fixture_genesis_event_ref(value.as_str().context("genesis_event_ref")?)?,
+                        .fixture_genesis_event_ref(value.as_str().context("genesis_event_id")?)?,
                     None => world.genesis_event_ref(),
                 })
             } else {
@@ -1013,6 +1014,7 @@ impl MemberStation {
         let body = serde_json::to_value(PeerAuthoritySubmitRequestBody::CommittedReplication(
             PeerCommittedReplicationRequestBody {
                 branch: CommittedReplicationBranch::CommittedReplication,
+                endpoint_auth_bundles: vec![],
                 replications: vec![item],
             },
         ))?;
@@ -1132,7 +1134,7 @@ impl MemberStation {
             );
         }
         let mut rendered = self.render(variant, Some((outcome, queued_now, decisions)))?;
-        if variant.get("genesis_event_ref").is_some() {
+        if variant.get("genesis_event_id").is_some() {
             ensure!(
                 self.genesis_refs
                     .get(&item.source_commit.commit_id.to_string())

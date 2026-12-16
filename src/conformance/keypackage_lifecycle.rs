@@ -185,7 +185,7 @@ fn validate_keypackage_lifecycle_fixture_metadata(
     }
 
     for op in [
-        arkret_wire::ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        arkret_wire::ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
         arkret_wire::ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
         arkret_wire::ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         arkret_wire::ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_REVOKE_V1,
@@ -290,7 +290,7 @@ fn claim_record_value(input: ClaimRecordInput<'_>) -> Value {
         "revocation_status": "active"
     });
     if last_resort {
-        value["last_resort"] = json!(true);
+        value["last_resort_only"] = json!(true);
     }
     value
 }
@@ -309,7 +309,7 @@ fn claim_outcome_value(record: Value, realm: &RealmId, allow_last_resort: bool) 
             "station_id": "ak:did_core:webvh:z6mkfixtureservice"
         },
         "mls_group_id": scope.canonical_mls_group_id()?,
-        "claim_purpose": "realm_membership",
+        "claim_kind": "realm_membership",
         "required_capabilities": ["ak.content.v1"],
         "expires_at": "2026-01-01T00:05:00.000Z"
     });
@@ -325,6 +325,11 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let station = &request["target_account_id"]["station_id"];
     let key = SigningKey::from_bytes(&[43; 32]);
     let leaf = SigningKey::from_bytes(&[44; 32]).verifying_key();
+    let bundle = arkret_crypto::test_support::codec_only_anchor(
+        serde_json::from_value(record["actor_id"]["account_id"].clone())?,
+        serde_json::from_value(record["device_id"].clone())?,
+        [44; 32],
+    )?;
     let method = format!(
         "did:webvh:{}:station.example#service",
         station
@@ -332,11 +337,12 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
             .and_then(|id| id.strip_prefix("ak:did_core:webvh:"))
             .context("fixture Station DID")?
     );
-    let signature = json!({ "kid": method, "signature": "AA" });
+    let signature = json!({ "verification_method": method, "signature": "AA" });
     let request_digest = arkret_canonical::canonical_sha256(request)?;
     let expires_at = parse_time(required_str(request, "expires_at")?)?;
     let claimed_at = expires_at - Duration::minutes(5);
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(json!({
+        "endpoint_auth_bundle_id": bundle.endpoint_auth_bundle_id,
         "issuer_station_id": station,
         "source_station_id": request["requester_account_id"]["station_id"],
         "claim_request_id": request["claim_request_id"],
@@ -347,7 +353,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
         "requester_actor_id": { "kind": "account", "account_id": request["requester_account_id"] },
         "actor_id": record["actor_id"],
         "endpoint": { "kind": "device", "device_id": record["device_id"] },
-        "authorization_event_ref": record["device_authorize_event_id"],
+        "authorization_event_id": record["device_authorize_event_id"],
         "keypackage_ref": record["keypackage_ref"],
         "leaf_signature_key_base64url": arkret_canonical::base64url_encode(leaf.to_bytes()),
         "claimed_at": arkret_canonical::format_timestamp_canonical(claimed_at),
@@ -370,7 +376,6 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
             "claims_digest": arkret_canonical::canonical_sha256(&claims)?,
             "source_id": request["requester_account_id"]["station_id"],
             "destination_id": station,
-            "request": request,
             "claimed_at": arkret_canonical::format_timestamp_canonical(claimed_at),
             "expires_at": request["expires_at"],
             "signature": signature,
@@ -378,7 +383,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     receipt.signature.signature =
         sign(&arkret_models_crypto::peer_keypackage_claim_receipt_signing_bytes(&receipt)?)?;
     Ok(
-        json!({ "claim_request_id": request["claim_request_id"], "claims": claims, "claim_receipt": receipt }),
+        json!({ "claim_request_id": request["claim_request_id"], "claims": claims, "claim_receipt": receipt, "endpoint_auth_bundles": [bundle] }),
     )
 }
 
@@ -1271,7 +1276,7 @@ fn welcome_keypackage_hash_case(
     let delivery: MlsWelcomeDelivery = serde_json::from_value(delivery_value.clone())?;
     delivery.validate_shape()?;
     tally.check(
-        delivery.keypackage_claim_ref.as_str() == required_str(vector, "keypackage_claim_ref")?,
+        delivery.keypackage_claim_ref.as_str() == required_str(vector, "keypackage_claim_id")?,
         || "Welcome delivery does not bind the fixture's exact claim reference".to_owned(),
     )?;
 
@@ -1391,7 +1396,7 @@ fn self_claim_authorization_idempotency_case(
     )?;
     device(requester_device_id)?;
     arkret_wire::EventId::new(device_authorization_event_id.to_owned())?;
-    require_model_generation_ref(vector, "model_generation_ref")?;
+    require_model_generation_ref(vector, "device_generation")?;
 
     let request = fixture
         .schema_validation_cases
@@ -1512,7 +1517,7 @@ fn self_claim_authorization_idempotency_case(
         || "a self claim without requester authorization was accepted".to_owned(),
     )?;
     let mut wrong_branch = serde_json::to_value(&typed)?;
-    wrong_branch["requester_authorization"]["signature"]["kid"] =
+    wrong_branch["requester_authorization"]["signature"]["verification_method"] =
         json!("did:webvh:z6mkfixture:alice.example#other-key");
     let wrong_branch: arkret_models_crypto::KeyPackagesClaimRequestBody =
         serde_json::from_value(wrong_branch)?;

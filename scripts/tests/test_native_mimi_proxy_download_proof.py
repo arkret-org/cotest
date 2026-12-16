@@ -37,7 +37,7 @@ def component():
                "status": "accepted", "hub_provider_id": station, "local_provider_role": "hub"}
     def original(label, kind, position, payload):
         return {"event": {"event_id": label, "realm_id": realm, "kind": kind, "payload": payload},
-                "commit": {"event_ref": label, "commit_id": "commit-" + label, "realm_id": realm,
+                "commit": {"event_id": label, "commit_id": "commit-" + label, "realm_id": realm,
                            "governance_generation": "0", "stream_position": str(position)}}
     originals = {
         "genesis": original("genesis", "ak.realm.create", 0, {}),
@@ -57,12 +57,12 @@ def component():
               "redacted": False, "legal_hold": False} for i, (ref, body) in enumerate(zip(refs, bodies))]
     before = {"blobs": blobs, "committed": [originals[name] for name in ("genesis", "allowed", "message", "binding")],
               "binding": [current("binding")], "policy": [current("allowed")], "download_audits": []}
-    payload = {"scheme": "ak.blob.presign.v1", "blob_ref": refs[0], "issuer_id": station,
-               "audience_hint": station, "issued_at": times[0], "expires_at": times[1], "purpose": "download",
-               "nonce": encoded(b"1234567890123456"), "access_scope": {"method": ["GET", "HEAD"]}}
-    envelope = {"payload": payload, "proof": {"kind": "detached_jws", "kid": station + "#station-signing", "jws": "component-signature"}}
-    presign = encoded(envelope)
-    url = "https://component.example/_arkret/self/blob/get?" + urlencode({"blob_ref": refs[0], "purpose": "download", "presign": presign})
+    payload = {"scope_ref": None, "blob_ref": refs[0], "issuer_id": station,
+               "issued_at": times[0], "expires_at": times[1], "purpose": "download",
+               "nonce": encoded(b"1234567890123456"), "access_scope": {"method": ["GET", "HEAD"], "byte_range":None}}
+    token = bytes(range(32))
+    presign = encoded(token)
+    url = "https://component.example/_arkret/self/blobs/" + refs[0] + "?" + urlencode({"purpose":"download", "presign":presign})
     response = {"download_ref": url, "expires_at": times[1]}
     audit = {"id": "component-audit-row", "action": "mimi.public_asset_download",
              "actor_id": station, "outcome": "accepted"}
@@ -72,10 +72,10 @@ def component():
     final.update(committed=list(originals.values()), binding=[current("revoked")], policy=[current("restored")])
     directory = {"service_id": station, "mimi": {"provider_id": provider, "features": ["consent", "proxy_download"],
                  "endpoints": [{"endpoint_id": "consent", "relative_path": "/consent"},
-                               {"endpoint_id": "proxy_download", "relative_path": "/_arkret/open/mimi/proxy-download"}]}}
+                               {"endpoint_id": "proxy_download", "relative_path": "/_arkret/peer/mimi/media/proxy-download"}]}}
     empty = copy.deepcopy(directory)
     empty["mimi"].update(features=["consent"], endpoints=[directory["mimi"]["endpoints"][0]])
-    exchange = {"operation_id": proof.OPERATION, "method": "POST", "url": "https://component.example/_arkret/open/mimi/proxy-download",
+    exchange = {"operation_id": proof.OPERATION, "method": "POST", "url": "https://component.example/_arkret/peer/mimi/media/proxy-download",
                 "response_status": 200, "request_body": request, "request_json_base64url": encoded(request),
                 "response_body": response, "decoded_response_bytes_base64url": encoded(response),
                 "explicit_request_headers": {"provider-id": provider,
@@ -105,12 +105,12 @@ def component():
                   final_originals=final, cold_originals=copy.deepcopy(final), refusals=failures,
                   withdrawn_get_at="2026-11-16T00:01:00Z", withdrawn_get_status=404,
                   withdrawn_get_body={"type": "https://arkret.org/problems/not_found"},
-                  download={"url": url, "envelope": envelope, "get_status": 200, "repeated_status": 200, "head_status": 200,
+                  download={"url": url, "authorization_record":payload,"token_sha256":encoded(hashlib.sha256(token).digest()), "get_status": 200, "repeated_status": 200, "head_status": 200,
                             "fetched_base64url": encoded(content), "repeated_base64url": encoded(content), "head_length": len(content),
                             "anonymous_request_headers": {}})
     for name, ref, body in zip(("upload", "private_upload", "unlisted_upload", "orphan_upload"), refs, bodies):
-        result[name] = {"blob_ref": ref, "size_bytes": len(body), "upload_receipt": {"blob_ref": ref, "size_bytes": len(body),
-                         "issuer_id": station, "signature": {"signature": "component"}}}
+        result[name] = {"blob_ref": ref, "size_bytes": len(body)}
+        result.setdefault("upload_originals", {})[name] = encoded(body)
     return result
 
 
@@ -123,6 +123,7 @@ class ProxyProofTests(unittest.TestCase):
         self.run_check(component())
 
     def test_independent_mutations_refuse(self):
+        def replace_upload(e): e["upload_originals"]["private_upload"] = encoded(b"other object")
         def replace_object(e): e["download"]["fetched_base64url"] = encoded(b"other object")
         def external_url(e): e["response"]["download_ref"] = "https://object-store.example/private"
         def absent_advertisement(e): e["directory"]["mimi"]["features"].remove("proxy_download")
@@ -139,7 +140,7 @@ class ProxyProofTests(unittest.TestCase):
         def cold_rewrite(e): e["cold_originals"]["blobs"].pop()
         def credential(e): e["download"]["anonymous_request_headers"]["Authorization"] = "private"
         def expired_instead_of_revoked(e): e["withdrawn_get_at"] = "2026-11-16T00:06:00Z"
-        for mutation in (replace_object, external_url, absent_advertisement, wrong_provider, private_public,
+        for mutation in (replace_upload, replace_object, external_url, absent_advertisement, wrong_provider, private_public,
                          implicit_allowlist, missing_reference, invented_current, quota_alias, weak_busy,
                          hidden_effect, dropped_negative, lost_original, cold_rewrite, credential, expired_instead_of_revoked):
             with self.subTest(mutation=mutation.__name__):

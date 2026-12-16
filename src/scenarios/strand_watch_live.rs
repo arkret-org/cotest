@@ -4,10 +4,11 @@ use anyhow::{Context as _, Result, bail, ensure};
 use arkret_models_collaboration::events_payloads::strand::{
     StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::strand_watch_operations::{
-    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
+use arkret_models_collaboration::exact_current_state::{
+    ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
+use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use arkret_wire::{
     ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventView, Event,
     EventKind, RealmId, StrandId, StreamCommit, StreamRef,
@@ -30,21 +31,53 @@ const GROUP: &str = "strand-watch-current-live";
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002361";
 const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002362";
 
+#[derive(Clone)]
+pub(crate) struct WatchTarget {
+    pub realm_id: RealmId,
+    pub strand_id: StrandId,
+    pub watcher_actor_id: ActorId,
+}
+
+impl WatchTarget {
+    pub fn request(
+        &self,
+    ) -> arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody {
+        use arkret_models_collaboration::exact_current_state::{
+            ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
+        };
+        use arkret_models_collaboration::strand_watch_operations::{
+            StrandWatchCurrentSelector, StrandWatchSelectorKind,
+        };
+        ExactCurrentStateReadRequestBody {
+            stream_ref: StreamRef::Realm {
+                realm_id: self.realm_id.clone(),
+            },
+            selector: ExactCurrentStateSelector::StrandWatch(StrandWatchCurrentSelector {
+                kind: StrandWatchSelectorKind::StrandWatch,
+                strand_id: self.strand_id.clone(),
+                watcher_actor_id: self.watcher_actor_id.clone(),
+            }),
+        }
+    }
+}
+
 async fn read(
     client: &TestActorClient,
-    request: &StrandWatchCurrentRequestBody,
-) -> Result<StrandWatchCurrentResponseBody> {
-    let outcome: StrandWatchCurrentResponseBody = serde_json::from_value(
+    target: &WatchTarget,
+    generation: u64,
+) -> Result<ExactCurrentStateReadResponseBody> {
+    let request = &target.request();
+    let outcome: ExactCurrentStateReadResponseBody = serde_json::from_value(
         expect_json(
             client
-                .post("/_arkret/self/strands/watch/current")
+                .post("/_arkret/self/current-state/exact")
                 .json(request),
             StatusCode::OK,
         )
         .await?,
     )?;
     outcome
-        .validate_for_request(request)
+        .validate_for_request(request, generation)
         .map_err(anyhow::Error::msg)?;
     Ok(outcome)
 }
@@ -107,13 +140,13 @@ pub(crate) async fn verify_governing_snapshot(
 }
 
 fn current(
-    outcome: StrandWatchCurrentResponseBody,
+    outcome: ExactCurrentStateReadResponseBody,
     commit: &StreamCommit,
     value: StrandWatchValue,
 ) -> Result<()> {
-    let StrandWatchCurrentResponseBody::Current {
-        current_state: result,
-        stream_head,
+    let ExactCurrentStateReadResponseBody::Present {
+        current_state: ExactCurrentState::StrandWatch(result),
+        effective_stream_head: stream_head,
         ..
     } = outcome
     else {
@@ -190,25 +223,20 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let realm =
         create_realm_with_join_rule(&alice, "Watch current CAS", "public", &[station]).await?;
     let strand = StrandId::new(alice.default_strand_id(&realm)?)?;
-    let request = StrandWatchCurrentRequestBody {
+    let request = WatchTarget {
         realm_id: RealmId::new(realm.clone())?,
         strand_id: strand.clone(),
         watcher_actor_id: ActorId::account(alice_account.clone()),
     };
     ensure!(
         matches!(
-            read(&alice, &request).await?,
-            StrandWatchCurrentResponseBody::NeverWritten { .. }
+            read(&alice, &request, 0).await?,
+            ExactCurrentStateReadResponseBody::NeverWritten { .. }
         ),
         "fresh selector is not explicitly never_written"
     );
-    let premature_null = StrandWatchSetPayload::set(
-        strand.clone(),
-        request.watcher_actor_id.clone(),
-        StrandWatchLevel::All,
-        None,
-    )
-    .with_expected_value(StrandWatchValue::Cleared(()));
+    let premature_null = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None)
+        .with_expected_value(StrandWatchValue::Cleared(()));
     refused(
         &alice,
         &event(&alice, &realm, &premature_null).await?,
@@ -218,12 +246,12 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     .await?;
     ensure!(
         matches!(
-            read(&alice, &request).await?,
-            StrandWatchCurrentResponseBody::NeverWritten { .. }
+            read(&alice, &request, 0).await?,
+            ExactCurrentStateReadResponseBody::NeverWritten { .. }
         ),
         "failed explicit-null CAS materialized a never-written cell"
     );
-    let wrong_station = StrandWatchCurrentRequestBody {
+    let wrong_station = WatchTarget {
         watcher_actor_id: ActorId::account(arkret_wire::AccountId::new(
             alice_account.principal_id.clone(),
             bob_account.principal_id.clone(),
@@ -232,13 +260,13 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     };
     expect_api_error(
         alice
-            .post("/_arkret/self/strands/watch/current")
-            .json(&wrong_station),
+            .post("/_arkret/self/current-state/exact")
+            .json(&wrong_station.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
     .await?;
-    let unknown_strand = StrandWatchCurrentRequestBody {
+    let unknown_strand = WatchTarget {
         strand_id: StrandId::new(
             "ak:strand:AUPBmq7QR4lk0rsMlC7RbEozfyVLQip3G8_BtBgsac5q".to_owned(),
         )?,
@@ -246,22 +274,22 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     };
     expect_api_error(
         alice
-            .post("/_arkret/self/strands/watch/current")
-            .json(&unknown_strand),
+            .post("/_arkret/self/current-state/exact")
+            .json(&unknown_strand.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
     .await?;
     let other_realm =
         create_realm_with_join_rule(&alice, "Watch foreign strand", "public", &[station]).await?;
-    let wrong_realm = StrandWatchCurrentRequestBody {
+    let wrong_realm = WatchTarget {
         realm_id: RealmId::new(other_realm)?,
         ..request.clone()
     };
     expect_api_error(
         alice
-            .post("/_arkret/self/strands/watch/current")
-            .json(&wrong_realm),
+            .post("/_arkret/self/current-state/exact")
+            .json(&wrong_realm.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
@@ -281,31 +309,26 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         .await?;
     submit_and_expect_commit(&bob, &bob_account, BOB_DEVICE, &join).await?;
     expect_api_error(
-        bob.post("/_arkret/self/strands/watch/current")
-            .json(&request),
+        bob.post("/_arkret/self/current-state/exact")
+            .json(&request.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
     .await?;
-    let bob_request = StrandWatchCurrentRequestBody {
+    let bob_request = WatchTarget {
         watcher_actor_id: ActorId::account(bob_account.clone()),
         ..request.clone()
     };
     expect_api_error(
         alice
-            .post("/_arkret/self/strands/watch/current")
-            .json(&bob_request),
+            .post("/_arkret/self/current-state/exact")
+            .json(&bob_request.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
     .await?;
 
-    let initial = StrandWatchSetPayload::set(
-        strand.clone(),
-        request.watcher_actor_id.clone(),
-        StrandWatchLevel::All,
-        Some(true),
-    );
+    let initial = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, Some(true));
     let first_event = event(&alice, &realm, &initial).await?;
     let first =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &first_event).await?;
@@ -313,7 +336,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         level: StrandWatchLevel::All,
         level_public: Some(true),
     });
-    current(read(&alice, &request).await?, &first, first_value)?;
+    current(read(&alice, &request, 0).await?, &first, first_value)?;
     let first_snapshot = signed_snapshot(&alice, &request.realm_id).await?;
     ensure!(first_snapshot.current_state_entries.iter().any(|entry| matches!(entry,
         arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::StrandWatch { strand_id, watcher_actor_id }, revision, value }
@@ -341,10 +364,9 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
             "failed_precondition",
         )
         .await?;
-        current(read(&alice, &request).await?, &first, first_value)?;
+        current(read(&alice, &request, 0).await?, &first, first_value)?;
     }
-    let clear = StrandWatchSetPayload::clear(strand.clone(), request.watcher_actor_id.clone())
-        .with_expected_value(first_value);
+    let clear = StrandWatchSetPayload::clear(strand.clone()).with_expected_value(first_value);
     let clear_event = event(&alice, &realm, &clear).await?;
     let cleared =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &clear_event).await?;
@@ -353,7 +375,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "refused CAS advanced stream"
     );
     current(
-        read(&alice, &request).await?,
+        read(&alice, &request, 0).await?,
         &cleared,
         StrandWatchValue::Cleared(()),
     )?;
@@ -376,13 +398,9 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "failed_precondition",
     )
     .await?;
-    let restored_payload = StrandWatchSetPayload::set(
-        strand.clone(),
-        request.watcher_actor_id.clone(),
-        StrandWatchLevel::Muted,
-        None,
-    )
-    .with_expected_value(StrandWatchValue::Cleared(()));
+    let restored_payload =
+        StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::Muted, None)
+            .with_expected_value(StrandWatchValue::Cleared(()));
     let restored_event = event(&alice, &realm, &restored_payload).await?;
     let restored =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &restored_event).await?;
@@ -391,7 +409,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "replay or failed first-write advanced stream"
     );
     current(
-        read(&alice, &request).await?,
+        read(&alice, &request, 0).await?,
         &restored,
         StrandWatchValue::Set(StrandWatchExpectedValue {
             level: StrandWatchLevel::Muted,
@@ -424,16 +442,12 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         if strand_id == &request.strand_id && watcher_actor_id == &request.watcher_actor_id
     )), "ordinary member signed snapshot disclosed Alice's private muted watch cell");
 
-    let public_payload = StrandWatchSetPayload::set(
-        strand.clone(),
-        request.watcher_actor_id.clone(),
-        StrandWatchLevel::All,
-        Some(true),
-    )
-    .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-        level: StrandWatchLevel::Muted,
-        level_public: None,
-    }));
+    let public_payload =
+        StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, Some(true))
+            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
+                level: StrandWatchLevel::Muted,
+                level_public: None,
+            }));
     let public_event = event(&alice, &realm, &public_payload).await?;
     submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &public_event).await?;
     let scan = bob
@@ -459,16 +473,12 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         if strand_id == &request.strand_id && watcher_actor_id == &request.watcher_actor_id
             && value == &serde_json::json!({"level":"all","level_public":true})
     )), "explicit public opt-in was absent from the member snapshot");
-    let next_public = StrandWatchSetPayload::set(
-        strand.clone(),
-        request.watcher_actor_id.clone(),
-        StrandWatchLevel::Participating,
-        Some(true),
-    )
-    .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-        level: StrandWatchLevel::All,
-        level_public: Some(true),
-    }));
+    let next_public =
+        StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::Participating, Some(true))
+            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
+                level: StrandWatchLevel::All,
+                level_public: Some(true),
+            }));
     let next_public_event = event(&alice, &realm, &next_public).await?;
     submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &next_public_event).await?;
     let scan = bob
@@ -489,12 +499,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "fully public watch transition was withheld"
     );
 
-    let bob_payload = StrandWatchSetPayload::set(
-        strand,
-        bob_request.watcher_actor_id.clone(),
-        StrandWatchLevel::Participating,
-        None,
-    );
+    let bob_payload = StrandWatchSetPayload::set(strand, StrandWatchLevel::Participating, None);
     let no_grant = event(&bob, &realm, &bob_payload).await?;
     refused(&bob, &no_grant, StatusCode::FORBIDDEN, "capability_denied").await?;
     grant_realm_actions(
@@ -508,7 +513,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     let bob_event = event(&bob, &realm, &bob_payload).await?;
     let bob_commit = submit_and_expect_commit(&bob, &bob_account, BOB_DEVICE, &bob_event).await?;
     current(
-        read(&bob, &bob_request).await?,
+        read(&bob, &bob_request, 0).await?,
         &bob_commit,
         StrandWatchValue::Set(StrandWatchExpectedValue {
             level: StrandWatchLevel::Participating,
@@ -529,8 +534,8 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         .await?;
     let leave_commit = submit_and_expect_commit(&bob, &bob_account, BOB_DEVICE, &leave).await?;
     expect_api_error(
-        bob.post("/_arkret/self/strands/watch/current")
-            .json(&bob_request),
+        bob.post("/_arkret/self/current-state/exact")
+            .json(&bob_request.request()),
         StatusCode::NOT_FOUND,
         "not_found",
     )
@@ -548,12 +553,11 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "capability_denied",
     )
     .await?;
-    let final_payload =
-        StrandWatchSetPayload::clear(request.strand_id.clone(), request.watcher_actor_id.clone())
-            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-                level: StrandWatchLevel::Participating,
-                level_public: Some(true),
-            }));
+    let final_payload = StrandWatchSetPayload::clear(request.strand_id.clone())
+        .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
+            level: StrandWatchLevel::Participating,
+            level_public: Some(true),
+        }));
     let final_event = event(&alice, &realm, &final_payload).await?;
     let final_commit =
         submit_and_expect_commit(&alice, &alice_account, ALICE_DEVICE, &final_event).await?;
@@ -562,7 +566,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "revoked writer advanced the Realm Commit stream"
     );
     current(
-        read(&alice, &request).await?,
+        read(&alice, &request, 0).await?,
         &final_commit,
         StrandWatchValue::Cleared(()),
     )?;
@@ -591,13 +595,8 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
             event(
                 &alice,
                 &realm,
-                &StrandWatchSetPayload::set(
-                    request.strand_id.clone(),
-                    request.watcher_actor_id.clone(),
-                    level,
-                    None,
-                )
-                .with_expected_value(StrandWatchValue::Cleared(())),
+                &StrandWatchSetPayload::set(request.strand_id.clone(), level, None)
+                    .with_expected_value(StrandWatchValue::Cleared(())),
             )
             .await?,
         );
@@ -671,7 +670,7 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
         "competing loser occupied a Commit position"
     );
     current(
-        read(&alice, &request).await?,
+        read(&alice, &request, 0).await?,
         &commit,
         StrandWatchValue::Set(StrandWatchExpectedValue {
             level: race[index],
@@ -785,7 +784,6 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
     )
     .await?;
     let strand = StrandId::new(controller.default_strand_id(&realm)?)?;
-    let watcher = ActorId::account(bob_account.clone());
     let joining = if cross_station {
         vec![
             (&alice, &alice_account, alice.device_id.as_str()),
@@ -829,12 +827,7 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
     let original = event(
         &bob,
         &realm,
-        &StrandWatchSetPayload::set(
-            strand.clone(),
-            watcher,
-            StrandWatchLevel::Participating,
-            None,
-        ),
+        &StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::Participating, None),
     )
     .await?;
     let accepted = submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &original).await?;

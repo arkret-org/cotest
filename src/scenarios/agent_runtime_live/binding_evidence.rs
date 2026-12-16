@@ -97,6 +97,17 @@ impl NativeBinding {
         Ok(serde_json::from_slice(&std::fs::read(result_file)?)?)
     }
 
+    fn candidate_proof(
+        &self,
+        exchange: EndpointAgentCandidate,
+    ) -> Result<EndpointCapabilityCandidateProof> {
+        std::fs::write(
+            self.home.path().join("endpoint-proposal.json"),
+            arkret_canonical::canonical_json_bytes(&exchange)?,
+        )?;
+        Ok(serde_json::from_value(self.invoke("endpoint-candidate")?)?)
+    }
+
     fn claim(&self, operation: &str) -> Result<arkret_wire::AgentRuntimeKeyClaim> {
         Ok(serde_json::from_value(self.invoke(operation)?)?)
     }
@@ -145,6 +156,7 @@ fn author(
 }
 
 async fn build_claim_submission(
+    native: &NativeBinding,
     station: &ArkretServer,
     controller: &TestActorClient,
     account: &AccountId,
@@ -181,20 +193,29 @@ async fn build_claim_submission(
             authorized_event_ref: dot.authorized_event_ref.clone(),
         })
         .collect();
-    payload.key_id =
-        NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?;
+    payload.key_id = NonEmptyString::new(
+        verification_method
+            .as_str()
+            .split_once('#')
+            .context("runtime key fragment")?
+            .1,
+    )
+    .map_err(anyhow::Error::msg)?;
     payload.verification_method = verification_method.clone();
-    payload.public_key = arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+    payload.public_key = arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
         kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
-        kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+        verification_method: verification_method.clone(),
         algorithm: NonEmptyString::new(claim.public_key.algorithm.as_str())
             .map_err(anyhow::Error::msg)?,
         key: claim.public_key.key.clone(),
-        key_digest: None,
     };
     payload.audience = vec![station.service_id().to_string()];
     payload.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     payload.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
+    certify_runtime(controller, account, &mut payload, |exchange| {
+        native.candidate_proof(exchange)
+    })
+    .await?;
     let event = author(
         controller,
         account,
@@ -305,8 +326,10 @@ pub async fn run_agent_runtime_binding_admission()
                 == 0,
         "producer did not floor actual proof instants"
     );
-    let frozen =
-        build_claim_submission(station, controller, account, &agent, &method, &recreated).await?;
+    let frozen = build_claim_submission(
+        &native, station, controller, account, &agent, &method, &recreated,
+    )
+    .await?;
     for (label, field, replacement) in [
         (
             "wrong_target_account",
@@ -357,6 +380,7 @@ pub async fn run_agent_runtime_binding_admission()
     )?;
     let request = new_native.claim("create")?;
     let submission = build_claim_submission(
+        &new_native,
         station,
         controller,
         account,

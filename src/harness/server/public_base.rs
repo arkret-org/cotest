@@ -48,7 +48,7 @@ impl ArkretServer {
         serde_json::to_writer(
             file.as_file(),
             &serde_json::json!({
-                "realm_id": realm, "admission_id": admission, "join_commit_ref":join,
+                "realm_id": realm, "admission_id": admission, "join_commit_id":join,
             }),
         )?;
         let mut cmd = self.retained_operator_command()?;

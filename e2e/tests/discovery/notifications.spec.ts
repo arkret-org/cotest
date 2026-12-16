@@ -500,7 +500,7 @@ test.describe("notifications", () => {
     const plaintext = `sealed-keyword plaintext must stay client-side ${stamp}`;
     const strandId = await resolveDefaultStrandId(request, aliceToken, realmId);
     const aliceGroup = await realmMlsCreatorGroupApi(request, realmId);
-    expect(aliceGroup.groupStateRef).toBe(mlsGroup.current_mls_commit_event_ref);
+    expect(aliceGroup.groupStateRef).toBe(mlsGroup.current_mls_commit_event_id);
     expect(aliceGroup.epoch).toBe(mlsGroup.epoch);
     const draft = signedEventEnvelope({
       actorId: alice.id,

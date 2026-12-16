@@ -2,9 +2,11 @@
 use anyhow::{Context, Result, ensure};
 use arkret_canonical::base64url::{base64url_decode, base64url_encode};
 use arkret_identity::jws::resolve_ed25519_pubkey_from_document;
+use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::approval_signature::approval_signature_signing_bytes;
-use arkret_signatures::{Ed25519DetachedJwsSigner, Ed25519DetachedJwsVerifier, PublicKeyMaterial};
+use arkret_signatures::proof::verify_ed25519_raw_transcript_signature;
 use arkret_wire::ApprovalSignature;
+use ed25519_dalek::{Signer as _, SigningKey};
 use serde_json::{Value, json};
 
 use super::{CaseExecutionResult, SuiteExecutionResult};
@@ -68,18 +70,12 @@ fn document(vector: &Value) -> Result<arkret_identity::DidDocument> {
     }))?)
 }
 
-fn signing_input(jws: &str, bytes: &[u8]) -> Result<String> {
-    let parts = jws.split('.').collect::<Vec<_>>();
-    ensure!(parts.len() == 3);
-    Ok(format!("{}.{}", parts[0], base64url_encode(bytes)))
-}
-
 pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult> {
     let fixture = super::load_fixture_value(FIXTURE)?;
     ensure!(fixture["runner"]["entrypoint"] == APPROVAL_SIGNATURE_ENTRYPOINT);
     let vectors = fixture["vectors"].as_array().context("approval vectors")?;
     ensure!(vectors.len() == 3);
-    let verifier = Ed25519DetachedJwsVerifier::new();
+
     let mut results = Vec::new();
     for (vector, reviewed) in vectors.iter().zip(&REVIEWED_CASES[..3]) {
         ensure!(vector["name"] == *reviewed);
@@ -92,28 +88,33 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
         ensure!(bytes == hex::decode(string(vector, "signing_bytes_hex")?)?);
         ensure!(super::sha256_prefixed(&bytes) == string(vector, "signing_bytes_sha256")?);
         ensure!(
-            signing_input(&signature.proof.jws, &bytes)? == string(vector, "jws_signing_input")?
+            bytes
+                == [
+                    string(vector, "signing_domain")?.as_bytes(),
+                    b"\n",
+                    &canonical
+                ]
+                .concat()
         );
         ensure!(base64url_encode(&bytes) == string(vector, "detached_payload_b64u")?);
         let seed: [u8; 32] = base64url_decode(string(&vector["test_private_key_jwk"], "d")?)?
             .try_into()
             .map_err(|_| anyhow::anyhow!("approval seed length"))?;
-        let signer =
-            Ed25519DetachedJwsSigner::from_seed(seed, signature.proof.verification_method.as_str());
+        let signer = SigningKey::from_bytes(&seed);
         let resolved = resolve_ed25519_pubkey_from_document(
             &document(vector)?,
             signature.proof.verification_method.as_str(),
         )?;
         ensure!(resolved == signer.verifying_key());
         let key = public_key(&vector["did_document_fragment"]["publicKeyJwk"])?;
-        ensure!(signer.sign_detached_jws(&bytes) == signature.proof.jws);
-        verifier.verify_detached_jws(&signature.proof.jws, &bytes, &key)?;
+        ensure!(base64url_encode(signer.sign(&bytes).to_bytes()) == signature.proof.signature);
+        verify_ed25519_raw_transcript_signature(&bytes, &signature.proof.signature, &key)?;
         results.push(CaseExecutionResult {
             case_id: (*reviewed).into(),
             assertions: 9,
         });
         println!(
-            "[approval-production-case] case={reviewed} consumer=sdk_signing_bytes_and_jws authority_credit=0"
+            "[approval-production-case] case={reviewed} consumer=sdk_signing_bytes_and_raw_signature authority_credit=0"
         );
     }
     let negatives = fixture["negative_cases"]
@@ -146,28 +147,37 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
             ensure!(canonical == string(case, "mutated_canonical_input_utf8")?.as_bytes());
             ensure!(signature.input != original.input);
         }
-        signature.proof.jws = string(case, "proof_jws")?.into();
+        signature.proof.signature = case
+            .get("signature")
+            .or_else(|| case.get("proof_jws"))
+            .and_then(Value::as_str)
+            .context("negative signature")?
+            .into();
+        if case.get("proof_jws").is_some() {
+            ensure!(signature.validate().is_err());
+        }
         let bytes = approval_signature_signing_bytes(&signature)?;
         let key = public_key(&case["public_key_jwk"])?;
         if let Some(method) = case.get("substituted_verification_method") {
             let method = method.as_str().context("substituted method")?;
             let pinned = document(base)?;
-            verifier.verify_detached_jws(&signature.proof.jws, &bytes, &key)?;
+            verify_ed25519_raw_transcript_signature(&bytes, &signature.proof.signature, &key)?;
             ensure!(method != original.proof.verification_method.as_str());
             // This pinned document contains only the original method. The
             // production lookup must refuse substitution before signature use.
             ensure!(resolve_ed25519_pubkey_from_document(&pinned, method).is_err());
         } else {
-            if let Some(expected) = case.get("mutated_jws_signing_input") {
-                ensure!(
-                    signing_input(&signature.proof.jws, &bytes)?
-                        == expected.as_str().context("mutated signing input")?
-                );
-                ensure!(signature.proof.jws == original.proof.jws);
+            if let Some(expected) = case.get("mutated_signing_bytes_hex") {
+                ensure!(bytes == hex::decode(expected.as_str().context("mutated signing bytes")?)?);
+                ensure!(signature.proof.signature == original.proof.signature);
+            }
+            if let Some(wrong) = case.get("wrong_signing_bytes_hex") {
+                let wrong = hex::decode(wrong.as_str().context("wrong signing bytes")?)?;
+                ensure!(bytes != wrong);
+                verify_ed25519_raw_transcript_signature(&wrong, &signature.proof.signature, &key)?;
             }
             ensure!(
-                verifier
-                    .verify_detached_jws(&signature.proof.jws, &bytes, &key)
+                verify_ed25519_raw_transcript_signature(&bytes, &signature.proof.signature, &key)
                     .is_err(),
                 "SDK accepted {reviewed}"
             );
@@ -177,7 +187,7 @@ pub fn run_approval_signature_production_suite() -> Result<SuiteExecutionResult>
             assertions: 4,
         });
         println!(
-            "[approval-production-case] case={reviewed} consumer=sdk_jws_or_pinned_method_lookup authority_credit=0"
+            "[approval-production-case] case={reviewed} consumer=sdk_raw_signature_or_pinned_method_lookup authority_credit=0"
         );
     }
     for reviewed in &REVIEWED_CASES[21..] {

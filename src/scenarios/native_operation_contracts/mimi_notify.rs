@@ -113,7 +113,7 @@ pub(super) async fn exercise(
     };
     let (status, accepted) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
-        &format!("/_arkret/open/mimi/strands/{strand}/notify"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/notify"),
         Some(room),
         provider,
         &json!(request),
@@ -171,7 +171,7 @@ pub(super) fn verify(
     evidence: &Value,
     message: &Value,
 ) -> Result<()> {
-    let exchange = original_exchange(observations, "ak.open.mimi.command.notify.v1")?;
+    let exchange = original_exchange(observations, "ak.peer.mimi.strand.command.notify.v1")?;
     let input = verify_native_station_http_request(
         observations,
         exchange,

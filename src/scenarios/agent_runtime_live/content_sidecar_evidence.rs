@@ -254,7 +254,8 @@ async fn other_controller_content(
         view.participant_authority.digest()?,
     )?;
     let mut group = controller
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut group,
@@ -269,9 +270,9 @@ async fn other_controller_content(
             realm.as_str(),
             "ak.mls.genesis",
             json!({
-        "cipher_suite":ACTIVE_SUITE,"group_info_ref":info,"ratchet_tree_ref":tree,
-        "governance_binding":binding,"creator_leaf_authority":leaf,
-        "created_at":arkret_canonical::format_timestamp_canonical(Utc::now())}),
+            "cipher_suite":ACTIVE_SUITE,"group_info_ref":info,"ratchet_tree_ref":tree,
+            "governance_binding":binding,"creator_leaf_authority":leaf,
+            }),
         )
         .await?;
     genesis.scope_ref = scope;
@@ -294,7 +295,6 @@ async fn other_controller_content(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: genesis.scope_ref.clone(),
-        mls_group_id: genesis.scope_ref.canonical_mls_group_id()?,
         target_commit_event_ref: genesis.event_id.clone(),
         target_epoch: 0,
         caller_actor_id: controller.actor.clone(),
@@ -544,7 +544,6 @@ async fn advance_epoch_material(
             installation_nonce: None,
             full_manifest_digest: None,
             effective_scope: scope.clone(),
-            mls_group_id: scope.canonical_mls_group_id()?,
             target_commit_event_ref: event.event_id.clone(),
             target_epoch: 2,
             caller_actor_id: actor,
@@ -776,7 +775,8 @@ impl JoinObserver for PendingPayload<'_> {
                     agent.verification_method.clone(),
                     agent.key_authorization.clone(),
                     ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
-                )?;
+                )?
+                .with_endpoint_auth_bundle(agent.endpoint_bundle.clone())?;
                 let package = identity.key_package_record()?;
                 let upload = identity.signed_key_packages_upload_request(
                     std::slice::from_ref(&package),
@@ -972,7 +972,7 @@ impl JoinObserver for PendingPayload<'_> {
         );
         let material = arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody {
              effective_scope:accepted.event.scope_ref.clone(),
-            mls_group_id:accepted.event.scope_ref.canonical_mls_group_id()?, epoch:Default::default(),
+             epoch:Default::default(),
             group_state_event_id:self.genesis.event_id.clone(), caller_actor_id:ActorId::account(agent.agent_account.clone()),
             target_commit_event_ref:accepted.event.event_id.clone(),target_epoch:1,
             group_info_ref:arkret_wire::BlobRef::new(self.genesis.payload["group_info_ref"].as_str().context("accepted Genesis info")?)?,
@@ -983,7 +983,7 @@ impl JoinObserver for PendingPayload<'_> {
         before_add.target_epoch = 0;
         crate::harness::expect_api_error(
             self.read
-                .post("/_arkret/self/mls/group-state-material/query")
+                .post("/_arkret/self/mls/group-state-material/resolve")
                 .canonical_json(&before_add)?,
             StatusCode::NOT_FOUND,
             arkret_wire::ErrorCode::NOT_FOUND,
@@ -1199,7 +1199,7 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
         created["event_response"]["commits"]
             .as_array()
             .and_then(|v| v.last())
-            .and_then(|v| v["event_ref"].as_str())
+            .and_then(|v| v["event_id"].as_str())
             .context("controller membership generation")?,
     )?;
     join_controller_agent(
@@ -1245,7 +1245,7 @@ pub async fn run_agent_membership_discovery() -> Result<()> {
             realm.as_str(),
             "ak.member.state",
             json!({
-        "realm_id":realm,"member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"}),
+        "realm_id":realm,"member_actor_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"}),
         )
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
@@ -1383,7 +1383,7 @@ async fn verify_queued_history_loss(
             .author_event(
                 realm.as_str(),
                 "ak.member.state",
-                json!({"realm_id":realm,"member_id":ActorId::account(agent.clone()),"membership":"leave"}),
+                json!({"realm_id":realm,"member_actor_id":ActorId::account(agent.clone()),"membership":"leave"}),
             )
             .await?;
         let accepted = submit_and_expect_commit(
@@ -1446,7 +1446,7 @@ async fn verify_queued_history_loss(
     crate::harness::expect_api_error(
         reader
             .get(&format!(
-                "/_arkret/self/realm-state-snapshot/{}",
+                "/_arkret/self/realm-state-snapshots/{}",
                 original.0.snapshot_id
             ))
             .query(&[(
@@ -1851,7 +1851,7 @@ pub(crate) async fn ensure_controller_sidecar(
     account: &AccountId,
     source_realm: &RealmId,
     strand: &arkret_wire::StrandId,
-) -> Result<(SidecarEnsureRequestBody, arkret_wire::RealmId)> {
+) -> Result<(SidecarEnsureJournalEntry, arkret_wire::RealmId)> {
     let request = client
         .sidecar_unit(source_realm, strand, &format!("sidecar-{}", unique_uuid7()))
         .await?;
@@ -1915,7 +1915,7 @@ async fn exercise_sidecar(
             created["event_response"]["commits"]
                 .as_array()
                 .and_then(|v| v.last())
-                .and_then(|v| v["event_ref"].as_str())
+                .and_then(|v| v["event_id"].as_str())
                 .context("controller current generation")?,
         )?
     };
@@ -1947,18 +1947,18 @@ async fn exercise_sidecar(
         remote.coauth.kill_immediately()?;
     }
     let mut requested = vec![
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
-        ServiceOperationId::SELF_REALM_READ_STREAMS_V1,
-        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_BY_REF_V1,
-        ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-        ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+        ServiceOperationId::SELF_REALM_STREAM_READ_LIST_V1,
+        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_RESOURCE_GET_V1,
+        ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
@@ -2016,9 +2016,9 @@ async fn exercise_sidecar(
         )
         .await?;
         let read_grant = client.author_event(realm.as_str(), "ak.capability.grant", json!({"grant":{
-            "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_id":controller.actor,
+            "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_actor_id":controller.actor,
             "subject":ActorId::account(agent.agent_account.clone()),"actions":["ak.event.read"],
-            "resources":[{"kind":"realm","realm_id":realm,"match_scope":"realm_wide"}],
+            "resources":[{"kind":"realm","realm_id":realm}],
             "constraints":[{"constraint_kind":"authority_control","effect":"allow","max_authority_depth":0,"authority_regrant_allowed":false}],
             "issuer_authority_refs":[arkret::IssuerAuthorityRef::OwnedAgent{
                 realm_id:realm.clone(), controller_account_id:deployment.account.clone(),
@@ -2224,7 +2224,8 @@ async fn exercise_sidecar(
         view.participant_authority.digest()?,
     )?;
     let mut group = controller
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut group,
@@ -2236,7 +2237,7 @@ async fn exercise_sidecar(
     let tree = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let mut genesis = client.author_event(realm.as_str(), "ak.mls.genesis", json!({
         "cipher_suite":ACTIVE_SUITE,"group_info_ref":info,"ratchet_tree_ref":tree,"governance_binding":binding,"creator_leaf_authority":leaf,
-        "created_at":arkret_canonical::format_timestamp_canonical(Utc::now())})).await?;
+        })).await?;
     genesis.scope_ref = scope.clone();
     crate::harness::refresh_typed_event_proof_with_signing_seed(
         &mut genesis,
@@ -2701,7 +2702,6 @@ async fn exercise_sidecar(
     ensure!(prior_mode == AgentInteractionMode::Private && expected_commit_id.is_none());
     let set = arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
         agent_account_id: agent.agent_account.clone(),
-        controller_account_id: deployment.account.clone(),
         interaction_mode:
             arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
         expected_commit_id: expected_commit_id.map(|revision| revision.commit_id),
@@ -2797,7 +2797,7 @@ async fn exercise_sidecar(
             source_realm.as_str(),
             "ak.member.state",
             json!({
-                "realm_id":source_realm,"member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
+                "realm_id":source_realm,"member_actor_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
             }),
         )
         .await?;

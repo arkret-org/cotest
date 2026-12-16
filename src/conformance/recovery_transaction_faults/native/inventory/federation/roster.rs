@@ -35,7 +35,6 @@ fn request(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: target.event.scope_ref.clone(),
-        mls_group_id: target.event.scope_ref.canonical_mls_group_id()?,
         target_commit_event_ref: target.event.event_id.clone(),
         target_epoch: target.event.as_mls_commit()?.next_epoch(),
         caller_actor_id: member.actor.clone(),

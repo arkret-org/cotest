@@ -20,10 +20,10 @@ use crate::scenarios::call_recording_live::service::RecorderService;
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
 const SCOPE: [&str; 5] = [
-    "ak.self.applet.install.command.prepare.v1",
+    "ak.self.applet.install.read.preview.v1",
     "ak.self.applet.command.install.v1",
-    "ak.self.applet.authority.read.material.v1",
-    "ak.self.applet.revoke.command.preview.v1",
+    "ak.edge.applet.authority_material.read.resolve.v1",
+    "ak.self.applet.revoke.read.preview.v1",
     "ak.self.applet.command.revoke.v1",
 ];
 
@@ -260,7 +260,7 @@ async fn scenario() -> Result<Value> {
             && record["status"] == "installed"
             && source["install_id"] == install.install_id
             && source["grant_id"] == json!(install.capability_grant_refs[0])
-            && source["registration_event_ref"] == json!(registration.event.event_id)
+            && source["registration_event_id"] == json!(registration.event.event_id)
             && only(&installed_rows, "grants")?["status"] == "active",
         "real installation/Grant did not freeze its exact instance/source"
     );

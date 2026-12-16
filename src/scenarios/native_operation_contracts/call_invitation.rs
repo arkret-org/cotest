@@ -13,7 +13,7 @@ use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 const SCOPE: [&str; 3] = [
     "ak.self.call.invitation.command.send.v1",
     "ak.peer.call.invitation.command.relay.v1",
-    "ak.peer.call.invitation.read.admission.v1",
+    "ak.peer.call.invitation_admission.read.resolve.v1",
 ];
 
 fn nonce() -> Result<String> {
@@ -165,7 +165,8 @@ pub(crate) async fn mls_pair(
     let identity = crate::scenarios::cross_station_mls_welcome::publish_one(bob).await?;
     let binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut sender = alice
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let creator = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut sender,
@@ -176,7 +177,7 @@ pub(crate) async fn mls_pair(
     let tree_ref: arkret_wire::BlobRef = arkret_wire::BlobRef::from_bytes(&tree);
     let genesis = alice.client.author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), mls::canonical(json!({
         "cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":arkret_wire::BlobRef::from_bytes(&info).to_string(),
-        "ratchet_tree_ref":tree_ref,"governance_binding":binding,"creator_leaf_authority":creator,"created_at":arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now())
+        "ratchet_tree_ref":tree_ref,"governance_binding":binding,"creator_leaf_authority":creator
     }))?).await?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &alice.client,
@@ -374,7 +375,7 @@ async fn invitation(
         expires_at: envelope.expires_at,
         proof: CallInvitationProof {
             verification_method: alice.method.to_string(),
-            jws: String::new(),
+            signature: String::new(),
         },
     };
     arkret_signatures::call_invitation::sign_call_invitation(&mut invitation, &alice.key)?;
@@ -488,7 +489,7 @@ async fn receive(
                 SignalStreamFrame::Signal {
                     envelope,
                     delivery_authority,
-                } if envelope.proof.envelope_digest == request.envelope.proof.envelope_digest => {
+                } if envelope.envelope_digest()? == request.envelope.envelope_digest()? => {
                     break Ok::<_, anyhow::Error>((envelope, delivery_authority));
                 }
                 other => anyhow::bail!("unexpected actual invitation Signal frame: {other:?}"),
@@ -500,13 +501,12 @@ async fn receive(
     let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     ensure!(
         envelope == request.envelope
-            && authority.recipient_account_id == bob.account
             && authority.key.actor == alice.actor
             && authority.key.authorization_ref == alice.authorize_event_id
             && authority.key.verification_method == alice.method,
         "invitation recipient/source original changed"
     );
-    authority.validate_for_envelope(&envelope)?;
+    authority.validate_for_recipient(&envelope, &bob.account)?;
     let bytes = arkret_canonical::base64url_decode(authority.key.public_key_base64url.as_str())?;
     ensure!(
         bytes == alice.key.verifying_key().to_bytes(),
@@ -575,16 +575,16 @@ pub(super) async fn run() -> Result<()> {
         ensure!(matches!(tokio::time::timeout(std::time::Duration::from_secs(25),stream.next_frame()).await.context("recipient initial Signal heartbeat did not arrive")??,Some(SignalStreamFrame::Heartbeat)),"recipient Signal rail was not connected");
         let before=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         let (first,plain,first_basis,snapshot_first)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,1).await?;
-        let sent=expect_json(alice.client.post("/_arkret/self/rtc/invitation").json(&first),reqwest::StatusCode::OK).await?;
+        let sent=expect_json(alice.client.post("/_arkret/self/rtc/invitations").json(&first),reqwest::StatusCode::OK).await?;
         ensure!(serde_json::from_value::<CallInvitationSendResponseBody>(sent.clone())?.status==CallInvitationSendStatus::Deferred,"self invitation exposed private delivery result");
         let delivered=receive(&mut stream,&first,&alice,(&bob,&mut receiver),(&state,&first_basis.commit_id),&plain,true).await?;
         let (second,plain,second_basis,snapshot_second)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,2).await?;
-        let (status,relayed)=peer(&holder.station,&source.station,"/_arkret/peer/rtc/invitation",&second).await?;
+        let (status,relayed)=peer(&holder.station,&source.station,"/_arkret/peer/rtc/invitations/relay",&second).await?;
         ensure!(status==200 && relayed==json!({"status":"deferred"}),"peer invitation did not retain opaque Deferred");
         let peer_delivered=receive(&mut stream,&second,&alice,(&bob,&mut receiver),(&state,&second_basis.commit_id),&plain,true).await?;
         let mut request:CallInvitationAdmissionRequestBody=serde_json::from_value(peer_delivered["delivery_authority"]["call_invitation"]["request"].clone())?;
         request.nonce=nonce()?;
-        let (status,decision)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitation-admission",&request).await?;
+        let (status,decision)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitations/admission/resolve",&request).await?;
         ensure!(status==200,"actual hosting consumer admission failed: {decision}");
         let admission_request=request.clone();
         let received_at=arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
@@ -592,7 +592,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(before==after,"invitation send/relay/admission wrote canonical history or Consent");
         let wrong_before=footprint(&holder.station,true).await?;
         let mut wrong=request.clone();wrong.nonce=nonce()?;
-        let (wrong_status,problem)=peer(&holder.station,&source.station,"/_arkret/peer/rtc/invitation-admission",&wrong).await?;
+        let (wrong_status,problem)=peer(&holder.station,&source.station,"/_arkret/peer/rtc/invitations/admission/resolve",&wrong).await?;
         let typed:arkret_wire::problem_details::Problem=serde_json::from_value(problem.clone())?;
         ensure!(wrong_status==403 && typed.status==403 && typed.error_code()==Some(arkret_wire::ErrorCode::CapabilityDenied) && typed.detail=="caller is not exact authorized token issuer","inviter read private admission: {wrong_status} {problem}");
         let wrong_after=footprint(&holder.station,true).await?;
@@ -600,18 +600,18 @@ pub(super) async fn run() -> Result<()> {
         let revoked=consent(&bob,&alice,false).await?;
         let negative_before=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         request.nonce=nonce()?;
-        let (status,denied)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitation-admission",&request).await?;
+        let (status,denied)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitations/admission/resolve",&request).await?;
         ensure!(status==200,"fresh denial did not return an actual authority verdict");
         let denied_at=arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
         let (third,plain,third_basis,snapshot_third)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,3).await?;
-        let denied_sent=expect_json(alice.client.post("/_arkret/self/rtc/invitation").json(&third),reqwest::StatusCode::OK).await?;
+        let denied_sent=expect_json(alice.client.post("/_arkret/self/rtc/invitations").json(&third),reqwest::StatusCode::OK).await?;
         ensure!(denied_sent==sent,"inviter observed holder Consent revocation");
         let denied_delivery=receive(&mut stream,&third,&alice,(&bob,&mut receiver),(&state,&third_basis.commit_id),&plain,false).await?;
         let negative_after=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         ensure!(negative_before==negative_after,"revoked invitation re-created Consent or a durable participant");
         let restored=consent(&bob,&alice,true).await?;
         let (fourth,plain,fourth_basis,snapshot_fourth)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,4).await?;
-        let restored_sent=expect_json(alice.client.post("/_arkret/self/rtc/invitation").json(&fourth),reqwest::StatusCode::OK).await?;
+        let restored_sent=expect_json(alice.client.post("/_arkret/self/rtc/invitations").json(&fourth),reqwest::StatusCode::OK).await?;
         ensure!(restored_sent==sent,"restoration disclosed a private admission outcome");
         let restored_delivery=receive(&mut stream,&fourth,&alice,(&bob,&mut receiver),(&state,&fourth_basis.commit_id),&plain,true).await?;
         let sender_authorize=mls::accepted_full_view(&alice.client,&alice.authorize_event_id).await?;

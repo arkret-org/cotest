@@ -1,7 +1,5 @@
 //! Actual Station process receipt acceptance stays independent of Realm lifetime.
-use arkret_models_collaboration::events_payloads::event_wire::{
-    ErasureTrigger, VerificationStub, VerificationStubScope, VerificationStubSubject,
-};
+use arkret_models_collaboration::events_payloads::event_wire::ErasureTrigger;
 use arkret_models_collaboration::governance::erasure::*;
 
 use super::frozen_authority_live::settled;
@@ -20,19 +18,15 @@ async fn rows(url: &str) -> Result<Value> {
 }
 
 fn sign(source: &ArkretServer, package: &mut ErasureReceiptPackage) -> Result<()> {
-    package.receipt.retained_stub_digest =
-        arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&package.retained_stub)?)?;
     package.receipt.proofs.clear();
     package.receipt.proofs.push(ErasureReceiptProof {
         verification_method: DidUrl::new(format!("{}#station-signing", source.service_did()))
             .map_err(anyhow::Error::msg)?,
-        payload_digest: package.receipt.canonical_payload_digest()?,
         signature: arkret_signatures::jws::sign_jws_ed25519(
             &package.receipt.canonical_proof_input()?,
             &source.federation_signing_key()?,
         )
         .map_err(anyhow::Error::msg)?,
-        extra: Default::default(),
     });
     package.validate_bindings()?;
     Ok(())
@@ -53,34 +47,11 @@ fn package(
     let scope = ErasureScope {
         storage_boundary: ErasureStorageBoundary::ServiceDefined,
         realm_id: Some(message.require_realm_id().expect("Realm event").clone()),
-        target_refs: vec![message.event_id.to_string()],
+        target_refs: Some(vec![message.event_id.to_string()]),
         retention_policy_id: None,
         service_scope: Some("receipt rail process verification".into()),
     };
-    let stub = VerificationStub {
-        stub_schema: "ak.schema.erasure_verification_stub.v1".into(),
-        trigger: trigger.clone(),
-        subject: VerificationStubSubject {
-            kind: "event".into(),
-            subject_ref: message.event_id.to_string(),
-        },
-        scope: VerificationStubScope {
-            storage_boundary: "service_defined".into(),
-            realm_id: scope.realm_id.clone(),
-            target_refs: Some(scope.target_refs.clone()),
-            retention_policy_id: None,
-            service_scope: scope.service_scope.clone(),
-        },
-        event_digest: None,
-        retained_digests: None,
-        commit_ref: None,
-        redaction_authorization_ref: Some(redaction.event_id.to_string()),
-        legal_hold_ref: None,
-        receipt_id: id.clone(),
-        completed_at: at,
-    };
     let mut package = ErasureReceiptPackage {
-        retained_stub: stub,
         receipt: ErasureReceipt {
             receipt_id: id,
             trigger,
@@ -93,10 +64,11 @@ fn package(
             scope,
             outcome: ErasureAttemptOutcome::PartiallyCompleted,
             erased_classes: Vec::new(),
-            retained_stub_digest: arkret_wire::Hash::new(arkret_canonical::sha256_digest(
-                b"replaced before signing",
-            ))?,
-            retained_stub: None,
+            verification_linkage: Some(ErasureVerificationLinkage {
+                retained_digests: None,
+                commit_inclusion: None,
+                redaction_authorization_ref: Some(redaction.event_id.to_string()),
+            }),
             legal_hold_ref: None,
             completed_at: at,
             issued_at: Some(at),
@@ -220,20 +192,16 @@ pub async fn run(ban: bool) -> Result<()> {
     ensure!(
         acceptance.status == ErasureReceiptAcceptanceStatus::Accepted
             && acceptance.receipt_id == package.receipt.receipt_id
-            && acceptance.receipt_digest == package.computed_receipt_digest()?
-            && acceptance.issuer_id == *fixture.group.server(0).service_id()
-            && acceptance.receiver_id == *fixture.group.server(1).service_id()
+            && package.receipt.issuer_id == *fixture.group.server(0).service_id()
+            && package.receipt.issuer_id != *fixture.group.server(1).service_id()
     );
-    let signer =
-        arkret_identity::verification_method_did(acceptance.proof.verification_method.as_str())?;
-    ensure!(arkret_wire::project_did_to_core_id(&signer)? == *fixture.group.server(1).service_id());
     arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &acceptance.proof.jws,
-        &acceptance.signing_input_bytes()?,
+        &package.receipt.proofs[0].signature,
+        &package.receipt.canonical_proof_input()?,
         &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
             bytes: fixture
                 .group
-                .server(1)
+                .server(0)
                 .federation_signing_key()?
                 .verifying_key()
                 .to_bytes()
@@ -274,7 +242,6 @@ pub async fn run(ban: bool) -> Result<()> {
     }
     let mut different = package.clone();
     different.receipt.scope.service_scope = Some("different erasure boundary".into());
-    different.retained_stub.scope.service_scope = different.receipt.scope.service_scope.clone();
     sign(fixture.group.server(0), &mut different)?;
     let different = arkret_canonical::canonical_json_bytes(&different)?;
     let (status, answer) = fixture
@@ -324,7 +291,7 @@ pub async fn run(ban: bool) -> Result<()> {
         }))?,
     )?;
     eprintln!(
-        "[erasure-process] departure={} actual_station_processes=2 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 receiver_ack_signature_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
+        "[erasure-process] departure={} actual_station_processes=2 real_redaction_trigger=1 later_terminal_not_replicated=1 signed_receipt_accepted=1 receipt_signature_and_ack_id_verified=1 receiver_process_restart=1 exact_replay_bytes=2 invalid_or_conflicting_package_zero_writes=2 realm_acceptance_rows_unchanged=1 no_live_or_physical_completion_claim=1",
         if ban { "ban" } else { "leave" }
     );
     Ok(())

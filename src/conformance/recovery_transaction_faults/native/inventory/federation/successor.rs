@@ -215,7 +215,7 @@ pub(super) async fn verify(
     let ancestor_id = ancestor.preparation.pcr_cut.event_id.to_string();
     let prepared_id = previous.pcr_cut.event_id.to_string();
     let successor_id = cut.event_id.to_string();
-    let ancestor_link = json!({"authorization_event_ref":ancestor.preparation.pcr_cut.event_id,
+    let ancestor_link = json!({"authorization_event_id":ancestor.preparation.pcr_cut.event_id,
         "replacement":ancestor.preparation.replacement,"pcr_cut":ancestor.preparation.pcr_cut});
     let (linked, unpublished, new_admissions): (i64, bool, i64) = query(database,move |db| {
         let row=db.query_one("SELECT

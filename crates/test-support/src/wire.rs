@@ -141,13 +141,12 @@ fn validate_applet_authoring_preview(
         .context("Station JWK omits x")?;
     let station_key = canonical::base64url_decode(station_key)?;
     if request.proof.verification_method != input.station_verification_method
-        || arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                &request.proof.jws,
-                &request.proof_binding_bytes()?,
-                &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes: station_key },
-            )
-            .is_err()
+        || arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
+            &request.proof_binding_bytes()?,
+            &request.proof.signature,
+            &arkret_signatures::PublicKeyMaterial::Ed25519Raw { bytes: station_key },
+        )
+        .is_err()
     {
         return Ok(Err(failure(400, "authoring_request_proof_invalid")));
     }
@@ -177,6 +176,103 @@ pub fn applet_realm_actor_replay(input: Value) -> Result<Value> {
 }
 
 /// Author one current RealmActor Event; never reconstruct the retired bundle.
+/// Verify the exact configuration delivery before releasing its authoring input.
+pub fn applet_configuration_delivery(input: Value) -> Result<Value> {
+    use arkret_signatures::http_signature::{
+        HttpSignatureScenario, SignatureVerificationPolicy, parse_signature_input,
+        verify_signed_canonical_json_message,
+    };
+    let headers: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(input["headers"].clone())?;
+    let raw = canonical::base64url_decode(input["bytes"].as_str().context("missing body")?)?;
+    let target = url::Url::parse(input["url"].as_str().context("missing target")?)?;
+    let key: [u8; 32] = canonical::base64url_decode(
+        input["station_public_jwk"]["x"]
+            .as_str()
+            .context("missing key")?,
+    )?
+    .try_into()
+    .map_err(|_| anyhow::anyhow!("invalid key length"))?;
+    let sig = parse_signature_input(
+        headers
+            .get("signature-input")
+            .context("missing signature input")?,
+    )?;
+    ensure!(
+        json!(sig.key_id) == input["station_verification_method"],
+        "untrusted Station method"
+    );
+    let policy = SignatureVerificationPolicy::for_scenario(
+        HttpSignatureScenario::ServiceToServiceV1,
+        &["content-digest", "idempotency-key"],
+    )?;
+    let now = Utc::now();
+    verify_signed_canonical_json_message(
+        "POST",
+        target.as_str(),
+        &target[url::Position::BeforeHost..url::Position::AfterPort],
+        target.path(),
+        headers.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        headers.contains_key("content-encoding"),
+        &raw,
+        &ed25519_dalek::VerifyingKey::from_bytes(&key)?,
+        &policy,
+        now.timestamp(),
+    )?;
+    let execution: arkret_models_integration::AppletConfigurationExecutionRequestBody =
+        serde_json::from_slice(&raw)?;
+    execution.validate_at(now)?;
+    ensure!(
+        json!(execution.governance_station_id) == input["station_id"]
+            && execution.intent.governance_station_id == execution.governance_station_id,
+        "wrong Station"
+    );
+    ensure!(
+        headers
+            .get("idempotency-key")
+            .is_some_and(|v| !v.trim().is_empty()),
+        "missing idempotency key"
+    );
+    Ok(serde_json::to_value(execution)?)
+}
+
+pub fn applet_configuration_candidate(input: Value) -> Result<Value> {
+    use arkret_models_integration::{
+        AppletConfigurationExecutionRequestBody, AppletConfigurationExecutionResponseBody,
+        AppletConfigurationExecutionStatus, AppletConfigurationSignature,
+    };
+    let execution: AppletConfigurationExecutionRequestBody =
+        serde_json::from_value(input["execution"].clone())?;
+    let now = canonical::normalize_timestamp_canonical(Utc::now());
+    execution.validate_at(now)?;
+    let method: DidUrl = serde_json::from_value(input["method"].clone())?;
+    let signer = arkret_signatures::Ed25519PayloadSigner::new(
+        signing_key_from_seed(input["seed"].as_str().context("service signing seed")?)?,
+        Did::new(method.as_str().split_once('#').context("service DID")?.0)?,
+        method.clone(),
+    );
+    let intent = &execution.intent;
+    let mut response = AppletConfigurationExecutionResponseBody {
+        request_id: intent.request_id.clone(),
+        intent_digest: intent.digest()?,
+        service_id: intent.service_id.clone(),
+        status: AppletConfigurationExecutionStatus::Candidate,
+        actor_id: None,
+        creation_refs: None,
+        evaluated_at: now,
+        proof: AppletConfigurationSignature {
+            verification_method: method,
+            signature: String::new(),
+        },
+        create_event: Some(Box::new(serde_json::from_value(
+            input["create_event"].clone(),
+        )?)),
+    };
+    response.sign(&signer)?;
+    response.validate_for(intent)?;
+    Ok(serde_json::to_value(response)?)
+}
+
 pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     let input: AppletRealmActorAuthorFixture = serde_json::from_value(input)?;
     let preview = AppletAuthoringPreviewFixture {
@@ -236,7 +332,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         "applet_id":preview.applet_package.applet_id,"service_id":preview.applet_package.service_id,
         "actor_role":"bot",
         "request_id":input.request_id,"creation_scope":scope,
-        "registration_ref":basis["registration_event_ref"],"creation_authorization_ref":basis["authorization_ref"],
+        "registration_ref":basis["registration_event_id"],"creation_authorization_grant_id":basis["authorization_ref"],
         "initial_resolution":{"did":document.id,"method_history_head":head,"version_id":version},
         "method_history_evidence":{"evidence_kind":"webvh_log",
             "boundary":{"from_method_history_head":head,"from_version_id":version,"to_method_history_head":head,"to_version_id":version},
@@ -351,7 +447,7 @@ mod realm_actor_fixture_tests {
         );
         package.webhook_signature_policy.key_ref = service_method.clone();
         package.endpoint_policy = serde_json::from_value(json!({
-            "endpoints":[{"method":"POST","path":"/_arkret/edge/applet/transactions","authentication_kind":"webhook_signature"}]
+            "endpoints":[{"method":"POST","path":"/_arkret/edge/applets/transactions","authentication_kind":"webhook_signature"}]
         }))
         .unwrap();
         let evidence = arkret::AppletRegistrationEpochEvidence::from_did_document(
@@ -375,22 +471,14 @@ mod realm_actor_fixture_tests {
         package.sign(&package_signer, &service_method).unwrap();
         let proof = package.proof.as_ref().unwrap();
         assert_eq!(proof.verification_method, service_method);
-        let mut unsigned = package.clone();
-        unsigned.proof = None;
-        let package_bytes = canonical::canonical_json_bytes(&unsigned).unwrap();
-        assert_eq!(
-            proof.payload_digest.as_str(),
-            canonical::sha256_digest(&package_bytes)
-        );
-        arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                &proof.jws,
-                &package_bytes,
-                &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                    bytes: package_key.verifying_key().as_bytes().to_vec(),
-                },
-            )
-            .unwrap();
+        arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
+            &package.package_proof_transcript(proof).unwrap(),
+            &proof.signature,
+            &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                bytes: package_key.verifying_key().as_bytes().to_vec(),
+            },
+        )
+        .unwrap();
         let station_did = Did::new("did:web:station.example").unwrap();
         let station_id = project_did_to_core_id(&station_did).unwrap();
         let station_method = DidUrl::new("did:web:station.example#station-signing").unwrap();
@@ -408,7 +496,7 @@ mod realm_actor_fixture_tests {
         let basis = json!({"schema":arkret::AppletBotAuthoringRequestBasis::SCHEMA,
             "purpose":"provision_bot","target_station_id":station_id,
             "applet_id":package.applet_id,"service_id":service,"effective_scope":{"kind":"realm","realm_id":realm},
-            "registration_event_ref":arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[42;32]),
+            "registration_event_id":arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[42;32]),
             "authorization_ref":arkret_wire::GrantId::from_event_id(&arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[43;32])),
             "registration_epoch_evidence":evidence,"package_digest":package.package_digest,
             "request_id":request_id});
@@ -629,7 +717,7 @@ struct HistoricalHumanFactInput {
     event: Event,
     commit: arkret_wire::StreamCommit,
     query: arkret_models_identity::SignerKeysQueryRequestBody,
-    outcome: arkret_models_identity::SignerKeyQueryResponseBody,
+    outcome: arkret_models_identity::signer_key_operations::SignerKeyQueryResponseWire,
 }
 
 fn historical_human_selector(
@@ -672,6 +760,7 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
         "original Human Commit lacks signer fact digest"
     );
     let query = arkret_models_identity::SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: Vec::new(),
         request_id: arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64),
         stream_ref: input.event.stream_ref()?,
         recipient_account_id: Some(input.recipient_account_id),
@@ -693,12 +782,16 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         input.query.stream_ref == input.event.stream_ref()? && input.query.queries == [selector],
         "historical query names another target"
     );
-    input.outcome.validate_for_request(&input.query)?;
+    let outcome = input.outcome.bind(&input.query)?;
+    outcome.validate_for_request(&input.query)?;
     let [
         SignerKeyResolution::HistoricalResolved {
-            key, accepted_at, ..
+            key,
+            accepted_at,
+            endpoint_auth_bundle_id,
+            ..
         },
-    ] = input.outcome.resolutions.as_slice()
+    ] = outcome.resolutions.as_slice()
     else {
         bail!("original Human historical signer source is unavailable");
     };
@@ -707,6 +800,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         .account_device_producer()?
         .context("Human producer absent")?;
     let fact = AccountDeviceHistoricalSignerFact {
+        endpoint_auth_bundle_id: endpoint_auth_bundle_id.clone(),
         event_id: input.event.event_id.clone(),
         actor: input.event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -755,7 +849,9 @@ pub fn verify_realm_state_snapshot(input: Value) -> Result<Value> {
     let mut failure_stage = "service_history";
     let verified = (|| -> Result<()> {
         let now = Utc::now();
-        ensure!(input.authority_bundle.current_service_id == input.trusted_service_id);
+        ensure!(
+            input.authority_bundle.current_assertion.current_service_id == input.trusted_service_id
+        );
         arkret_identity::verify_authenticated_service_resolution_history(
             &input.service_resolution,
             &input.trusted_service_id,
@@ -974,13 +1070,6 @@ struct MimiConsentProofInput {
 }
 
 #[derive(Debug, Deserialize)]
-struct MlsKeyPackageUploadEntryInput {
-    actor_id: arkret_wire::ActorId,
-    device_id: DeviceId,
-    signing_seed_b64url: String,
-}
-
-#[derive(Debug, Deserialize)]
 struct PrincipalControlRealmInput {
     principal_id: DidCoreId,
 }
@@ -1036,8 +1125,8 @@ struct AccountHandoffRequestFixtureInput {
 
 #[derive(Debug, Deserialize)]
 struct IdentityCreationRegisterFixtureInput {
-    challenge: Value,
-    challenge_request: arkret::IdentityBindingChallengeRequestBody,
+    lease: arkret::IdentityCreationLease,
+    anchor: arkret_models_identity::PrincipalRegistrationAnchor,
     account_subject: arkret::Hash,
     origin: arkret::WebOrigin,
     trust_domain: arkret::TrustDomainId,
@@ -1066,26 +1155,27 @@ pub fn validate_applet_authority_material(input: Value) -> Result<Value> {
     Ok(json!({"valid": true}))
 }
 
-pub fn mls_keypackage_upload_entry(input: Value) -> Result<Value> {
-    let input: MlsKeyPackageUploadEntryInput =
-        serde_json::from_value(input).context("parse MLS KeyPackage upload-entry input")?;
-    let seed = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(input.signing_seed_b64url)
-        .context("decode MLS signing seed")?;
-    let seed: [u8; 32] = seed
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("MLS signing seed must be 32 bytes"))?;
-    let identity = arkret::ArkretMlsIdentity::new_human_device(
-        input.actor_id,
-        input.device_id,
-        arkret::ArkretMlsSigner::from_ed25519_signing_key(ed25519_dalek::SigningKey::from_bytes(
-            &seed,
-        )),
-    )?;
-    let record = identity.key_package_record()?;
-    let entry = arkret_models_crypto::mls_key_package_record_upload_entry(&record)
-        .map_err(anyhow::Error::msg)?;
-    serde_json::to_value(entry).context("serialize MLS KeyPackage upload entry")
+pub fn verify_directory_device(input: Value) -> Result<Value> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        account_id: arkret_wire::AccountId,
+        device_id: DeviceId,
+        directory: arkret_models_crypto::KeysQueryResponseBody,
+    }
+    let input: Input = serde_json::from_value(input)?;
+    let pins = garth::MemorySecureKeyStore::new();
+    let entry = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(garth::endpoint_auth::verified_directory_device(
+            &pins,
+            &input.account_id,
+            &input.device_id,
+            &input.directory,
+            chrono::Utc::now(),
+        ))?;
+    Ok(serde_json::to_value(entry)?)
 }
 
 /// Validate a self stream page with the SDK and return its disclosure coordinates.
@@ -1273,15 +1363,6 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
         created_at,
     )
     .context("build PCR genesis unit")?;
-    let challenge_request = garth::identity_binding_challenge_request(
-        arkret::RequestId::new(arkret_identifiers::new_prefixed_uuid7("ak:request:"))
-            .context("build identity-binding challenge request id")?,
-        &lease,
-        principal_registration_anchor.clone(),
-        &creation_events,
-        &initial_session,
-    )
-    .context("build identity-binding challenge request")?;
     let checkpoint = json!({
         "station_url": input.station_url,
         "gate_account_base_url": input.gate_account_base_url,
@@ -1317,7 +1398,7 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
         "principal_registration_anchor": checkpoint["principal_registration_anchor"],
         "recovery_key": recovery_key,
         "checkpoint": checkpoint,
-        "challenge_request": challenge_request,
+        "lease": lease,
     }))
 }
 
@@ -1351,10 +1432,39 @@ fn build_pcr_genesis_unit(
     let device_public_key_bytes = device_key.verifying_key().to_bytes();
     let device_multibase =
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(&device_public_key_bytes);
-    let device_public_key = non_empty(format!("did:key:{device_multibase}"))?;
+    let device_public_key = arkret_wire::DidKey::new(format!("did:key:{device_multibase}"))
+        .map_err(anyhow::Error::msg)?;
     let algorithms = vec![non_empty("ak.hpke_x25519_aead_chacha20poly1305.v1")?];
+    let hpke = canonical::decode_multibase_base58btc(hpke_key.as_str())?;
+    ensure!(
+        hpke.len() == 34 && hpke.starts_with(&[0xec, 1]),
+        "invalid genesis HPKE multikey"
+    );
+    let mut certificate = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+        AccountId::new(principal_id.clone(), station_id.clone()),
+        principal_device_id.clone(),
+        DidUrl::new(format!(
+            "did:key:{root_public_key_multibase}#{root_public_key_multibase}"
+        ))
+        .map_err(anyhow::Error::msg)?,
+        *root_seed,
+        device_seed,
+        created_at,
+        hpke[2..].try_into()?,
+    )?;
+    certificate.anchor_algorithms = algorithms.iter().map(|a| a.as_str().to_owned()).collect();
+    use arkret_signatures::endpoint_auth::{
+        generation_certificate_input, sign_endpoint_input, sign_generation_anchor_pop,
+    };
+    sign_generation_anchor_pop(&mut certificate, &device_seed)?;
+    certificate.authority_proof.signatures = vec![sign_endpoint_input(
+        &generation_certificate_input(&certificate)?,
+        root_seed,
+    )?];
     let mut authorize_payload =
         arkret_models_collaboration::events_payloads::DeviceAuthorizePayload {
+            account_generation_cert:Some(certificate),endpoint_capability_cert:None,
+            pairing_proof_context: None,
             pairing_challenge_transcript_digest: None,
             device_id: principal_device_id.clone(),
             device_public_key_did: device_public_key.clone(),
@@ -1639,8 +1749,6 @@ pub fn account_handoff_response_body(input: Value) -> Result<Value> {
 pub fn identity_creation_register_request(input: Value) -> Result<Value> {
     let input: IdentityCreationRegisterFixtureInput =
         serde_json::from_value(input).context("parse identity-creation register input")?;
-    let challenge: arkret::IdentityBindingChallengeResponseBody =
-        serde_json::from_value(input.challenge).context("parse identity-binding challenge")?;
     let key_material = arkret::identity_root::derive_identity_recovery_key_material_from_bip39(
         &input.recovery_key,
         "",
@@ -1648,6 +1756,7 @@ pub fn identity_creation_register_request(input: Value) -> Result<Value> {
     )
     .context("derive identity root for control proof")?;
     let context = garth::IdentityCreationBindingContext {
+        evidence_created_at: canonical::normalize_timestamp_canonical(Utc::now()),
         account_subject: input.account_subject,
         dpop_jkt: input
             .initial_session
@@ -1658,8 +1767,8 @@ pub fn identity_creation_register_request(input: Value) -> Result<Value> {
         trust_domain: input.trust_domain,
     };
     let request = garth::identity_creation_register_request(
-        &challenge,
-        &input.challenge_request,
+        &input.lease,
+        &input.anchor,
         &context,
         serde_json::from_value(input.pcr_genesis_unit).context("parse PCR genesis unit")?,
         input.initial_session,
@@ -1726,19 +1835,14 @@ pub fn key_backup_auth_signature(input: Value) -> Result<Value> {
 #[serde(deny_unknown_fields)]
 struct DevicePairingTargetProofInput {
     account_id: AccountId,
-    stage_request: arkret_models_collaboration::device_pairing::DevicePairingStageRequestBody,
-    stage_outcome: arkret_models_collaboration::device_pairing::DevicePairingStageResponseBody,
+    device_id: DeviceId,
+    gate_audience_uri: String,
+    client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
     device_signing_seed_b64url: String,
     hpke_public_key_b64url: String,
 }
 
-/// The candidate device's accepted-device target proof.
-///
-/// device-lifecycle.md section 2.1.1 item 2 and section 5.2.2: the candidate
-/// rebuilds the challenge digest from its own stage request and the server
-/// stage outcome, then signs the closed eight-member attestation that commits
-/// the exact `AccountId` its pending handoff is bound to. The proof is checked
-/// against the same reconstruction a gate performs before it is returned.
+/// Build the complete candidate request before contacting the authenticated gate.
 pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
     use arkret_models_collaboration::device_pairing::UnsignedDevicePairingTargetProof;
     use arkret_signatures::device_pairing as pairing;
@@ -1748,30 +1852,12 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
     let signing_key = signing_key_from_seed(&input.device_signing_seed_b64url)
         .context("parse candidate device signing seed")?;
     let public_key = signing_key.verifying_key().to_bytes();
-    let staged_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(input.stage_request.new_device_public_key.key.as_str())
-        .context("decode staged new_device_public_key")?;
-    ensure!(
-        staged_key.as_slice() == public_key.as_slice(),
-        "staged new_device_public_key is not the candidate signing key"
-    );
-    let device_id = DeviceId::new(
-        input
-            .stage_request
-            .new_device_public_key
-            .kid
-            .as_str()
-            .to_owned(),
-    )
-    .context("staged new_device_public_key.kid is not a device id")?;
-    let challenge = pairing::ServerDevicePairingChallenge::from_stage(
-        &input.stage_request,
-        &input.stage_outcome,
-    );
-    let (_, transcript_digest) = pairing::server_device_pairing_transcript(
-        &input.stage_request.new_device_public_key,
-        &challenge,
-    )?;
+    let device_id = input.device_id;
+    let context = arkret_models_collaboration::device_pairing::PairingProofContext {
+        gate_audience_uri: input.gate_audience_uri.clone(),
+        client_nonce: input.client_nonce.clone(),
+        issued_at: canonical::normalize_timestamp_canonical(Utc::now()),
+    };
     let hpke_public_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&input.hpke_public_key_b64url)
         .context("decode candidate HPKE public key")?;
@@ -1791,17 +1877,22 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         vec![non_empty(
             arkret_wire::HPKE_SUITE_X25519_CHACHA20POLY1305_V1,
         )?],
-        transcript_digest,
+        context,
     )?;
     let proof = pairing::sign_device_pairing_target_proof(unsigned, &signing_key)?;
-    pairing::verify_server_device_pairing_target_proof(
-        &input.stage_request.new_device_public_key,
-        &challenge,
+    let request: arkret_models_collaboration::device_pairing::DevicePairingCreateRequestBody =
+        serde_json::from_value(json!({
+            "device_id":proof.device_id,"hpke_key":proof.hpke_key,"algorithms":proof.algorithms,
+            "target_proof":proof,"client_nonce":input.client_nonce,
+            "new_device_public_key":{"device_id":proof.device_id,"kty":"OKP","algorithm":"Ed25519","key":canonical::base64url_encode(public_key)}
+        }))?;
+    pairing::verify_device_pairing_create(
+        &request,
         &input.account_id,
-        &proof,
+        &input.gate_audience_uri,
         Utc::now(),
     )?;
-    serde_json::to_value(proof).context("serialize device-pairing target proof")
+    serde_json::to_value(request).context("serialize device pairing create request")
 }
 
 #[derive(Deserialize)]
@@ -1814,7 +1905,127 @@ struct DevicePairingApprovalInput {
     approving_device_id: DeviceId,
     approving_signing_seed_b64url: String,
     principal_control_realm_id: arkret_wire::RealmId,
+    #[serde(rename = "authorized_device_generation")]
     authorized_generation_ref: u64,
+}
+
+fn pairing_proposal(
+    input: &DevicePairingApprovalInput,
+    at: chrono::DateTime<Utc>,
+) -> Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal> {
+    use arkret_signatures::device_pairing as pairing;
+    pairing::verify_server_device_pairing_target_proof(
+        &input.bootstrap.new_device_public_key,
+        &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
+        &input.approving_account_id,
+        &input.target_proof,
+        Utc::now(),
+    )?;
+    let hpke = canonical::decode_multibase_base58btc(input.target_proof.hpke_key.as_str())?;
+    ensure!(
+        hpke.len() == 34 && hpke.starts_with(&[0xec, 0x01]),
+        "invalid X25519 key"
+    );
+    Ok(
+        arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
+            account_id: input.approving_account_id.clone(),
+            device_generation: input.authorized_generation_ref,
+            issuer_device_id: input.approving_device_id.clone(),
+            delegation_depth: 1,
+            endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
+                device_id: input.target_proof.device_id.clone(),
+                signing_key: input.bootstrap.new_device_public_key.key.clone(),
+                hpke_key: arkret_wire::Base64UrlString::new(canonical::base64url_encode(
+                    &hpke[2..],
+                ))
+                .map_err(anyhow::Error::msg)?,
+                algorithms: input
+                    .target_proof
+                    .algorithms
+                    .iter()
+                    .map(|a| a.as_str().to_owned())
+                    .collect(),
+            },
+            not_before: at,
+            expires_at: at + chrono::Duration::days(30),
+        },
+    )
+}
+
+pub fn device_pairing_propose(input: Value) -> Result<Value> {
+    let input: DevicePairingApprovalInput = serde_json::from_value(input)?;
+    let candidate = pairing_proposal(&input, canonical::normalize_timestamp_canonical(Utc::now()))?;
+    candidate.validate_exchange(Utc::now(), input.authorized_generation_ref)?;
+    Ok(
+        json!({"device_pairing_request_id":input.bootstrap.device_pairing_request_id,
+       "pairing_code":input.bootstrap.pairing_code,"candidate":candidate}),
+    )
+}
+
+pub fn device_pairing_confirm(input: Value) -> Result<Value> {
+    use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+    use arkret_signatures::endpoint_auth::sign_endpoint_input;
+    let candidate: EndpointCapabilityProposal =
+        serde_json::from_value(input["status"]["candidate"].clone())?;
+    let key = signing_key_from_seed(input["seed"].as_str().context("missing target seed")?)?;
+    let generation = input["generation"]
+        .as_u64()
+        .context("missing known generation")?;
+    candidate.validate_exchange(Utc::now(), generation)?;
+    ensure!(
+        input["status"]["state"] == "candidate_pending"
+            && input["status"]["candidate"] == input["proposal"]["candidate"]
+            && input["status"]["candidate_digest"] == json!(candidate.digest()?)
+            && candidate.device_generation == generation,
+        "target received a different frozen candidate"
+    );
+    let pop = sign_endpoint_input(&candidate.signing_input()?, &key.to_bytes())?;
+    let proof = candidate.with_candidate_pop(pop)?;
+    Ok(
+        json!({"device_pairing_request_id":input["proposal"]["device_pairing_request_id"],
+      "pairing_code":input["proposal"]["pairing_code"],"candidate_digest":proof.candidate_digest,
+      "candidate_pop_signature":proof.candidate_pop_signature}),
+    )
+}
+
+pub async fn exchange_pairing_candidate(
+    http: reqwest::Client,
+    gate: &arkret_http_client::Client,
+    public: &arkret_http_client::Client,
+    approval: Value,
+    seed: &str,
+) -> Result<Value> {
+    use arkret_models_collaboration::device_pairing::{
+        DevicePairingProposeRequestBody, DevicePairingStatusRequestBody,
+    };
+    let proposal: DevicePairingProposeRequestBody =
+        serde_json::from_value(device_pairing_propose(approval.clone())?)?;
+    let status = DevicePairingStatusRequestBody {
+        device_pairing_request_id: proposal.device_pairing_request_id.clone(),
+        pairing_code: proposal.pairing_code.clone(),
+    };
+    gate.device_pairing_propose(
+        &proposal,
+        &arkret_wire::IdempotencyKey::new(canonical::canonical_sha256(&proposal)?)
+            .map_err(anyhow::Error::msg)?,
+    )
+    .await?;
+    let pending = public.device_pairing_status(&status).await?;
+    let confirm = device_pairing_confirm(
+        json!({"proposal":proposal,"status":pending,"seed":seed,"generation":approval["authorized_device_generation"]}),
+    )?;
+    arkret_http_client::Client::builder(gate.base_url().clone())
+        .allow_insecure_localhost()
+        .http_client(http)
+        .build()?
+        .device_pairing_confirm(
+            &serde_json::from_value(confirm.clone())?,
+            &arkret_wire::IdempotencyKey::new(canonical::canonical_sha256(&confirm)?)
+                .map_err(anyhow::Error::msg)?,
+        )
+        .await?;
+    let signed = public.device_pairing_status(&status).await?;
+    device_pairing_approval(json!({"approval":approval,"proposal":proposal,"signed":signed}))
 }
 
 /// The approving device's `pair_device` request.
@@ -1825,6 +2036,8 @@ struct DevicePairingApprovalInput {
 /// complete `accepted_device` authorize payload, and signs the Event with its
 /// own device key. The server receives the exact submission and never mints it.
 pub fn device_pairing_approval(input: Value) -> Result<Value> {
+    let proposal = input["proposal"].clone();
+    let signed = input["signed"].clone();
     use arkret_models_collaboration::device_pairing::AccountDevicePairRequestBody;
     use arkret_models_collaboration::events_payloads::{
         DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
@@ -1832,8 +2045,8 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
     };
     use arkret_signatures::device_pairing as pairing;
 
-    let input: DevicePairingApprovalInput =
-        serde_json::from_value(input).context("parse device-pairing approval input")?;
+    let input: DevicePairingApprovalInput = serde_json::from_value(input["approval"].clone())
+        .context("parse device-pairing approval input")?;
     pairing::verify_server_device_pairing_target_proof(
         &input.bootstrap.new_device_public_key,
         &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
@@ -1856,26 +2069,56 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         ),
         "accepted-device target proof must carry a base64url signature string"
     );
-    let created_at = Utc::now().with_nanosecond(0).unwrap_or_else(Utc::now);
+    let created_at = canonical::normalize_timestamp_canonical(Utc::now());
+    let frozen: arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal =
+        serde_json::from_value(proposal["candidate"].clone())?;
+    ensure!(
+        signed["state"] == "candidate_signed"
+            && signed["candidate"] == proposal["candidate"]
+            && signed["candidate_digest"] == json!(frozen.digest()?)
+            && frozen == pairing_proposal(&input, frozen.not_before)?,
+        "issuer must countersign the exact approved candidate"
+    );
+    let proof = frozen.clone().with_candidate_pop(serde_json::from_value(
+        signed["candidate_pop_signature"].clone(),
+    )?)?;
+    let issuer = signing_key_from_seed(&input.approving_signing_seed_b64url)?;
+    let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
+        &proof.issuer_signing_input(&frozen, Utc::now())?,
+        &issuer.to_bytes(),
+    )?;
+    let cert = proof.finish(
+        &frozen,
+        Utc::now(),
+        &arkret_wire::Base64UrlString::new(canonical::base64url_encode(
+            issuer.verifying_key().to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?,
+        signature,
+    )?;
     let payload = DeviceAuthorizePayload {
         device_id: input.target_proof.device_id.clone(),
-        device_public_key_did: non_empty(input.target_proof.device_public_key_did.as_str())?,
+        device_public_key_did: input.target_proof.device_public_key_did.clone(),
         hpke_key: input.target_proof.hpke_key.clone(),
         algorithms: input.target_proof.algorithms.clone(),
         device_key_algorithm: non_empty("Ed25519")?,
         authorized_by: DeviceOrPrincipalRef::DeviceId(input.approving_device_id.clone()),
         scopes: None,
-        not_before: created_at,
-        expires_at: None,
+        account_generation_cert: None,
+        endpoint_capability_cert: Some(cert),
+        not_before: frozen.not_before,
+        expires_at: Some(Some(frozen.expires_at)),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_generation_ref: input.authorized_generation_ref,
         device_signature: input.target_proof.device_signature.clone(),
         recovery_session_id: None,
+        pairing_proof_context: Some(input.target_proof.context()),
         pairing_challenge_transcript_digest: Some(
-            input
-                .target_proof
-                .pairing_challenge_transcript_digest
-                .clone(),
+            pairing::server_device_pairing_transcript(
+                &input.bootstrap.new_device_public_key,
+                &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
+            )?
+            .1,
         ),
         // `accepted_device` is one of the three branches that MUST NOT carry an
         // install fence (`device-lifecycle.md` section 5.2.3).
@@ -2460,7 +2703,7 @@ mod tests {
             "outcome": {"committed_events":[
                 {"commit":first_commit,"event":first},
                 {"commit":second_commit,"event_disclosure":{"status":"withheld"}}
-            ],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason":"stream_start"},"truncated":false}
+            ],"readable_floor":{"oldest_position":0,"floor_commit_id":first_commit.commit_id,"floor_reason_code":"stream_start"},"truncated":false}
         }))
     }
 
@@ -2785,7 +3028,7 @@ mod tests {
             "created_at": "2026-07-07T05:45:49.000Z",
             "payload": {
                 "realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
-                "member_id": actor_id,
+                "member_actor_id": actor_id,
                 "membership": "join",
                 "reason": "invite_accept"
             }
@@ -2916,17 +3159,7 @@ mod tests {
             DidCoreId::new("ak:did_core:web:station.example").unwrap(),
         );
         let candidate_seed = [7_u8; 32];
-        let candidate = SigningKey::from_bytes(&candidate_seed);
         let device_id = "ak:device:01904100-0000-7000-8000-000000000002";
-        let stage_request = json!({
-            "new_device_public_key": {
-                "kty": "OKP",
-                "kid": device_id,
-                "algorithm": "Ed25519",
-                "key": canonical::base64url_encode(candidate.verifying_key().to_bytes())
-            },
-            "client_nonce": "AAAAAAAAAAAAAAAAAAAAAA"
-        });
         let stage_outcome = json!({
             "device_pairing_request_id": "device_pairing_request:01904100-0000-7000-8000-000000000003",
             "pairing_code": "ABCDEFGH",
@@ -2934,14 +3167,15 @@ mod tests {
             "server_nonce": "BBBBBBBBBBBBBBBBBBBBBB",
             "expires_at": "2099-01-01T00:00:00.000Z"
         });
-        let proof = device_pairing_target_proof(json!({
+        let stage_request = device_pairing_target_proof(json!({
             "account_id": account,
-            "stage_request": stage_request,
-            "stage_outcome": stage_outcome,
+            "device_id":device_id,"client_nonce":"AAAAAAAAAAAAAAAAAAAAAA",
+            "gate_audience_uri":stage_outcome["gate_audience_uri"],
             "device_signing_seed_b64url": canonical::base64url_encode(candidate_seed),
             "hpke_public_key_b64url": canonical::base64url_encode([5_u8; 32])
         }))
         .unwrap();
+        let proof = &stage_request["target_proof"];
         assert_eq!(proof["account_id"], json!(account));
         assert_eq!(proof["device_id"], json!(device_id));
 
@@ -2951,7 +3185,7 @@ mod tests {
         bootstrap["client_nonce"] = stage_request["client_nonce"].clone();
         let approving_device = "ak:device:01904100-0000-7000-8000-000000000001";
         let approve = |approving_account: &AccountId| {
-            device_pairing_approval(json!({
+            let approval = json!({
                 "bootstrap": bootstrap,
                 "target_proof": proof,
                 "approving_account_id": approving_account,
@@ -2959,8 +3193,19 @@ mod tests {
                 "approving_device_id": approving_device,
                 "approving_signing_seed_b64url": canonical::base64url_encode([9_u8; 32]),
                 "principal_control_realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
-                "authorized_generation_ref": 1
-            }))
+                "authorized_device_generation": 1
+            });
+            let proposal = device_pairing_propose(approval.clone())?;
+            let digest = canonical::canonical_sha256(&proposal["candidate"])?;
+            let mut status = json!({"candidate":proposal["candidate"],"candidate_digest":digest,"state":"candidate_pending"});
+            let confirm = device_pairing_confirm(
+                json!({"proposal":proposal,"status":status,"seed":canonical::base64url_encode(candidate_seed),"generation":1}),
+            )?;
+            status["state"] = json!("candidate_signed");
+            status["candidate_pop_signature"] = confirm["candidate_pop_signature"].clone();
+            device_pairing_approval(
+                json!({"approval":approval,"proposal":proposal,"signed":status}),
+            )
         };
         let request = approve(&account).unwrap();
         let event = &request["authorize_event"]["event"];
@@ -2972,10 +3217,19 @@ mod tests {
             "hpke_key",
             "algorithms",
             "device_signature",
-            "pairing_challenge_transcript_digest",
         ] {
             assert_eq!(payload[member], proof[member], "{member}");
         }
+        for member in ["gate_audience_uri", "client_nonce", "issued_at"] {
+            assert_eq!(payload["pairing_proof_context"][member], proof[member]);
+        }
+        assert!(proof.get("pairing_challenge_transcript_digest").is_none());
+        assert!(
+            payload["pairing_challenge_transcript_digest"]
+                .as_str()
+                .unwrap()
+                .starts_with("sha256:")
+        );
         assert_eq!(payload["authorized_by"], json!(approving_device));
         assert_eq!(
             event["producer_proof"]["verification_method"],

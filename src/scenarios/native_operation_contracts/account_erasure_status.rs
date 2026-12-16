@@ -11,7 +11,7 @@ use crate::harness::{expect_json, expect_response};
 type Deployment =
     crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment;
 const SCOPE: [&str; 5] = [
-    "ak.gate.account.command.request_erasure.v1",
+    "ak.gate.account.erasure_request.command.create.v1",
     "ak.peer.account_status.command.submit.v1",
     "ak.peer.account_status.read.resolve.v1",
     "ak.peer.erasure_receipt.command.submit.v1",

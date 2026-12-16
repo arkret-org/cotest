@@ -45,10 +45,13 @@ fn org_control_key() -> SigningKey {
     SigningKey::from_bytes(&[0x2au8; 32])
 }
 
+fn target_realm() -> RealmId {
+    RealmId::new("ak:realm:AaucqKYsYtNwus16IgXDBl88-LWNZZVtRpZ-CqgnPQoi").unwrap()
+}
+
 fn active_statement() -> RealmOrganizationPayload {
     RealmOrganizationPayload {
         statement_id: "org-stmt-cot-org-03".to_owned(),
-        realm_id: RealmId::new("ak:realm:AaucqKYsYtNwus16IgXDBl88-LWNZZVtRpZ-CqgnPQoi").unwrap(),
         organization_id: DidCoreId::new(ORG_DID).unwrap(),
         relationship: RealmOrganizationRelationship::Owner,
         status: RealmOrganizationStatus::Active,
@@ -80,6 +83,7 @@ fn active_statement() -> RealmOrganizationPayload {
 /// `verify_realm_organization_proof_signature`: decode the detached base64url
 /// proof, re-derive the canonical signing bytes, and `verify_strict`.
 fn verify_like_coland(
+    realm: &RealmId,
     payload: &RealmOrganizationPayload,
     verifying_key: &VerifyingKey,
 ) -> Result<(), String> {
@@ -90,7 +94,7 @@ fn verify_like_coland(
     let sig_bytes = base64url_decode(proof_b64.trim()).map_err(|e| e.to_string())?;
     let signature = Signature::from_slice(&sig_bytes).map_err(|e| e.to_string())?;
     let signing_bytes =
-        realm_organization_statement_signing_bytes(payload).map_err(|e| e.to_string())?;
+        realm_organization_statement_signing_bytes(realm, payload).map_err(|e| e.to_string())?;
     verifying_key
         .verify_strict(&signing_bytes, &signature)
         .map_err(|e| e.to_string())
@@ -120,9 +124,12 @@ fn organization_signed_statement_verifies_through_coland_shape() {
         "verification-method DID must equal organization_id (security anchor)"
     );
 
-    let signed = realm_organization_statement_sign(&statement, &key).expect("sign ok");
-    verify_like_coland(&signed, &key.verifying_key())
+    let signed =
+        realm_organization_statement_sign(&target_realm(), &statement, &key).expect("sign ok");
+    verify_like_coland(&target_realm(), &signed, &key.verifying_key())
         .expect("organization-signed statement must verify through the coland verifier shape");
+    let other = RealmId::new("ak:realm:AQfJRAZvIVyNOdrjtAPw9Q2gKR0o_3Ud-xQZQB8gx_r9").unwrap();
+    assert!(verify_like_coland(&other, &signed, &key.verifying_key()).is_err());
 }
 
 /// A statement signed by any key other than the organization's control key MUST
@@ -134,9 +141,10 @@ fn statement_signed_by_a_foreign_key_is_rejected() {
     let foreign_key = SigningKey::from_bytes(&[0x99u8; 32]);
 
     let signed =
-        realm_organization_statement_sign(&active_statement(), &foreign_key).expect("sign ok");
+        realm_organization_statement_sign(&target_realm(), &active_statement(), &foreign_key)
+            .expect("sign ok");
     // The verifier resolves the organization's own key, which did NOT sign this.
-    let result = verify_like_coland(&signed, &org_key.verifying_key());
+    let result = verify_like_coland(&target_realm(), &signed, &org_key.verifying_key());
     assert!(
         result.is_err(),
         "a statement signed by a foreign key must not verify against the organization key"
@@ -148,14 +156,16 @@ fn statement_signed_by_a_foreign_key_is_rejected() {
 #[test]
 fn post_signing_field_tamper_is_rejected() {
     let key = org_control_key();
-    let mut signed = realm_organization_statement_sign(&active_statement(), &key).expect("sign ok");
+    let mut signed = realm_organization_statement_sign(&target_realm(), &active_statement(), &key)
+        .expect("sign ok");
 
     // Verifies before tamper.
-    verify_like_coland(&signed, &key.verifying_key()).expect("must verify before tamper");
+    verify_like_coland(&target_realm(), &signed, &key.verifying_key())
+        .expect("must verify before tamper");
 
     // Tamper a covered field while keeping the original proof.
     signed.relationship = RealmOrganizationRelationship::Governance;
-    let result = verify_like_coland(&signed, &key.verifying_key());
+    let result = verify_like_coland(&target_realm(), &signed, &key.verifying_key());
     assert!(
         result.is_err(),
         "tampering a covered field after signing must invalidate the proof"

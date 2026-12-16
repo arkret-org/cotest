@@ -227,7 +227,7 @@ pub(super) async fn deliver(
                 SignalStreamFrame::Signal {
                     envelope,
                     delivery_authority,
-                } if envelope.proof.envelope_digest == signal.proof.envelope_digest => {
+                } if envelope.envelope_digest()? == signal.envelope_digest()? => {
                     break Ok::<_, anyhow::Error>((envelope, delivery_authority));
                 }
                 _ => anyhow::bail!("unexpected receipt control or unrelated Signal"),
@@ -236,9 +236,9 @@ pub(super) async fn deliver(
     })
     .await
     .context("receipt recipient delivery bound")??;
+    authority.validate_for_recipient(&received, &receiver.account)?;
     ensure!(
         received == signal
-            && authority.recipient_account_id == receiver.account
             && authority.key.actor == sender.actor
             && authority.key.authorization_ref == sender.authorize_event_id,
         "receipt relay changed its exact bytes or original accepted Device authority"
@@ -296,7 +296,7 @@ async fn refused(
     };
     let response: SignalBatchSubmitResponseBody = serde_json::from_value(
         crate::harness::expect_json(
-            client.post("/_arkret/self/signal").json(&batch),
+            client.post("/_arkret/self/signals").json(&batch),
             reqwest::StatusCode::OK,
         )
         .await?,

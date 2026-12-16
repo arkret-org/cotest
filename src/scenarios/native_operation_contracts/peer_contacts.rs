@@ -8,7 +8,7 @@ use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::Member;
 
-const OP: &str = "ak.peer.contacts.command.submit.v1";
+const OP: &str = "ak.peer.contact.command.submit.v1";
 
 pub(super) async fn run() -> Result<()> {
     let (result, observations) = observe(crate::harness::heap_future(|| async {
@@ -75,6 +75,7 @@ async fn control_original(
     station: &ArkretServer,
     alice: &Member,
     request: &PeerContactSubmitRequestBody,
+    idempotency_key: &arkret_wire::IdempotencyKey,
 ) -> Result<Value> {
     let database = station
         .owned_database_url()
@@ -83,12 +84,7 @@ async fn control_original(
     let actor = json!(arkret_wire::ActorId::service(
         alice.account.station_id.clone()
     ));
-    let PeerContactSubmitRequestBody::CurrentRefresh {
-        idempotency_key,
-        requester,
-        ..
-    } = request
-    else {
+    let PeerContactSubmitRequestBody::CurrentRefresh { requester, .. } = request else {
         anyhow::bail!("not actual Contact current recovery")
     };
     let key = arkret_canonical::canonical_json_string(&(
@@ -121,6 +117,7 @@ async fn send(
     receiver: &ArkretServer,
     source: &ArkretServer,
     body: &PeerContactSubmitRequestBody,
+    idempotency_key: &arkret_wire::IdempotencyKey,
     expected_status: reqwest::StatusCode,
 ) -> Result<Value> {
     let raw = arkret_canonical::canonical_json_bytes(body)?;
@@ -129,11 +126,15 @@ async fn send(
         "/_arkret/peer/contacts",
         &raw,
         receiver.service_id(),
-        None,
+        Some(idempotency_key.as_str()),
     )?;
     ensure!(
-        !request.headers().contains_key("idempotency-key"),
-        "the signed peer Contact operation carries its key only in the body"
+        request
+            .headers()
+            .get("idempotency-key")
+            .is_some_and(|value| value == idempotency_key.as_str())
+            && serde_json::to_value(body)?.get("idempotency_key").is_none(),
+        "peer Contact requires an exact signed Idempotency-Key header"
     );
     let frozen = request
         .try_clone()
@@ -165,7 +166,7 @@ pub(super) async fn exercise(
         locator.account_id == bob.account,
         "actual native locator changed its holder"
     );
-    let receipt = alice
+    let (request_event, receipt_digest) = alice
         .client
         .request_contact_with_peer(
             ContactPeer::Human {
@@ -183,7 +184,7 @@ pub(super) async fn exercise(
     )
     .await?;
     ensure!(
-        incoming.request_event_ref.as_ref() == Some(&receipt.core.request_event_ref),
+        incoming.request_event_ref.as_ref() == Some(&request_event.event_id),
         "target Contact lacks its actual native request"
     );
     bob.client.accept_contact(&alice.client).await?;
@@ -215,11 +216,10 @@ pub(super) async fn exercise(
         .collect::<Vec<_>>();
     refs.sort();
     refs.dedup();
+    let idempotency_key =
+        arkret_wire::IdempotencyKey::new(arkret_identifiers::new_prefixed_uuid7("ak:idempotency:"))
+            .map_err(anyhow::Error::msg)?;
     let request = PeerContactSubmitRequestBody::CurrentRefresh {
-        idempotency_key: arkret_wire::IdempotencyKey::new(arkret_identifiers::new_prefixed_uuid7(
-            "ak:idempotency:",
-        ))
-        .map_err(anyhow::Error::msg)?,
         requester: ContactPeer::Human {
             account_id: alice.account.clone(),
         },
@@ -246,21 +246,35 @@ pub(super) async fn exercise(
             },
         ),
     };
-    let response = send(target, source, &request, reqwest::StatusCode::OK).await?;
+    let response = send(
+        target,
+        source,
+        &request,
+        &idempotency_key,
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     let after = original(target, alice, bob).await?;
-    let control = control_original(target, alice, &request).await?;
+    let control = control_original(target, alice, &request, &idempotency_key).await?;
     ensure!(
         control["response_body"] == response
             && control["request_hash"] == arkret_canonical::canonical_sha256(&request)?,
         "native Contact control has no exact durable result"
     );
-    let replay = send(target, source, &request, reqwest::StatusCode::OK).await?;
+    let replay = send(
+        target,
+        source,
+        &request,
+        &idempotency_key,
+        reqwest::StatusCode::OK,
+    )
+    .await?;
     ensure!(
         response == replay,
         "peer Contact exact replay changed its frozen native original"
     );
     let after_replay = original(target, alice, bob).await?;
-    let control_replay = control_original(target, alice, &request).await?;
+    let control_replay = control_original(target, alice, &request, &idempotency_key).await?;
     ensure!(
         after == after_replay && control == control_replay,
         "native Contact retry changed its stored source or frozen control original"
@@ -272,13 +286,20 @@ pub(super) async fn exercise(
     *known_version = known_version
         .checked_add(1)
         .context("Contact version overflow")?;
-    let refusal = send(target, source, &changed, reqwest::StatusCode::CONFLICT).await?;
+    let refusal = send(
+        target,
+        source,
+        &changed,
+        &idempotency_key,
+        reqwest::StatusCode::CONFLICT,
+    )
+    .await?;
     let refusal: arkret_wire::Problem = serde_json::from_value(refusal)?;
     ensure!(refusal.code() == "duplicate_conflict" && refusal.status == 409);
     ensure!(
         original(target, alice, bob).await? == after
-            && control_original(target, alice, &request).await? == control,
-        "reusing the same Body idempotency key with changed signed bytes modified the original"
+            && control_original(target, alice, &request, &idempotency_key).await? == control,
+        "reusing the same Idempotency-Key with changed signed bytes modified the original"
     );
     let source_original = original(source, alice, bob).await?;
     let actual: ContactPrivateState = serde_json::from_value(after["current_state"].clone())?;
@@ -293,7 +314,7 @@ pub(super) async fn exercise(
         "native CurrentRefresh changed its accepted round or holder operation"
     );
     Ok(
-        json!({"locator":locator,"request_receipt":receipt,"incoming":incoming,"accepted_source":accepted_alice,"accepted_target":accepted_bob,"before":before,"after":after,"after_replay":after_replay,"control":control,"control_replay":control_replay,"source_original":source_original,"request":request,"response":response,"replay":replay,"source_actor":alice.actor,"target_actor":bob.actor}),
+        json!({"locator":locator,"request_event":request_event,"acceptance_receipt_digest":receipt_digest,"wire_key":idempotency_key,"conflict_status":refusal.status,"conflict_code":refusal.code(),"incoming":incoming,"accepted_source":accepted_alice,"accepted_target":accepted_bob,"before":before,"after":after,"after_replay":after_replay,"control":control,"control_replay":control_replay,"source_original":source_original,"request":request,"response":response,"replay":replay,"source_actor":alice.actor,"target_actor":bob.actor}),
     )
 }
 
@@ -353,7 +374,23 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
         "native Contact current recovery and exact replay exchanges absent"
     );
     for exchange in exchanges {
-        verify_native_station_http_request(observations, exchange, &[])?;
+        verify_native_station_http_request(
+            observations,
+            exchange,
+            &[arkret_signatures::http_signature::Component::Header(
+                "idempotency-key".into(),
+            )],
+        )?;
+        ensure!(
+            exchange.response_status == 200
+                && exchange
+                    .explicit_request_headers
+                    .get("idempotency-key")
+                    .map(String::as_str)
+                    == artifact["wire_key"].as_str()
+                && exchange.request_body.get("idempotency_key").is_none(),
+            "peer Contact retry changed the authenticated key",
+        );
         ensure!(
             exchange.explicit_request_headers["source-service-id"]
                 != exchange.explicit_request_headers["destination-service-id"],

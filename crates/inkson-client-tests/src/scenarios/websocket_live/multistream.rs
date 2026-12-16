@@ -418,24 +418,18 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
         .realm_streams_page(&realm_id, None, 500)
         .await?
         .streams;
-    ensure!(streams.len() == 1 && streams[0].stream_ref == target);
+    ensure!(streams.len() == 1 && streams[0].stream_ref(&realm_id) == target);
     let strand_id = strands.last().context("target Chat")?;
     let busy_strand_id = &strands[0];
     let _native =
         crate::conformance::account_blocklist_projection::native_account_session(&bob).await?;
     let current = bob
         .sdk()
-        .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-            request_id: arkret_wire::RequestId::new(format!(
-                "ak:request:{}",
-                crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
-            ))?,
-            account_id: bob_member.account.clone(),
-        })
+        .current_principal(&bob_member.account.clone())
         .await?;
     let principal = bob.principal.as_ref().context("native principal")?;
     let account: inkson::config::ActiveAccountContext = serde_json::from_value(json!({
-        "profile_id":"multistream-native","authority":current.account_id,
+        "profile_id":"multistream-native","authority":bob_member.account,
         "principal_control_realm_id":current.principal_control_realm_id,
         "resolution":current.resolution_projection,"device_id":principal.device_id,"server_url":server.base_url()
     }))?;

@@ -194,7 +194,7 @@ async fn admit_member(
     } = *fixture;
     let room = realm.as_str();
     std::fs::create_dir(dir)?;
-    let identity = target.mls_identity()?;
+    let identity = target.mls_identity().await?;
     let package = identity.key_package_record()?;
     inkson::mls::runtime::store_mls_key_package_identity_state_durable(
         inkson::secure_key_store::default_secure_key_store("inkson").as_ref(),

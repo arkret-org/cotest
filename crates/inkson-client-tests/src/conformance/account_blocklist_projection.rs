@@ -1005,7 +1005,7 @@ async fn retained_shared_history(
         }
     }
     ensure!(
-        replica.verified_head(&stream) == Some(&bundle.realm_stream_head),
+        replica.verified_head(&stream) == Some(&bundle.current_assertion.realm_stream_head),
         "blocking must not stop shared Commit advancement"
     );
     let blocked = inkson::conformance::retained_blocklist_message_projection(&store);
@@ -1250,8 +1250,8 @@ pub(crate) async fn unblock_direct_peer(
 /// invitation. The holder receives its accepted row before private filtering.
 pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
     use arkret::contact_operations::{
-        ContactAcceptedResponseBody, ContactCommitPhase, ContactCommitRequestBody,
-        ContactOperationRequestBody, ContactOperationResponseBody, ContactPreparedResponseBody,
+        ContactAcceptedResponseBody, ContactOperationResponseBody, ContactPeer,
+        ContactPrestateRequestBody, ContactPrestateResponseBody, ContactPrestateState,
         ContactScope, ContactState,
     };
 
@@ -1309,23 +1309,26 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
         "accepted private block did not filter Bob's Contact surface"
     );
 
-    let prepare = bob.client.contact_request_prepare(&alice.client.actor)?;
-    let ContactOperationRequestBody::Prepare(prepared_input) = &prepare else {
-        bail!("first DM Contact fixture lacks a prepare request");
+    let query = ContactPrestateRequestBody {
+        trust_domain: bob
+            .client
+            .sdk()
+            .describe_for_role(arkret_wire::ServiceKind::Station)
+            .await?
+            .trust_domain,
+        peer: ContactPeer::Human {
+            account_id: alice.account.clone(),
+        },
     };
-    ensure!(
-        prepared_input.granted_to_peer_scopes == vec![ContactScope::DirectMessage],
-        "first DM request did not use the registered Contact direct_message scope"
-    );
     let mut observations = Vec::new();
-    let mut prepared = None;
+    let mut prestate = None;
     for blocked in [true, false] {
         let started = std::time::Instant::now();
         let response = bob
             .client
-            .post("/_arkret/self/contacts/request")
+            .post("/_arkret/self/contacts/prestate/resolve")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(arkret_canonical::canonical_json_bytes(&prepare)?)
+            .body(arkret_canonical::canonical_json_bytes(&query)?)
             .send()
             .await?;
         let status = response.status();
@@ -1340,32 +1343,28 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
             !response.headers().iter().any(|(_, value)| value
                 .to_str()
                 .is_ok_and(|value| value.contains("blocked_by_user"))),
-            "holder-private block leaked through a Contact prepare response header"
+            "holder-private block leaked through a Contact prestate response header"
         );
         let bytes = response.bytes().await?;
         let elapsed = started.elapsed();
         ensure!(
             status == StatusCode::OK,
-            "Contact prepare changed sender-visible status at blocked={blocked}: {status} {}",
+            "Contact prestate changed sender-visible status at blocked={blocked}: {status} {}",
             String::from_utf8_lossy(&bytes)
         );
         let value: Value = serde_json::from_slice(&bytes)?;
         ensure!(
             !value.to_string().contains("blocked_by_user"),
-            "holder-private block leaked through Contact prepare response"
+            "holder-private block leaked through Contact prestate response"
         );
-        let outcome: ContactOperationResponseBody = serde_json::from_value(value.clone())?;
+        let outcome: ContactPrestateResponseBody = serde_json::from_value(value.clone())?;
+        outcome.validate_for_request(&query)?;
         ensure!(
-            matches!(
-                &outcome,
-                ContactOperationResponseBody::Prepared {
-                    outcome: ContactPreparedResponseBody::Request { .. }
-                }
-            ),
-            "Contact prepare did not return its registered request branch: {outcome:?}"
+            outcome.state == ContactPrestateState::NeverWritten,
+            "unexpected new contact prestate: {outcome:?}"
         );
         observations.push((status, protocol, content_type, json_shape(&value), elapsed));
-        prepared = Some(outcome);
+        prestate = Some(outcome);
         if blocked {
             unblock_direct_peer(&alice).await?;
             catch_up_blocklist_revision(&holder_host, read_row(&alice.client).await?.revision)
@@ -1377,38 +1376,26 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
             && observations[0].1 == observations[1].1
             && observations[0].2 == observations[1].2
             && observations[0].3 == observations[1].3,
-        "holder-private block changed the exact Contact prepare replay response envelope"
+        "holder-private block changed the exact Contact prestate replay response envelope"
     );
     block_direct_peer(&alice, &bob).await?;
     catch_up_blocklist_revision(&holder_host, read_row(&alice.client).await?.revision).await?;
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::Request {
-                reservation_handle,
-                event_draft,
-                ..
-            },
-    } = prepared.context("Contact prepare yielded no result")?
-    else {
-        bail!("Contact prepare replay omitted its request draft");
-    };
-    let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        operation_id: prepared_input.operation_id.clone(),
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(
-            &prepared_input.operation_id,
-        )?,
-        reservation_handle,
-        signed_event: bob.client.sign_prepared_contact_event(
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_REQUESTED,
-        )?,
-    });
+    let commit = bob.client.signed_contact_request(
+        prestate.context("Contact prestate missing")?,
+        arkret::ContactIntroductionEvidence::ExplicitAddress,
+    )?;
+    let payload: arkret::ContactRequestedPayload =
+        serde_json::from_value(serde_json::to_value(&commit.signed_event.payload)?)?;
+    ensure!(
+        payload.granted_to_peer_scopes == [ContactScope::DirectMessage],
+        "first DM request did not use the registered Contact direct_message scope"
+    );
     let commit_request_bytes = arkret_canonical::canonical_json_bytes(&commit)?;
     let started = std::time::Instant::now();
     let response = bob
         .client
         .post("/_arkret/self/contacts/request")
+        .header("Idempotency-Key", commit.signed_event.event_id.as_str())
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(commit_request_bytes.clone())
         .send()
@@ -1431,7 +1418,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
     let ContactOperationResponseBody::Accepted {
         outcome:
             ContactAcceptedResponseBody::Request {
-                request_acceptance_receipt,
+                acceptance_receipt_digest,
                 ..
             },
     } = committed
@@ -1449,12 +1436,22 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
         .context("Contact service did not deliver Bob's accepted request to Alice")?;
     ensure!(
         row.state == ContactState::PendingIncoming
-            && row.request_event_ref.as_ref()
-                == Some(&request_acceptance_receipt.core.request_event_ref)
+            && row.request_event_ref.as_ref() == Some(&commit.signed_event.event_id)
             && row
                 .granted_by_peer_scopes
                 .contains(&ContactScope::DirectMessage),
         "holder did not retain exact first-DM-scoped Contact request"
+    );
+    let inbound = alice
+        .client
+        .contact_prestate(row.peer.clone())
+        .await?
+        .inbound_pending_request
+        .context("pending first DM has no receipt")?;
+    ensure!(
+        inbound.request_event_id == commit.signed_event.event_id
+            && inbound.acceptance_receipt_digest == acceptance_receipt_digest,
+        "local first-DM receipt changed in recipient prestate"
     );
     let sender_deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
@@ -1496,6 +1493,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
         let response = bob
             .client
             .post("/_arkret/self/contacts/request")
+            .header("Idempotency-Key", commit.signed_event.event_id.as_str())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(commit_request_bytes.clone())
             .send()
@@ -1548,7 +1546,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
         "private unblock changed or deleted the accepted first-DM Contact row"
     );
     eprintln!(
-        "blocklist Contact first-DM exact replays: prepare_protocol={}, prepare_status={}, prepare_shape={}, blocked_prepare_ns={}, unblocked_prepare_ns={}; first_commit_status={}, first_commit_ns={}; blocked_commit_replay_ns={}, unblocked_commit_replay_ns={}; timing is diagnostic only",
+        "blocklist Contact first-DM exact replays: prestate_protocol={}, prestate_status={}, prestate_shape={}, blocked_prestate_ns={}, unblocked_prestate_ns={}; first_commit_status={}, first_commit_ns={}; blocked_commit_replay_ns={}, unblocked_commit_replay_ns={}; timing is diagnostic only",
         observations[0].1,
         observations[0].0,
         observations[0].3,
@@ -1568,9 +1566,7 @@ pub async fn contact_and_first_dm_pending_request_live() -> Result<()> {
 /// row or target material to inspect.
 pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()> {
     use arkret::contact_operations::{
-        ContactAcceptedResponseBody, ContactCommitPhase, ContactCommitRequestBody,
-        ContactOperationRequestBody, ContactOperationResponseBody, ContactPeer,
-        ContactPreparePhase, ContactPrepareRequestBody, ContactPreparedResponseBody, ContactScope,
+        ContactAcceptedResponseBody, ContactOperationResponseBody, ContactPeer, ContactScope,
         ContactState,
     };
     use arkret_models_collaboration::governance::invite_addressing::{
@@ -1578,7 +1574,7 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
     };
     use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
 
-    use crate::harness::{TestServerGroup, next_typed_id};
+    use crate::harness::TestServerGroup;
     use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
     use crate::scenarios::human_device_producer_live::{database, station_env};
     use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
@@ -1657,6 +1653,7 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
             .client
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(900_000),
                 ..Default::default()
             }),
@@ -1677,58 +1674,24 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
         .await?,
     )?;
     ensure!(locator.account_id == holder.account);
-    let operation_id =
-        arkret::ProtocolOperationId::new(next_typed_id("operation")).map_err(anyhow::Error::msg)?;
-    let idempotency_key =
-        arkret::IdempotencyKey::new(next_typed_id("idempotency")).map_err(anyhow::Error::msg)?;
-    let prepare = ContactOperationRequestBody::Prepare(ContactPrepareRequestBody {
-        phase: ContactPreparePhase::Prepare,
-        operation_id: operation_id.clone(),
-        idempotency_key: idempotency_key.clone(),
-        peer: ContactPeer::Human {
+    let state = sender
+        .client
+        .contact_prestate(ContactPeer::Human {
             account_id: holder.account.clone(),
-        },
-        granted_to_peer_scopes: vec![ContactScope::DirectMessage],
-        introduction_evidence: ContactIntroductionEvidence::LocatorRef {
+        })
+        .await?;
+    let commit = sender.client.signed_contact_request(
+        state,
+        ContactIntroductionEvidence::LocatorRef {
             principal_locator: locator,
         },
-        message: None,
-    });
-    let prepared = expect_json(
-        sender
-            .client
-            .post("/_arkret/self/contacts/request")
-            .json(&prepare),
-        StatusCode::OK,
-    )
-    .await?;
-    ensure!(!prepared.to_string().contains("blocked_by_user"));
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::Request {
-                reservation_handle,
-                event_draft,
-                ..
-            },
-    } = serde_json::from_value(prepared)?
-    else {
-        bail!("cross-Station first-DM Contact request did not prepare");
-    };
-    let commit = ContactOperationRequestBody::Commit(ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        operation_id,
-        reservation_handle,
-        signed_event: sender.client.sign_prepared_contact_event(
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_REQUESTED,
-        )?,
-    });
+    )?;
     let commit_bytes = arkret_canonical::canonical_json_bytes(&commit)?;
     let initial_started = std::time::Instant::now();
     let response = sender
         .client
         .post("/_arkret/self/contacts/request")
+        .header("Idempotency-Key", commit.signed_event.event_id.as_str())
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(commit_bytes.clone())
         .send()
@@ -1752,14 +1715,14 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
     let ContactOperationResponseBody::Accepted {
         outcome:
             ContactAcceptedResponseBody::Request {
-                request_acceptance_receipt,
+                acceptance_receipt_digest,
                 ..
             },
     } = serde_json::from_value(accepted)?
     else {
         bail!("cross-Station first-DM Contact request did not commit");
     };
-    let event_ref = request_acceptance_receipt.core.request_event_ref;
+    let event_ref = commit.signed_event.event_id.clone();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let incoming = holder
@@ -1800,6 +1763,19 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    let inbound = holder
+        .client
+        .contact_prestate(ContactPeer::Human {
+            account_id: sender.account.clone(),
+        })
+        .await?
+        .inbound_pending_request
+        .context("pending peer first DM has no receipt")?;
+    ensure!(
+        inbound.request_event_id == event_ref
+            && inbound.acceptance_receipt_digest == acceptance_receipt_digest,
+        "federated first-DM receipt changed in recipient prestate"
+    );
     ensure!(
         inkson::account_data::hides_contact_request(
             &holder_host.state_store().client_blocklist(),
@@ -1818,6 +1794,7 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
         let response = sender
             .client
             .post("/_arkret/self/contacts/request")
+            .header("Idempotency-Key", commit.signed_event.event_id.as_str())
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(commit_bytes.clone())
             .send()
@@ -2097,9 +2074,9 @@ async fn ingest_retained_realm(
             nonce: nonce.clone(),
         };
         let bundle = authority.resolve_authority(&request).await?;
-        if required_position
-            .is_some_and(|position| bundle.realm_stream_head.stream_position < position)
-        {
+        if required_position.is_some_and(|position| {
+            bundle.current_assertion.realm_stream_head.stream_position < position
+        }) {
             ensure!(
                 std::time::Instant::now() < deadline,
                 "verified authority did not reach the scanned Realm Commit position {required_position:?}"
@@ -2158,7 +2135,7 @@ async fn ingest_retained_realm(
             continue;
         }
         ensure!(
-            replica.verified_head(&stream) == Some(&bundle.realm_stream_head),
+            replica.verified_head(&stream) == Some(&bundle.current_assertion.realm_stream_head),
             "private block stopped the real DM Commit cursor"
         );
         for verified in &verified_pages {
@@ -2199,7 +2176,6 @@ async fn write_value_request(
         body: AccountDataBody::Value(serde_json::to_value(body)?),
         encrypted_payload: None,
         tombstone: false,
-        updated_at: None,
     };
     payload.validate()?;
     let pcr = holder

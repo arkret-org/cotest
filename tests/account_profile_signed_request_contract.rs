@@ -202,7 +202,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
         "/// Fetch the current public principal resolution projection",
     );
     assert!(method.contains("request.validate()?"));
-    assert!(method.contains("/_arkret/self/actor-profiles/query"));
+    assert!(method.contains("/_arkret/self/actor-profiles/resolve"));
     // The client enforces the batch invariant only. Row binding is per-actor, so
     // checking it here would turn one self-inconsistent row into a failure for
     // the whole request and lose the rows that were fine.

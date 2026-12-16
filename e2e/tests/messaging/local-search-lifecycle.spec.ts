@@ -52,7 +52,7 @@ test("0540 real local search rechecks late-join history and preserves revision s
     const waitForInstalledControl = async (eventId: string) => {
       const accepted = await scanRealmStreamApi(request, ownerToken, realmId, { limit: 1000 });
       expect(accepted.truncated).toBe(false);
-      const commit = accepted.commits.find(commit => commit.event_ref === eventId);
+      const commit = accepted.commits.find(commit => commit.event_id === eventId);
       expect(commit, "the control must have its actual accepted Realm Commit").toBeTruthy();
       await waitForDurableCurrentCut(page, {
         stream_ref: { kind: "realm", realm_id: realmId },
@@ -133,7 +133,7 @@ test("0540 real local search rechecks late-join history and preserves revision s
     const revised = await paired("current-revision-has-exact-signed-carrier", revisedBody, 1);
     expect(revised.visible).toEqual(original.visible);
     expect(revised.result!.source_event_id).toBe(revision.event_id);
-    expect(revised.result!.source_commit.event_ref).toBe(revision.event_id);
+    expect(revised.result!.source_commit.event_id).toBe(revision.event_id);
     await paired("revision-does-not-search-the-stale-body", originalBody, 0);
     await page.reload({ waitUntil: "domcontentloaded" });
     await expect(page.locator(".shell.app")).toBeVisible({ timeout: 120_000 });

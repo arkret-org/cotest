@@ -134,7 +134,7 @@ fn verify_receipt(receipt: &Value, source: &Value) -> Result<(), String> {
     check(
         payload["device_id"] == receipt["new_device_id"]
             && payload["device_public_key_did"] == source["candidate_key_did"]
-            && payload["authorized_generation_ref"] == receipt["new_model_generation_ref"]
+            && payload["authorized_device_generation"] == receipt["new_device_generation"]
             && payload["recovery_session_id"] == receipt["recovery_session_id"],
         "candidate authorization differs from Session",
     )?;
@@ -161,13 +161,14 @@ fn verify_closure(kat: &Value, receipt: &Value) -> Result<(), String> {
             && c["terminal_receipt_id"] == receipt["receipt_id"]
             && c["terminal_receipt_digest"] == digest(receipt)?
             && c["replacement_device_id"] == receipt["new_device_id"]
-            && c["new_model_generation_ref"] == receipt["new_model_generation_ref"],
+            && c["new_device_generation"] == receipt["new_device_generation"],
         "immutable closure is not for this complete signed R",
     )?;
     check(
         commits[0]["commit_id"] != commits[1]["commit_id"]
-            && commits[1]["previous_commit_ref"] == commits[0]["commit_id"]
-            && commits[0]["previous_commit_ref"] == receipt["recovery_unit"]["predecessor_ref"]
+            && commits[1]["previous_commit_id"] == commits[0]["commit_id"]
+            && commits[0]["previous_commit_id"]
+                == receipt["recovery_unit"]["predecessor_commit_id"]
             && commits[0]["stream_ref"] == commits[1]["stream_ref"]
             && commits[0]["stream_ref"]["kind"] == "realm"
             && commits[1]["stream_position"].as_u64()
@@ -186,8 +187,8 @@ fn verify_closure(kat: &Value, receipt: &Value) -> Result<(), String> {
         }];
         check(
             reference
-                == &json!({"event_id":commit["event_ref"],"commit_id":commit["commit_id"],"stream_ref":commit["stream_ref"],"stream_position":commit["stream_position"]})
-                && commit["event_ref"]
+                == &json!({"event_id":commit["event_id"],"commit_id":commit["commit_id"],"stream_ref":commit["stream_ref"],"stream_position":commit["stream_position"]})
+                && commit["event_id"]
                     == receipt["recovery_unit"]["events"][index]["event"]["event_id"]
                 && commit["commit_id"]
                     == address(
@@ -251,12 +252,12 @@ impl Ledger {
         let head = self
             .visible
             .as_ref()
-            .map_or(&source["predecessor_ref"], |state| {
+            .map_or(&source["predecessor_commit_id"], |state| {
                 &state["native_commits"][1]["commit_id"]
             });
         check(
-            receipt["previous_model_generation_ref"] == *generation
-                && receipt["recovery_unit"]["predecessor_ref"] == *head,
+            receipt["previous_device_generation"] == *generation
+                && receipt["recovery_unit"]["predecessor_commit_id"] == *head,
             "generation_or_head_conflict",
         )?;
         for field in [
@@ -269,7 +270,7 @@ impl Ledger {
             "trust_domain",
             "new_device_id",
             "proof_summary",
-            "previous_model_generation_ref",
+            "previous_device_generation",
         ] {
             check(
                 receipt[field] == source[field],
@@ -282,8 +283,8 @@ impl Ledger {
                 && source["grant_active"] == true
                 && source["session_consumed"] == false
                 && source["candidate_already_authorized"] == false
-                && receipt["new_model_generation_ref"].as_u64()
-                    == receipt["previous_model_generation_ref"]
+                && receipt["new_device_generation"].as_u64()
+                    == receipt["previous_device_generation"]
                         .as_u64()
                         .and_then(|n| n.checked_add(1)),
             "live source/CAS refused",
@@ -306,7 +307,7 @@ impl Ledger {
         // One state replacement is the linearization point. No prepared object,
         // first Commit or consumed Session can become visible on its own.
         let outcome = kat["expected_outcome"].clone();
-        let visible = json!({"native_commits":kat["native_commits"],"generation":receipt["new_model_generation_ref"],"device":receipt["new_device_id"],"session_state":"completed","content_recovery_fence":receipt["recovery_unit"]["events"][0]["event"]["event_id"],"completion_attestation":outcome["completion_attestation"]});
+        let visible = json!({"native_commits":kat["native_commits"],"generation":receipt["new_device_generation"],"device":receipt["new_device_id"],"session_state":"completed","content_recovery_fence":receipt["recovery_unit"]["events"][0]["event"]["event_id"],"completion_attestation":outcome["completion_attestation"]});
         *self = Self {
             accepted: Some((request, outcome.clone())),
             visible: Some(visible),
@@ -348,7 +349,7 @@ impl Ledger {
                 && source["account_id"] == r["account_id"]
                 && source["issuer_id"] == r["session_grant_ref"]["issuer_id"]
                 && source["device_id"] == r["new_device_id"]
-                && source["current_generation"] == r["new_model_generation_ref"]
+                && source["current_generation"] == r["new_device_generation"]
                 && proof["holder_jkt"] == source["holder_jkt"]
                 && proof["account_id"] == source["account_id"]
                 && proof["device_id"] == source["device_id"]
@@ -481,7 +482,7 @@ pub(super) fn fault(
     }
     let mut consumed = q.clone();
     consumed["session_consumed"] = json!(true);
-    consumed["current_generation"] = r["new_model_generation_ref"].clone();
+    consumed["current_generation"] = r["new_device_generation"].clone();
     consumed["now"] = r["expires_at"].clone();
     check(
         ledger.submit(r, &consumed, kat)? == first && ledger.visible == committed,
@@ -541,7 +542,7 @@ pub(super) fn check_freeze_and_atomic_effects(kat: &Value) -> Result<(), String>
         ledger.visible
             == Some(json!({
                 "native_commits":kat["native_commits"],
-                "generation":receipt["new_model_generation_ref"],
+                "generation":receipt["new_device_generation"],
                 "device":receipt["new_device_id"],
                 "session_state":"completed",
                 "content_recovery_fence":receipt["recovery_unit"]["events"][0]["event"]["event_id"],
@@ -714,7 +715,7 @@ pub(super) fn cases(kat: &Value, cases: &[Value]) -> Result<Vec<ReferenceProject
                         q["session_grant_ref"]["issuer_id"] = json!("other-issuer")
                     }
                     "stale_head_or_generation" => {
-                        q["predecessor_ref"] = json!("other-head");
+                        q["predecessor_commit_id"] = json!("other-head");
                         q["current_generation"] = json!(2);
                     }
                     "policy_revoked" => q["policy_active"] = json!(false),

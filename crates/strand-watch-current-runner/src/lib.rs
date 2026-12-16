@@ -9,9 +9,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::events_payloads::{StrandWatchExpectedValue, StrandWatchLevel};
-use arkret_models_collaboration::strand_watch_operations::{
-    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
+use arkret_models_collaboration::exact_current_state::{
+    ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -68,8 +69,8 @@ impl StationReadModel {
 
     fn read(
         &self,
-        request: &StrandWatchCurrentRequestBody,
-    ) -> Result<StrandWatchCurrentResponseBody> {
+        request: &ExactCurrentStateReadRequestBody,
+    ) -> Result<ExactCurrentStateReadResponseBody> {
         let wire = if let Some(write) = self.accepted_writes.last() {
             current_wire(
                 write.stream_position,
@@ -80,9 +81,9 @@ impl StationReadModel {
         } else {
             never_written_wire()
         };
-        let outcome: StrandWatchCurrentResponseBody = serde_json::from_value(wire)?;
+        let outcome: ExactCurrentStateReadResponseBody = serde_json::from_value(wire)?;
         outcome
-            .validate_for_request(request)
+            .validate_for_request(request, 2)
             .map_err(anyhow::Error::msg)?;
         Ok(outcome)
     }
@@ -148,7 +149,7 @@ fn actor() -> Value {
 }
 
 fn request_wire() -> Value {
-    json!({"realm_id": REALM, "strand_id": STRAND, "watcher_actor_id": actor()})
+    json!({"stream_ref":{"kind":"realm","realm_id":REALM},"selector":selector_wire()})
 }
 
 fn selector_wire() -> Value {
@@ -166,22 +167,19 @@ fn head_wire(stream_position: u64) -> Value {
 fn never_written_wire() -> Value {
     json!({
         "status": "never_written",
-        "realm_id": REALM,
         "governance_generation": "2",
-        "stream_head": head_wire(12),
+        "effective_stream_head": head_wire(12),
         "selector": selector_wire()
     })
 }
 
 fn current_wire(stream_position: u64, value: Value) -> Value {
     json!({
-        "status": "current",
-        "realm_id": REALM,
+        "status": "present",
         "governance_generation": "2",
-        "stream_head": head_wire(12),
+        "effective_stream_head": head_wire(12),
         "current_state": {
             "selector": selector_wire(),
-            "source_stream_ref": {"kind": "realm", "realm_id": REALM},
             "revision": {"commit_id": COMMIT, "stream_position": stream_position},
             "value": value
         }
@@ -247,7 +245,7 @@ fn str_at<'a>(case: &'a Value, pointer: &str) -> Result<&'a str> {
 
 fn run_case(
     case: &Value,
-    request: &StrandWatchCurrentRequestBody,
+    request: &ExactCurrentStateReadRequestBody,
 ) -> Result<(CaseExecutionResult, usize, usize, usize)> {
     let name = case_name(case)?;
     let (assertions, typed_outcomes, non_enumerating_rejections, stale_authoring_blocks) =
@@ -259,7 +257,7 @@ fn run_case(
                 let outcome = StationReadModel::default().read(request)?;
                 ensure!(matches!(
                     outcome,
-                    StrandWatchCurrentResponseBody::NeverWritten { .. }
+                    ExactCurrentStateReadResponseBody::NeverWritten { .. }
                 ));
                 let wire = serde_json::to_value(&outcome)?;
                 ensure!(wire["status"] == at(case, "/expected/status")?.clone());
@@ -285,8 +283,8 @@ fn run_case(
                 );
                 station.append(12, None);
                 let outcome = station.read(request)?;
-                let StrandWatchCurrentResponseBody::Current {
-                    current_state: result,
+                let ExactCurrentStateReadResponseBody::Present {
+                    current_state: ExactCurrentState::StrandWatch(result),
                     ..
                 } = &outcome
                 else {
@@ -334,8 +332,8 @@ fn run_case(
                     }),
                 );
                 let outcome = station.read(request)?;
-                let StrandWatchCurrentResponseBody::Current {
-                    current_state: result,
+                let ExactCurrentStateReadResponseBody::Present {
+                    current_state: ExactCurrentState::StrandWatch(result),
                     ..
                 } = outcome
                 else {
@@ -424,7 +422,7 @@ pub fn run_strand_watch_current_suite() -> Result<StrandWatchCurrentExecution> {
         "independent-runner requirement drifted"
     );
 
-    let request: StrandWatchCurrentRequestBody = serde_json::from_value(request_wire())?;
+    let request: ExactCurrentStateReadRequestBody = serde_json::from_value(request_wire())?;
     let mut cases = Vec::with_capacity(fixture.cases.len());
     let mut typed_outcomes = 0;
     let mut non_enumerating_rejections = 0;
@@ -437,7 +435,7 @@ pub fn run_strand_watch_current_suite() -> Result<StrandWatchCurrentExecution> {
         stale_authoring_blocks += stale;
     }
     ensure!(cases.len() == 7, "expected all seven watch-current cases");
-    ensure!(fixture.cross_station_operation_id == "ak.peer.strand.watch.read.current.v1");
+    ensure!(fixture.cross_station_operation_id == "ak.peer.current_state.read.exact.v1");
     ensure!(!fixture.evidence_boundary.is_empty() && fixture.cross_station_basis.is_object());
     let output = std::process::Command::new(
         std::env::var_os("COTEST_PYTHON_BIN").unwrap_or_else(|| "python".into()),
@@ -512,38 +510,38 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("value");
-        assert!(serde_json::from_value::<StrandWatchCurrentResponseBody>(wire).is_err());
+        assert!(serde_json::from_value::<ExactCurrentStateReadResponseBody>(wire).is_err());
     }
 
     #[test]
     fn closed_outcome_rejects_an_omitted_source_stream() {
         let mut wire = current_wire(12, Value::Null);
-        wire["current_state"]
+        wire["effective_stream_head"]
             .as_object_mut()
             .unwrap()
-            .remove("source_stream_ref");
-        assert!(serde_json::from_value::<StrandWatchCurrentResponseBody>(wire).is_err());
+            .remove("stream_ref");
+        assert!(serde_json::from_value::<ExactCurrentStateReadResponseBody>(wire).is_err());
     }
 
     #[test]
     fn consumer_guard_rejects_a_row_from_another_stream() {
-        let request: StrandWatchCurrentRequestBody =
+        let request: ExactCurrentStateReadRequestBody =
             serde_json::from_value(request_wire()).unwrap();
         let mut wire = current_wire(12, Value::Null);
-        wire["current_state"]["source_stream_ref"] = json!({
+        wire["effective_stream_head"]["stream_ref"] = json!({
             "kind": "realm",
             "realm_id": "ak:realm:AT3ARBdH1FM6GjXK9ulTx-YMvQOXys39dlUzZV6KyID9"
         });
-        let outcome: StrandWatchCurrentResponseBody = serde_json::from_value(wire).unwrap();
-        assert!(outcome.validate_for_request(&request).is_err());
+        let outcome: ExactCurrentStateReadResponseBody = serde_json::from_value(wire).unwrap();
+        assert!(outcome.validate_for_request(&request, 2).is_err());
     }
 
     #[test]
     fn consumer_guard_rejects_a_revision_ahead_of_the_confirmed_head() {
-        let request: StrandWatchCurrentRequestBody =
+        let request: ExactCurrentStateReadRequestBody =
             serde_json::from_value(request_wire()).unwrap();
-        let outcome: StrandWatchCurrentResponseBody =
+        let outcome: ExactCurrentStateReadResponseBody =
             serde_json::from_value(current_wire(13, Value::Null)).unwrap();
-        assert!(outcome.validate_for_request(&request).is_err());
+        assert!(outcome.validate_for_request(&request, 2).is_err());
     }
 }

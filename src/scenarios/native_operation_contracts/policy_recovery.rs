@@ -9,11 +9,11 @@ use crate::scenarios::human_pcr_station_binding::recovery;
 
 const SCOPE: [&str; 6] = [
     "ak.self.recovery_session.command.create.v1",
-    "ak.self.recovery_session.command.submit_proof.v1",
+    "ak.self.recovery_session.proof.command.submit.v1",
     "ak.self.recovery_session.resource.get.v1",
     "ak.self.security_transaction.command.create.v1",
     "ak.self.security_transaction.resource.get.v1",
-    "ak.gate.account.command.issue_recovery_completion_grant.v1",
+    "ak.gate.account.recovery_completion_grant.command.issue.v1",
 ];
 
 pub(super) async fn run() -> Result<()> {
@@ -29,7 +29,7 @@ pub(super) async fn run() -> Result<()> {
         let prepared = recovery::prepare_native(&fixture, &authority.method, authority.seed).await?;
         let reanchor_refusal = prepared.reject_reanchor_authority_mismatch().await?;
         let completed = prepared.submit_native().await?;
-        let url = format!("{coauth_origin}/_arkret/gate/account/recovery-session-grants/issue");
+        let url = format!("{coauth_origin}/_arkret/gate/account/recovery-completion-grants/issue");
         let issue = || -> Result<_> {
             let proof = arkret_signatures::dpop::build_dpop_proof(
                 &arkret_signatures::dpop::DpopProofRequest::new("POST", &url).access_token(&completed.handoff.account_handoff_grant),

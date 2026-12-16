@@ -1,0 +1,267 @@
+//! Exercise the exact peer body frozen before the first H_other -> G_0 send.
+use arkret_canonical::{canonical_json_bytes, canonical_sha256};
+use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
+
+use super::*;
+use crate::harness::ArkretServer;
+const FORWARD: &str = "direct_conversation_founding_forward";
+const PROOFS: &str = "producer_device_evidences";
+
+async fn read_intent(source_url: &str, destination: &str, key: &str) -> Result<Vec<u8>> {
+    let args = (
+        source_url.to_owned(),
+        destination.to_owned(),
+        key.to_owned(),
+    );
+    tokio::task::spawn_blocking(move||->Result<Vec<u8>>{
+        let (url,destination,key)=args;
+        let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
+        Ok(db.query_one("SELECT canonical_request FROM direct_forward_intents WHERE destination=$1 AND idempotency_key::text=$2",&[&destination,&key])?.get(0))
+    }).await?
+}
+
+async fn footprint(url: &str, realm: &RealmId) -> Result<Value> {
+    let url = url.to_owned();
+    let realm = realm.to_string();
+    tokio::task::spawn_blocking(move||->Result<Value>{
+        let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
+        Ok(db.query_one("SELECT jsonb_build_object(
+           'admissions',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.idempotency_key) FROM direct_forward_admissions a),
+           'commits',(SELECT jsonb_agg(commit_json::jsonb ORDER BY stream_position) FROM stream_commits WHERE realm_id=$1),
+           'slot',(SELECT to_jsonb(s) FROM direct_conversation_founding_slots s WHERE s.realm_id=$1),
+           'events',(SELECT count(*) FROM canonical_events WHERE realm_id=$1))",&[&realm])?.get(0))
+    }).await?
+}
+
+fn device_mutations(
+    original: &Value,
+    station: &arkret_wire::DidCoreId,
+) -> Result<Vec<(&'static str, Value)>> {
+    let mut cases = Vec::new();
+    let mut missing = original.clone();
+    missing
+        .as_object_mut()
+        .context("peer request")?
+        .remove("service_resolutions");
+    cases.push(("device_missing_dictionary", missing));
+    let mut mismatch = original.clone();
+    mismatch[FORWARD][PROOFS][2]["service_resolution_index"] = json!(1);
+    cases.push(("device_resolution_index_mismatch", mismatch));
+    let mut tampered = original.clone();
+    let signature =
+        &mut tampered[FORWARD][PROOFS][2]["device_projection_attestation"]["proof"]["jws"];
+    let (prefix, raw) = signature
+        .as_str()
+        .context("third proof")?
+        .rsplit_once('.')
+        .context("third signature")?;
+    let mut bytes = arkret_canonical::base64url_decode(raw)?;
+    bytes[0] ^= 1;
+    *signature = json!(format!(
+        "{prefix}.{}",
+        arkret_canonical::base64url_encode(bytes)
+    ));
+    cases.push(("device_third_proof_tampered", tampered));
+    let mut repeated = original.clone();
+    repeated[FORWARD][PROOFS][2] = original[FORWARD][PROOFS][0].clone();
+    cases.push(("device_first_replayed_for_third", repeated));
+    let mut swapped = original.clone();
+    swapped[FORWARD][PROOFS]
+        .as_array_mut()
+        .context("proof array")?
+        .swap(0, 1);
+    cases.push(("device_proofs_swapped", swapped));
+    let mut missing = original.clone();
+    missing[FORWARD][PROOFS]
+        .as_array_mut()
+        .context("proof array")?
+        .pop();
+    cases.push(("device_missing_fourth", missing));
+    use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
+    let foreign = HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
+        station_id: station,
+        endpoint: &"https://unrelated.example/".parse()?,
+        root_seed: [7; 32],
+        next_root_seed: [8; 32],
+        device_seed: [46; 32],
+        device_hpke_private_key: [51; 32],
+        device_id: "ak:device:01904100-0000-7000-8000-000000000001".parse()?,
+        genesis_salt: GenesisSalt::generate()?,
+        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+    })?;
+    let mut changed = original.clone();
+    changed["endpoint_auth_bundles"] = json!([foreign.endpoint_auth_bundle]);
+    cases.push(("device_foreign_bundle", changed));
+    Ok(cases)
+}
+
+pub(crate) async fn verify_forward(
+    source: (&ArkretServer, &str),
+    target: (&ArkretServer, &str),
+    unit: &DirectConversationFoundingUnitSubmission,
+    outcome: &DirectConversationFoundingAcceptanceOutcome,
+) -> Result<()> {
+    let ((author, source_url), (governor, target_url)) = (source, target);
+    let realm = unit.events[0].event.require_realm_id()?;
+    let key = unit.idempotency_key.as_uuid().to_string();
+    let bytes = read_intent(source_url, governor.service_id().as_str(), &key).await?;
+    let http: arkret_models_collaboration::authority_commit::PeerAuthoritySubmitHttpBody =
+        serde_json::from_slice(&bytes)?;
+    ensure!(
+        http.clone().into_submission(None).is_err(),
+        "Direct peer request lost its required Idempotency-Key"
+    );
+    let request = http.into_submission(Some(unit.idempotency_key))?;
+    request.validate()?;
+    let body: Value = serde_json::from_slice(&bytes)?;
+    ensure!(
+        bytes == canonical_json_bytes(&body)? && body[FORWARD]["unit"] == json!(unit.http_body())
+    );
+    let before = footprint(target_url, &realm).await?;
+    ensure!(
+        before["events"] == 4
+            && before["commits"] == json!(outcome.commits)
+            && !before["slot"].is_null()
+    );
+    let admissions = before["admissions"]
+        .as_array()
+        .context("missing forward admission")?;
+    let row = admissions
+        .iter()
+        .find(|r| r["idempotency_key"] == key)
+        .context("missing Direct replay identity")?;
+    ensure!(
+        row["source_station"] == json!(author.service_id())
+            && row["realm_id"] == json!(realm)
+            && row["request_digest"] == canonical_sha256(&body)?
+    );
+    let (status, reply) = governor
+        .signed_peer_post_with_idempotency_key(
+            author,
+            "/_arkret/peer/events",
+            &bytes,
+            governor.service_id(),
+            Some(&key),
+        )
+        .await?;
+    ensure!(
+        status == StatusCode::OK,
+        "peer exact retry failed: {status} {}",
+        String::from_utf8_lossy(&reply)
+    );
+    let result: PeerAuthoritySubmitResponseBody = serde_json::from_slice(&reply)?;
+    result.validate_for_request(&request)?;
+    let mut shape: Value = serde_json::from_slice(&reply)?;
+    let replay: DirectConversationFoundingAcceptanceOutcome =
+        serde_json::from_value(shape["response_body"].clone())?;
+    ensure!(
+        replay.status == AggregateAcceptanceStatus::Duplicate
+            && replay.commits[3].committed_at == outcome.commits[3].committed_at
+            && canonical_json_bytes(&replay.commits)? == canonical_json_bytes(&outcome.commits)?
+    );
+    shape["response_body"] = json!(AuthoritySubmitResponseBody::Accepted {
+        status: AuthorityCommitStatus::Duplicate,
+        commit: outcome.commits[0].clone()
+    });
+    let single: PeerAuthoritySubmitResponseBody = serde_json::from_value(shape)?;
+    ensure!(
+        single.validate_for_request(&request).is_err(),
+        "Direct accepted a single-commit reply"
+    );
+    let cases = if body[FORWARD].get(PROOFS).is_some() {
+        let proofs = body[FORWARD][PROOFS].as_array().context("Device proofs")?;
+        ensure!(
+            proofs.len() == 4
+                && body["service_resolutions"]
+                    .as_array()
+                    .is_some_and(|rows| rows.len() == 1)
+        );
+        let mut stripped = body.clone();
+        stripped[FORWARD]
+            .as_object_mut()
+            .context("Direct forward")?
+            .remove(PROOFS);
+        let digest = canonical_sha256(&stripped)?;
+        for (proof, item) in proofs.iter().zip(&unit.events) {
+            let auth =
+                &proof["device_projection_attestation"]["attestation"]["event_authorization"];
+            ensure!(
+                proof["service_resolution_index"] == 0
+                    && auth["event_id"] == json!(item.event.event_id)
+                    && auth["verification_method"]
+                        == json!(
+                            item.event
+                                .producer_proof
+                                .as_ref()
+                                .context("Device proof")?
+                                .verification_method
+                        )
+                    && auth["destination_service_id"] == json!(governor.service_id())
+                    && auth["forward_body_digest"] == digest
+            );
+        }
+        let cases = device_mutations(&body, author.service_id())?;
+        let changed = cases
+            .iter()
+            .find(|(name, _)| *name == "device_third_proof_tampered")
+            .context("changed signature")?;
+        let (status, reply) = governor
+            .signed_peer_post_with_idempotency_key(
+                author,
+                "/_arkret/peer/events",
+                &canonical_json_bytes(&changed.1)?,
+                governor.service_id(),
+                Some(&key),
+            )
+            .await?;
+        ensure!(
+            status == StatusCode::CONFLICT && problem_type(&reply)? == "duplicate_conflict",
+            "changed peer input did not conflict: {status} {}",
+            String::from_utf8_lossy(&reply)
+        );
+        cases
+    } else {
+        ensure!(
+            body[FORWARD]["producer_agent_evidence"].is_object()
+                && body.get("service_resolutions").is_none()
+        );
+        let mut mixed = body.clone();
+        mixed[FORWARD]["unit"]["events"][2]["event"]["producer_proof"]["verification_method"] =
+            json!("did:web:other.example#runtime");
+        let mut dictionary = body.clone();
+        dictionary["service_resolutions"] = json!([]);
+        vec![
+            ("agent_mixed_methods", mixed),
+            ("agent_resolution_dictionary", dictionary),
+        ]
+    };
+    for (name, changed) in cases {
+        let attempt = fresh_uuid_v7();
+        let (status, reply) = governor
+            .signed_peer_post_with_idempotency_key(
+                author,
+                "/_arkret/peer/events",
+                &canonical_json_bytes(&changed)?,
+                governor.service_id(),
+                Some(&attempt),
+            )
+            .await?;
+        ensure!(
+            status.is_client_error()
+                && !matches!(
+                    status,
+                    StatusCode::NOT_FOUND
+                        | StatusCode::METHOD_NOT_ALLOWED
+                        | StatusCode::TOO_MANY_REQUESTS
+                ),
+            "{name} returned {status}: {}",
+            String::from_utf8_lossy(&reply)
+        );
+        ensure!(
+            footprint(target_url, &realm).await? == before,
+            "{name} changed the accepted slot"
+        );
+    }
+    ensure!(read_intent(source_url, governor.service_id().as_str(), &key).await? == bytes);
+    Ok(())
+}

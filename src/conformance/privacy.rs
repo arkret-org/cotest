@@ -283,8 +283,8 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
                     anyhow!("privacy fixture {} missing operation_ids", case.name)
                 })?;
                 let expected_operations = [
-                    "ak.find.directory.read.search_realms.v1",
-                    "ak.find.directory.read.resolve_realm.v1",
+                    "ak.find.directory.realm.read.search.v1",
+                    "ak.find.directory.realm.read.resolve.v1",
                 ];
                 if !operation_ids
                     .iter()
@@ -1128,7 +1128,7 @@ fn validate_search_surface_contract(
                 bail!("directory_search must use directory_service profile");
             }
             if required_str(surface_case, "operation_id")?
-                != "ak.find.directory.read.search_realms.v1"
+                != "ak.find.directory.realm.read.search.v1"
             {
                 bail!("directory_search operation_id drifted");
             }
@@ -1178,7 +1178,9 @@ fn validate_search_surface_contract(
             if profile != "ak.profile.mimi_interop.v1" {
                 bail!("bridge_interop must use mimi_interop profile");
             }
-            if required_str(surface_case, "operation_id")? != "ak.open.mimi.command.notify.v1" {
+            if required_str(surface_case, "operation_id")?
+                != "ak.peer.mimi.strand.command.notify.v1"
+            {
                 bail!("bridge_interop operation_id drifted");
             }
             for forbidden in ["query_tokens", "candidate_digest", "title", "summary"] {
@@ -1408,8 +1410,8 @@ fn validate_peer_device_directory_failure_blinding(case: &super::NamedCase) -> R
         "hpke_key",
         "device_status",
         "device_authorize_event_id",
-        "authorized_generation_ref",
-        "signer_evidence_ref",
+        "authorized_device_generation",
+        "signer_evidence_id",
     ] {
         if !forbidden.contains(required) {
             bail!(
@@ -1427,6 +1429,7 @@ fn validate_peer_device_directory_failure_blinding(case: &super::NamedCase) -> R
         .first()
         .ok_or_else(|| anyhow!("blinded request selects no target"))?;
     let failure_row = PeerKeysQueryResponseBody {
+        endpoint_auth_bundles: Vec::new(),
         reservation_check: None,
         requester_actor_id: None,
         request_id: request.request_id.clone(),
@@ -1597,6 +1600,7 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
     // unavailable answer carries a `failures` row, the empty answer does not,
     // and the two never serialize to the same bytes.
     let unavailable = KeysQueryResponseBody {
+        endpoint_auth_bundles: Vec::new(),
         device_keys: Vec::new(),
         failures: vec![QueryFailure {
             account_id: None,
@@ -1610,6 +1614,7 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
     };
     unavailable.validate()?;
     let empty_success = KeysQueryResponseBody {
+        endpoint_auth_bundles: Vec::new(),
         device_keys: Vec::new(),
         failures: Vec::new(),
         device_generations: Vec::new(),
@@ -1628,9 +1633,11 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
     // No device material at all rides along: a stale cache hit or a bare cached
     // public key would be exactly the downgrade input this vector forbids.
     for leaked in [
+        "endpoint_auth_bundles",
+        "endpoint_auth_bundle_id",
         "device_projection",
         "device_projection_attestation",
-        "signer_evidence_ref",
+        "signer_evidence_id",
         "device_signing_key_did",
         "hpke_key",
         "algorithms",

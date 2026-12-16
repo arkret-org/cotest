@@ -13,10 +13,10 @@ use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
 pub(super) const SCOPE: [&str; 4] = [
-    "ak.open.mimi.command.update_room.v1",
-    "ak.open.mimi.command.request_consent.v1",
-    "ak.open.mimi.command.update_consent.v1",
-    "ak.open.mimi.read.identifiers.v1",
+    "ak.peer.mimi.strand.command.update.v1",
+    "ak.peer.mimi.consent.command.request.v1",
+    "ak.peer.mimi.consent.command.update.v1",
+    "ak.open.mimi.identifier.read.lookup.v1",
 ];
 async fn post<T: serde::Serialize>(
     server: &ArkretServer,
@@ -125,12 +125,12 @@ pub(super) async fn exercise(
         server,
         provider,
         Some(&room),
-        &format!("/_arkret/open/mimi/strands/{strand}/update"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/update"),
         &binding_request,
     )
     .await?;
     ensure!(
-        bound["accepted"] == true && bound["room_state_ref"] == json!(binding_event.event_id),
+        bound["accepted"] == true && bound["room_state_event_id"] == json!(binding_event.event_id),
         "MIMI did not admit the exact caller-signed binding"
     );
     let bound_commit = mls::accepted_full_view(&alice.client, &binding_event.event_id).await?;
@@ -142,7 +142,7 @@ pub(super) async fn exercise(
         server,
         provider,
         Some(&room),
-        &format!("/_arkret/open/mimi/strands/{strand}/update"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/update"),
         &binding_request,
     )
     .await?;
@@ -166,14 +166,14 @@ pub(super) async fn exercise(
         server,
         provider,
         Some(&room),
-        &format!("/_arkret/open/mimi/strands/{strand}/update"),
+        &format!("/_arkret/peer/mimi/strands/{strand}/update"),
         &receipt_request,
     )
     .await?;
     let after_receipt = snapshot(database, realm).await?;
     ensure!(
         receipt["accepted"] == true
-            && receipt.get("room_state_ref").is_none()
+            && receipt.get("room_state_event_id").is_none()
             && before_receipt == after_receipt,
         "receipt-only room branch wrote a native Event"
     );
@@ -196,19 +196,19 @@ pub(super) async fn exercise(
         identifiers,
         requester_id: None,
         privacy_profile: None,
-        proofs: vec![],
     };
     let identifiers = post(
         server,
         provider,
         None,
-        "/_arkret/open/mimi/identifiers/query",
+        "/_arkret/open/mimi/identifiers/lookup",
         &identifier_request,
     )
     .await?;
     let matched: MimiIdentifierQueryResponseBody = serde_json::from_value(identifiers.clone())?;
     ensure!(
-        matched.proofs.is_empty() && matched.matches.len() == identifier_request.identifiers.len(),
+        identifiers.get("proofs").is_none()
+            && matched.matches.len() == identifier_request.identifiers.len(),
         "identifier response changed the closed no-discovery result"
     );
     for (expected, actual) in identifier_request.identifiers.iter().zip(&matched.matches) {
@@ -241,7 +241,7 @@ pub(super) async fn exercise(
         server,
         provider,
         None,
-        "/_arkret/open/mimi/consent/request",
+        "/_arkret/peer/mimi/consents/request",
         &request,
     )
     .await?;
@@ -286,7 +286,7 @@ pub(super) async fn exercise(
     );
     let bytes = arkret_wire::service_operation_proof_binding_bytes(
         arkret_wire::ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1,
-        arkret_wire::ServiceOperationId::OPEN_MIMI_COMMAND_UPDATE_CONSENT_V1,
+        arkret_wire::ServiceOperationId::PEER_MIMI_CONSENT_COMMAND_UPDATE_V1,
         Some(json!(alice.actor)),
         vec![
             ("consent_id", json!(first.consent_id)),
@@ -307,7 +307,7 @@ pub(super) async fn exercise(
         server,
         provider,
         None,
-        "/_arkret/open/mimi/consent/update",
+        "/_arkret/peer/mimi/consents/update",
         &update,
     )
     .await?;
@@ -315,12 +315,12 @@ pub(super) async fn exercise(
         server,
         provider,
         None,
-        "/_arkret/open/mimi/consent/update",
+        "/_arkret/peer/mimi/consents/update",
         &update,
     )
     .await?;
     ensure!(
-        accepted == replay && accepted["event_ref"] == json!(event.event_id),
+        accepted == replay && accepted["event_id"] == json!(event.event_id),
         "Consent did not retain its exact accepted Event"
     );
     let consent_commit = mls::accepted_full_view(&alice.client, &event.event_id).await?;

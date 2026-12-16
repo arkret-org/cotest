@@ -187,7 +187,7 @@ fn verify_kat_exporter_body_and_metadata(f: &Value) -> Result<()> {
         .content_context
         .producer
         .authorization_event_ref =
-        serde_json::from_value(f["hpke_grant"]["grant"]["recipient_key_event_ref"].clone())?;
+        serde_json::from_value(f["hpke_grant"]["grant"]["recipient_key_event_id"].clone())?;
     ensure!(open_content(&root, &wrong_auth_ref, &sealed).is_err());
     ensure!(open_content(&ContentRootSecret::new([5; 32]), &h, &sealed).is_err());
     ensure!(open_content(&root, &h, &(sealed.clone() + "=")).is_err());
@@ -292,11 +292,11 @@ fn verify_closed_models(f: &Value) -> Result<()> {
     envelope
         .as_object_mut()
         .ok_or_else(|| anyhow!("kat.envelope must be object"))?
-        .remove("encryption_scheme");
+        .remove("encryption_profile");
     ensure!(serde_json::from_value::<EncryptedEnvelope>(envelope).is_err());
 
     let mut coordinate = f["kat"]["root_context"].clone();
-    coordinate["encryption_backup_strategy"] = json!("ak.encryption_backup.unknown.v1");
+    coordinate["encryption_backup_policy"] = json!("ak.encryption_backup.unknown.v1");
     ensure!(serde_json::from_value::<ContentRootContext>(coordinate).is_err());
 
     let mut checkpoint: ContentRecoveryCheckpoint =

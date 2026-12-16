@@ -45,7 +45,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
     // bundle schema.
     let raw = server
         .http()
-        .post(server.url("/_arkret/open/realm-authority/bundle"))
+        .post(server.url("/_arkret/open/realm-authority-bundles/resolve"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(&request)?)
         .send()
@@ -73,11 +73,11 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
     let authority = garth::AuthorityClient::new(http.clone());
     let bundle = authority.resolve_authority(&request).await?;
     ensure!(
-        bundle.current_service_id.as_str() == server.service_id().as_str()
-            && bundle.current_generation == 0
+        bundle.current_assertion.current_service_id.as_str() == server.service_id().as_str()
+            && bundle.current_assertion.current_generation == 0
             && bundle.authority_transitions.is_empty()
-            && bundle.realm_stream_head.stream_ref == realm_stream
-            && bundle.realm_stream_head.stream_position == 8,
+            && bundle.current_assertion.realm_stream_head.stream_ref == realm_stream
+            && bundle.current_assertion.realm_stream_head.stream_position == 8,
         "bundle must bind genesis to the current nine-Commit head"
     );
     let freshness =
@@ -164,7 +164,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
         "verified scan must cover the whole founding chain: {positions:?}"
     );
     ensure!(
-        replica.verified_head(&realm_stream) == Some(&bundle.realm_stream_head),
+        replica.verified_head(&realm_stream) == Some(&bundle.current_assertion.realm_stream_head),
         "verified tail must end at the bundle's Realm head"
     );
     let floor = floor.context("the lower end must carry its readable floor")?;
@@ -208,7 +208,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
     expect_problem(
         server
             .http()
-            .post(server.url("/_arkret/open/realm-authority/bundle"))
+            .post(server.url("/_arkret/open/realm-authority-bundles/resolve"))
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&unknown)?),
         StatusCode::NOT_FOUND,

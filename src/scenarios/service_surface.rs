@@ -39,13 +39,13 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
 
     for required in [
         "ak.self.account.stream.subscribe.v1",
-        "ak.self.authz.grants.read.effective.v1",
+        "ak.self.authz.effective_grant.read.resolve.v1",
         "ak.self.signal.command.send.v1",
-        "ak.edge.push.command.register_device.v1",
+        "ak.edge.push.device_registration.command.register.v1",
         "ak.self.keys.backups.resource.replace.v1",
         "ak.self.keys.backups.read.list.v1",
-        "ak.self.call.media.exchange.issue_token.v1",
-        "ak.self.media.read.ice_config.v1",
+        "ak.self.call.media_token.exchange.issue.v1",
+        "ak.self.rtc.ice_configuration.read.resolve.v1",
     ] {
         assert!(
             description.supports_operation(
@@ -86,7 +86,7 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
     );
     assert!(
         directory_description
-            .supports_operation(arkret_wire::ServiceOperationId::FindDirectoryReadSearchRealmsV1)
+            .supports_operation(arkret_wire::ServiceOperationId::FindDirectoryRealmReadSearchV1)
     );
 
     expect_status(
@@ -104,8 +104,8 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
 /// exact hard-logout route remains on Coland. Mirrors Coland's own exemption;
 /// these are not false Describe claims.
 const SERVED_BY_ACCOUNT_AUTHORITY: &[arkret_wire::ServiceOperationId] = &[
-    arkret_wire::ServiceOperationId::GateAccountCommandPairDeviceV1,
-    arkret_wire::ServiceOperationId::GateAccountCommandRevokeSessionV1,
+    arkret_wire::ServiceOperationId::GateAccountDevicePairingCommandApproveV1,
+    arkret_wire::ServiceOperationId::GateAccountSessionGrantCommandRevokeV1,
 ];
 
 /// How the live router answered one unauthenticated HTTP route probe.
@@ -221,7 +221,8 @@ pub async fn advertised_operations_are_mounted_and_selectable() -> Result<()> {
 
     // The delivery-status read is a member of the advertised
     // `http_core_current` bundle, so it was probed above and must be mounted.
-    let delivery_status = arkret_wire::ServiceOperationId::SelfEventsReadDeliveryStatusV1;
+    let delivery_status =
+        arkret_wire::ServiceOperationId::SelfCommittedEventDeliveryStatusResourceGetV1;
     anyhow::ensure!(
         description.supports_operation(delivery_status)
             && probed.contains(&delivery_status)

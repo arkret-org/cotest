@@ -239,7 +239,7 @@ mod tests {
             for invented in ["{}", "null", "{\"deleted\":true}"] {
                 assert!(
                     record_json_exchange(
-                        "ak.self.keys.backups.command.delete.v1",
+                        "ak.self.keys.backups.command.erase.v1",
                         Some(&request),
                         200,
                         invented
@@ -248,7 +248,7 @@ mod tests {
                 );
             }
             record_json_exchange(
-                "ak.self.keys.backups.command.delete.v1",
+                "ak.self.keys.backups.command.erase.v1",
                 Some(&request),
                 200,
                 "",
@@ -307,7 +307,7 @@ mod tests {
                     .unwrap();
                 assert!(
                     record_json_exchange(
-                        "ak.gate.account.exchange.create_handoff.v1",
+                        "ak.gate.account.authentication_handoff.exchange.create.v1",
                         Some(&request),
                         status,
                         "{}",
@@ -352,7 +352,7 @@ mod tests {
                 .build()
                 .unwrap();
             record_json_exchange(
-                "ak.gate.account.exchange.create_handoff.v1",
+                "ak.gate.account.authentication_handoff.exchange.create.v1",
                 Some(&request),
                 200,
                 "{\"test_response\":true}",

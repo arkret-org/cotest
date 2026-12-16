@@ -160,11 +160,11 @@ export function assertAcceptedRealmScanAlignment(
     if (!event || !commit || typeof event.event_id !== "string" || typeof commit.commit_id !== "string"
       || eventIds.has(event.event_id) || commitIds.has(commit.commit_id)
       || eventRealm !== realm
-      || commit.event_ref !== event.event_id || commit.stream_position !== position
+      || commit.event_id !== event.event_id || commit.stream_position !== position
       || !stream || typeof stream !== "object"
       || Object.keys(stream).sort().join(",") !== "kind,realm_id"
       || stream.kind !== "realm" || stream.realm_id !== realm
-      || commit.previous_commit_ref !== (position === 0 ? null : scan.commits[position - 1]!.commit_id)) {
+      || commit.previous_commit_id !== (position === 0 ? null : scan.commits[position - 1]!.commit_id)) {
       throw new Error(`accepted Realm Event/Commit pair is not exact at position ${position}`);
     }
     eventIds.add(event.event_id);

@@ -6,9 +6,9 @@ use arkret_canonical::{
 };
 use arkret_event_draft::EventContentEnvelopesExt as _;
 use arkret_models_crypto::{
-    ContentContext, ContentEncryptionAlgorithm, ContentEndpoint, ContentPurpose,
-    ContentRootContext, ContentRootSecret, EncryptedEnvelopeEncryptionContext,
-    EventContentMaterial, EventContentPreEncryptionHeader, EventContentRoutingContext,
+    ContentEncryptionAlgorithm, ContentEndpoint, ContentPurpose, ContentRootContext,
+    ContentRootSecret, EncryptedEnvelopeEncryptionContext, EventContentMaterial,
+    EventContentPreEncryptionHeader, EventContentRoutingContext,
 };
 use arkret_wire::Event;
 use chrono::{DateTime, Duration, Utc};
@@ -83,7 +83,7 @@ fn verify_source(
     );
     ensure!(
         source["verification_method"] == origin["verification_method"]
-            && source["signature"]["kid"] == origin["verification_method"],
+            && source["signature"]["verification_method"] == origin["verification_method"],
         "wrong service method"
     );
     ensure!(
@@ -100,7 +100,7 @@ fn verify_source(
         &Signature::from_slice(&bytes(&source["signature"]["signature"])?)?,
     )?;
     ensure!(
-        source["event_ref"] == serde_json::to_value(&event.event_id)?,
+        source["event_id"] == serde_json::to_value(&event.event_id)?,
         "wrong original Event id"
     );
     ensure!(
@@ -194,15 +194,15 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
             protection,
             ..
         } = &envelope.encryption_context;
-        let context = ContentContext {
-            root_context: root_context.clone(),
+        let context = arkret_models_crypto::ContentKdfContext {
             root_ref: root_ref.clone(),
             purpose: ContentPurpose::EventBody,
             encryption_scheme: envelope.encryption_scheme.clone(),
             encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
             producer: producer.clone(),
             content_key_salt: content_key_salt.clone(),
-        };
+        }
+        .resolve(root_context.clone())?;
         let header = EventContentPreEncryptionHeader::reconstruct(
             "1.0",
             &envelope.content_type,
@@ -241,7 +241,7 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
     .map_err(|_| anyhow::anyhow!("fixture seed width"))?;
     let signer = SigningKey::from_bytes(&private);
     for field in [
-        "event_ref",
+        "event_id",
         "event_original_digest",
         "effective_scope",
         "producer",
@@ -252,14 +252,14 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
         changed[field] = match field {
             "producer" => {
                 let mut p = changed[field].clone();
-                p["authorization_event_ref"] =
+                p["authorization_event_id"] =
                     json!("ak:event:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir");
                 p
             }
             "effective_scope" => {
                 json!({"kind":"realm","realm_id":"ak:realm:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir"})
             }
-            "event_ref" => json!("ak:event:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir"),
+            "event_id" => json!("ak:event:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir"),
             "destination_service_id" => json!("ak:did_core:web:another.example"),
             _ => json!(format!("sha256:{}", "0".repeat(64))),
         };

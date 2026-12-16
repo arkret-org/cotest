@@ -664,7 +664,7 @@ test.describe("cross-server federation", () => {
       server: "server2",
       realmId,
       kind: "ak.member.state",
-      payload: { member_id: accountActorId(bob.id, "server2"), membership: "leave" },
+      payload: { member_actor_id: accountActorId(bob.id, "server2"), membership: "leave" },
     }), { server: "server2", context: "bob leaves the Realm from server2" });
     await expect
       .poll(
@@ -803,7 +803,7 @@ test.describe("cross-server federation", () => {
       if (!response.ok()) return false;
       const row = await response.json() as CommittedEventFullView;
       expect(row.event.event_id).toBe(grant.eventId);
-      expect(row.commit.event_ref).toBe(grant.eventId);
+      expect(row.commit.event_id).toBe(grant.eventId);
       return true;
     }, { timeout: 45_000, intervals: [1_000, 2_000, 5_000] }).toBe(true);
     const sent = await sendMessageApi(request, bobToken, realmId, `member route ${stamp}`, { server: "server2" });
@@ -844,7 +844,7 @@ test.describe("cross-server federation", () => {
       const first = await rawPushFederationEvents(request, [{ event_id: sent.event_id }], options);
       expect(first.status()).toBe(200);
       const firstOutcome = await first.json();
-      expect(firstOutcome.branch).toBe("committed_replication");
+      expect(firstOutcome.submission_kind).toBe("committed_replication");
       expect(firstOutcome.replication_outcomes).toHaveLength(1);
       const outcome = firstOutcome.replication_outcomes[0];
       if (["stored", "duplicate"].includes(outcome.status)) {
@@ -936,7 +936,7 @@ test.describe("local authoring and join", () => {
           actorId: charlie.id,
           realmId,
           kind: "ak.member.state",
-          payload: { member_id: accountActorId(charlie.id, "server1"), membership: "leave" },
+          payload: { member_actor_id: accountActorId(charlie.id, "server1"), membership: "leave" },
         }), { server: "server1", controlObserverToken: aliceToken });
 
         // One immutable Schema subject keeps the current Snapshot bounded.
@@ -979,7 +979,7 @@ test.describe("local authoring and join", () => {
           for (const row of scan.committed_events) {
             expect(row.commit.stream_ref).toEqual(streamRef);
             if (!("event" in row)) throw new Error("the owner's historical Schema readback must be full");
-            expect(row.event.event_id).toBe(row.commit.event_ref);
+            expect(row.event.event_id).toBe(row.commit.event_id);
             const position = Number(row.commit.stream_position);
             expect(Number.isSafeInteger(position)).toBe(true);
             if (afterPosition !== null) expect(position).toBe(afterPosition + 1);
@@ -1039,7 +1039,7 @@ test.describe("local authoring and join", () => {
         expect([200, 404], "the member's exact grant read must not bypass a service error").toContain(response.status());
         if (!response.ok()) return false;
         const pair = await response.json() as CommittedEventFullView;
-        expect(pair.commit?.event_ref).toBe(messageGrant.eventId);
+        expect(pair.commit?.event_id).toBe(messageGrant.eventId);
         expect(pair.event?.event_id).toBe(messageGrant.eventId);
         return true;
       }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(true);

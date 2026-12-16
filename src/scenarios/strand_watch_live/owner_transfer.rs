@@ -171,7 +171,6 @@ fn consent(
         },
         actor_id: ActorId::account(account(author)?),
         payload_without_successor_acceptance: RealmOwnerTransferUnsignedPayload {
-            realm_id: realm.clone(),
             expected_state_digest: digest,
             patch: RealmOwnerTransferPatch {
                 controller_actor_id: ActorId::account(account(successor)?),
@@ -204,11 +203,7 @@ fn query(component: &RealmOwnerTransferAcceptance) -> Result<PeerKeysQueryReques
         requester_actor_id: None,
         purpose: PeerKeysQueryPurpose::RealmOwnerTransferAcceptance,
         relationship_basis: PeerKeysRelationshipBasis::RealmMembership {
-            realm_id: component
-                .intent
-                .payload_without_successor_acceptance
-                .realm_id
-                .clone(),
+            realm_id: component.intent.scope_ref.require_realm_id()?.clone(),
         },
         device_keys: vec![QueryAccountDeviceSelector {
             account_id: component.intent.successor_account()?.clone(),
@@ -225,7 +220,7 @@ async fn peer(
 ) -> Result<(StatusCode, Vec<u8>)> {
     c.signed_peer_post(
         source,
-        "/_arkret/peer/keys/query",
+        "/_arkret/peer/keys/lookup",
         &arkret_canonical::canonical_json_bytes(body)?,
         c.service_id(),
     )
@@ -410,11 +405,7 @@ async fn event(
     payload["successor_acceptance"] = serde_json::to_value(&component.acceptance)?;
     author
         .author_event(
-            component
-                .intent
-                .payload_without_successor_acceptance
-                .realm_id
-                .as_str(),
+            component.intent.scope_ref.require_realm_id()?.as_str(),
             EventKind::RealmOwnerTransfer.as_str(),
             payload,
         )

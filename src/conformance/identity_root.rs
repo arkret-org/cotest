@@ -420,12 +420,47 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
     let device_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
         &device_key.verifying_key().to_bytes(),
     );
-    let device_public_key = non_empty(format!("did:key:{device_multibase}"))?;
-    let hpke_key = non_empty("z6LSCotestPcrGenesisHpkeKey")?;
-    let algorithms = vec![non_empty("ak.hpke_x25519_aead_chacha20poly1305.v1")?];
+    let device_public_key = arkret_wire::DidKey::new(format!("did:key:{device_multibase}"))
+        .map_err(anyhow::Error::msg)?;
+    let root_material = [0x24; 32];
+    let root_id = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+        &SigningKey::from_bytes(&root_material)
+            .verifying_key()
+            .to_bytes(),
+    );
+    let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(
+        &device_key.to_bytes(),
+        0,
+    )?
+    .backup_hpke_public_key;
+    let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+        AccountId::new(
+            principal.clone(),
+            DidCoreId::new("ak:did_core:web:principal.example")?,
+        ),
+        device_id.clone(),
+        arkret_wire::DidUrl::new(format!("did:key:{root_id}#{root_id}"))
+            .map_err(anyhow::Error::msg)?,
+        root_material,
+        device_key.to_bytes(),
+        created_at,
+        hpke,
+    )?;
+    let hpke_key = arkret_wire::NonEmptyString::new(
+        arkret_crypto::identity_root::x25519_public_multikey(&hpke),
+    )
+    .map_err(anyhow::Error::msg)?;
+    let algorithms = cert
+        .anchor_algorithms
+        .iter()
+        .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
+        .collect::<Result<Vec<_>>>()?;
     let mut authorize_payload = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert),
+        endpoint_capability_cert: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
+        pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: device_id.clone(),
         device_public_key_did: device_public_key.clone(),
@@ -645,26 +680,64 @@ impl PcrDeviceDirectoryRow {
 /// the vector proves by recomputing the digest.
 fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
     let suite = arkret_canonical::DigestSuite::Sha256;
-    let principal = DidCoreId::new("ak:did_core:webvh:z6mkfixture")?;
-    let subject_account_id = AccountId::new(
-        principal.clone(),
-        DidCoreId::new("ak:did_core:web:principal.example")?,
-    );
+    use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
+    let root_seed = [66; 32];
+    let original = HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
+        station_id: &DidCoreId::new("ak:did_core:web:principal.example")?,
+        endpoint: &"https://principal.example/".parse()?,
+        root_seed,
+        next_root_seed: [67; 32],
+        device_seed: [68; 32],
+        device_hpke_private_key: [69; 32],
+        device_id: DeviceId::new("ak:device:01964137-0000-7000-8000-00000000000d")?,
+        genesis_salt: arkret_wire::GenesisSalt::new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+            .map_err(anyhow::Error::msg)?,
+        created_at: "2026-09-14T00:00:00Z".parse()?,
+    })?;
+    let subject_account_id = original.account;
+    let principal = subject_account_id.principal_id.clone();
     let replacement_key = SigningKey::from_bytes(&[23u8; 32]);
-    let replacement_public_key = non_empty(format!(
+    let replacement_public_key = arkret_wire::DidKey::new(format!(
         "did:key:{}",
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(
             &replacement_key.verifying_key().to_bytes()
         )
-    ))?;
+    ))
+    .map_err(anyhow::Error::msg)?;
     let device_id = DeviceId::new("ak:device:019a4100-0000-7000-8000-00000000000a")?;
     let not_before = arkret_canonical::parse_timestamp_canonical("2026-09-15T00:00:00.000Z")?;
+    let prefix = original.endpoint_auth_bundle.bundle;
+    let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(
+        &replacement_key.to_bytes(),
+        0,
+    )?
+    .backup_hpke_public_key;
+    let cert = garth::endpoint_auth::issue_recovery_generation(
+        &prefix,
+        garth::endpoint_auth::ReplacementAnchor {
+            device_id: device_id.clone(),
+            signing_key: replacement_key.verifying_key().to_bytes(),
+            hpke_key: hpke,
+            algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
+        },
+        not_before,
+        arkret_wire::EndpointAuthorityMethod::DidRoot,
+        prefix.generation_entries[0]
+            .certificate
+            .authority_proof
+            .signer_kids[0]
+            .clone(),
+        &root_seed,
+        |bytes| Ok(replacement_key.sign(bytes).to_bytes().to_vec()),
+    )?;
     let mut replacement_authorize = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert),
+        endpoint_capability_cert: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         device_id: device_id.clone(),
         device_public_key_did: replacement_public_key.clone(),
-        hpke_key: non_empty("z6LSCotestRecoveryReplacementHpkeKey")?,
+        hpke_key: non_empty(arkret_crypto::identity_root::x25519_public_multikey(&hpke))?,
         algorithms: vec![non_empty("ak.hpke_x25519_aead_chacha20poly1305.v1")?],
         device_key_algorithm: non_empty("Ed25519")?,
         authorized_by: DeviceOrPrincipalRef::Principal(principal),
@@ -677,6 +750,7 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         recovery_session_id: Some(RecoverySessionId::new(
             "ak:recovery_session:01904100-0000-7000-8000-000000000002",
         )?),
+        pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         applet_id: None,
     };
@@ -753,7 +827,13 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         bail!("the frozen replacement key is not the one the accepted authorize carries");
     }
     let mut substituted = replacement_authorize.clone();
-    substituted.device_public_key_did = non_empty("did:key:z6MkSomeOtherRecoveryDevice")?;
+    substituted.device_public_key_did = arkret_wire::DidKey::new(format!(
+        "did:key:{}",
+        arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+            &SigningKey::from_bytes(&[24; 32]).verifying_key().to_bytes()
+        )
+    ))
+    .map_err(anyhow::Error::msg)?;
     if typed_device_authorize_payload_digest(&substituted, suite)? == committed_digest {
         bail!("substituting the replacement device key left the committed unit digest unchanged");
     }

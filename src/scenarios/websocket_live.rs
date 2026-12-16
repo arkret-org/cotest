@@ -139,12 +139,15 @@ pub async fn next(socket: &mut Socket) -> Result<WebSocketServerFrame> {
                     send(socket, &WebSocketClientFrame::Pong { ping_id }).await?;
                 } else {
                     match &frame {
-                        WebSocketServerFrame::Opened {
-                            channel_id,
-                            operation_id,
-                        } => eprintln!(
-                            "[websocket-live] opened channel={channel_id} operation={operation_id}"
-                        ),
+                        WebSocketServerFrame::Opened { channel_id } => {
+                            let operation_id = socket
+                                .operations
+                                .get(channel_id)
+                                .context("opened unrequested channel")?;
+                            eprintln!(
+                                "[websocket-live] opened channel={channel_id} operation={operation_id}"
+                            );
+                        }
                         WebSocketServerFrame::ChannelError {
                             channel_id, error, ..
                         } => eprintln!(
@@ -216,14 +219,19 @@ pub fn auth(
             connection_id,
             nonce,
             ..
-        }
-        | WebSocketServerFrame::ReauthRequired {
-            connection_id,
-            nonce,
-            ..
         } => (connection_id, nonce),
-        _ => bail!("authentication requires the current socket challenge"),
+        _ => bail!("authentication requires the initial socket challenge"),
     };
+    authenticate_nonce(client, url, connection_id, nonce, jti)
+}
+
+fn authenticate_nonce(
+    client: &TestActorClient,
+    url: &str,
+    connection_id: &str,
+    nonce: &str,
+    jti: &str,
+) -> Result<WebSocketClientFrame> {
     let ClientSession::Canonical { grant, signing_key } = client.session() else {
         bail!("standard device grant");
     };
@@ -238,7 +246,7 @@ pub fn auth(
         signing_key,
     )?;
     Ok(WebSocketClientFrame::Authenticate {
-        connection_id: connection_id.clone(),
+        connection_id: connection_id.to_owned(),
         session_grant: grant.clone(),
         dpop_proof: proof.compact_jws,
     })
@@ -324,6 +332,7 @@ pub async fn finish(socket: &mut Socket) -> Result<()> {
 pub fn events(realm: &str, after: Option<String>) -> Result<WebSocketOpenParameters> {
     Ok(WebSocketOpenParameters::Events(
         WebSocketEventsOpenParameters {
+            include_authority_signatures: Some(true),
             stream_refs: Some(vec![arkret_wire::StreamRef::Realm {
                 realm_id: arkret_wire::RealmId::new(realm)?,
             }]),
@@ -349,7 +358,16 @@ pub async fn open(
         },
     )
     .await?;
-    until(socket,|frame|matches!(frame,WebSocketServerFrame::Opened {channel_id,operation_id} if channel_id==id && *operation_id==operation)).await.with_context(||format!("open {id}"))?;
+    until(
+        socket,
+        |frame| matches!(frame,WebSocketServerFrame::Opened {channel_id} if channel_id==id),
+    )
+    .await
+    .with_context(|| format!("open {id}"))?;
+    ensure!(
+        socket.operations.get(id) == Some(&operation),
+        "opened channel replaced the requested operation"
+    );
     Ok(())
 }
 
@@ -851,7 +869,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         Utc::now() + chrono::Duration::seconds(15),
     )?;
     let short_client = server.client_with_founding_device_grant(short_principal, short_grant)?;
-    let (mut refresh, _) = authenticated(&server, &short_client).await?;
+    let (mut refresh, initial) = authenticated(&server, &short_client).await?;
     open(
         &mut refresh,
         "reauth-signal",
@@ -880,9 +898,21 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         &principal.device_signing_key.verifying_key(),
     )?;
     let refreshed = server.client_with_founding_device_grant(principal, new_grant.clone())?;
+    let WebSocketClientFrame::Authenticate { connection_id, .. } = initial else {
+        bail!("missing initial connection binding")
+    };
+    let WebSocketServerFrame::ReauthRequired { nonce, .. } = challenge else {
+        bail!("missing reauthentication nonce")
+    };
     send(
         &mut refresh,
-        &auth(&refreshed, &socket_url(&server)?, &challenge, &fresh_jti())?,
+        &authenticate_nonce(
+            &refreshed,
+            &socket_url(&server)?,
+            &connection_id,
+            &nonce,
+            &fresh_jti(),
+        )?,
     )
     .await?;
     ensure!(
@@ -916,6 +946,7 @@ pub async fn realm_head(
             .map_err(anyhow::Error::msg)?,
         })
         .await?
+        .current_assertion
         .realm_stream_head)
 }
 

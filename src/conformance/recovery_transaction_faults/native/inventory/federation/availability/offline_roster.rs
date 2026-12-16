@@ -16,7 +16,6 @@ async fn offline_bindings(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: cut.effective_scope.clone(),
-        mls_group_id: cut.effective_scope.canonical_mls_group_id()?,
         target_epoch: cut.epoch,
         target_commit_event_ref: cut.current_mls_commit_event_ref.clone(),
         caller_actor_id: reader.actor.clone(),
@@ -139,12 +138,12 @@ pub(super) async fn run(
     // Publish a leaf covering the signed five-minute claim, then let both expire.
     let leaf_expiry = chrono::Utc::now() + chrono::Duration::minutes(6);
     let identity = if matches!(case, Case::ConsumeFirst | Case::AckFirst) {
-        let identity = target.mls_identity()?;
+        let identity = target.mls_identity().await?;
         let package = identity.key_package_record_expiring_at(leaf_expiry)?;
         welcome::publish_package(&target, &identity, package).await?;
         identity
     } else if case == Case::OversizedAdd {
-        let identity = target.mls_identity()?;
+        let identity = target.mls_identity().await?;
         let package = identity.key_package_record_with_private_extension(vec![0x51; 770_000])?;
         welcome::publish_package(&target, &identity, package).await?;
         identity

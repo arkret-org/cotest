@@ -2316,7 +2316,7 @@ mod tests {
     fn regex_path_normalizes_to_placeholder() {
         let line = r#"url.pathname.match(/^\/_arkret\/open\/mimi\/strands\/[^/]+\/update$/)"#;
         let paths = extract_regex_path_candidates(line);
-        assert_eq!(paths, vec!["/_arkret/open/mimi/strands/{wildcard}/update"]);
+        assert_eq!(paths, vec!["/_arkret/peer/mimi/strands/{wildcard}/update"]);
     }
 
     #[test]
@@ -2400,14 +2400,14 @@ mod tests {
     fn peer_transport_does_not_borrow_value_get_methods() {
         let lines = [
             "let value = row.get(0);",
-            r#"peer(receiver, source, "/_arkret/peer/keys/keypackages/claims/query", body, None);"#,
+            r#"peer(receiver, source, "/_arkret/peer/keys/keypackage-claims/resolve", body, None);"#,
             r#"let state = value.get("state");"#,
         ];
         assert_eq!(infer_method_near(&lines, 1), None);
         assert!(source_context_allows_literal(lines[1], &lines, 1, None));
         assert_eq!(
             extract_path_candidates(&extract_source_string_literals(lines[1], true)[0]),
-            vec!["/_arkret/peer/keys/keypackages/claims/query"]
+            vec!["/_arkret/peer/keys/keypackage-claims/resolve"]
         );
     }
 
@@ -2572,8 +2572,8 @@ mod tests {
             "/_arkret/self/keys/backups/{wildcard}"
         ));
         assert!(pattern_matches_path(
-            "/_arkret/open/mimi/strands/{strand_id}/messages",
-            "/_arkret/open/mimi/strands/{room_id}/messages"
+            "/_arkret/peer/mimi/strands/{strand_id}/messages",
+            "/_arkret/peer/mimi/strands/{room_id}/messages"
         ));
     }
 }

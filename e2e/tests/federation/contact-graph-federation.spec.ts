@@ -12,7 +12,7 @@ import { contactMessage } from "../../helpers/contact-product-ui";
 //
 // Cross-PS contact federation (spec contact-and-direct-conversation.md §2/§4.1):
 // the contact request/respond protocol face delivers signed `ak.contact.*`
-// facts to the target holder's home PS via `ak.peer.contacts.command.submit.v1`
+// facts to the target holder's home PS via `ak.peer.contact.command.submit.v1`
 // (`POST /_arkret/peer/contacts`) over the durable federation outbox. The
 // requester addresses the remote target with `recipient_id`; the
 // responder addresses the remote requester with `requester_id`
@@ -161,7 +161,7 @@ test.describe("contact graph federation (server1/server2)", () => {
 
     // bob accepts on server2 granting invite, addressing the remote requester (server1).
     const respondOutcome = await respondContactArkret(request, bobToken, {
-      requestId: outcome.request_event_ref,
+      requestId: outcome.request_event_id,
       requesterId: alice.id,
       action: "accept",
       grantedScopes: ["invite"],
@@ -224,7 +224,7 @@ test.describe("contact graph federation (server1/server2)", () => {
       )
       .toBe("pending_incoming");
     await respondContactArkret(request, bobToken, {
-      requestId: outcome.request_event_ref,
+      requestId: outcome.request_event_id,
       requesterId: alice.id,
       action: "accept",
       grantedScopes: ["direct_message"],
@@ -287,9 +287,9 @@ test.describe("contact graph federation (server1/server2)", () => {
     const bundle = evidence.contact_round_evidence;
     const expectedProofs = new Map([
       [canonicalJson({ principal_id: alice.id, station_id: colandServiceId("server1") }),
-        [bundle.normal_response_receipt.response_event_ref, colandServiceId("server2")]],
+        [bundle.normal_response_receipt.response_event_id, colandServiceId("server2")]],
       [canonicalJson({ principal_id: bob.id, station_id: colandServiceId("server2") }),
-        [bundle.contact_round.request_event_ref, colandServiceId("server1")]],
+        [bundle.contact_round.request_event_id, colandServiceId("server1")]],
     ]);
     const directions = new Set<string>();
     for (const proof of bundle.current_proofs) {
@@ -381,7 +381,7 @@ test.describe("contact graph federation (server1/server2)", () => {
         )
         .toBe("pending_incoming");
       await respondContactArkret(request, bobToken, {
-        requestId: outcome.request_event_ref,
+        requestId: outcome.request_event_id,
         requesterId: alice.id,
         action: "accept",
         grantedScopes: ["direct_message"],
@@ -498,7 +498,7 @@ test.describe("contact graph federation (server1/server2)", () => {
     await expect.poll(async () => (await contactRow(request, bobTokenServer2, alice.id, { server: "server2" }))?.state,
       { timeout: 30_000 }).toBe("pending_incoming");
     await respondContactArkret(request, bobTokenServer2, {
-      requestId: outcome.request_event_ref, requesterId: alice.id, action: "accept",
+      requestId: outcome.request_event_id, requesterId: alice.id, action: "accept",
       grantedScopes: ["invite"], server: "server2", requesterServiceId: colandServiceId("server1"),
     });
     const consent = await grantInviteConsentArkret(request, bobTokenServer2, bob, alice.id, {
@@ -617,7 +617,7 @@ test.describe("contact graph federation (server1/server2)", () => {
       )
       .toBe("pending_incoming");
     await respondContactArkret(request, bobToken, {
-      requestId: outcome.request_event_ref,
+      requestId: outcome.request_event_id,
       requesterId: alice.id,
       action: "accept",
       grantedScopes: ["invite"],
@@ -633,9 +633,8 @@ test.describe("contact graph federation (server1/server2)", () => {
       )
       .toBe("accepted");
 
-    // alice@server1 tombstones bob, addressing bob's home PS (server2) and hard-blocking.
+    // alice@server1 tombstones bob, addressing bob's home PS (server2).
     const tomb = await tombstoneContactArkret(request, aliceToken, bob.id, {
-      blockPeer: true,
       peerServiceId: colandServiceId("server2"),
       server: "server1",
     });

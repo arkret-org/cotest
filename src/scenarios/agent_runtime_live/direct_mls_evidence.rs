@@ -174,6 +174,15 @@ pub(super) async fn send_controller_add(
         ActorId::account(recipient.controller.clone()),
         principal.device_id.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(
+        controller_client
+            .verified_mls_device(
+                &recipient.controller,
+                &principal.device_id,
+                &principal.founding_authorize_event_id,
+            )
+            .await?,
     )?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut controller = identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
@@ -206,7 +215,6 @@ pub(super) async fn send_controller_add(
             "cipher_suite": crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
             "group_info_ref": info_ref, "ratchet_tree_ref": tree_ref,
             "creator_leaf_authority": creator_authority, "governance_binding": genesis_binding,
-            "created_at": arkret_canonical::format_timestamp_canonical(created_at),
         }),
         created_at,
         None,
@@ -226,7 +234,7 @@ pub(super) async fn send_controller_add(
         "target_agent_verification_method":recipient.method,
         "target_agent_key_authorize_event_id":recipient.authorization,
         "intended_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
-        "claim_purpose":"realm_membership","required_capabilities":["ak.content.v1"],
+        "claim_kind":"realm_membership","required_capabilities":["ak.content.v1"],
         "target_keypackage_ref":package_ref,
         "expires_at":arkret_canonical::format_timestamp_canonical(Utc::now()+chrono::Duration::minutes(4)),
         "requester_account_id":recipient.controller,
@@ -234,7 +242,7 @@ pub(super) async fn send_controller_add(
         "requester_authorization":{"kind":"device","verification_method":method,
             "requester_device_id":principal.device_id,"device_authorize_event_id":principal.founding_authorize_event_id,
             "signed_at":arkret_canonical::format_timestamp_canonical(Utc::now()),
-            "signature":{"kid":method,"signature_algorithm":"Ed25519","signature":"AA"}}
+            "signature":{"verification_method":method,"signature":"AA"}}
     }))?;
     let signed = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &request.unsigned_request(),
@@ -402,7 +410,8 @@ pub(super) async fn join(
         agent_session.verification_method.clone(),
         agent_session.key_authorization.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(agent_session.runtime_key.clone()),
-    )?;
+    )?
+    .with_endpoint_auth_bundle(agent_session.endpoint_bundle.clone())?;
     let package = agent_identity.key_package_record()?;
     let private = tempfile::NamedTempFile::new()?;
     std::fs::write(private.path(), agent_identity.export_private_state()?)?;
@@ -474,7 +483,6 @@ pub(super) async fn join(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: commit.event_id.clone(),
         target_epoch: 1,
         caller_actor_id: ActorId::account(agent_session.agent_account.clone()),
@@ -542,7 +550,6 @@ pub(super) async fn join(
             },
             recipient_id: station.service_id().clone(),
             effective_scope: arkret_wire::ScopeRef::realm(realm.clone()),
-            mls_group_id: request.mls_group_id.clone(),
             mls_epoch: 1,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest: welcome.durable_receipt_digest()?,
@@ -574,7 +581,7 @@ pub(super) async fn join(
         .await?
         .error_for_status()?;
     let payload = arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload {
-        pair_key: founded.coordinates.pair_key, unordered_participant_ids: vec![ActorId::account(agent_session.controller_account.clone()), ActorId::account(agent_session.agent_account.clone())], realm_id: realm.clone(), main_strand_id: founded.coordinates.main_strand_id, founding_unit_digest: founded.plan.founding_unit_digest, authorization_basis: founded.authorization_basis, initial_exact_pair_group_state_ref: commit.event_id.clone(), created_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        pair_key: founded.coordinates.pair_key, unordered_participant_ids: vec![ActorId::account(agent_session.controller_account.clone()), ActorId::account(agent_session.agent_account.clone())], main_strand_id: founded.coordinates.main_strand_id, founding_unit_digest: founded.plan.founding_unit_digest, authorization_basis: founded.authorization_basis, initial_exact_pair_group_state_ref: commit.event_id.clone(),
     };
     let controller_bound = authored(
         controller_client,

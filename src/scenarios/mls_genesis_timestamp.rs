@@ -156,11 +156,13 @@ impl Probe {
                 == arkret_canonical::canonical_json_bytes(event)?,
             "accepted winner bytes changed"
         );
-        let payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
-            serde_json::from_value(serde_json::to_value(&original.payload)?)?;
+        let accepted_payload = serde_json::to_value(&original.payload)?;
+        serde_json::from_value::<arkret_models_collaboration::events_payloads::MlsGenesisPayload>(
+            accepted_payload.clone(),
+        )?;
         ensure!(
-            original.created_at == payload.created_at,
-            "mismatched winner was accepted"
+            original.created_at == event.created_at && accepted_payload.get("created_at").is_none(),
+            "accepted Genesis must carry only the original outer clock"
         );
         let snapshot = member
             .client
@@ -216,8 +218,11 @@ impl MlsGenesisObserver for Probe {
         database_url: &str,
     ) -> Result<()> {
         let payload = serde_json::to_value(&event.payload)?;
-        let base = time(&payload["created_at"])?;
-        event.created_at = base;
+        ensure!(
+            payload.get("created_at").is_none(),
+            "Genesis builder duplicated created_at"
+        );
+        let base = event.created_at;
         *event = signed(member, event.clone()).await?;
         let is_sidecar = payload["governance_binding"]["participant_authority_digest"]
             .as_str()
@@ -228,40 +233,60 @@ impl MlsGenesisObserver for Probe {
                 declared["kind"] == "ak.mls.genesis",
                 "unexpected timestamp Event kind"
             );
-            let outer = time(&declared["created_at"])?;
-            let inner = time(&declared["payload"]["created_at"])?;
+            let outer = declared.get("created_at").map(time).transpose()?;
+            let inner = declared["payload"]
+                .get("created_at")
+                .map(time)
+                .transpose()?;
             let passes = case["expected"]["timestamp_gate_passes"]
                 .as_bool()
                 .context("missing timestamp verdict")?;
             ensure!(
-                passes == (outer == inner),
-                "fixture timestamp predicate disagrees"
+                passes == (outer.is_some() && inner.is_none()),
+                "fixture must require only the outer timestamp"
             );
             if passes {
                 continue;
             }
             ensure!(
                 case["expected"]["mismatch_accepted_effects"] == json!([]),
-                "mismatch fixture permits effects"
+                "invalid fixture permits effects"
             );
-            let anchor = outer.min(inner);
             let mut rejected = event.clone();
-            rejected.created_at = base + (outer - anchor);
-            let mut changed = payload.clone();
-            changed["created_at"] = json!(arkret_canonical::format_timestamp_canonical(
-                base + (inner - anchor)
-            ));
-            rejected.payload = serde_json::from_value(changed)?;
+            rejected.created_at =
+                base + chrono::Duration::milliseconds(if inner.is_some() { 1 } else { 2 });
+            if let Some(inner) = inner {
+                ensure!(
+                    Some(inner) == outer,
+                    "duplicate fixture must repeat the exact clock"
+                );
+                let mut changed = payload.clone();
+                changed["created_at"] = json!(arkret_canonical::format_timestamp_canonical(
+                    rejected.created_at
+                ));
+                rejected.payload = serde_json::from_value(changed)?;
+            }
             let rejected = signed(member, rejected).await?;
-            let before = durable_cut(database_url).await?;
-            let (status, problem) = super::mls_lifecycle_live::post_json(
-                &member.client,
-                &arkret_wire::EventAdmissionSubmission::with_genesis_material(
+            let mut body = serde_json::to_value(
+                arkret_wire::EventAdmissionSubmission::with_genesis_material(
                     rejected.clone(),
                     material.clone(),
                 ),
-            )
-            .await?;
+            )?;
+            if outer.is_none() {
+                // A missing mandatory field cannot be expressed by the typed
+                // Event. Delete that field alone from a freshly signed candidate.
+                ensure!(
+                    body["event"]
+                        .as_object_mut()
+                        .context("signed Event")?
+                        .remove("created_at")
+                        .is_some()
+                );
+            }
+            let before = durable_cut(database_url).await?;
+            let (status, problem) =
+                super::mls_lifecycle_live::post_json(&member.client, &body).await?;
             ensure!(
                 !status.is_success()
                     && problem["type"]
@@ -313,7 +338,7 @@ impl MlsGenesisObserver for Probe {
                 if case["expected"]["timestamp_gate_passes"] == true {
                     ensure!(
                         case["expected"]["timestamp_eligible_as_accepted_winner"] == true,
-                        "equal timestamp fixture refuses winner"
+                        "outer-only timestamp fixture refuses winner"
                     );
                     self.record(case, 6)?;
                 }

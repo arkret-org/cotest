@@ -56,7 +56,7 @@ def component():
         realm = "realm-" + producer
         event = {"event_id": "event-" + producer, "realm_id": realm,
                  "actor_id": {"kind": "account", "account_id": holder}, "producer_proof": {"jws": "component"}}
-        commit = {"event_ref": event["event_id"], "stream_position": "0", "governance_generation": "0"}
+        commit = {"event_id": event["event_id"], "stream_position": "0", "governance_generation": "0"}
         original = {"event": event, "approval_signatures": [{"signed": "finite-original"}]}
         fact = {"event_id": event["event_id"], "method_history_evidence": {"kind": "webvh_log"},
                 "approval_signatures": original["approval_signatures"]}

@@ -1,9 +1,7 @@
 use anyhow::Result;
 use arkret_models_collaboration::governance::authorization::EffectiveGrantSnapshot;
 use arkret_models_collaboration::objects::media::{MediaIceConfigurationRequestBody, MediaIceMode};
-use arkret_models_integration::{
-    PushKey, PushRegisterDeviceRequestBody, PushUnregisterDeviceRequestBody,
-};
+use arkret_models_integration::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
 use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;
 
@@ -58,10 +56,10 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     let mut broadcast_grant = serde_json::json!({
         "schema": "ak.schema.capability.v1",
         "realm_id": realm_id,
-        "issuer_id": account_actor(&alice, &actor_core_id(&alice.actor)?)?,
+        "issuer_actor_id": account_actor(&alice, &actor_core_id(&alice.actor)?)?,
         "subject": account_actor(&bob, &bob_core_id)?,
         "actions": ["ak.message.mention.broadcast"],
-        "resources": [{"kind":"realm", "realm_id":realm_id, "match_scope":"realm_wide"}],
+        "resources": [{"kind":"realm", "realm_id":realm_id}],
         "constraints": [{
             "constraint_kind":"quota",
             "constraint_subkind":"rate",
@@ -73,7 +71,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         "issuer_authority_refs": [{
             "kind":"realm_root",
             "realm_id":realm_id,
-            "authority_event_ref": RealmId::new(realm_id.clone())?.event_id(),
+            "authority_event_id": RealmId::new(realm_id.clone())?.event_id(),
             "authority_generation":"0"
         }],
         "issued_at": issued_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
@@ -113,10 +111,12 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
 
     let subject_actor_id = account_actor(&bob, &bob_core_id)?.to_string();
     let effective_grants_body = expect_json(
-        alice.get("/_arkret/self/authz/effective-grants").query(&[
-            ("subject_actor_id", subject_actor_id.as_str()),
-            ("realm_id", realm_id.as_str()),
-        ]),
+        alice
+            .get("/_arkret/self/authz/effective-grants/resolve")
+            .query(&[
+                ("subject_actor_id", subject_actor_id.as_str()),
+                ("realm_id", realm_id.as_str()),
+            ]),
         StatusCode::OK,
     )
     .await?;
@@ -131,10 +131,12 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     );
 
     expect_api_error(
-        alice.get("/_arkret/self/authz/effective-grants").query(&[
-            ("subject", bob_core_id.as_str()),
-            ("realm_id", realm_id.as_str()),
-        ]),
+        alice
+            .get("/_arkret/self/authz/effective-grants/resolve")
+            .query(&[
+                ("subject", bob_core_id.as_str()),
+                ("realm_id", realm_id.as_str()),
+            ]),
         StatusCode::BAD_REQUEST,
         "param_invalid",
     )
@@ -146,10 +148,12 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     ))
     .to_string();
     let wrong_authority = expect_json(
-        alice.get("/_arkret/self/authz/effective-grants").query(&[
-            ("subject_actor_id", wrong_subject.as_str()),
-            ("realm_id", realm_id.as_str()),
-        ]),
+        alice
+            .get("/_arkret/self/authz/effective-grants/resolve")
+            .query(&[
+                ("subject_actor_id", wrong_subject.as_str()),
+                ("realm_id", realm_id.as_str()),
+            ]),
         StatusCode::OK,
     )
     .await?;
@@ -197,7 +201,7 @@ pub(crate) async fn effective_grants(
 ) -> Result<EffectiveGrantSnapshot> {
     let result = expect_json(
         client
-            .get("/_arkret/self/authz/effective-grants")
+            .get("/_arkret/self/authz/effective-grants/resolve")
             .query(&[("realm_id", realm_id)]),
         StatusCode::OK,
     )
@@ -233,20 +237,28 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
     // joint registration handoff run, which supplies a live Gateway.
     let refused = expect_api_error(
         alice
-            .post("/_arkret/edge/push/register-device")
-            .json(&PushRegisterDeviceRequestBody {
-                request_id: arkret_wire::RequestId::new(format!(
-                    "ak:request:{}",
-                    uuid::Uuid::now_v7()
-                ))?,
-                device_id: DeviceId::new(alice.device_id.clone())?,
-                push_gateway_url: "https://push.example".to_owned(),
-                push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
-                platform: Some("desktop".to_owned()),
-                app_id: Some("inkson".to_owned()),
-                display_name: None,
-                visible_notification_opt_in: false,
-            }),
+            .post("/_arkret/edge/push/device-registrations/register")
+            .json(
+                &alice
+                    .signed_push_registration(
+                        PushRegisterDeviceIntent {
+                            request_id: arkret_wire::RequestId::new(format!(
+                                "ak:request:{}",
+                                uuid::Uuid::now_v7()
+                            ))?,
+                            device_id: DeviceId::new(alice.device_id.clone())?,
+                            push_gateway_url: "https://push.example".to_owned(),
+                            push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
+                            platform: Some("desktop".to_owned()),
+                            app_id: Some("inkson".to_owned()),
+                            display_name: None,
+                            visible_notification_opt_in: Some(false),
+                        },
+                        &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
+                        0,
+                    )
+                    .await?,
+            ),
         StatusCode::SERVICE_UNAVAILABLE,
         "push_gateway_unreachable",
     )
@@ -258,13 +270,21 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
 
     expect_status(
         alice
-            .post("/_arkret/edge/push/unregister-device")
-            .json(&PushUnregisterDeviceRequestBody {
-                registration_id: arkret_models_integration::PushRegistrationId::new(
-                    "registration-never-installed",
-                )
-                .map_err(anyhow::Error::msg)?,
-            }),
+            .post("/_arkret/edge/push/device-registrations/unregister")
+            .json(
+                &alice
+                    .signed_push_revocation(
+                        PushUnregisterDeviceIntent {
+                            registration_id: arkret_models_integration::PushRegistrationId::new(
+                                "registration-never-installed",
+                            )
+                            .map_err(anyhow::Error::msg)?,
+                        },
+                        &format!("gateway:{}", "0".repeat(64)),
+                        0,
+                    )
+                    .await?,
+            ),
         StatusCode::NO_CONTENT,
     )
     .await?;
@@ -273,7 +293,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
 
     let ice = expect_json(
         alice
-            .post("/_arkret/self/rtc/ice-config")
+            .post("/_arkret/self/rtc/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(media_realm_id)?),
                 call_id: arkret_wire::CallId::new(

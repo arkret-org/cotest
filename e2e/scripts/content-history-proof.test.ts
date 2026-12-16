@@ -10,12 +10,12 @@ function fixture() {
   const source = { event_id: "source", kind: "ak.space.create", realm_id: "realm" };
   const cut = { event_id: "source", commit_id: "commit-source", stream_position: 0,
     stream_ref: { kind: "realm", realm_id: "realm" } };
-  const payload = { recipient: { actor_id: recipient, endpoint: { device_id: "device" }, authorization_event_ref: "authorization" },
+  const payload = { recipient: { actor_id: recipient, endpoint: { device_id: "device" }, authorization_event_id: "authorization" },
     recipient_hpke_key_base64url: "synthetic-key", history_cut: cut, expires_at: "2026-11-15T01:15:00Z" };
   const request = { event_id: "request", kind: "ak.mls.history_request", realm_id: "realm",
     actor_id: recipient, created_at: "2026-11-15T01:00:00Z", payload };
   const grant = { event_id: "grant", kind: "ak.mls.history_grant", realm_id: "realm", actor_id: issuer,
-    payload: { ...structuredClone(payload), recipient_key_event_ref: "request", entries: [{ selector: {
+    payload: { ...structuredClone(payload), recipient_key_event_id: "request", entries: [{ selector: {
       kind: "content_key", source_event_ref: "source", content_path: "/payload/object/encrypted_metadata",
     } }] } };
   const scan = { truncated: false, events: [source, request, grant], eventSlots: [source, request, grant], commits: [
@@ -70,7 +70,7 @@ test("wrong request bindings, Realm, author, cut or missing accepted Commit slot
     f => { f.scan.truncated = true; },
     f => { f.grant.realm_id = "other-realm"; },
     f => { f.grant.actor_id = { kind: "account", id: "other-issuer" }; },
-    f => { f.grant.payload.recipient.authorization_event_ref = "other-authorization"; },
+    f => { f.grant.payload.recipient.authorization_event_id = "other-authorization"; },
     f => { f.grant.payload.recipient_hpke_key_base64url = "other-key"; },
     f => { f.grant.payload.history_cut.commit_id = "other-commit"; },
     f => { f.request.payload.history_cut.stream_ref.realm_id = "other-realm"; f.grant.payload.history_cut.stream_ref.realm_id = "other-realm"; },

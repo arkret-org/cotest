@@ -128,7 +128,6 @@ impl CrossStationAgentFixture {
                 serde_json::to_value(
                     arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
                         agent_account_id: agent.agent_account.clone(),
-                        controller_account_id: home.account.clone(),
                         interaction_mode:
                             arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
                         expected_commit_id: None,
@@ -173,10 +172,10 @@ impl CrossStationAgentFixture {
                     "grant": {
                         "schema": "ak.schema.capability.v1",
                         "realm_id": realm,
-                        "issuer_id": ActorId::account(home.account.clone()),
+                        "issuer_actor_id": ActorId::account(home.account.clone()),
                         "subject": ActorId::account(agent.agent_account.clone()),
                         "actions": ["ak.message.create"],
-                        "resources": [{"kind": "realm", "realm_id": realm, "match_scope": "realm_wide"}],
+                        "resources": [{"kind": "realm", "realm_id": realm}],
                         "constraints": [{
                             "constraint_kind": "authority_control",
                             "effect": "allow",
@@ -388,13 +387,16 @@ async fn coland_event_footprint(database: &str, event: &Event) -> Result<EventFo
     .await?
 }
 
-async fn origin_evidence_for_event(database: &str, event: &Event) -> Result<AgentProducerEvidence> {
+async fn origin_evidence_for_event(
+    database: &str,
+    event: &Event,
+) -> Result<(AgentProducerEvidence, arkret_wire::EndpointAuthBundleEntry)> {
     let database = database.to_owned();
     let event_id = event.event_id.to_string();
     let value: serde_json::Value = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut client = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = client.query_one(
-            "SELECT evidence_json FROM agent_origin_forward_evidence WHERE event_id = $1",
+            "SELECT jsonb_build_array(e.evidence_json,b.original) FROM agent_origin_forward_evidence e JOIN endpoint_authority_bundles b ON b.bundle_id=e.evidence_json->>'endpoint_auth_bundle_id' WHERE e.event_id = $1",
             &[&event_id],
         )?;
         Ok(row.get(0))
@@ -776,7 +778,7 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
         let body = seed_response.text().await.unwrap_or_default();
         bail!("seed forward failed: {status} ({body})");
     }
-    let seed_evidence = origin_evidence_for_event(&home_db, &seed_event).await?;
+    let (seed_evidence, seed_bundle) = origin_evidence_for_event(&home_db, &seed_event).await?;
 
     // Onboard a second real controller account on home and obtain a genuinely
     // Coauth-signed ControllerAccountGateAttestation for that account.
@@ -856,6 +858,8 @@ pub async fn run_controller_gate_substituted_controller_rejected_at_origin_and_g
         .principal_id = bob_principal;
     let peer_body = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
         PeerAuthorityForwardEventRequestBody {
+            endpoint_auth_bundles: vec![seed_bundle],
+            service_resolutions: vec![],
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(gov_neg_event.clone()),
             mls_group_state_material: None,

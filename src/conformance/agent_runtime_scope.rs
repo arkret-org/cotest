@@ -8,14 +8,14 @@ const INTERACTIVE: &[&str] = &[
     "ak.self.committed_event.read.scan.v1",
     "ak.self.committed_event.stream.subscribe.v1",
 ];
-const KEYPACKAGE_UPLOAD: &str = "ak.self.keys.keypackages.upload.create.v1";
+const KEYPACKAGE_UPLOAD: &str = "ak.self.keys.keypackages.command.upload.v1";
 const KEYPACKAGE_CONSUME: &str = "ak.self.keys.keypackages.command.consume.v1";
 
 const E2EE: [&str; 4] = [
     KEYPACKAGE_UPLOAD,
     KEYPACKAGE_CONSUME,
-    "ak.self.keys.keypackages.read.claim.v1",
-    "ak.self.keys.keypackages.read.disposal.v1",
+    "ak.self.keys.keypackage_claim.read.resolve.v1",
+    "ak.self.keys.keypackage_disposal.read.resolve.v1",
 ];
 
 fn complete_runtime_scope() -> Vec<String> {

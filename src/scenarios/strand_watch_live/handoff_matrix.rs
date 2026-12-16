@@ -1,7 +1,6 @@
 //! Operational private import and native signed peer handoff activation.
 use arkret_models_collaboration::authority_commit::{
     AuthorityRealmAuthorityHandoffRequestBody, HistoricalProducerSignerFactEntry,
-    historical_signer_facts_digest,
 };
 use arkret_wire::{
     Base64UrlString, DetachedSignatureContext, DidUrl, Hash, RealmAuthorityBundleRequestBody,
@@ -42,7 +41,7 @@ pub(super) async fn run(
         old.service_id().clone(),
     ));
     let mut empty=owner.author_event(realm,EventKind::StrandCreate.as_str(),json!({"object":{"schema":"ak.schema.strand.v1","realm_id":realm,
-        "tracks":{"discussion":{"is_primary":true,"profile":"discussion"}},"metadata":{"title":"Never watched before handoff"},
+        "tracks":{"discussion":{"primary":true,"profile":"discussion"}},"metadata":{"title":"Never watched before handoff"},
         "state":"active","created_by":owner_actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await?;
     empty
         .payload
@@ -77,8 +76,9 @@ pub(super) async fn run(
         .sdk()
         .realm_authority_bundle(&request)
         .await?
+        .current_assertion
         .realm_stream_head;
-    let selector = StrandWatchCurrentRequestBody {
+    let selector = WatchTarget {
         realm_id: typed_realm.clone(),
         strand_id: strand.clone(),
         watcher_actor_id: ActorId::account(arkret_wire::AccountId::new(
@@ -88,11 +88,11 @@ pub(super) async fn run(
     };
     delivery.hold_next_watch_reply();
     let late_client = bob.clone();
-    let late_request = selector.clone();
+    let late_request = selector.request();
     let late = tokio::spawn(async move {
         Ok::<_, anyhow::Error>(
             late_client
-                .post("/_arkret/self/strands/watch/current")
+                .post("/_arkret/self/current-state/exact")
                 .canonical_json(&late_request)?
                 .send()
                 .await?,
@@ -175,7 +175,9 @@ pub(super) async fn run(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
-    let private_state = serde_json::to_value(&management)?;
+    let private_state = arkret_models_collaboration::authority_commit::PrivateHandoffManifest::from(
+        management.clone(),
+    );
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: Some(arkret_canonical::canonical_sha256(&private_state)?),
         mls_admission_floor_at: None,
@@ -194,6 +196,17 @@ pub(super) async fn run(
         old_authority_signature: changed.signature.clone(),
         new_authority_acceptance_signature: changed.signature.clone(),
     };
+    let core = arkret_canonical::unsigned_value(
+        &handoff,
+        &[
+            "handoff_id",
+            "old_authority_signature",
+            "new_authority_acceptance_signature",
+        ],
+    )?;
+    handoff.handoff_id = RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
+        arkret_canonical::canonical_json_bytes(&core)?,
+    ));
     let unsigned = arkret_canonical::unsigned_value(
         &handoff,
         &[
@@ -219,11 +232,8 @@ pub(super) async fn run(
         change_commit: changed.clone(),
         handoff: handoff.clone(),
     });
-    bundle.current_generation = 1;
-    bundle.current_service_id = new.service_id().clone();
     bundle.current_route_record =
         serde_json::to_value(new.sdk()?.open_service_resolution(new.service_id()).await?)?;
-    bundle.bundle_issued_at = at;
     bundle.current_assertion.current_generation = 1;
     bundle.current_assertion.current_service_id = new.service_id().clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());
@@ -289,8 +299,8 @@ pub(super) async fn run(
     // read through the new governor before releasing the old accepted reply.
     ensure!(
         matches!(
-            read(bob, &selector).await?,
-            StrandWatchCurrentResponseBody::Current {
+            read(bob, &selector, 1).await?,
+            ExactCurrentStateReadResponseBody::Present {
                 governance_generation: 1,
                 ..
             }
@@ -326,19 +336,19 @@ pub(super) async fn run(
     );
     ensure!(
         matches!(
-            read(bob, &selector).await?,
-            StrandWatchCurrentResponseBody::Current { .. }
+            read(bob, &selector, 1).await?,
+            ExactCurrentStateReadResponseBody::Present { .. }
         ),
         "complete import lost a written selector"
     );
-    let absence = StrandWatchCurrentRequestBody {
+    let absence = WatchTarget {
         strand_id: empty_strand,
         ..selector.clone()
     };
     ensure!(
         matches!(
-            read(bob, &absence).await?,
-            StrandWatchCurrentResponseBody::NeverWritten {
+            read(bob, &absence, 1).await?,
+            ExactCurrentStateReadResponseBody::NeverWritten {
                 governance_generation: 1,
                 ..
             }
@@ -348,16 +358,11 @@ pub(super) async fn run(
     let update = event(
         bob,
         realm,
-        &StrandWatchSetPayload::set(
-            strand.clone(),
-            selector.watcher_actor_id.clone(),
-            StrandWatchLevel::All,
-            None,
-        )
-        .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
-            level: StrandWatchLevel::Participating,
-            level_public: None,
-        })),
+        &StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None)
+            .with_expected_value(StrandWatchValue::Set(StrandWatchExpectedValue {
+                level: StrandWatchLevel::Participating,
+                level_public: None,
+            })),
     )
     .await?;
     let account = selector
@@ -371,7 +376,7 @@ pub(super) async fn run(
         "first new-tenure write did not extend the frozen Realm head"
     );
     current(
-        read(bob, &selector).await?,
+        read(bob, &selector, 1).await?,
         &next,
         StrandWatchValue::Set(StrandWatchExpectedValue {
             level: StrandWatchLevel::All,

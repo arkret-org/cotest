@@ -427,9 +427,9 @@ test.describe("personal blocklist", () => {
     ).toContain(mutedVisible);
 
     const registerDevice = await request.post(
-      `${colandBaseUrl()}/_arkret/edge/push/register-device`,
+      `${colandBaseUrl()}/_arkret/edge/push/device-registrations/register`,
       {
-        headers: { ...authHeaders(aliceToken, "POST", `${colandBaseUrl()}/_arkret/edge/push/register-device`), "content-type": "application/json" },
+        headers: { ...authHeaders(aliceToken, "POST", `${colandBaseUrl()}/_arkret/edge/push/device-registrations/register`), "content-type": "application/json" },
         data: canonicalJson({
           request_id: typedId("request"),
           device_id: alice.deviceId,
@@ -437,7 +437,7 @@ test.describe("personal blocklist", () => {
           push_key: `s31e112-${stamp}`,
           platform: "desktop",
           app_id: "inkson",
-          visible_notification_opt_in: false,
+          visible_notification_opted_in: false,
         }),
       },
     );

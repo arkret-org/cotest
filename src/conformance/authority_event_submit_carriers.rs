@@ -10,7 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::authority_commit::{
     DirectConversationFoundingDependencyMissingProblem, PeerAuthoritySubmitRequestBody,
-    PeerAuthoritySubmitResponseBody, SelfAuthoritySubmitRequestBody,
+    PeerAuthoritySubmitResponseBody, SelfAuthoritySubmitHttpBody, SelfAuthoritySubmitRequestBody,
 };
 use arkret_wire::EventAdmissionSubmission;
 use serde::de::DeserializeOwned;
@@ -117,6 +117,80 @@ fn assert_canonical_semantic_ledger(fixture: &Value) -> Result<()> {
             ],
         "canonical semantic case registry drifted"
     );
+    let direct = cases
+        .iter()
+        .find(|case| case["name"] == "direct_conversation_founding")
+        .context("missing Direct founding variants")?;
+    let variants = direct["variants"]
+        .as_array()
+        .context("missing Direct variant list")?;
+    let forwards = [
+        (
+            "direct_forward_device_four_ordered_proofs",
+            "four_consecutive_commits_without_second_finality",
+        ),
+        (
+            "direct_forward_agent_same_method_four_originals",
+            "four_consecutive_commits_without_second_finality",
+        ),
+        (
+            "direct_forward_exact_retry",
+            "same_four_commits_and_fourth_timestamp",
+        ),
+        (
+            "direct_forward_key_reuse_changed_body",
+            "duplicate_conflict_zero_writes",
+        ),
+        (
+            "direct_forward_device_missing_dictionary",
+            "schema_rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_resolution_index_mismatch",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_third_proof_tampered",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_first_replayed_for_third",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_proofs_swapped",
+            "rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_missing_fourth",
+            "schema_rejected_zero_writes",
+        ),
+        ("direct_forward_agent_mixed_methods", "rejected_zero_writes"),
+        ("direct_forward_single_commit_success", "response_rejected"),
+        (
+            "direct_forward_agent_resolution_dictionary",
+            "schema_rejected_zero_writes",
+        ),
+        (
+            "direct_forward_device_foreign_bundle",
+            "rejected_zero_writes",
+        ),
+    ];
+    ensure!(
+        variants
+            .iter()
+            .filter(|v| v
+                .as_str()
+                .is_some_and(|name| name.starts_with("direct_forward_")))
+            .count()
+            == forwards.len()
+    );
+    for (name, expected) in forwards {
+        ensure!(
+            variants.iter().any(|v| v == name) && direct["expected"][name] == expected,
+            "Direct forwarding rule changed: {name}"
+        );
+    }
     for required_variant in [
         "bounded_source_event_and_commit_stored",
         "one_item_rejected_other_item_stored",
@@ -153,7 +227,7 @@ fn assert_endpoint_unions_and_approval(approved: &Value) -> Result<usize> {
     ensure!(without_approval["event"] == approved["event"]);
     schema_valid(SELF_REQUEST, &without_approval)?;
 
-    let peer = json!({"branch": "authority_forward", "event_submission": approved});
+    let peer = json!({"submission_kind": "authority_forward", "event_submission": approved});
     schema_valid(PEER_REQUEST, &peer)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer)?;
     // This KAT has an Account principal method rather than a human device.
@@ -175,7 +249,7 @@ fn assert_endpoint_unions_and_approval(approved: &Value) -> Result<usize> {
     schema_invalid(PEER_REQUEST, &mixed)?;
     schema_invalid(
         PEER_REQUEST,
-        &json!({"branch": "future_branch", "event_submission": approved}),
+        &json!({"submission_kind": "future_branch", "event_submission": approved}),
     )?;
     Ok(10)
 }
@@ -193,7 +267,7 @@ pub(super) fn registered_atomic_unit_request_baseline() -> Result<Value> {
     let unit = fixture
         .pointer("/compensation_replica/replica")
         .context("MLS roster fixture missing compensation replica")?;
-    Ok(json!({"branch": "registered_atomic_unit", "unit": unit}))
+    Ok(json!({"submission_kind": "registered_atomic_unit", "unit": unit}))
 }
 
 fn assert_replication_carrier(approved: &Value) -> Result<usize> {
@@ -218,7 +292,7 @@ fn assert_replication_carrier(approved: &Value) -> Result<usize> {
 
     // Outcomes are same-order rows with no index or committed_ref echo.
     let outcome = json!({
-        "branch": "committed_replication",
+        "submission_kind": "committed_replication",
         "replication_outcomes": [{"status": "stored"}]
     });
     schema_valid(PEER_OUTCOME, &outcome)?;
@@ -233,11 +307,25 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
     let events = direct_conversation_events(approved);
     let self_request = json!({
         "unit_kind": "direct_conversation_founding",
-        "idempotency_key": "0199fabc-1234-7abc-8abc-1234567890ab",
         "events": events
     });
     schema_valid(SELF_REQUEST, &self_request)?;
-    assert_roundtrip::<SelfAuthoritySubmitRequestBody>(&self_request)?;
+    assert_roundtrip::<SelfAuthoritySubmitHttpBody>(&self_request)?;
+    let body: SelfAuthoritySubmitHttpBody = serde_json::from_value(self_request.clone())?;
+    ensure!(
+        body.clone().into_submission(None).is_err(),
+        "Direct founding accepted a missing Idempotency-Key"
+    );
+    let key = arkret_wire::UuidV7::new("0199fabc-1234-7abc-8abc-1234567890ab".parse()?)?;
+    let journal = body.into_submission(Some(key))?;
+    ensure!(
+        journal.http_idempotency_key() == Some(key)
+            && serde_json::to_value(journal.http_body())? == self_request
+    );
+    let mut mirror = self_request.clone();
+    mirror["idempotency_key"] = json!(key);
+    schema_invalid(SELF_REQUEST, &mirror)?;
+    ensure!(serde_json::from_value::<SelfAuthoritySubmitHttpBody>(mirror).is_err());
 
     let mut wrong_order = self_request.clone();
     wrong_order["events"].as_array_mut().unwrap().swap(2, 3);
@@ -258,7 +346,7 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
         })
         .collect::<Vec<_>>();
     let peer_request = json!({
-        "branch": "registered_atomic_unit",
+        "submission_kind": "registered_atomic_unit",
         "unit": {
             "unit_kind": "direct_conversation_founding",
             "committed_events": committed_events,
@@ -274,7 +362,7 @@ fn assert_direct_conversation_carriers(approved: &Value) -> Result<usize> {
         .unwrap()
         .remove("founding_authority_evidence");
     schema_invalid(PEER_REQUEST, &missing_evidence)?;
-    Ok(7)
+    Ok(11)
 }
 
 fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
@@ -342,7 +430,7 @@ fn approved_event_submission() -> Result<Value> {
 
 fn replication_request(replications: Vec<Value>) -> Value {
     json!({
-        "branch": "committed_replication",
+        "submission_kind": "committed_replication",
         "replications": replications
     })
 }
@@ -389,7 +477,7 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
                     "initial_join_rule": "invite",
                     "initial_history_access": "since_join",
                     "initial_discoverability": "secret",
-                    "initial_encryption_backup_strategy": arkret_wire::EncryptionBackupStrategy::EpochContentRoots
+                    "initial_encryption_backup_policy": arkret_wire::EncryptionBackupStrategy::EpochContentRoots
                 }});
                 // A direct_conversation genesis names exactly one critical
                 // founding authority source (here the Contact round).
@@ -402,7 +490,7 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
             "ak.member.state" => {
                 submission["event"]["payload"] = json!({
                     "realm_id": REALM_ID,
-                    "member_id": actor_id(),
+                    "member_actor_id": actor_id(),
                     "membership": "join"
                 });
             }
@@ -420,19 +508,15 @@ fn direct_conversation_events(approved: &Value) -> Vec<Value> {
 fn stream_commit(position: u64) -> Value {
     json!({
         "commit_id": COMMIT_ID,
-        "realm_id": REALM_ID,
         "stream_ref": {"kind": "realm", "realm_id": REALM_ID},
         "stream_position": position,
-        "previous_commit_ref": if position == 0 { Value::Null } else { json!(COMMIT_ID) },
-        "event_ref": EVENT_ID,
+        "previous_commit_id": if position == 0 { Value::Null } else { json!(COMMIT_ID) },
+        "event_id": EVENT_ID,
         "governance_generation": "0",
         "authority_ref": EVENT_ID,
         "committed_at": "2026-09-20T00:00:00.000Z",
         "signature": {
-            "context": "ak.stream_commit_signature.v1",
-            "signature_algorithm": "Ed25519",
             "verification_method": "did:web:station.example#authority",
-            "signed_digest": format!("sha256:{}", "4".repeat(64)),
             "created_at": "2026-09-20T00:00:00.000Z",
             // Shape only: a raw 64-byte Ed25519 signature is 86 base64url chars.
             "signature": "A".repeat(86)
@@ -443,7 +527,7 @@ fn stream_commit(position: u64) -> Value {
 fn founding_evidence() -> Value {
     json!({
         "kind": "controller_agent",
-        "agent_provision_ref": EVENT_ID,
+        "agent_provision_event_id": EVENT_ID,
         "controller_binding_digest": format!("sha256:{}", "3".repeat(64))
     })
 }
@@ -459,10 +543,10 @@ fn compensation_evidence() -> Value {
             "delegation_id": delegation,
             "core": {
                 "admission_id": admission,
-                "join_event_ref": EVENT_ID,
-                "join_commit_ref": COMMIT_ID,
+                "join_event_id": EVENT_ID,
+                "join_commit_id": COMMIT_ID,
                 "subject_id": actor_id(),
-                "executor_id": actor_id(),
+                "executor_actor_id": actor_id(),
                 "executor_service_id": "ak:did_core:web:station.example",
                 "verification_method": "did:web:station.example#authority",
                 "resource_realm_id": REALM_ID,

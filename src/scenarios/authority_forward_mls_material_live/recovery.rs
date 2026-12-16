@@ -38,8 +38,7 @@ async fn inventory(
         .inventory_blob_ref
         .context("native frozen inventory")?;
     let bytes = client
-        .get("/_arkret/self/blob/get")
-        .query(&[("blob_ref", reference.as_str())])
+        .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
         .send()
         .await?
         .error_for_status()?
@@ -169,7 +168,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         base.current_key_access_revision,
     )?;
     let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
-        member.mls_identity()?,
+        member.mls_identity().await?,
         &original,
         &public,
         &base,

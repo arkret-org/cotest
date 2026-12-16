@@ -137,7 +137,15 @@ impl Endpoint {
             self.actor.clone(),
             self.device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(self.key.clone()),
-        )?)
+        )?
+        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+            self.actor
+                .as_account_id()
+                .context("device account")?
+                .clone(),
+            self.device.clone(),
+            self.key.to_bytes(),
+        )?)?)
     }
 
     fn method(&self) -> Result<arkret_wire::DidUrl> {
@@ -670,7 +678,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
             "requester_account_id": case["requester_account_id"],
             "intended_scope": scope,
             "mls_group_id": scope.canonical_mls_group_id()?,
-            "claim_purpose": required_str(case, "claim_purpose")?,
+            "claim_kind": required_str(case, "claim_kind")?,
             "required_capabilities": ["ak.content.v1"],
             "expires_at": "2026-09-26T00:04:00.000Z",
             "strand_id": case["strand_id"],
@@ -682,7 +690,7 @@ fn peer_claim_double_authorization_privacy_case(case: &Value, tally: &mut Tally)
                 "requester_device_id": requester.device,
                 "device_authorize_event_id": "ak:event:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ape",
                 "signed_at": signed_at,
-                "signature": {"kid": requester.method()?, "signature_algorithm": "Ed25519", "signature": "AA"},
+                "signature": {"verification_method": requester.method()?, "signature": "AA"},
             },
         });
         if let Some(allowed) = last_resort_allowed {
@@ -1291,7 +1299,6 @@ fn welcome_consume_ordering_case(case: &Value, tally: &mut Tally) -> Result<()> 
             effective_scope: arkret_wire::ScopeRef::realm(arkret_wire::RealmId::new(
                 FIXTURE_REALM.to_owned(),
             )?),
-            mls_group_id: realm_scope()?.canonical_mls_group_id()?,
             mls_epoch: 1,
             welcome_ref: welcome_ref.clone(),
             welcome_digest: arkret_wire::Hash::new(format!("sha256:{}", "22".repeat(32)))?,

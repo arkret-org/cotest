@@ -183,7 +183,7 @@ fn validate_aad_fields(
         "origin_device_id",
         "purpose",
         "schema",
-        "scheme",
+        "encryption_profile",
         "segment_count",
         "segment_index",
         "size_bytes",
@@ -198,14 +198,14 @@ fn validate_aad_fields(
         );
     }
     let nonce_prefix = record.encryption.nonce_prefix.as_deref();
-    if object.get("schema").and_then(Value::as_str) != Some(record.encryption.aad.schema.as_str())
-        || object.get("purpose").and_then(Value::as_str)
-            != Some(record.encryption.aad.purpose.as_str())
+    if object.get("schema").and_then(Value::as_str) != Some(record.aad().schema.as_str())
+        || object.get("purpose").and_then(Value::as_str) != Some(record.aad().purpose.as_str())
         || object.get("transfer_id").and_then(Value::as_str) != Some(record.transfer_id.as_str())
         || object.get("origin_device_id").and_then(Value::as_str)
             != Some(record.origin_device_id.as_str())
         || object.get("created_at").and_then(Value::as_str) != Some(record.created_at.as_str())
-        || object.get("scheme").and_then(Value::as_str) != Some(record.encryption.scheme.as_str())
+        || object.get("encryption_profile").and_then(Value::as_str)
+            != Some(record.encryption.scheme.as_str())
         || object.get("nonce_prefix").and_then(Value::as_str) != nonce_prefix
         || object.get("segment_index").and_then(Value::as_u64) != Some(u64::from(segment.index))
         || object.get("last_segment_flag").and_then(Value::as_u64)
@@ -268,6 +268,7 @@ pub fn run_file_transfer_stream_aead_byte_exact_vector() -> Result<()> {
 
     let sdk_ciphertext = file_transfer_aead::encrypt(
         &kat.record.encryption,
+        &kat.record.aad(),
         &kat.record.media_type,
         &plaintext,
         &key,

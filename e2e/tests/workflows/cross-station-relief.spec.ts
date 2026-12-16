@@ -138,7 +138,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
                 visit(body, 0);
               }
             }
-            if (index !== 0 || path !== "/_arkret/self/realm-state-snapshot/head" || response.status() !== 200) return;
+            if (index !== 0 || path !== "/_arkret/self/realm-state-snapshots/head/resolve" || response.status() !== 200) return;
             const body = await response.json().catch(() => undefined);
             const entries = body?.current_state_entries;
             if (!Array.isArray(entries)) return;
@@ -328,7 +328,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
       await carol.page.page.locator(".leave-realm-button").click();
       await carol.page.page.locator(".leave-realm-confirm-button").click();
     });
-    expect(left.payload).toMatchObject({ member_id: accountActorId(carol.user.id, "server3"), membership: "leave" });
+    expect(left.payload).toMatchObject({ member_actor_id: accountActorId(carol.user.id, "server3"), membership: "leave" });
     await expect(carol.page.page.locator(".realm-settings-content > .write-status")).toContainText(/^left /, { timeout: 120_000 });
     await alice.page.gotoTimelineRealm(realm);
     await expect.poll(() => {

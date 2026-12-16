@@ -6,9 +6,9 @@ use crate::harness::expect_json;
 
 const SCOPE: [&str; 4] = [
     "ak.peer.keys.keypackages.command.claim.v1",
-    "ak.peer.keys.keypackages.read.claim.v1",
+    "ak.peer.keys.keypackage_claim.read.resolve.v1",
     "ak.peer.events.command.submit.v1",
-    "ak.peer.strand.watch.read.current.v1",
+    "ak.peer.current_state.read.exact.v1",
 ];
 
 pub(crate) async fn await_source_claim(
@@ -103,7 +103,7 @@ pub(super) async fn run() -> Result<()> {
         let peer_event=crate::harness::heap_future(||super::peer_events::exercise(&destination.station,&source.station,&membership)).await?;
         let peer_watch=crate::harness::heap_future(||super::peer_watch::exercise(&source.station,&destination.station,&alice,&bob,&realm)).await?;
         let remote_mimi=crate::harness::heap_future(||super::mimi_message::exercise_cross_station_device(&source.station,&destination.station,&alice,&bob,&realm,None)).await?;
-        let bob_identity=bob.mls_identity()?;
+        let bob_identity=bob.mls_identity().await?;
         let material=bob_identity.key_package_record()?;
         let upload=bob_identity.signed_key_packages_upload_request(std::slice::from_ref(&material),bob.method.as_str())?;
         let uploaded:KeyPackagesUploadResponseBody=serde_json::from_value(expect_json(bob.client.post("/_arkret/self/keys/keypackages/upload").json(&upload),reqwest::StatusCode::OK).await?)?;
@@ -125,7 +125,7 @@ pub(super) async fn run() -> Result<()> {
         let typed:PeerKeyPackagesClaimQueryResponseBody=serde_json::from_value(recovered.clone())?;typed.validate_shape().map_err(anyhow::Error::msg)?;
         ensure!(typed.state==PeerKeyPackagesClaimQueryState::Claimed && json!(typed.claim_outcome)==json!(issued),"peer recovery split the real source's accepted material");
         let query=PeerKeyPackagesClaimQueryRequestBody {claim_request_id:request.claim_request_id.clone(),request_digest:arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&request)?)?};
-        let queried=peer(&destination.station,&source.station,"/_arkret/peer/keys/keypackages/claims/query",&query,None).await?;
+        let queried=peer(&destination.station,&source.station,"/_arkret/peer/keys/keypackage-claims/resolve",&query,None).await?;
         ensure!(queried==recovered,"native peer query changed its actual original");
         let database=destination.station.owned_database_url().context("native target claim ledger")?.to_owned();let id=request.claim_request_id.to_string();let source_id=source.station.service_id().to_string();let reference=material.keypackage_ref.to_string();
         let originals=tokio::task::spawn_blocking(move ||->Result<Value>{let mut db=postgres::Client::connect(&database,postgres::NoTls)?;let ledger:Value=db.query_one("SELECT to_jsonb(c) FROM peer_keypackage_claims c WHERE source_id=$1 AND claim_request_id=$2",&[&source_id,&id])?.get(0);let package:Value=db.query_one("SELECT to_jsonb(k) FROM mls_key_packages k WHERE keypackage_ref=$1",&[&reference])?.get(0);Ok(json!({"ledger":ledger,"package":package}))}).await??;

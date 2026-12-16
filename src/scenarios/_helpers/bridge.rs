@@ -5,8 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use arkret_models_collaboration::device_pairing::{
-    DevicePairingCode, DevicePairingNonce, DevicePairingRequestId, DevicePairingResolveRequestBody,
-    DevicePairingStageRequestBody, DevicePairingStageResponseBody, DevicePairingState,
+    DevicePairingCode, DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
     DevicePairingStatusRequestBody, DevicePairingStatusResponseBody,
 };
 use arkret_models_collaboration::session_grants::{
@@ -214,15 +213,15 @@ impl MockCoauthIntrospectionServer {
                 Router::with_path("_arkret/gate/account/session-grants/revoke").post(coauth_revoke),
             )
             .push(
+                Router::with_path("_arkret/gate/account/security-rotation-approvals")
+                    .post(mock_security_rotation_approval),
+            )
+            .push(
                 Router::with_path("_arkret/gate/account/recovery-policy-approvals")
                     .post(mock_recovery_policy_approval),
             );
         if pairing_enabled {
             router = router
-                .push(
-                    Router::with_path("_coauth/internal/device-pairing/stages")
-                        .post(mock_pairing_stage),
-                )
                 .push(
                     Router::with_path("_coauth/internal/device-pairing/resolutions")
                         .post(mock_pairing_resolve),
@@ -405,11 +404,11 @@ impl MockCoauthIntrospectionServer {
             .collect();
         let scope_details = json!({
             "controller_principal_id": authorization.accountable_principal_id,
-            "agent_key_authorization_ref": authorization_ref,
+            "agent_key_authorization_event_id": authorization_ref,
             "realm_ids": realm_ids, "strand_ids": strand_ids,
             "resources": {"realm_ids": realm_ids, "strand_ids": strand_ids},
             "constraints": {"allowed_tracks": [], "allowed_data_labels": allowed_labels, "allowed_endpoints": []},
-            "capability_grant_refs": [], "policy_refs": []
+            "capability_grant_ids": [], "policy_refs": []
         }).as_object().unwrap().clone();
         self.record(
             session_grant,
@@ -605,6 +604,15 @@ impl MockCoauthIntrospectionServer {
         self.channel.lock().expect("mock channel lock").clone()
     }
 
+    pub fn seed_ready_pairing(&self, id: DevicePairingRequestId, code: DevicePairingCode) {
+        self.pairing
+            .as_ref()
+            .expect("pairing enabled")
+            .lock()
+            .expect("mock pairing lock")
+            .staged
+            .push((id, code));
+    }
     pub fn pairing_calls(&self) -> Vec<&'static str> {
         self.pairing
             .as_ref()
@@ -621,56 +629,6 @@ fn pairing_channel_authorized(req: &Request, state: &CoauthIntrospectionState) -
         .get(salvo::http::header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value == format!("Bearer {}", state.internal_secret))
-}
-
-#[handler]
-async fn mock_pairing_stage(req: &mut Request, depot: &mut Depot, res: &mut Response) {
-    let state = depot
-        .get_typed::<CoauthIntrospectionState>()
-        .expect("mock AA state");
-    if !pairing_channel_authorized(req, state) || req.headers().get("idempotency-key").is_none() {
-        res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
-        return;
-    }
-    let Ok(_stage) = req.parse_json::<DevicePairingStageRequestBody>().await else {
-        res.status_code(salvo::http::StatusCode::BAD_REQUEST);
-        return;
-    };
-    let uuid = crate::scenarios::mls_lifecycle_live::fresh_uuid_v7();
-    let id = DevicePairingRequestId::new(format!("device_pairing_request:{uuid}"))
-        .expect("UUIDv7 pairing id");
-    let entropy = arkret_canonical::sha256_bytes(uuid.as_bytes());
-    let alphabet = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    let code = DevicePairingCode::new(
-        entropy[..8]
-            .iter()
-            .map(|byte| alphabet[usize::from(byte & 31)] as char)
-            .collect(),
-    )
-    .expect("closed pairing code");
-    let nonce = DevicePairingNonce::new(arkret_canonical::base64url_encode(entropy))
-        .expect("32-byte pairing nonce");
-    let host = req
-        .headers()
-        .get(salvo::http::header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    let outcome = DevicePairingStageResponseBody {
-        device_pairing_request_id: id.clone(),
-        pairing_code: code.clone(),
-        gate_audience_uri: format!("http://{host}"),
-        server_nonce: nonce,
-        expires_at: chrono::Utc::now() + chrono::Duration::minutes(10),
-    };
-    let mut ledger = state
-        .pairing
-        .as_ref()
-        .expect("pairing enabled")
-        .lock()
-        .expect("mock pairing lock");
-    ledger.calls.push("stage");
-    ledger.staged.push((id, code));
-    res.render(Json(outcome));
 }
 
 #[handler]
@@ -698,7 +656,7 @@ async fn mock_pairing_resolve(req: &mut Request, depot: &mut Depot, res: &mut Re
         .expect("mock pairing lock")
         .calls
         .push("resolve");
-    // A merely staged record is intentionally invisible until finalize.
+    // The test probes an unknown credential, which must not disclose a pairing.
     res.status_code(salvo::http::StatusCode::NOT_FOUND);
 }
 
@@ -731,7 +689,10 @@ async fn mock_pairing_status(req: &mut Request, depot: &mut Depot, res: &mut Res
         return;
     }
     res.render(Json(DevicePairingStatusResponseBody {
-        state: DevicePairingState::Staged,
+        candidate: None,
+        candidate_digest: None,
+        candidate_pop_signature: None,
+        state: DevicePairingState::ReadyForClaim,
         device_id: None,
         authorized_event_ref: None,
     }));
@@ -807,6 +768,126 @@ async fn coauth_revoke(req: &mut Request, depot: &mut Depot, res: &mut Response)
     })));
 }
 
+fn verify_approval_holder(
+    req: &Request,
+    depot: &Depot,
+) -> anyhow::Result<(
+    CoauthGrantBinding,
+    PolicyApprovalSource,
+    chrono::DateTime<chrono::Utc>,
+)> {
+    let state = depot
+        .get_typed::<CoauthIntrospectionState>()
+        .expect("mock issuer state");
+    let header = |name: &str| {
+        req.headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .with_context(|| format!("missing {name}"))
+    };
+    let token = header("authorization")?
+        .strip_prefix("DPoP ")
+        .context("DPoP grant required")?;
+    let htu = format!("http://{}{}", header("host")?, req.uri().path());
+    let now = chrono::Utc::now();
+    let verified = arkret_signatures::dpop::verify_dpop_proof(
+        &arkret_signatures::dpop::DpopVerificationRequest {
+            proof_jwt: header("dpop")?,
+            method: "POST",
+            htu: &htu,
+            access_token: Some(token),
+            now,
+            max_age: chrono::Duration::seconds(300),
+            max_future_skew: chrono::Duration::seconds(30),
+            expected_nonce: None,
+        },
+    )?;
+    let binding = state
+        .bindings
+        .lock()
+        .expect("mock issuer ledger lock")
+        .iter()
+        .find(|bound| {
+            bound.session_grant == token
+                && bound.cnf_jkt == verified.jkt
+                && bound.metadata.credential_class == SessionGrantCredentialClass::Standard
+                && !bound.revoked
+                && bound.metadata.not_before <= now
+                && bound.expires_at > now
+        })
+        .cloned()
+        .context("no exact live grant")?;
+    let source = state
+        .policy_sources
+        .lock()
+        .expect("policy source lock")
+        .get(&binding.account_id)
+        .cloned()
+        .context("no fixture PCR for this grant")?;
+
+    Ok((binding, source, now))
+}
+
+/// The mock ledger authenticates the same DPoP-bound Standard session for
+/// policy publication and rotation. Native scenarios use the real AA gate.
+#[handler]
+async fn mock_security_rotation_approval(req: &mut Request, depot: &mut Depot, res: &mut Response) {
+    use arkret_models_crypto::{SecurityRotationAaApproval, SecurityRotationApprovalRequestBody};
+    use ed25519_dalek::Signer as _;
+    let result = async {
+        let (binding, source, now) = verify_approval_holder(req, depot)?;
+        let now = arkret_canonical::normalize_timestamp_canonical(now);
+        let target: SecurityRotationApprovalRequestBody = req.parse_json().await?;
+        target.validate(now).map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(target.account_id() == &binding.account_id);
+        anyhow::ensure!(
+            binding.metadata.device_id.as_ref() == Some(target.authorizing_device_id())
+        );
+        // Every registered fixture device is an original generation-one device.
+        anyhow::ensure!(target.device_generation() == 1);
+        let issuer_id = binding.grant_ref.issuer_id;
+        let mut approval = SecurityRotationAaApproval {
+            request_intent_digest: target
+                .derive_request_intent_digest(&issuer_id)
+                .map_err(anyhow::Error::msg)?,
+            issuer_id,
+            station_id: binding.account_id.station_id.clone(),
+            account_id: binding.account_id,
+            authorizing_device_id: target.authorizing_device_id().clone(),
+            device_generation: target.device_generation(),
+            transaction_id: target.transaction_id().clone(),
+            prepared_plan_digest: target.prepared_plan_digest().clone(),
+            purpose: target.purpose(),
+            execution_window_expires_at: target.execution_window_expires_at(),
+            issued_at: now,
+            expires_at: (now + chrono::Duration::seconds(100)).min(binding.expires_at),
+            verification_method: source.verification_method,
+            signature: arkret_wire::Base64UrlString::new("A".repeat(86))
+                .map_err(anyhow::Error::msg)?,
+        };
+        let key = ed25519_dalek::SigningKey::from_bytes(
+            &crate::scenarios::identity_test_support::HARNESS_ACCOUNT_AUTHORITY_KEY_SEED,
+        );
+        approval.signature = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            key.sign(&approval.signing_bytes()?).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+        target.validate_response(&approval)?;
+        Ok::<_, anyhow::Error>(approval)
+    }
+    .await;
+    match result {
+        Ok(approval) => res.render(Json(approval)),
+        Err(error) => {
+            res.status_code(salvo::http::StatusCode::UNAUTHORIZED);
+            res.render(Json(arkret_wire::Problem::from_code(
+                arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+                error.to_string(),
+            )));
+        }
+    }
+}
+
 /// Supplies a test-only approval for rotation fixtures with an explicitly
 /// seeded Account and PCR. Live Coauth scenarios exercise real authentication.
 #[handler]
@@ -815,55 +896,8 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
         RecoveryPolicyApprovalCore, RecoveryPolicyApprovalRequestBody,
     };
     let result = async {
-        let state = depot
-            .get_typed::<CoauthIntrospectionState>()
-            .expect("mock issuer state");
-        let header = |name: &str| {
-            req.headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .with_context(|| format!("missing {name}"))
-        };
-        let token = header("authorization")?
-            .strip_prefix("DPoP ")
-            .context("DPoP grant required")?;
-        let htu = format!("http://{}{}", header("host")?, req.uri().path());
-        let now = chrono::Utc::now();
-        let verified = arkret_signatures::dpop::verify_dpop_proof(
-            &arkret_signatures::dpop::DpopVerificationRequest {
-                proof_jwt: header("dpop")?,
-                method: "POST",
-                htu: &htu,
-                access_token: Some(token),
-                now,
-                max_age: chrono::Duration::seconds(300),
-                max_future_skew: chrono::Duration::seconds(30),
-                expected_nonce: None,
-            },
-        )?;
-        let binding = state
-            .bindings
-            .lock()
-            .expect("mock issuer ledger lock")
-            .iter()
-            .find(|bound| {
-                bound.session_grant == token
-                    && bound.cnf_jkt == verified.jkt
-                    && bound.metadata.credential_class == SessionGrantCredentialClass::Standard
-                    && !bound.revoked
-                    && bound.metadata.not_before <= now
-                    && bound.expires_at > now
-            })
-            .cloned()
-            .context("no exact live grant")?;
+        let (binding, source, now) = verify_approval_holder(req, depot)?;
         let target: RecoveryPolicyApprovalRequestBody = req.parse_json().await?;
-        let source = state
-            .policy_sources
-            .lock()
-            .expect("policy source lock")
-            .get(&binding.account_id)
-            .cloned()
-            .context("no fixture PCR for this grant")?;
         anyhow::ensure!(source.realm_id == target.realm_id);
         let now = arkret_canonical::normalize_timestamp_canonical(now);
         let core = RecoveryPolicyApprovalCore {

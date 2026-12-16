@@ -169,30 +169,40 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     let mut observations = serde_json::Map::new();
 
     // ── 4. push route — declared `none` (service-local edge effect only) ───
-    let push_operation = "ak.edge.push.command.register_device.v1";
+    let push_operation = "ak.edge.push.device_registration.command.register.v1";
     let push_effect = declared_effect(&registry, push_operation, None)?;
     assert_eq!(
         push_effect,
-        DeclaredEffect::None,
-        "{push_operation} is expected to declare no durable Event effect"
+        DeclaredEffect::ActorPrivateEvent {
+            event_kind: "ak.device.push_route".into()
+        },
+        "{push_operation} must declare the private push-route Event"
     );
     let before = realm_event_kinds(&alice, &realm_id).await?;
     let response = alice
-        .post("/_arkret/edge/push/register-device")
-        .canonical_json(&arkret_models_integration::PushRegisterDeviceRequestBody {
-            request_id: arkret_wire::RequestId::new(format!(
-                "ak:request:{}",
-                uuid::Uuid::now_v7()
-            ))?,
-            device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,
-            push_gateway_url: "https://push.example/spotcheck".to_owned(),
-            push_key: arkret_models_integration::PushKey::new("cotest-spotcheck-key")
-                .map_err(anyhow::Error::msg)?,
-            platform: Some("web".to_owned()),
-            app_id: None,
-            display_name: None,
-            visible_notification_opt_in: false,
-        })?
+        .post("/_arkret/edge/push/device-registrations/register")
+        .canonical_json(
+            &alice
+                .signed_push_registration(
+                    arkret_models_integration::PushRegisterDeviceIntent {
+                        request_id: arkret_wire::RequestId::new(format!(
+                            "ak:request:{}",
+                            uuid::Uuid::now_v7()
+                        ))?,
+                        device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,
+                        push_gateway_url: "https://push.example/spotcheck".to_owned(),
+                        push_key: arkret_models_integration::PushKey::new("cotest-spotcheck-key")
+                            .map_err(anyhow::Error::msg)?,
+                        platform: Some("web".to_owned()),
+                        app_id: None,
+                        display_name: None,
+                        visible_notification_opt_in: Some(false),
+                    },
+                    &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
+                    0,
+                )
+                .await?,
+        )?
         .send()
         .await?;
     let push_status = response.status();
@@ -214,7 +224,7 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     let push_appended = appended_kinds(&before, &after);
     assert!(
         push_appended.is_empty(),
-        "{push_operation} declares no durable Event effect but the Realm log gained \
+        "{push_operation} must not append to the shared Realm log but it gained \
          {push_appended:?} ({push_status} {push_body})"
     );
     observations.insert(

@@ -485,7 +485,7 @@ fn active(
     key: &str,
     supersedes: Option<&str>,
 ) -> Result<PushRegistrationHandoffRequestBody> {
-    let mut v = json!({"registration_id":id,"push_target_id":TARGET_A,"device_id":DEVICE_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opt_in":false});
+    let mut v = json!({"registration_id":id,"push_target_id":TARGET_A,"device_id":DEVICE_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opted_in":false});
     if let Some(old) = supersedes {
         v["supersedes_registration_id"] = json!(old);
     }
@@ -502,7 +502,7 @@ fn variant(
     device: &str,
 ) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
-        json!({"registration_id":req.registration_id(),"push_target_id":target,"device_id":device,"state":"active","push_key":"unused","visible_notification_opt_in":false}),
+        json!({"registration_id":req.registration_id(),"push_target_id":target,"device_id":device,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
     )?)
 }
 fn core(value: &str) -> Result<DidCoreId> {

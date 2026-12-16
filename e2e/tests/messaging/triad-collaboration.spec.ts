@@ -124,7 +124,7 @@ test.describe("single-server triad collaboration", () => {
     const reviseEventId = String(revise?.event_id ?? "");
     expect(reviseEventId).toMatch(/^ak:event:/);
     const slot = (eventId: string) => {
-      const index = scan.commits.findIndex((commit) => commit.event_ref === eventId);
+      const index = scan.commits.findIndex((commit) => commit.event_id === eventId);
       expect(index, `Commit slot for ${eventId}`).toBeGreaterThanOrEqual(0);
       return scan.eventSlots[index];
     };
@@ -590,7 +590,7 @@ test.describe("single-server triad collaboration", () => {
           kind: "ak.member.state",
           payload: {
             realm_id: realmId,
-            member_id: accountActorId(bob.id),
+            member_actor_id: accountActorId(bob.id),
             membership: "leave",
             reason: "self_leave",
           },
@@ -631,7 +631,7 @@ test.describe("single-server triad collaboration", () => {
       const bobMemberEvents = eventsAfterLeave.filter(
         (event) =>
           eventKind(event) === "ak.member.state" &&
-          canonicalJson(eventPayload(event).member_id) ===
+          canonicalJson(eventPayload(event).member_actor_id) ===
             canonicalJson(accountActorId(bob.id)),
       );
       expect(eventPayload(bobMemberEvents[bobMemberEvents.length - 1])).toMatchObject({

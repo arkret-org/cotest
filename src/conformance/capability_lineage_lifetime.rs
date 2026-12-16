@@ -10,8 +10,9 @@ use arkret_models_collaboration::governance::grant_constraint::{
     GrantConstraintEffect, GrantConstraintKind, IssuerAuthorityRef,
 };
 use arkret_policy::grant_authority::{
-    AuthorityError, GrantAdmissionContext, GrantAdmissionSource, GrantWindow, current_sources,
-    moderation_dependency, validate_grant_admission, window_union_covers,
+    AuthorityError, GrantAdmissionContext, GrantAdmissionSource, GrantWindow,
+    current_sources_with_issuer_paths, moderation_dependency, validate_grant_admission,
+    window_union_covers,
 };
 use arkret_wire::{
     AccountId, ActorId, CapabilityActionId, EventId, GrantId, RealmId, StreamCommit,
@@ -204,8 +205,8 @@ fn lineage_commit(seed: u8, position: u64, time: DateTime<Utc>) -> StreamCommit 
     let mut value = json!({
         "stream_ref": {"kind": "realm", "realm_id": lineage_realm()},
         "stream_position": position,
-        "previous_commit_ref": StreamCommitId::from_digest([13; 32]),
-        "event_ref": event,
+        "previous_commit_id": StreamCommitId::from_digest([13; 32]),
+        "event_id": event,
         "governance_generation": "0",
         "authority_ref": event,
         "committed_at": timestamp,
@@ -281,7 +282,7 @@ fn run_lineage_case(name: &str, case: &Value) -> Result<()> {
             "id": GrantId::from_event_id(&commit.event_ref),
             "schema": "ak.schema.capability.v1",
             "realm_id": realm,
-            "issuer_id": actor,
+            "issuer_actor_id": actor,
             "subject": actor,
             "actions": [ADMISSION_ACTION],
             "resources": [target],
@@ -458,6 +459,7 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
     global_window.expires_at = Some(now + TimeDelta::minutes(120));
 
     let input = &case["input"];
+    let mut paths = BTreeMap::new();
     let mut rows = BTreeMap::new();
     for (rec_name, record) in records {
         let actor_ref = |field: &str| -> Result<ActorId> {
@@ -466,9 +468,12 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
                 .ok_or_else(|| anyhow!("path record {rec_name} missing {field}"))?;
             Ok(serde_json::from_value(basis["actors"][alias].clone())?)
         };
-        let mut rule = GrantConstraint::authority_control(3, true);
+        let rule = GrantConstraint::authority_control(3, true);
         if let Some(path) = input["declarations"].get(rec_name) {
-            rule.authority_path_ids = serde_json::from_value(path.clone())?;
+            paths.insert(
+                ids[rec_name.as_str()].clone(),
+                serde_json::from_value(path.clone())?,
+            );
         }
         let mut actions = vec![CapabilityActionId::CALL_RECORD.to_owned()];
         if !record["rights"]
@@ -497,7 +502,7 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
             "id": ids[rec_name.as_str()],
             "schema": "ak.schema.capability.v1",
             "realm_id": realm,
-            "issuer_id": actor_ref("issuer")?,
+            "issuer_actor_id": actor_ref("issuer")?,
             "subject": actor_ref("recipient")?,
             "actions": actions,
             "resources": [target],
@@ -513,13 +518,14 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
 
     let child_alias = required_str(input, "child")?;
     let terminal = &rows[&ids[child_alias]];
-    let result = current_sources(
+    let result = current_sources_with_issuer_paths(
         terminal,
         CapabilityActionId::CALL_RECORD,
         &target,
         &rows,
         now + TimeDelta::minutes(10),
         |source| source == &root_source,
+        &paths,
     );
     let outcome = match result {
         Ok(_) => "path_satisfied",

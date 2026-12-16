@@ -109,16 +109,34 @@ pub(crate) async fn prepare_native(
         &custody.device_signing_key.to_bytes(),
         0,
     )?;
+    let cert = garth::endpoint_auth::issue_recovery_generation(
+        &session.current_endpoint_auth_bundle,
+        garth::endpoint_auth::ReplacementAnchor {
+            device_id: custody.device_id.clone(),
+            signing_key: custody.device_signing_key.verifying_key().to_bytes(),
+            hpke_key: hpke.backup_hpke_public_key,
+            algorithms: vec!["Ed25519".into(), "HPKE-X25519-HKDF-SHA256-AES128GCM".into()],
+        },
+        now,
+        EndpointAuthorityMethod::RecoveryUnlock,
+        recovery_method.clone(),
+        &recovery_seed,
+        |bytes| Ok(custody.device_signing_key.sign(bytes).to_bytes().to_vec()),
+    )?;
+    ensure!(cert.device_generation == next && cert.account_id == session.account_id);
     let mut authorize = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert.clone()),
+        endpoint_capability_cert: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         device_id: custody.device_id.clone(),
-        device_public_key_did: nonempty(format!(
+        device_public_key_did: arkret_wire::DidKey::new(format!(
             "did:key:{}",
             arkret_canonical::ed25519_pubkey_to_did_key_multibase(
                 custody.device_signing_key.verifying_key().as_bytes()
             )
-        ))?,
+        ))
+        .map_err(anyhow::Error::msg)?,
         hpke_key: nonempty(hpke.backup_hpke_public_key_multikey.clone())?,
         algorithms: vec![
             nonempty("Ed25519")?,
@@ -133,6 +151,7 @@ pub(crate) async fn prepare_native(
         authorized_generation_ref: next,
         device_signature: SignatureMaterial::NonEmptyString(nonempty("AA")?),
         recovery_session_id: Some(session.recovery_session_id.clone()),
+        pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         applet_id: None,
     };
@@ -144,7 +163,7 @@ pub(crate) async fn prepare_native(
         .as_str(),
     )?);
     let reanchor = DeviceReanchorPayload {
-        account_id: session.account_id.clone(),
+        account_generation_cert: Some(cert),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
         recovery_policy_revision: session.policy_revision,
@@ -455,7 +474,7 @@ async fn prepare_word_policy(
     )
     .await?;
     let approval = approved.recovery_policy_approval.as_ref().context(
-        "ak.gate.account.command.issue_recovery_policy_approval.v1 returned no approval",
+        "ak.gate.account.recovery_policy_approval.command.issue.v1 returned no approval",
     )?;
     let target =
         arkret_wire::recovery_policy_approval::RecoveryPolicyApprovalRequestBody::for_event(
@@ -604,10 +623,7 @@ pub(super) async fn verify_recovery_generation_boundary(
     )?;
     let projection = client
         .sdk()
-        .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-            request_id: unique("ak:request:").parse()?,
-            account_id: current.completion.completion_attestation.account_id.clone(),
-        })
+        .current_principal(&current.completion.completion_attestation.account_id.clone())
         .await?;
     ensure!(
         projection.principal_control_realm_id == custody.pcr_realm_id,

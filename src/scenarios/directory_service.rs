@@ -130,11 +130,11 @@ fn assert_current_v1_registry_contract() -> Result<()> {
             binding_kind: BindingKind::HttpJson,
         },
         OperationBindingPair {
-            operation_id: ServiceOperationId::FindDirectoryReadResolveRealmV1,
+            operation_id: ServiceOperationId::FindDirectoryRealmReadResolveV1,
             binding_kind: BindingKind::HttpJson,
         },
         OperationBindingPair {
-            operation_id: ServiceOperationId::FindDirectoryReadSearchRealmsV1,
+            operation_id: ServiceOperationId::FindDirectoryRealmReadSearchV1,
             binding_kind: BindingKind::HttpJson,
         },
     ];
@@ -284,7 +284,7 @@ pub(crate) async fn verify_consent_discovery_exclusions() -> Result<()> {
 /// search succeeds and resolve reaches its blinded ordinary not-found path.
 async fn verify_public_queries(http: &Client, base_url: &str) -> Result<()> {
     let base = base_url.trim_end_matches('/');
-    let search_path = ServiceOperationId::FindDirectoryReadSearchRealmsV1
+    let search_path = ServiceOperationId::FindDirectoryRealmReadSearchV1
         .descriptor()
         .http_path;
     let response = http
@@ -299,7 +299,7 @@ async fn verify_public_queries(http: &Client, base_url: &str) -> Result<()> {
         .error_for_status()?;
     let _: DirectoryRealmSearchResponseBody = response.json().await?;
 
-    let resolve_path = ServiceOperationId::FindDirectoryReadResolveRealmV1
+    let resolve_path = ServiceOperationId::FindDirectoryRealmReadResolveV1
         .descriptor()
         .http_path;
     let probe = DirectoryResolveRealmRequestBody {

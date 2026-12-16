@@ -169,7 +169,7 @@ function recordBlobRanges(page: Page, reference: string): string[] {
   const ranges: string[] = [];
   page.on("request", request => {
     const url = new URL(request.url());
-    if (url.pathname === "/_arkret/self/blob/get" && url.searchParams.get("blob_ref") === reference) {
+    if (decodeURIComponent(url.pathname) === `/_arkret/self/blobs/${reference}`) {
       ranges.push(request.headers()["range"] ?? "missing");
     }
   });
@@ -226,7 +226,7 @@ test("encrypted attachment demand on reopening a committed file @fully-implement
     const bytes = Buffer.alloc(3 * 1024 * 1024 + 11, 0xa5);
     const file = testInfo.outputPath(filename);
     writeFileSync(file, bytes);
-    const upload = reader.page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/blob/upload" && response.status() === 200, {timeout: 90_000});
+    const upload = reader.page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/blobs/upload" && response.status() === 200, {timeout: 90_000});
     await reader.page.locator(".attachment-menu-button").click();
     const chooser = reader.page.waitForEvent("filechooser");
     await reader.page.locator("button.attachment-file-picker").click();
@@ -713,7 +713,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     await verifyImage();
 
     const base = colandBaseUrl();
-    const presignUrl = `${base}/_arkret/self/blob/presign`;
+    const presignUrl = `${base}/_arkret/self/blobs/presign`;
     const denied = await request.post(presignUrl, {headers: {...selfPathHeadersForDpopSession(aliceSession, "POST", presignUrl), "content-type": "application/json"},
       data: canonicalJson({blob_ref: before.blobRef, scope_ref: { kind: "realm", realm_id: realm }, purpose: "media_inline"})});
     expect(denied.status()).toBe(403);

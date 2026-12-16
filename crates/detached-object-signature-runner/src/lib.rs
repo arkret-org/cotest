@@ -11,7 +11,8 @@ use anyhow::{Context, Result, ensure};
 use arkret_canonical::base64url::{base64url_decode, base64url_encode};
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::{
-    detached_object_signed_digest, detached_object_signing_bytes, verify_detached_object_signature,
+    detached_object_context_digest, detached_object_signed_digest, detached_object_signing_bytes,
+    verify_detached_object_signature,
 };
 use arkret_wire::{Base64UrlString, DetachedObjectSignature, DetachedSignatureContext};
 use serde_json::Value;
@@ -97,10 +98,12 @@ fn unsigned_projection_from_host(case: &Value) -> Result<Value> {
 }
 
 fn other_context(context: DetachedSignatureContext) -> DetachedSignatureContext {
-    DetachedSignatureContext::ALL
-        .into_iter()
-        .find(|candidate| *candidate != context)
-        .expect("closed context enum has multiple values")
+    match context {
+        DetachedSignatureContext::RealmAuthorityCurrentAssertion => {
+            DetachedSignatureContext::ProjectHeadFreshness
+        }
+        _ => DetachedSignatureContext::RealmAuthorityCurrentAssertion,
+    }
 }
 
 pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureExecution> {
@@ -153,13 +156,28 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
                 .with_context(|| format!("{case_id} signature is not the production wire type"))?;
         let context: DetachedSignatureContext = serde_json::from_value(case["context"].clone())
             .with_context(|| format!("{case_id} has invalid context"))?;
-        let unsigned = unsigned_projection_from_host(case)?;
+        let host = unsigned_projection_from_host(case)?;
+        let mut unsigned = host.clone();
+        let self_id = match context {
+            DetachedSignatureContext::StreamCommit => Some("commit_id"),
+            DetachedSignatureContext::RealmAuthorityHandoffOld
+            | DetachedSignatureContext::RealmAuthorityHandoffNewAcceptance => Some("handoff_id"),
+            DetachedSignatureContext::RealmSnapshot => Some("snapshot_id"),
+            _ => None,
+        };
+        if let Some(member) = self_id {
+            ensure!(
+                unsigned.as_object_mut().unwrap().remove(member).is_some(),
+                "{case_id} missing content address"
+            );
+        }
         ensure!(
             unsigned == case["unsigned_projection"],
             "{case_id} host exclusion does not equal formal unsigned projection"
         );
 
-        let digest = detached_object_signed_digest(&unsigned)?;
+        let digest = detached_object_context_digest(&host, context)?;
+        ensure!(digest == detached_object_signed_digest(&unsigned)?);
         ensure!(digest.as_str() == case["expected_signed_digest"]);
         let unsigned_bytes = arkret_canonical::canonical::canonical_json_bytes(&unsigned)?;
         ensure!(
@@ -200,7 +218,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         ensure!(case["authority_basis"]["public_key_base64url"] == case["public_key_base64url"]);
 
         let key = public_key(case)?;
-        verify_detached_object_signature(&signature, &unsigned, context, &key)
+        verify_detached_object_signature(&signature, &host, context, &key)
             .with_context(|| format!("{case_id} KAT failed production verification"))?;
         let mut accepted_sink = BTreeMap::new();
         ensure!(
@@ -210,7 +228,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         );
         let accepted_state = accepted_sink.clone();
 
-        let mut mutated_body = unsigned.clone();
+        let mut mutated_body = host.clone();
         mutated_body
             .as_object_mut()
             .context("unsigned projection is not an object")?
@@ -219,13 +237,18 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
             .expect_err("body mutation passed detached signature verification")
             .to_string();
         ensure!(
-            body_error.contains("detached object signature is invalid"),
+            match self_id {
+                Some(member) => body_error.contains(&format!(
+                    "invalid detached object {member}: expected the canonical content address"
+                )),
+                None => body_error.contains("detached object signature is invalid"),
+            },
             "{case_id} body mutation hit the wrong branch: {body_error}"
         );
         ensure!(accepted_sink == accepted_state);
 
         let context_error =
-            verify_detached_object_signature(&signature, &unsigned, other_context(context), &key)
+            verify_detached_object_signature(&signature, &host, other_context(context), &key)
                 .expect_err("foreign expected context passed detached signature verification")
                 .to_string();
         ensure!(
@@ -238,7 +261,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         bad_signature.signature =
             Base64UrlString::new(base64url_encode([0_u8; 64])).map_err(anyhow::Error::msg)?;
         let signature_error =
-            verify_detached_object_signature(&bad_signature, &unsigned, context, &key)
+            verify_detached_object_signature(&bad_signature, &host, context, &key)
                 .expect_err("invalid Ed25519 signature passed detached signature verification")
                 .to_string();
         ensure!(

@@ -63,11 +63,6 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         .build()?;
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).context("native Device stage nonce")?;
-    let stage: DevicePairingStageRequestBody = serde_json::from_value(json!({
-        "new_device_public_key": {"kty":"OKP","kid":device_id,"algorithm":"Ed25519","key":arkret_canonical::base64url_encode(key.verifying_key().to_bytes())},
-        "client_nonce":arkret_canonical::base64url_encode(nonce),
-    }))?;
-    let staged = public.device_pairing_stage(&stage).await?;
     let authorization = provisioning::authorize_with_current_account(
         &deployment.http,
         deployment.coauth.base_url(),
@@ -84,34 +79,32 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         &founder.did,
     )
     .await?;
-    let target: DevicePairingTargetProof = serde_json::from_value(
+    let create: DevicePairingCreateRequestBody = serde_json::from_value(
         cotest_test_support::wire::device_pairing_target_proof(json!({
-            "account_id":deployment.account,"stage_request":stage,"stage_outcome":staged,
+            "account_id":deployment.account,"device_id":device_id,"client_nonce":arkret_canonical::base64url_encode(nonce),
+            "gate_audience_uri":deployment.coauth.base_url().trim_end_matches('/'),
             "device_signing_seed_b64url":identity.seed_b64url,
             "hpke_public_key_b64url":arkret_canonical::base64url_encode(hpke.backup_hpke_public_key),
         }))?,
     )?;
-    let finalized: DevicePairingFinalizeResponseBody = post(
+    let target = create.target_proof.clone();
+    let staged: DevicePairingCreateResponseBody = post(
         deployment,
-        "/_arkret/gate/account/device-pairing/finalizations",
-        "ak.gate.account.command.finalize_device_pairing.v1",
+        "/_arkret/gate/account/device-pairings",
+        "ak.gate.account.device_pairing.command.create.v1",
         &handoff.account_handoff_grant,
         &key,
-        &DevicePairingFinalizeRequestBody {
-            device_pairing_request_id: staged.device_pairing_request_id.clone(),
-            pairing_code: staged.pairing_code.clone(),
-            target_proof: target.clone(),
-        },
+        &create,
     )
     .await?;
-    ensure!(finalized.state == DevicePairingState::ReadyForClaim);
+    ensure!(staged.state == DevicePairingState::ReadyForClaim);
     let ClientSession::Canonical { grant, signing_key } = deployment.controller.session() else {
         anyhow::bail!("native Device approval requires the real issuer grant");
     };
     let claimed: DevicePairingCodeClaimResponseBody = post(
         deployment,
-        "/_arkret/gate/account/device-pairing/code-claims",
-        "ak.gate.account.read.claim_device_pairing_code.v1",
+        "/_arkret/gate/account/device-pairings/claim-code",
+        "ak.gate.account.device_pairing.command.claim_code.v1",
         grant,
         signing_key,
         &DevicePairingCodeClaimRequestBody {
@@ -138,22 +131,33 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         .filter(|row| row["account_id"] == json!(deployment.account))
         .collect::<Vec<_>>();
     ensure!(rows.len() == 1);
-    let generation = rows[0]["generation_state"]["current_device_generation_ref"]
+    let generation = rows[0]["generation_state"]["current_device_generation"]
         .as_u64()
         .filter(|value| *value >= 1)
         .context("accepted native generation")?;
+    let holder_key = signing_key.clone();
+    let gate = arkret_http_client::Client::builder(deployment.coauth.base_url().parse()?)
+        .allow_insecure_localhost()
+        .http_client(deployment.http.clone())
+        .auth(arkret_http_client::Auth::Dpop(
+            arkret_http_client::DpopAuth::with_dpop_token(grant.clone(), move |r| {
+                garth::session::dpop::build_http_dpop_proof(r, &holder_key)
+                    .map_err(|e| arkret_http_client::Error::Protocol(e.to_string()))
+            }),
+        ))
+        .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::device_pairing_approval(json!({
+        cotest_test_support::wire::exchange_pairing_candidate(deployment.http.clone(),&gate,&public,json!({
             "bootstrap":claimed.bootstrap,"target_proof":target,"approving_account_id":deployment.account,
             "approving_did":founder.did,"approving_device_id":founder.device_id,
             "approving_signing_seed_b64url":arkret_canonical::base64url_encode(founder.device_signing_key.to_bytes()),
-            "principal_control_realm_id":founder.pcr_realm_id,"authorized_generation_ref":generation,
-        }))?,
+            "principal_control_realm_id":founder.pcr_realm_id,"authorized_device_generation":generation,
+        }),&identity.seed_b64url).await?,
     )?;
     let paired: AccountDevicePairResponseBody = post(
         deployment,
-        "/_arkret/gate/account/device-pair",
-        arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_DEVICE_V1,
+        "/_arkret/gate/account/device-pairings/approve",
+        arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_APPROVE_V1,
         grant,
         signing_key,
         &deployment.controller.verify_publication(approval.clone())?,
@@ -195,7 +199,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let issued: SessionGrantResponseBody = post(
         deployment,
         "/_arkret/gate/account/session-grants",
-        "ak.gate.account.command.issue_session_grant.v1",
+        "ak.gate.account.session_grant.command.issue.v1",
         &handoff.account_handoff_grant,
         &key,
         &request,

@@ -203,13 +203,12 @@ async fn prepare_invitation_with_plaintext(
         expires_at: envelope.expires_at,
         proof: CallInvitationProof {
             verification_method: context.caller.method.to_string(),
-            jws: String::new(),
+            signature: String::new(),
         },
     };
-    invitation.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
-        &context.caller.key,
-        &invitation.signature_input()?,
-    )?;
+    invitation.proof.signature = arkret_canonical::base64url_encode(
+        ed25519_dalek::Signer::sign(&context.caller.key, &invitation.signature_input()?).to_bytes(),
+    );
     invitation.validate_for_envelope(&envelope)?;
     Ok(CallInvitationSendRequestBody {
         invitation,
@@ -223,7 +222,7 @@ async fn send(context: &ConsentCallContext, request: &CallInvitationSendRequestB
             context
                 .caller
                 .client
-                .post("/_arkret/self/rtc/invitation")
+                .post("/_arkret/self/rtc/invitations")
                 .json(request),
             StatusCode::OK,
         )
@@ -281,7 +280,10 @@ async fn exchange(
 ) -> Result<CallMediaTokenExchangeResponseBody> {
     Ok(serde_json::from_value(
         expect_json(
-            holder.client.post("/_arkret/self/rtc/token").json(request),
+            holder
+                .client
+                .post("/_arkret/self/rtc/media-tokens/issue")
+                .json(request),
             StatusCode::OK,
         )
         .await?,
@@ -292,7 +294,7 @@ async fn install_media(context: &ConsentCallContext, kind: &str, connect: &str) 
     let value: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
         serde_json::from_value(serde_json::json!({
             "service_id":context.stations.server(1).service_id(),"foci":[{"focus_id":"consent-focus","focus_kind":kind,
-            "token_endpoint":context.stations.server(1).url("/_arkret/self/rtc/token"),"connect_url":connect}],
+            "token_endpoint":context.stations.server(1).url("/_arkret/self/rtc/media-tokens/issue"),"connect_url":connect}],
             "default_call_mode":"sfu","allowed_call_modes":["sfu"]
         }))?;
     value.validate()?;
@@ -471,7 +473,7 @@ async fn reject_token(
     let before = private_release_state(context).await?;
     let response = holder
         .client
-        .post("/_arkret/self/rtc/token")
+        .post("/_arkret/self/rtc/media-tokens/issue")
         .json(request)
         .send()
         .await?;
@@ -557,7 +559,7 @@ fn voluntary(
         nonce: arkret_canonical::base64url_encode([sequence; 32]),
         proof: CallVoluntaryJoinProof {
             verification_method: holder.method.to_string(),
-            jws: String::new(),
+            signature: String::new(),
         },
     });
     let input =
@@ -567,7 +569,9 @@ fn voluntary(
     let CallMediaJoinContext::Voluntary(intent) = &mut request.join_context else {
         unreachable!()
     };
-    intent.proof.jws = arkret_signatures::sign_ed25519_detached_jws(&holder.key, &input)?;
+    intent.proof.signature = arkret_canonical::base64url_encode(
+        ed25519_dalek::Signer::sign(&holder.key, &input).to_bytes(),
+    );
     Ok(request)
 }
 
@@ -765,17 +769,9 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     );
     let exact_revoke = revoke(&context.holder, &voice_grant).await?;
     let revoke_footprint = consent_commit_count(&context).await?;
-    let replayed: ConsentView = serde_json::from_value(
-        expect_json(
-            context
-                .holder
-                .client
-                .post("/_arkret/self/consent/results/replace")
-                .json(&EventAdmissionSubmission::new(exact_revoke)),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let replayed: ConsentView =
+        super::consent_set::replay(&context.holder, EventAdmissionSubmission::new(exact_revoke))
+            .await?;
     ensure!(
         replayed.permission_scopes.is_empty(),
         "exact Revoke retry lost original outcome"
@@ -807,17 +803,9 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     let voluntary_outcome = exchange(&context.holder, &voluntary).await?;
     verify_token(&context, &voluntary, &voluntary_outcome).await?;
     reject_token(&context, &context.holder, &voluntary).await?;
-    let retried: ConsentView = serde_json::from_value(
-        expect_json(
-            context
-                .holder
-                .client
-                .post("/_arkret/self/consent/results/replace")
-                .json(&EventAdmissionSubmission::new(voice_event)),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let retried: ConsentView =
+        super::consent_set::replay(&context.holder, EventAdmissionSubmission::new(voice_event))
+            .await?;
     ensure!(
         retried == voice_grant.view,
         "exact grant replay changed its original result"
@@ -1455,10 +1443,7 @@ async fn relation_mutations(
                 invited.envelope.proof.audience = Some(arkret_wire::Audience::Single(
                     context.stations.server(2).service_id().to_string(),
                 ));
-                invited.envelope.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
-                    &context.caller.key,
-                    &invited.envelope.proof_binding_bytes()?,
-                )?;
+                cotest::harness::attach_signal_proof(&mut invited.envelope, &context.caller.key);
                 invited.invitation.envelope_digest = canonical_request_digest(&invited.envelope)?;
             }
             9 => {
@@ -1472,10 +1457,13 @@ async fn relation_mutations(
             _ => unreachable!(),
         }
         if let CallMediaJoinContext::Invitation(invited) = &mut changed.join_context {
-            invited.invitation.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
-                &context.caller.key,
-                &invited.invitation.signature_input()?,
-            )?;
+            invited.invitation.proof.signature = arkret_canonical::base64url_encode(
+                ed25519_dalek::Signer::sign(
+                    &context.caller.key,
+                    &invited.invitation.signature_input()?,
+                )
+                .to_bytes(),
+            );
         }
         reject_token(context, &context.holder, &changed).await?;
     }
@@ -1925,7 +1913,7 @@ fn arm_emission(
 ) -> Result<std::path::PathBuf> {
     let selected = vec![(
         request.invitation.holder_account_id.clone(),
-        request.envelope.proof.envelope_digest.clone(),
+        request.envelope.envelope_digest()?,
     )];
     let pause = path.with_extension("0.pause");
     for suffix in ["reached.json", "outcome.json", "skip"] {

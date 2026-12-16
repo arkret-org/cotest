@@ -17,15 +17,15 @@ pub(crate) fn seal(
         event.kind == arkret_wire::EventKind::MessageCreate
             && event.scope_ref == basis.effective_scope
     );
-    let context = ContentContext {
-        root_context: basis.clone(),
+    let context = arkret_models_crypto::ContentKdfContext {
         root_ref: root.root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret_wire::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer,
         content_key_salt: crypto::fresh_content_key_salt()?,
-    };
+    }
+    .resolve(basis.clone())?;
     let key = crypto::derive_content_key(&root.root_base64url, &context)?;
     let commitment = crypto::content_key_commitment(&context, &key)?;
     let protection = ContentProtection {
@@ -53,11 +53,11 @@ pub(crate) fn seal(
     let encrypted = serde_json::to_value(EncryptedEnvelope {
         version: "1.0".into(),
         content_type: "application/vnd.arkret.message+json".into(),
-        encryption_scheme: context.encryption_scheme,
+        encryption_scheme: context.encryption_scheme.clone(),
         encryption_context: EncryptedEnvelopeEncryptionContext::EpochContent {
             epoch: basis.epoch,
             group_state_ref: basis.group_state_ref.clone(),
-            content_key_salt: context.content_key_salt,
+            content_key_salt: context.content_key_salt.clone(),
             root_ref: root.root_ref.clone(),
             key_commitment: commitment,
             protection,

@@ -32,7 +32,6 @@ use arkret_models_collaboration::events_payloads::consent::{
 use arkret_models_collaboration::governance::invite_addressing::{
     IntroductionEvidence, InviteAddress, InviteReceivePolicy, SelfInviteDispatchRequestBody,
 };
-use arkret_models_identity::ServiceResolutionCarrier;
 use arkret_models_identity::account::{AccountDataEntry, AccountDataPage};
 use arkret_wire::{
     AccountDataKey, AccountId, ActorId, ConsentScope, EventAdmissionSubmission, InviteReceiveAction,
@@ -73,6 +72,7 @@ pub(crate) struct DispatchedInvite {
 
 #[derive(Debug)]
 pub(crate) struct PreparedInvite {
+    pub(crate) event_id: arkret_wire::EventId,
     pub(crate) request: SelfInviteDispatchRequestBody,
     #[allow(dead_code)]
     pub(crate) invite_id: InviteId,
@@ -156,21 +156,18 @@ pub(crate) async fn prepare_invite_with_evidence(
         .await?;
     let event_id = crate::harness::submitted_event_id(&accepted)?;
     let service_id = DidCoreId::new(holder.service_id().to_owned())?;
-    let service_resolution = ServiceResolutionCarrier::Inline {
-        inline: holder.sdk().open_service_resolution(&service_id).await?,
-    };
     let request = SelfInviteDispatchRequestBody {
         schema: arkret_wire::SchemaId::INVITE_DELIVERY_REQUEST_V1.to_owned(),
-        invite_event_id: event_id.clone(),
+        invite_id: Some(InviteId::from_event_id(&event_id)),
+        signed_invite_event: None,
         invite_address: InviteAddress::station(
             DidCoreId::new(actor_core_id(&holder.actor)?)?,
             service_id,
-            service_resolution,
         ),
         introduction_evidence: evidence,
-        idempotency_key: event_id.to_string(),
     };
     Ok(PreparedInvite {
+        event_id: event_id.clone(),
         request,
         invite_id: InviteId::from_event_id(&event_id),
     })
@@ -183,6 +180,7 @@ pub(crate) async fn dispatch_explicit_invite(
     let outcome = expect_json(
         inviter
             .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", prepared.invite_id.as_str())
             .json(&prepared.request),
         StatusCode::OK,
     )
@@ -450,7 +448,7 @@ pub(crate) async fn read_consent_set(
     let outcome = holder.sdk().consent_current_read(&request).await?;
     holder.verify_consent_current_read(&request, &outcome)?;
     let mut bad_proof = outcome.clone();
-    bad_proof.proof.jws.clear();
+    bad_proof.proof.signature.clear();
     ensure!(
         holder
             .verify_consent_current_read(&request, &bad_proof)
@@ -704,7 +702,7 @@ pub async fn cross_station_invite_notification_uses_account_data() -> Result<()>
         .await?;
     let client = &holder.controller;
     for path in [
-        "/_arkret/self/consent/results/replace",
+        "/_arkret/self/consents/replace",
         "/_arkret/self/account/profile",
         "/_arkret/self/authz/check",
     ] {
@@ -976,7 +974,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     )
     .await?;
     let listed: ConsentPage = serde_json::from_value(
-        expect_json(holder.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
+        expect_json(holder.get("/_arkret/self/consents"), StatusCode::OK).await?,
     )?;
     ensure!(
         listed.consents == vec![granted.clone()],
@@ -988,7 +986,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         "signed exact-peer Consent read differs from the accepted revision"
     );
     let peer_list: ConsentPage = serde_json::from_value(
-        expect_json(inviter.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
+        expect_json(inviter.get("/_arkret/self/consents"), StatusCode::OK).await?,
     )?;
     ensure!(
         peer_list.consents.is_empty(),
@@ -1071,7 +1069,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         "exact old grant replay lost the original result"
     );
     let current: ConsentPage = serde_json::from_value(
-        expect_json(holder.get("/_arkret/self/consent/results"), StatusCode::OK).await?,
+        expect_json(holder.get("/_arkret/self/consents"), StatusCode::OK).await?,
     )?;
     ensure!(
         current.consents == vec![revoked],
@@ -1341,7 +1339,7 @@ async fn generic_consent_opaque_timings(
             "ak:device:01904100-0000-7000-8000-0000000000e3",
         )
         .await?;
-    let mut requests = [
+    let requests = [
         prepare_invite_with_evidence(
             revoked,
             holder,
@@ -1363,12 +1361,13 @@ async fn generic_consent_opaque_timings(
     let mut samples = [Vec::new(), Vec::new()];
     for sample in 0..26 {
         for class in [sample % 2, 1 - sample % 2] {
-            requests[class].idempotency_key = format!("consent-opaque-{class}-{sample}");
+            let key = format!("consent-opaque-{class}-{sample}");
             let client = if class == 0 { revoked } else { &never };
             // Compare complete HTTP exchanges, excluding client DPoP/DTO
             // work and the harness's validation and evidence writes.
             let request = client
                 .post("/_arkret/self/invites/dispatch")
+                .header("idempotency-key", key)
                 .json(&requests[class]);
             let response = crate::harness::expect_response(request, StatusCode::OK).await?;
             let elapsed = response.http_elapsed().as_secs_f64();

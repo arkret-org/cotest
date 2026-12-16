@@ -4,7 +4,7 @@ use arkret_models_collaboration::consent_operations::ConsentView;
 use arkret_models_collaboration::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
-use arkret_wire::{ActorId, ConsentScope, Event, EventAdmissionSubmission, EventKind};
+use arkret_wire::{ActorId, ConsentScope, Event, EventKind};
 use cotest::scenarios::mls_lifecycle_live::Member;
 
 pub(super) fn permission(scope: ConsentScope) -> ConsentPermission {
@@ -75,18 +75,14 @@ async fn submit(holder: &Member, payload: ConsentReplacePayload) -> Result<(Cons
         .author_event(
             principal.pcr_realm_id.as_str(),
             EventKind::ConsentReplace.as_str(),
-            serde_json::to_value(payload)?,
+            serde_json::to_value(&payload)?,
         )
         .await?;
-    let view = serde_json::from_value(
-        cotest::harness::expect_json(
-            holder
-                .client
-                .post("/_arkret/self/consent/results/replace")
-                .json(&EventAdmissionSubmission::new(event.clone())),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let view = cotest::scenarios::consent_call_context::submit_and_read_consent(
+        &holder.client,
+        &event,
+        &payload.peer,
+    )
+    .await?;
     Ok((view, event))
 }

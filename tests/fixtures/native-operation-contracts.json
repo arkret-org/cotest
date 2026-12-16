@@ -108,39 +108,11 @@
   },
   "operations": [
     {
-      "operation_id": "ak.edge.applet.command.transaction.v1",
-      "native_case": "applet_managed_configuration"
-    },
-    {
-      "operation_id": "ak.edge.push.command.apply_registration.v1",
-      "native_case": "push_gateway"
-    },
-    {
       "operation_id": "ak.edge.push.command.notify.v1",
       "native_case": "push_gateway"
     },
     {
-      "operation_id": "ak.gate.account.command.abandon_identity_creation.v1",
-      "native_case": "identity_reservations"
-    },
-    {
-      "operation_id": "ak.gate.account.command.finalize_device_pairing.v1",
-      "native_case": "account_device_pairing"
-    },
-    {
-      "operation_id": "ak.gate.account.command.issue_recovery_completion_grant.v1",
-      "native_case": "account_policy_recovery"
-    },
-    {
-      "operation_id": "ak.gate.account.command.issue_session_grant.v1",
-      "native_case": "account_device_sessions"
-    },
-    {
       "operation_id": "ak.gate.account.command.logout.v1",
-      "native_case": "account_device_sessions"
-    },
-    {
-      "operation_id": "ak.gate.account.command.refresh_session_grant.v1",
       "native_case": "account_device_sessions"
     },
     {
@@ -148,52 +120,8 @@
       "native_case": "account_identity_creation"
     },
     {
-      "operation_id": "ak.gate.account.command.request_erasure.v1",
-      "native_case": "account_erasure_status"
-    },
-    {
-      "operation_id": "ak.gate.account.exchange.create_handoff.v1",
-      "native_case": "account_identity_creation"
-    },
-    {
-      "operation_id": "ak.gate.account.read.claim_device_pairing_code.v1",
-      "native_case": "account_device_pairing"
-    },
-    {
       "operation_id": "ak.gate.account.read.onboarding.v1",
       "native_case": "account_identity_creation"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.notify.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.proxy_download.v1",
-      "native_case": "mimi_proxy_download"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.request_consent.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.submit_message.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.update_consent.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.command.update_room.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.exchange.request_key_material.v1",
-      "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.open.mimi.read.identifiers.v1",
-      "native_case": "mls_interop"
     },
     {
       "operation_id": "ak.peer.account_status.command.submit.v1",
@@ -202,10 +130,6 @@
     {
       "operation_id": "ak.peer.account_status.read.resolve.v1",
       "native_case": "account_erasure_status"
-    },
-    {
-      "operation_id": "ak.peer.contacts.command.submit.v1",
-      "native_case": "peer_contacts"
     },
     {
       "operation_id": "ak.peer.erasure_receipt.command.submit.v1",
@@ -228,24 +152,8 @@
       "native_case": "peer_keypackage_claims"
     },
     {
-      "operation_id": "ak.peer.keys.keypackages.read.claim.v1",
-      "native_case": "peer_keypackage_claims"
-    },
-    {
       "operation_id": "ak.peer.keys.read.lookup.v1",
       "native_case": "mls_interop"
-    },
-    {
-      "operation_id": "ak.peer.mls.read.claim_finality.v1",
-      "native_case": null
-    },
-    {
-      "operation_id": "ak.self.keys.keypackages.read.disposal.v1",
-      "native_case": null
-    },
-    {
-      "operation_id": "ak.self.mls.command.issue_join_receipt.v1",
-      "native_case": null
     },
     {
       "operation_id": "ak.peer.realm_authority.command.handoff.v1",
@@ -264,19 +172,11 @@
       "native_case": "mls_interop"
     },
     {
-      "operation_id": "ak.root.identity.command.submit_did_operation.v1",
-      "native_case": "identity_reservations"
-    },
-    {
       "operation_id": "ak.root.identity.organization_registration.command.ensure.v1",
       "native_case": "organization_registrations"
     },
     {
       "operation_id": "ak.root.identity.organization_registration.command.prepare.v1",
-      "native_case": "organization_registrations"
-    },
-    {
-      "operation_id": "ak.root.identity.organization_registration.command.refresh.v1",
       "native_case": "organization_registrations"
     },
     {
@@ -292,19 +192,11 @@
       "native_case": "account_policy_recovery"
     },
     {
-      "operation_id": "ak.self.recovery_session.command.submit_proof.v1",
-      "native_case": "account_policy_recovery"
-    },
-    {
       "operation_id": "ak.self.recovery_session.resource.get.v1",
       "native_case": "account_policy_recovery"
     },
     {
       "operation_id": "ak.root.identity.service_registration.command.ensure.v1",
-      "native_case": "service_registrations"
-    },
-    {
-      "operation_id": "ak.root.identity.service_registration.resource.get.v1",
       "native_case": "service_registrations"
     },
     {
@@ -320,47 +212,19 @@
       "native_case": "applet_installations"
     },
     {
-      "operation_id": "ak.self.applet.install.command.prepare.v1",
-      "native_case": "applet_installations"
-    },
-    {
-      "operation_id": "ak.self.applet.revoke.command.preview.v1",
-      "native_case": "applet_installations"
-    },
-    {
       "operation_id": "ak.self.blob.command.presign.v1",
       "native_case": "blob_presign"
-    },
-    {
-      "operation_id": "ak.self.call.media.exchange.issue_token.v1",
-      "native_case": "mls_interop"
     },
     {
       "operation_id": "ak.self.events.command.submit.v1",
       "native_case": "account_consent"
     },
     {
-      "operation_id": "ak.peer.call.media.exchange.issue_token.v1",
-      "native_case": null
-    },
-    {
       "operation_id": "ak.self.consent.command.request.v1",
       "native_case": "account_consent"
     },
     {
-      "operation_id": "ak.self.keys.backups.command.issue_delete_challenge.v1",
-      "native_case": "account_private_storage"
-    },
-    {
-      "operation_id": "ak.self.keys.backups.command.issue_unlock_challenge.v1",
-      "native_case": "account_private_storage"
-    },
-    {
       "operation_id": "ak.self.keys.backups.command.unlock.v1",
-      "native_case": "account_private_storage"
-    },
-    {
-      "operation_id": "ak.self.keys.backups.command.delete.v1",
       "native_case": "account_private_storage"
     },
     {
@@ -376,10 +240,6 @@
       "native_case": "mls_interop"
     },
     {
-      "operation_id": "ak.self.keys.keypackages.read.claim.v1",
-      "native_case": "mls_interop"
-    },
-    {
       "operation_id": "ak.self.security_transaction.command.continue.v1",
       "native_case": "account_security_rotation"
     },
@@ -392,23 +252,11 @@
       "native_case": "account_policy_recovery"
     },
     {
-      "operation_id": "ak.self.applet.bot.command.prepare.v1",
-      "native_case": "applet_managed_configuration"
-    },
-    {
-      "operation_id": "ak.self.applet.authority.read.material.v1",
-      "native_case": "applet_installations"
-    },
-    {
       "operation_id": "ak.self.call.invitation.command.send.v1",
       "native_case": "call_invitation"
     },
     {
       "operation_id": "ak.peer.call.invitation.command.relay.v1",
-      "native_case": "call_invitation"
-    },
-    {
-      "operation_id": "ak.peer.call.invitation.read.admission.v1",
       "native_case": "call_invitation"
     },
     {
@@ -428,10 +276,6 @@
       "native_case": "peer_consent"
     },
     {
-      "operation_id": "ak.peer.consent.command.publish_effects.v1",
-      "native_case": "peer_consent"
-    },
-    {
       "operation_id": "ak.self.applet.configuration.command.submit.v1",
       "native_case": "applet_managed_configuration"
     },
@@ -444,16 +288,188 @@
       "native_case": "applet_managed_configuration"
     },
     {
-      "operation_id": "ak.self.mls.command.reconcile_recovery_scope.v1",
-      "native_case": null
-    },
-    {
-      "operation_id": "ak.peer.mls.command.reconcile_recovery_scope.v1",
-      "native_case": null
-    },
-    {
       "operation_id": "ak.self.mls.content_recovery.resource.get.v1",
       "native_case": null
+    },
+    {
+      "operation_id": "ak.edge.applet.authority_material.read.resolve.v1",
+      "native_case": "applet_installations"
+    },
+    {
+      "operation_id": "ak.edge.applet.ghost.read.resolve.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.edge.applet.transaction.command.submit.v1",
+      "native_case": "applet_managed_configuration"
+    },
+    {
+      "operation_id": "ak.edge.push.registration.command.apply.v1",
+      "native_case": "push_gateway"
+    },
+    {
+      "operation_id": "ak.gate.account.authentication_handoff.exchange.create.v1",
+      "native_case": "account_identity_creation"
+    },
+    {
+      "operation_id": "ak.gate.account.device_pairing.command.claim_code.v1",
+      "native_case": "account_device_pairing"
+    },
+    {
+      "operation_id": "ak.gate.account.device_pairing.command.confirm.v1",
+      "native_case": "account_device_pairing"
+    },
+    {
+      "operation_id": "ak.gate.account.device_pairing.command.create.v1",
+      "native_case": "account_device_pairing"
+    },
+    {
+      "operation_id": "ak.gate.account.device_pairing.command.propose.v1",
+      "native_case": "account_device_pairing"
+    },
+    {
+      "operation_id": "ak.gate.account.erasure_request.command.create.v1",
+      "native_case": "account_erasure_status"
+    },
+    {
+      "operation_id": "ak.gate.account.identity_creation.command.abandon.v1",
+      "native_case": "identity_reservations"
+    },
+    {
+      "operation_id": "ak.gate.account.recovery_completion_grant.command.issue.v1",
+      "native_case": "account_policy_recovery"
+    },
+    {
+      "operation_id": "ak.gate.account.recovery_policy_approval.command.issue.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.gate.account.session_grant.command.issue.v1",
+      "native_case": "account_device_sessions"
+    },
+    {
+      "operation_id": "ak.gate.account.session_grant.command.refresh.v1",
+      "native_case": "account_device_sessions"
+    },
+    {
+      "operation_id": "ak.open.mimi.identifier.read.lookup.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.call.invitation_admission.read.resolve.v1",
+      "native_case": "call_invitation"
+    },
+    {
+      "operation_id": "ak.peer.call.media_token.exchange.issue.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.peer.consent.effect.command.publish.v1",
+      "native_case": "peer_consent"
+    },
+    {
+      "operation_id": "ak.peer.contact.command.submit.v1",
+      "native_case": "peer_contacts"
+    },
+    {
+      "operation_id": "ak.peer.current_state.read.exact.v1",
+      "native_case": "peer_keypackage_claims"
+    },
+    {
+      "operation_id": "ak.peer.keys.keypackage_claim.read.resolve.v1",
+      "native_case": "peer_keypackage_claims"
+    },
+    {
+      "operation_id": "ak.peer.mimi.consent.command.request.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mimi.consent.command.update.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mimi.key_material.exchange.request.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mimi.media.command.proxy_download.v1",
+      "native_case": "mimi_proxy_download"
+    },
+    {
+      "operation_id": "ak.peer.mimi.message.command.submit.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mimi.strand.command.notify.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mimi.strand.command.update.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.peer.mls.claim_finality.read.resolve.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.peer.mls.recovery_scope.command.reconcile.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.root.identity.did_operation.command.submit.v1",
+      "native_case": "identity_reservations"
+    },
+    {
+      "operation_id": "ak.root.identity.service_registration.read.resolve.v1",
+      "native_case": "service_registrations"
+    },
+    {
+      "operation_id": "ak.self.applet.install.read.preview.v1",
+      "native_case": "applet_installations"
+    },
+    {
+      "operation_id": "ak.self.applet.revoke.read.preview.v1",
+      "native_case": "applet_installations"
+    },
+    {
+      "operation_id": "ak.self.call.media_token.exchange.issue.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.self.current_state.read.exact.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.self.keys.backup.delete_challenge.command.issue.v1",
+      "native_case": "account_private_storage"
+    },
+    {
+      "operation_id": "ak.self.keys.backup.unlock_challenge.command.issue.v1",
+      "native_case": "account_private_storage"
+    },
+    {
+      "operation_id": "ak.self.keys.backups.command.erase.v1",
+      "native_case": "account_private_storage"
+    },
+    {
+      "operation_id": "ak.self.keys.keypackage_claim.read.resolve.v1",
+      "native_case": "mls_interop"
+    },
+    {
+      "operation_id": "ak.self.keys.keypackage_disposal.read.resolve.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.mls.join_receipt.command.issue.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.mls.recovery_scope.command.reconcile.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.recovery_session.proof.command.submit.v1",
+      "native_case": "account_policy_recovery"
     }
   ]
 }

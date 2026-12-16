@@ -1,9 +1,8 @@
 //! A fixed Account Station survives independent DID hosting relocation.
 use anyhow::{Context, Result, ensure};
 use arkret_models_identity::{
-    CurrentPrincipalRequestBody, CurrentPrincipalResponseBody, DidOperationSubmitRequestBody,
-    PrincipalResolutionAuditEvidence, PrincipalResolutionAuditRequestBody,
-    PrincipalResolutionUpdatePayload, ResolutionCommitment,
+    CurrentPrincipalResponseBody, DidOperationSubmitRequestBody, PrincipalResolutionAuditEvidence,
+    PrincipalResolutionAuditRequestBody, PrincipalResolutionUpdatePayload, ResolutionCommitment,
 };
 use arkret_signatures::webvh::{
     PrincipalRotationInput, WebvhRelocationInput, prepare_principal_portability_update,
@@ -15,8 +14,7 @@ use serde_json::{Value, json};
 
 use crate::harness::{
     ArkretServer, CanonicalJsonBody, TestActorClient, event_envelope_for_device, expect_api_error,
-    expect_json, message_create_text_payload, next_typed_id,
-    refresh_typed_event_proof_with_signing_seed,
+    expect_json, message_create_text_payload, refresh_typed_event_proof_with_signing_seed,
 };
 use crate::scenarios::identity_test_support::{
     actor_did_for_service_did, prepared_test_principal_inception,
@@ -34,7 +32,7 @@ async fn publish(server: &ArkretServer, body: &DidOperationSubmitRequestBody) ->
     let outcome = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/root/identity/submit-did-operation"))
+            .post(server.url("/_arkret/root/identity/did-operations"))
             .canonical_json(body)?,
         StatusCode::OK,
     )
@@ -54,7 +52,7 @@ async fn audit(
 ) -> Result<PrincipalResolutionAuditEvidence> {
     let result = expect_json(
         client
-            .post("/_arkret/self/identity/resolution-audit/query")
+            .post("/_arkret/self/identity/resolution-audits/list")
             .canonical_json(&PrincipalResolutionAuditRequestBody {
                 account_id: account.clone(),
                 max_predecessor_event_count: Some(depth),
@@ -274,34 +272,28 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         "exact PCR replay: {duplicate}"
     );
     let bounded = audit(&member, &account, 0, None).await?;
-    ensure!(
-        !bounded.history_complete
-            && bounded.next_audit_cursor.as_ref() == Some(&first.event.event_id)
-    );
+    ensure!(bounded.next_audit_cursor.as_ref() == Some(&first.event.event_id));
     ensure!(
         bounded.predecessor_resolution_events.is_empty()
             && bounded.method_history_evidence.is_some()
     );
     let full = audit(&member, &account, 256, None).await?;
     ensure!(
-        full.history_complete && full.predecessor_resolution_events == vec![first.event.clone()]
+        full.next_audit_cursor.is_none()
+            && full.predecessor_resolution_events == vec![first.event.clone()]
     );
     let exclusive = audit(&member, &account, 1, Some(first.event.event_id.clone())).await?;
-    ensure!(exclusive.history_complete && exclusive.predecessor_resolution_events.is_empty());
-    let request = CurrentPrincipalRequestBody {
-        request_id: next_typed_id("request").parse()?,
-        account_id: account.clone(),
-    };
+    ensure!(
+        exclusive.next_audit_cursor.is_none() && exclusive.predecessor_resolution_events.is_empty()
+    );
     let current = expect_json(
-        member
-            .post("/_arkret/self/account/current-principal")
-            .canonical_json(&request)?,
+        member.get("/_arkret/self/account/current-principal"),
         StatusCode::OK,
     )
     .await?;
     ensure!(current.get("method_history_evidence").is_none());
     let current: CurrentPrincipalResponseBody = serde_json::from_value(current)?;
-    current.validate_for_request(&request)?;
+    current.validate_for_request(&account)?;
     ensure!(
         current.resolution_projection.did.as_str() == target
             && current.principal_control_realm_id == principal.pcr_realm_id
@@ -339,14 +331,18 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         )
         .await?;
     ensure!(other.principal.as_ref().unwrap().core_id != principal.core_id);
-    expect_api_error(
-        other
-            .post("/_arkret/self/account/current-principal")
-            .canonical_json(&request)?,
-        StatusCode::NOT_FOUND,
-        "not_found",
-    )
-    .await?;
+    let other_current: CurrentPrincipalResponseBody = serde_json::from_value(
+        expect_json(
+            other.get("/_arkret/self/account/current-principal"),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    other_current.validate_for_request(&arkret_wire::AccountId::new(
+        other.principal.as_ref().unwrap().core_id.clone(),
+        account_station.clone(),
+    ))?;
+    ensure!(other_current.validate_for_request(&account).is_err());
     let mut forged = event_envelope_for_device(
         &other.actor,
         &other.device_id,

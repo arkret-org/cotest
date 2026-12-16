@@ -1,8 +1,4 @@
-// Standard Contact, Direct Conversation, and invite protocol helpers.
-// Contact prepare uses the exact peer and request Event reference from the
-// Station's pending projection. The Station resolves its retained acceptance
-// evidence; clients sign the returned draft with their registered Event signer.
-
+import { endpointInput } from "./coland-api/mls";
 import { createHash } from "node:crypto";
 import {
   expect,
@@ -26,12 +22,10 @@ import {
   principalControlRealmForId,
   principalControlRootAuthorizationRefForId,
   registeredEventSigningSeedB64url,
-  registeredEventVerificationMethod,
   retypeEventDerivedId,
   refreshEventEnvelopeProof,
-  signPreparedEventDraft,
+  trustDomainFromServiceId,
   type SignedEvent,
-  signWithRegisteredEventSigner,
   signedEventEnvelope,
   sha256CanonicalJson,
   submitPeerInviteDeliveryApi,
@@ -46,13 +40,12 @@ import type { JointUser } from "./users";
 import { replaceConsentScopeApi } from "./consent-api";
 import type {
   ContactPeer, ContactView, ContactOperationResponseBody,
-  ContactRequestBody, ContactRespondRequestBody, ContactRejectRequestBody,
-  ContactTombstoneRequestBody, KeyPackagesUploadResponseBody,
+  ContactRequestBody, ContactPrestateResponseBody,
+  KeyPackagesUploadResponseBody,
 } from "./generated/spec-wire-objects";
 
 // The extra names below are harness projections, derived from formal wire DTOs.
 type ContactState = ContactView["state"];
-type ContactRequestPrepare = Extract<ContactRequestBody, { phase: "prepare" }>;
 type ContactScope = ContactView["granted_to_peer_scopes"][number];
 type ContactTestProjection = Omit<ContactView, "peer"> & {
   peer: string;
@@ -61,14 +54,13 @@ type ContactTestProjection = Omit<ContactView, "peer"> & {
   granted_to_me: ContactScope[];
 };
 type ContactRequestSummary = {
-  request_event_ref: string;
-  request_acceptance_receipt: Extract<ContactOperationResponseBody, { status: "accepted"; operation_kind: "request" }>["request_acceptance_receipt"];
+  request_event_id: string;
+  acceptance_receipt_digest: string;
   state: ContactState;
 };
 type ContactResponseSummary = {
-  response_event_ref: string;
-  acceptance_receipt: Extract<ContactOperationResponseBody, { status: "accepted"; operation_kind: "response" }>["normal_response_acceptance_receipt"]
-    | Extract<ContactOperationResponseBody, { status: "accepted"; operation_kind: "reject" }>["reject_acceptance_receipt"];
+  response_event_id: string;
+  acceptance_receipt_digest: string;
   state: ContactState;
 };
 type ContactTombstoneSummary = { tombstone_event_ref: string; state: "tombstoned" };
@@ -81,33 +73,29 @@ function contactScopes(scopes: string[]): ContactScope[] {
   return [...new Set(scopes)].sort((a, b) => order.indexOf(a as ContactScope) - order.indexOf(b as ContactScope)) as ContactScope[];
 }
 
-type PreparedContact = Extract<ContactOperationResponseBody, { status: "prepared" }>;
-function signContactDraft(
-  prepared: ContactOperationResponseBody, operationId: string,
-  resultKind: PreparedContact["operation_kind"], expectedKind: string,
-  actor: ReturnType<typeof accountActorId>, peer: ContactPeer,
-): { prepared: PreparedContact; signedEvent: SignedEvent } {
-  if (prepared.status !== "prepared" || prepared.operation_kind !== resultKind || prepared.contact_operation_id !== operationId) {
-    throw new Error(`Contact prepare did not return its exact operation and branch: ${JSON.stringify(prepared)}`);
-  }
-  expect(Date.parse(prepared.expires_at)).toBeGreaterThan(Date.now());
-  const bytes = Buffer.from(prepared.event_draft.unsigned_event_base64url, "base64url").toString("utf8");
-  const draft = JSON.parse(bytes) as Omit<SignedEvent, "event_id" | "producer_proof">;
-  expect(canonicalJson(draft)).toBe(bytes);
-  expect(`sha256:${sha256CanonicalJson(draft)}`).toBe(prepared.event_draft.event_digest);
-  expect(draft.kind).toBe(expectedKind);
-  expect(draft.actor_id).toEqual(actor);
-  expect(draft.scope_ref).toEqual({
-    kind: "realm",
-    realm_id: principalControlRealmForId(actor.account_id.principal_id),
-  });
-  expect(draft.payload.peer).toEqual(peer);
-  const signedEvent = signPreparedEventDraft(draft);
-  expect(signedEvent.producer_proof.event_digest).toBe(prepared.event_draft.event_digest);
-  return { prepared, signedEvent };
+function contactDigest(label: string, value: unknown) {
+  return `sha256:${createHash("sha256").update(label + "\n").update(canonicalJson(value)).digest("hex")}`;
 }
 
-
+async function contactBasis(request: APIRequestContext, token: string, peer: ContactPeer, server?: ColandKey) {
+  const url = `${colandBaseUrl(server)}/_arkret/self/contacts/prestate/resolve`;
+  const trust_domain = trustDomainFromServiceId(colandServiceId(server));
+  const actor = accountActorId(await currentActorIdApi(request, token, {server}), server);
+  const state = await expectJsonOk<ContactPrestateResponseBody>(await request.post(url, {
+    headers: authHeaders(token, "POST", url), data: { trust_domain, peer },
+  }), "resolve exact Contact prestate");
+  expect(state.peer).toEqual(peer);
+  expect(state.trust_domain).toBe(trust_domain);
+  const head = state.own_direction_head;
+  if ((state.state === "never_written") !== !head) throw new Error("ambiguous Contact direction head");
+  const first = head?.first_round_id ?? state.active_relationship?.first_round_id ?? state.closed_fact?.first_round_id;
+  const payload = {
+    peer, trust_domain_id: trust_domain, version: (head?.version ?? 0) + 1,
+    ...(head ? { predecessor_event_id: head.head_event_id } : {}),
+    ...(first ? { initial_contact_round_id: first } : {}),
+  };
+  return { state, payload, actorId: actor, realmId: principalControlRealmForId(actor.account_id.principal_id) };
+}
 
 // invite-addressing.md §5.1: `disclosed_outcome` is a closed two-value enum
 // (`delivered | blocked`). Quarantine MUST NOT be disclosed at all — it is
@@ -136,7 +124,7 @@ export async function grantInviteConsentArkret(
 
 // contact-and-direct-conversation.md §2: a temporary admission failure is
 // not a durable outcome. Replay the same commit, including its signed Event
-// and reservation; only the HTTP authentication proof is refreshed.
+// and idempotency key; only the HTTP authentication proof is refreshed.
 const contactCommitRetries = new Map<string, number[]>();
 
 async function submitContactCommit(
@@ -144,6 +132,7 @@ async function submitContactCommit(
   token: string,
   url: string,
   body: Record<string, unknown>,
+  key = uuidV7(),
 ): Promise<APIResponse> {
   const submission = canonicalJson(body);
   const event = body.signed_event as Record<string, unknown>;
@@ -153,6 +142,7 @@ async function submitContactCommit(
     const response = await request.post(url, {
       headers: {
         ...authHeaders(token, "POST", url),
+        "Idempotency-Key": key,
         "content-type": "application/json",
       },
       data: submission,
@@ -202,57 +192,23 @@ export async function requestContactArkret(
      * `explicit_address`, so callers exercising a real federation delivery
      * should pass a locator (or another allow-listed evidence kind).
      */
-    introductionEvidence?: ContactRequestPrepare["introduction_evidence"];
+    introductionEvidence?: ContactRequestBody["introduction_evidence"];
   },
 ): Promise<{ outcome: ContactRequestSummary; response: APIResponse }> {
-  const nonce = uuidV7();
-  const operationId = `ak:operation:contact.request.${nonce}`;
-  const idempotencyKey = opts.idempotencyKey ?? nonce;
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/request`;
-  const prepareBody: ContactRequestPrepare = {
-    phase: "prepare",
-    contact_operation_id: operationId,
-    idempotency_key: idempotencyKey,
-    peer: { kind: "human", account_id: accountActorId(target, opts.server, opts.recipientServiceId).account_id },
-    granted_to_peer_scopes: contactScopes(opts.requestedScopes),
-    introduction_evidence: opts.introductionEvidence ?? {
-      kind: "same_station",
-    },
-    ...(opts.message !== undefined ? { message: opts.message } : {}),
-  };
-  const preparedResponse = await request.post(url, {
-    headers: {
-      ...authHeaders(token, "POST", url),
-      "content-type": "application/json",
-    },
-    data: canonicalJson(prepareBody),
-  });
-  const actor = accountActorId(await currentActorIdApi(request, token, opts), opts.server);
-  const { prepared, signedEvent } = signContactDraft(
-    await expectJsonOk<ContactOperationResponseBody>(preparedResponse, `prepare contact request -> ${target}`),
-    operationId, "request", "ak.contact.requested", actor, prepareBody.peer,
-  );
-  expect((signedEvent.payload as Record<string, unknown>).granted_to_peer_scopes).toEqual(prepareBody.granted_to_peer_scopes);
-  const response = await submitContactCommit(request, token, url, {
-    phase: "commit",
-    contact_operation_id: operationId,
-    idempotency_key: `contact-commit:${operationId}`,
-    reservation_handle: prepared.reservation_handle,
-    signed_event: signedEvent,
-  });
-  const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `contact request -> ${target}`);
-  if (accepted.status !== "accepted" || accepted.operation_kind !== "request" || accepted.contact_operation_id !== operationId) {
-    throw new Error(`Contact request was not accepted for its exact operation: ${JSON.stringify(accepted)}`);
-  }
-  expect(accepted.request_acceptance_receipt.core.request_event_ref).toBe(signedEvent.event_id);
-  expect(accepted.request_acceptance_receipt.core.holder).toEqual({ kind: "human", account_id: actor.account_id });
-  expect(accepted.request_acceptance_receipt.core.peer).toEqual(prepareBody.peer);
-  const outcome: ContactRequestSummary = {
-    request_event_ref:
-      accepted.request_acceptance_receipt.core.request_event_ref,
-    request_acceptance_receipt: accepted.request_acceptance_receipt,
-    state: "pending_outgoing",
-  };
+  const peer = { kind: "human" as const, account_id: accountActorId(target, opts.server, opts.recipientServiceId).account_id };
+  const {actorId, realmId, payload} = await contactBasis(request,token,peer,opts.server);
+  const introduction_evidence = opts.introductionEvidence ?? {kind:"same_station"};
+  const signed_event = signedEventEnvelope({actorId, realmId, kind:"ak.contact.requested", payload:{
+    ...payload, granted_to_peer_scopes:contactScopes(opts.requestedScopes),
+    introduction_evidence_digest: contactDigest("ak.contact.introduction-evidence.v1",introduction_evidence),
+    ...(opts.message !== undefined ? {message:opts.message} : {}),
+  }});
+  const response = await submitContactCommit(request,token,url,{signed_event,introduction_evidence},opts.idempotencyKey);
+  const accepted = await expectJsonOk<ContactOperationResponseBody>(response, "contact request");
+  if(accepted.status!=="accepted" || accepted.operation_kind!=="request") throw new Error("Contact request not accepted");
+  expect(accepted.acceptance_receipt_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  const outcome:ContactRequestSummary = {request_event_id:signed_event.event_id,acceptance_receipt_digest:accepted.acceptance_receipt_digest,state:"pending_outgoing"};
   return { outcome, response };
 }
 
@@ -268,7 +224,7 @@ export async function resolvePrincipalLocator(
   subjectId: string,
   server: ColandKey,
   sessionToken: string,
-): Promise<Extract<ContactRequestPrepare["introduction_evidence"], { kind: "locator_ref" }>["principal_locator"]> {
+): Promise<Extract<ContactRequestBody["introduction_evidence"], { kind: "locator_ref" }>["principal_locator"]> {
   const issueUrl = `${colandBaseUrl(server)}/_arkret/self/invite-locators`;
   const issue = await request.post(issueUrl, {
     headers: {
@@ -287,7 +243,7 @@ export async function resolvePrincipalLocator(
       data: canonicalJson({ locator_token: issued.locator_token }),
     },
   );
-  const locator = await expectJsonOk<Extract<ContactRequestPrepare["introduction_evidence"], { kind: "locator_ref" }>["principal_locator"]>(
+  const locator = await expectJsonOk<Extract<ContactRequestBody["introduction_evidence"], { kind: "locator_ref" }>["principal_locator"]>(
     response,
     `resolve principal locator for ${subjectId}`,
   );
@@ -317,7 +273,7 @@ export async function respondContactArkret(
         const matches = rows.filter(
           (candidate) =>
             candidate.peer === opts.requesterId &&
-            candidate.request_event_ref === opts.requestId &&
+            candidate.request_event_id === opts.requestId &&
             (!opts.requesterServiceId ||
               (candidate.peerIdentity.kind === "human" &&
                 candidate.peerIdentity.account_id.station_id ===
@@ -336,53 +292,32 @@ export async function respondContactArkret(
       },
     )
     .toBe(true);
-  if (!row || row.state !== "pending_incoming" || !row.request_event_ref) {
+  if (!row || row.state !== "pending_incoming" || !row.request_event_id) {
     throw new Error(`contact ${opts.requesterId} exposes no pending incoming request`);
   }
-  const nonce = uuidV7();
-  const operationId = `ak:operation:contact.${opts.action}.${nonce}`;
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/${opts.action === "accept" ? "respond" : "reject"}`;
-  const common = {
-    phase: "prepare" as const, contact_operation_id: operationId, idempotency_key: nonce,
-    peer: row.peerIdentity, request_event_ref: row.request_event_ref,
-  };
-  const prepareBody: ContactRespondRequestBody | ContactRejectRequestBody = opts.action === "accept"
-    ? { ...common, granted_to_peer_scopes: contactScopes(opts.grantedScopes ?? []) }
-    : { ...common, action: "reject" };
-  const preparedResponse = await request.post(url, {
-    headers: {
-      ...authHeaders(token, "POST", url),
-      "content-type": "application/json",
-    },
-    data: canonicalJson(prepareBody),
-  });
-  const resultKind = opts.action === "accept" ? "response" : "reject";
-  const actor = accountActorId(await currentActorIdApi(request, token, opts), opts.server);
-  const { prepared, signedEvent } = signContactDraft(
-    await expectJsonOk<ContactOperationResponseBody>(preparedResponse, `prepare contact ${opts.action} <- ${opts.requesterId}`),
-    operationId, resultKind, opts.action === "accept" ? "ak.contact.accepted" : "ak.contact.rejected",
-    actor, row.peerIdentity,
-  );
-  expect((signedEvent.payload as Record<string, unknown>).request_event_ref).toBe(row.request_event_ref);
-  const response = await submitContactCommit(request, token, url, {
-    phase: "commit",
-    contact_operation_id: operationId,
-    idempotency_key: `contact-commit:${operationId}`,
-    reservation_handle: prepared.reservation_handle,
-    signed_event: signedEvent,
-  });
-  const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `contact respond ${opts.action} <- ${opts.requesterId}`);
-  if (accepted.status !== "accepted" || accepted.contact_operation_id !== operationId ||
-      (accepted.operation_kind !== "response" && accepted.operation_kind !== "reject") || accepted.operation_kind !== resultKind) {
-    throw new Error(`Contact response was not accepted for its exact operation and branch: ${JSON.stringify(accepted)}`);
+  const accepting = opts.action==="accept";
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/${accepting ? "respond" : "reject"}`;
+  const {actorId,realmId,payload,state}=await contactBasis(request,token,row.peerIdentity,opts.server);
+  const incoming=state.inbound_pending_request;
+  if (!incoming || incoming.request_event_id !== row.request_event_id) throw new Error("pending Contact request changed");
+  const binding={request_event_id:incoming.request_event_id,request_acceptance_receipt_digest:incoming.acceptance_receipt_digest};
+  const peer = row.peerIdentity.kind==="human" ? {kind:"account",account_id:row.peerIdentity.account_id} : row.peerIdentity.actor_id;
+  const sorted_pair_member_ids=[actorId,peer].sort((a,b)=>Buffer.compare(Buffer.from(canonicalJson(a)),Buffer.from(canonicalJson(b))));
+  const signed_event=signedEventEnvelope({actorId,realmId,kind:accepting?"ak.contact.accepted":"ak.contact.rejected",
+    payload:{...payload,...binding,...(accepting?{
+      contact_round_id:contactDigest("ak.contact.round.v1",{kind:"normal",sorted_pair_member_ids,...binding}),
+      granted_to_peer_scopes:contactScopes(opts.grantedScopes ?? [])
+    }:{})}});
+  const response=await submitContactCommit(request,token,url,{signed_event});
+  const accepted=await expectJsonOk<ContactOperationResponseBody>(response,"contact response");
+  if(accepted.status!=="accepted" || (accepted.operation_kind!=="response" && accepted.operation_kind!=="reject") ||
+     (accepted.operation_kind==="response")!==accepting) throw new Error("wrong Contact response branch");
+  if(accepted.operation_kind==="response"){
+    expect(accepted.head_event_id).toBe(signed_event.event_id);
+    expect(accepted.version).toBe(payload.version);
   }
-  const receipt = accepted.operation_kind === "response"
-    ? accepted.normal_response_acceptance_receipt : accepted.reject_acceptance_receipt;
-  const eventRef = accepted.operation_kind === "response"
-    ? accepted.normal_response_acceptance_receipt.response_event_ref : accepted.reject_acceptance_receipt.reject_event_ref;
-  expect(eventRef).toBe(signedEvent.event_id);
-  return { response_event_ref: eventRef, acceptance_receipt: receipt,
-    state: accepted.operation_kind === "response" ? "accepted" : "rejected" };
+  expect(accepted.acceptance_receipt_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+  return {response_event_id:signed_event.event_id,acceptance_receipt_digest:accepted.acceptance_receipt_digest,state:accepting?"accepted":"rejected"};
 }
 
 async function listContactsArkret(
@@ -436,10 +371,9 @@ export async function tombstoneContactArkret(
   token: string,
   contact: string,
   opts: {
-    blockPeer?: boolean;
     // Cross-PS addressing (spec contact-and-direct-conversation.md §4.1): the
     // peer's home service DID so coland federates the `ak.contact.tombstone`
-    // fact to the peer's Station via `ak.peer.contacts.command.submit.v1`.
+    // fact to the peer's Station via `ak.peer.contact.command.submit.v1`.
     peerServiceId?: string;
     server?: ColandKey;
   } = {},
@@ -450,53 +384,17 @@ export async function tombstoneContactArkret(
   if (!row) {
     throw new Error(`contact ${contact} is unavailable for tombstone`);
   }
-  const next = row.next_prepare_input;
-  const contactRoundId = String(next?.contact_round_id ?? "");
-  const version = Number(next?.version ?? 0);
-  const predecessorEventRef = String(next?.predecessor_event_ref ?? "");
-  if (
-    !contactRoundId ||
-    version < 2 ||
-    !predecessorEventRef.startsWith("ak:event:")
-  ) {
-    throw new Error(`contact ${contact} omits its tombstone lineage`);
-  }
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/contacts/tombstone`;
-  const nonce = uuidV7();
-  const operationId = `ak:operation:contact.tombstone.${nonce}`;
-  const prepareBody: Extract<ContactTombstoneRequestBody, { phase: "prepare" }> = {
-    phase: "prepare", contact_operation_id: operationId, idempotency_key: nonce,
-    peer: row.peerIdentity, contact_round_id: contactRoundId, version,
-    predecessor_event_ref: predecessorEventRef, block_peer: opts.blockPeer ?? false,
-  };
-  const preparedResponse = await request.post(url, {
-    headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
-    data: canonicalJson(prepareBody),
-  });
-  const actor = accountActorId(await currentActorIdApi(request, token, opts), opts.server);
-  const { prepared, signedEvent } = signContactDraft(
-    await expectJsonOk<ContactOperationResponseBody>(preparedResponse, `prepare tombstone contact ${contact}`),
-    operationId, "tombstone", "ak.contact.tombstone", actor, row.peerIdentity,
-  );
-  const payload = signedEvent.payload as Record<string, unknown>;
-  expect(payload.contact_round_id).toBe(contactRoundId);
-  expect(payload.version).toBe(version);
-  expect(payload.predecessor_event_ref).toBe(predecessorEventRef);
-  const response = await submitContactCommit(request, token, url, {
-    phase: "commit",
-    contact_operation_id: operationId,
-    idempotency_key: `contact-commit:${operationId}`,
-    reservation_handle: prepared.reservation_handle,
-    signed_event: signedEvent,
-  });
-  const accepted = await expectJsonOk<ContactOperationResponseBody>(response, `tombstone contact ${contact}`);
-  if (accepted.status !== "accepted" || accepted.operation_kind !== "tombstone" || accepted.contact_operation_id !== operationId) {
-    throw new Error(`Contact tombstone was not accepted for its exact operation: ${JSON.stringify(accepted)}`);
-  }
-  expect(accepted.lineage.event_ref).toBe(signedEvent.event_id);
-  expect(accepted.lineage.peer).toEqual(row.peerIdentity);
-  expect(accepted.lineage.contact_round_id).toBe(contactRoundId);
-  return { tombstone_event_ref: accepted.lineage.event_ref, state: "tombstoned" };
+  const {actorId,realmId,payload,state}=await contactBasis(request,token,row.peerIdentity,opts.server);
+  if(state.state!=="active" || !state.active_relationship || !payload.predecessor_event_id || !payload.initial_contact_round_id) throw new Error("missing active Contact lineage");
+  const signed_event=signedEventEnvelope({actorId,realmId,kind:"ak.contact.tombstone",payload:{
+    ...payload,contact_round_id:state.active_relationship.current_round_id,
+  }});
+  const response=await submitContactCommit(request,token,`${colandBaseUrl(opts.server)}/_arkret/self/contacts/tombstone`,{signed_event});
+  const accepted=await expectJsonOk<ContactOperationResponseBody>(response,"tombstone Contact");
+  if(accepted.status!=="accepted" || accepted.operation_kind!=="tombstone")throw new Error("Contact tombstone not accepted");
+  expect(accepted.head_event_id).toBe(signed_event.event_id);
+  expect(accepted.version).toBe(payload.version);
+  return {tombstone_event_ref:accepted.head_event_id,state:"tombstoned"};
 }
 
 async function uploadDirectConversationKeyPackage(
@@ -505,59 +403,17 @@ async function uploadDirectConversationKeyPackage(
   user: JointUser,
   opts: { server?: ColandKey } = {},
 ): Promise<void> {
-  const signingSeedB64url = registeredEventSigningSeedB64url(user.id);
-  if (!signingSeedB64url) {
-    throw new Error(
-      `no accepted device signing seed registered for ${user.id}`,
-    );
-  }
-  const actorId = accountActorId(user.id, opts.server);
-  const keyPackages = [
-    cotestWire<Record<string, unknown>>("mls-keypackage-upload-entry", {
-      actor_id: actorId,
-      device_id: user.deviceId,
-      signing_seed_b64url: signingSeedB64url,
-    }),
-  ];
-  const unsigned = {
-    actor_id: actorId,
-    principal_id: user.id,
-    device_id: user.deviceId,
-    keypackages: keyPackages,
-  };
-  const signingInput = `ak.self.keys.keypackages.upload.create.v1\n${canonicalJson(unsigned)}`;
-  const verificationMethod = registeredEventVerificationMethod(
-    user.id,
-    user.deviceId,
-  );
-  if (!verificationMethod) {
-    throw new Error(
-      `no accepted device verification method registered for ${user.id}`,
-    );
-  }
-  const signature = signWithRegisteredEventSigner(
-    user.id,
-    verificationMethod,
-    signingInput,
-  );
-  if (!signature) {
-    throw new Error(`no accepted device signer registered for ${user.id}`);
-  }
-  const endpointSignature = {
-    kid: verificationMethod,
-    signature_algorithm: "Ed25519",
-    signature: signature,
-  };
+  const { upload_request } = cotestWire<{ upload_request: Record<string, unknown> }>("mls-keypackages", {
+    endpoint: await endpointInput(request, { id:user.id, deviceId:user.deviceId, token, server:opts.server }),
+    count: 1,
+  });
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/keys/keypackages/upload`;
   const response = await request.post(url, {
     headers: {
       ...authHeaders(token, "POST", url),
       "content-type": "application/json",
     },
-    data: canonicalJson({
-      ...unsigned,
-      endpoint_signature: endpointSignature,
-    }),
+    data: canonicalJson(upload_request),
   });
   const body = await expectJsonOk<KeyPackagesUploadResponseBody>(response, `upload direct-conversation KeyPackage ${user.id}`);
   expect(body.accepted_count).toBe(1);
@@ -684,10 +540,10 @@ async function deliverInvite(
       eventId: acceptedEventId,
       inviteAddress,
       evidence: args.evidence,
-      idempotencyKey,
     });
     return {
       outcome: await dispatchSelfInviteApi(request, args.inviterToken, body, {
+        idempotencyKey,
         server: args.originServer,
       }),
       inviteId,
@@ -717,7 +573,6 @@ async function deliverInvite(
     ],
     invite_address: inviteAddress,
     introduction_evidence: args.evidence,
-    idempotency_key: idempotencyKey,
   };
   return {
     outcome: await submitPeerInviteDeliveryApi(request, body, {
@@ -738,7 +593,7 @@ export async function deliverInviteWithConsentGrant(
     inviterToken: string;
     realmId: string;
     inviteeId: string;
-    consentGrantRef: Extract<IntroductionEvidence, { kind: "consent_grant" }>["consent_grant_ref"];
+    consentGrantRef: Extract<IntroductionEvidence, { kind: "consent_grant" }>["consent_grant_event_id"];
     originServer: ColandKey;
     recipientServer: ColandKey;
     idempotencyKey?: string;
@@ -751,7 +606,7 @@ export async function deliverInviteWithConsentGrant(
     ...args,
     evidence: {
       kind: "consent_grant",
-      consent_grant_ref: args.consentGrantRef,
+      consent_grant_event_id: args.consentGrantRef,
     },
     idempotencyKeyPrefix: "cotest-contact-graph",
     context: "persist shared consent-grant invite",

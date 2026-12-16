@@ -302,7 +302,11 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
         .await?;
     ensure!(
         local_preview.preview.display_name.as_deref() == Some(TITLE)
-            && local_preview.authority_bundle.current_service_id == *group.server(0).service_id(),
+            && local_preview
+                .authority_bundle
+                .current_assertion
+                .current_service_id
+                == *group.server(0).service_id(),
         "the local equivalent preview did not use the governing Station's current"
     );
     ensure!(
@@ -311,7 +315,11 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
     );
     let preview = bob.sdk().self_realm_join_preview(&preview_request).await?;
     ensure!(
-        preview.authority_bundle.current_service_id == *group.server(0).service_id()
+        preview
+            .authority_bundle
+            .current_assertion
+            .current_service_id
+            == *group.server(0).service_id()
             && preview.preview.display_name.as_deref() == Some(TITLE)
             && preview.preview.join_rule == arkret_wire::JoinRule::Invite
             && preview.preview.history_access == arkret_wire::HistoryAccess::SinceJoin,
@@ -385,7 +393,6 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             EventKind::InviteAccept.as_str(),
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id.clone(),
-                bob_account.clone(),
                 InviteExpectedState::Pending,
             ))?,
         )
@@ -605,7 +612,6 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             EventKind::InviteAccept.as_str(),
             serde_json::to_value(InviteAcceptPayload::directed(
                 carol_invite,
-                carol_account.clone(),
                 InviteExpectedState::Pending,
             ))?,
         )

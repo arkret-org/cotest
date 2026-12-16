@@ -22,11 +22,11 @@ use arkret_models_identity::DidDocument;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
-    Base64UrlString, CommitStreamHead, DetachedObjectSignature, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, Did, DidCoreId, DidUrl, Event, EventId, EventKind, Hash,
-    RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
-    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef,
-    StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
+    Base64UrlString, CommitStreamHead, DetachedObjectSignature, DetachedSignatureContext, Did,
+    DidCoreId, DidUrl, Event, EventId, EventKind, Hash, RealmAuthorityBundle,
+    RealmAuthorityCurrentAssertion, RealmAuthorityHandoff, RealmAuthorityHandoffId,
+    RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef, StreamCommit,
+    StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
@@ -660,6 +660,17 @@ fn seal_handoff(
     old_key: &SigningKey,
     new_key: &SigningKey,
 ) -> Result<RealmAuthorityHandoff> {
+    let core = arkret_canonical::unsigned_value(
+        &handoff,
+        &[
+            "handoff_id",
+            "old_authority_signature",
+            "new_authority_acceptance_signature",
+        ],
+    )?;
+    handoff.handoff_id = RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
+        arkret_canonical::canonical_json_bytes(&core)?,
+    ));
     let unsigned = canonical::unsigned_value(
         &handoff,
         &[
@@ -810,11 +821,7 @@ fn signed_chain() -> Result<SignedChain> {
             change_commit,
             handoff,
         }],
-        current_generation: 1,
-        current_service_id: core_id(STATION_B)?,
         current_route_record: route_record(STATION_B, &key_b)?,
-        realm_stream_head: head,
-        bundle_issued_at: issued_at(),
         current_assertion: assertion,
     };
     resign_current_assertion(&mut bundle, &key_b)?;

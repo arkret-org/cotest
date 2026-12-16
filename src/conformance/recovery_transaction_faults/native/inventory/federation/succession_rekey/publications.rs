@@ -96,7 +96,10 @@ async fn publish_and_verify(
     let mut tracker = MlsPublicGroupTracker::from_external(
         &prior.group_info_bytes,
         &prior.ratchet_tree_bytes,
-        base_selector.mls_group_id.as_str(),
+        base_selector
+            .effective_scope
+            .canonical_mls_group_id()?
+            .as_str(),
         base.group.epoch,
     )?;
     let payload = accepted.event.as_mls_commit()?;

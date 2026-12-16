@@ -49,7 +49,7 @@ async fn upload(client: &TestActorClient, bytes: &[u8]) -> Result<Value> {
     let form =
         crate::scenarios::delivery_media::blob_upload_form(bytes, "application/octet-stream")?;
     Ok(expect_json(
-        client.post("/_arkret/self/blob/upload").multipart(form),
+        client.post("/_arkret/self/blobs/upload").multipart(form),
         reqwest::StatusCode::OK,
     )
     .await?["blob_ref"]
@@ -90,7 +90,8 @@ pub(crate) async fn activate(
     };
     let binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = owner
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut group, owner,
@@ -100,7 +101,7 @@ pub(crate) async fn activate(
     let payload = json!({
         "cipher_suite":ACTIVE_SUITE, "group_info_ref":arkret_wire::BlobRef::from_bytes(&info),
         "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree), "governance_binding":binding,
-        "creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
+        "creator_leaf_authority":leaf,
     });
     let event = client
         .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)
@@ -431,11 +432,9 @@ pub(super) async fn verify(
             ],
         "native transaction did not publish exactly one inventory after its pending cut"
     );
-    let path = "/_arkret/self/blob/get";
-    let params = [("blob_ref", reference.as_str())];
+    let blob_path = format!("/_arkret/self/blobs/{}", reference.as_str());
     let body = client
-        .get(path)
-        .query(&params)
+        .get(&blob_path)
         .send()
         .await?
         .error_for_status()?
@@ -452,8 +451,7 @@ pub(super) async fn verify(
             && &inventory.pcr_cut == cut
     );
     let ranged = client
-        .get(path)
-        .query(&params)
+        .get(&blob_path)
         .header("Range", "bytes=0-15")
         .send()
         .await?;
@@ -463,7 +461,7 @@ pub(super) async fn verify(
     );
     let upload = crate::scenarios::delivery_media::blob_upload_form(&body, "application/json")?;
     let collision = client
-        .post("/_arkret/self/blob/upload")
+        .post("/_arkret/self/blobs/upload")
         .multipart(upload)
         .send()
         .await?;
@@ -471,13 +469,7 @@ pub(super) async fn verify(
         collision.status() == reqwest::StatusCode::CONFLICT,
         "ordinary upload reclassified inventory"
     );
-    let denied = material
-        .owner
-        .client
-        .get(path)
-        .query(&params)
-        .send()
-        .await?;
+    let denied = material.owner.client.get(&blob_path).send().await?;
     ensure!(denied.status().is_client_error());
     ensure!(
         inventory.entries.len() == 2,
@@ -493,7 +485,7 @@ pub(super) async fn verify(
             && empty.genesis_event_ref == material.empty_group.event_id
     );
     let head = client
-        .authorize(station.http().head(station.url(path)).query(&params))
+        .authorize(station.http().head(station.url(&blob_path)))
         .send()
         .await?;
     ensure!(
@@ -515,12 +507,7 @@ pub(super) async fn verify(
             == Some(expected_digest.as_str()),
         "inventory HEAD digest differs from the complete private Blob"
     );
-    let anonymous = station
-        .http()
-        .get(station.url(path))
-        .query(&params)
-        .send()
-        .await?;
+    let anonymous = station.http().get(station.url(&blob_path)).send().await?;
     ensure!(anonymous.status().is_client_error());
     let entry = inventory
         .entries

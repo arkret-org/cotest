@@ -25,13 +25,13 @@
           ]
         },
         {
-          "operation_id": "ak.open.identity.read.resolution.v1",
+          "operation_id": "ak.open.principal.resolution.resource.get.v1",
           "surfaces": [
             "identity_resolution"
           ]
         },
         {
-          "operation_id": "ak.root.identity.document.resource.get.v1",
+          "operation_id": "ak.root.identity.document.read.resolve.v1",
           "surfaces": [
             "identity_registry"
           ]
@@ -49,7 +49,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.recovery_session.command.submit_proof.v1",
+          "operation_id": "ak.self.recovery_session.proof.command.submit.v1",
           "surfaces": [
             "identity_registry"
           ]
@@ -67,7 +67,7 @@
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.issue_recovery_completion_grant.v1",
+          "operation_id": "ak.gate.account.recovery_completion_grant.command.issue.v1",
           "surfaces": [
             "account_auth"
           ]
@@ -79,7 +79,7 @@
           "path": "../coland/crates/http/src/routing/identity/did.rs",
           "markers": [
             "/_arkret/root/identity/resolve",
-            "/_arkret/root/identity/document"
+            "/_arkret/root/identity/documents/resolve"
           ]
         },
         {
@@ -102,7 +102,7 @@
           "path": "../coland/crates/http/src/routing/identity/recovery/session_endpoints.rs",
           "markers": [
             "recovery-sessions",
-            "ak.self.recovery_session.command.submit_proof.v1"
+            "ak.self.recovery_session.proof.command.submit.v1"
           ]
         },
         {
@@ -165,13 +165,13 @@
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.issue_session_grant.v1",
+          "operation_id": "ak.gate.account.session_grant.command.issue.v1",
           "surfaces": [
             "account_auth"
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.refresh_session_grant.v1",
+          "operation_id": "ak.gate.account.session_grant.command.refresh.v1",
           "surfaces": [
             "account_auth"
           ]
@@ -207,7 +207,7 @@
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.revoke_session.v1",
+          "operation_id": "ak.gate.account.session_grant.command.revoke.v1",
           "surfaces": [
             "account_auth"
           ]
@@ -323,7 +323,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.realm_state_snapshot.read.manifest_head.v1",
+          "operation_id": "ak.self.realm_state_snapshot.head.read.resolve.v1",
           "surfaces": [
             "events_sync"
           ]
@@ -385,7 +385,7 @@
           "kind": "ordinary",
           "path": "../coland/crates/http/src/routing/events/sync/events_query.rs",
           "markers": [
-            "ak.self.realm_state_snapshot.read.manifest_head.v1",
+            "ak.self.realm_state_snapshot.head.read.resolve.v1",
             "ak.self.committed_event.read.scan.v1"
           ]
         },
@@ -416,7 +416,7 @@
           "path": "src/scenarios/authz_policy_presence.rs",
           "markers": [
             "/_arkret/self/authz/check",
-            "/_arkret/self/authz/effective-grants"
+            "/_arkret/self/authz/effective-grants/resolve"
           ]
         }
       ]
@@ -451,7 +451,7 @@
           ]
         },
         {
-          "operation_id": "ak.gate.account.command.pair_device.v1",
+          "operation_id": "ak.gate.account.device_pairing.command.approve.v1",
           "surfaces": [
             "account_auth"
           ]
@@ -481,7 +481,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.keys.keypackages.upload.create.v1",
+          "operation_id": "ak.self.keys.keypackages.command.upload.v1",
           "surfaces": [
             "device_and_keys"
           ]
@@ -523,13 +523,13 @@
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.command.delete.v1",
+          "operation_id": "ak.self.keys.backups.command.erase.v1",
           "surfaces": [
             "device_and_keys"
           ]
         },
         {
-          "operation_id": "ak.self.blob.upload.create.v1",
+          "operation_id": "ak.self.blob.command.upload.v1",
           "surfaces": [
             "blob_storage"
           ]
@@ -570,7 +570,7 @@
           "path": "../coland/crates/server/tests/http_api/blob_resumable.rs",
           "markers": [
             "fn resumable_chunked_upload_matches_canonical_blob_ref",
-            "/_arkret/self/blob/upload"
+            "/_arkret/self/blobs/upload"
           ]
         },
         {
@@ -586,7 +586,7 @@
           "path": "src/scenarios/protocol_payloads/events_keys_setup.rs",
           "markers": [
             "async fn inspect_device_directory",
-            "/_arkret/self/keys/query"
+            "/_arkret/self/keys/lookup"
           ]
         },
         {
@@ -609,8 +609,8 @@
           "kind": "joint_e2e",
           "path": "src/scenarios/protocol_payloads/blob.rs",
           "markers": [
-            "/_arkret/self/blob/upload",
-            "/_arkret/self/blob/get"
+            "/_arkret/self/blobs/upload",
+            "/_arkret/self/blobs/{blob_ref}"
           ]
         },
         {
@@ -655,13 +655,13 @@
           ]
         },
         {
-          "operation_id": "ak.find.directory.read.search_realms.v1",
+          "operation_id": "ak.find.directory.realm.read.search.v1",
           "surfaces": [
             "directory_discovery"
           ]
         },
         {
-          "operation_id": "ak.find.directory.read.resolve_realm.v1",
+          "operation_id": "ak.find.directory.realm.read.resolve.v1",
           "surfaces": [
             "directory_discovery"
           ]
@@ -673,8 +673,8 @@
           "path": "../flagon/crates/server/tests/it/read_only.rs",
           "markers": [
             "ak.operation_bundle.directory_service.public_read.v1",
-            "ServiceOperationId::FindDirectoryReadSearchRealmsV1",
-            "ServiceOperationId::FindDirectoryReadResolveRealmV1"
+            "ServiceOperationId::FindDirectoryRealmReadSearchV1",
+            "ServiceOperationId::FindDirectoryRealmReadResolveV1"
           ]
         },
         {
@@ -712,13 +712,13 @@
           ]
         },
         {
-          "operation_id": "ak.edge.push.command.register_device.v1",
+          "operation_id": "ak.edge.push.device_registration.command.register.v1",
           "surfaces": [
             "push"
           ]
         },
         {
-          "operation_id": "ak.edge.push.command.unregister_device.v1",
+          "operation_id": "ak.edge.push.device_registration.command.unregister.v1",
           "surfaces": [
             "push"
           ]
@@ -730,13 +730,13 @@
           ]
         },
         {
-          "operation_id": "ak.self.media.read.ice_config.v1",
+          "operation_id": "ak.self.rtc.ice_configuration.read.resolve.v1",
           "surfaces": [
             "realtime_media"
           ]
         },
         {
-          "operation_id": "ak.self.call.media.exchange.issue_token.v1",
+          "operation_id": "ak.self.call.media_token.exchange.issue.v1",
           "surfaces": [
             "realtime_media"
           ]
@@ -754,7 +754,7 @@
           ]
         },
         {
-          "operation_id": "ak.peer.call.invitation.read.admission.v1",
+          "operation_id": "ak.peer.call.invitation_admission.read.resolve.v1",
           "surfaces": [
             "call_invitation_admission"
           ]
@@ -766,7 +766,7 @@
           "path": "../coland/crates/http/src/routing/interop/webrtc.rs",
           "markers": [
             "rtc/ice-config",
-            "ak.self.call.media.exchange.issue_token.v1"
+            "ak.self.call.media_token.exchange.issue.v1"
           ]
         },
         {
@@ -774,7 +774,7 @@
           "path": "../coland/crates/server/tests/http_api/push_registration_onboarding.rs",
           "markers": [
             "fn register_with_not_onboarded_gateway_fails_closed_without_writes",
-            "/_arkret/edge/push/register-device"
+            "/_arkret/edge/push/device-registrations/register"
           ]
         },
         {
@@ -789,8 +789,8 @@
           "kind": "joint_e2e",
           "path": "src/scenarios/authz_policy_presence.rs",
           "markers": [
-            "/_arkret/edge/push/register-device",
-            "/_arkret/self/rtc/ice-config"
+            "/_arkret/edge/push/device-registrations/register",
+            "/_arkret/self/rtc/ice-configurations/resolve"
           ]
         },
         {
@@ -932,13 +932,13 @@
           ]
         },
         {
-          "operation_id": "ak.open.mimi.read.provider_directory.v1",
+          "operation_id": "ak.open.mimi.provider_directory.resource.get.v1",
           "surfaces": [
             "mimi_interop"
           ]
         },
         {
-          "operation_id": "ak.open.mimi.command.submit_message.v1",
+          "operation_id": "ak.peer.mimi.message.command.submit.v1",
           "surfaces": [
             "mimi_interop"
           ]
@@ -956,7 +956,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.applet.install.command.prepare.v1",
+          "operation_id": "ak.self.applet.install.read.preview.v1",
           "surfaces": [
             "applet_install"
           ]
@@ -980,7 +980,7 @@
           ]
         },
         {
-          "operation_id": "ak.edge.applet.command.transaction.v1",
+          "operation_id": "ak.edge.applet.transaction.command.submit.v1",
           "surfaces": [
             "applet"
           ]
@@ -1110,7 +1110,7 @@
       ],
       "operation_spine": [
         {
-          "operation_id": "ak.open.realm_authority.read.bundle.v1",
+          "operation_id": "ak.open.realm_authority_bundle.read.resolve.v1",
           "surfaces": [
             "authority_commit"
           ]
@@ -1128,7 +1128,7 @@
           "path": "../coland/crates/http/src/routing/authority_commit.rs",
           "markers": [
             "fn mounted_authority_reads_gate_before_delegating",
-            "\"/_arkret/open/realm-authority/bundle\""
+            "\"/_arkret/open/realm-authority-bundles/resolve\""
           ]
         },
         {
@@ -1136,7 +1136,7 @@
           "path": "src/scenarios/protocol_payloads/authority_reads.rs",
           "markers": [
             "pub async fn live_authority_bundle_and_scan_verify_through_garth",
-            ".post(server.url(\"/_arkret/open/realm-authority/bundle\"))"
+            ".post(server.url(\"/_arkret/open/realm-authority-bundles/resolve\"))"
           ]
         },
         {

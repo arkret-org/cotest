@@ -41,7 +41,7 @@ pub(super) async fn read(
         .client
         .verify_consent_current_read(&request, &outcome)?;
     let mut bad_proof = outcome.clone();
-    bad_proof.proof.jws.clear();
+    bad_proof.proof.signature.clear();
     ensure!(
         holder
             .client
@@ -82,19 +82,15 @@ pub(super) async fn replace_scope(
         .author_event(
             principal.pcr_realm_id.as_str(),
             EventKind::ConsentReplace.as_str(),
-            serde_json::to_value(payload)?,
+            serde_json::to_value(&payload)?,
         )
         .await?;
-    let view = serde_json::from_value(
-        cotest::harness::expect_json(
-            holder
-                .client
-                .post("/_arkret/self/consent/results/replace")
-                .json(&EventAdmissionSubmission::new(event.clone())),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let view = cotest::scenarios::consent_call_context::submit_and_read_consent(
+        &holder.client,
+        &event,
+        &payload.peer,
+    )
+    .await?;
     Ok((PermissionWrite { view, scope }, event))
 }
 
@@ -118,4 +114,49 @@ pub(super) async fn remove(
     previous: &PermissionWrite,
 ) -> Result<(PermissionWrite, Event)> {
     replace_scope(holder, &previous.peer, previous.scope, None).await
+}
+
+/// Reconstruct the original view from a verified duplicate, even after a later write.
+pub(super) async fn replay(
+    holder: &Member,
+    submitted: EventAdmissionSubmission,
+) -> Result<ConsentView> {
+    use arkret_wire::{
+        AuthorityCommitStatus, AuthoritySubmitRequestBody, AuthoritySubmitResponseBody,
+        CurrentRevision,
+    };
+    let payload: ConsentReplacePayload =
+        serde_json::from_value(serde_json::to_value(&submitted.event.payload)?)?;
+    payload.validate()?;
+    let response: AuthoritySubmitResponseBody = serde_json::from_value(
+        cotest::harness::expect_json(
+            holder.client.post("/_arkret/self/events").json(&submitted),
+            reqwest::StatusCode::OK,
+        )
+        .await?,
+    )?;
+    response.validate_for_request(&AuthoritySubmitRequestBody::Event(submitted))?;
+    let AuthoritySubmitResponseBody::Accepted {
+        status: AuthorityCommitStatus::Duplicate,
+        commit,
+        ..
+    } = response
+    else {
+        anyhow::bail!("Consent replay did not return the original duplicate commit")
+    };
+    let view = ConsentView {
+        peer: payload.peer,
+        permission_scopes: payload
+            .permissions
+            .iter()
+            .map(|permission| permission.consent_scope)
+            .collect(),
+        updated_at: commit.committed_at,
+        revision: CurrentRevision {
+            commit_id: commit.commit_id,
+            stream_position: commit.stream_position,
+        },
+    };
+    view.validate()?;
+    Ok(view)
 }

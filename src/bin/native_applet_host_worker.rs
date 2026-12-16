@@ -49,8 +49,11 @@ impl ProductionAdapter {
             arkret_wire::ServiceOperationId::from_http_request(method.as_str(), url.path())
                 .map(arkret_wire::ServiceOperationId::as_str)
                 .is_some_and(|op| {
-                    [arkret_wire::ServiceOperationId::EDGE_APPLET_CONFIGURATION_COMMAND_EXECUTE_V1,
-                arkret_wire::ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1].contains(&op)
+                    [
+                arkret_wire::ServiceOperationId::EDGE_APPLET_CONFIGURATION_COMMAND_EXECUTE_V1,
+                arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1,
+            ]
+            .contains(&op)
                 });
         let mut frozen = reqwest::Request::new(method.clone(), url);
         *frozen.headers_mut() = headers.clone();

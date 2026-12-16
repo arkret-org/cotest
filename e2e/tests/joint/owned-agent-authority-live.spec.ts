@@ -69,13 +69,12 @@ async function provisionOwnedAgent(user: JointUserPage): Promise<string> {
   await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill(`owned-member-${Date.now().toString(36)}`);
   const committed = page.waitForResponse(response => {
     const request = response.request();
-    return response.status() === 201 && request.method() === "POST"
+    return response.status() === 200 && request.method() === "POST"
       && new URL(response.url()).pathname === "/_arkret/self/agents"
-      && request.postDataJSON()?.phase === "commit";
+      && request.postDataJSON()?.genesis_event?.event !== undefined;
   }, { timeout: 180_000 });
   await page.locator(".agent-admin-provision-button").click();
-  // This response also carries private pairing material. Retain only the public
-  // principal locator and never attach/dump its body or pairing code.
+  // Retain only the public principal locator.
   const agent = (await (await committed).json()).agent_id;
   expect(typeof agent).toBe("string");
   expect(agent).toMatch(/^ak:did_core:/);
@@ -147,7 +146,7 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     ownerId: jointRealm.alice.id, subjectId: jointRealm.bob.id,
     realmId: realm, actions: ["ak.message.create"],
   });
-  const grantsUrl = new URL("/_arkret/self/authz/effective-grants", colandBaseUrl());
+  const grantsUrl = new URL("/_arkret/self/authz/effective-grants/resolve", colandBaseUrl());
   grantsUrl.searchParams.set("realm_id", realm);
   const href = grantsUrl.toString();
   const grants = await request.get(href, {
@@ -365,7 +364,7 @@ async function savePolicyEditor(user: JointUserPage, editor: Locator, realm: str
   expect(outcome.status).toBe("committed");
   const event = decodeIngressEvents(observed.request().postData()).find(event => event.payload?.policy_id === id)!;
   expect(typeof event.producer_proof === "object").toBe(true);
-  expect(outcome.commit?.event_ref).toBe(event.event_id);
+  expect(outcome.commit?.event_id).toBe(event.event_id);
   await expect(editor.locator(".write-status"))
     .toContainText("Policy committed and exact current confirmed", { timeout: 180_000 });
   return { event, outcome };
@@ -529,7 +528,7 @@ test("normal administrator default denial admits an exact controller exception @
   const joining = user.page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/_arkret/self/events"
     && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.member.state"
-      && canonicalJson(event.payload?.member_id) === canonicalJson({ kind: "account", account_id: {
+      && canonicalJson(event.payload?.member_actor_id) === canonicalJson({ kind: "account", account_id: {
         principal_id: agent, station_id: jointRealm.aliceSession.accountId.station_id } })));
   await available.locator(".member-agent-add-to-realm").click();
   expect((await joining).status()).toBe(200);
@@ -544,7 +543,7 @@ test("normal administrator default denial admits an exact controller exception @
   const refusing = jointRealm.bobPage.page.waitForResponse(response => response.request().method() === "POST"
     && new URL(response.url()).pathname === "/_arkret/self/events"
     && decodeIngressEvents(response.request().postData()).some(event => event.kind === "ak.member.state"
-      && (event.payload?.member_id as any)?.account_id?.principal_id === other));
+      && (event.payload?.member_actor_id as any)?.account_id?.principal_id === other));
   await denied.locator(".member-agent-add-to-realm").click();
   const rejection = await refusing;
   const rejectionBody = await rejection.json();
@@ -592,7 +591,7 @@ test("normal administrator default denial admits an exact controller exception @
   expect(accepted.status(), "removing the parent denial admits the same narrow original grant").toBe(200);
   const outcome = await accepted.json();
   expect(outcome.status).toBe("committed");
-  expect(outcome.commit?.event_ref).toBe(built.envelope.event_id);
+  expect(outcome.commit?.event_id).toBe(built.envelope.event_id);
 });
 
 function managementReviewPanel(page: Page): Locator {
@@ -815,7 +814,7 @@ test("normal controller requests join and public review, distinct administrator 
     assertAuthoritySubmitOutcome({ status: createdOutcome.status, commit }, event,
       `management isolation Realm bootstrap ${index}`);
     expect(commit.stream_position).toBe(index);
-    expect(commit.previous_commit_ref ?? null).toBe(index ? createdOutcome.commits[index - 1].commit_id : null);
+    expect(commit.previous_commit_id ?? null).toBe(index ? createdOutcome.commits[index - 1].commit_id : null);
   }
   expect(otherRealm).not.toBe(realm);
   const editor = await loadPolicyEditor(jointRealm.alicePage, realm);
@@ -981,7 +980,7 @@ test("normal controller requests join and public review, distinct administrator 
       === canonicalJson(approved.approval_signatures), "exact original approved signature set").toBe(true);
     const outcome = await submitted.json();
     expect(outcome.status).toBe("committed");
-    expect(outcome.commit?.event_ref).toBe(event.event_id);
+    expect(outcome.commit?.event_id).toBe(event.event_id);
     await expect(controller.locator(".write-status")).toContainText("Proposal submitted:", { timeout: 180_000 });
     const lookupUrl = `${colandBaseUrl()}/_arkret/self/management-reviews/status`;
     const consumed = await request.post(lookupUrl, { headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", lookupUrl),

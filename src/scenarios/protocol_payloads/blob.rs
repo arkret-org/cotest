@@ -17,12 +17,12 @@ pub async fn run(server: &ArkretServer, token: &str) -> Result<()> {
 }
 
 async fn sha_mismatch_is_rejected(server: &ArkretServer, token: &str) -> Result<()> {
-    // operations-error-mapping: `ak.self.blob.upload.create.v1` names
+    // operations-error-mapping: `ak.self.blob.command.upload.v1` names
     // `blob_digest_mismatch`, whose registry status is 422.
     expect_api_error(
         server
             .http()
-            .post(server.url("/_arkret/self/blob/upload"))
+            .post(server.url("/_arkret/self/blobs/upload"))
             .bearer_auth(token)
             .multipart(
                 crate::scenarios::delivery_media::blob_upload_form(
@@ -45,7 +45,7 @@ async fn upload_then_range_get(server: &ArkretServer, token: &str) -> Result<()>
     let blob = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/self/blob/upload"))
+            .post(server.url("/_arkret/self/blobs/upload"))
             .bearer_auth(token)
             .multipart(crate::scenarios::delivery_media::blob_upload_form(
                 b"encrypted-bytes",
@@ -66,7 +66,7 @@ async fn upload_then_range_get(server: &ArkretServer, token: &str) -> Result<()>
         server
             .http()
             .get(server.url(&format!(
-                "/_arkret/self/blob/get?blob_ref={}&purpose=message.attachment",
+                "/_arkret/self/blobs/{}?purpose=message.attachment",
                 blob["blob_ref"].as_str().unwrap()
             )))
             .bearer_auth(token)

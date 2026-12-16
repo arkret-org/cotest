@@ -53,7 +53,7 @@ const TARGETS = [
   { file: "applet-package.schema.json", typeName: "AppletPackage" },
   { file: "applet-install-operations.schema.json", pointer: "#/$defs/applet_install_request_body", typeName: "AppletInstallRequestBody" },
   { file: "applet-install-operations.schema.json", pointer: "#/$defs/applet_install_response_body", typeName: "AppletInstallResponseBody" },
-  { file: "applet-bot-operations.schema.json", pointer: "#/$defs/bot_prepare_request_body", typeName: "AppletBotPrepareRequestBody" },
+  { file: "applet-configuration-operations.schema.json", pointer: "#/$defs/applet_configuration_execution_request_body", typeName: "AppletConfigurationExecutionRequestBody" },
   { file: "applet-authority-material.schema.json", pointer: "#/$defs/applet_authority_material_request_body", typeName: "AppletAuthorityMaterialRequestBody" },
   { file: "applet-authority-material.schema.json", pointer: "#/$defs/response_body", typeName: "AppletAuthorityMaterialResponseBody" },
   { file: "applet-device-authentication.schema.json", typeName: "AppletManagedDeviceMetadata" },
@@ -70,6 +70,7 @@ const TARGETS = [
   { file: "consent-operations.schema.json", pointer: "#/$defs/consent_current_read_request_body", typeName: "ConsentCurrentReadRequestBody" },
   { file: "consent-operations.schema.json", pointer: "#/$defs/consent_current_read_response_body", typeName: "ConsentCurrentReadResponseBody" },
   { file: "identity-resolution.schema.json", pointer: "#/$defs/public_principal_resolution", typeName: "PublicPrincipalResolution" },
+  { file: "contact-operations.schema.json", pointer: "#/$defs/contact_prestate_response_body", typeName: "ContactPrestateResponseBody" },
   { file: "contact-operations.schema.json", pointer: "#/$defs/contact_peer", typeName: "ContactPeer" },
   { file: "contact-operations.schema.json", pointer: "#/$defs/contact_view", typeName: "ContactView" },
   { file: "contact-operations.schema.json", pointer: "#/$defs/contact_request_request_body", typeName: "ContactRequestBody" },
@@ -235,6 +236,7 @@ function mergeAllOf(branches, file, depth) {
  * `depth` guards against a self-referential `$ref` chain.
  */
 function renderType(node, file, indent, depth = 0) {
+  if (node === false) return "never";
   if (!isPlainObject(node) || depth > MAX_DEPTH) return "unknown";
 
   if (typeof node.$ref === "string") {
@@ -271,6 +273,19 @@ function renderType(node, file, indent, depth = 0) {
     if (concrete.length > 1) return concrete.join(" & ");
   }
 
+  // A required-only oneOf selects exactly one property on the parent object.
+  // Render each branch with the common fields and prohibit the other choices.
+  if (node.properties && Array.isArray(node.oneOf) && node.oneOf.length > 1 &&
+      node.oneOf.every(branch => Object.keys(branch).length === 1 &&
+        branch.required?.length === 1 && Object.hasOwn(node.properties, branch.required[0]))) {
+    const keys = node.oneOf.map(branch => branch.required[0]);
+    if (new Set(keys).size !== keys.length) throw new Error("Duplicate oneOf discriminator");
+    return keys.map(selected => renderType({
+      ...node, oneOf: undefined, required: [...(node.required ?? []), selected],
+      properties: Object.fromEntries(Object.entries(node.properties).map(([name, value]) =>
+        [name, keys.includes(name) && name !== selected ? false : value])),
+    }, file, indent, depth + 1)).join(" | ");
+  }
   for (const key of ["oneOf", "anyOf"]) {
     if (Array.isArray(node[key]) && node[key].length > 0) {
       const parts = node[key].map((branch) =>

@@ -379,7 +379,7 @@ async fn observe_follower(
             );
         }
         eprintln!(
-            "[follower-live] mode={mode} reload={} base_url={} idle_start={} idle_end={} idle_seconds={} scan_method=POST scan_path=/_arkret/self/streams/scan bundle_method=POST bundle_path=/_arkret/open/realm-authority/bundle subscribe_method=GET subscribe_path=/_arkret/self/committed-events/subscribe physical_connections={} baseline_scan_bytes={} idle_scans={scan_count} idle_bundles={bundle_count} idle_scan_bytes={scan_bytes} idle_http_subscribes={subscribe_count} cursor_advanced=false",
+            "[follower-live] mode={mode} reload={} base_url={} idle_start={} idle_end={} idle_seconds={} scan_method=POST scan_path=/_arkret/self/streams/scan bundle_method=POST bundle_path=/_arkret/open/realm-authority-bundles/resolve subscribe_method=GET subscribe_path=/_arkret/self/committed-events/subscribe physical_connections={} baseline_scan_bytes={} idle_scans={scan_count} idle_bundles={bundle_count} idle_scan_bytes={scan_bytes} idle_http_subscribes={subscribe_count} cursor_advanced=false",
             before_head.is_some(),
             server.base_url(),
             start.to_rfc3339(),
@@ -490,24 +490,19 @@ async fn follower_observations(initial: Observation) -> Result<()> {
         .context("accepted device principal")?;
     let current = alice
         .sdk()
-        .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-            request_id: arkret_wire::RequestId::new(format!(
-                "ak:request:{}",
-                crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
-            ))?,
-            account_id: arkret_wire::AccountId::new(
-                principal.core_id.clone(),
-                server.service_id().clone(),
-            ),
-        })
+        .current_principal(&arkret_wire::AccountId::new(
+            principal.core_id.clone(),
+            server.service_id().clone(),
+        ))
         .await?;
-    let account: inkson::config::ActiveAccountContext =
-        serde_json::from_value(serde_json::json!({
-            "profile_id":"live-follower","authority":current.account_id,
+    let account: inkson::config::ActiveAccountContext = serde_json::from_value(
+        serde_json::json!({
+            "profile_id":"live-follower","authority":arkret_wire::AccountId::new(principal.core_id.clone(),server.service_id().clone()),
             "principal_control_realm_id":current.principal_control_realm_id,
             "resolution":current.resolution_projection,"device_id":principal.device_id,
             "server_url":server.base_url(),
-        }))?;
+        }),
+    )?;
     let realm = alice.create_realm("Real follower idle and reload").await?;
     let strand = alice.default_strand_id(&realm)?;
     for index in 0..4 {
@@ -611,7 +606,7 @@ pub async fn run_bounded_drain() -> Result<()> {
 
 const SCAN_OP: &str = arkret_wire::ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1;
 
-const BUNDLE_OP: &str = "POST /_arkret/open/realm-authority/bundle";
+const BUNDLE_OP: &str = "POST /_arkret/open/realm-authority-bundles/resolve";
 
 const SUBSCRIBE_OP: &str =
     arkret_wire::ServiceOperationId::SELF_COMMITTED_EVENT_STREAM_SUBSCRIBE_V1;

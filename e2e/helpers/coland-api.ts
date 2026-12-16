@@ -660,7 +660,7 @@ export async function createRealmApi(
     governance_station_id: colandServiceId(opts.server),
     initial_join_rule: data.default_join_rule ?? "invite",
     initial_history_access: data.history_access ?? "since_join",
-    initial_encryption_backup_strategy: "ak.encryption_backup.epoch_content_roots.v1",
+    initial_encryption_backup_policy: "ak.encryption_backup.epoch_content_roots.v1",
     initial_discoverability:
       data.discoverability ?? (data.public ? "public" : "listed"),
   };
@@ -732,7 +732,7 @@ export async function createRealmApi(
     },
   };
   pushBootstrapEvent("ak.member.state", {
-    member_id: creatorActorId,
+    member_actor_id: creatorActorId,
     membership: "join",
   });
 
@@ -741,11 +741,10 @@ export async function createRealmApi(
   const bootstrapEvents = [realmCreateEvent, ...signedEventEnvelopes(bootstrapDrafts)];
   const submission = {
     unit_kind: "ordinary_realm_bootstrap",
-    idempotency_key: uuidV7(),
     events: bootstrapEvents.map((event) => ({ event })),
   };
   const eventsUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
-  const response = await postFrozenRealmBootstrap(request, token, eventsUrl, canonicalJson(submission));
+  const response = await postFrozenRealmBootstrap(request, token, eventsUrl, canonicalJson(submission), uuidV7());
   const text = await response.text();
   expect([200, 201], `create realm ${data.title}: ${response.status()}: ${text}`)
     .toContain(response.status());
@@ -765,7 +764,7 @@ export async function createRealmApi(
     ).toBe(index);
     const previous = commits[index - 1];
     expect(
-      commit?.previous_commit_ref ?? null,
+      commit?.previous_commit_id ?? null,
       `realm bootstrap Event ${index} does not follow its predecessor commit`,
     ).toEqual(previous ? previous.commit_id : null);
   }
@@ -836,7 +835,6 @@ export async function createRealmApi(
         eventId: inviteEventId,
         inviteAddress: {
           account_id: inviteeAccountId,
-          service_resolution: canonicalServiceResolution(recipientServer),
         },
         evidence,
       });
@@ -915,7 +913,7 @@ export async function joinRealmMemberByInviteApi(
 // with `state_projection: {kind: "set", value: {field: "payload"}}`, and
 // authz/event-auth-state-resolution.md section 6 makes the last accepted write
 // on the Realm stream the current value. The committed stream scan
-// (`ak.self.realm.read.streams.v1` / `/_arkret/self/streams/scan`) is therefore
+// (`ak.self.realm_stream.read.list.v1` / `/_arkret/self/streams/scan`) is therefore
 // the read surface: the payload of the last committed bundle Event is the
 // complete current component set.
 export async function readCurrentRealmPolicyBundleApi(
@@ -1025,7 +1023,7 @@ export async function grantServiceCapabilityApi(
   const unsignedGrant: CapabilityGrantPayload["grant"] = {
     schema: "ak.schema.capability.v1",
     realm_id: args.realmId,
-    issuer_id: accountActorId(args.ownerId, args.server),
+    issuer_actor_id: accountActorId(args.ownerId, args.server),
     subject: serviceActorId(args.subjectServiceId),
     actions: [action],
     resources: [{ kind: "realm", realm_id: args.realmId }],
@@ -1034,7 +1032,7 @@ export async function grantServiceCapabilityApi(
       {
         kind: "realm_root",
         realm_id: args.realmId,
-        authority_event_ref: requireRealmAuthorityRootRef(args.server, args.realmId),
+        authority_event_id: requireRealmAuthorityRootRef(args.server, args.realmId),
         authority_generation: "0",
       },
     ],
@@ -1105,7 +1103,6 @@ export function buildCapabilityGrantEnvelope(args: CapabilityGrantEventArgs): {
           {
             constraint_kind: "temporal" as const,
             effect: "allow" as const,
-            evaluation_class: "stateless" as const,
             expires_at: args.expiresAt,
           },
         ]
@@ -1117,7 +1114,7 @@ export function buildCapabilityGrantEnvelope(args: CapabilityGrantEventArgs): {
   const unsignedGrant: CapabilityGrantPayload["grant"] = {
     schema: "ak.schema.capability.v1",
     realm_id: args.realmId,
-    issuer_id: accountActorId(args.ownerId, args.server),
+    issuer_actor_id: accountActorId(args.ownerId, args.server),
     subject: accountActorId(args.subjectId, args.subjectServer ?? args.server, args.subjectStationId),
     actions: args.actions,
     resources: [{ kind: "realm", realm_id: args.realmId }],
@@ -1127,7 +1124,7 @@ export function buildCapabilityGrantEnvelope(args: CapabilityGrantEventArgs): {
       {
         kind: "realm_root",
         realm_id: args.realmId,
-        authority_event_ref: requireRealmAuthorityRootRef(args.server, args.realmId),
+        authority_event_id: requireRealmAuthorityRootRef(args.server, args.realmId),
         authority_generation: "0",
       },
     ],
@@ -1341,7 +1338,7 @@ export async function acceptPreparedInviteApi(
     kind: "ak.invite.accept",
     // `event-payload.schema.json#/$defs/invite_accept_payload`: a directed
     // invite moves out of `pending` and carries the stored invitee account.
-    payload: { invite_id: inviteId, expected_state: "pending", invitee_account_id: account },
+    payload: { invite_id: inviteId, expected_state: "pending" },
     server: opts.server,
   });
   const submitUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
@@ -1356,7 +1353,7 @@ export async function acceptPreparedInviteApi(
   // duplicate, and an exact retry of the same bytes is the only status read.
   const accepted = await expectJsonOk<Record<string, any>>(await submit(), "prepared join submit");
   expect(accepted.status).toBe("committed");
-  expect(accepted.commit?.event_ref).toBe(event.event_id);
+  expect(accepted.commit?.event_id).toBe(event.event_id);
   privateAdmission?.accepted(accepted.commit.commit_id);
   const replay = await expectJsonOk<Record<string, any>>(await submit(), "exact join submit replay");
   expect(replay.status).toBe("duplicate");
@@ -1566,7 +1563,7 @@ export async function setStrandWatchLevelApi(
 /// There is no Realm-wide Event query any more: a reader walks one stream by
 /// continuous `stream_position`. The flattened `events` list is returned in
 /// commit order. Every Commit is retained, including withheld slots; use
-/// `eventSlots` for positional pairing, or match a disclosed Event by event_ref.
+/// `eventSlots` for positional pairing, or match a disclosed Event by event_id.
 export async function scanRealmStreamApi(
   request: APIRequestContext,
   token: string,
@@ -1799,7 +1796,7 @@ export async function originalHumanSignerFactApi(
       station_id: colandServiceId(opts.server),
     },
   });
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/signer-keys/query`;
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/signer-keys/resolve`;
   const response = await request.post(url, {
     data: canonicalJson(query),
     headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
@@ -1843,7 +1840,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
     verificationMethod: string;
     server?: ColandKey;
   },
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   if (args.accountId.principal_id !== args.actorId) {
     throw new Error("signer evidence account principal does not match actor");
   }
@@ -1855,7 +1852,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
       device_id?: unknown;
       status?: unknown;
       verification_state?: unknown;
-      authorized_event_ref?: unknown;
+      authorized_event_id?: unknown;
     }>;
   }>(
     await request.get(viewerUrl, {
@@ -1883,10 +1880,10 @@ export async function verifyRegisteredEventSignerDeviceApi(
       `session device ${args.deviceId} is not active and verified in account viewer`,
     );
   }
-  const authorizedEventRef = stringValue(viewerRow.authorized_event_ref);
+  const authorizedEventRef = stringValue(viewerRow.authorized_event_id);
   if (!authorizedEventRef?.startsWith("ak:event:")) {
     throw new Error(
-      `verified account viewer row for ${args.deviceId} omitted authorized_event_ref`,
+      `verified account viewer row for ${args.deviceId} omitted authorized_event_id`,
     );
   }
   if (Object.hasOwn(viewerRow, "signer_resolution_evidence_ref")) {
@@ -1895,17 +1892,17 @@ export async function verifyRegisteredEventSignerDeviceApi(
     );
   }
 
-  const keysUrl = `${colandBaseUrl(args.server)}/_arkret/self/keys/query`;
+  const keysUrl = `${colandBaseUrl(args.server)}/_arkret/self/keys/lookup`;
   const keys = await expectJsonOk<{
     device_keys?: Array<{
       account_id?: unknown;
       device_keys?: Record<
         string,
         {
-          signer_evidence_ref?: unknown;
+          signer_evidence_id?: unknown;
           device_projection?: {
             device_authorize_event_id?: unknown;
-            authorized_generation_ref?: unknown;
+            authorized_device_generation?: unknown;
             device_status?: unknown;
           };
         }
@@ -1914,7 +1911,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
     device_generations?: Array<{
       account_id?: unknown;
       generation_state?: {
-        current_device_generation_ref?: unknown;
+        current_device_generation?: unknown;
       };
     }>;
   }>(
@@ -1965,20 +1962,23 @@ export async function verifyRegisteredEventSignerDeviceApi(
   }
   const generation = generationEntries[0]!.generation_state;
   if (
-    typeof generation?.current_device_generation_ref !== "number" ||
-    !Number.isSafeInteger(generation.current_device_generation_ref) ||
-    generation.current_device_generation_ref < 1 ||
-    generation.current_device_generation_ref !==
-      projection.authorized_generation_ref
+    typeof generation?.current_device_generation !== "number" ||
+    !Number.isSafeInteger(generation.current_device_generation) ||
+    generation.current_device_generation < 1 ||
+    generation.current_device_generation !==
+      projection.authorized_device_generation
   ) {
     throw new Error(
       `keys/query generation does not authorize session device ${args.deviceId}`,
     );
   }
   requireSignerEvidenceRef(
-    dataRow.signer_evidence_ref,
+    dataRow.signer_evidence_id,
     `keys/query row for ${args.deviceId}`,
   );
+  return cotestWire<Record<string, unknown>>("verify-directory-device", {
+    account_id: args.accountId, device_id: args.deviceId, directory: keys,
+  });
 }
 
 function eventDigestPayload(
@@ -2221,7 +2221,7 @@ export function assertAuthoritySubmitOutcome(
   if (!commit) {
     throw new Error(`${context}: an accepted submission returns its StreamCommit`);
   }
-  expect(commit.event_ref, `${context}: commit does not name the submitted Event`)
+  expect(commit.event_id, `${context}: commit does not name the submitted Event`)
     .toBe(envelope.event_id);
   const streamRef = commit.stream_ref as Record<string, unknown> | undefined;
   const kind = stringValue(streamRef?.kind);
@@ -2251,12 +2251,12 @@ export function assertAuthoritySubmitOutcome(
   }
   if (commit.stream_position === 0) {
     expect(
-      commit.previous_commit_ref ?? null,
+      commit.previous_commit_id ?? null,
       `${context}: the first commit of a stream has no predecessor`,
     ).toBeNull();
   } else {
     expect(
-      typeof commit.previous_commit_ref === "string",
+      typeof commit.previous_commit_id === "string",
       `${context}: every successor commit names its predecessor`,
     ).toBe(true);
   }
@@ -2626,7 +2626,7 @@ export async function resolveDefaultStrandId(
 }
 
 export function realmSnapshotHeadUrl(baseUrl: string, realmId: string): string {
-  const url = new URL(`${baseUrl}/_arkret/self/realm-state-snapshot/head`);
+  const url = new URL(`${baseUrl}/_arkret/self/realm-state-snapshots/head/resolve`);
   url.search = snapshotQuery(realmId);
   return url.toString();
 }
@@ -2695,7 +2695,7 @@ export type CommittedEventReplicationOutcome =
 // `replications`, so a row is identified by its position alone. There is no
 // top-level `accepted[]` / `duplicate[]` (api-conventions.md, Event submit).
 export type PeerCommittedReplicationResponseBody = {
-  branch: "committed_replication";
+  submission_kind: "committed_replication";
   replication_outcomes: CommittedEventReplicationOutcome[];
 };
 
@@ -2717,7 +2717,7 @@ export async function pushFederationEvents(
     response,
     "push federation events",
   );
-  expect(outcome.branch).toBe("committed_replication");
+  expect(outcome.submission_kind).toBe("committed_replication");
   expect(outcome.replication_outcomes).toHaveLength(events.length);
   return outcome;
 }
@@ -2784,7 +2784,7 @@ export async function pushCommittedRowsApi(
     response,
     "push committed rows",
   );
-  expect(outcome.branch).toBe("committed_replication");
+  expect(outcome.submission_kind).toBe("committed_replication");
   expect(outcome.replication_outcomes).toHaveLength(rows.length);
   return outcome;
 }
@@ -2836,14 +2836,12 @@ export function selfInviteDispatchBody(args: {
   eventId: string;
   inviteAddress: InviteDeliveryRequestBody["invite_address"];
   evidence: InviteDeliveryRequestBody["introduction_evidence"];
-  idempotencyKey?: string;
 }): SelfInviteDispatchRequestBody {
   return {
     schema: "ak.schema.invite_delivery_request.v1",
-    invite_event_id: args.eventId,
+    invite_id: retypeEventDerivedId(args.eventId, "invite"),
     invite_address: args.inviteAddress,
     introduction_evidence: args.evidence,
-    idempotency_key: args.idempotencyKey ?? args.eventId,
   };
 }
 
@@ -2851,7 +2849,7 @@ export async function dispatchSelfInviteApi(
   request: APIRequestContext,
   token: string,
   body: SelfInviteDispatchRequestBody,
-  opts: { server?: ColandKey } = {},
+  opts: { server?: ColandKey; idempotencyKey?: string } = {},
 ): Promise<InviteDeliveryResponseBody> {
   const response = await rawDispatchSelfInviteApi(request, token, body, opts);
   return await expectJsonOk<InviteDeliveryResponseBody>(
@@ -2864,13 +2862,16 @@ export async function rawDispatchSelfInviteApi(
   request: APIRequestContext,
   token: string,
   body: SelfInviteDispatchRequestBody,
-  opts: { server?: ColandKey } = {},
+  opts: { server?: ColandKey; idempotencyKey?: string } = {},
 ) {
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/invites/dispatch`;
+  const key=opts.idempotencyKey ?? body.invite_id ?? body.signed_invite_event?.event_id;
+  if (!key) throw new Error("invite dispatch requires an exact idempotency key");
   return await request.post(url, {
     data: canonicalJson(body),
     headers: {
       ...authHeaders(token, "POST", url),
+      "Idempotency-Key": key,
       "content-type": "application/json",
     },
   });
@@ -2929,7 +2930,7 @@ type CommittedEventSubmission = {
   event_submission: { event: Record<string, unknown> };
   source_commit: Record<string, unknown>;
   producer_signer_fact?: Record<string, unknown>;
-  genesis_event_ref?: string;
+  genesis_event_id?: string;
   welcomes?: Array<Record<string, unknown>>;
 };
 
@@ -2947,8 +2948,8 @@ async function committedReplicationRows(
     }
     if (event.kind === "ak.mls.commit") {
       // A replicated MLS Commit also needs the governance-frozen
-      // `genesis_event_ref`; this helper has no such provenance to carry.
-      throw new Error(`committed replication of ak.mls.commit ${eventId} needs genesis_event_ref`);
+      // `genesis_event_id`; this helper has no such provenance to carry.
+      throw new Error(`committed replication of ak.mls.commit ${eventId} needs genesis_event_id`);
     }
     // Read the exact accepted Event and covering Commit from the registered
     // caller-scoped resource. A withheld view cannot be forwarded as an Event.
@@ -3018,7 +3019,7 @@ export type StreamScanResponseBody = {
   readable_floor?: {
     oldest_position: number;
     floor_commit_id: string;
-    floor_reason: "stream_start" | "membership_join" | "history_access_policy";
+    floor_reason_code: "stream_start" | "membership_join" | "history_access_policy";
   };
   truncated: boolean;
 };
@@ -3059,6 +3060,34 @@ export async function scanPeerRealmStreamApi(
 /// Event bytes and can never be replicated as one.
 // Local association only: Full remains the official closed {event, commit}.
 // Peer-only facts belong to the registered page sibling, never to self Full.
+type OriginalEndpointEntry = {
+  endpoint_auth_bundle_id: string;
+  bundle: Record<string, unknown>;
+};
+
+const endpointBySignerFact = new WeakMap<Record<string, unknown>, OriginalEndpointEntry>();
+
+function peerEndpointDictionary(page: StreamScanResponseBody) {
+  const entries = (page as unknown as Record<string, unknown>).endpoint_auth_bundles;
+  const dictionary = new Map<string, OriginalEndpointEntry>();
+  if (entries === undefined) return dictionary;
+  if (!Array.isArray(entries) || !entries.length) {
+    throw new Error("present peer endpoint dictionary must be a nonempty array");
+  }
+  let previous = "";
+  for (const entry of entries) {
+    const id = entry?.endpoint_auth_bundle_id;
+    if (typeof id !== "string" || id <= previous || Object.keys(entry).length !== 2 ||
+        !entry.bundle || typeof entry.bundle !== "object" || Array.isArray(entry.bundle) ||
+        id !== `ak:endpoint_bundle:sha256:${sha256CanonicalJson(entry.bundle)}`) {
+      throw new Error("peer endpoint dictionary is unordered, duplicated or differs from its content ID");
+    }
+    dictionary.set(id, structuredClone(entry));
+    previous = id;
+  }
+  return dictionary;
+}
+
 const originalPeerRowMaterials = new WeakMap<CommittedEventFullView, {
   originalFull: string;
   producerSignerFact?: Record<string, unknown>;
@@ -3069,13 +3098,13 @@ function committedRowForReplication(row: CommittedEventFullView): CommittedEvent
   if (material && material.originalFull !== canonicalJson(row)) {
     throw new Error("replication original changed after its authorized peer scan");
   }
-  if (row.event.event_id !== row.commit.event_ref) {
+  if (row.event.event_id !== row.commit.event_id) {
     throw new Error("replication requires the exact original Event and covering Commit");
   }
   // These two registered readers do not carry governance-frozen MLS Genesis
   // or destination Welcome inventory. Never infer either from a base/current.
   if (row.event.kind === "ak.mls.commit") {
-    throw new Error("replicated MLS Commit requires original genesis_event_ref provenance");
+    throw new Error("replicated MLS Commit requires original genesis_event_id provenance");
   }
   const digest = row.commit.producer_signer_fact_digest;
   const fact = material?.producerSignerFact;
@@ -3099,6 +3128,8 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
   const rows = page.committed_events.filter(
     (row): row is CommittedEventFullView => "event" in row,
   );
+  const dictionary = peerEndpointDictionary(page);
+  const referenced = new Set<string>();
   let next = 0;
   for (const row of rows) {
     let fact: Record<string, unknown> | undefined;
@@ -3113,7 +3144,14 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
           Array.isArray(entry.producer_signer_fact)) {
         throw new Error("peer Full row lacks its exact ordered original signer fact");
       }
-      fact = entry.producer_signer_fact as Record<string, unknown>;
+      fact = structuredClone(entry.producer_signer_fact as Record<string, unknown>);
+      const id = fact.endpoint_auth_bundle_id;
+      if (id !== undefined) {
+        const original = typeof id === "string" ? dictionary.get(id) : undefined;
+        if (!original) throw new Error("peer signer fact lacks its exact endpoint bundle");
+        endpointBySignerFact.set(fact, original);
+        referenced.add(original.endpoint_auth_bundle_id);
+      }
       if (row.commit.producer_signer_fact_digest !== `sha256:${sha256CanonicalJson(fact)}`) {
         throw new Error("peer original signer fact differs from its original Commit digest");
       }
@@ -3121,6 +3159,9 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
     originalPeerRowMaterials.set(row, {
       originalFull: canonicalJson(row), producerSignerFact: fact,
     });
+  }
+  if (referenced.size !== dictionary.size) {
+    throw new Error("peer scan disclosed unreferenced endpoint bundles");
   }
   if (next !== facts.length) {
     throw new Error("peer scan contains extra or unordered original signer facts");
@@ -3233,7 +3274,11 @@ const E2E_FIXTURES_ROOT = resolve(
 function peerCommittedReplicationBody(
   realmId: string,
   replications: CommittedEventSubmission[],
-): { branch: "committed_replication"; replications: CommittedEventSubmission[] } {
+): {
+  submission_kind: "committed_replication";
+  replications: CommittedEventSubmission[];
+  endpoint_auth_bundles?: OriginalEndpointEntry[];
+} {
   if (replications.length < 1 || replications.length > 100) {
     throw new Error(`committed_replication carries 1..100 items, got ${replications.length}`);
   }
@@ -3242,7 +3287,19 @@ function peerCommittedReplicationBody(
       throw new Error(`replicated Event ${String(row.event_submission.event.event_id)} is not in ${realmId}`);
     }
   }
-  return { branch: "committed_replication", replications };
+  const selected = new Map<string, OriginalEndpointEntry>();
+  for (const { producer_signer_fact: fact } of replications) {
+    if (fact?.endpoint_auth_bundle_id === undefined) continue;
+    const original = endpointBySignerFact.get(fact);
+    if (!original || original.endpoint_auth_bundle_id !== fact.endpoint_auth_bundle_id) {
+      throw new Error("replication requires the original endpoint bundle from the authorized scan");
+    }
+    selected.set(original.endpoint_auth_bundle_id, original);
+  }
+  return {
+    submission_kind: "committed_replication", replications,
+    ...(selected.size ? { endpoint_auth_bundles: [...selected.keys()].sort().map(id => selected.get(id)!) } : {}),
+  };
 }
 
 function replicatedEventRealmId(event: Record<string, unknown>): unknown {
@@ -3393,7 +3450,7 @@ function configuredServiceSigningSeed(serviceId: string): Buffer | undefined {
   return seed;
 }
 
-function trustDomainFromServiceId(serviceId: string): string {
+export function trustDomainFromServiceId(serviceId: string): string {
   requireDidCoreId(serviceId);
   const localKey = configuredServerKeys().find(
     (key) => colandServiceId(key) === serviceId,

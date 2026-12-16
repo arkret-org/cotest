@@ -1,14 +1,13 @@
 //! Actual foreign Contact intervals remain usable without a fresh origin result.
 use arkret_models_collaboration::authority_commit::{
-    AggregateAcceptanceStatus, DirectConversationFoundingAcceptanceOutcome,
-    DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
+    AggregateAcceptanceStatus, DirectConversationFoundingUnitKind,
+    DirectConversationFoundingUnitSubmission,
 };
 use arkret_models_collaboration::contact_operations::*;
 use arkret_models_collaboration::direct_conversation::*;
 use arkret_models_collaboration::objects::direct_conversation::*;
 
 use super::*;
-use crate::harness::CanonicalJsonBody;
 
 pub const REVIEWED_DIRECT_INTERVAL_CONTENT_CASES: [&str; 1] =
     ["direct_verified_interval_without_origin_poll"];
@@ -36,8 +35,8 @@ async fn contact(
                     "granted_to_peer_scopes":row.granted_to_peer_scopes,
                     "granted_by_peer_scopes":row.granted_by_peer_scopes,
                     "bidirectional_scopes":row.bidirectional_scopes,
-                    "request_event_ref":row.request_event_ref,
-                    "response_event_ref":row.response_event_ref,
+                    "request_event_id":row.request_event_ref,
+                    "response_event_id":row.response_event_ref,
                     "next_prepare_input":row.next_prepare_input
                 })
             })
@@ -92,31 +91,10 @@ async fn capture_contact_diagnostics(
     Ok(())
 }
 
-fn sign_contact(draft: &arkret::PreparedEventDraft, agent: &AgentRuntimeSession) -> Result<Event> {
-    let mut event = draft.unsigned_event_for_kind(arkret_wire::event_kind_str::CONTACT_ACCEPTED)?;
-    let at = event.created_at;
-    let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
-        agent.runtime_key.to_bytes(),
-        agent.agent_did.clone(),
-        agent.verification_method.clone(),
-    );
-    arkret_signatures::sign_event(
-        &mut event,
-        &signer,
-        arkret_signatures::SignEventOptions::new().with_created_at(at),
-    )?;
-    ensure!(
-        arkret_wire::Hash::new(
-            event.event_digest_with_digest_suite(draft.event_digest.digest_suite()?)?
-        )? == draft.event_digest
-    );
-    Ok(event.into_event())
-}
-
-fn verify_contact(
-    request: ContactAcceptRequestBody,
+fn verify_contact<T: arkret::PublicationRequest>(
+    request: T,
     agent: &AgentRuntimeSession,
-) -> Result<arkret::VerifiedSubmission<ContactAcceptRequestBody>> {
+) -> Result<arkret::VerifiedSubmission<T>> {
     let producer = arkret::ProducerVerificationContext {
         actor: ActorId::account(agent.agent_account.clone()),
         verification_method: agent.verification_method.clone(),
@@ -135,57 +113,24 @@ async fn accept(
     agent: &AgentRuntimeSession,
     row: ContactView,
 ) -> Result<()> {
-    let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-        .map_err(anyhow::Error::msg)?;
-    let idempotency_key = IdempotencyKey::new(format!("ak:idempotency:{}", unique_uuid7()))
-        .map_err(anyhow::Error::msg)?;
-    let prepared = runtime
-        .sdk()
-        .contacts_respond(&verify_contact(
-            ContactAcceptRequestBody::Prepare(ContactAcceptPrepareRequestBody {
-                phase: ContactPreparePhase::Prepare,
-                operation_id: operation_id.clone(),
-                idempotency_key: idempotency_key.clone(),
-                peer: row.peer,
-                request_event_ref: row.request_event_ref.context("normal incoming request")?,
-                granted_to_peer_scopes: vec![ContactScope::DirectMessage],
-            }),
-            agent,
-        )?)
+    let payload = runtime
+        .contact_accept_payload(agent.agent_account.clone(), row)
         .await?;
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::Response {
-                operation_id: actual,
-                reservation_handle,
-                event_draft,
-                ..
-            },
-    } = prepared
-    else {
-        bail!("Agent normal Contact response was not prepared: {prepared:?}")
-    };
-    ensure!(actual == operation_id);
-    let outcome = runtime
-        .sdk()
-        .contacts_respond(&verify_contact(
-            ContactAcceptRequestBody::Commit(ContactCommitRequestBody {
-                phase: ContactCommitPhase::Commit,
-                idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-                operation_id,
-                reservation_handle,
-                signed_event: sign_contact(&event_draft, agent)?,
-            }),
-            agent,
-        )?)
-        .await?;
+    let signed_event = authored(
+        agent,
+        arkret_wire::event_kind_str::CONTACT_ACCEPTED,
+        ScopeRef::Realm {
+            realm_id: agent.agent_pcr.clone(),
+        },
+        serde_json::to_value(&payload)?,
+        Vec::new(),
+        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+    )?;
+    let id = signed_event.event_id.clone();
+    let request = verify_contact(ContactAcceptRequestBody { signed_event }, agent)?;
+    let outcome = runtime.sdk().contacts_respond(&request).await?;
     ensure!(
-        matches!(
-            outcome,
-            ContactOperationResponseBody::Accepted {
-                outcome: ContactAcceptedResponseBody::Response { .. }
-            }
-        ),
+        matches!(&outcome, ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::Response{head_event_id,version,..}} if head_event_id==&id && *version==payload.version),
         "Agent response was not accepted: {outcome:?}"
     );
     Ok(())
@@ -259,6 +204,7 @@ pub async fn run_agent_content_direct_interval_production()
     let execution = async {
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
         ServiceOperationId::SELF_CONTACT_COMMAND_RESPOND_V1,
+        ServiceOperationId::SELF_CONTACT_PRESTATE_READ_RESOLVE_V1,
         ServiceOperationId::SELF_CONTACT_READ_LIST_V1,
         ServiceOperationId::SELF_DIRECT_CONVERSATION_READ_RESOLVE_V1,
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
@@ -365,79 +311,9 @@ pub async fn run_agent_content_direct_interval_production()
         .map(|proof| proof.cache_expires_at)
         .max()
         .context("real foreign source proof")?;
-    let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let create = authored(
-        &agent,
-        "ak.realm.create",
-        ScopeRef::RealmGenesis,
-        serde_json::to_value(direct_conversation_realm_create_payload(
-            arkret_wire::GenesisSalt::generate()?,
-            local.station.trust_domain().clone(),
-            local.station.service_id().clone(),
-            at,
-        )?)?,
-        vec![arkret_wire::SemanticRef::new(
-            round.to_string(),
-            "direct_conversation_contact_round",
-        )],
-        at,
-    )?;
-    let realm = RealmId::from_event_id(&create.event_id);
-    let scope = ScopeRef::Realm {
-        realm_id: realm.clone(),
-    };
-    let founder = authored(
-        &agent,
-        "ak.member.state",
-        scope.clone(),
-        serde_json::to_value(direct_conversation_member_join_payload(
-            realm.clone(),
-            agent.agent_account.clone(),
-        ))?,
-        vec![],
-        at,
-    )?;
-    let member = authored(
-        &agent,
-        "ak.member.state",
-        scope.clone(),
-        serde_json::to_value(direct_conversation_peer_membership_bootstrap(
-            realm.clone(),
-            &agent.agent_account,
-            [agent.agent_account.clone(), foreign.account.clone()],
-        )?)?,
-        vec![],
-        at,
-    )?;
-    let strand = authored(
-        &agent,
-        "ak.strand.create",
-        scope,
-        serde_json::to_value(direct_conversation_main_strand_create_payload(
-            realm.clone(),
-            ActorId::account(agent.agent_account.clone()),
-            at,
-        ))?,
-        vec![],
-        at,
-    )?;
-    let unit = DirectConversationFoundingUnitSubmission {
-        unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
-        idempotency_key: arkret_wire::UuidV7::new(unique_uuid7().parse()?)?,
-        events: [create.clone(), founder, member, strand]
-            .map(arkret_wire::EventAdmissionSubmission::new),
-    };
-    unit.validate()?;
-    let outcome: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            agent
-                .runtime
-                .post("/_arkret/self/events")
-                .canonical_json(&unit)?,
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let (realm,unit)=agent_founding_unit(&agent,&local.station,&foreign.account,&round)?;
+    let create=&unit.events[0].event;
+    let outcome=crate::scenarios::direct_conversation_founding_live::accepted_founding(&agent.runtime,&unit).await?;
     outcome.validate()?;
     ensure!(outcome.status == AggregateAcceptanceStatus::Committed && outcome.commits.len() == 4);
     for (index, commit) in outcome.commits.iter().enumerate() {
@@ -458,7 +334,7 @@ pub async fn run_agent_content_direct_interval_production()
             .committed_event_get(&create.event_id)
             .await?
             .reducer_input()
-            == Some(&create)
+            == Some(create)
     );
     foreign.station.stop_external_process().await?;
     ensure!(
@@ -488,7 +364,7 @@ pub async fn run_agent_content_direct_interval_production()
             .committed_event_get(&create.event_id)
             .await?
             .reducer_input()
-            == Some(&create)
+            == Some(create)
     );
     foreign.station.start_external_process().await?;
     println!(
@@ -511,4 +387,252 @@ pub async fn run_agent_content_direct_interval_production()
         );
     }
     execution
+}
+
+fn agent_founding_unit(
+    agent: &AgentRuntimeSession,
+    governor: &crate::harness::ArkretServer,
+    peer: &arkret_wire::AccountId,
+    round: &arkret_wire::Hash,
+) -> Result<(RealmId, DirectConversationFoundingUnitSubmission)> {
+    let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let create = authored(
+        agent,
+        "ak.realm.create",
+        ScopeRef::RealmGenesis,
+        serde_json::to_value(direct_conversation_realm_create_payload(
+            arkret_wire::GenesisSalt::generate()?,
+            governor.trust_domain().clone(),
+            governor.service_id().clone(),
+            at,
+        )?)?,
+        vec![arkret_wire::SemanticRef::new(
+            round.to_string(),
+            "direct_conversation_contact_round",
+        )],
+        at,
+    )?;
+    let realm = RealmId::from_event_id(&create.event_id);
+    let scope = ScopeRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let founder = authored(
+        agent,
+        "ak.member.state",
+        scope.clone(),
+        serde_json::to_value(direct_conversation_member_join_payload(
+            realm.clone(),
+            agent.agent_account.clone(),
+        ))?,
+        vec![],
+        at,
+    )?;
+    let member = authored(
+        agent,
+        "ak.member.state",
+        scope.clone(),
+        serde_json::to_value(direct_conversation_peer_membership_bootstrap(
+            realm.clone(),
+            &agent.agent_account,
+            [agent.agent_account.clone(), peer.clone()],
+        )?)?,
+        vec![],
+        at,
+    )?;
+    let strand = authored(
+        agent,
+        "ak.strand.create",
+        scope,
+        serde_json::to_value(direct_conversation_main_strand_create_payload(
+            realm.clone(),
+            ActorId::account(agent.agent_account.clone()),
+            at,
+        ))?,
+        vec![],
+        at,
+    )?;
+    let unit = DirectConversationFoundingUnitSubmission {
+        unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
+        idempotency_key: arkret_wire::UuidV7::new(unique_uuid7().parse()?)?,
+        events: [create, founder, member, strand].map(arkret_wire::EventAdmissionSubmission::new),
+    };
+    unit.validate()?;
+
+    Ok((realm, unit))
+}
+
+/// The Agent signs each original at H_other; the Human responder's Station owns G_0.
+pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
+    use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
+
+    use crate::scenarios::direct_conversation_founding_live::accepted_founding;
+    let mut local = coauth_session_evidence::actual_agent_deployment("agent-direct-author").await?;
+    let mut foreign =
+        coauth_session_evidence::actual_agent_deployment("agent-direct-governor").await?;
+    ensure!(local.station.service_id() != foreign.station.service_id());
+    local
+        .station
+        .restart_with_federation_mesh(&[foreign.station.base_url().to_string()])
+        .await?;
+    foreign
+        .station
+        .restart_with_federation_mesh(&[local.station.base_url().to_string()])
+        .await?;
+    let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
+        ServiceOperationId::SELF_CONTACT_COMMAND_REQUEST_V1,
+        ServiceOperationId::SELF_CONTACT_PRESTATE_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_CONTACT_READ_LIST_V1,
+        ServiceOperationId::SELF_DIRECT_CONVERSATION_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
+    ])?;
+    let actions = operations.iter().map(String::as_str).collect::<Vec<_>>();
+    let agent = AgentRuntimeSession::establish_observed(
+        &local.station,
+        AgentSessionIssuer::Coauth {
+            base: local.coauth.base_url(),
+            database_url: &local.coauth.pg.connect_url,
+        },
+        &local.controller,
+        &local.account,
+        "remote-direct-author",
+        requested_scope(&actions)?,
+        None,
+    )
+    .await?;
+    let peer = ContactPeer::Human {
+        account_id: foreign.account.clone(),
+    };
+    let state = agent.runtime.contact_prestate(peer.clone()).await?;
+    ensure!(state.state == ContactPrestateState::NeverWritten);
+    let introduction = ContactIntroductionEvidence::ExplicitAddress;
+    let payload = arkret::ContactRequestedPayload {
+        trust_domain_id: state.trust_domain,
+        peer: peer.clone(),
+        initial_contact_round_id: None,
+        version: 1,
+        predecessor_event_ref: None,
+        granted_to_peer_scopes: vec![ContactScope::DirectMessage],
+        message: None,
+        introduction_evidence_digest: arkret_wire::Hash::new(
+            arkret_canonical::domain_prefixed_canonical_sha256(
+                "ak.contact.introduction-evidence.v1",
+                &introduction,
+            )?,
+        )?,
+    };
+    let signed_event = authored(
+        &agent,
+        arkret_wire::event_kind_str::CONTACT_REQUESTED,
+        ScopeRef::Realm {
+            realm_id: agent.agent_pcr.clone(),
+        },
+        serde_json::to_value(payload)?,
+        vec![],
+        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+    )?;
+    let request = verify_contact(
+        ContactOperationRequestBody {
+            signed_event,
+            introduction_evidence: Some(introduction),
+        },
+        &agent,
+    )?;
+    ensure!(matches!(
+        agent.runtime.sdk().contacts_request(&request).await?,
+        ContactOperationResponseBody::Accepted {
+            outcome: ContactAcceptedResponseBody::Request { .. }
+        }
+    ));
+    contact(
+        &foreign.controller,
+        &ActorId::account(agent.agent_account.clone()),
+        ContactState::PendingIncoming,
+        None,
+        "foreign_pending",
+    )
+    .await?;
+    foreign.controller.accept_contact(&agent.runtime).await?;
+    contact(
+        &agent.runtime,
+        &ActorId::account(foreign.account.clone()),
+        ContactState::Accepted,
+        Some(ContactScope::DirectMessage),
+        "agent_accepted",
+    )
+    .await?;
+    let DirectConversationResolveResponseBody::CreationRequired {
+        next_founding_input,
+    } = agent
+        .runtime
+        .sdk()
+        .direct_conversation_resolve(&DirectConversationResolveRequestBody { peer })
+        .await?
+    else {
+        bail!("authorized remote Agent cannot author Direct founding")
+    };
+    let (_, governor) = next_founding_input
+        .founding_authority_evidence
+        .participants_and_founder()?;
+    ensure!(governor.as_account_id() == Some(&foreign.account));
+    let DirectConversationFoundingAuthorityEvidence::Human {
+        contact_round_evidence,
+    } = next_founding_input.founding_authority_evidence
+    else {
+        bail!("foreign participant cannot use controller authority")
+    };
+    let (realm, unit) = agent_founding_unit(
+        &agent,
+        &foreign.station,
+        &foreign.account,
+        &contact_round_evidence.contact_round_id,
+    )?;
+    for submission in &unit.events {
+        ensure!(
+            submission.event.actor_id.as_account_id() == Some(&agent.agent_account)
+                && submission
+                    .event
+                    .producer_proof
+                    .as_ref()
+                    .is_some_and(|proof| proof.verification_method == agent.verification_method)
+        );
+    }
+    let outcome = accepted_founding(&agent.runtime, &unit).await?;
+    ensure!(outcome.status == AggregateAcceptanceStatus::Committed);
+    let replay = accepted_founding(&agent.runtime, &unit).await?;
+    ensure!(
+        replay.status == AggregateAcceptanceStatus::Duplicate
+            && replay.commits[3].committed_at == outcome.commits[3].committed_at
+            && arkret_canonical::canonical_json_bytes(&replay.commits)?
+                == arkret_canonical::canonical_json_bytes(&outcome.commits)?
+    );
+    crate::scenarios::direct_conversation_founding_live::forward::verify_forward(
+        (
+            &local.station,
+            local
+                .station
+                .owned_database_url()
+                .context("Agent database")?,
+        ),
+        (
+            &foreign.station,
+            foreign
+                .station
+                .owned_database_url()
+                .context("governance database")?,
+        ),
+        &unit,
+        &outcome,
+    )
+    .await?;
+    for server in [&local.station, &foreign.station] {
+        crate::scenarios::direct_conversation_founding_live::wait_for_peer_founding_commits(
+            server
+                .owned_database_url()
+                .context("Direct founding database")?,
+            &realm,
+            &outcome.commits,
+        )
+        .await?;
+    }
+    Ok(())
 }

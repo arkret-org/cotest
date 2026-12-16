@@ -114,7 +114,7 @@ test.describe("complete peer Consent", () => {
 
   test("outbound request is opaque and any is rejected", async ({ request }) => {
     const { alice, bob, token, peer } = await consentFixture(request, "request");
-    const url = `${colandBaseUrl()}/_arkret/self/consent/request`;
+    const url = `${colandBaseUrl()}/_arkret/self/consents/request`;
     for (const scope of ["voice_call", "video_call", "presence"]) {
       const response = await request.post(url, {
         headers: { ...authHeaders(token, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
@@ -307,7 +307,7 @@ test.describe("MIMI complete Consent", () => {
       request,
       provider,
       describe.service_id,
-      `${colandBaseUrl()}/_arkret/open/mimi/consent/request`,
+      `${colandBaseUrl()}/_arkret/peer/mimi/consents/request`,
       { ...openUnsigned, proofs: [openProof] },
     );
     const openText = await open.text();
@@ -318,7 +318,7 @@ test.describe("MIMI complete Consent", () => {
     expect(Object.keys(openBody).filter((key) => key !== "challenge")).toEqual(["consent_id"]);
     expect(openBody.consent_id).toMatch(/^ak:consent:/);
 
-    const updateUrl = `${colandBaseUrl()}/_arkret/open/mimi/consent/update`;
+    const updateUrl = `${colandBaseUrl()}/_arkret/peer/mimi/consents/update`;
     const peer = { kind: "actor" as const, actor_id: accountActorId(bob.id) };
     const before = await readConsentCurrentApi(request, aliceToken, alice.id, peer);
     const grantEvent = consentReplacementEvent(alice.id, {
@@ -360,7 +360,7 @@ test.describe("MIMI complete Consent", () => {
     // `mimi_update_consent_response_body` reports the decision it admitted.
     expect(updateBody.decision).toBe("accept");
     expect(updateBody.consent_id).toBe(openBody.consent_id);
-    expect(updateBody.event_ref).toBe(grantEvent.event_id);
+    expect(updateBody.event_id).toBe(grantEvent.event_id);
 
     const replay = await postSignedMimiProviderRequest(
       request,
@@ -523,11 +523,11 @@ test("complete peer Consent lost outcome replays the original after cold reload 
       // Nonce challenges and protocol failures remain visible to the client.
       if (!response.ok()) { await route.fulfill({ response }); return; }
       const outcome = await response.json() as {
-        status: string; commit: { event_ref: string; commit_id: string };
+        status: string; commit: { event_id: string; commit_id: string };
       };
       if (originalCommit === undefined) expect(outcome.status).toBe("committed");
       else expect(["committed", "duplicate"]).toContain(outcome.status);
-      expect(outcome.commit.event_ref).toBe(eventId);
+      expect(outcome.commit.event_id).toBe(eventId);
       if (originalCommit === undefined) {
         originalCommit = outcome.commit.commit_id;
         originalEvent = eventId;
@@ -556,10 +556,10 @@ test("complete peer Consent lost outcome replays the original after cold reload 
     const response = await route.fetch();
     if (response.ok()) {
       const accepted = await response.json() as {
-        commit: { event_ref: string; commit_id: string }; event?: unknown;
+        commit: { event_id: string; commit_id: string }; event?: unknown;
       };
       expect(accepted.event).toEqual(ingressEvents(decodeEventIngressBody(JSON.parse(bytes[0]!)))[0]);
-      expect(accepted.commit.event_ref).toBe(originalEvent);
+      expect(accepted.commit.event_id).toBe(originalEvent);
       expect(accepted.commit.commit_id).toBe(originalCommit);
       replayCommits.push(accepted.commit.commit_id);
       recoveredOriginalReads++;
@@ -732,7 +732,7 @@ test("complete peer Consent UI clears and regrants one peer while a voice reques
     await expect(flow.page.page.locator(".consent-peer-row").getByRole("heading", {
       name: `${peer.actor_id.account_id.principal_id} @ ${peer.actor_id.account_id.station_id}`, exact: true,
     })).toBeVisible();
-    const url = `${colandBaseUrl()}/_arkret/self/consent/request`;
+    const url = `${colandBaseUrl()}/_arkret/self/consents/request`;
     const requested = await request.post(url, {
       headers: { ...authHeaders(peerToken, "POST", url), "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
       data: canonicalJson({ holder_account_id: accountActorId(flow.user.id).account_id, consent_scope: "voice_call" }),

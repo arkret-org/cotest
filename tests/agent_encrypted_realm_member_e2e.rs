@@ -11,10 +11,8 @@
 
 use anyhow::{Context, Result, bail};
 use arkret::{
-    Hash, KeyPackageConsumeReceipt, KeyPackagesRevokeFields, KeyPackagesUploadFields,
-    RecipientMlsDurableReceipt, keypackages_revoke_signing_input, keypackages_upload_signing_input,
-    late_device_join_steps, sign_keypackages_consume_request, sign_keypackages_revoke_request,
-    sign_keypackages_upload_request, verify_keypackage_signing_input,
+    Hash, KeyPackageConsumeReceipt, RecipientMlsDurableReceipt, late_device_join_steps,
+    sign_keypackages_consume_request, verify_keypackage_signing_input,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -36,7 +34,10 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
             .find(|case| case["name"] == name)
             .with_context(|| format!("missing case {name}"))
     };
-    let upload_case = named("upload_batch_required_fields")?;
+    assert_eq!(
+        named("upload_batch_required_fields")?["signer_role"],
+        "human_device"
+    );
     let agent_case = named("upload_batch_agent_runtime")?;
     assert_eq!(agent_case["signer_role"], "agent_runtime");
     let receipt_case = named("consume_receipt_single_source_coordinates")?;
@@ -45,6 +46,39 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
             .get("name")
             .and_then(Value::as_str)
             .context("KeyPackage transcript case missing name")?;
+        if matches!(
+            name,
+            "upload_batch_required_fields" | "upload_batch_agent_runtime" | "revoke_with_reason"
+        ) {
+            let mut request = case["unsigned_request"].clone();
+            assert!(
+                case.get("signature").is_none() && case.get("signing_input_base64url").is_none()
+            );
+            if name == "revoke_with_reason" {
+                let parsed: arkret_models_crypto::KeyPackagesRevokeRequestBody =
+                    serde_json::from_value(request.clone())?;
+                assert_eq!(serde_json::to_value(parsed)?, request);
+                request["signature"] = serde_json::json!({});
+                assert!(
+                    serde_json::from_value::<arkret_models_crypto::KeyPackagesRevokeRequestBody>(
+                        request
+                    )
+                    .is_err()
+                );
+            } else {
+                let parsed: arkret_models_crypto::KeyPackagesUploadRequestBody =
+                    serde_json::from_value(request.clone())?;
+                assert_eq!(serde_json::to_value(parsed)?, request);
+                request["endpoint_signature"] = serde_json::json!({});
+                assert!(
+                    serde_json::from_value::<arkret_models_crypto::KeyPackagesUploadRequestBody>(
+                        request
+                    )
+                    .is_err()
+                );
+            }
+            continue;
+        }
         let test_key = fixture
             .get(if name == "upload_batch_agent_runtime" {
                 "agent_upload_test_key"
@@ -72,20 +106,6 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
                 .context("KeyPackage transcript case missing signing input")?,
         )?;
         let (actual_input, signature) = match name {
-            "upload_batch_required_fields"
-            | "upload_batch_device"
-            | "upload_batch_agent"
-            | "upload_batch_agent_runtime" => {
-                let unsigned: KeyPackagesUploadFields = serde_json::from_value(
-                    case.get("unsigned_request")
-                        .cloned()
-                        .context("upload case missing unsigned_request")?,
-                )?;
-                (
-                    keypackages_upload_signing_input(&unsigned)?,
-                    sign_keypackages_upload_request(&unsigned, kid, &seed)?,
-                )
-            }
             "consume_single_claim" => {
                 let unsigned: RecipientMlsDurableReceipt = serde_json::from_value(
                     receipt_case["signed_receipt"]["recipient_durable_receipt"].clone(),
@@ -103,17 +123,6 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
                 )?;
                 receipt.validate_shape().map_err(anyhow::Error::msg)?;
                 (receipt.canonical_signing_bytes()?, receipt.signature)
-            }
-            "revoke_with_reason" => {
-                let unsigned: KeyPackagesRevokeFields = serde_json::from_value(
-                    case.get("unsigned_request")
-                        .cloned()
-                        .context("revoke case missing unsigned_request")?,
-                )?;
-                (
-                    keypackages_revoke_signing_input(&unsigned)?,
-                    sign_keypackages_revoke_request(&unsigned, kid, &seed)?,
-                )
             }
             other => bail!("unexpected KeyPackage transcript case {other}"),
         };
@@ -146,28 +155,14 @@ fn keypackage_write_transcripts_match_the_embedded_spec_fixture() -> Result<()> 
             );
         } else {
             verify_keypackage_signing_input(&public_key, kid, &actual_input, &signature)?;
+            let wrong_domain = [b"ak.keypackage-upload-v1\n".as_slice(), &actual_input].concat();
+            assert!(
+                verify_keypackage_signing_input(&public_key, kid, &wrong_domain, &signature)
+                    .is_err()
+            );
         }
     }
 
-    let human = &fixture["test_key"];
-    let kid = human["kid"].as_str().context("missing human key id")?;
-    let seed = decode_32(human, "private_key_seed")?;
-    let public_key = decode_32(human, "public_key")?;
-    let upload: KeyPackagesUploadFields =
-        serde_json::from_value(upload_case["unsigned_request"].clone())?;
-    let signature = sign_keypackages_upload_request(&upload, kid, &seed)?;
-    let unregistered_domain_input = [
-        b"ak.keypackage-upload-v1\n".as_slice(),
-        upload_case["canonical_jcs"]
-            .as_str()
-            .context("upload case missing canonical_jcs")?
-            .as_bytes(),
-    ]
-    .concat();
-    assert!(
-        verify_keypackage_signing_input(&public_key, kid, &unregistered_domain_input, &signature)
-            .is_err()
-    );
     Ok(())
 }
 

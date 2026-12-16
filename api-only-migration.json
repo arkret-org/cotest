@@ -140,9 +140,9 @@
         "ak.self.signal.stream.subscribe.v1",
         "ak.self.events.command.submit.v1",
         "ak.self.committed_event.read.scan.v1",
-        "ak.open.realm_authority.read.bundle.v1",
-        "ak.open.service.read.resolution.v1",
-        "ak.self.realm_state_snapshot.read.manifest_head.v1"
+        "ak.open.realm_authority_bundle.read.resolve.v1",
+        "ak.open.service.resolution.resource.get.v1",
+        "ak.self.realm_state_snapshot.head.read.resolve.v1"
       ],
       "supporting_tests": [
         {

@@ -198,12 +198,11 @@ pub fn scoped_envelope_with_payload(
         expires_at,
         encrypted_payload: encrypted.encrypted_payload,
         proof: SignalProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: sender.method.clone(),
-            envelope_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             domain: None,
             audience: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, &sender.key);
@@ -235,7 +234,7 @@ async fn deny(
     }
     let response = sender
         .client
-        .post("/_arkret/self/signal")
+        .post("/_arkret/self/signals")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(arkret_canonical::canonical_json_bytes(signal)?)
         .send()
@@ -307,7 +306,7 @@ async fn deny_peer(
     let (status, bytes) = destination
         .signed_peer_post(
             source,
-            "/_arkret/peer/signal",
+            "/_arkret/peer/signals/relay",
             &arkret_canonical::canonical_json_bytes(&request)?,
             destination.service_id(),
         )
@@ -470,7 +469,7 @@ async fn deliver(
                 SignalStreamFrame::Signal {
                     envelope,
                     delivery_authority,
-                } if envelope.proof.envelope_digest == signal.proof.envelope_digest => {
+                } if envelope.envelope_digest()? == signal.envelope_digest()? => {
                     break Ok::<_, anyhow::Error>((envelope, delivery_authority));
                 }
                 SignalStreamFrame::Heartbeat => {}
@@ -480,10 +479,9 @@ async fn deliver(
     })
     .await
     .context("real two-station Signal delivery deadline")??;
-    ensure!(
-        received.1.recipient_account_id == receiver.account,
-        "delivery authority binds the actual receiver"
-    );
+    received
+        .1
+        .validate_for_recipient(&received.0, &receiver.account)?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&received.0)?
             == arkret_canonical::canonical_json_bytes(&signal)?,
@@ -537,7 +535,7 @@ async fn deliver(
                     &domain.sender_actor_id,
                     &domain.scope_ref,
                     match &typing.target_ref{arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>anyhow::bail!("expected a Realm typing target")},
-                    Utc::now(),
+                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:Utc::now()},
                 );
                 ensure!(
                     allowed == expected,
@@ -559,7 +557,7 @@ async fn deliver(
                     &domain.sender_actor_id,
                     &domain.scope_ref,
                     match frame.target_ref(){arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>return false},
-                    Utc::now(),
+                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:Utc::now()},
                 )
             },
             Utc::now(),

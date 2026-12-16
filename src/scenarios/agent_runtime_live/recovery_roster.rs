@@ -14,16 +14,16 @@ pub(super) fn operations() -> Vec<&'static str> {
     vec![
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
-        ServiceOperationId::SELF_REALM_READ_STREAMS_V1,
-        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-        ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-        ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+        ServiceOperationId::SELF_REALM_STREAM_READ_LIST_V1,
+        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
         "ak.event.read",
     ]
 }
@@ -242,7 +242,8 @@ impl Joined {
             agent.verification_method.clone(),
             agent.key_authorization.clone(),
             arkret::ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
-        )?;
+        )?
+        .with_endpoint_auth_bundle(agent.endpoint_bundle.clone())?;
         let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
             identity, &self.add, &public, &base, &recovery, &binding,
         )?;
@@ -339,7 +340,6 @@ impl Joined {
                 installation_nonce: None,
                 full_manifest_digest: None,
                 effective_scope: scope.clone(),
-                mls_group_id: scope.canonical_mls_group_id()?,
                 target_commit_event_ref: removed.event.event_id.clone(),
                 target_epoch: middle.epoch + 1,
                 caller_actor_id: caller,

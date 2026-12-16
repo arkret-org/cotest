@@ -273,10 +273,21 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
     )
     .await?;
     let mut replications = Vec::new();
+    let mut endpoint_auth_bundles: Vec<arkret_wire::EndpointAuthBundleEntry> = Vec::new();
     for (event, commit) in [(&event, &commit), (&policy_event, &policy_commit)] {
         let body = replication_body(&fixture.alice, event, commit).await?;
         match serde_json::from_slice::<PeerAuthoritySubmitRequestBody>(&body)? {
             PeerAuthoritySubmitRequestBody::CommittedReplication(value) => {
+                for entry in value.endpoint_auth_bundles {
+                    if let Some(previous) = endpoint_auth_bundles
+                        .iter()
+                        .find(|e| e.endpoint_auth_bundle_id == entry.endpoint_auth_bundle_id)
+                    {
+                        ensure!(previous == &entry);
+                    } else {
+                        endpoint_auth_bundles.push(entry);
+                    }
+                }
                 replications.extend(value.replications)
             }
             _ => bail!("typed replication helper changed branch"),
@@ -284,6 +295,7 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
     }
     let body =
         PeerAuthoritySubmitRequestBody::CommittedReplication(PeerCommittedReplicationRequestBody {
+            endpoint_auth_bundles,
             branch: CommittedReplicationBranch::CommittedReplication,
             replications,
         });

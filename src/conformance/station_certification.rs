@@ -16,8 +16,8 @@ const REQUIRED_OPERATIONS: &[&str] = &[
     "ak.self.account.stream.subscribe.v1",
     "ak.self.committed_event.stream.subscribe.v1",
     "ak.self.committed_event.read.scan.v1",
-    "ak.self.realm_state_snapshot.read.manifest_head.v1",
-    "ak.self.authz.grants.read.effective.v1",
+    "ak.self.realm_state_snapshot.head.read.resolve.v1",
+    "ak.self.authz.effective_grant.read.resolve.v1",
 ];
 
 const REQUIRED_EVENT_KINDS: &[&str] = &[

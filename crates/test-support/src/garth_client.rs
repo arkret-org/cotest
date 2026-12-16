@@ -465,7 +465,7 @@ impl GarthClientHandle {
         );
         slot!(
             event_spec::MemberState,
-            json!({"member_id":self.actor_id,"membership":"join"})
+            json!({"member_actor_id":self.actor_id,"membership":"join"})
         );
         let request_id =
             arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
@@ -489,7 +489,7 @@ impl GarthClientHandle {
         let strand_created_at = chrono::Utc::now();
         let mut strand = self.draft_at::<event_spec::StrandCreate>(scope.clone(), json!({"object":{
             "schema":"ak.schema.strand.v1","realm_id":realm_id,
-            "tracks":{"discussion":{"enabled":true,"is_primary":true,"profile":"discussion"}},
+            "tracks":{"discussion":{"enabled":true,"primary":true,"profile":"discussion"}},
             "created_by":self.actor_id,"created_at":arkret_canonical::format_timestamp_canonical(strand_created_at)
         }}), strand_created_at)?;
         sign_event(&mut strand, &self.signer, SignEventOptions::default())?;
@@ -527,7 +527,7 @@ impl GarthClientHandle {
         let item = self
             .submit_event(self.signed::<event_spec::MemberState>(
                 ScopeRef::Realm { realm_id },
-                json!({"member_id":self.actor_id,"membership":"join"}),
+                json!({"member_actor_id":self.actor_id,"membership":"join"}),
             )?)
             .await?;
         Ok(serde_json::to_value(item.commit())?)
@@ -546,7 +546,7 @@ impl GarthClientHandle {
                 "schema":"ak.schema.capability.v1","realm_id":realm_id,"issuer_id":self.actor_id,
                 "subject":ActorId::account(subject),"actions":["ak.message.create"],
                 "resources":[{"kind":"realm","realm_id":realm_id}],
-                "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_ref":genesis,"authority_generation":"0"}],
+                "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_id":genesis,"authority_generation":"0"}],
                 "issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
             }}))?).await?;
         Ok(serde_json::to_value(item.commit())?)

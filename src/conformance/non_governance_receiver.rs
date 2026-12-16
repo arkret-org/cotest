@@ -39,11 +39,11 @@ use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
     AccountDeviceProducer, AccountId, ActorId, Base64UrlString, CommitStreamHead,
-    DetachedObjectSignature, DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, Did,
-    DidCoreId, DidKey, DidUrl, ErrorCode, Event, EventAdmissionSubmission, EventId, EventKind,
-    Hash, RealmAuthorityBundle, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
-    RealmAuthorityHandoffId, RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef,
-    StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
+    DetachedObjectSignature, DetachedSignatureContext, DeviceId, Did, DidCoreId, DidKey, DidUrl,
+    ErrorCode, Event, EventAdmissionSubmission, EventId, EventKind, Hash, RealmAuthorityBundle,
+    RealmAuthorityCurrentAssertion, RealmAuthorityHandoff, RealmAuthorityHandoffId,
+    RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef, StreamCommit,
+    StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
 use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
@@ -505,11 +505,7 @@ impl World {
                 change_commit,
                 handoff,
             }],
-            current_generation: 1,
-            current_service_id: core_id(STATION_B)?,
             current_route_record: route_record(STATION_B, &key_b, start)?,
-            realm_stream_head: head,
-            bundle_issued_at: start + Duration::seconds(2),
             current_assertion: assertion,
         };
         Ok(Self {
@@ -699,7 +695,7 @@ impl World {
 
 fn replication_body(event: &Event, commit: &StreamCommit) -> Result<Value> {
     Ok(json!({
-        "branch": "committed_replication",
+        "submission_kind": "committed_replication",
         "replications": [{
             "event_submission": EventAdmissionSubmission::new(event.clone()),
             "source_commit": commit,
@@ -897,6 +893,17 @@ fn seal_handoff(
     old_key: &SigningKey,
     new_key: &SigningKey,
 ) -> Result<RealmAuthorityHandoff> {
+    let core = arkret_canonical::unsigned_value(
+        &handoff,
+        &[
+            "handoff_id",
+            "old_authority_signature",
+            "new_authority_acceptance_signature",
+        ],
+    )?;
+    handoff.handoff_id = RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
+        arkret_canonical::canonical_json_bytes(&core)?,
+    ));
     let unsigned = unsigned_value(
         &handoff,
         &[

@@ -20,7 +20,7 @@ const OBSERVED: [&str; 3] = [
 
 pub(super) async fn run() -> Result<()> {
     let (result,observations)=observe(async {
-        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment("native-security-rotation").await?;
+        let deployment=crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment_configured("native-security-rotation",false,None,&[("COLAND_FAILPOINTS".to_owned(),"security_rotation_first_upload=fail_after_durable_steps:0".to_owned())]).await?;
         let aa_process=deployment.coauth.server.native_process_identity()?;
         let station_process=deployment.station.native_process_identity()?;
         let database=deployment.station.configured_database_url().context("native Rotation requires an owned isolated Station database")?.to_owned();
@@ -30,30 +30,44 @@ pub(super) async fn run() -> Result<()> {
         let principal=fixture.client.principal.as_ref().context("accepted author custody")?;
         let (author,old_backup,source)=RotationAuthor::prepare_for_client(&fixture.client).await?;
         let before=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery { agent_id:None,series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
-        let (request,binding)=author.rotation("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),&old_backup,&source)?;
+        let (request,binding)=author.rotation_until("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),std::slice::from_ref(&old_backup),&source,chrono::Duration::seconds(20)).await?;
         let SecurityTransactionCreateRequestBody::SecurityRotation(rotation)=&request else { anyhow::bail!("native Rotation constructed Recovery"); };
         request.validate()?;
         let created:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
         let mut current=created.clone();
         let resource_path=format!("/_arkret/self/security-transactions/{}",rotation.transaction_id);
-        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(30);
-        while current.accepted_steps.len()<4 && current.terminal_outcome.is_none() {
-            ensure!(std::time::Instant::now()<deadline,"native Rotation worker did not complete all four server steps");
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            current=serde_json::from_value(expect_json(fixture.client.get(&resource_path),reqwest::StatusCode::OK).await?)?;
+        let deadline=std::time::Instant::now()+std::time::Duration::from_secs(90);
+        while current.continuation_basis.is_none() {
+            ensure!(std::time::Instant::now()<deadline && current.terminal_outcome.is_none(),"first execution window did not pause after revoke: {current:?}");
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            current=serde_json::from_value(expect_json(fixture.client.get(&resource_path), reqwest::StatusCode::OK).await?)?;
         }
-        ensure!(current.accepted_steps.len()==4 && current.terminal_outcome.is_none()
-            && current.revoke_command_outcome.as_ref().is_some_and(|outcome| outcome.outcome==arkret_models_crypto::SecurityRotationRevokeCommandDecision::Accepted),"native worker aborted or skipped a step: {current:?}");
-        let local_commit=author.local_commit(&current,rotation)?;
+        current.validate_structural()?;
+        ensure!(current.accepted_steps.len()==1 && current.expires_at<=chrono::Utc::now(),"renewal requires the expired revoke prefix");
+        let renewal=author.continuation(&current).await?;
         let continue_path=format!("{resource_path}/continue");
-        let completed:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post(&continue_path).canonical_json(&local_commit)?,reqwest::StatusCode::OK).await?)?;
-        ensure!(completed.accepted_steps.len()==5 && completed.accepted_steps[..4]==current.accepted_steps[..]
-            && matches!(completed.terminal_outcome,Some(SecurityTransactionTerminalOutcome::Completed{..})),"native client local_commit did not complete Rotation");
+        let mut forged=renewal.clone();
+        forged.aa_rotation_approval.signature=arkret_wire::Base64UrlString::new("A".repeat(86)).map_err(anyhow::Error::msg)?;
+        let denied=fixture.client.post(&continue_path).canonical_json(&forged)?.send().await?;
+        ensure!(denied.status().is_client_error(),"forged AA renewal accepted");
+        let unchanged:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.get(&resource_path), reqwest::StatusCode::OK).await?)?;
+        ensure!(unchanged==current,"failed renewal advanced the prefix");
+        let renewed:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post(&continue_path).canonical_json(&renewal)?,reqwest::StatusCode::OK).await?)?;
+        ensure!(renewed.accepted_steps==current.accepted_steps && renewed.continuation_basis.is_none(),"renewal changed accepted steps");
+        let replay:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post(&continue_path).canonical_json(&renewal)?,reqwest::StatusCode::OK).await?)?;
+        ensure!(replay==renewed,"renewal replay changed its durable response");
+        let completed:SecurityRotationTransaction=loop{
+            ensure!(std::time::Instant::now()<deadline,"renewed Rotation did not reach a terminal state");
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let polled:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.get(&resource_path),reqwest::StatusCode::OK).await?)?;
+            if polled.terminal_outcome.is_some(){break polled;}
+        };
+        ensure!(completed.accepted_steps.len()==4 && completed.accepted_steps[..1]==current.accepted_steps[..]
+            && matches!(completed.terminal_outcome,Some(SecurityTransactionTerminalOutcome::Completed{..})),"native rotation failed after window renewal");
         completed.validate_structural()?;
-        let replay:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post(&continue_path).canonical_json(&local_commit)?,reqwest::StatusCode::OK).await?)?;
         let final_get:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.get(&resource_path),reqwest::StatusCode::OK).await?)?;
         let create_replay:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
-        ensure!(completed==replay && completed==final_get && completed==create_replay,"native Rotation response-loss replay changed its original terminal resource");
+        ensure!(completed==final_get && completed==create_replay,"native Rotation response-loss replay changed its original terminal resource");
         let after=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery { agent_id:None,series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
         ensure!(matches!(&after.active_series.secret_storage,arkret_models_crypto::BackupActiveSeriesPointer::Active{active_series_id,series_pointer_version} if active_series_id==&binding.new_series_id && *series_pointer_version==2),"native worker failed to switch the authoritative backup pointer");
         ensure!(before.backups.iter().any(|row|row.backup_id==old_backup.backup_id)
@@ -89,7 +103,10 @@ pub(super) async fn run() -> Result<()> {
             let replacement_id=replacement_id.strip_prefix("ak:backup:").context("replacement backup UUID")?;
             let erased_exists:bool=db.query_one("SELECT EXISTS(SELECT 1 FROM key_backups WHERE id::text=$1)",&[&erased_id])?.get(0);
             let replacement:Value=db.query_one("SELECT payload FROM key_backups WHERE id::text=$1",&[&replacement_id])?.get(0);
-            Ok(json!({"transaction":row.get::<_,Value>(0),"canonical_request":serde_json::from_slice::<Value>(&bytes)?,"canonical_request_bytes":arkret_canonical::base64url_encode(&bytes),"steps":steps,"erase_progress":erase,"erased_exists":erased_exists,"replacement":replacement}))
+            let renewal_row=db.query_one("SELECT canonical_request,response FROM security_rotation_continuations WHERE transaction_id=$1",&[&transaction_id])?;
+            let renewal_bytes:Vec<u8>=renewal_row.get(0);
+            let continuation=json!({"canonical_request":serde_json::from_slice::<Value>(&renewal_bytes)?,"response":renewal_row.get::<_,Value>(1)});
+            Ok(json!({"continuation":continuation,"transaction":row.get::<_,Value>(0),"canonical_request":serde_json::from_slice::<Value>(&bytes)?,"canonical_request_bytes":arkret_canonical::base64url_encode(&bytes),"steps":steps,"erase_progress":erase,"erased_exists":erased_exists,"replacement":replacement}))
         }).await??;
         ensure!(originals["canonical_request"]==serde_json::to_value(&request)? && originals["transaction"]["kind"]=="security_rotation"
             && originals["transaction"]["prepared_plan"]==serde_json::to_value(&completed.prepared_plan)?
@@ -99,11 +116,10 @@ pub(super) async fn run() -> Result<()> {
         ensure!(originals["erased_exists"]==false && originals["replacement"]==serde_json::to_value(&rotation.prepared_plan.backup_rotations[0].new_backup_envelopes[0])?,"native storage did not physically erase old or preserve exact new ciphertext envelope");
         let steps=originals["steps"].as_array().context("native Rotation step originals")?;
         let names=steps.iter().map(|row|row["step"].as_str().context("native step name")).collect::<Result<std::collections::BTreeSet<_>>>()?;
-        ensure!(steps.len()==5 && names==std::collections::BTreeSet::from(["revoke","upload_new_material","switch_authoritative_pointer","erase_old_material","local_commit"]),"Rotation did not retain all five independent step outcomes");
-        let local=steps.iter().find(|row|row["step"]=="local_commit").context("local commit original")?;
-        ensure!(local["canonical_request"]==serde_json::to_value(&local_commit)? && local["response"]==serde_json::to_value(&completed)?
-            && originals["erase_progress"].as_array().is_some_and(|rows|rows.len()==1),"native local_commit or erase provenance is absent");
-        Ok::<_,anyhow::Error>(json!({"request":request,"created":created,"worker_completed":current,"local_commit_request":local_commit,"completed":completed,"continue_replay":replay,"final_get":final_get,"create_replay":create_replay,"target_device_id":target_device_id,"target_denial":target_denial,"old_backup":old_backup,"binding":binding,"before":before,"after":after,"revoke":revoke,"pointer":pointer,"authority_originals":originals,"processes":[aa_process,station_process]}))
+        ensure!(steps.len()==4 && names==std::collections::BTreeSet::from(["revoke","upload_new_material","switch_authoritative_pointer","erase_old_material"]),"Rotation did not retain all four worker outcomes");
+        ensure!(originals["continuation"]["canonical_request"]==serde_json::to_value(&renewal)? && originals["continuation"]["response"]==serde_json::to_value(&renewed)?
+            && originals["erase_progress"].as_array().is_some_and(|rows|rows.len()==1),"native AA continuation or erase provenance is absent");
+        Ok::<_,anyhow::Error>(json!({"request":request,"created":created,"paused":current,"continuation_request":renewal,"renewed":renewed,"completed":completed,"continue_replay":replay,"final_get":final_get,"create_replay":create_replay,"target_device_id":target_device_id,"target_denial":target_denial,"old_backup":old_backup,"binding":binding,"before":before,"after":after,"revoke":revoke,"pointer":pointer,"authority_originals":originals,"processes":[aa_process,station_process]}))
     }).await;
     retain_attempt("account-security-rotation", &observations)?;
     let mut evidence = result?;

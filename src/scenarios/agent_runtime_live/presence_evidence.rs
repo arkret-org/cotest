@@ -82,15 +82,15 @@ pub(super) async fn run_native() -> Result<()> {
     let station = &deployment.station;
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
-        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-        ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-        ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
@@ -281,7 +281,7 @@ pub(super) async fn run_native() -> Result<()> {
     )?;
     let refused = agent
         .runtime
-        .post("/_arkret/self/signal")
+        .post("/_arkret/self/signals")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(&terminal)?)
         .send()
@@ -466,12 +466,11 @@ fn envelope(
         expires_at,
         encrypted_payload: encrypted.encrypted_payload,
         proof: SignalProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: agent.verification_method.clone(),
-            envelope_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             domain: None,
             audience: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut signal, &agent.runtime_key);
@@ -511,7 +510,7 @@ pub(super) async fn unmapped_ordinary(
         1,
     )?;
     let response = runtime
-        .post("/_arkret/self/signal")
+        .post("/_arkret/self/signals")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(&signal)?)
         .send()

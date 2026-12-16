@@ -6,7 +6,7 @@ driver, the original process supply and the strict execution ledger.
 from urllib.parse import urlsplit
 
 OPERATIONS = ["ak.peer.consent.read.current.v1", "ak.peer.consent.command.proxy.v1",
-              "ak.peer.consent.command.publish_effects.v1"]
+              "ak.peer.consent.effect.command.publish.v1"]
 IMMUTABLE = ["accounts", "events", "commits", "authority", "typed_resolution",
              "g_sources", "g_approval_audit", "h_original", "facts", "consents"]
 
@@ -53,7 +53,7 @@ def check(e, *, require, decode, digest):
         holder, realm = c["self_request"]["holder_account_id"], bundle["realm_id"]
         require(holder["station_id"] == h and event == original["event"] and
                 event["actor_id"] == {"kind": "account", "account_id": holder} and
-                event["realm_id"] == realm and commit["event_ref"] == event["event_id"] and
+                event["realm_id"] == realm and commit["event_id"] == event["event_id"] and
                 int(commit["stream_position"]) == int(commit["governance_generation"]) == 0 and
                 bundle["current_service_id"] == g and int(bundle["current_generation"]) == 0 and
                 bundle["authority_transitions"] == [] and original["approval_signatures"],

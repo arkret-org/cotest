@@ -164,7 +164,6 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
     Hash::new(carrier_digest.clone()).map_err(|e| anyhow!("carrier digest as Hash: {e}"))?;
 
     let payload = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -238,7 +237,6 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
     .map_err(|e| anyhow!("carrier digest as Hash: {e}"))?;
 
     let payload_a = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -246,7 +244,6 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
         expected_state_digest: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![MemberIdentityReplacementRef {
@@ -290,7 +287,6 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
             .map_err(|e| anyhow!("wrong digest as Hash: {e}"))?;
 
     let payload_a = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -300,7 +296,6 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
         expected_state_digest: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![MemberIdentityReplacementRef {
@@ -375,7 +370,6 @@ pub fn run_member_identity_expected_state_digest_mismatch_vector() -> Result<()>
     }
 
     let payload = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -457,7 +451,6 @@ pub fn run_member_identity_unknown_segment_rejected_vector() -> Result<()> {
         member_identity: identity,
     };
     let payload = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -512,7 +505,6 @@ pub fn run_member_identity_cross_subject_replacement_ignored_vector() -> Result<
         Hash::new("sha256:badf000000000000000000000000000000000000000000000000000000000000")
             .map_err(|e| anyhow!("bogus digest as Hash: {e}"))?;
     let payload_b = MemberIdentityUpdatePayload {
-        realm_id: fake_realm()?,
         member_id: account_actor("ak:did_core:web:bob.acme.example")?,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![MemberIdentityReplacementRef {

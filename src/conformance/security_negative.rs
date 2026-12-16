@@ -272,7 +272,6 @@ mod tests {
     use arkret_canonical::base64url::base64url_encode;
     use arkret_identifiers::Hash;
     use arkret_signatures::proof::sign_ed25519_detached_jws;
-    use arkret_wire::proof_kind;
     use chrono::{TimeZone, Utc};
     use ed25519_dalek::SigningKey;
 

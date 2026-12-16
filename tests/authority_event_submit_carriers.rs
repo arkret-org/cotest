@@ -5,7 +5,7 @@ use cotest::conformance::run_authority_event_submit_carrier_conformance;
 fn endpoint_specific_authority_event_submit_carriers_match_spec_and_sdk() -> Result<()> {
     let coverage = run_authority_event_submit_carrier_conformance()?;
     assert_eq!(coverage.static_cases.len(), 8);
-    assert!(coverage.assertions == 37);
+    assert_eq!(coverage.assertions, 41);
     assert_eq!(
         coverage.canonical_named_suite,
         "ak.suite.peer.event_submit.semantic_union.v1"

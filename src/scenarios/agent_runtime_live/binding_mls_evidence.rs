@@ -120,7 +120,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     ensure!(
         actions
             .iter()
-            .any(|a| a == ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1)
+            .any(|a| a == ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1)
             && !actions
                 .iter()
                 .any(|a| a == ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1),
@@ -167,17 +167,17 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         bail!("expected controller Agent projection");
     };
     let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let authorization = AgentKeyAuthorizePayload {
+    let mut authorization = AgentKeyAuthorizePayload {
+        endpoint_capability_cert: None,
         agent_id: bound.agent_account.principal_id.clone(),
-        key_id: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+        key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
         verification_method: verification_method.clone(),
-        public_key: arkret_models_collaboration::governance::agent_artifacts::PublicKey {
+        public_key: arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
             kty: NonEmptyString::new(claim.public_key.kty.as_str()).map_err(anyhow::Error::msg)?,
-            kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+            verification_method: verification_method.clone(),
             algorithm: NonEmptyString::new(claim.public_key.algorithm.as_str())
                 .map_err(anyhow::Error::msg)?,
             key: claim.public_key.key.clone(),
-            key_digest: None,
         },
         accountable_principal_id: owner.principal_id.clone(),
         agent_key_scope: scope.clone(),
@@ -189,6 +189,10 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         runtime_attestation: None,
         expected_control_commit_id: ctrl_view.key_state.control_commit_id,
     };
+    certify_runtime(controller, owner, &mut authorization, |exchange| {
+        native.candidate_proof(exchange)
+    })
+    .await?;
     let authorize = author(
         controller,
         owner,

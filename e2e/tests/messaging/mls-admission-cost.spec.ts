@@ -63,7 +63,7 @@ test("NET-04 ten stable encrypted Realms share device reads after an ordinary me
     const sample = await cost.snapshot(sampleStart);
     const viewer = sample.http.filter(row => row.path === "/_arkret/self/account/viewer");
     const claims = sample.http.filter(row => row.path === "/_arkret/self/keys/keypackages/claim"
-      || row.path === "/_arkret/self/keys/keypackages/claims/query"
+      || row.path === "/_arkret/self/keys/keypackage-claims/resolve"
       || row.path === "/_arkret/self/mls/join-receipts/issue");
     const idleReads = sample.http.filter(({ public_scan: scan }) =>
       scan && realms.has(scan.realm) && scan.realm !== last);

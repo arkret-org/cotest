@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 import re
 import subprocess
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qsl, unquote
 
 REPO = Path(__file__).resolve().parents[1]
 ROOT = REPO.parent
@@ -18,9 +18,8 @@ CONTRACTS = REPO / "tests/fixtures/native-operation-contracts.json"
 APPLET_HOST_TARGET = "native_applet_host_worker"
 APPLET_HOST_ROLE = "cotest_managed_applet_host_worker"
 APPLET_HOST_OPERATIONS = {
-    "ak.edge.applet.managed_actor.command.author.v1",
     "ak.edge.applet.configuration.command.execute.v1",
-    "ak.edge.applet.command.transaction.v1",
+    "ak.edge.applet.transaction.command.submit.v1",
 }
 
 
@@ -56,6 +55,18 @@ def source_fence():
     return result
 
 
+def current_operation_closures():
+    """Resolve the current candidate dynamically and retain stable release locks."""
+    import sys
+    sys.path.insert(0, str(ROOT / "arkret/tools/checks"))
+    import check_operation_closure_locks as closure
+    catalog = read(closure.CONTRACT)
+    rows = closure.operation_closures(catalog)
+    if not closure.is_candidate_release_tag(closure.current_release_tag()):
+        require(rows == read(closure.OPERATION_LOCK)["closures"], "reviewed operation contract changed")
+    return {row["operation_id"]: row["sha256"] for row in rows}
+
+
 def declarations(document=None):
     document = read(CONTRACTS) if document is None else document
     rows = document["operations"]
@@ -78,6 +89,8 @@ def declarations(document=None):
                 read(artifacts / "contract-registry.json")["operation_registry"]["operations"]}
     errors = {row["operation_id"]: row for row in
               read(artifacts / "operations-error-mapping.json")["operations"]}
+    closures = current_operation_closures()
+    require(set(closures) == set(registry), "incomplete recursive operation closure")
     cases = document["cases"]
     for identifier, case in cases.items():
         require(re.fullmatch(r"[a-z][a-z0-9_]*", identifier), "invalid native case name")
@@ -100,6 +113,7 @@ def declarations(document=None):
         operation = registry[row["operation_id"]]
         method, path = operation["http"].split(" ", 1)
         enriched.append({**row, "method": method, "path": path,
+                         "operation_closure_sha256": closures[row["operation_id"]],
                          "request_schema_ref": operation.get("request_schema_ref"),
                          "response_schema_ref": operation.get("response_schema_ref"),
                          "success_shape_kind": operation["success_shape_kind"]})
@@ -123,8 +137,7 @@ def account_identity_creation(evidence):
     originals = evidence["authority_originals"]
     observations = evidence["observations"]
     by_id = {row["operation_id"]: row for row in observations["exchanges"]}
-    handoff = by_id["ak.gate.account.exchange.create_handoff.v1"]
-    challenge = by_id["ak.gate.account.command.issue_identity_binding_challenge.v1"]
+    handoff = by_id["ak.gate.account.authentication_handoff.exchange.create.v1"]
     register = by_id["ak.gate.account.command.register.v1"]
     onboarding = by_id["ak.gate.account.read.onboarding.v1"]["response_body"]
     require(onboarding == evidence["onboarding"] and
@@ -139,7 +152,8 @@ def account_identity_creation(evidence):
     require(lease["state"] == "completed" and bool(lease["registry_receipt"]) and
             bool(lease["pcr_genesis_outcome"]) and lease["register_outcome"] == register["response_body"],
             "native identity creation lacks the full accepted saga")
-    require(any(row["challenge_id"] == challenge["response_body"]["challenge_id"] and
+    require(any(row["lease_id"] == register["request_body"]["identity_creation"]["identity_creation_lease_id"] and
+                row["request_digest"]=="sha256:"+canonical_digest(register["request_body"]) and
                 row["consumed_at"] for row in originals["identity_binding_challenges"]),
             "native challenge was not consumed by the registration")
     proofs = observations["accepted_identity_material"]
@@ -186,7 +200,7 @@ def account_identity_creation(evidence):
             metadata["holder_binding"] == {"kind": "human_device", "device_binding": initial["device_id"]} and
             metadata["device_binding"]["device_id"] == initial["device_id"] and
             metadata["device_binding"]["authorization_event_id"] == evidence["station_readback"]["founding_device_authorize_event"]["event_id"] and
-            metadata["device_binding"]["model_generation_ref"] == 1 and
+            metadata["device_binding"]["device_generation"] == 1 and
             metadata["credential_class"] == stored["credential_class"] == "standard" and
             metadata.get("proof_kind") == "account_handoff" and metadata.get("scope_details") is None,
             "registration changed the original holder or accepted founding Device")
@@ -219,8 +233,8 @@ def account_device_sessions(evidence):
             originals["refreshed"]["grant"]["lifecycle_state"] == "active", "native grant lineage or replay count changed")
     requests = {}
     metadata_by_phase = {}
-    for phase, operation in (("issued", "ak.gate.account.command.issue_session_grant.v1"),
-                             ("refreshed", "ak.gate.account.command.refresh_session_grant.v1")):
+    for phase, operation in (("issued", "ak.gate.account.session_grant.command.issue.v1"),
+                             ("refreshed", "ak.gate.account.session_grant.command.refresh.v1")):
         original = originals[phase]
         responses = [row for row in evidence["observations"]["exchanges"] if row["operation_id"] == operation]
         require(len(responses) == 2 and len({row["request_json_base64url"] for row in responses}) == 1,
@@ -266,7 +280,7 @@ def account_device_sessions(evidence):
                 metadata["account_id"] == body["account_id"] == proof["account_id"] == account and
                 metadata["audience_id"] == body["audience_id"] == grant["audience_id"] == proof["audience_id"] == issuer and
                 metadata["device_id"] == body["device_id"] == grant["device_id"] == device["device_id"] == request["device_id"] == proof["device_id"] and
-                device["model_generation_ref"] > 0 and
+                device["device_generation"] > 0 and
                 device["authorization_event_id"] == evidence["station_readback"]["founding_device_authorize_event"]["event_id"] and
                 verified["station_viewer"]["principal_id"] == account["principal_id"] and
                 metadata["session_public_key"] == body["session_public_key"] == grant["session_public_key"] and
@@ -318,17 +332,42 @@ def account_device_pairing(evidence):
         require(decoded_json(originals[phase]["bytes_base64url"]) == originals[phase]["value"], "pairing original changed")
     response = originals["finalize"]["value"]
     rows = [row for row in evidence["observations"]["exchanges"]
-            if row["operation_id"] == "ak.gate.account.command.finalize_device_pairing.v1"]
+            if row["operation_id"] == "ak.gate.account.device_pairing.command.create.v1"]
     require(len(rows) == 2 and len({row["request_json_base64url"] for row in rows}) == 1 and
-            all(row["response_body"] == response for row in rows), "pairing finalize did not replay its exact original")
+            all(row["response_body"] == response for row in rows), "pairing create did not replay its exact original")
     claims = [row for row in evidence["observations"]["exchanges"]
-              if row["operation_id"] == "ak.gate.account.read.claim_device_pairing_code.v1"]
+              if row["operation_id"] == "ak.gate.account.device_pairing.command.claim_code.v1"]
     require(len(claims) == 1 and claims[0]["response_body"] == evidence["claimed"] and
             evidence["claimed"]["target_proof"] == originals["record"]["target_proof"], "code claim changed its actual target proof")
+    exchange = originals["record"]["candidate_exchange"]
+    candidate = exchange["candidate"]
+    digest = "sha256:" + canonical_digest(candidate)
+    require(exchange["candidate_digest"] == digest and exchange["candidate_pop_signature"],
+            "pairing lacks a signed frozen candidate")
+    cert = evidence["approval_request"]["authorize_event"]["event"]["payload"]["endpoint_capability_cert"]
+    require({k: v for k, v in cert.items() if k not in ("candidate_pop_signature", "issuer_signature")} == candidate
+            and cert["candidate_pop_signature"] == exchange["candidate_pop_signature"] and cert["issuer_signature"],
+            "accepted authorization substituted a candidate or signature")
+    for action, state in (("propose", "candidate_pending"), ("confirm", "candidate_signed")):
+        steps = [row for row in evidence["observations"]["exchanges"]
+                 if row["operation_id"] == f"ak.gate.account.device_pairing.command.{action}.v1"]
+        require(len(steps) == 1, f"pairing must include exactly one {action}")
+        body = decoded_json(steps[0]["request_json_base64url"])
+        result = steps[0]["response_body"]
+        require(all(body[k] == response[k] for k in ("device_pairing_request_id", "pairing_code"))
+                and result["state"] == state and result["candidate"] == candidate
+                and result["candidate_digest"] == digest, "candidate exchange changed pairing or projection")
+        if action == "propose":
+            require(body["candidate"] == candidate and "candidate_pop_signature" not in result,
+                    "propose must freeze the original unsigned candidate")
+        else:
+            require(body["candidate_digest"] == digest and body["candidate_pop_signature"]
+                    == result["candidate_pop_signature"] == exchange["candidate_pop_signature"],
+                    "confirmation signature not carried through to the accepted issuer submission")
     require(originals["authorization_submission"]["value"] == evidence["approval_request"]["authorize_event"] and
             originals["authorization_submission"]["value"]["event"] == evidence["station_readback"]["event"] and
             originals["commit"]["value"] == evidence["station_readback"]["commit"] and
-            originals["record"]["authorized_event_ref"] == originals["admission"]["value"]["authorized_event_ref"],
+            originals["record"]["authorized_event_id"] == originals["admission"]["value"]["authorized_event_id"],
             "pairing authority and Station disagree on the accepted original")
     require(bool(evidence["observations"]["accepted_identity_material"]), "pairing controller has no admitted PCR prerequisite")
 
@@ -372,7 +411,7 @@ def account_policy_recovery(evidence):
             completion["recovery_session_id"] == receipt["recovery_session_id"] and
             completion["terminal_receipt_id"] == receipt["receipt_id"] and
             completion["replacement_device_id"] == receipt["new_device_id"] and
-            completion["new_model_generation_ref"] == receipt["new_model_generation_ref"] == receipt["previous_model_generation_ref"] + 1,
+            completion["new_device_generation"] == receipt["new_device_generation"] == receipt["previous_device_generation"] + 1,
             "Recovery closure changed its Account/session/receipt/candidate/generation")
     pair = receipt["recovery_unit"]["events"]
     require(len(pair) == 2 and all(set(slot) == {"event"} and bool(slot["event"].get("producer_proof")) for slot in pair) and
@@ -381,12 +420,12 @@ def account_policy_recovery(evidence):
     for index, (member, ref_member) in enumerate((("reanchor", "reanchor_event_ref"), ("authorize", "device_authorization_event_ref"))):
         view, reference = evidence[member], completion[ref_member]
         commit = view["commit"]
-        require(view["event"] == pair[index]["event"] and view["event"]["event_id"] == reference["event_id"] == commit["event_ref"] and
+        require(view["event"] == pair[index]["event"] and view["event"]["event_id"] == reference["event_id"] == commit["event_id"] and
                 commit["commit_id"] == reference["commit_id"] and commit["stream_ref"] == reference["stream_ref"] and
                 commit["stream_position"] == reference["stream_position"] and commit["realm_id"] == evidence["policy"]["commit"]["realm_id"],
                 "Recovery C does not bind the two actual accepted PCR originals")
-    require(evidence["reanchor"]["commit"]["previous_commit_ref"] == receipt["recovery_unit"]["predecessor_ref"] and
-            evidence["authorize"]["commit"]["previous_commit_ref"] == evidence["reanchor"]["commit"]["commit_id"] and
+    require(evidence["reanchor"]["commit"]["previous_commit_id"] == receipt["recovery_unit"]["predecessor_commit_id"] and
+            evidence["authorize"]["commit"]["previous_commit_id"] == evidence["reanchor"]["commit"]["commit_id"] and
             completion["reanchor_event_ref"]["stream_ref"] == completion["device_authorization_event_ref"]["stream_ref"] and
             completion["reanchor_event_ref"]["stream_position"] + 1 == completion["device_authorization_event_ref"]["stream_position"],
             "Recovery pair did not atomically extend the independent PCR predecessor")
@@ -411,7 +450,7 @@ def account_policy_recovery(evidence):
             metadata["cnf_jkt"] == proof["holder_jkt"] and metadata["session_public_key"] == issued["session_public_key"] == initial["session_public_key"] and
             metadata["scopes"] == issued["granted_scope"] and metadata["expires_at"] == issued["expires_at"] and
             metadata["device_binding"]["authorization_event_id"] == completion["device_authorization_event_ref"]["event_id"] and
-            metadata["device_binding"]["model_generation_ref"] == completion["new_model_generation_ref"] and
+            metadata["device_binding"]["device_generation"] == completion["new_device_generation"] and
             proof["purpose"] == "recovery_completion_grant_issue" and proof["account_id"] == account and
             proof["session_intent_digest"] == "sha256:" + canonical_digest({"receipt_digest": completion["terminal_receipt_digest"], "initial_session": initial}),
             "completion metadata or fresh accepted-device PoP changed its actual native authority")
@@ -443,7 +482,7 @@ def backup_challenge_combinations(evidence, exchanges):
             "backup holder/Account differs from the actual accepted host session")
     for lane, method, suffix, operation in [
         ("unlock", "POST", "/unlock", "ak.self.keys.backups.command.unlock.v1"),
-        ("delete", "DELETE", "", "ak.self.keys.backups.command.delete.v1"),
+        ("delete", "DELETE", "", "ak.self.keys.backups.command.erase.v1"),
     ]:
         case = combination[lane]
         challenge, request = case["challenge"], case["request"]
@@ -552,7 +591,7 @@ def backup_challenge_combinations(evidence, exchanges):
             receipts = case["accepted"]["receipts"]
             expected_receipt = {"authenticated_actor": combination["authenticated_actor"],
                                 "request_hash": body_digest, "operation_id": "ak.self.keys.backups.command.delete",
-                                "idempotency_key": "ak.self.keys.backups.command.delete.v1:" + challenge["backup_id"] + ":" + request["request_id"]}
+                                "idempotency_key": "ak.self.keys.backups.command.erase.v1:" + challenge["backup_id"] + ":" + request["request_id"]}
             require(case["before"]["backups"] == [case["envelope"]] and case["before"]["receipts"] == [] and
                     case["before"]["challenge"]["consumed_at"] is None and case["accepted"]["backups"] == [] and
                     case["before"]["challenge"]["challenge"] == case["accepted"]["challenge"]["challenge"] == challenge and
@@ -571,7 +610,7 @@ def account_private_storage(evidence):
     actor_private(evidence["private_route"])
     envelope = evidence["envelope"]
     require(evidence["before"]["backup"]["payload"] == envelope == evidence["unlocked"] and
-            envelope["encryption"]["recipient_method"] == "passphrase_kdf" and
+            envelope["encryption"]["recipient_kind"] == "passphrase_kdf" and
             bool(envelope["encryption"]["kdf"]) and bool(envelope["ciphertext"]),
             "backup contract lacks the accepted actual encrypted original")
     require(evidence["before"]["delete_backup"]["payload"] == evidence["deletion_envelope"] and
@@ -618,7 +657,7 @@ def account_private_storage(evidence):
     required = set(evidence["scope"])
     exchanges = [row for row in evidence["observations"]["exchanges"] if row["operation_id"] in required]
     by_id = {row["operation_id"]: row for row in exchanges}
-    deletions=[row for row in exchanges if row["operation_id"]=="ak.self.keys.backups.command.delete.v1"]
+    deletions=[row for row in exchanges if row["operation_id"]=="ak.self.keys.backups.command.erase.v1"]
     require(any(row["request_body"]==evidence["delete_request"] and row["response_body"] is None and row["response_status"]==evidence["deleted"] for row in deletions) and
             any(row["request_body"]==evidence["trusted_request"] and row["response_body"] is None and row["response_status"]==evidence["trusted_deleted"] for row in deletions),
             "delete authority branch evidence differs from its actual requests")
@@ -741,7 +780,7 @@ def peer_membership_reads(evidence, genesis, observations):
     require(core["account_id"]==entry["account_id"] and core["device_id"]==device and
             core["device_signing_key_did"]=="did:key:"+evidence["expected_device_key"] and
             core["device_authorize_event_id"]==evidence["member_authorize_event_id"] and
-            core["device_status"]=="active" and int(core["authorized_generation_ref"])==int(keys["device_generations"][0]["generation_state"]["current_device_generation_ref"]),
+            core["device_status"]=="active" and int(core["authorized_device_generation"])==int(keys["device_generations"][0]["generation_state"]["current_device_generation"]),
             "peer device attestation substituted the original accepted key or generation")
     by_id={row["operation_id"]:row for row in observations["exchanges"]}
     for operation, request_member, response_member in [
@@ -818,7 +857,9 @@ def identity_reservations(evidence):
     tombstones=[r for r in after["identity_orphan_anchor_tombstones"] if r["principal_id"]==request["principal_id"] and r["did_version_id"]==request["did_version_id"]]
     require(len(tombstones)==1 and tombstones[0]["abandonment_request_id"]==identifier,"abandonment has no exact orphan-anchor tombstone")
     initial=[r for r in before["identity_binding_challenges"] if r["lease_id"]==lease]
-    require(bool(initial),"reservation has no actual issuer-frozen challenge")
+    require(len(initial)==1 and initial[0]["request_digest"]=="sha256:"+canonical_digest(evidence["frozen_register"]) and
+            frozen[0]["state"]=="reserved" and frozen[0]["pcr_dispatch_request_digest"] is None and
+            evidence["interruption"]["type"]=="https://arkret.org/problems/service_unavailable","registration was not frozen before the registry interruption")
     instant=lambda value:datetime.fromisoformat(value.replace("Z","+00:00"))
     first=min(instant(r["issued_at"]) for r in initial)
     owner=terminal[0]["local_account_id"]
@@ -833,13 +874,19 @@ def identity_reservations(evidence):
             evidence["published"]["operation_ref"]==evidence["root_replay"]["operation_ref"],
             "native method publication lacks its exact accepted history and retry")
     bind=evidence["binding_request"];challenge=evidence["binding"]
-    records=[r for r in evidence["published_originals"]["did_binding_challenges"] if r["request_id"]==bind["request_id"].removeprefix("ak:request:")]
-    require(len(records)==1 and evidence["binding_replay"]==challenge and records[0]["request_digest"]=="sha256:"+canonical_digest(bind) and
-            records[0]["did"]==native["did"]==challenge["did"] and
-            records[0]["did_version_id"]==native["operation"]["versionId"]==challenge["did_version_id"] and
-            records[0]["log_head_digest"]=="sha256:"+canonical_digest(native["operation"]) and
-            records[0]["control_key_digest"]==challenge["control_key_digest"] and
-            records[0]["dpop_jkt"]==challenge["dpop_jkt"],"published DID challenge lacks the actual native method and holder pins")
+    creation=bind["identity_creation"]
+    records=[r for r in evidence["published_originals"]["identity_creation_leases"] if r["lease_id"]==creation["identity_creation_lease_id"]]
+    anchor=evidence["validated_anchor"]
+    require(len(records)==1 and records[0]["state"]=="completed" and
+            records[0]["register_outcome"]==evidence["binding_replay"]==challenge and
+            records[0]["register_request_digest"]=="sha256:"+canonical_digest(bind) and
+            records[0]["principal_registration_anchor"]==creation["principal_registration_anchor"] and
+            bind["did"]==native["did"] and bind["principal_id"]==anchor["principal_id"] and
+            anchor["did_version_id"]==native["operation"]["versionId"] and
+            anchor["method_history_head"]=="sha256:"+canonical_digest(native["operation"]) and
+            anchor["control_key_digest"]==creation["control_proof"]["control_key_digest"] and
+            records[0]["holder_jkt"]==creation["control_proof"]["dpop_jkt"],
+            "published registration lacks the actual native method, replay or holder pins")
 
 
 def service_registrations(evidence):
@@ -918,9 +965,9 @@ def mimi_control(evidence):
     request=evidence["binding_request"]
     event=request["room_binding_event"]["event"]
     binding=evidence["binding_commit"]
-    require(binding["event"]==event and evidence["bound"]["room_state_ref"]==event["event_id"] and
-            binding["commit"]["event_ref"]==event["event_id"],"MIMI binding did not retain the exact caller Event and covering commit")
-    require(evidence["receipt"]["accepted"] is True and "room_state_ref" not in evidence["receipt"] and
+    require(binding["event"]==event and evidence["bound"]["room_state_event_id"]==event["event_id"] and
+            binding["commit"]["event_id"]==event["event_id"],"MIMI binding did not retain the exact caller Event and covering commit")
+    require(evidence["receipt"]["accepted"] is True and "room_state_event_id" not in evidence["receipt"] and
             evidence["before_receipt"]==evidence["after_receipt"],"receipt-only update claimed an Event or changed durable native state")
     identifiers=evidence["identifiers"]
     require(identifiers["has_more"] is False and identifiers.get("proofs",[])==[] and
@@ -941,7 +988,7 @@ def mimi_control(evidence):
     event=request["consent_event"]["event"]
     accepted=evidence["consent_accepted"]
     require(accepted==evidence["consent_replay"] and accepted["consent_id"]==consent==request["consent_id"] and
-            accepted["event_ref"]==event["event_id"] and evidence["consent_commit"]["event"]==event and
+            accepted["event_id"]==event["event_id"] and evidence["consent_commit"]["event"]==event and
             event["payload"]["peer"]=={"kind":"actor","actor_id":evidence["consent_request"]["requester_actor_id"]} and
             event["actor_id"]["account_id"]==evidence["consent_request"]["holder_account_id"],
             "MIMI consent did not admit the exact holder-signed, beneficiary-bound replacement")
@@ -953,13 +1000,24 @@ def blob_presign(evidence):
     require(content==evidence["fetched_base64url"]==evidence["repeated_base64url"],"native bearer URL did not return the original stored bytes twice")
     blob=evidence["originals"]["blob"]
     upload=evidence["upload"]
-    payload=evidence["envelope"]["payload"]
+    payload=evidence["authorization_record"]
+    target=urlsplit(evidence["issued"]["url"])
+    pairs=parse_qsl(target.query, strict_parsing=True)
+    query=dict(pairs)
+    require(len(pairs)==2 and set(query)=={"presign","purpose"} and query["purpose"]=="download" and
+            unquote(target.path)=="/_arkret/self/blobs/"+upload["blob_ref"],"unexpected native presign URL")
+    bearer=query["presign"]
+    require(re.fullmatch(r"[A-Za-z0-9_-]{43}",bearer), "expected an opaque 256-bit bearer")
+    raw=base64.urlsafe_b64decode(bearer+"=")
+    require(base64.urlsafe_b64encode(raw).decode().rstrip("=")==bearer and
+            base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip("=")==evidence["token_sha256"],
+            "bearer and persisted grant disagree")
     require(blob["id"]==upload["blob_ref"]==payload["blob_ref"]==evidence["request"]["blob_ref"] and
-            blob["realm_id"]==payload["realm_id"]==evidence["realm_id"]==evidence["request"]["realm_id"] and
+            blob["realm_id"]==evidence["realm_id"] and blob["payload"]["scope_ref"]==payload["scope_ref"]==evidence["request"]["scope_ref"]=={"kind":"realm","realm_id":evidence["realm_id"]} and
             blob["payload"]["encryption"] is None and blob["size_bytes"]==upload["size_bytes"]==evidence["head_length"],
             "native presign lacks its exact classified blob and scope original")
-    require(payload["access_scope"]=={"method":["GET","HEAD"]} and payload["purpose"]==evidence["request"]["purpose"]=="download" and
-            payload["expires_at"]==evidence["issued"]["expires_at"] and evidence["denied_status"]==404,
+    require(payload["access_scope"]=={"method":["GET","HEAD"],"byte_range":None} and payload["purpose"]==evidence["request"]["purpose"]=="download" and
+            datetime.fromisoformat(payload["expires_at"])==datetime.fromisoformat(evidence["issued"]["expires_at"]) and evidence["denied_status"]==404,
             "native presign widened access or survived accepted policy tightening")
     require(evidence["allowed"]["event"]["payload"]["value"]["direct_download_allowed"] is True and
             evidence["tightened"]["event"]["payload"]["value"]["direct_download_allowed"] is False and
@@ -1067,7 +1125,7 @@ def mimi_notify(evidence, message, binding, observations=None):
             any(row["event"] == message["committed"]["event"] and row["commit"] == message["committed"]["commit"] for row in originals),
             "MIMI notification lacks its exact actual source, room, recipient and mapped message")
     exchanges = [row for row in (observations or {}).get("exchanges", [])
-                 if row["operation_id"] == "ak.open.mimi.command.notify.v1" and row["response_status"] == 200]
+                 if row["operation_id"] == "ak.peer.mimi.strand.command.notify.v1" and row["response_status"] == 200]
     require(len(exchanges) == 1, "MIMI notification has no unique actual signed inbound exchange")
     exchange = exchanges[0]
     headers = exchange["explicit_request_headers"]
@@ -1136,7 +1194,7 @@ def account_erasure_status(evidence):
 
 def native_erasure_receipts(evidence, terminal, observations):
     package=evidence["package"]
-    receipt=package["receipt"]
+    receipt=package
     before=evidence["seed"]["before"]
     after=evidence["completion"]["after"]
     account=terminal["account_id"]
@@ -1144,12 +1202,14 @@ def native_erasure_receipts(evidence, terminal, observations):
             receipt["issuer_id"]==evidence["source_id"] and receipt["outcome"]=="completed" and
             receipt["trigger"]=={"kind":"account_status_record","account_status_record_id":terminal["account_status_record_id"]} and
             receipt["subject"]=={"kind":"principal","subject_ref":account["principal_id"]} and
-            receipt["scope"]=={"storage_boundary":"account_private_store","target_refs":[account["principal_id"]],"service_scope":"account_status.erasure_execution"},
+            receipt["scope"]=={"storage_boundary":"account_private_store","service_scope":"account_status.erasure_execution"},
             "receipt did not originate from the exact native terminal Account execution")
     require(set(receipt["erased_classes"])=={"account_private_state","push_routes","device_secrets","projection_rows"} and
             len(receipt["erased_classes"])==4 and bool(receipt["proofs"]) and "legal_hold_ref" not in receipt and
-            "retained_stub" not in receipt and receipt["retained_stub_digest"]=="sha256:"+canonical_digest(package["retained_stub"]),
-            "native completed receipt has incomplete classes/proof/stub binding")
+            not {"retained_stub","retained_stub_digest","receipt"}.intersection(receipt) and
+            all(isinstance(proof, dict) and set(proof)=={"verification_method","signature"} and
+                all(isinstance(v,str) and v for v in proof.values()) for proof in receipt["proofs"]),
+            "native completed receipt has incomplete classes or malformed proof binding")
     for field in ("data","backups","private_events","routes"):
         require(bool(before[field]),f"native erasure has no real pre-existing {field}")
     require(any(row["payload"]==evidence["seed"]["backup"] for row in before["backups"]),
@@ -1163,17 +1223,12 @@ def native_erasure_receipts(evidence, terminal, observations):
             after["completions"][0]["triggering_status_record_id"]==terminal["account_status_record_id"],
             "receipt has no exact atomic native completion original")
     acknowledgement=evidence["accepted"]
-    receipt_bytes=json.dumps(receipt,ensure_ascii=False,sort_keys=True,separators=(",", ":")).encode()
-    digest="sha256:"+hashlib.sha256(b"ak.erasure-receipt.v1\n"+receipt_bytes).hexdigest()
     require(acknowledgement==evidence["replay"] and evidence["fetched"]==package and
-            acknowledgement["status"]=="accepted" and acknowledgement["receipt_id"]==receipt["receipt_id"] and
-            acknowledgement["receipt_digest"]==digest and acknowledgement["issuer_id"]==evidence["source_id"] and
-            acknowledgement["receiver_id"]==evidence["receiver_id"],"receipt transport changed its native frozen acknowledgement or package")
+            acknowledgement=={"status":"accepted","receipt_id":receipt["receipt_id"]},
+            "receipt transport changed its native frozen acknowledgement or package")
     duplicate=evidence["duplicate"]
-    require(duplicate["status"]=="duplicate" and duplicate["accepted_at"]==acknowledgement["accepted_at"] and
-            all(duplicate[field]==acknowledgement[field] for field in ("receipt_id","receipt_digest","issuer_id","receiver_id")) and
-            bool(duplicate["proof"]["jws"]),
-            "new-key receipt retry lost its truthful duplicate status, original time or independently verified binding")
+    require(duplicate=={"status":"duplicate","receipt_id":receipt["receipt_id"]},
+            "new-key receipt retry lost its truthful duplicate status or receipt identity")
     require(evidence["invalid"]["status"]==400 and evidence["invalid"]["originals_before"]==evidence["invalid"]["originals_after"],
             "forged receipt changed original durable custody")
     originals=evidence["receiver_originals"]
@@ -1199,8 +1254,8 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     source=evidence["source_station"]
     gateway=evidence["gateway"]["gateway_resolution"]
     history=evidence["gateway"]["gateway_history"]
-    require(source==account["station_id"]==package["receipt"]["issuer_id"] and
-            source!=gateway["service_id"] and gateway["service_kind"]=="push_gateway" and history["native_history"] is True and
+    require(source==account["station_id"]==package["issuer_id"] and
+            source!=gateway["service_id"] and gateway["service_kind"]=="push_gateway" and history["native_history_supported"] is True and
             history["entries"]==gateway["method_history_evidence"]["log_entries"] and
             evidence["gateway"]["onboarded_station_resolution"]["service_id"]==source,
             "active Gateway native identity or full Account owner differs")
@@ -1220,7 +1275,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
             before["push_devices"][0]["public_handoff"] is True and before["push_devices"][0]["payload"]["account_id"]==account and
             before["gateway_registrations"][0]["state"]=="active" and before["gateway_registrations"][0]["has_route_ciphertext"] is True,
             "active Gateway original tuple/receipt/route was not actually installed")
-    push_gateway_actual(proof,"apply","ak.edge.push.command.apply_registration.v1",active,evidence["active_acceptance"])
+    push_gateway_actual(proof,"apply","ak.edge.push.registration.command.apply.v1",active,evidence["active_acceptance"])
     push_gateway_receipt(proof,active,evidence["active_acceptance"])
     notify={"notification":{"push_target_id":active["push_target_id"],"wakeup_kind":"message","devices":[{"device_id":active["device_id"]}]}}
     accepted={"push_target_id":active["push_target_id"],"outcomes":[{"device_id":active["device_id"],"gateway_status":"accepted"}]}
@@ -1240,7 +1295,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     failure=evidence["unavailable_revoke"]
     revoke={field:active[field] for field in fields}|{"state":"revoked"}
     proof["failure_exchange"]=[failure["exchange"]]
-    headers=push_gateway_actual(proof,"failure_exchange","ak.edge.push.command.apply_registration.v1",revoke,failure["exchange"]["response"],503)
+    headers=push_gateway_actual(proof,"failure_exchange","ak.edge.push.registration.command.apply.v1",revoke,failure["exchange"]["response"],503)
     require(headers["source-service-id"]==source and failure["exchange"]["response"]["type"]=="https://arkret.org/problems/service_unavailable" and
             failure["cut"]["completions"]==[] and failure["cut"]["intents"][0]["desired_state"]=="revoked" and
             failure["cut"]["intents"][0]["status"]=="awaiting_receipt" and failure["cut"]["intents"][0]["receipt"] is None and
@@ -1260,7 +1315,7 @@ def native_active_erasure_gateway(evidence, observations, package, account):
     successful=[row for row in evidence["revoke_exchanges"] if row["status"]==200 and row["request"]==revoke and row["response"]==evidence["revoke_receipt"]]
     require(bool(successful),"active Gateway has no actual successful worker revoke exchange")
     proof["verified_revoke_exchange"]=[successful[0]]
-    push_gateway_actual(proof,"verified_revoke_exchange","ak.edge.push.command.apply_registration.v1",revoke,evidence["revoke_receipt"])
+    push_gateway_actual(proof,"verified_revoke_exchange","ak.edge.push.registration.command.apply.v1",revoke,evidence["revoke_receipt"])
     push_gateway_receipt(proof,revoke,evidence["revoke_receipt"])
     rows=after["gateway_registrations"]
     require(len(rows)==1 and rows[0]["state"]=="revoked" and rows[0]["has_route_ciphertext"] is False and
@@ -1387,7 +1442,7 @@ def mimi_message(evidence):
             event["payload"]["encrypted_content"] == envelope and "content" not in event["payload"] and
             request["ciphertext"]["ciphertext_digest"] == "sha256:" + canonical_digest(envelope),
             "MIMI lost the participant-signed original or substituted its encrypted slot")
-    require(receipt["arkret_event_id"] == event["event_id"] == evidence["response"]["event_ref"] and
+    require(receipt["arkret_event_id"] == event["event_id"] == evidence["response"]["event_id"] and
             receipt["original_envelope_digest"] == "sha256:" + canonical_digest(request) and
             receipt["mimi_room_uri"] == evidence["binding"]["event"]["payload"]["mimi_room_uri"] and
             receipt["proof"]["payload_digest"] == "sha256:" + canonical_digest(
@@ -1400,17 +1455,17 @@ def watch_current(evidence):
     request = evidence["request"]
     watch, clear = evidence["watch"], evidence["clear"]
     current, cleared = evidence["current"], evidence["cleared"]
-    actor = request["watcher_actor_id"]
+    actor = request["selector"]["watcher_actor_id"]
     require(watch["event"]["actor_id"] == clear["event"]["actor_id"] == actor and
-            watch["event"]["payload"]["watcher_actor_id"] == actor and
-            clear["event"]["payload"]["watcher_actor_id"] == actor and
-            watch["event"]["payload"]["strand_id"] == clear["event"]["payload"]["strand_id"] == request["strand_id"],
+            "watcher_actor_id" not in watch["event"]["payload"] and
+            "watcher_actor_id" not in clear["event"]["payload"] and
+            watch["event"]["payload"]["strand_id"] == clear["event"]["payload"]["strand_id"] == request["selector"]["strand_id"],
             "own Watch source differs from its exact Actor and Strand")
     for response, source in ((current, watch), (cleared, clear)):
         state = response["current_state"]
-        require(response["status"] == "current" and
+        require(response["status"] == "present" and state["selector"]==request["selector"] and response["effective_stream_head"]["stream_ref"]==request["stream_ref"] and
                 state["revision"] == {"commit_id": source["commit"]["commit_id"], "stream_position": source["commit"]["stream_position"]} and
-                source["commit"]["event_ref"] == source["event"]["event_id"],
+                source["commit"]["event_id"] == source["event"]["event_id"],
                 "own Watch read lost its actual accepted revision")
     require(current["current_state"]["value"] == {"level": "all"} and
             cleared["current_state"]["value"] is None and
@@ -1472,7 +1527,7 @@ def peer_events(evidence, observations):
     accepted = evidence["accepted"]
     original = evidence["origin_original"]
     require(evidence["origin_service_id"] != evidence["target_service_id"] and
-            request["branch"] == response["branch"] == "authority_forward" and
+            request["submission_kind"] == response["submission_kind"] == "authority_forward" and
             request["event_submission"] == original["original_submission_json"] and
             evidence["device_evidence_original"] in original["device_evidence_originals"] and
             evidence["device_evidence_original"]["evidence_json"] == request["producer_device_evidence"] and
@@ -1509,15 +1564,15 @@ def peer_events(evidence, observations):
 def peer_watch(evidence, observations):
     watch_current(evidence)
     request = evidence["request"]
-    source = request["watcher_actor_id"]["account_id"]["station_id"]
+    source = request["selector"]["watcher_actor_id"]["account_id"]["station_id"]
     exchanges = [row for row in observations["exchanges"]
-                 if row["operation_id"] == "ak.peer.strand.watch.read.current.v1"]
+                 if row["operation_id"] == "ak.peer.current_state.read.exact.v1" and row["request_body"]["selector"]["kind"]=="strand_watch"]
     require(bool(exchanges) and all(
         row["explicit_request_headers"]["source-service-id"] == source and
         row["explicit_request_headers"]["destination-service-id"] != source and
-        row["request_body"]["realm_id"] == request["realm_id"] and
-        row["request_body"]["strand_id"] == request["strand_id"] and
-        row["request_body"]["watcher_actor_id"] == request["watcher_actor_id"]
+        row["request_body"]["realm_id"] == request["stream_ref"]["realm_id"] and
+        row["request_body"]["selector"] == request["selector"] and
+        row["request_body"]["requester_account_id"] == request["selector"]["watcher_actor_id"]["account_id"]
         for row in exchanges), "own Watch read has no actual original-Account-Station peer exchange")
 
 
@@ -1548,17 +1603,28 @@ def peer_contacts(evidence):
             bool(request["grant_event_refs"]) and bool(material["historical_intervals"]),
             "peer Contact used a loopback, absent acceptance, wrong direction or empty authority intervals")
     control = evidence["control"]
-    require(control == evidence["control_replay"] and control["operation_id"] == "ak.peer.contacts.command.submit.v1" and
-            control["authenticated_actor"] == evidence["source_actor"] and
-            control["idempotency_key"] == request["idempotency_key"] and
+    key = evidence["wire_key"]
+    source = evidence["source_actor"]["account_id"]["station_id"]
+    destination = evidence["target_actor"]["account_id"]["station_id"]
+    require(isinstance(key, str) and key and "idempotency_key" not in request and
+            evidence["conflict_status"] == 409 and evidence["conflict_code"] == "duplicate_conflict",
+            "peer Contact changed retries must conflict under the signed header")
+    stored_key = json.dumps([evidence["source_actor"], key], ensure_ascii=False,
+                            sort_keys=True, separators=(",", ":"))
+    require(control == evidence["control_replay"] and control["operation_id"] == "ak.peer.contact.command.submit.v1" and
+            control["authenticated_actor"] == {"kind": "service", "service_id": source} and
+            control["idempotency_key"] == stored_key and
             control["request_hash"] == response["control_receipt"]["request_digest"] == "sha256:" + canonical_digest(request) and
             control["response_status"] == 200 and control["response_body"] == response,
             "peer Contact control has no exact immutable native transaction result")
     exchanges = [row for row in evidence["observations"]["exchanges"]
-                 if row["operation_id"] == "ak.peer.contacts.command.submit.v1"]
+                 if row["operation_id"] == "ak.peer.contact.command.submit.v1"]
     require(len(exchanges) >= 2 and len(evidence["observations"]["accepted_identity_material"]) == 2 and
             all(row["request_body"] == request and row["response_body"] == response and
-                row["explicit_request_headers"]["source-service-id"] != row["explicit_request_headers"]["destination-service-id"]
+                row["response_status"] == 200 and
+                row["explicit_request_headers"]["idempotency-key"] == key and
+                row["explicit_request_headers"]["source-service-id"] == source and
+                row["explicit_request_headers"]["destination-service-id"] == destination
                 for row in exchanges), "peer Contact is not the actual two-authority recovery and replay")
 
 
@@ -1572,14 +1638,14 @@ def mls_roster_claim(evidence, parent):
     event = evidence["committed"]["event"]
     require(claim == parent["issued"]["claims"][0]["claim_attestation"] and
             claim["issuer_station_id"] == parent["destination_description"]["service_id"] and
-            claim["claim_id"] == welcome["keypackage_claim_ref"] and
+            claim["claim_id"] == welcome["keypackage_claim_id"] and
             records[1]["commit_event_ref"] == welcome["commit_event_ref"] == event["event_id"] and
             evidence["recipient_welcome"] == [welcome] and evidence["restored_epoch"] == 1 and
             evidence["submission"]["commit_event"] == event and evidence["submission"]["welcomes"] == [welcome] and
             re.fullmatch(r"sha256:[a-f0-9]{64}", evidence["durable_state_digest"]),
             "MLS roster differs from the accepted Commit, claim or restored Welcome")
     exchanges = [row for row in parent["observations"]["exchanges"]
-                 if row["operation_id"] == "ak.peer.mls.read.roster_authority.v1" and row["response_status"] == 200]
+                 if row["operation_id"] == "ak.peer.mls.roster_authority.read.resolve.v1" and row["response_status"] == 200]
     require(any(row["request_body"] == evidence["request"] and row["response_body"] == page and
                 row["explicit_request_headers"].get("source-service-id") == claim["issuer_station_id"] and
                 row["explicit_request_headers"].get("destination-service-id") == parent["source_description"]["service_id"]
@@ -1724,11 +1790,11 @@ def applet_installations(evidence):
             registration["event"]["kind"] == "ak.applet.registration" and
             grant["event"]["kind"] == "ak.capability.grant" and
             revoke["event"]["kind"] == "ak.capability.revoke" and
-            install["registration_event_ref"] == registration["event"]["event_id"] and
+            install["registration_event_id"] == registration["event"]["event_id"] and
             install["registration_epoch"] == package["registration_epoch"] and not install["rejections"],
             "Applet installation changed its exact producer originals")
     body = grant["event"]["payload"]["grant"]
-    require(len(install["capability_grant_refs"]) == 1 and body["issuer_id"] == actor and
+    require(len(install["capability_grant_ids"]) == 1 and body["issuer_id"] == actor and
             body["subject"] == {"kind":"service","service_id":service} and
             body["actions"] == package["requested_scopes"] and body["resources"] == [scope] and
             basis["applet_id"] == applet and basis["service_id"] == service and
@@ -1772,9 +1838,9 @@ def applet_installations(evidence):
             single(revoked, "installations")["record"]["install_id"] == source["install_id"] == install["install_id"] and
             single(installed, "installations")["record"]["status"] == "installed" and
             single(revoked, "installations")["record"]["status"] == "revoked" and
-            source["registration_event_ref"] == registration["event"]["event_id"] and
+            source["registration_event_id"] == registration["event"]["event_id"] and
             source["realm_id"] == realm and source["applet_id"] == applet and source["service_id"] == service and
-            source["grant_id"] == install["capability_grant_refs"][0] == current["grant_id"] == terminal["grant_id"] and
+            source["grant_id"] == install["capability_grant_ids"][0] == current["grant_id"] == terminal["grant_id"] and
             current["status"] == "active" and terminal["status"] == "revoked" and
             current["current_commit_id"] == grant["commit"]["commit_id"] and
             terminal["current_commit_id"] == revoke["commit"]["commit_id"] and
@@ -1783,13 +1849,13 @@ def applet_installations(evidence):
     for original in (registration, grant, revoke):
         event, commit = original["event"], original["commit"]
         require(event["realm_id"] == realm and event["scope_ref"] == scope and event["actor_id"] == actor and
-                commit["stream_ref"] == scope and commit["event_ref"] == event["event_id"] and
+                commit["stream_ref"] == scope and commit["event_id"] == event["event_id"] and
                 sum(row == original for row in revoked["committed"]) == 1,
                 "Applet original differs from the one actual accepted Event/Commit")
     require(registration["commit"]["stream_position"] < grant["commit"]["stream_position"] < revoke["commit"]["stream_position"],
             "Applet registration/Grant/revoke source order changed")
     material_request = evidence["material_request"]
-    require(material_request == {"effective_scope": scope, "grant_ids": install["capability_grant_refs"]},
+    require(material_request == {"effective_scope": scope, "grant_ids": install["capability_grant_ids"]},
             "Applet material request changed its exact original set")
     for name in ("active", "inactive", "still_inactive"):
         material = evidence[name]
@@ -1840,7 +1906,7 @@ def applet_installations(evidence):
             all(x["request_body"] == request and x["response_body"] == install and
                 x["explicit_request_headers"]["idempotency-key"] == evidence["install_key"] for x in installs),
             "Applet install exact replay changed its actual body, identity or response")
-    reads = actual("ak.self.applet.authority.read.material.v1")
+    reads = actual("ak.edge.applet.authority_material.read.resolve.v1")
     require(len(reads) == 3 and [x["response_body"] for x in reads] == [evidence[n] for n in ("active","inactive","still_inactive")] and
             all(x["request_body"] == material_request and x["response_status"] == 200 for x in reads),
             "Applet material lacks actual active/inactive audit exchanges")
@@ -1852,7 +1918,7 @@ def applet_installations(evidence):
         require(headers["source-service-id"] == service and headers["destination-service-id"] == evidence["station_id"] and
                 headers["content-digest"] == digest and f'keyid="{method}"' in headers["signature-input"] and
                 bool(headers["signature"]), "Applet material used another actual Service/key/body")
-    revoke_previews = actual("ak.self.applet.revoke.command.preview.v1")
+    revoke_previews = actual("ak.self.applet.revoke.read.preview.v1")
     require(len(revoke_previews) == 1 and revoke_previews[0]["request_body"] == evidence["revoke_preview_request"] and
             revoke_previews[0]["response_body"] == evidence["revoke_preview"], "Applet revoke preview is not an actual response")
     revokes = actual("ak.self.applet.command.revoke.v1")
@@ -1912,7 +1978,7 @@ def call_invitation(evidence):
             "invitation lacks two independently admitted native Station/AA deployments")
     call = evidence["call"]
     require(call == evidence["remote_call"] and call["event"]["kind"] == "ak.call.create" and
-            call["commit"]["event_ref"] == call["event"]["event_id"] and
+            call["commit"]["event_id"] == call["event"]["event_id"] and
             call["event"]["actor_id"] == sender and evidence["mls"]["remote"] == evidence["mls"]["committed"] and
             evidence["mls"]["committed"]["event"] == evidence["mls"]["submission"]["commit_event"] and
             evidence["mls"]["welcome"] in evidence["mls"]["submission"]["welcomes"] and
@@ -1921,7 +1987,7 @@ def call_invitation(evidence):
     for actor, name in ((sender, "sender_authorize"), ({"kind": "account", "account_id": holder}, "holder_authorize")):
         authorize = evidence[name]
         require(authorize["event"]["kind"] == "ak.device.authorize" and authorize["event"]["actor_id"] == actor and
-                authorize["commit"]["event_ref"] == authorize["event"]["event_id"] and
+                authorize["commit"]["event_id"] == authorize["event"]["event_id"] and
                 any(row["register_request"]["principal_id"] == actor["account_id"]["principal_id"] and
                     row["station_resolution"]["service_id"] == actor["account_id"]["station_id"] and
                     row["register_request"]["identity_creation"]["pcr_genesis_unit"]["events"][1] == authorize["event"]
@@ -1935,7 +2001,7 @@ def call_invitation(evidence):
         event, commit = cut["accepted"]["event"], cut["accepted"]["commit"]
         current = cut["current"]["current"]
         require(event["kind"] == "ak.consent.replace" and event["actor_id"] == {"kind": "account", "account_id": holder} and
-                event["payload"]["peer"] == {"kind": "actor", "actor_id": sender} and commit["event_ref"] == event["event_id"] and
+                event["payload"]["peer"] == {"kind": "actor", "actor_id": sender} and commit["event_id"] == event["event_id"] and
                 current["state"] == "present" and current["current_state"]["value"]["permissions"] == event["payload"]["permissions"] and
                 current["current_state"]["revision"] == {"commit_id": commit["commit_id"], "stream_position": commit["stream_position"]},
                 "invitation Consent lacks its exact immutable accepted set/current revision")
@@ -1985,7 +2051,7 @@ def call_invitation(evidence):
     for request_name, result_name, at, expected in (("admission_request", "admission", "admission_received_at", True),
                                                    ("denial_request", "denial", "denial_received_at", False)):
         request = evidence[request_name]
-        exchange = actual("ak.peer.call.invitation.read.admission.v1", request, evidence[result_name])
+        exchange = actual("ak.peer.call.invitation_admission.read.resolve.v1", request, evidence[result_name])
         require(exchange["explicit_request_headers"]["source-service-id"] == destination == exchange["explicit_request_headers"]["destination-service-id"] and
                 request["admission_phase"] == "product_delivery" and request["audience_actor_id"] == {"kind": "service", "service_id": destination} and
                 request["subject_actor_id"] == {"kind": "account", "account_id": holder} and request["subject_device_id"] == device,
@@ -2017,7 +2083,7 @@ def push_gateway_actual(evidence, name, operation, request, response, status=200
             datetime.fromisoformat(ingress["observed_at"].replace("Z", "+00:00")),
             "Gateway response precedes the observed request arrival")
     expected_path = {
-        "ak.edge.push.command.apply_registration.v1": "/_arkret/edge/push/registrations/apply",
+        "ak.edge.push.registration.command.apply.v1": "/_arkret/edge/push/registrations/apply",
         "ak.edge.push.command.notify.v1": "/_arkret/edge/push/notify",
     }[operation]
     require(ingress["method"] == "POST" and urlsplit(ingress["public_target"]).path == expected_path and
@@ -2052,13 +2118,13 @@ def push_gateway_receipt(evidence, request, response):
 
 
 def push_gateway(evidence):
-    apply_operation, notify_operation = "ak.edge.push.command.apply_registration.v1", "ak.edge.push.command.notify.v1"
+    apply_operation, notify_operation = "ak.edge.push.registration.command.apply.v1", "ak.edge.push.command.notify.v1"
     gateway = evidence["gateway"]
     resolution, history = gateway["gateway_resolution"], gateway["gateway_history"]
     source, device = evidence["source_station"], evidence["device"]
     request, response = evidence["accepted_request"], evidence["accepted"]
     require(source != evidence["other_station"] and source != resolution["service_id"] and
-            resolution["service_kind"] == "push_gateway" and history["native_history"] is True and
+            resolution["service_kind"] == "push_gateway" and history["native_history_supported"] is True and
             history["entries"] == resolution["method_history_evidence"]["log_entries"] and
             history["did"] == resolution["normalized_did_document"]["did"] and
             gateway["onboarded_station_resolution"]["service_id"] == source and

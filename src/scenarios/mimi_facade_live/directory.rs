@@ -44,7 +44,7 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
             .endpoint("consent")
             .context("consent route")?
             .path()
-            == "/_arkret/open/mimi/consent/request",
+            == "/_arkret/peer/mimi/consents/request",
         "directory root-relative route drift"
     );
 

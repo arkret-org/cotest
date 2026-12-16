@@ -227,7 +227,11 @@ pub(crate) async fn prepare(
     };
     let prepared = member.client.sdk().self_realm_join_prepare(&body).await?;
     ensure!(
-        prepared.authority_bundle.current_service_id == *governance.service_id(),
+        prepared
+            .authority_bundle
+            .current_assertion
+            .current_service_id
+            == *governance.service_id(),
         "native preparation changed the governing Station"
     );
     Ok(

@@ -243,7 +243,7 @@ pub async fn run_agent_session_content_production()
         created["event_response"]["commits"]
             .as_array()
             .and_then(|rows| rows.last())
-            .and_then(|row| row["event_ref"].as_str())
+            .and_then(|row| row["event_id"].as_str())
             .context("controller membership generation")?,
     )?;
     let mut actions = runtime_operations().to_vec();
@@ -683,7 +683,7 @@ pub async fn run_agent_session_content_production()
         .submit_event(
             realm.as_str(),
             "ak.member.state",
-            json!({"member_id":ActorId::account(deployment.account.clone()),"membership":"leave"}),
+            json!({"member_actor_id":ActorId::account(deployment.account.clone()),"membership":"leave"}),
         )
         .await?;
     let denied = rotated_runtime.get(&path).send().await?;

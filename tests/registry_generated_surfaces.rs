@@ -44,18 +44,19 @@ fn adjudicated_station_bundles_and_erase_retirement_are_exact() {
         assert!(bundle.contains(member, BindingKind::HttpJson));
     }
     let pairing =
-        operation_bundle_descriptor("ak.operation_bundle.station.account_gate_pairing.v1")
+        operation_bundle_descriptor("ak.operation_bundle.station.account_gate_pairing_current.v1")
             .expect("Station Account gate pairing bundle");
     assert_eq!(pairing.service_kind, ServiceKind::Station);
-    assert_eq!(pairing.members.len(), 2);
-    assert!(pairing.contains(
-        ServiceOperationId::GateAccountCommandFinalizeDevicePairingV1,
-        BindingKind::HttpJson
-    ));
-    assert!(pairing.contains(
-        ServiceOperationId::GateAccountReadClaimDevicePairingCodeV1,
-        BindingKind::HttpJson
-    ));
+    let required = [
+        ServiceOperationId::GateAccountDevicePairingCommandClaimCodeV1,
+        ServiceOperationId::GateAccountDevicePairingCommandConfirmV1,
+        ServiceOperationId::GateAccountDevicePairingCommandCreateV1,
+        ServiceOperationId::GateAccountDevicePairingCommandProposeV1,
+    ];
+    assert_eq!(pairing.members.len(), required.len());
+    for member in required {
+        assert!(pairing.contains(member, BindingKind::HttpJson));
+    }
 }
 
 #[test]

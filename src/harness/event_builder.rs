@@ -184,7 +184,7 @@ pub async fn register_account_with_localpart_via_dev_login(
             .account_localpart_request(did)?
             .json(&crate::harness::NonProtocolTestBody::new(json!({
                 "localpart": localpart,
-                "is_primary": true
+                "primary": true
             }))),
         StatusCode::OK,
     )
@@ -1062,7 +1062,7 @@ mod realm_bootstrap_tests {
             1
         );
         assert_eq!(
-            membership.payload.get("member_id"),
+            membership.payload.get("member_actor_id"),
             Some(&json!({
                 "kind": "account",
                 "account_id": {
@@ -1090,7 +1090,7 @@ mod realm_bootstrap_tests {
         let (_, events) = build_for_device(draft(json!({})));
         let membership = events.last().expect("creator membership slot");
         assert_eq!(
-            membership.payload.get("member_id"),
+            membership.payload.get("member_actor_id"),
             Some(&json!({
                 "kind": "account",
                 "account_id": {

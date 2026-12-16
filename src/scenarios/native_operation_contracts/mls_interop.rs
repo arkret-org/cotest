@@ -16,22 +16,22 @@ use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
 const SCOPE: [&str; 18] = [
     "ak.self.keys.keypackages.command.claim.v1",
-    "ak.self.keys.keypackages.read.claim.v1",
+    "ak.self.keys.keypackage_claim.read.resolve.v1",
     "ak.self.keys.keypackages.command.consume.v1",
     "ak.self.keys.keypackages.command.revoke.v1",
-    "ak.open.mimi.command.update_room.v1",
-    "ak.open.mimi.command.request_consent.v1",
-    "ak.open.mimi.command.update_consent.v1",
-    "ak.open.mimi.read.identifiers.v1",
-    "ak.open.mimi.exchange.request_key_material.v1",
+    "ak.peer.mimi.strand.command.update.v1",
+    "ak.peer.mimi.consent.command.request.v1",
+    "ak.peer.mimi.consent.command.update.v1",
+    "ak.open.mimi.identifier.read.lookup.v1",
+    "ak.peer.mimi.key_material.exchange.request.v1",
     "ak.peer.realm_join.read.bootstrap.v1",
     "ak.peer.realm_join.read.preview.v1",
     "ak.peer.keys.read.lookup.v1",
     "ak.peer.signal.command.relay.v1",
-    "ak.open.mimi.command.submit_message.v1",
-    "ak.open.mimi.command.notify.v1",
-    "ak.self.strand.watch.read.current.v1",
-    "ak.self.call.media.exchange.issue_token.v1",
+    "ak.peer.mimi.message.command.submit.v1",
+    "ak.peer.mimi.strand.command.notify.v1",
+    "ak.self.current_state.read.exact.v1",
+    "ak.self.call.media_token.exchange.issue.v1",
     "ak.peer.invites.command.submit.v1",
 ];
 
@@ -120,7 +120,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let realm_genesis=mls::accepted_full_view(&alice.client,&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,realm.digest_bytes())).await?;
         let join=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"native MLS recipient")?).await?;
         let joined=crate::scenarios::human_device_producer_live::submit_and_expect_commit(&bob.client,&bob.account,bob.device.as_str(),&join).await?;
-        let bob_identity=bob.mls_identity()?;
+        let bob_identity=bob.mls_identity().await?;
         phase.mark("keypackage_upload", line!());
         let first=bob_identity.key_package_record()?;
         let spare=bob_identity.key_package_record()?;
@@ -131,7 +131,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let group_id=scope.canonical_mls_group_id()?;
         phase.mark("mls_genesis", line!());
         let genesis_binding=MlsGovernanceBindingPayload::new(scope.clone(),None,0,0,0)?;
-        let mut alice_group=alice.mls_identity()?.create_group_with_governance_binding(&scope,&genesis_binding)?;
+        let mut alice_group=alice.mls_identity().await?.create_group_with_governance_binding(&scope,&genesis_binding)?;
         alice_group.install_local_creator_binding(alice.actor.clone(),Some(alice.authorize_event_id.clone()))?;
         let leaves=alice_group.verified_leaf_bindings()?;
         let [creator]=leaves.as_slice() else {anyhow::bail!("MLS genesis must have the exact founding leaf")};
@@ -140,7 +140,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
         let info_ref=arkret_wire::BlobRef::from_bytes(&info).to_string();
         let tree_ref=arkret_wire::BlobRef::from_bytes(&tree).to_string();
-        let genesis=alice.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),mls::canonical(json!({"cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,"governance_binding":genesis_binding,"creator_leaf_authority":creator_authority,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}))?).await?;
+        let genesis=alice.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),mls::canonical(json!({"cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,"governance_binding":genesis_binding,"creator_leaf_authority":creator_authority,}))?).await?;
         crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(&alice.client,&alice.account,alice.device.as_str(),&genesis, &genesis_public).await?;
         crate::scenarios::message_mls_cross_station_live::install_bindings(&mut alice_group,&[&alice]).await?;
         let base=crate::scenarios::agent_runtime_live::current_group(&alice.client,&scope).await?;
@@ -158,7 +158,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         let claim=&claimed.claims[0];
         ensure!(claim.actor_id==bob.actor && claim.device_id.as_ref()==Some(&bob.device) && claim.device_authorize_event_id.as_ref()==Some(&bob.authorize_event_id),"claim changed its accepted Device");
         let query=KeyPackagesClaimQueryRequestBody { claim_id:claim.claim_id.clone().parse()? };
-        let queried=expect_json(bob.client.post("/_arkret/self/keys/keypackages/claims/query").json(&query),reqwest::StatusCode::OK).await?;
+        let queried=expect_json(bob.client.post("/_arkret/self/keys/keypackage-claims/resolve").json(&query),reqwest::StatusCode::OK).await?;
         ensure!(queried==original,"recipient claim lookup changed the original outcome");
         phase.mark("mls_add_welcome", line!());
         let add_binding=MlsGovernanceBindingPayload::new(scope.clone(),Some(genesis.event_id.clone()),0,1,0)?;
@@ -196,16 +196,14 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("keypackage_consume", line!());
         let receipt=RecipientMlsDurableReceipt {
             claim_id: claim.claim_id.clone().parse()?,
- domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_id:claim_request.claim_request_id.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_group_id:group_id.clone(),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
-        let signer=bob.mls_identity()?;
+ domain:NonEmptyString::new(arkret_wire::DomainSeparationId::MLS_RECIPIENT_DURABLE_RECEIPT_V1).map_err(anyhow::Error::msg)?,claim_request_id:claim_request.claim_request_id.clone(),keypackage_ref:NonEmptyString::new(claim.keypackage_ref.clone()).map_err(anyhow::Error::msg)?,recipient:RecipientMlsDurableSigner::Device { recipient_account_id:bob.account.clone(),recipient_device_id:bob.device.clone(),device_verification_method:bob.method.clone() },recipient_id:deployment.station.service_id().clone(),effective_scope:arkret_wire::ScopeRef::realm(realm.clone()),mls_epoch:restored.epoch(),welcome_ref:welcome.welcome_id.clone(),welcome_digest:welcome.durable_receipt_digest()?,durable_at:arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),signature:KeyOperationSignature { kid:NonEmptyString::new(bob.method.to_string()).map_err(anyhow::Error::msg)?,signature_algorithm:None,signature:Base64UrlString::new("AA").map_err(anyhow::Error::msg)? } };
+        let signer=bob.mls_identity().await?;
         let consume=signer.signed_key_packages_consume_request(claim.claim_id.clone().parse()?,signer.sign_recipient_mls_durable_receipt(receipt)?)?;
         let consumed=expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?;
         ensure!(expect_json(bob.client.post("/_arkret/self/keys/keypackages/consume").json(&consume),reqwest::StatusCode::OK).await?==consumed,"consume retry changed the accepted durable receipt");
         phase.mark("keypackage_revoke", line!());
         let unused=if claim.keypackage_ref==first.keypackage_ref.to_string() {spare.keypackage_ref.to_string()} else {first.keypackage_ref.to_string()};
-        let fields=KeyPackagesRevokeFields { keypackage_refs:vec![unused.clone()],device_id:bob.device.clone(),reason:None };
-        let signature=arkret_signatures::keypackages::sign_keypackages_revoke_request(&fields,bob.method.as_str(),&bob.key.to_bytes())?;
-        let revoke=fields.into_signed(signature);
+        let revoke=KeyPackagesRevokeRequestBody {keypackage_refs:vec![unused.clone()],device_id:bob.device.clone(),reason:None};
         let revoked=expect_json(bob.client.post("/_arkret/self/keys/keypackages/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
         ensure!(revoked["revoked"]==json!([unused]),"native revoke did not remove the unused accepted package");
         let membership=mls::accepted_full_view(&bob.client,&join.event_id).await?;
@@ -252,11 +250,10 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     let claimed: KeyPackagesClaimResponseBody = serde_json::from_value(artifact["claim"].clone())?;
     let original_request: KeyPackagesClaimRequestBody =
         serde_json::from_value(artifact["claim_request"].clone())?;
-    ensure!(
-        serde_json::to_value(&claimed.claim_receipt.request)?
-            == serde_json::to_value(original_request.unsigned_request())?,
-        "native claim receipt changed the actual request selectors"
-    );
+    claimed
+        .validate_for_request(&original_request)
+        .map_err(anyhow::Error::msg)
+        .context("native claim receipt changed the actual request selectors")?;
     verify_native_station_keypackage_signature(
         &observations,
         &claimed.claim_receipt.signature,

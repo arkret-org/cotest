@@ -115,7 +115,7 @@ async fn accepted(
         .as_array()
         .context("accepted Commits")?
         .iter()
-        .find(|row| row["commit_json"]["event_ref"].as_str() == Some(event.event_id.as_str()))
+        .find(|row| row["commit_json"]["event_id"].as_str() == Some(event.event_id.as_str()))
         .context("original lifecycle Event has no covering Commit")?;
     let commit: arkret_wire::StreamCommit =
         serde_json::from_value(covering["commit_json"].clone())?;

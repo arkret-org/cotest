@@ -249,11 +249,7 @@ async fn exercise(
         .inventory_blob_ref
         .as_ref()
         .context("missing prepared reference")?;
-    let read = || {
-        replacement
-            .get("/_arkret/self/blob/get")
-            .query(&[("blob_ref", reference.as_str())])
-    };
+    let read = || replacement.get(&format!("/_arkret/self/blobs/{}", reference.as_str()));
     let bytes = read().send().await?.error_for_status()?.bytes().await?;
     ensure!(
         reference.as_str() == format!("ak:blob:sha256:{}", arkret_canonical::sha256_hex(&bytes)),
@@ -273,6 +269,7 @@ async fn exercise(
         )?;
         ensure!(custodian == observed);
         let successor = AgentRuntimeSession {
+            endpoint_bundle: material.endpoint_bundle.clone(),
             verification_method: payload.verification_method,
             key_authorization: event.event_id.clone(),
             runtime: group_reader,
@@ -289,8 +286,7 @@ async fn exercise(
         first.runtime.get(&url).send().await?,
         first
             .runtime
-            .get("/_arkret/self/blob/get")
-            .query(&[("blob_ref", reference.as_str())])
+            .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
             .send()
             .await?,
     ] {
@@ -311,8 +307,7 @@ async fn exercise(
     ensure!(
         outsider.get(&url).send().await?.status() == StatusCode::NOT_FOUND
             && outsider
-                .get("/_arkret/self/blob/get")
-                .query(&[("blob_ref", reference.as_str())])
+                .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
                 .send()
                 .await?
                 .status()
@@ -331,8 +326,7 @@ async fn exercise(
         custodian_preparation == observed
             && deployment
                 .controller
-                .get("/_arkret/self/blob/get")
-                .query(&[("blob_ref", reference.as_str())])
+                .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
                 .send()
                 .await?
                 .error_for_status()?
@@ -426,6 +420,7 @@ async fn exercise(
         Ok(())
     }).await??;
     let successor = AgentRuntimeSession {
+        endpoint_bundle: material.endpoint_bundle.clone(),
         verification_method: payload.verification_method,
         key_authorization: event.event_id.clone(),
         runtime: group_reader,

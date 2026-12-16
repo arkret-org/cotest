@@ -402,7 +402,7 @@ async fn check_governed_join_and_messages(
     ensure!(
         members
             .iter()
-            .any(|row| row["member_id"] == controller_actor
+            .any(|row| row["member_actor_id"] == controller_actor
                 && row["membership"] == "join"
                 && row["current_commit_id"] == controller_membership.commit_id.as_str()),
         "G: the exact controller joined generation is not current"
@@ -410,7 +410,7 @@ async fn check_governed_join_and_messages(
     ensure!(
         !members
             .iter()
-            .any(|row| row["member_id"] == agent_actor && row["membership"] == "join"),
+            .any(|row| row["member_actor_id"] == agent_actor && row["membership"] == "join"),
         "G: Agent was already joined before this request"
     );
     let accepted = submit_and_expect_commit(
@@ -522,7 +522,6 @@ async fn check_cross_station_messages(
             "ak.agent.interaction.set",
             serde_json::to_value(AgentInteractionSetPayload {
                 agent_account_id: agent.agent_account.clone(),
-                controller_account_id: home.account.clone(),
                 interaction_mode: AgentInteractionMode::Public,
                 expected_commit_id: None,
             })?,
@@ -553,10 +552,10 @@ async fn check_cross_station_messages(
             "grant": {
                 "schema": "ak.schema.capability.v1",
                 "realm_id": realm,
-                "issuer_id": ActorId::account(home.account.clone()),
+                "issuer_actor_id": ActorId::account(home.account.clone()),
                 "subject": ActorId::account(agent.agent_account.clone()),
                 "actions": [action],
-                "resources": [{"kind": "realm", "realm_id": realm, "match_scope": "realm_wide"}],
+                "resources": [{"kind": "realm", "realm_id": realm}],
                 "constraints": [{
                     "constraint_kind": "authority_control",
                     "effect": "allow",

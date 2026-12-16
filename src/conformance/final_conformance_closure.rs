@@ -527,7 +527,7 @@ fn derive_delivery_authentication_record(
     transaction: &Value,
 ) -> Result<Value> {
     let operation_id = required_str(transaction, "arkret_operation")?;
-    if operation_id != arkret_wire::ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1 {
+    if operation_id != arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1 {
         bail!("applet transaction selected operation {operation_id}");
     }
     Ok(json!({
@@ -566,7 +566,7 @@ fn applet_transaction_replay_identity(
         operation_id: transaction
             .get("operation_id")
             .and_then(Value::as_str)
-            .unwrap_or(arkret_wire::ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1)
+            .unwrap_or(arkret_wire::ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1)
             .to_owned(),
         direction: transaction
             .get("direction")
@@ -1233,7 +1233,7 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
     let hlc = ServerHlc::new("did:web:ps.example");
     let join_payload: MembershipPayload = serde_json::from_value(json!({
         "realm_id": realm,
-        "member_id": alice,
+        "member_actor_id": alice,
         "membership": "join",
     }))?;
     let join_effect = apply_member_transition(&mut state, &hlc, &realm, &alice, &join_payload)?;
@@ -1398,7 +1398,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                     .insert(realm_id.to_string(), "public".to_owned());
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": realm_id,
-                    "member_id": selector.actor_id,
+                    "member_actor_id": selector.actor_id,
                     "membership": "join",
                 }))?;
                 ensure!(matches!(
@@ -1446,7 +1446,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
             "retain_then_resume" => {
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
@@ -1467,7 +1467,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
             "retain_then_erasure" => {
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
@@ -1480,7 +1480,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                     if permanent && current_join_commit.as_ref() == Some(&join_commit) {
                         let leave_payload: MembershipPayload = serde_json::from_value(json!({
                             "realm_id": default_realm,
-                            "member_id": alice,
+                            "member_actor_id": alice,
                             "membership": "leave",
                             "cleanup": {"expected_commit_id": join_commit},
                         }))?;
@@ -1514,7 +1514,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
             "offline_admin" | "role_change_after_read" => {
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
@@ -1525,7 +1525,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
             "competing_admin_and_self" => {
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
@@ -1536,7 +1536,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                     if committed_join.as_ref() == Some(&join_commit) {
                         let leave_payload: MembershipPayload = serde_json::from_value(json!({
                             "realm_id": default_realm,
-                            "member_id": alice,
+                            "member_actor_id": alice,
                             "membership": "leave",
                             "cleanup": {"expected_commit_id": join_commit},
                         }))?;
@@ -1569,13 +1569,13 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                 let rejoin_commit = StreamCommitId::from_digest([0x55; 32]);
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;
                 let stale_cleanup: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "leave",
                     "cleanup": {"expected_commit_id": old_commit},
                 }))?;
@@ -1600,7 +1600,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
             "ban_preserved" => {
                 let ban_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "ban",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &admin, &ban_payload)?;
@@ -1619,7 +1619,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
                 let basis_commit = StreamCommitId::from_digest([0x56; 32]);
                 let join_payload: MembershipPayload = serde_json::from_value(json!({
                     "realm_id": default_realm,
-                    "member_id": alice,
+                    "member_actor_id": alice,
                     "membership": "join",
                 }))?;
                 apply_member_transition(&mut state, &hlc, &default_realm, &alice, &join_payload)?;

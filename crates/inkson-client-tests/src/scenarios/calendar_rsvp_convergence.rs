@@ -69,6 +69,17 @@ async fn activate_rsvp_mls(client: &TestActorClient, realm_id: &str) -> Result<R
         actor.clone(),
         principal.device_id.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(
+        client
+            .verified_mls_device(
+                actor
+                    .as_account_id()
+                    .ok_or_else(|| anyhow!("Calendar MLS actor is not an Account"))?,
+                &principal.device_id,
+                &principal.founding_authorize_event_id,
+            )
+            .await?,
     )?;
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = identity.create_group_with_governance_binding(&scope, &binding)?;
@@ -104,7 +115,6 @@ async fn activate_rsvp_mls(client: &TestActorClient, realm_id: &str) -> Result<R
         ratchet_tree_ref: arkret_wire::BlobRef::new(tree_ref)?,
         creator_leaf_authority,
         governance_binding: binding,
-        created_at: chrono::Utc::now(),
     };
     genesis_payload.validate()?;
     let genesis = client
@@ -362,10 +372,12 @@ async fn wait_for_projected_grant(
         Duration::from_millis(100),
         || async {
             let effective = expect_json(
-                client.get("/_arkret/self/authz/effective-grants").query(&[
-                    ("subject_actor_id", subject_actor_id.as_str()),
-                    ("realm_id", realm_id),
-                ]),
+                client
+                    .get("/_arkret/self/authz/effective-grants/resolve")
+                    .query(&[
+                        ("subject_actor_id", subject_actor_id.as_str()),
+                        ("realm_id", realm_id),
+                    ]),
                 StatusCode::OK,
             )
             .await?;
@@ -471,7 +483,7 @@ async fn create_calendar_strand(
                     "realm_id": realm_id,
                     "schema_refs": ["ak.schema.calendar_event.v1"],
                     "metadata": {"title": title, "fields": fields},
-                    "tracks": {"synthesis": {"enabled": true, "is_primary": true}},
+                    "tracks": {"synthesis": {"enabled": true, "primary": true}},
                     "created_by": actor_for_station(&client.actor, client.service_id())?,
                     "created_at": "2026-05-02T00:00:00.000Z"
                 }
@@ -965,7 +977,7 @@ pub async fn calendar_rsvp_malformed_basis_is_rejected() -> Result<()> {
     event
         .payload
         .get_mut("entry")
-        .context("RSVP entry absent")?["schedule_basis_refs"] = json!([]);
+        .context("RSVP entry absent")?["schedule_basis_event_ids"] = json!([]);
     cotest::harness::refresh_typed_event_proof_with_signing_seed(
         &mut event,
         alice

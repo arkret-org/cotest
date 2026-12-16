@@ -171,7 +171,7 @@ fn retain_diagnostic(name: &str, diagnostic: &Value) -> Result<()> {
     Ok(())
 }
 const ACCOUNT_CREATION: [&str; 3] = [
-    "ak.gate.account.exchange.create_handoff.v1",
+    "ak.gate.account.authentication_handoff.exchange.create.v1",
     "ak.gate.account.command.register.v1",
     "ak.gate.account.read.onboarding.v1",
 ];
@@ -718,7 +718,7 @@ pub async fn account_identity_creation() -> Result<()> {
         )?;
     }
     let deployment = deployment?;
-    let original_registration = original_exchange(&observations, ACCOUNT_CREATION[2])?;
+    let original_registration = original_exchange(&observations, ACCOUNT_CREATION[1])?;
     let authorization = original_registration.explicit_request_headers["authorization"].clone();
     let crate::harness::ClientSession::Canonical { signing_key, .. } =
         deployment.controller.session()
@@ -740,7 +740,7 @@ pub async fn account_identity_creation() -> Result<()> {
     .proof_jwt;
     let (onboarding, observed) = observe(
         cotest_test_support::operation_observation::send_json_exchange(
-            ACCOUNT_CREATION[3],
+            ACCOUNT_CREATION[2],
             deployment
                 .http
                 .get(url)
@@ -775,8 +775,7 @@ pub async fn account_identity_creation() -> Result<()> {
         "HTTP success alone is not authority evidence"
     );
     let handoff = original_exchange(&observations, ACCOUNT_CREATION[0])?;
-    let challenge = original_exchange(&observations, ACCOUNT_CREATION[1])?;
-    let registration = original_exchange(&observations, ACCOUNT_CREATION[2])?;
+    let registration = original_exchange(&observations, ACCOUNT_CREATION[1])?;
     ensure!(
         json!(onboarding.handoff_request_id) == handoff.request_body["request_id"]
             && json!(onboarding.account_subject) == handoff.response_body["account_subject"],
@@ -806,7 +805,7 @@ pub async fn account_identity_creation() -> Result<()> {
         let original:Vec<u8>=attempt.get(1);
         let grant:Value=db.query_one("SELECT to_jsonb(g) FROM account_handoff_grants g WHERE request_id::text=$1",&[&request_id])?.get(0);
         let lease:Value=db.query_one("SELECT to_jsonb(l) FROM identity_creation_leases l WHERE local_account_id=(SELECT local_account_id FROM account_handoff_grants WHERE request_id::text=$1)",&[&request_id])?.get(0);
-        let challenges=db.query("SELECT to_jsonb(c) FROM identity_binding_challenges c WHERE local_account_id=(SELECT local_account_id FROM account_handoff_grants WHERE request_id::text=$1)",&[&request_id])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
+        let challenges=db.query("SELECT to_jsonb(c) FROM identity_binding_challenges c WHERE lease_id=$1",&[&lease["lease_id"].as_str().context("missing identity lease")?])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let sessions=db.query("SELECT to_jsonb(g) FROM oauth_session_grants g",&[])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         Ok(json!({"handoff_attempt":attempt.get::<_,Value>(0),"handoff_original_bytes_base64url":arkret_canonical::base64url_encode(&original),"handoff_original":serde_json::from_slice::<Value>(&original)?,"handoff_grant":grant,"identity_creation_lease":lease,"identity_binding_challenges":challenges,"issued_session_originals":sessions}))
     }).await??;
@@ -840,15 +839,21 @@ pub async fn account_identity_creation() -> Result<()> {
             && ledger["identity_creation_lease"]["pcr_genesis_outcome"].is_object(),
         "registry and PCR admission originals absent"
     );
-    let challenges = ledger["identity_binding_challenges"]
-        .as_array()
-        .context("challenge ledger absent")?;
+    let lease = &ledger["identity_creation_lease"];
+    let creation = &registration.request_body["identity_creation"];
     ensure!(
-        challenges.iter().any(
-            |row| row["challenge_id"] == challenge.response_body["challenge_id"]
-                && row["consumed_at"].is_string()
-        ),
-        "original challenge was not consumed by registration"
+        lease["lease_id"].is_string()
+            && lease["lease_id"] == creation["identity_creation_lease_id"]
+            && lease["fence"].as_u64().is_some()
+            && lease["fence"] == creation["lease_fence"]
+            && lease["reserved_registration_anchor_digest"].is_string()
+            && lease["reserved_registration_anchor_digest"]
+                == creation["control_proof"]["registration_anchor_digest"]
+            && lease["register_request_digest"]
+                == json!(arkret_canonical::canonical_sha256(
+                    &registration.request_body
+                )?),
+        "registration did not consume the exact handoff lease, fence and registration anchor"
     );
     let audit = deployment
         .controller

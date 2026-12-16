@@ -89,7 +89,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
     let clientGeneration = 0;
     let retiredGeneration = 0;
     const profileBytes = new Set<string>();
-    const preparationBytes = new Set<string>();
+    const idempotencyKeys = new Set<string>();
     const provisionBytes = new Set<string>();
     const allocatedAgents = new Set<string>();
     const fetchLive = async (route: Route, generation: number, operation: string) => {
@@ -114,18 +114,27 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         if (request.method() !== "POST") return route.continue();
         const body = request.postDataJSON();
         expect(body.avatar_blob_ref).toBeUndefined();
-        if (body.phase === "prepare") preparationBytes.add(canonicalJson(body));
+        expect(body).not.toHaveProperty("phase");
+        expect(body.genesis_event.event.producer_proof).toBeTruthy();
+        const commitment = body.genesis_event.event.payload.birth_anchor_assertion.requested_scope_digest;
+        expect(commitment).toMatch(/^sha256:[0-9a-f]{64}$/);
+        expect(commitment).toBe(body.provision_event.event.payload.requested_scope_digest);
+        expect(body.provision_event.event.producer_proof).toBeTruthy();
+        const key = request.headers()["idempotency-key"];
+        expect(key).toBeTruthy();
+        idempotencyKeys.add(key);
+        provisionBytes.add(canonicalJson(body));
         if (rejectProvision) {
           return route.fulfill({ status: 403, contentType: "application/problem+json", body: JSON.stringify({
             type: "https://arkret.org/problems/capability_denied", title: "Capability denied",
             status: 403, detail: "Avatar test controller create denial",
           }) });
         }
-        if (body.phase === "commit") provisionBytes.add(canonicalJson(body));
         const response = await fetchLive(route, generation, "Agent provisioning");
         if (!response) return;
         expect(response.ok()).toBe(true);
         const result = await response.json();
+        expect(result.status).toBe("complete");
         allocatedAgents.add(result.agent_id);
         if (result.status === "complete") {
           agent = result.agent_id;
@@ -170,7 +179,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         if (!response) return;
         expect(response.ok()).toBe(true);
         const outcome = await response.json();
-        expect(outcome.commit.event_ref).toBe(profile.event_id);
+        expect(outcome.commit.event_id).toBe(profile.event_id);
         if (mode === "lost-responses" && generation === 2) {
           await route.abort("failed");
           lostProfile = true;
@@ -214,7 +223,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
       }
       const [uploaded] = await Promise.all([
         page.waitForResponse(response => response.request().method() === "POST"
-          && new URL(response.url()).pathname === "/_arkret/self/blob/upload"),
+          && new URL(response.url()).pathname === "/_arkret/self/blobs/upload"),
         crop.getByRole("button", { name: "Save avatar", exact: true }).click(),
       ]);
       expect(uploaded.ok()).toBe(true);
@@ -315,7 +324,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
       expect((await detailResponse.json()).agent.avatar_blob_ref).toBe(acceptedAvatar);
     }
     expect(allocatedAgents.size).toBe(1);
-    expect(preparationBytes.size).toBe(1);
+    expect(idempotencyKeys.size).toBe(1);
     expect(provisionBytes.size).toBe(1);
     expect(profileBytes.size).toBe(mode === "no-avatar" ? 0 : 1);
     const before = profileAttempts;

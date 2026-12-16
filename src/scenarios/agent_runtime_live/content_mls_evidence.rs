@@ -59,7 +59,6 @@ pub(crate) async fn install_roster(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: state.event.event_id.clone(),
         target_epoch: group.epoch(),
         caller_actor_id: actor,
@@ -109,7 +108,7 @@ async fn assert_encrypted_original_read(
             scene.realm.as_str(), "ak.capability.grant",
             json!({"grant":{
                 "schema":"ak.schema.capability.v1", "realm_id":scene.realm,
-                "issuer_id":ActorId::account(scene.deployment.account.clone()),
+                "issuer_actor_id":ActorId::account(scene.deployment.account.clone()),
                 "subject":ActorId::account(subject.clone()),
                 "actions":["ak.event.read"],
                 "resources":[{"kind":"message","realm_id":scene.realm,"message_id":message}],
@@ -216,7 +215,8 @@ async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
     scene.agent.runtime = read.clone();
     let binding = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = controller
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut group,
@@ -226,11 +226,17 @@ async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let info = arkret_wire::BlobRef::from_bytes(&info).to_string();
     let tree = arkret_wire::BlobRef::from_bytes(&tree).to_string();
-    let genesis = client.author_event(scene.realm.as_str(), "ak.mls.genesis", json!({
-        "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
-        "group_info_ref":info,"ratchet_tree_ref":tree,"governance_binding":binding,
-        "creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(Utc::now())
-    })).await?;
+    let genesis = client
+        .author_event(
+            scene.realm.as_str(),
+            "ak.mls.genesis",
+            json!({
+                "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,
+                "group_info_ref":info,"ratchet_tree_ref":tree,"governance_binding":binding,
+                "creator_leaf_authority":leaf,
+            }),
+        )
+        .await?;
     let journal = tempfile::tempdir()?;
     durable_group(&mut group, &journal.path().join("controller-genesis.json"))?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(

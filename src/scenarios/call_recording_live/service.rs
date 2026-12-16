@@ -154,7 +154,7 @@ impl RecorderService {
         package.endpoint_policy = AppletEndpointPolicy {
             endpoints: vec![AppletEndpointEntry {
                 method: AppletEndpointMethod::Post,
-                path: "/_arkret/edge/applet/transactions".into(),
+                path: "/_arkret/edge/applets/transactions".into(),
                 authentication_kind: Some(AppletEndpointAuth::WebhookSignature),
                 description: None,
                 extra: Default::default(),
@@ -298,6 +298,7 @@ impl RecorderService {
                 None,
                 None,
                 None,
+                vec![],
             )?,
         );
         let bytes = arkret_canonical::canonical_json_bytes(&body)?;
@@ -544,10 +545,12 @@ pub(crate) async fn installation_request_for_package(
         expect_json(
             member
                 .client
-                .post("/_arkret/self/applets/install/prepare")
+                .post("/_arkret/self/applets/install/preview")
                 .json(&AppletInstallPrepareRequestBody {
                     applet_package: package.clone(),
-                    authoring_request_basis: basis.clone(),
+                    install_intent: basis
+                        .install_intent()
+                        .expect("valid signed installation basis"),
                 }),
             reqwest::StatusCode::OK,
         )

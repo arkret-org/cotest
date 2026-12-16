@@ -2,13 +2,15 @@
 use arkret_models_collaboration::events_payloads::strand::{
     StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
 };
-use arkret_models_collaboration::strand_watch_operations::{
-    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
+use arkret_models_collaboration::exact_current_state::{
+    ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 
 use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
+use crate::scenarios::strand_watch_live::WatchTarget;
 
 pub(super) async fn exercise(
     station: &ArkretServer,
@@ -26,21 +28,21 @@ pub(super) async fn exercise(
     )
     .await?;
     let grant = mls::accepted_full_view(&owner.client, &grant.event_ref).await?;
-    let request = StrandWatchCurrentRequestBody {
+    let request = WatchTarget {
         realm_id: realm.clone(),
         strand_id: strand.clone(),
         watcher_actor_id: watcher.actor.clone(),
-    };
-    let before = watcher.client.sdk().strand_watch_current(&request).await?;
+    }
+    .request();
+    let before = watcher
+        .client
+        .sdk()
+        .exact_current_state(&request, 0)
+        .await?;
     before
-        .validate_for_request(&request)
+        .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
-    let payload = StrandWatchSetPayload::set(
-        strand.clone(),
-        watcher.actor.clone(),
-        StrandWatchLevel::All,
-        None,
-    );
+    let payload = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None);
     let event = watcher
         .client
         .author_event(
@@ -57,20 +59,24 @@ pub(super) async fn exercise(
     )
     .await?;
     let watch = mls::accepted_full_view(&owner.client, &event.event_id).await?;
-    let current = watcher.client.sdk().strand_watch_current(&request).await?;
+    let current = watcher
+        .client
+        .sdk()
+        .exact_current_state(&request, 0)
+        .await?;
     current
-        .validate_for_request(&request)
+        .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        matches!(&current, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.revision.commit_id == watch.commit.commit_id),
+        matches!(&current, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.revision.commit_id == watch.commit.commit_id),
         "own current read changed its accepted source"
     );
-    let clear = StrandWatchSetPayload::clear(strand, watcher.actor.clone()).with_expected_value(
-        StrandWatchValue::Set(StrandWatchExpectedValue {
+    let clear = StrandWatchSetPayload::clear(strand).with_expected_value(StrandWatchValue::Set(
+        StrandWatchExpectedValue {
             level: StrandWatchLevel::All,
             level_public: None,
-        }),
-    );
+        },
+    ));
     let event = watcher
         .client
         .author_event(
@@ -87,12 +93,16 @@ pub(super) async fn exercise(
     )
     .await?;
     let clear = mls::accepted_full_view(&owner.client, &event.event_id).await?;
-    let cleared = watcher.client.sdk().strand_watch_current(&request).await?;
+    let cleared = watcher
+        .client
+        .sdk()
+        .exact_current_state(&request, 0)
+        .await?;
     cleared
-        .validate_for_request(&request)
+        .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        matches!(&cleared, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.value == StrandWatchValue::Cleared(()) && current_state.revision.commit_id == clear.commit.commit_id),
+        matches!(&cleared, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.value == StrandWatchValue::Cleared(()) && current_state.revision.commit_id == clear.commit.commit_id),
         "cleared own Watch became absence"
     );
     Ok(
@@ -106,13 +116,13 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .map(|key| serde_json::from_value(evidence[key].clone()))
         .collect::<std::result::Result<Vec<arkret_wire::CommittedEventFullView>, _>>()?;
     verify_native_station_commits(observations, &sources)?;
-    let request: StrandWatchCurrentRequestBody =
+    let request: arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody =
         serde_json::from_value(evidence["request"].clone())?;
     for key in ["before", "current", "cleared"] {
-        let response: StrandWatchCurrentResponseBody =
+        let response: ExactCurrentStateReadResponseBody =
             serde_json::from_value(evidence[key].clone())?;
         response
-            .validate_for_request(&request)
+            .validate_for_request(&request, 0)
             .map_err(anyhow::Error::msg)?;
     }
     Ok(())

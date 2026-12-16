@@ -344,7 +344,7 @@ async function waitForOriginalCreatorReady(
 
     // Use the registered caller-visible snapshot, with each request bounded by
     // the same readiness deadline instead of a nested independent retry budget.
-    const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
+    const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
     url.search = snapshotQuery(realmId);
     const response = await proof.request.get(url.toString(), {
       timeout: remaining(),
@@ -367,8 +367,8 @@ async function waitForOriginalCreatorReady(
     const current = entries[0].value;
     expect(canonicalJson(current.effective_scope) === canonicalJson(scope)).toBe(true);
     expect(current.epoch).toBe("0");
-    expect(current.genesis_event_ref === genesis.event_id).toBe(true);
-    expect(current.current_mls_commit_event_ref === genesis.event_id).toBe(true);
+    expect(current.genesis_event_id === genesis.event_id).toBe(true);
+    expect(current.current_mls_commit_event_id === genesis.event_id).toBe(true);
     return "ready";
   }, { timeout: remaining(), intervals: [250, 500, 1_000],
     message: "original creator recovery and accepted Genesis must converge on the Kanban route" }).toBe("ready");
@@ -864,13 +864,13 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         expect(creatorDeviceAuthority.account_id).toEqual(record!.intent.owner_actor_id.account_id);
         expect(creatorDeviceAuthority.device_id).toBe(record!.intent.creator_device_id);
         expect(record!.intent.creator_endpoint).toEqual({ kind: "device", device_id: creatorDeviceAuthority.device_id });
-        expect(creatorDeviceAuthority.projection.authorized_generation_ref).toEqual(expect.any(Number));
-        expect(creatorDeviceAuthority.projection.authorized_generation_ref).toBe(creatorDeviceAuthority.generation.current_device_generation_ref);
+        expect(creatorDeviceAuthority.projection.authorized_device_generation).toEqual(expect.any(Number));
+        expect(creatorDeviceAuthority.projection.authorized_device_generation).toBe(creatorDeviceAuthority.generation.current_device_generation);
         expect(pin.genesis_absence.current_state_entries.some(
           (entry: Record<string, any>) => entry.selector?.kind === "mls_group" && entry.selector.scope_ref.realm_id === payload.event.scope_ref.realm_id,
         )).toBe(false);
         expect(record!.accepted_create.accepted_event).toEqual(record!.intent.signed_scope_create_unit.events[0].event);
-        expect(record!.accepted_create.covering_commit.event_ref).toBe(record!.intent.scope_create_event_id);
+        expect(record!.accepted_create.covering_commit.event_id).toBe(record!.intent.scope_create_event_id);
         expect(record!.genesis_absence.realm_id).toBe(payload.event.scope_ref.realm_id);
         expect(record!.genesis_absence.visible_stream_heads.some(
           (head: Record<string, any>) => head.stream_ref.kind === "realm" && head.stream_ref.realm_id === payload.event.scope_ref.realm_id,
@@ -1060,7 +1060,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             expect((await readCreatorRecords(creator.page)).find((value) => value.intent.effective_scope.realm_id === cutRealmId)!.rejection).toEqual(refused.rejection);
             let unavailableDecisions = 0;
             const captureUnavailable = async (response: import("@playwright/test").Response) => {
-              if (!response.url().includes("/_arkret/self/realm-state-snapshot/head") || response.status() !== 503) return;
+              if (!response.url().includes("/_arkret/self/realm-state-snapshots/head/resolve") || response.status() !== 503) return;
               const problem = await response.json().catch(() => undefined);
               if (problem?.type === "https://arkret.org/problems/realm_state_snapshot_unavailable") unavailableDecisions += 1;
             };
@@ -1103,7 +1103,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           expect(terminal.ready_index).toHaveLength(0);
           expect(terminal.ready_receipt).toBeUndefined();
           const current = await readScopeMlsGroupCurrentApi(request, creatorSession.grantJwt, cutRealmId!);
-          expect(current!.genesis_event_ref).toBe(competingWinnerId);
+          expect(current!.genesis_event_id).toBe(competingWinnerId);
           expect(current!.public_tree_ref).toBe(terminal.winner.accepted.event.payload.ratchet_tree_ref);
           const historyBefore = await queryRealmEventsApi(request, creatorSession.grantJwt, cutRealmId!);
           // Space titles are encrypted metadata too. A losing private group
@@ -2194,7 +2194,6 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           constraints: [{
             constraint_kind: "field_access",
             effect: "allow",
-            evaluation_class: "stateless",
             allowed_write_fields: ["content", "encrypted_content"],
           }],
         });
@@ -2297,7 +2296,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
             actorId: fault === "member-leave" ? bob.id : alice.id,
             realmId,
             kind: "ak.member.state",
-            payload: { realm_id: realmId, member_id: { kind: "account", account_id: bobSession.accountId },
+            payload: { realm_id: realmId, member_actor_id: { kind: "account", account_id: bobSession.accountId },
               membership: fault === "member-leave" ? "leave" : "ban",
               reason: "kanban_access_revocation" },
           });

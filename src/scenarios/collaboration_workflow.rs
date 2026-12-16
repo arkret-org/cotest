@@ -42,19 +42,15 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
     .await?;
     assert_eq!(me["principal_id"], bob_core_id.as_str());
 
-    let request_receipt = alice.request_contact(&bob.actor).await?;
+    let (request, _) = alice.request_contact(&bob.actor).await?;
+    let payload: arkret::ContactRequestedPayload =
+        serde_json::from_value(serde_json::to_value(&request.payload)?)?;
     assert_eq!(
-        request_receipt
-            .core
-            .holder
-            .contact_actor_id()
-            .signing_principal_id()
-            .as_str(),
+        request.actor_id.signing_principal_id().as_str(),
         alice_core_id
     );
     assert_eq!(
-        request_receipt
-            .core
+        payload
             .peer
             .contact_actor_id()
             .signing_principal_id()
@@ -136,7 +132,7 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
 
     let snapshot = expect_json(
         alice
-            .get("/_arkret/self/realm-state-snapshot/head")
+            .get("/_arkret/self/realm-state-snapshots/head/resolve")
             .query(&[(
                 "stream_ref",
                 arkret_canonical::canonical::canonical_json_string(
@@ -218,7 +214,8 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
             mode: arkret_models_collaboration::objects::media::MediaIceMode::Turn,
         };
     expect_json(
-        bob.post("/_arkret/self/rtc/ice-config").json(&ice_request),
+        bob.post("/_arkret/self/rtc/ice-configurations/resolve")
+            .json(&ice_request),
         StatusCode::OK,
     )
     .await?;
@@ -265,7 +262,8 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
     )
     .await?;
     expect_status(
-        bob.post("/_arkret/self/rtc/ice-config").json(&ice_request),
+        bob.post("/_arkret/self/rtc/ice-configurations/resolve")
+            .json(&ice_request),
         StatusCode::UNAUTHORIZED,
     )
     .await?;

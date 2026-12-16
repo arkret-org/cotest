@@ -76,6 +76,10 @@ export function decodeEventIngressBody(
     if (!["ordinary_realm_bootstrap", "direct_conversation_founding", "membership_compensation"].includes(String(body.unit_kind))) {
       throw new Error(`${options.context ?? "Event ingress"} has no registered atomic unit_kind`);
     }
+    if ("idempotency_key" in body) throw new Error("Event unit contains a transport-only idempotency key");
+    if (body.unit_kind === "direct_conversation_founding" && body.events.length !== 4) {
+      throw new Error("Direct founding requires four Events and a separate Idempotency-Key header");
+    }
     return body.events.map((candidate, index) =>
       decodeSubmission(candidate, index, options),
     );
@@ -85,7 +89,7 @@ export function decodeEventIngressBody(
   }
   if (isRecord(body.commit_event)) {
     if (body.commit_event.kind !== "ak.mls.commit" ||
-        !Array.isArray(body.welcomes) || typeof body.idempotency_key !== "string") {
+        !Array.isArray(body.welcomes) || "idempotency_key" in body) {
       throw new Error(`${options.context ?? "Event ingress"} is not an MlsCommitSubmission`);
     }
     return [{ event: body.commit_event as IngressEvent }];

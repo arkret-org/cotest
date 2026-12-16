@@ -417,7 +417,7 @@ async fn inspect_device_directory(
     let query_keys_value = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/self/keys/query"))
+            .post(server.url("/_arkret/self/keys/lookup"))
             .bearer_auth(token)
             .json(&arkret_models_crypto::KeysQueryRequestBody {
                 device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
@@ -458,13 +458,13 @@ async fn inspect_device_directory(
         row_members,
         std::collections::BTreeSet::from([
             "device_projection".to_owned(),
-            "signer_evidence_ref".to_owned(),
+            "signer_evidence_id".to_owned(),
             "trust_algorithms".to_owned(),
         ]),
         "self keys/query row is not the closed client-facing shape: {queried_device}"
     );
     assert!(
-        queried_device["signer_evidence_ref"]
+        queried_device["signer_evidence_id"]
             .as_str()
             .is_some_and(|value| !value.is_empty()),
         "self row must keep the exact signer evidence reference it uses: {queried_device}"
@@ -481,7 +481,7 @@ async fn inspect_device_directory(
         std::collections::BTreeSet::from([
             "attested_at".to_owned(),
             "authorization_window".to_owned(),
-            "authorized_generation_ref".to_owned(),
+            "authorized_device_generation".to_owned(),
             "device_authorize_event_id".to_owned(),
             "device_signing_key_did".to_owned(),
             "device_status".to_owned(),
@@ -501,7 +501,7 @@ async fn inspect_device_directory(
     // matched the verified attestation against this exact account and device
     // before projecting it, so the client never re-derives that binding.
     assert_eq!(
-        projection["authorized_generation_ref"],
+        projection["authorized_device_generation"],
         serde_json::to_value(generation.current_device_generation_ref)?,
         "projected generation must equal the response fence: {queried_device}"
     );
@@ -533,7 +533,7 @@ async fn inspect_device_directory(
         "device_signing_key_did",
         "hpke_key",
         "device_authorize_event_id",
-        "authorized_generation_ref",
+        "authorized_device_generation",
         "attested_at",
         "expires_at",
         "principal_genesis_receipt",

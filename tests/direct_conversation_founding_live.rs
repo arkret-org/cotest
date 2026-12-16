@@ -30,3 +30,12 @@ async fn cross_station_missing_contact_dependency_is_atomic() -> Result<()> {
 async fn cross_station_two_authorized_devices_race_founding() -> Result<()> {
     cotest::harness::heap_future(cotest::scenarios::direct_conversation_founding_live::cross_station_two_authorized_devices_race_founding).await
 }
+
+#[tokio::test]
+#[serial]
+async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
+    cotest::harness::heap_future(
+        cotest::scenarios::agent_runtime_live::cross_station_agent_forwards_direct_founding,
+    )
+    .await
+}

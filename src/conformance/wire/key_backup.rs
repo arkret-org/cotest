@@ -305,7 +305,7 @@ fn assert_passphrase_kdf_envelope_valid_via_sdk(
         u32::try_from(parallelism)?,
     )?;
     let encryption_json = json!({
-        "recipient_method": "passphrase_kdf",
+        "recipient_kind": "passphrase_kdf",
         "kdf": {
             "name": "argon2id",
             "salt": salt_b64,
@@ -350,7 +350,7 @@ fn assert_passphrase_kdf_envelope_valid_via_sdk(
 /// permissive underneath cotest's positive assertions.
 fn assert_sdk_rejects_malformed_passphrase_kdf_envelopes() -> Result<()> {
     let control = json!({
-        "recipient_method": "passphrase_kdf",
+        "recipient_kind": "passphrase_kdf",
         "kdf": {"name": "argon2id", "salt": "AAAAAAAAAAAAAAAAAAAAAA",
                 "parameters": {"memory_kib": 65536, "iterations": 3, "parallelism": 1}},
         "aead": {"name": "xchacha20_poly1305", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
@@ -361,7 +361,7 @@ fn assert_sdk_rejects_malformed_passphrase_kdf_envelopes() -> Result<()> {
         bail!("SDK KeyBackupEncryption rejected the well-formed negative-case control");
     }
     let missing_nonce_salt = json!({
-        "recipient_method": "passphrase_kdf",
+        "recipient_kind": "passphrase_kdf",
         "kdf": {"name": "argon2id", "salt": "AAAAAAAAAAAAAAAAAAAAAA",
                 "parameters": {"memory_kib": 65536, "iterations": 3, "parallelism": 1}},
         "aead": {"name": "xchacha20_poly1305", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
@@ -373,7 +373,7 @@ fn assert_sdk_rejects_malformed_passphrase_kdf_envelopes() -> Result<()> {
         bail!("SDK KeyBackupEncryption accepted a passphrase_kdf envelope missing aead.nonce_salt");
     }
     let stray_hpke_suite = json!({
-        "recipient_method": "passphrase_kdf",
+        "recipient_kind": "passphrase_kdf",
         "kdf": {"name": "argon2id", "salt": "AAAAAAAAAAAAAAAAAAAAAA",
                 "parameters": {"memory_kib": 65536, "iterations": 3, "parallelism": 1}},
         "aead": {"name": "xchacha20_poly1305", "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

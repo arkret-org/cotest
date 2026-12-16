@@ -71,7 +71,6 @@ pub(super) fn verify_package(
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
 ) -> Result<()> {
     package.validate_bindings()?;
-    package.receipt.validate_proof_payload_digests()?;
     ensure!(
         package.receipt.issuer_id == resolution.service_id && !package.receipt.proofs.is_empty(),
         "completed receipt has no exact issuer proof"
@@ -103,18 +102,9 @@ pub(super) fn verify_acceptance(
         anyhow::bail!("receipt transport refused actual Completed");
     };
     ensure!(
-        acceptance.issuer_id == package.receipt.issuer_id
-            && acceptance.receiver_id == resolution.service_id
-            && acceptance.receipt_id == package.receipt.receipt_id
-            && acceptance.receipt_digest == package.computed_receipt_digest()?,
-        "receipt acknowledgement changed its exact package or receiver"
+        package.receipt.issuer_id != resolution.service_id
+            && acceptance.receipt_id == package.receipt.receipt_id,
+        "receipt acknowledgement changed its exact delivery identity"
     );
-    verify_object_signature(
-        resolution,
-        &acceptance.proof.verification_method,
-        acceptance.accepted_at,
-        &acceptance.signing_input_bytes()?,
-        &acceptance.proof.jws,
-    )?;
     Ok(acceptance)
 }

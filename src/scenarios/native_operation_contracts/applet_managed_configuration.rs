@@ -12,19 +12,12 @@ mod effects;
 mod service;
 use service::ManagedService;
 
-const SCOPE: [&str; 6] = [
-    "ak.self.applet.bot.command.prepare.v1",
-    "ak.edge.applet.managed_actor.command.author.v1",
+const SCOPE: [&str; 4] = [
     "ak.self.applet.configuration.command.submit.v1",
     "ak.peer.applet.configuration.command.submit.v1",
     "ak.edge.applet.configuration.command.execute.v1",
-    "ak.edge.applet.command.transaction.v1",
+    "ak.edge.applet.transaction.command.submit.v1",
 ];
-
-fn op(name: &str) -> Result<ServiceOperationId> {
-    ServiceOperationId::from_wire(name)
-        .with_context(|| format!("unregistered native operation: {name}"))
-}
 
 fn verify_preview(
     service: &ManagedService,
@@ -55,38 +48,12 @@ fn verify_preview(
         &preview.proof.verification_method,
         preview.proof.created_at,
     )?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &preview.proof.jws,
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &preview.proof_binding_bytes()?,
+        &preview.proof.signature,
         &key,
     )?;
     Ok(())
-}
-
-async fn source_event(
-    service: &ManagedService,
-    governor: &ArkretServer,
-    preview: &AppletManagedActorAuthoringRequest,
-) -> Result<Event> {
-    let body = AppletManagedActorAuthorRequestBody {
-        authoring_request: preview.clone(),
-    };
-    let response: AppletManagedActorAuthorResponseBody = serde_json::from_value(
-        expect_json(
-            service.governor_request(
-                governor,
-                "/_arkret/edge/applet/managed-actors/author",
-                op(SCOPE[1])?,
-                &body,
-                None,
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let event = response.create_event;
-    effects::verify_creation(service, &event)?;
-    Ok(event)
 }
 
 async fn configure(
@@ -226,71 +193,27 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     );
     let before_previews =
         effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
-    let bot_request = AppletBotPrepareRequestBody {
-        service_id: service.package.service_id.clone(),
-        effective_scope: effective_scope.clone(),
-        request_id: arkret_identifiers::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
-            "ak:request:",
-        ))?,
-        display_name: Some("Preview only Bot".into()),
-    };
-    let bot: AppletBotPrepareResponseBody = serde_json::from_value(
-        expect_json(
-            service.service_request(
-                &governor.station,
-                &format!(
-                    "/_arkret/self/applets/{}/bots/provision/prepare",
-                    installed.applet_id
-                ),
-                op(SCOPE[0])?,
-                &bot_request,
-                None,
-            )?,
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    verify_preview(
-        &service,
-        &bot.authoring_request,
-        &installed,
-        &effective_scope,
-        &registration_event,
-        &grant_event,
-    )?;
-    let preview_event = source_event(&service, &governor.station, &bot.authoring_request).await?;
-    let candidate: arkret_models_integration::RealmActorCreatePayload =
-        serde_json::from_value(serde_json::to_value(&preview_event.payload)?)?;
+    for original in [&registration, &grant] {
+        effects::verify_commit(&service.governor_resolution, original)?;
+    }
+    let retired = administrator
+        .client
+        .post(&format!(
+            "/_arkret/self/applets/{}/bots/provision/prepare",
+            installed.applet_id
+        ))
+        .json(&json!({}))
+        .send()
+        .await?;
     ensure!(
-        bot.authoring_request
-            .basis
-            .bot()
-            .is_some_and(|basis| basis.request_id == bot_request.request_id)
-            && candidate.request_id == bot_request.request_id
-            && candidate.creation_transcript().request_id == candidate.request_id,
-        "Bot create candidate did not preserve its original signed preview request ID"
+        retired.status() == reqwest::StatusCode::NOT_FOUND,
+        "retired bot preparation route remains callable"
     );
-    let bot_author_replay =
-        source_event(&service, &governor.station, &bot.authoring_request).await?;
     let after_previews = effects::snapshot(&governor.station, &realm, &installed.applet_id).await?;
     ensure!(
-        bot_author_replay == preview_event && before_previews == after_previews,
-        "preview/author accepted business history or changed the frozen Service Event"
+        before_previews == after_previews,
+        "retired route produced effects"
     );
-
-    if matches!(checks, Checks::SignedPreviews) {
-        for original in [&registration, &grant] {
-            effects::verify_commit(&service.governor_resolution, original)?;
-        }
-        return Ok((
-            json!({
-                "installed": installed, "registration": registration, "grant": grant,
-                "bot_preview": bot, "source_event": preview_event, "source_event_replay": bot_author_replay,
-            }),
-            NativeOperationObservations::default(),
-        ));
-    }
-
     let mut configuration = AppletConfigurationRequestBody {
         command: AppletConfigurationCommand::Recover,
         intent: AppletConfigurationIntent {
@@ -389,7 +312,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             .exchanges
             .iter()
             .find(|row| {
-                row.operation_id.as_str() == SCOPE[4]
+                row.operation_id.as_str() == SCOPE[2]
                     && row.request_body["command"] == "configure"
                     && row.response_body == source_value
             })
@@ -398,9 +321,37 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
             .clone(),
     )?;
     source.validate_for(&source_execution.intent)?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &source.proof.jws,
+    let inline = source_execution
+        .authoring_request
+        .as_ref()
+        .context("missing signed inline Bot request")?;
+    verify_preview(
+        &service,
+        inline,
+        &installed,
+        &effective_scope,
+        &registration_event,
+        &grant_event,
+    )?;
+    let candidate: RealmActorCreatePayload =
+        serde_json::from_value(serde_json::json!(bot_event.payload))?;
+    ensure!(
+        inline
+            .basis
+            .bot()
+            .is_some_and(|basis| basis.request_id == configuration.intent.request_id)
+            && candidate.request_id == configuration.intent.request_id,
+        "inline authoring request mismatch"
+    );
+    if matches!(checks, Checks::SignedPreviews) {
+        return Ok((
+            json!({"installed":installed,"registration":registration,"grant":grant,"source_execution":source_execution,"configured":configured,"replay":replay}),
+            additional,
+        ));
+    }
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &source.signature_payload()?,
+        &source.proof.signature,
         &effects::resolution_key(
             &service.identity.resolution,
             &source.proof.verification_method,
@@ -434,7 +385,6 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     let originals = vec![registration.clone(), grant.clone(), bot_committed.clone()];
     let artifact = json!({"realm_id":realm,"governor":governor.station.service_id(),"account_station":account_station.station.service_id(),"administrator":administrator.actor,
         "package":service.package,"service_resolution":service.identity.resolution,"governor_resolution":service.governor_resolution,"installed":installed,"registration":registration,"grant":grant,"permissions":permissions,"originals":originals,
-        "bot_preview_request":bot_request,"bot_preview":bot,"preview_event":preview_event,"preview_event_replay":bot_author_replay,
         "configuration_request":configuration,"source_execution":source_execution,"not_started":not_started,"configured":configured,"replay":replay,"recover":recover,"bot_committed":bot_committed,"conflict":{"status":conflict_status,"problem":conflict},"cold":cold,"cold_recover":cold_recover,"cold_source_request":cold_source_request,"cold_source_response":cold_source_response,
         "snapshots":{"before_previews":before_previews,"after_previews":after_previews,"completed":completed,"before_conflict":before_conflict,"after_conflict":after_conflict,"after_cold_recover":after_cold_recover},
         "processes":[governor.coauth.server.native_process_identity()?,governor.station.native_process_identity()?,account_station.coauth.server.native_process_identity()?,account_station.station.native_process_identity()?,source_process]});
@@ -447,8 +397,10 @@ pub(super) async fn signed_previews() -> Result<()> {
     }))
     .await;
     retain_attempt("applet-managed-signed-previews", &observations)?;
-    let (artifact, _) = result?;
-    validate_exchange_schemas(&observations, &SCOPE[..2])?;
+    let (artifact, additional) = result?;
+    let mut observations = observations;
+    observations.exchanges.extend(additional.exchanges);
+    validate_exchange_schemas(&observations, &SCOPE)?;
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         std::fs::write(
             std::path::PathBuf::from(directory).join("applet-managed-signed-previews.json"),

@@ -251,7 +251,7 @@ fn media_join_request(
                 nonce: arkret_canonical::base64url_encode([71u8; 32]),
                 proof: arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
                     verification_method: "did:web:alice.example#device".to_owned(),
-                    jws: "unused_by_plaintext_policy_gate".to_owned(),
+                    signature: "unused_by_plaintext_policy_gate".to_owned(),
                 },
             },
         )),

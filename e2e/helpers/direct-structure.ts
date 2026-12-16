@@ -117,9 +117,9 @@ async function observeSelectedHumanSend(page: Page, strandId: string) {
       try { assertAuthoritySubmitOutcome(outcome, event, "Direct Chat send diagnostic"); }
       catch { throw new Error("accepted_coordinate_pairing_failed"); }
       const commit = outcome.commit as Record<string, unknown>;
-      const keys = ["commit_id", "realm_id", "stream_ref", "stream_position", "previous_commit_ref", "event_ref", "governance_generation", "authority_ref", "committed_at", "signature"];
+      const keys = ["commit_id", "realm_id", "stream_ref", "stream_position", "previous_commit_id", "event_id", "governance_generation", "authority_ref", "committed_at", "signature"];
       require(keys.every(key => key in commit) && Object.keys(commit).every(key => keys.includes(key) || key === "producer_signer_fact_digest"), "commit_closed_shape_mismatch");
-      require(commit.event_ref === event.event_id && canonicalJson(commit.stream_ref) === canonicalJson({ kind: "realm", realm_id: realm }), "accepted_scope_pairing_failed");
+      require(commit.event_id === event.event_id && canonicalJson(commit.stream_ref) === canonicalJson({ kind: "realm", realm_id: realm }), "accepted_scope_pairing_failed");
       require(typeof commit.stream_position === "number" && Number.isSafeInteger(commit.stream_position) && commit.stream_position >= 0, "accepted_integer_pairing_failed");
       uint64Decimal(commit.governance_generation);
       require(sdkEventDerivedIds(event).event_id === event.event_id, "event_content_id_mismatch");
@@ -172,7 +172,7 @@ async function verifyStructureSnapshotAuthority(request: APIRequestContext, real
   const candidate = candidates[0]!;
   const authorityRequest = { realm_id: realm, nonce: randomBytes(32).toString("base64url") };
   const [authority, resolution] = await Promise.all([
-    request.post(`${colandBaseUrl(candidate)}/_arkret/open/realm-authority/bundle`, {
+    request.post(`${colandBaseUrl(candidate)}/_arkret/open/realm-authority-bundles/resolve`, {
       headers: { "content-type": "application/json" }, data: canonicalJson(authorityRequest) }),
     request.get(colandServiceResolution(candidate).resolution_url),
   ]);
@@ -188,7 +188,7 @@ async function verifyStructureSnapshotAuthority(request: APIRequestContext, real
 }
 async function readDirectCurrentSnapshot(proof: DirectStructureProof, realm: string,
   viewer?: { token: string; server: ColandKey }): Promise<Record<string, any>> {
-  const url = new URL(`${colandBaseUrl(viewer?.server)}/_arkret/self/realm-state-snapshot/head`);
+  const url = new URL(`${colandBaseUrl(viewer?.server)}/_arkret/self/realm-state-snapshots/head/resolve`);
   url.search = snapshotQuery(realm);
   return readCurrentSnapshot(
     remainingMs => proof.request.get(url.toString(), { headers: authHeaders(viewer?.token ?? proof.token, "GET", url.toString()), timeout: Math.min(30_000, remainingMs) }),
@@ -204,7 +204,7 @@ async function structureCut(proof: DirectStructureProof, realm: string,
   let result!: StructureCut;
   await expect(async () => {
     const base = colandBaseUrl(viewer?.server);
-    const url = `${base}/_arkret/self/realm-state-snapshot/head?${snapshotQuery(realm)}`;
+    const url = `${base}/_arkret/self/realm-state-snapshots/head/resolve?${snapshotQuery(realm)}`;
     const response = await proof.request.get(url, { headers: authHeaders(viewer?.token ?? proof.token, "GET", url) });
     expect(response.status(), "complete signed structure-boundary snapshot").toBe(200);
     const snapshot = await response.json();
@@ -240,7 +240,7 @@ async function structureCut(proof: DirectStructureProof, realm: string,
         viewer?.token ?? proof.token, realm, { limit: 1000, server: viewer?.server, streamRef: scope });
       expect(source.truncated, "qualify all visible scope groups through their complete accepted prefix").toBe(false);
       expect(source.commits.at(-1)?.commit_id === scopeHeads[0].commit_id).toBe(true);
-      let genesis = source.events.find((event: any) => event.event_id === row.value.genesis_event_ref);
+      let genesis = source.events.find((event: any) => event.event_id === row.value.genesis_event_id);
       if (!genesis && proof.peer) {
         // The founder qualifies the public Genesis; this never widens the
         // peer's own readable prefix or its authenticated history floor.
@@ -248,7 +248,7 @@ async function structureCut(proof: DirectStructureProof, realm: string,
         const founderHistory = await scanRealmStreamApi(proof.request, other?.token ?? proof.token, realm,
           { limit: 1000, server: other?.server, streamRef: scope });
         expect(founderHistory.truncated).toBe(false);
-        genesis = founderHistory.events.find((event: any) => event.event_id === row.value.genesis_event_ref);
+        genesis = founderHistory.events.find((event: any) => event.event_id === row.value.genesis_event_id);
       }
       expect(genesis?.kind === "ak.mls.genesis", "group is sourced by the actual accepted Genesis").toBe(true);
       const material = cotestWire<Record<string, unknown>>("mls-genesis-material", genesis!.payload);
@@ -284,7 +284,7 @@ async function assertStructureBoundary(proof: DirectStructureProof, realm: strin
         .toBe(before[index].position + offset + 1);
       const original = slots[offset];
       expect(original, "each accepted structural successor discloses its Event").toBeDefined();
-      expect(commit.event_ref, "each visible interval Commit binds its actual Event").toBe(original!.event_id);
+      expect(commit.event_id, "each visible interval Commit binds its actual Event").toBe(original!.event_id);
     }
     expect(interval.some((row: any) => row.event_id === event.event_id)).toBe(true);
     const unexpectedKinds = [...new Set(interval.filter((row: any) => !["ak.space.create", "ak.space.update", "ak.space.archive",
@@ -311,7 +311,7 @@ async function realTyping(page: Page, realm: string, strand: string, typing: boo
     request_start_at?: number }> = [];
   const requests = new Map<Request, typeof transports>();
   const onRequest = (request: Request) => {
-    if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/signal") return;
+    if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/signals") return;
     try {
       const batch = request.postDataJSON();
       if (!Array.isArray(batch?.signals)) return;
@@ -983,7 +983,7 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
   expect(after.truncated).toBe(false);
   expect(after.commits.length).toBe(after.eventSlots.length);
   expect(after.events.some(row => row?.event_id === event.event_id), "refused Event never enters the accepted stream").toBe(false);
-  expect(after.commits.some(commit => commit.event_ref === event.event_id), "refused Event has no accepting Commit").toBe(false);
+  expect(after.commits.some(commit => commit.event_id === event.event_id), "refused Event has no accepting Commit").toBe(false);
   expect(afterHead).toEqual(beforeHead);
   expect(after.commits).toHaveLength(0);
   await test.info().attach(`direct-negative-${name}`, {
@@ -1747,11 +1747,11 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     "direct_conversation_root_mask_violation", founderSender);
   const boundary = proof!.boundaryTargets!;
   expect(boundary, "full DM-P1 requires real registered third-party and outside targets").toBeDefined();
-  await rejectSigned("third-party-join", classified, "ak.member.state", { member_id: boundary.thirdActor, membership: "join" },
+  await rejectSigned("third-party-join", classified, "ak.member.state", { member_actor_id: boundary.thirdActor, membership: "join" },
     "direct_conversation_third_party_member_forbidden");
   await rejectDirectStructureEvent(proof!, classified, "third-party-chat-write", "ak.strand.archive", { target_ref: chatId },
     "direct_conversation_participant_authority_denied", { token: boundary.thirdToken, actor: boundary.thirdActor });
-  const privateCurrent = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
+  const privateCurrent = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
   privateCurrent.search = snapshotQuery(realmId);
   await readDirectCurrentSnapshot(proof!, realmId);
   const hidden = await proof!.request.get(privateCurrent.toString(), {

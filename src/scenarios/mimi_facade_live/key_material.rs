@@ -59,7 +59,7 @@ pub(super) async fn run(
 ) -> Result<()> {
     use crate::scenarios::mls_lifecycle_live as lifecycle;
     for (member, _) in targets {
-        let identity = member.mls_identity()?;
+        let identity = member.mls_identity().await?;
         crate::scenarios::cross_station_mls_welcome::publish_package(
             member,
             &identity,
@@ -126,7 +126,6 @@ pub(super) async fn run(
         let mut invalid = native.clone();
         if mutation == "last_resort" {
             invalid.leaf_allocation = None;
-            invalid.leaf_allocation_digest = None;
             invalid.target_membership_commit_id = None;
             invalid.last_resort_allowed = Some(true);
         } else {
@@ -136,7 +135,7 @@ pub(super) async fn run(
         lifecycle::resign_claim(requester, &mut invalid)?;
         let (status, problem) = super::signed_post_inner(
             server,
-            "/_arkret/open/mimi/key-material",
+            "/_arkret/peer/mimi/key-material/request",
             Some(room.as_str()),
             server.service_id().as_str(),
             &serde_json::to_value(invalid)?,

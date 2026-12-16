@@ -91,12 +91,12 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
         // Ruling 1430: strictly select the single verifying key declared by
         // `signer_role`; never fall back to loop-trying keys.
         let role = match domain.trim_end() {
-            "ak.self.keys.keypackages.upload.create.v1"
+            "ak.self.keys.keypackages.command.upload.v1"
                 if transcript.get("device_id").is_some() =>
             {
                 "human_device"
             }
-            "ak.self.keys.keypackages.upload.create.v1"
+            "ak.self.keys.keypackages.command.upload.v1"
                 if transcript.get("agent_verification_method").is_some() =>
             {
                 "agent_runtime"

@@ -517,7 +517,14 @@ pub async fn run_fanout_route_miss_live() -> Result<()> {
         .sdk()
         .committed_event_delivery_status(&missed.0.event_id)
         .await?;
-    ensure!(delivery.event_id == missed.0.event_id);
+    delivery.validate()?;
+    ensure!(
+        delivery.targets.iter().all(|target| target
+            .service_id
+            .as_ref()
+            .is_none_or(|service| service == group.server(1).service_id())),
+        "delivery disclosed a target outside the frozen two-Station route"
+    );
     ensure!(
         !delivery.targets.is_empty(),
         "the offline Station lost its frozen target"
@@ -558,13 +565,11 @@ pub async fn run_fanout_route_miss_live() -> Result<()> {
         "a body naming another destination was accepted: {status} {}",
         String::from_utf8_lossy(&body)
     );
-    let mismatched = serde_json::to_vec(&json!({
-        "branch": "committed_replication",
-        "replications": [{
-            "event_submission": {"event": join},
-            "source_commit": missed.1,
-        }],
-    }))?;
+    // Change only the Event. Dropping the fact or its dictionary would test
+    // the missing-evidence gate before the Event/Commit mismatch.
+    let mut mismatch: Value = serde_json::from_slice(&replay)?;
+    mismatch["replications"][0]["event_submission"]["event"] = serde_json::to_value(&join)?;
+    let mismatched = arkret_canonical::canonical_json_bytes(&mismatch)?;
     ensure_not_stored(group.server(1), group.server(0), &mismatched).await?;
     ensure_same_commit(
         &join_commit,
@@ -885,12 +890,14 @@ pub async fn replication_body(
     event: &Event,
     commit: &StreamCommit,
 ) -> Result<Vec<u8>> {
-    let fact = crate::scenarios::human_device_producer_live::original_human_signer_fact(
-        client, event, commit,
-    )
-    .await?;
+    let (fact, bundle) =
+        crate::scenarios::human_device_producer_live::original_human_signer_source(
+            client, event, commit,
+        )
+        .await?;
     let request =
         PeerAuthoritySubmitRequestBody::CommittedReplication(PeerCommittedReplicationRequestBody {
+            endpoint_auth_bundles: vec![bundle],
             branch: CommittedReplicationBranch::CommittedReplication,
             replications: vec![CommittedEventSubmission {
                 join_admission_receipt_digest: None,
@@ -1026,6 +1033,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     ))
     .map_err(anyhow::Error::msg)?;
     let request = SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: Vec::new(),
         request_id: RequestId::new("ak:request:019b0000-0000-7000-8000-000000000101")?,
         stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: RealmId::new(realm_id)?,
@@ -1034,7 +1042,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         recipient_actor_id: None,
         queries: vec![SignerKeyQuerySelector::CurrentAdmission {
             sender: CurrentSignerKeyQuerySender::AccountDevice {
-                actor: ActorId::account(alice_account),
+                actor: ActorId::account(alice_account.clone()),
                 device_id: alice_principal.device_id.clone(),
                 verification_method,
             },
@@ -1043,13 +1051,44 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
     request.validate()?;
     let outcome = bob.sdk().signer_keys_query(&request).await?;
     outcome.validate_for_request(&request)?;
-    let [SignerKeyResolution::CurrentDeviceResolved { selector, key }] =
-        outcome.resolutions.as_slice()
+    let [
+        SignerKeyResolution::CurrentDeviceResolved {
+            selector,
+            key,
+            endpoint_auth_bundle_id,
+        },
+    ] = outcome.resolutions.as_slice()
     else {
         bail!("recipient Station did not resolve the current admitted sender");
     };
     ensure!(selector == &request.queries[0]);
     key.validate()?;
+    let [entry] = outcome.endpoint_auth_bundles.as_slice() else {
+        bail!("current signer needs exactly its user endpoint certificate")
+    };
+    ensure!(&entry.endpoint_auth_bundle_id == endpoint_auth_bundle_id);
+    let generation = &entry
+        .bundle
+        .generation_entries
+        .last()
+        .context("missing device generation")?
+        .certificate;
+    let subject = arkret_wire::EndpointSubject::HumanDevice {
+        device_id: alice_principal.device_id.clone(),
+        signing_key: key.public_key_base64url.clone(),
+        hpke_key: generation.anchor_hpke_key.clone(),
+        algorithms: generation.anchor_algorithms.clone(),
+    };
+    let at = chrono::Utc::now();
+    let pins = arkret_wire::EndpointAuthPins::default();
+    let verifier = arkret_identity::WebvhEndpointVerifier::new(entry, &alice_account, at, &pins)?;
+    arkret_signatures::endpoint_auth::verify_endpoint_auth_bundle(
+        entry,
+        &alice_account,
+        &subject,
+        at,
+        &verifier,
+    )?;
     ensure!(
         key.public_key_base64url.as_str()
             == arkret_canonical::base64url_encode(

@@ -25,7 +25,7 @@ pub(super) async fn run(
     grant_realm_actions(author, station, &realm, account, &["ak.call.join"]).await?;
     let endpoint = station
         .base_url()
-        .join("/_arkret/self/rtc/token")?
+        .join("/_arkret/self/rtc/media-tokens/issue")?
         .to_string();
     let media = author
         .author_event(
@@ -81,14 +81,16 @@ pub(super) async fn run(
             nonce: nonce()?,
             proof: CallVoluntaryJoinProof {
                 verification_method: format!("{}#{DEVICE_C}", principal.did),
-                jws: String::new(),
+                signature: String::new(),
             },
         }),
     };
     let key = ed25519_dalek::SigningKey::from_bytes(&DEVICE_C_SEED);
     arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &key)?;
     let positive = expect_json(
-        device_client.post("/_arkret/self/rtc/token").json(&request),
+        device_client
+            .post("/_arkret/self/rtc/media-tokens/issue")
+            .json(&request),
         StatusCode::OK,
     )
     .await?;
@@ -100,7 +102,9 @@ pub(super) async fn run(
     let digest: arkret_wire::Hash = arkret_canonical::canonical_sha256(&request)?.parse()?;
     std::fs::write(pause, serde_json::to_vec(&digest)?)?;
     let token = expect_json(
-        device_client.post("/_arkret/self/rtc/token").json(&request),
+        device_client
+            .post("/_arkret/self/rtc/media-tokens/issue")
+            .json(&request),
         StatusCode::CONFLICT,
     );
     let raced = async {

@@ -285,7 +285,7 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
             .context("limited committed Events")?;
         ensure!(items.len() <= 2, "max_window_event_count exceeded");
         for item in items {
-            visible.push(serde_json::to_string(&item["commit"]["event_ref"])?);
+            visible.push(serde_json::to_string(&item["commit"]["event_id"])?);
         }
         if let Some(streams) = bucket["streams"].as_array() {
             for stream in streams.iter().filter(|s| s["limited"] == true) {

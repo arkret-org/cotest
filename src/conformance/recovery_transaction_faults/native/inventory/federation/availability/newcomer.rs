@@ -440,7 +440,7 @@ async fn run_case(
         ensure!(current(&owner, &realm).await? == next);
         unique_winner(db, &winner).await?;
         eprintln!("same signed claim in distinct Add: duplicate_conflict, zero events and commits");
-        let reservation = &admitted.receipt.commitment.reservation;
+        let reservation = &admitted.receipt.reservation;
         let until_expiry = (reservation.expires_at - chrono::Utc::now())
             .to_std()
             .unwrap_or_default();

@@ -240,7 +240,9 @@ async fn run_matrix() -> Result<()> {
             == issued
     );
     let bundle = authority.resolve_authority(&request).await?;
-    ensure!(bundle.current_generation == 1 && bundle.authority_transitions.len() == 1);
+    ensure!(
+        bundle.current_assertion.current_generation == 1 && bundle.authority_transitions.len() == 1
+    );
     let freshness =
         arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce.clone());
     // Fetch each actual Station's complete method-native carrier over its

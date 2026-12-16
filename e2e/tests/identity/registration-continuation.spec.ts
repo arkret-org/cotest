@@ -200,7 +200,7 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
           return true;
         }, { timeout: 90_000 });
         const historicalLookup = page.waitForRequest((request) => {
-          if (!new URL(request.url()).pathname.endsWith("/_arkret/self/signer-keys/query")) return false;
+          if (!new URL(request.url()).pathname.endsWith("/_arkret/self/signer-keys/resolve")) return false;
           return request.postDataJSON()?.queries?.some((selector: Record<string, unknown>) =>
             selector.verification_mode === "historical_event" && selector.sender_kind === "account_device"
             && pointerEventId !== undefined
@@ -245,7 +245,7 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
           expect(new Set(foundingUnits.map(unit => JSON.stringify(unit))).size,
             "resume must not create a second PCR founding unit").toBe(1);
         }
-        expect(outcome.commit.event_ref).toBe(event.event_id);
+        expect(outcome.commit.event_id).toBe(event.event_id);
         expect(outcome.commit).not.toHaveProperty("producer_signer_fact_digest");
         const lookup = lookupRequest.postDataJSON();
         expect(lookup.recipient_account_id).toEqual(event.actor_id.account_id);

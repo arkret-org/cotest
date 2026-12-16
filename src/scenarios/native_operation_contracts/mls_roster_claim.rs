@@ -21,7 +21,8 @@ pub(super) async fn start_group(
     };
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = alice
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &genesis_binding)?;
     group.install_local_creator_binding(
         alice.actor.clone(),
@@ -45,7 +46,6 @@ pub(super) async fn start_group(
     let genesis = alice.client.author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), mls::canonical(json!({
         "cipher_suite":mls::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
         "governance_binding":genesis_binding,"creator_leaf_authority":creator_authority,
-        "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     }))?).await?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &alice.client,
@@ -78,7 +78,6 @@ pub(super) async fn exercise(
     let genesis = &accepted_genesis.event;
     let realm = &genesis.require_realm_id().expect("Realm event");
     let scope = genesis.scope_ref.clone();
-    let group_id = scope.canonical_mls_group_id()?;
     ensure!(
         claim.claims.len() == 1,
         "native Add requires the exact single actual claim"
@@ -157,7 +156,6 @@ pub(super) async fn exercise(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: scope,
-        mls_group_id: group_id,
         genesis_event_ref: genesis.event_id.clone(),
         target_commit_event_ref: event.event_id.clone(),
         target_epoch: 1,
@@ -192,7 +190,7 @@ pub(super) async fn exercise(
     )
 }
 
-pub(super) const READ_OPERATION: &str = "ak.peer.mls.read.roster_authority.v1";
+pub(super) const READ_OPERATION: &str = "ak.peer.mls.roster_authority.read.resolve.v1";
 
 pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Result<()> {
     validate_registered_exchange_schemas(observations, &[READ_OPERATION])?;
@@ -227,7 +225,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         *commit_event_ref == request.target_commit_event_ref
             && json!(claim_attestation) == evidence["frozen_claim"]
             && evidence["committed"]["event"]["event_id"] == json!(commit_event_ref)
-            && evidence["welcome"]["keypackage_claim_ref"] == json!(claim_attestation.claim_id)
+            && evidence["welcome"]["keypackage_claim_id"] == json!(claim_attestation.claim_id)
             && exchange.request_body == evidence["request"]
             && exchange.response_body == evidence["page"]
             && exchange.explicit_request_headers["source-service-id"]

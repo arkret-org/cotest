@@ -52,7 +52,8 @@ pub async fn handle_to_join_e2e_run() -> Result<()> {
     )
     .to_value()?;
     ensure!(
-        payload["member_id"] == serde_json::json!({"kind": "account", "account_id": account_a}),
+        payload["member_actor_id"]
+            == serde_json::json!({"kind": "account", "account_id": account_a}),
         "membership must carry the complete account actor"
     );
     ensure!(
@@ -60,7 +61,7 @@ pub async fn handle_to_join_e2e_run() -> Result<()> {
         "membership routing must not be duplicated in delivery-binding fields"
     );
 
-    let actor: ActorId = serde_json::from_value(payload["member_id"].clone())?;
+    let actor: ActorId = serde_json::from_value(payload["member_actor_id"].clone())?;
     ensure!(
         actor
             .fixed_route_service_id()

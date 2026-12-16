@@ -319,6 +319,7 @@ async fn full_page(client: &TestActorClient, snapshot: Option<&str>) -> Result<R
         .account_subscribe_batch(&AccountSubscribeParameters {
             after: None,
             catchup: Some(true),
+            include_authority_signatures: Some(true),
             filter: None,
             realm_list_parameters: Some(RealmListParameters {
                 after: snapshot.map(str::parse).transpose()?,

@@ -756,7 +756,7 @@ impl Station {
                 ActorPrivateEventSubmitResponseBody::AccountDataSet {
                     accepted_event_id: event.event_id.clone(),
                     revision: next_revision,
-                    updated_at: payload.updated_at.unwrap_or(event.created_at),
+                    updated_at: event.created_at,
                 }
             }
             Decoded::ReadCursor(cursor) => {
@@ -767,11 +767,15 @@ impl Station {
                     .ok_or(ErrorCode::TemporarilyUnavailable)?;
                 let scope = arkret_canonical::canonical_json_string(&cursor.read_scope)
                     .map_err(|_| ErrorCode::InternalError)?;
-                let key = (owner_key, cursor.realm_id.as_str().to_owned(), scope);
+                let realm_id = event.realm_id().ok_or(ErrorCode::ParamInvalid)?;
+                let device = event
+                    .account_device_producer()
+                    .map_err(|_| ErrorCode::SchemaViolation)?
+                    .ok_or(ErrorCode::CapabilityDenied)?;
+                let key = (owner_key, realm_id.as_str().to_owned(), scope);
                 let candidate = ReadCursorMarker {
-                    realm_id: cursor.realm_id.clone(),
-                    actor_id: cursor.actor_id.clone(),
-                    device_id: cursor.device_id.clone(),
+                    realm_id: realm_id.clone(),
+                    device_id: device.device_id,
                     read_scope: cursor.read_scope.clone(),
                     position: cursor.position.clone(),
                     updated_at: event.created_at,
@@ -1020,8 +1024,14 @@ fn admit_branch(
                 return Err(ErrorCode::FailedPrecondition);
             }
         }
-        Decoded::ReadCursor(cursor) => {
-            if signer != owner || event.realm_id().as_ref() != Some(&cursor.realm_id) {
+        Decoded::ReadCursor(_) => {
+            if signer != owner
+                || event.realm_id().is_none()
+                || event
+                    .account_device_producer()
+                    .map_err(|_| ErrorCode::SchemaViolation)?
+                    .is_none()
+            {
                 return Err(ErrorCode::ParamInvalid);
             }
         }
@@ -1043,7 +1053,7 @@ fn admit_branch(
                 return Err(ErrorCode::CapabilityDenied);
             }
             controller_of(&payload.agent_id)?;
-            if payload.expires_at <= payload.created_at {
+            if payload.expires_at <= event.created_at {
                 return Err(ErrorCode::ParamInvalid);
             }
         }

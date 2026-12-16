@@ -51,7 +51,7 @@ pub async fn principal_bridge_contracts_are_discoverable() -> Result<()> {
     assert!(integration["surfaces"].as_array().is_some_and(|surfaces| {
         surfaces.iter().any(|surface| {
             surface["name"] == "push_register_device"
-                && surface["path"] == "/_arkret/edge/push/register-device"
+                && surface["path"] == "/_arkret/edge/push/device-registrations/register"
         })
     }));
     assert!(integration["surfaces"].as_array().is_some_and(|surfaces| {
@@ -66,7 +66,7 @@ pub async fn principal_bridge_contracts_are_discoverable() -> Result<()> {
     );
     assert_eq!(
         integration["examples"]["compose_strand"]["step_3"]["path"],
-        "/_arkret/edge/push/register-device"
+        "/_arkret/edge/push/device-registrations/register"
     );
 
     let auth_bridge = expect_json(
@@ -87,7 +87,7 @@ pub async fn principal_bridge_contracts_are_discoverable() -> Result<()> {
     );
     assert_eq!(
         auth_bridge["push"]["register_device_path"],
-        "/_arkret/edge/push/register-device"
+        "/_arkret/edge/push/device-registrations/register"
     );
     assert_eq!(
         auth_bridge["examples"]["session_grant_issue_request"]["principal_id"],

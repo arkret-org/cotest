@@ -67,7 +67,7 @@ use crate::scenarios::identity_test_support::{
 use crate::scenarios::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claim_request_between,
     claim_request_between_scoped, claim_request_to, claimed_keypackage_record, fresh_uuid_v7,
-    json_equal, post_bytes_at, post_claim, post_json, post_json_at, problem_type,
+    json_equal, post_bytes_at, post_claim, post_json_at, post_mls_with_exact_retry, problem_type,
     recipient_welcomes, signed_welcome,
 };
 use crate::scenarios::protocol_payloads::account_summary::{account_frames, listed_row};
@@ -77,7 +77,7 @@ const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002601";
 const CAROL_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002603";
 const DAVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002607";
 const EVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002608";
-const CLAIM_QUERY: &str = "/_arkret/self/keys/keypackages/claims/query";
+const CLAIM_QUERY: &str = "/_arkret/self/keys/keypackage-claims/resolve";
 
 pub fn genesis_creator_leaf_authority(
     group: &mut ArkretMlsGroup,
@@ -177,7 +177,6 @@ pub(crate) async fn prepare_directed_accept(
             EventKind::InviteAccept.as_str(),
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
-                member.account.clone(),
                 InviteExpectedState::Pending,
             ))?,
         )
@@ -218,7 +217,7 @@ pub(crate) async fn publish_one_retaining(
     member: &Member,
     directory: Option<&std::path::Path>,
 ) -> Result<arkret::ArkretMlsIdentity> {
-    let identity = member.mls_identity()?;
+    let identity = member.mls_identity().await?;
     let record = identity.key_package_record()?;
     if let Some(directory) = directory {
         let mut pending = tempfile::NamedTempFile::new_in(directory)?;
@@ -365,7 +364,9 @@ async fn claim_allocated_leaf(
         if status == StatusCode::OK {
             let outcome: KeyPackagesClaimResponseBody = serde_json::from_slice(&bytes)?;
             outcome.validate_shape()?;
-            ensure!(outcome.claim_receipt.request == request.unsigned_request());
+            outcome
+                .validate_for_request(&request)
+                .map_err(anyhow::Error::msg)?;
             return Ok((outcome, bytes, request));
         }
         let problem: Value = serde_json::from_slice(&bytes)?;
@@ -423,7 +424,6 @@ pub(crate) fn authorize_leaf_request(
         genesis_event_ref: base.genesis_event_ref.clone(),
         target_membership_commit_id: join.commit_id.clone(),
         effective_scope: base.effective_scope.clone(),
-        mls_group_id: request.mls_group_id.clone(),
         target: participant(target),
         committer: participant(requester),
         issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
@@ -444,9 +444,6 @@ pub(crate) fn authorize_leaf_request(
         .map_err(anyhow::Error::msg)?,
     });
     request.target_membership_commit_id = Some(join.commit_id.clone());
-    request.leaf_allocation_digest = Some(arkret_wire::Hash::new(
-        arkret_canonical::canonical_sha256(&grant)?,
-    )?);
     request.leaf_allocation = Some(Box::new(grant));
     crate::scenarios::mls_lifecycle_live::sign_device_claim(requester, request)?;
     request.validate_shape()?;
@@ -506,7 +503,7 @@ pub(crate) async fn submit_mls_commit(
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
-    let (status, outcome) = post_json(&member.client, &submission).await?;
+    let (status, outcome) = post_mls_with_exact_retry(&member.client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "the MLS Commit was not admitted: {status} {outcome}"
@@ -645,9 +642,11 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
     };
     let original: KeyPackagesClaimResponseBody = serde_json::from_slice(&original)?;
     original.validate_shape()?;
+    original
+        .validate_for_request(&request)
+        .map_err(anyhow::Error::msg)?;
     ensure!(
-        original.claim_receipt.request == request.unsigned_request()
-            && original.claim_request_id == request.claim_request_id
+        original.claim_request_id == request.claim_request_id
             && original.claims.len() == 1
             && original.claims[0].actor_id == bob.actor
     );
@@ -912,7 +911,8 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
     let group_id = scope.canonical_mls_group_id()?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut bob_group = bob
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &genesis_binding)?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut bob_group, &bob)?;
     let (group_info, tree) = bob_group.public_group_state_bytes()?;
@@ -930,7 +930,6 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
                 "ratchet_tree_ref": tree_ref,
                 "governance_binding": genesis_binding,
                 "creator_leaf_authority": creator_leaf_authority,
-                "created_at": arkret_canonical::format_timestamp_canonical(Utc::now()),
             }))?,
         )
         .await?;
@@ -1022,7 +1021,6 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         },
         recipient_id: y.service_id().clone(),
         effective_scope: arkret_wire::ScopeRef::realm(realm_id.clone()),
-        mls_group_id: group_id.clone(),
         mls_epoch: 1,
         welcome_ref: carol_welcome.welcome_id.clone(),
         welcome_digest: carol_welcome.durable_receipt_digest()?,
@@ -1035,7 +1033,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
                 .map_err(anyhow::Error::msg)?,
         },
     };
-    let signer = carol.mls_identity()?;
+    let signer = carol.mls_identity().await?;
     let consume = signer.signed_key_packages_consume_request(
         arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
         signer.sign_recipient_mls_durable_receipt(receipt)?,
@@ -1242,7 +1240,8 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
     };
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut alice_group = alice
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &genesis_binding)?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut alice_group, &alice)?;
     let (group_info, tree) = alice_group.public_group_state_bytes()?;
@@ -1260,7 +1259,6 @@ async fn cross_station_native_add_roster_direct_run() -> Result<()> {
                 "ratchet_tree_ref": tree_ref,
                 "governance_binding": genesis_binding,
                 "creator_leaf_authority": creator_leaf_authority,
-                "created_at": arkret_canonical::format_timestamp_canonical(Utc::now()),
             }))?,
         )
         .await?;
@@ -1354,7 +1352,6 @@ async fn roster_authority_http_round_trip(
         installation_nonce: None,
         full_manifest_digest: None,
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         target_commit_event_ref: commit_event.event_id.clone(),
         target_epoch: 1,
         caller_actor_id: recipient.actor.clone(),
@@ -1493,7 +1490,7 @@ async fn roster_authority_http_round_trip(
 }
 
 const PEER_CLAIM: &str = "/_arkret/peer/keys/keypackages/claim";
-const PEER_CLAIM_QUERY: &str = "/_arkret/peer/keys/keypackages/claims/query";
+const PEER_CLAIM_QUERY: &str = "/_arkret/peer/keys/keypackage-claims/resolve";
 
 /// POST `body` to `receiver` as the peer command `source` signs, under the
 /// claim's `Idempotency-Key`.
@@ -1584,7 +1581,6 @@ async fn peer_claim_at_destination(
     // refusals exercise DTO admission after real peer authentication.
     let mut agent_selector = request.clone();
     agent_selector.leaf_allocation = None;
-    agent_selector.leaf_allocation_digest = None;
     agent_selector.target_membership_commit_id = None;
     agent_selector.target_account_id = None;
     agent_selector.target_device_ids.clear();

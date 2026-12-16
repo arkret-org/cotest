@@ -305,7 +305,7 @@ pub fn run_key_backup_passphrase_kdf_kat_vector() -> Result<()> {
         backup_version: required_str(binding_value, "backup_version")?.to_owned(),
         created_at: required_str(binding_value, "created_at")?.parse()?,
         item_kinds: serde_json::from_value(binding_value["item_kinds"].clone())?,
-        recipient_method: serde_json::from_value(binding_value["recipient_method"].clone())?,
+        recipient_method: serde_json::from_value(binding_value["recipient_kind"].clone())?,
         recipient_key_ref: None,
         aead_aad_extensions: Default::default(),
     };
@@ -581,7 +581,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(json!({
         "challenge_id": "AAAAAAAAAAAAAAAAAAAAAA",
         "challenge": arkret_canonical::base64url_encode([0x42_u8; 32]),
-        "operation": "ak.self.keys.backups.command.delete.v1",
+        "operation": "ak.self.keys.backups.command.erase.v1",
         "account_id": {
             "principal_id": "ak:did_core:webvh:z6mkfixture",
             "station_id": "ak:did_core:webvh:z6mkauthorityfixture"

@@ -254,7 +254,8 @@ impl FoundingDeviceKey {
     }
 }
 
-const CREATE_HANDOFF_OPERATION_ID: &str = "ak.gate.account.exchange.create_handoff.v1";
+const CREATE_HANDOFF_OPERATION_ID: &str =
+    "ak.gate.account.authentication_handoff.exchange.create.v1";
 
 /// An account handoff, accepted by the Account Authority.
 #[derive(Clone, Debug)]
@@ -272,7 +273,7 @@ pub struct AccountHandoff {
 
 /// Exchange an authorization for an account handoff grant.
 ///
-/// Step 3, `ak.gate.account.exchange.create_handoff.v1`. The request body and
+/// Step 3, `ak.gate.account.authentication_handoff.exchange.create.v1`. The request body and
 /// the outcome validation both come from [`crate::wire`] — which routes through
 /// Garth's `oidc_account_handoff_request` — so this function only carries the
 /// HTTP and the checks that depend on what the caller asked for.
@@ -557,8 +558,6 @@ fn restore_device_hpke_custody(
     Ok(private_key)
 }
 
-const ISSUE_BINDING_CHALLENGE_OPERATION_ID: &str =
-    "ak.gate.account.command.issue_identity_binding_challenge.v1";
 const GATE_REGISTER_OPERATION_ID: &str = "ak.gate.account.command.register.v1";
 
 /// The outcome of a session-grant-authorized read.
@@ -668,7 +667,7 @@ pub async fn found_principal(
 
 /// Prepare once. The host commits this checkpoint before the first register POST.
 pub async fn prepare_principal_registration(
-    http: &reqwest::Client,
+    _http: &reqwest::Client,
     request: FoundPrincipalRequest<'_>,
     handoff: &AccountHandoff,
 ) -> Result<PreparedPrincipalRegistration> {
@@ -711,24 +710,10 @@ pub async fn prepare_principal_registration(
         .get("checkpoint")
         .context("registration fixture omitted the checkpoint")?;
 
-    // Step 5: the identity-binding challenge, authorized by the handoff grant.
-    let challenge_url = format!("{coauth}/_arkret/gate/account/identity-binding-challenges");
-    let challenge = handoff
-        .post_authorized(
-            http,
-            &challenge_url,
-            ISSUE_BINDING_CHALLENGE_OPERATION_ID,
-            fixture
-                .get("challenge_request")
-                .context("registration fixture omitted the challenge request")?,
-        )
-        .await
-        .context("request the identity-binding challenge")?;
-
-    // Step 6: the register body, again from the shared oracle.
+    // Bind the handoff lease directly to the frozen genesis material.
     let register_body = crate::wire::identity_creation_register_request(json!({
-        "challenge": challenge,
-        "challenge_request": fixture.get("challenge_request").context("registration fixture omitted challenge request")?,
+        "lease":fixture["lease"],
+        "anchor":fixture["principal_registration_anchor"],
         "account_subject": handoff.account_subject,
         "origin": reqwest::Url::parse(coauth)?.origin().ascii_serialization(),
         "trust_domain": trust_domain,
@@ -832,7 +817,7 @@ pub async fn submit_prepared_principal_registration(
     })
 }
 
-/// Receipt signatures use complete method-native history at their issuance
+/// Founding commit signatures use complete method-native history at their issuance
 /// coordinate. No grant or current DID document substitutes for that history.
 async fn verify_accepted_identity_material(
     coauth: &str,
@@ -879,9 +864,7 @@ async fn verify_accepted_identity_material(
         }
     }
     let receipt = &outcome.binding_receipt;
-    let authority_did =
-        arkret_identity::verification_method_did(receipt.proof.verification_method.as_str())?;
-    let authority_log = arkret_identity::DidWebvhResolver::log_url(&authority_did)?;
+    receipt.validate_shape()?;
     let registration = request
         .identity_creation
         .as_ref()
@@ -891,6 +874,8 @@ async fn verify_accepted_identity_material(
     let founding_station_did = arkret_identity::verification_method_did(
         commits[0].signature.verification_method.as_str(),
     )?;
+    let authority_did = founding_station_did.clone();
+    let authority_log = arkret_identity::DidWebvhResolver::log_url(&authority_did)?;
     // This canonical deployment's Account Authority is the owning Station;
     // Coauth serves the gate at its own origin while the Station hosts the
     // authority DID and assertionMethod. Bind both to the original frozen
@@ -900,7 +885,6 @@ async fn verify_accepted_identity_material(
             && receipt.account_authority_id == registration.initial_session.audience_id
             && receipt.account_authority_id == registration.control_proof.audience_id
             && arkret_wire::project_did_to_core_id(&authority_did)? == receipt.account_authority_id
-            && authority_did == founding_station_did
             && registration.control_proof.origin.as_str()
                 == url::Url::parse(coauth)?.origin().ascii_serialization()
             && url::Url::parse(&authority_log)?.origin() == url::Url::parse(station)?.origin(),
@@ -976,7 +960,16 @@ async fn verify_accepted_identity_material(
         next_cursor: None,
         has_more: false,
     });
-    arkret_identity::verify_account_binding_receipt_at_issuance(receipt, &history)?;
+    ensure!(
+        receipt.account_subject == registration.control_proof.account_subject
+            && receipt.principal_id == registration.control_proof.principal_id
+            && receipt.registration_anchor_digest
+                == registration.control_proof.registration_anchor_digest
+            && receipt.control_key_digest == registration.control_proof.control_key_digest
+            && receipt.did_version_id == registration.control_proof.did_version_id
+            && receipt.did == registration.control_proof.did,
+        "registration metadata differs from the signed identity-creation proof"
+    );
 
     for (event, commit) in registration.pcr_genesis_unit.events.iter().zip(commits) {
         ensure!(

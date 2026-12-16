@@ -47,7 +47,7 @@ pub async fn run_agent_human_approval_production()
         created["event_response"]["commits"]
             .as_array()
             .and_then(|commits| commits.last())
-            .and_then(|commit| commit["event_ref"].as_str())
+            .and_then(|commit| commit["event_id"].as_str())
             .context("controller join")?,
     )?;
     controller
@@ -95,7 +95,7 @@ pub async fn run_agent_human_approval_production()
         .submit_event(realm.as_str(), "ak.member.state", joined.to_value()?)
         .await?;
     controller.submit_event(realm.as_str(), "ak.agent.interaction.set", serde_json::to_value(arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
-        agent_account_id:agent.agent_account.clone(), controller_account_id:deployment.account.clone(),
+        agent_account_id:agent.agent_account.clone(),
         interaction_mode:arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public, expected_commit_id:None,
     })?).await?;
     controller
@@ -206,7 +206,7 @@ pub async fn run_agent_human_approval_production()
         .context("closed human approval extension")?;
     ensure!(problem.extensions.len() == 2 && !approval.approval_request_id().is_empty());
     let mut opaque_as_authority = serde_json::to_value(&first)?;
-    opaque_as_authority["approval_evidence_refs"] = json!([approval.approval_request_id()]);
+    opaque_as_authority["approval_evidence_event_ids"] = json!([approval.approval_request_id()]);
     let http_proof = arkret_signatures::dpop::build_dpop_proof(
         &arkret_signatures::dpop::DpopProofRequest::new("POST", &url),
         &agent.runtime_key,

@@ -50,7 +50,7 @@ function uuidv7Like(): string {
 
 /**
  * Build a schema-conforming `secret_storage` key-backup envelope
- * (`ak.schema.key_backup.v1`) for `recipient_method=passphrase_kdf`. Every
+ * (`ak.schema.key_backup.v1`) for `recipient_kind=passphrase_kdf`. Every
  * cross-field constraint coland's decode path enforces (ciphertext_digest over
  * the ciphertext bytes, domain-separation subdomain, genesis series shape) is
  * satisfied so the test exercises the *profile* gate rather than tripping a
@@ -120,7 +120,7 @@ function secretStorageEnvelope(opts: {
     backup_version: "kb_1",
     created_at: createdAt,
     encryption: {
-      recipient_method: "passphrase_kdf",
+      recipient_kind: "passphrase_kdf",
       kdf: {
         name: "argon2id",
         salt: randomBytes(16).toString("base64url"),
@@ -301,7 +301,7 @@ test.describe("account recovery", () => {
               ? backups.filter(
                   (backup: any) =>
                     backup?.backup_kind === "secret_storage" &&
-                    backup?.encryption?.recipient_method ===
+                    backup?.encryption?.recipient_kind ===
                       "recovery_public_key",
                 ).length
               : -1;

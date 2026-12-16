@@ -439,6 +439,7 @@ fn signer_query(
         .account_device_producer()?
         .context("missing controller device")?;
     Ok(arkret::SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: Vec::new(),
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
         stream_ref: full.commit.stream_ref.clone(),
         recipient_account_id: Some(account.clone()),
@@ -755,7 +756,7 @@ pub(super) async fn verify(
     request.catchup = Some(false);
     let mut removed = None;
     for membership in ["leave", "join"] {
-        let mut payload = json!({"realm_id":enrollment_project,"member_id":ActorId::account(agent.clone()),"membership":membership});
+        let mut payload = json!({"realm_id":enrollment_project,"member_actor_id":ActorId::account(agent.clone()),"membership":membership});
         if membership == "join" {
             payload["agent_controller_binding"] =
                 enrollment.payload["agent_controller_binding"].clone();
@@ -872,7 +873,7 @@ pub(super) async fn verify(
         // The create is shared across both generations and may become readable again.
         let refused = reader
             .get(&format!(
-                "/_arkret/self/realm-state-snapshot/{}",
+                "/_arkret/self/realm-state-snapshots/{}",
                 agent_original.snapshot_id
             ))
             .query(&[(
@@ -931,7 +932,7 @@ async fn assert_prior_basis_refused(
         .stream_ref;
     let response = reader
         .get(&format!(
-            "/_arkret/self/realm-state-snapshot/{}",
+            "/_arkret/self/realm-state-snapshots/{}",
             agent_original.snapshot_id
         ))
         .query(&[(

@@ -48,11 +48,7 @@ pub(crate) async fn publish(
             hosting
                 .station
                 .http()
-                .post(
-                    hosting
-                        .station
-                        .url("/_arkret/root/identity/submit-did-operation"),
-                )
+                .post(hosting.station.url("/_arkret/root/identity/did-operations"))
                 .bearer_auth(&hosting.webvh_registration_bearer)
                 .json(&inception.submit_body),
             reqwest::StatusCode::OK,

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use arkret_http_client::{Auth, Client as SdkClient, DpopAuth};
+use arkret_models_collaboration::agent_scope::AgentRuntimePublicKey as AgentArtifactPublicKey;
 use arkret_models_collaboration::events_payloads::agent::*;
-use arkret_models_collaboration::governance::agent_artifacts::PublicKey as AgentArtifactPublicKey;
 use arkret_models_collaboration::session_grants::*;
 use arkret_signatures::{Ed25519DetachedJwsSigner, SignEventOptions, sign_event};
 use arkret_wire::{
@@ -258,16 +258,73 @@ impl AgentRuntimeHandle {
             .map_err(anyhow::Error::msg)?;
         let expected_public_key = AgentArtifactPublicKey {
             kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
-            kid: NonEmptyString::new(verification_method.as_str()).map_err(anyhow::Error::msg)?,
+            verification_method: verification_method.clone(),
             algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
             key: key_b64.clone(),
-            key_digest: None,
         };
         let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        use arkret_signatures::endpoint_auth::candidate::{
+            EndpointAgentCandidate, EndpointCapabilityProposal,
+        };
+        use arkret_signatures::endpoint_auth::sign_endpoint_input;
+        let issuer = arkret_wire::DeviceId::new(
+            controller_device_method
+                .as_str()
+                .split_once('#')
+                .context("missing issuer device")?
+                .1
+                .to_owned(),
+        )?;
+        let keys=serde_json::to_value(controller.keys_query(&serde_json::from_value(serde_json::json!({"device_keys":[{"account_id":controller_account,"device_ids":[issuer]}]}))?).await?)?;
+        let generations = keys["device_generations"]
+            .as_array()
+            .context("missing controller generation")?
+            .iter()
+            .filter(|v| v["account_id"] == serde_json::json!(controller_account))
+            .collect::<Vec<_>>();
+        ensure!(generations.len() == 1, "ambiguous controller generation");
+        let generation = generations[0]["generation_state"]["current_device_generation"]
+            .as_u64()
+            .context("missing controller generation")?;
+        let frozen = EndpointCapabilityProposal {
+            account_id: controller_account.clone(),
+            device_generation: generation,
+            delegation_depth: 1,
+            issuer_device_id: issuer,
+            endpoint_subject: arkret_wire::EndpointSubject::OwnedAgentRuntime {
+                agent_id: agent_id.clone(),
+                key_id: arkret_wire::AgentKeyId::new("runtime-key")?,
+                verification_method: verification_method.clone(),
+                signing_key: key_b64.clone(),
+                agent_key_scope_digest: arkret_wire::Hash::new(
+                    arkret_canonical::canonical_sha256(&state.requested_scope)?,
+                )?,
+            },
+            not_before: now,
+            expires_at: now + chrono::Duration::days(30),
+        };
+        EndpointAgentCandidate {
+            candidate: frozen.clone(),
+            agent_key_scope: state.requested_scope.clone(),
+        }
+        .validate_exchange(now, generation)?;
+        let proof = frozen.clone().with_candidate_pop(sign_endpoint_input(
+            &frozen.signing_input()?,
+            &runtime_key.to_bytes(),
+        )?)?;
+        let issuer_signature = sign_endpoint_input(
+            &proof.issuer_signing_input(&frozen, now)?,
+            &controller_device_key.to_bytes(),
+        )?;
+        let issuer_key = Base64UrlString::new(arkret_canonical::base64url_encode(
+            controller_device_key.verifying_key().to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+        let cert = proof.finish(&frozen, now, &issuer_key, issuer_signature)?;
         let authorization_payload = AgentKeyAuthorizePayload {
+            endpoint_capability_cert: Some(cert),
             agent_id: agent_id.clone(),
-            key_id: NonEmptyString::new(verification_method.as_str())
-                .map_err(anyhow::Error::msg)?,
+            key_id: NonEmptyString::new("runtime-key").map_err(anyhow::Error::msg)?,
             verification_method: verification_method.clone(),
             public_key: expected_public_key,
             accountable_principal_id: controller_account.principal_id.clone(),
@@ -442,8 +499,10 @@ impl AgentRuntimeHandle {
                 strand_ids: vec![],
                 track_names: vec![],
             },
-            SessionGrantDpopBindingProof {
-                proof_jwt: binding.header_value,
+            arkret::AgentSessionGrantTarget {
+                holder_jkt: binding.jkt.clone(),
+                issuer_id: expected_issuer_id.clone(),
+                canonical_target_uri: grant_url.to_string(),
             },
             AgentSessionGrantProofInput {
                 challenge: arkret_canonical::base64url_encode(random_key()?.to_bytes()),
@@ -455,6 +514,12 @@ impl AgentRuntimeHandle {
         )?;
         let transcript = AgentSessionGrantProof {
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
+            holder_jkt: request.target.holder_jkt.clone(),
+            issuer_id: request.target.issuer_id.clone(),
+            operation_id: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+                .to_owned(),
+            http_method: "POST".into(),
+            canonical_target_uri: request.target.canonical_target_uri.clone(),
             challenge: request.proof.challenge.clone(),
             request_canonical_digest: request.canonical_request_digest()?,
             audience_id: request.proof.audience_id.clone(),
@@ -580,11 +645,19 @@ impl AgentRuntimeHandle {
             &arkret_http_client::DpopProofRequest::new("POST", &self.grant_url),
             &self.holder,
         )?;
-        request.dpop_binding_proof = SessionGrantDpopBindingProof {
-            proof_jwt: binding.header_value,
+        request.target = arkret::AgentSessionGrantTarget {
+            holder_jkt: binding.jkt,
+            issuer_id: self.issuer_id.clone(),
+            canonical_target_uri: self.grant_url.clone(),
         };
         let transcript = AgentSessionGrantProof {
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
+            holder_jkt: request.target.holder_jkt.clone(),
+            issuer_id: request.target.issuer_id.clone(),
+            operation_id: ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+                .to_owned(),
+            http_method: "POST".into(),
+            canonical_target_uri: request.target.canonical_target_uri.clone(),
             challenge: request.proof.challenge.clone(),
             request_canonical_digest: request.canonical_request_digest()?,
             audience_id: request.proof.audience_id.clone(),

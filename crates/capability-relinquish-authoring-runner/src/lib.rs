@@ -109,7 +109,7 @@ fn active_grant() -> Value {
         "authority_root_ref": {
             "kind": "realm_root",
             "realm_id": "ak:realm:Ac1aCK8aQdnkYImvdH3DFjq4jDCP198pXYWCGzGuVyj5",
-            "authority_event_ref": "ak:event:AR9qVnHK4a0914zPmH5CRZLTjSSV_8ghJKuGGivDaExf",
+            "authority_event_id": "ak:event:AR9qVnHK4a0914zPmH5CRZLTjSSV_8ghJKuGGivDaExf",
             "authority_generation": "0"
         },
         "issued_at": "2026-09-21T00:00:00.000Z",

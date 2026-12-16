@@ -565,6 +565,7 @@ async fn run_at_two_stations_inner(
             .map_err(anyhow::Error::msg)?,
         })
         .await?
+        .current_assertion
         .realm_stream_head;
     let bob_join = join_through_invite(
         &alice,
@@ -595,10 +596,13 @@ async fn run_at_two_stations_inner(
     let scope = ScopeRef::Realm {
         realm_id: realm_id.clone(),
     };
-    let mut alice_group = alice.mls_identity()?.create_group_with_governance_binding(
-        &scope,
-        &MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?,
-    )?;
+    let mut alice_group = alice
+        .mls_identity()
+        .await?
+        .create_group_with_governance_binding(
+            &scope,
+            &MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?,
+        )?;
     let creator_leaf_authority = genesis_creator_leaf_authority(&mut alice_group, &alice)?;
     let (info, tree) = alice_group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
@@ -611,7 +615,6 @@ async fn run_at_two_stations_inner(
         ratchet_tree_ref: arkret_wire::BlobRef::new(tree_ref.clone())?,
         creator_leaf_authority,
         governance_binding: MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?,
-        created_at: chrono::Utc::now(),
     };
     genesis_payload.validate()?;
     let genesis = alice

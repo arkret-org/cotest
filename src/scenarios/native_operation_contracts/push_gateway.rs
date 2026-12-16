@@ -1,6 +1,6 @@
 //! Actual Station handoff, Gateway persistence and provider receipt are all required.
 use arkret_models_integration::{
-    PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceRequestBody,
+    PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceIntent,
     PushRegistrationHandoffRequestBody, PushRegistrationHandoffResponseBody,
 };
 use base64::Engine as _;
@@ -10,7 +10,7 @@ use crate::harness::ArkretServer;
 use crate::scenarios::_helpers::floria_bootstrap::{NativeFloria, NativePushProvider};
 
 const SCOPE: [&str; 2] = [
-    "ak.edge.push.command.apply_registration.v1",
+    "ak.edge.push.registration.command.apply.v1",
     "ak.edge.push.command.notify.v1",
 ];
 
@@ -258,19 +258,21 @@ pub(super) async fn run() -> Result<()> {
         let initial = footprint(&source.station,&gateway).await?;
         let mut cursor = gateway.observations()?["forwarded"].as_array().context("Gateway ingress observations")?.len();
         let push_key = format!("native-push-{}",uuid::Uuid::new_v4().simple());
-        let registration = PushRegisterDeviceRequestBody {
+        let registration = PushRegisterDeviceIntent {
             request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
             device_id:arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
             push_gateway_url:format!("{}/_arkret/edge/push/notify",gateway.server.base_url),
             push_key:arkret_models_integration::PushKey::new(push_key.clone()).map_err(anyhow::Error::msg)?,
-            platform:None,app_id:Some("org.arkret.native-push".into()),display_name:None,visible_notification_opt_in:false,
+            platform:None,app_id:Some("org.arkret.native-push".into()),display_name:None,visible_notification_opt_in:Some(false),
         };
+        let registration=source.controller.signed_push_registration(registration,&gateway.identity.service_id,0).await?;
         let registered = source.controller.sdk().push_register_device(&registration).await;
         let apply = record_forwarded(&gateway,&mut cursor)?;
         let registered = registered.with_context(|| {
             let statuses: Vec<_> = apply.iter().filter_map(|row| row["status"].as_u64()).collect();
             format!("native Station registration failed after Gateway apply statuses {statuses:?}")
         })?;
+        ensure!(registered.revision==1 && registered.accepted_event_id==registration.event.event_id,"registration did not bind the original push Event and first revision");
         ensure!(apply.len()==1 && apply[0]["status"]==200,"Station did not complete exactly one actual Gateway apply");
         let request:PushRegistrationHandoffRequestBody = serde_json::from_value(apply[0]["request"].clone())?;
         let accepted:PushRegistrationHandoffResponseBody = serde_json::from_value(apply[0]["response"].clone())?;
@@ -293,7 +295,7 @@ pub(super) async fn run() -> Result<()> {
         let changed_exchange = record_forwarded(&gateway,&mut cursor)?;
         let after_changed = footprint(&source.station,&gateway).await?;
         ensure!(changed_exchange.len()==1 && changed_exchange[0]["status"]==409 && changed_exchange[0]["response"]["type"]=="https://arkret.org/problems/duplicate_conflict" && installed==after_changed,"changed registration did not fail with exact conflict and zero writes");
-        let notify: PushNotifyRequestBody = serde_json::from_value(json!({"notification":{"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"device_id":registration.device_id}]}}))?;
+        let notify: PushNotifyRequestBody = serde_json::from_value(json!({"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"device_id":registration.device_id}]}))?;
         let notify_key = format!("native-notify-{}",uuid::Uuid::new_v4().simple());
         let notified:PushNotifyResponseBody = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
         let notify_exchange = record_forwarded(&gateway,&mut cursor)?;

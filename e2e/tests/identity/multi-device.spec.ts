@@ -133,7 +133,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       expectSuccessfulOperation(
         firstDeviceResponses,
         "POST",
-        "/_arkret/gate/account/device-pair",
+        "/_arkret/gate/account/device-pairings/approve",
       );
       expect(
         [...firstDeviceResponses, ...secondDeviceResponses].some((hit) =>
@@ -218,7 +218,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       const completionRequests: string[] = [];
       let lostCompletionResponse = false;
       let failedAccountCommit = false;
-      await replacement.page.route("**/_arkret/gate/account/recovery-session-grants/issue", async (route) => {
+      await replacement.page.route("**/_arkret/gate/account/recovery-completion-grants/issue", async (route) => {
         completionRequests.push(route.request().postData() ?? "");
         if (cut === "completion_grant_response_loss" && !lostCompletionResponse) {
           const response = await route.fetch();
@@ -349,11 +349,11 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       expectSuccessfulOperation(
         responses,
         "POST",
-        "/_arkret/gate/account/recovery-session-grants/issue",
+        "/_arkret/gate/account/recovery-completion-grants/issue",
       );
       expect(
         responses.some((hit) =>
-          hit.pathname.includes("/_arkret/gate/account/device-pair"),
+          hit.pathname.includes("/_arkret/gate/account/device-pairings/approve"),
         ),
         "Recovery Key replacement must not depend on first-device approval",
       ).toBe(false);
@@ -461,7 +461,7 @@ async function writeProfileName(user: JointUserPage, name: string) {
   expect(response.ok(), `profile write returned HTTP ${response.status()} (${result.code ?? "unknown"})`).toBe(true);
   const id = response.request().postDataJSON()?.event?.event_id;
   expect(id).toMatch(/^ak:event:/);
-  expect(result.commit?.event_ref).toBe(id);
+  expect(result.commit?.event_id).toBe(id);
   await expect(user.page.locator(".settings-profile-fields .write-status")).toContainText(/saved/i);
   return id as string;
 }
@@ -486,7 +486,7 @@ async function publishRecoveryAvatar(user: JointUserPage) {
   ]);
   expect(published.ok()).toBe(true);
   const event = published.request().postDataJSON().event;
-  expect((await published.json()).commit?.event_ref).toBe(event.event_id);
+  expect((await published.json()).commit?.event_id).toBe(event.event_id);
   const avatar = event.payload.patch.avatar_blob_ref;
   const blob = typeof avatar === "string" ? avatar : avatar?.$op === "set" ? avatar.value : undefined;
   expect(blob).toMatch(/^ak:blob:sha256:[a-f0-9]{64}$/);

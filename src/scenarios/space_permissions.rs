@@ -118,7 +118,7 @@ pub async fn private_visibility_non_member_send_and_deleted_space_edges() -> Res
     let anonymous_search = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/find/directory/search-realms"))
+            .post(server.url("/_arkret/find/directory/realms/search"))
             .json(&arkret_models_discovery::DirectorySearchRealmsRequestBody {
                 query: Some("Private Space".to_owned()),
                 cursor: None,

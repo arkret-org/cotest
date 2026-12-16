@@ -72,7 +72,8 @@ test("single, batch and refreshed Event proofs round-trip through the SDK", () =
   expect(single.producer_proof).toEqual(originalProof);
   refreshEventEnvelopeProof(single, method);
   expect(single.event_id).toBe(second.event_id);
-  expect(single.producer_proof.event_digest).toBe(second.producer_proof.event_digest);
+  expect(single.producer_proof).toEqual(second.producer_proof);
+  expect(single.producer_proof).not.toHaveProperty("event_digest");
   for (const event of [single, first, second]) {
     expect(cotestWire("event-envelope-parse", event)).toEqual({ valid: true });
   }
@@ -129,8 +130,8 @@ function submittedEventId(body: unknown): string | undefined {
   }
   const record = body as Record<string, unknown>;
   const commit = record.commit as Record<string, unknown> | undefined;
-  if (typeof commit?.event_ref === "string") {
-    return commit.event_ref;
+  if (typeof commit?.event_id === "string") {
+    return commit.event_id;
   }
   if (typeof record.event_id === "string") {
     return record.event_id;
@@ -581,7 +582,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
         expect(response.status(), "stream scan page status").toBe(200);
         const body = (await response.json()) as {
           committed_events: Array<{
-            commit: { stream_position: number; event_ref: string };
+            commit: { stream_position: number; event_id: string };
             event: { event_id: string };
           }>;
           truncated: boolean;
@@ -602,7 +603,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
         expect(page.committed_events.length).toBeLessThanOrEqual(2);
         pageSeededIds.push(page.committed_events
           .map(({ commit, event }) => {
-            expect(commit.event_ref).toBe(event.event_id);
+            expect(commit.event_id).toBe(event.event_id);
             expect(seenPositions.has(commit.stream_position), "stream position repeated").toBe(false);
             if (previousPosition !== undefined) {
               expect(commit.stream_position, "stream scan skipped a position").toBe(previousPosition - 1);

@@ -85,7 +85,7 @@ export function observeRequestCost(page: Page) {
         row.request_body_bytes = known(sizes.requestBodySize);
         row.request_header_bytes = known(sizes.requestHeadersSize);
       } catch { /* Unavailable transport sizes remain null. */ }
-      const snapshot = row.path === "/_arkret/self/realm-state-snapshot/head";
+      const snapshot = row.path === "/_arkret/self/realm-state-snapshots/head/resolve";
       try {
         const response = await request.response();
         row.status = response?.status() ?? null;
@@ -153,7 +153,7 @@ export function observeRequestCost(page: Page) {
       return [...requests.values()].every(row => {
         const relevant = collection(row.path) || row.path === "/_arkret/self/streams/scan"
           || row.path.startsWith("/_arkret/self/committed-events/") && row.method === "GET"
-          || row.path === "/_arkret/self/signer-keys/query";
+          || row.path === "/_arkret/self/signer-keys/resolve";
         return !relevant || row.elapsed_ms !== null && row.started_ms + row.elapsed_ms <= cutoff;
       });
     },

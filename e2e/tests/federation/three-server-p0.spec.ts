@@ -177,7 +177,7 @@ async function eventIds(
   });
   const readableIds = new Set((Array.isArray(page.commits) ? page.commits : [])
     .filter((commit) => minPosition === undefined || Number(commit.stream_position) >= minPosition)
-    .map((commit) => String(commit.event_ref)));
+    .map((commit) => String(commit.event_id)));
   return (Array.isArray(page.events) ? page.events : [])
     .filter((event) => readableIds.has(String((event as Record<string, unknown>).event_id)))
     .map((event) => String((event as Record<string, unknown>).event_id))
@@ -251,7 +251,7 @@ async function createThreeServerRealm(
       },
     );
     expect(joinCommit, "the join returns its exact accepted Commit").toBeTruthy();
-    expect(joinCommit!.event_ref).toBe(joined.event_id);
+    expect(joinCommit!.event_id).toBe(joined.event_id);
     expect(Number.isSafeInteger(joinCommit!.stream_position)).toBe(true);
     joinEventIds[participant.server] = String(joined.event_id);
     joinPositions.push(Number(joinCommit!.stream_position));
@@ -288,7 +288,7 @@ async function createThreeServerRealm(
       expect([200, 404], "the exact accepted grant read must not bypass a service error").toContain(response.status());
       if (!response.ok()) return false;
       const pair = await response.json() as CommittedEventFullView;
-      expect(pair.commit?.event_ref).toBe(grant.eventId);
+      expect(pair.commit?.event_id).toBe(grant.eventId);
       expect(pair.event?.event_id).toBe(grant.eventId);
       return true;
     }, { timeout: 60_000, intervals: [500, 1_000, 2_000] }).toBe(true);
@@ -406,7 +406,7 @@ test.describe("three-server federation P0 @three-server-p0", () => {
       server: "server2",
       realmId: realm.realmId,
       kind: "ak.member.state",
-      payload: { member_id: accountActorId(realm.bob.user.id, "server2"), membership: "leave" },
+      payload: { member_actor_id: accountActorId(realm.bob.user.id, "server2"), membership: "leave" },
     }), { server: "server2", context: "bob leaves the Realm from server2" });
     await expect.poll(async () => {
       const url = realmSnapshotHeadUrl(colandBaseUrl("server1"), realm.realmId);

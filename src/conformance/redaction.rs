@@ -236,7 +236,7 @@ pub fn run_redaction_suite() -> Result<SuiteExecutionResult> {
                 assert_hard_erasure_receipt()?;
                 record_vector_event(
                     "redaction.hard_erasure_receipt",
-                    &json!({"input": "hard_erasure_with_verification_stub"}),
+                    &json!({"input": "hard_erasure_with_verification_linkage"}),
                     &json!({
                         "receipt_conforms_schema": true,
                         "stub_conforms_schema": true,
@@ -569,41 +569,9 @@ fn project_policy_scope_timeline(timeline: &Value) -> Result<Value> {
 fn assert_hard_erasure_receipt() -> Result<()> {
     let env = SchemaEnv::load()?;
     let receipt_validator = env.compile("schemas/erasure-receipt.schema.json")?;
-    let carrier_validator = env
-        .compile("schemas/erasure-receipt-operations.schema.json#/$defs/erasure_receipt_package")?;
-    let stub_validator = env.compile("schemas/erasure-verification-stub.schema.json")?;
-
     let original_event_id = "ak:event:AagGd6PB1SqZp__DzubMh3BTpUU-oWosY3NoR_k38pxq";
     let redaction_event_id = "ak:event:AVT646YSuJEmqd74GGTJeNPstd7RiLkX4UvuFWM_F23V";
     let receipt_id = "ak:receipt:01970e58-0004-7000-8000-000000000010";
-
-    let stub = json!({
-        "stub_schema": "ak.schema.erasure_verification_stub.v1",
-        "trigger": {"kind": "event", "event_id": redaction_event_id},
-        "subject": {"kind": "event", "subject_ref": original_event_id},
-        "scope": {"storage_boundary": "canonical_log_minimization"},
-        "receipt_id": receipt_id,
-        "completed_at": "2026-04-29T00:00:00.000Z",
-        "redaction_authorization_ref": redaction_event_id,
-    });
-    let digest = arkret_canonical::canonical_sha256(&stub)
-        .map_err(|err| anyhow!("hard_erasure_receipt: canonical stub digest failed: {err}"))?;
-    if !stub_validator.is_valid(&stub) {
-        let detail = stub_validator
-            .iter_errors(&stub)
-            .next()
-            .map(|error| format!("{error}"))
-            .unwrap_or_else(|| "<no error reported>".to_string());
-        bail!("hard_erasure_receipt: verification stub rejected by schema: {detail}");
-    }
-
-    for field in ["content_hash", "event_digest"] {
-        let mut leaky_stub = stub.clone();
-        leaky_stub[field] = json!(format!("sha256:{DIGEST64}"));
-        if stub_validator.is_valid(&leaky_stub) {
-            bail!("hard_erasure_receipt: verification stub with standalone {field} was accepted");
-        }
-    }
 
     let mut receipt = json!({
         "schema": "ak.schema.erasure_receipt.v1",
@@ -614,23 +582,14 @@ fn assert_hard_erasure_receipt() -> Result<()> {
         "scope": {"storage_boundary": "canonical_log_minimization"},
         "outcome": "completed",
         "erased_classes": ["canonical_payload_bytes", "derived_plaintext"],
-        "retained_stub_digest": digest,
+        "verification_linkage":{"redaction_authorization_ref":redaction_event_id},
         "completed_at": "2026-04-29T00:00:00.000Z",
-        "proofs": [{
-            "verification_method": "did:web:erasure.example.com#erasure-key-1",
-            "payload_digest": digest,
-            "signature": "z3erasurereceiptsignatureplaceholder",
-        }],
     });
-    let mut proof_input = receipt.clone();
-    proof_input
-        .as_object_mut()
-        .ok_or_else(|| anyhow!("hard_erasure_receipt: receipt must be an object"))?
-        .remove("proofs");
-    receipt["proofs"][0]["payload_digest"] = Value::String(
-        arkret_canonical::canonical_sha256(&proof_input)
-            .map_err(|err| anyhow!("hard_erasure_receipt: proof digest failed: {err}"))?,
-    );
+    let key = ed25519_dalek::SigningKey::from_bytes(&[47; 32]);
+    let unsigned = arkret_canonical::canonical_json_bytes(&receipt)?;
+    let signature =
+        arkret_signatures::jws::sign_jws_ed25519(&unsigned, &key).map_err(anyhow::Error::msg)?;
+    receipt["proofs"] = json!([{"verification_method":"did:web:erasure.example.com#erasure-key-1","signature":signature}]);
     if !receipt_validator.is_valid(&receipt) {
         let detail = receipt_validator
             .iter_errors(&receipt)
@@ -639,45 +598,61 @@ fn assert_hard_erasure_receipt() -> Result<()> {
             .unwrap_or_else(|| "<no error reported>".to_string());
         bail!("hard_erasure_receipt: completed receipt rejected by schema: {detail}");
     }
-    verify_erasure_receipt_stub_digest(&receipt, &stub)?;
-
-    let package = json!({
-        "receipt": receipt.clone(),
-        "retained_stub": stub.clone(),
-    });
-    let carrier_request = package.clone();
-    if !carrier_validator.is_valid(&carrier_request) {
-        let detail = carrier_validator
-            .iter_errors(&carrier_request)
-            .next()
-            .map(|error| format!("{error}"))
-            .unwrap_or_else(|| "<no error reported>".to_owned());
-        bail!("hard_erasure_receipt: standard carrier rejected by schema: {detail}");
-    }
-    let typed_package = serde_json::from_value::<
-        arkret_models_collaboration::governance::erasure::ErasureReceiptPackage,
-    >(carrier_request.clone())?;
-    typed_package.validate_bindings()?;
-    let mut duplicated_stub_package = typed_package.clone();
-    duplicated_stub_package.receipt.retained_stub =
-        Some(duplicated_stub_package.retained_stub.clone());
-    if duplicated_stub_package.validate_bindings().is_ok() {
-        bail!("hard_erasure_receipt: nested package stub was accepted");
-    }
+    use arkret_models_collaboration::governance::erasure::ErasureReceiptPackage;
+    let carrier: ErasureReceiptPackage = serde_json::from_value(receipt.clone())?;
+    carrier.validate_bindings()?;
+    anyhow::ensure!(
+        serde_json::to_value(&carrier)? == receipt,
+        "wire receipt changed on typed roundtrip"
+    );
+    let public = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: key.verifying_key().to_bytes().to_vec(),
+    };
+    let verifier = arkret_signatures::Ed25519DetachedJwsVerifier::new();
+    let input = carrier.receipt.canonical_proof_input()?;
+    anyhow::ensure!(input == unsigned, "signed projection mismatch");
+    verifier.verify_detached_jws(&signature, &input, &public)?;
     assert_erasure_receipt_operations_registered()?;
-
-    let mut tampered_stub = stub.clone();
-    tampered_stub["subject"]["subject_ref"] =
-        json!("ak:event:AY-zO3iRTy2WzTOhIUEixuzlytHijHJIELYTSNj4ZNwH");
-    if verify_erasure_receipt_stub_digest(&receipt, &tampered_stub).is_ok() {
-        bail!("hard_erasure_receipt: tampered retained_stub digest was accepted");
+    let mut tampered = receipt.clone();
+    tampered["verification_linkage"]["redaction_authorization_ref"] = json!(original_event_id);
+    let forged: ErasureReceiptPackage = serde_json::from_value(tampered)?;
+    anyhow::ensure!(
+        verifier
+            .verify_detached_jws(
+                &signature,
+                &forged.receipt.canonical_proof_input()?,
+                &public
+            )
+            .is_err(),
+        "accepted substituted redaction authorization"
+    );
+    for field in ["content_hash", "event_digest"] {
+        let mut leaky = receipt.clone();
+        leaky["verification_linkage"][field] = json!(format!("sha256:{DIGEST64}"));
+        anyhow::ensure!(
+            !receipt_validator.is_valid(&leaky)
+                && serde_json::from_value::<ErasureReceiptPackage>(leaky).is_err(),
+            "accepted plaintext fingerprint {field}"
+        );
     }
-
+    let mut old = receipt.clone();
+    old["retained_stub_digest"] = json!(format!("sha256:{DIGEST64}"));
+    for stale in [old, json!({"receipt":receipt,"retained_stub":{}})] {
+        anyhow::ensure!(
+            !receipt_validator.is_valid(&stale)
+                && serde_json::from_value::<ErasureReceiptPackage>(stale).is_err(),
+            "accepted retired receipt carrier"
+        );
+    }
     let mut without_proofs = receipt.clone();
     without_proofs["proofs"] = json!([]);
-    if verify_erasure_receipt_stub_digest(&without_proofs, &stub).is_ok() {
-        bail!("hard_erasure_receipt: receipt with empty proofs was accepted");
-    }
+    anyhow::ensure!(
+        !receipt_validator.is_valid(&without_proofs)
+            && serde_json::from_value::<ErasureReceiptPackage>(without_proofs)?
+                .validate_bindings()
+                .is_err(),
+        "accepted receipt without proofs"
+    );
 
     let mut blocked = receipt.clone();
     blocked["outcome"] = json!("blocked_by_legal_hold");
@@ -716,7 +691,7 @@ fn assert_erasure_receipt_operations_registered() -> Result<()> {
         (
             "ak.peer.erasure_receipt.resource.get.v1",
             "GET /_arkret/peer/erasure-receipts/{receipt_id}",
-            "schemas/erasure-receipt-operations.schema.json#/$defs/erasure_receipt_package",
+            "schemas/erasure-receipt.schema.json",
         ),
     ] {
         let operation = operations
@@ -728,26 +703,6 @@ fn assert_erasure_receipt_operations_registered() -> Result<()> {
         {
             bail!("standard erasure receipt operation binding drifted for {operation_id}");
         }
-    }
-    Ok(())
-}
-
-fn verify_erasure_receipt_stub_digest(receipt: &Value, retained_stub: &Value) -> Result<()> {
-    let digest = receipt
-        .get("retained_stub_digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("erasure receipt missing retained_stub_digest"))?;
-    let proofs = receipt
-        .get("proofs")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("erasure receipt missing proofs"))?;
-    if proofs.is_empty() {
-        bail!("erasure receipt proofs must not be empty");
-    }
-    let recomputed = arkret_canonical::canonical_sha256(retained_stub)
-        .map_err(|err| anyhow!("erasure receipt retained_stub canonicalization failed: {err}"))?;
-    if recomputed != digest {
-        bail!("erasure_receipt_stub_digest_mismatch");
     }
     Ok(())
 }

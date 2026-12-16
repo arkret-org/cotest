@@ -141,7 +141,8 @@ impl Scene {
         let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
         let mut group = self
             .publisher
-            .mls_identity()?
+            .mls_identity()
+            .await?
             .create_group_with_governance_binding(&scope, &binding)?;
         group.install_local_creator_binding(
             self.publisher.actor.clone(),
@@ -167,7 +168,6 @@ impl Scene {
             "cipher_suite":"MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
             "group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
             "governance_binding":binding,"creator_leaf_authority":authority,
-            "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),
         });
         let event = self
             .publisher
@@ -405,7 +405,6 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
     };
     let request = MlsGroupStateMaterialRequestBody {
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
         group_state_event_id: publication.event.event_id.clone(),
         caller_actor_id: None,
@@ -424,7 +423,7 @@ async fn run_genesis_baseline() -> Result<SuiteExecutionResult> {
         .station
         .signed_peer_post(
             &scene.forwarding.station,
-            "/_arkret/peer/mls/group-state-material",
+            "/_arkret/peer/mls/group-state-material/resolve",
             &arkret_canonical::canonical_json_bytes(&request)?,
             scene.governor.station.service_id(),
         )
@@ -643,7 +642,6 @@ async fn read_material(
 ) -> Result<()> {
     let mut request = MlsGroupStateMaterialRequestBody {
         effective_scope: event.scope_ref.clone(),
-        mls_group_id: event.scope_ref.canonical_mls_group_id()?,
         epoch,
         group_state_event_id: event.event_id.clone(),
         caller_actor_id: None,
@@ -656,7 +654,7 @@ async fn read_material(
     let (status, raw) = governor
         .signed_peer_post(
             origin,
-            "/_arkret/peer/mls/group-state-material",
+            "/_arkret/peer/mls/group-state-material/resolve",
             &arkret_canonical::canonical_json_bytes(&request)?,
             governor.service_id(),
         )
@@ -676,7 +674,7 @@ async fn read_material(
     let (status, raw) = governor
         .signed_peer_post(
             origin,
-            "/_arkret/peer/mls/group-state-material",
+            "/_arkret/peer/mls/group-state-material/resolve",
             &arkret_canonical::canonical_json_bytes(&request)?,
             governor.service_id(),
         )

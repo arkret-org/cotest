@@ -74,7 +74,7 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
     page.on("request", request => {
       const path = new URL(request.url()).pathname;
       if (request.method() === "POST" && (path === "/_arkret/self/agents"
-        || path === "/_arkret/root/identity/submit-did-operation")) {
+        || path === "/_arkret/root/identity/did-operations")) {
         writes.push(path);
       }
     });
@@ -97,7 +97,7 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
   }
 });
 
-test("Agent creation continues through the four stages with an active recovery policy @agent-provision-recovery-prerequisite", async ({ browser, request }) => {
+test("Agent creation continues in one command with an active recovery policy @agent-provision-recovery-prerequisite", async ({ browser, request }) => {
   const session = await createDpopUserSession(request, "agent-with-recovery", {});
   if (!session) throw new Error("real Coauth session is required");
   const user = await openUserPage(browser, session.user, {
@@ -123,10 +123,10 @@ test("Agent creation continues through the four stages with an active recovery p
     await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill("recovery-ready");
     const checked = page.waitForResponse(response => response.request().method() === "GET"
       && new URL(response.url()).pathname === "/_arkret/self/recovery-policy");
-    const complete = page.waitForResponse(response => response.status() === 201
+    const complete = page.waitForResponse(response => response.status() === 200
       && response.request().method() === "POST"
       && new URL(response.url()).pathname === "/_arkret/self/agents"
-      && response.request().postDataJSON()?.phase === "commit", { timeout: 180_000 });
+      && response.request().postDataJSON()?.genesis_event?.event !== undefined, { timeout: 180_000 });
     void complete.catch(() => undefined);
     await page.locator(".agent-admin-provision-button").click();
     const recovery = await checked;
@@ -146,8 +146,8 @@ test("Agent creation continues through the four stages with an active recovery p
   }
 });
 
-for (const cut of ["prepare", "provision", "complete"] as const) {
-  test(`Agent resumes its original durable ceremony after a lost ${cut} response @agent-provision-durable-recovery`, async ({ browser, request }) => {
+for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const) {
+  test('Agent resumes the same durable originals after ' + cut + ' @agent-provision-durable-recovery', async ({ browser, request }) => {
     const session = await createDpopUserSession(request, `agent-crash-${cut}`, {});
     if (!session) throw new Error("real Coauth session is required");
     const user = await openUserPage(browser, session.user, {
@@ -159,7 +159,8 @@ for (const cut of ["prepare", "provision", "complete"] as const) {
     });
     const page = user.page;
     const commitHashes: string[] = [];
-    const prepareHashes: string[] = [];
+    const keys = new Set<string>();
+    const receipts = new Set<string>();
     let stopped = false;
     let observedCut = false;
     let acceptedStage = "";
@@ -179,21 +180,26 @@ for (const cut of ["prepare", "provision", "complete"] as const) {
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") { await route.continue(); return; }
         if (stopped) { await route.abort("failed"); return; }
-        if (path === "/_arkret/root/identity/submit-did-operation") didCalls++;
+        if (path === "/_arkret/root/identity/did-operations") didCalls++;
         if (path !== "/_arkret/self/agents") { await route.continue(); return; }
-        const phase = outbound.postDataJSON()?.phase;
-        if (phase === "prepare") {
-          expect(outbound.postDataJSON().did).toMatch(/^did:key:/);
-          prepareHashes.push(digest(outbound.postData() ?? ""));
+        const body = outbound.postDataJSON();
+        expect(body.did).toMatch(/^did:key:/);
+        expect(body.genesis_event.event.producer_proof).toBeTruthy();
+        const commitment = body.genesis_event.event.payload.birth_anchor_assertion.requested_scope_digest;
+        expect(commitment).toMatch(/^sha256:[0-9a-f]{64}$/);
+        expect(commitment).toBe(body.provision_event.event.payload.requested_scope_digest);
+        expect(body.provision_event.event.producer_proof).toBeTruthy();
+        expect(body).not.toHaveProperty("phase");
+        const key = outbound.headers()["idempotency-key"];
+        expect(key).toBeTruthy();
+        keys.add(key);
+        commitHashes.push(digest(outbound.postData() ?? ""));
+        if (cut !== "before-send") {
+          const accepted = await route.fetch({ maxRetries: 0 });
+          expect(accepted.status()).toBe(200);
+          receipts.add(digest(await accepted.text()));
+          acceptedStage = (await accepted.json()).status;
         }
-        if (phase === "commit") commitHashes.push(digest(outbound.postData() ?? ""));
-        const target = cut === "prepare" ? phase === "prepare"
-          : phase === "commit" && commitHashes.length === (cut === "provision" ? 1 : 2);
-        if (!target || observedCut) { await route.continue(); return; }
-        const accepted = await route.fetch({ maxRetries: 0 });
-        expect(accepted.ok()).toBe(true);
-        // Keep only the public stage; neither pairing material nor bodies are attached.
-        acceptedStage = (await accepted.json()).status;
         stopped = true;
         observedCut = true;
         await route.abort("failed");
@@ -216,28 +222,47 @@ for (const cut of ["prepare", "provision", "complete"] as const) {
         throw error;
       }
       await cutReached;
-      expect(acceptedStage).toBe({ prepare: "awaiting_controller_event", provision: "awaiting_pcr_genesis", complete: "complete" }[cut]);
+      expect(acceptedStage).toBe(cut === "before-send" ? "" : "complete");
       await expect(page.locator(".agent-admin .write-status")).toContainText("remains recoverable");
       await page.unroute("**/_arkret/**");
       stopped = false;
       page.on("request", outbound => {
         const path = new URL(outbound.url()).pathname;
         if (outbound.method() !== "POST") return;
-        if (path === "/_arkret/root/identity/submit-did-operation") didCalls++;
-        if (path === "/_arkret/self/agents" && outbound.postDataJSON()?.phase === "prepare") prepareHashes.push(digest(outbound.postData() ?? ""));
-        if (path === "/_arkret/self/agents" && outbound.postDataJSON()?.phase === "commit") commitHashes.push(digest(outbound.postData() ?? ""));
+        if (path === "/_arkret/root/identity/did-operations") didCalls++;
+        if (path === "/_arkret/self/agents") {
+          keys.add(outbound.headers()["idempotency-key"]);
+          commitHashes.push(digest(outbound.postData() ?? ""));
+        }
       });
-      const complete = page.waitForResponse(response => response.status() === 201
+      if (cut === "repeated-loss") {
+        let hit!: () => void;
+        const lost = new Promise<void>(resolve => { hit = resolve; });
+        await page.route("**/_arkret/self/agents", async route => {
+          if (route.request().method() !== "POST") return route.continue();
+          const replayed = await route.fetch({ maxRetries: 0 });
+          expect(replayed.status()).toBe(200);
+          receipts.add(digest(await replayed.text()));
+          await route.abort("failed");
+          hit();
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await lost;
+        await page.unroute("**/_arkret/self/agents");
+      }
+      const complete = page.waitForResponse(response => response.status() === 200
         && response.request().method() === "POST" && new URL(response.url()).pathname === "/_arkret/self/agents"
-        && response.request().postDataJSON()?.phase === "commit", { timeout: 180_000 });
+        && response.request().postDataJSON()?.genesis_event?.event !== undefined, { timeout: 180_000 });
       void complete.catch(() => undefined);
       await page.goto("/", { waitUntil: "domcontentloaded" });
-      expect((await (await complete).json()).status).toBe("complete");
-      expect(new Set(commitHashes).size, "no replacement provision Event or publication evidence").toBe(1);
-      expect(new Set(prepareHashes).size, "one original did:key and allocation request").toBe(1);
+      const result = await complete;
+      receipts.add(digest(await result.text()));
+      expect((await result.json()).status).toBe("complete");
+      expect(receipts.size).toBe(1);
+      expect(new Set(commitHashes).size, "both signed originals are immutable").toBe(1);
+      expect(keys.size, "one idempotency key across reloads").toBe(1);
       expect(didCalls, "a did:key birth anchor needs no external DID operation").toBe(0);
-      expect(prepareHashes.length).toBeGreaterThanOrEqual(cut === "prepare" ? 2 : 1);
-      expect(commitHashes.length).toBeGreaterThanOrEqual(cut === "prepare" ? 2 : 3);
+      expect(commitHashes.length).toBeGreaterThanOrEqual(cut === "repeated-loss" ? 3 : 2);
       expect(await page.evaluate(() => Object.keys(localStorage).filter(key => key.includes("agent.did.keys")).length)).toBe(0);
     } finally { await user.close(); }
   });

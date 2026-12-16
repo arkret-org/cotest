@@ -99,7 +99,7 @@ fn base_claim() -> Value {
             "audience": null,
             "issued_at": "2026-05-20T00:00:00.000Z",
             "expires_at": "2026-06-20T00:00:00.000Z",
-            "source_refs": [],
+            "source_event_ids": [],
             "proofs": [
                 {
                     "kind": "detached_jws",

@@ -20,15 +20,15 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsGovernanceBindingPayload};
 use arkret_canonical::DigestSuite;
 use arkret_models_crypto::{
-    KeyOperationSignature, KeyPackageClaimRecord, KeyPackagesClaimResponseBody, MlsCommitPayload,
-    MlsKeyPackageRecord, PeerKeyPackageClaimPurpose, PeerKeyPackageClaimReceipt,
-    PeerKeyPackagesClaimFields, peer_keypackage_claim_receipt_signing_bytes,
+    KeyOperationSignature, KeyPackageClaimRecord, KeyPackagesClaimRequestBody,
+    KeyPackagesClaimResponseBody, MlsCommitPayload, MlsKeyPackageRecord,
+    PeerKeyPackageClaimPurpose, PeerKeyPackageClaimReceipt,
+    peer_keypackage_claim_receipt_signing_bytes,
 };
 use arkret_wire::{
-    AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind,
-    Hash, KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId, NonEmptyString, RealmId,
-    ScopeRef, StreamCommit,
+    AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedSignatureContext,
+    DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind, Hash, KeypackageClaimId,
+    MlsWelcomeDelivery, MlsWelcomeDeliveryId, NonEmptyString, RealmId, ScopeRef, StreamCommit,
 };
 use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
@@ -329,7 +329,12 @@ impl World {
             ActorId::account(self.bob.clone()),
             self.bob_device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&BOB_SEED)),
-        )?)
+        )?
+        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+            self.bob.clone(),
+            self.bob_device.clone(),
+            BOB_SEED,
+        )?)?)
     }
 
     fn mls_group_id(&self) -> Result<arkret_wire::MlsGroupId> {
@@ -342,7 +347,7 @@ impl World {
         claim_id: &str,
         keypackage: &MlsKeyPackageRecord,
         endpoint: ClaimedEndpoint,
-        request: &PeerKeyPackagesClaimFields,
+        request: &KeyPackagesClaimRequestBody,
     ) -> Result<KeyPackageClaimRecord> {
         let bytes = arkret_canonical::base64url_decode(&keypackage.keypackage)?;
         let (principal, device, agent) = match endpoint {
@@ -373,6 +378,9 @@ impl World {
         };
         let leaf = arkret_mls::author_leaf_from_key_package_bytes(&bytes, 0)?;
         let mut proof = arkret_models_crypto::KeyPackageClaimAttestation {
+            endpoint_auth_bundle_id: arkret_mls::endpoint_auth_bundle_id_from_key_package_bytes(
+                &bytes,
+            )?,
             leaf_allocation_digest: None,
             issuer_station_id: self.station_id.clone(),
             source_station_id: self.station_id.clone(),
@@ -434,6 +442,7 @@ impl World {
         claim_id: &str,
         keypackage: &MlsKeyPackageRecord,
         endpoint: ClaimedEndpoint,
+        identity: &ArkretMlsIdentity,
     ) -> Result<KeyPackagesClaimResponseBody> {
         let claim_request_id =
             Base64UrlString::new(arkret_canonical::base64url_encode([request_seed; 24]))
@@ -450,9 +459,32 @@ impl World {
             }
             ClaimedEndpoint::Agent => (None, Vec::new(), Some(())),
         };
-        let request = PeerKeyPackagesClaimFields {
-            leaf_allocation_digest: None,
-            join_admission_receipt_digest: None,
+        let method = DidUrl::new(format!(
+            "did:web:alice.example#{}",
+            self.alice_device.as_str().trim_start_matches("ak:device:")
+        ))
+        .map_err(anyhow::Error::msg)?;
+        let mut request = KeyPackagesClaimRequestBody {
+            service_binding: arkret_models_crypto::KeyPackagesClaimServiceBinding {
+                source_id: self.station_id.clone(),
+                destination_id: self.station_id.clone(),
+            },
+            requester_authorization:
+                arkret_models_crypto::PeerKeyPackageRequesterAuthorization::Device {
+                    requester_device_id: self.alice_device.clone(),
+                    verification_method: method.clone(),
+                    device_authorize_event_id: event_id(ALICE_AUTHORIZE),
+                    signed_at: self.claimed_at,
+                    signature: KeyOperationSignature {
+                        kid: NonEmptyString::new(method.to_string()).map_err(anyhow::Error::msg)?,
+                        signature_algorithm: Some(
+                            NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+                        ),
+                        signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
+                    },
+                },
+            leaf_allocation: None,
+            mls_join_admission_receipt: None,
             target_membership_commit_id: None,
             requester_actor_id: None,
             target_actor_id: None,
@@ -477,6 +509,21 @@ impl World {
             pair_key: None,
             last_resort_allowed: None,
         };
+        let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
+            &request.unsigned_request(),
+            &request.service_binding,
+            &request.requester_authorization,
+        )?;
+        let arkret_models_crypto::PeerKeyPackageRequesterAuthorization::Device {
+            signature, ..
+        } = &mut request.requester_authorization
+        else {
+            anyhow::bail!("expected device request")
+        };
+        signature.signature = Base64UrlString::new(arkret_canonical::base64url_encode(
+            SigningKey::from_bytes(&ALICE_SEED).sign(&bytes).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
         let claims = vec![self.claim_record(claim_id, keypackage, endpoint, &request)?];
         let mut receipt = PeerKeyPackageClaimReceipt {
             claim_authority_ref: None,
@@ -485,7 +532,6 @@ impl World {
             claims_digest: Hash::new(arkret_canonical::canonical_sha256(&claims)?)?,
             source_id: self.station_id.clone(),
             destination_id: self.station_id.clone(),
-            request,
             claimed_at: self.claimed_at,
             expires_at: self.claim_expires_at,
             signature: KeyOperationSignature {
@@ -499,12 +545,18 @@ impl World {
         };
         sign_receipt(&mut receipt, &SigningKey::from_bytes(&STATION_SEED))?;
         let outcome = KeyPackagesClaimResponseBody {
+            endpoint_auth_bundles: vec![
+                identity
+                    .endpoint_auth_bundle()
+                    .context("claim endpoint certificate")?
+                    .clone(),
+            ],
             claim_request_id,
             claim_receipt: receipt,
             claims,
         };
         outcome
-            .validate_shape()
+            .validate_for_request(&request)
             .map_err(|error| anyhow!("fixture claim outcome: {error:?}"))?;
         Ok(outcome)
     }
@@ -552,7 +604,7 @@ impl Station {
     fn new(world: &World) -> Result<Self> {
         let bob_identity = world.bob_identity()?;
         let bob_keypackage = bob_identity.key_package_record()?;
-        let agent_identity = ArkretMlsIdentity::new_agent(
+        let agent_identity = ArkretMlsIdentity::new_test_agent(
             ActorId::account(world.agent.clone()),
             world.agent_method.clone(),
             event_id(AGENT_AUTHORIZE),
@@ -575,7 +627,11 @@ impl Station {
             ),
         ] {
             let claim_id = &world.claim_ids[name];
-            let outcome = world.outcome(seed, claim_id, keypackage, endpoint)?;
+            let identity = match endpoint {
+                ClaimedEndpoint::BobDevice => &bob_identity,
+                ClaimedEndpoint::Agent => &agent_identity,
+            };
+            let outcome = world.outcome(seed, claim_id, keypackage, endpoint, identity)?;
             ledger.insert(
                 claim_id.clone(),
                 LedgerRow {
@@ -594,7 +650,7 @@ impl Station {
         })
     }
 
-    /// `ak.self.keys.keypackages.read.claim.v1`: the stored bytes for the
+    /// `ak.self.keys.keypackage_claim.read.resolve.v1`: the stored bytes for the
     /// claim record's exact endpoint, `keypackage_unknown` for everything
     /// else. Nothing is written.
     fn read(
@@ -624,7 +680,7 @@ impl Station {
     }
 
     fn read_variant(&mut self, world: &World, variant: &Value) -> Result<Value> {
-        ensure!(variant["operation_id"] == "ak.self.keys.keypackages.read.claim.v1");
+        ensure!(variant["operation_id"] == "ak.self.keys.keypackage_claim.read.resolve.v1");
         let reader = world
             .readers
             .get(required_str(variant, "reader")?)
@@ -940,7 +996,12 @@ fn add_commit(world: &World, keypackage: &MlsKeyPackageRecord, seed: u8) -> Resu
         ActorId::account(world.alice.clone()),
         world.alice_device.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(alice_key.clone()),
-    )?;
+    )?
+    .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+        world.alice.clone(),
+        world.alice_device.clone(),
+        ALICE_SEED,
+    )?)?;
     let genesis = MlsGovernanceBindingPayload::new(world.scope.clone(), None, 0, 0, 0)?;
     let mut group = alice.create_group_with_governance_binding(&world.scope, &genesis)?;
     let binding =
@@ -999,8 +1060,8 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<StreamCommit> {
         "commit_id": commit_id(seed),
         "stream_ref": event.stream_ref()?,
         "stream_position": 1,
-        "previous_commit_ref": commit_id(seed.wrapping_add(1)),
-        "event_ref": event.event_id,
+        "previous_commit_id": commit_id(seed.wrapping_add(1)),
+        "event_id": event.event_id,
         "governance_generation": "0",
         "authority_ref": event.event_id,
         "committed_at": committed_at,

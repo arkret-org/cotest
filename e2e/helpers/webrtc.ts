@@ -205,7 +205,7 @@ export async function prepareSignalEnvelope(
   }
   const encryptedPayload = envelope.encrypted_payload as Record<string, unknown>;
   const keyRef = encryptedPayload.key_ref as Record<string, unknown>;
-  keyRef.group_state_ref = current.current_mls_commit_event_ref;
+  keyRef.group_state_ref = current.current_mls_commit_event_id;
   encryptedPayload.epoch = current.epoch;
   const plaintext = signalRecipes.get(envelope);
   if (!plaintext) throw new Error("Signal plaintext recipe is unavailable");
@@ -243,8 +243,8 @@ export async function postPreparedSignalEnvelopeRaw(
   token: string,
   envelope: Record<string, unknown>,
 ): Promise<APIResponse> {
-  return await request.post(`${colandBaseUrl()}/_arkret/self/signal`, {
-    headers: { ...authHeaders(token, "POST", `${colandBaseUrl()}/_arkret/self/signal`), "content-type": "application/json" },
+  return await request.post(`${colandBaseUrl()}/_arkret/self/signals`, {
+    headers: { ...authHeaders(token, "POST", `${colandBaseUrl()}/_arkret/self/signals`), "content-type": "application/json" },
     data: canonicalJson({ signals: [envelope] }),
   });
 }
@@ -263,7 +263,7 @@ export async function captureSignalEnvelopes<T>(
   envelopes: Array<Record<string, unknown>>;
   frames: Array<Record<string, unknown>>;
 }> {
-  const url = new URL(`${colandBaseUrl()}/_arkret/self/signal/subscribe`);
+  const url = new URL(`${colandBaseUrl()}/_arkret/self/signals/subscribe`);
   url.searchParams.set("max_duration_ms", "5000");
   url.searchParams.set("heartbeat_ms", "100");
   const controller = new AbortController();

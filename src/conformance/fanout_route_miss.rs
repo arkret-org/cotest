@@ -73,10 +73,14 @@ fn validate_sdk_delivery_contract() -> Result<()> {
         service_id: Some(DidCoreId::new("ak:did_core:web:visible.example")?),
     };
     let outcome = EventDeliveryStatusResponseBody {
-        event_id: event_id.clone(),
         targets: vec![pending.clone(), delivered],
     };
     outcome.validate()?;
+    let mut redundant = serde_json::to_value(&outcome)?;
+    redundant["event_id"] = serde_json::to_value(&event_id)?;
+    if serde_json::from_value::<EventDeliveryStatusResponseBody>(redundant).is_ok() {
+        bail!("delivery status accepted a redundant path Event id");
+    }
     if pending_count(&outcome) != 1 {
         bail!("delivery status did not derive its pending aggregate from targets");
     }
@@ -93,7 +97,6 @@ fn validate_sdk_delivery_contract() -> Result<()> {
     }
 
     let complete = EventDeliveryStatusResponseBody {
-        event_id,
         targets: vec![EventDeliveryTargetStatus {
             target_id: EventDeliveryTargetId::new("opaque-target-0003")?,
             status: EventDeliveryTargetState::CancelledAuthorityLost,

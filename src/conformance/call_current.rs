@@ -515,7 +515,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
                     event,
                 });
             let outcome: arkret_wire::StreamScanResponseBody = serde_json::from_value(
-                json!({"committed_events":[original],"readable_floor":{"oldest_position":3,"floor_commit_id":fixture["original_rows"][2]["commit"]["commit_id"],"floor_reason":"membership_join"},"truncated":false}),
+                json!({"committed_events":[original],"readable_floor":{"oldest_position":3,"floor_commit_id":fixture["original_rows"][2]["commit"]["commit_id"],"floor_reason_code":"membership_join"},"truncated":false}),
             )?;
             ensure!(outcome.validate_for_request(&request).is_err());
             return Ok("unavailable");
@@ -631,7 +631,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
                 json!(1)
         }
         "wrong_source_event" => {
-            axis_mut(&mut snapshot, "call_roster")["value"]["entries"][0]["source_commit"]["event_ref"] = json!(
+            axis_mut(&mut snapshot, "call_roster")["value"]["entries"][0]["source_commit"]["event_id"] = json!(
                 arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [99; 32])
             )
         }
@@ -687,7 +687,7 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
                     "account_id": fixture["request_context"]["account_id"],
                     "stream_ref": head["stream_ref"],
                     "anchor_position": head["stream_position"],
-                    "anchor_commit_ref": head["commit_id"],
+                    "anchor_commit_id": head["commit_id"],
                     "accepted_dependency_refs": []
                 });
                 sign_snapshot(&mut snapshot)?;

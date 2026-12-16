@@ -383,9 +383,11 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         use arkret_models_collaboration::events_payloads::strand::{
             StrandWatchLevel, StrandWatchSetPayload,
         };
-        use arkret_models_collaboration::strand_watch_operations::{
-            StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody,
+        use arkret_models_collaboration::exact_current_state::{
+            ExactCurrentState, ExactCurrentStateReadResponseBody,
         };
+
+        use crate::scenarios::strand_watch_live::WatchTarget;
         grant_realm_actions(
             &bob,
             governance_station,
@@ -394,12 +396,7 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
             &["ak.strand.watch.set"],
         )
         .await?;
-        let payload = StrandWatchSetPayload::set(
-            strand_id.parse()?,
-            ActorId::account(alice_account.clone()),
-            StrandWatchLevel::All,
-            None,
-        );
+        let payload = StrandWatchSetPayload::set(strand_id.parse()?, StrandWatchLevel::All, None);
         let watched = events_a
             .author_event(
                 &realm_id,
@@ -408,7 +405,7 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
             )
             .await?;
         submit_and_expect_commit(&events_a, &alice_account, DEVICE_A, &watched).await?;
-        let request = StrandWatchCurrentRequestBody {
+        let request = WatchTarget {
             realm_id: realm_id.parse()?,
             strand_id: strand_id.parse()?,
             watcher_actor_id: ActorId::account(alice_account.clone()),
@@ -416,11 +413,11 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         let control = relay.as_ref().context("Watch reply relay")?.control();
         control.hold_next_watch_reply();
         let pending_client = client_c.clone();
-        let pending_request = request.clone();
+        let pending_request = request.request();
         let mut pending = tokio::spawn(async move {
             Ok::<_, anyhow::Error>(
                 pending_client
-                    .post("/_arkret/self/strands/watch/current")
+                    .post("/_arkret/self/current-state/exact")
                     .canonical_json(&pending_request)?
                     .send()
                     .await?,
@@ -433,14 +430,16 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
                 bail!("Device Watch request ended before the relay held it: {status} {body}");
             }
         }
-        let (rotation, _) = signer.rotation(
-            "fa01",
-            DEVICE_C,
-            seed_a,
-            seed_a,
-            &old,
-            &selected.active_series.authority_commit_id,
-        )?;
+        let (rotation, _) = signer
+            .rotation(
+                "fa01",
+                DEVICE_C,
+                seed_a,
+                seed_a,
+                &old,
+                &selected.active_series.authority_commit_id,
+            )
+            .await?;
         let transaction = create(&client_a, &rotation).await?;
         wait_for_accepted_revoke(&client_a, &transaction).await?;
         control.release_watch_reply();
@@ -451,24 +450,30 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
             !status.is_success() && !body.contains("watcher_actor_id"),
             "revoked Device received the late current: {status} {body}"
         );
-        let replacement: StrandWatchCurrentResponseBody = serde_json::from_value(
+        let replacement: ExactCurrentStateReadResponseBody = serde_json::from_value(
             expect_json(
                 client_b
-                    .post("/_arkret/self/strands/watch/current")
-                    .canonical_json(&request)?,
+                    .post("/_arkret/self/current-state/exact")
+                    .canonical_json(&request.request())?,
                 StatusCode::OK,
             )
             .await?,
         )?;
         ensure!(
-            matches!(replacement, StrandWatchCurrentResponseBody::Current { .. }),
+            matches!(
+                replacement,
+                ExactCurrentStateReadResponseBody::Present {
+                    current_state: ExactCurrentState::StrandWatch(_),
+                    ..
+                }
+            ),
             "replacement device lost the Account Watch"
         );
         let mut cleared = client_b
             .author_event(
                 &realm_id,
                 EventKind::StrandWatchSet.as_str(),
-                serde_json::to_value(StrandWatchSetPayload::clear(request.strand_id,request.watcher_actor_id)
+                serde_json::to_value(StrandWatchSetPayload::clear(request.strand_id)
                     .with_expected_value(arkret_models_collaboration::strand_watch_operations::StrandWatchValue::Set(
                         arkret_models_collaboration::events_payloads::strand::StrandWatchExpectedValue {level:StrandWatchLevel::All,level_public:None})))?,
             )
@@ -510,14 +515,16 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
     )?;
     if !watch {
         // 7. A revokes device C through the live SecurityRotation path.
-        let (rotation, _) = signer.rotation(
-            "fa01",
-            DEVICE_C,
-            seed_a,
-            seed_a,
-            &old,
-            &selected.active_series.authority_commit_id,
-        )?;
+        let (rotation, _) = signer
+            .rotation(
+                "fa01",
+                DEVICE_C,
+                seed_a,
+                seed_a,
+                &old,
+                &selected.active_series.authority_commit_id,
+            )
+            .await?;
         Box::pin(call_device_release::run(
             account_station,
             &events_a,
@@ -653,7 +660,11 @@ pub async fn prepare_join(
         .await?,
     )?;
     ensure!(
-        outcome.authority_bundle.current_service_id == *governance.service_id(),
+        outcome
+            .authority_bundle
+            .current_assertion
+            .current_service_id
+            == *governance.service_id(),
         "the prepared join does not name the governance Station"
     );
     Ok(())
@@ -708,8 +719,7 @@ pub async fn grant_realm_actions(
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
         resources: vec![serde_json::from_value(json!({
             "kind": "realm",
-            "realm_id": realm_id,
-            "match_scope": "realm_wide"
+            "realm_id": realm_id
         }))?],
         constraints: Vec::new(),
         issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
@@ -1489,7 +1499,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             arkret_models_collaboration::events_payloads::message::ContentBlock::from_value(
                 json!({
                     "kind":"ak.content.poll.response", "body":"vote",
-                    "poll_response":{"poll_ref":poll_ref,"selections":selections},
+                    "poll_response":{"poll_message_id":poll_ref,"selections":selections},
                 }),
             )
             .expect("registered poll response content");
@@ -1514,7 +1524,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             EventKind::MessageCreate.as_str(),
             response_payload(
                 json!(["b"]),
-                json!([{"poll_event_ref":definition.event_id,"response_event_ref":first.event_id}]),
+                json!([{"poll_event_id":definition.event_id,"response_event_id":first.event_id}]),
             ),
         )
         .await?;
@@ -1560,7 +1570,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             response_payload(
                 json!(["a"]),
                 json!([{
-                    "poll_event_ref":definition.event_id,"response_event_ref":definition.event_id,
+                    "poll_event_id":definition.event_id,"response_event_id":definition.event_id,
                 }]),
             ),
         ),
@@ -1569,7 +1579,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
             response_payload(
                 json!(["a"]),
                 json!([{
-                    "poll_event_ref":first.event_id,"response_event_ref":first.event_id,
+                    "poll_event_id":first.event_id,"response_event_id":first.event_id,
                 }]),
             ),
         ),
@@ -1606,7 +1616,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
         last_commit.stream_position == replacement_commit.stream_position + 1,
         "refused polls or exact replay mutated the authority stream"
     );
-    let close_payload = json!({"strand_id": strand, "poll_ref": poll_ref});
+    let close_payload = json!({"strand_id": strand, "poll_message_id": poll_ref});
     let refused_close = bob
         .author_event(&realm, EventKind::PollClose.as_str(), close_payload.clone())
         .await?;
@@ -1800,6 +1810,16 @@ pub async fn original_human_signer_fact(
     event: &Event,
     commit: &StreamCommit,
 ) -> Result<arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact> {
+    Ok(original_human_signer_source(client, event, commit).await?.0)
+}
+pub async fn original_human_signer_source(
+    client: &TestActorClient,
+    event: &Event,
+    commit: &StreamCommit,
+) -> Result<(
+    arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact,
+    arkret_wire::EndpointAuthBundleEntry,
+)> {
     use arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact;
     use arkret_models_identity::{
         HistoricalSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
@@ -1825,6 +1845,7 @@ pub async fn original_human_signer_fact(
         DidCoreId::new(client.service_id().to_owned())?,
     );
     let request = SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: Vec::new(),
         request_id: RequestId::new(format!(
             "ak:request:{}",
             crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
@@ -1851,6 +1872,7 @@ pub async fn original_human_signer_fact(
     outcome.validate_for_request(&request)?;
     let [
         SignerKeyResolution::HistoricalResolved {
+            endpoint_auth_bundle_id,
             selector,
             key,
             accepted_at,
@@ -1863,7 +1885,16 @@ pub async fn original_human_signer_fact(
         selector == &request.queries[0],
         "historical selector changed"
     );
+    // This independent verifier starts without retained endpoints. Require
+    // the complete human authorization chain at the original acceptance cut.
+    garth::endpoint_auth::historical_signer(
+        &outcome.resolutions[0],
+        &outcome.endpoint_auth_bundles,
+        commit.committed_at,
+        &arkret_wire::EndpointAuthPins::default(),
+    )?;
     let fact = AccountDeviceHistoricalSignerFact {
+        endpoint_auth_bundle_id: endpoint_auth_bundle_id.clone(),
         event_id: event.event_id.clone(),
         actor: event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -1890,7 +1921,11 @@ pub async fn original_human_signer_fact(
         &public_key,
         suite,
     )?;
-    Ok(fact)
+    let [bundle] = outcome.endpoint_auth_bundles.as_slice() else {
+        bail!("historical signer must deliver one user anchor")
+    };
+    ensure!(bundle.endpoint_auth_bundle_id == fact.endpoint_auth_bundle_id);
+    Ok((fact, bundle.clone()))
 }
 
 #[cfg(test)]

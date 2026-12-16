@@ -7,9 +7,9 @@ import base64
 import hashlib
 import json
 from datetime import datetime
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlsplit, unquote
 
-OPERATION = "ak.open.mimi.command.proxy_download.v1"
+OPERATION = "ak.peer.mimi.media.command.proxy_download.v1"
 REFUSALS = {
     "empty_configuration": (501, "unsupported_feature"),
     "unapproved_room": (404, "not_found"),
@@ -86,10 +86,11 @@ def check(e, *, require, digest, decode):
     require(set(blobs) == set(refs), "native asset originals are missing or unscoped")
     for name, ref in zip(("upload", "private_upload", "unlisted_upload", "orphan_upload"), refs):
         upload, blob = e[name], blobs[ref]
-        receipt = upload["upload_receipt"]
-        require(receipt["blob_ref"] == ref and receipt["issuer_id"] == station and
-                receipt["size_bytes"] == upload["size_bytes"] == blob["size_bytes"] and
-                bool(receipt["signature"]["signature"]), "asset receipt does not cover its actual durable object")
+        original = raw(e["upload_originals"][name])
+        require(set(upload) <= {"blob_ref", "size_bytes", "media_type"} and
+                ref == "ak:blob:sha256:" + hashlib.sha256(original).hexdigest() and
+                len(original) == upload["size_bytes"] == blob["size_bytes"],
+                "asset upload does not bind its exact bytes and durable object")
         require(blob["payload"]["encryption"] is None and not blob["redacted"] and not blob["legal_hold"],
                 "proxy fixture silently relabeled encrypted or withheld material")
         if name == "private_upload":
@@ -103,7 +104,7 @@ def check(e, *, require, digest, decode):
     for name in ("genesis", "binding", "message", "allowed", "tightened", "restored", "revoked"):
         item = e[name]
         require(originals.get(item["event"]["event_id"]) == item and
-                item["commit"]["event_ref"] == item["event"]["event_id"] and
+                item["commit"]["event_id"] == item["event"]["event_id"] and
                 item["event"]["realm_id"] == item["commit"]["realm_id"] == realm and
                 item["commit"]["governance_generation"] in (0, "0"),
                 "asset authority state lacks the real accepted original: " + name)
@@ -144,20 +145,20 @@ def check(e, *, require, digest, decode):
             "asset download borrowed a user/provider private credential")
     url, ingress = urlsplit(download["url"]), urlsplit(exchange["url"])
     require(url.scheme == ingress.scheme == "https" and url.netloc == ingress.netloc and
-            url.path.endswith("/_arkret/self/blob/get") and not url.username and not url.password and not url.fragment,
+            unquote(url.path)=="/_arkret/self/blobs/"+reference and not url.username and not url.password and not url.fragment,
             "proxy returned an external object-store target or insecure download")
     pairs = parse_qsl(url.query, strict_parsing=True)
     query = dict(pairs)
-    require(len(query) == len(pairs) == 3 and query["blob_ref"] == reference and query["purpose"] == "download",
+    require(len(query) == len(pairs) == 2 and set(query)=={"purpose","presign"} and query["purpose"] == "download",
             "public bearer URL changed its object or read purpose")
-    envelope = download["envelope"]
-    require(json.loads(raw(query["presign"])) == envelope, "proxy replaced the actual URL envelope")
-    payload = envelope["payload"]
-    require(payload["blob_ref"] == reference and payload["issuer_id"] == payload["audience_hint"] == station and
-            "realm_id" not in payload and payload["scheme"] == "ak.blob.presign.v1" and payload["purpose"] == "download" and
-            payload["access_scope"] == {"method": ["GET", "HEAD"]} and len(raw(payload["nonce"])) >= 16 and
-            envelope["proof"]["kind"] == "detached_jws" and envelope["proof"]["kid"] == station + "#station-signing" and
-            bool(envelope["proof"]["jws"]) and response["expires_at"] == payload["expires_at"] and
+    token=raw(query["presign"])
+    require(len(token)==32 and hashlib.sha256(token).digest()==raw(download["token_sha256"]),
+            "proxy bearer does not identify the observed private grant")
+    payload = download["authorization_record"]
+    require(payload["blob_ref"] == reference and payload["issuer_id"] == station and
+            payload["scope_ref"] is None and payload["purpose"] == "download" and
+            payload["access_scope"] == {"method": ["GET", "HEAD"], "byte_range":None} and len(raw(payload["nonce"])) >= 16 and
+            instant(response["expires_at"]) == instant(payload["expires_at"]) and
             (instant(payload["expires_at"]) - instant(payload["issued_at"])).total_seconds() == 300,
             "public presign widened its read permission, source, object or finite window")
     require(download["get_status"] == download["repeated_status"] == download["head_status"] == 200 and

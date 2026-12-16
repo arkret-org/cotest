@@ -150,11 +150,11 @@ pub(super) fn evaluate(kat: &Value, name: &str) -> Result<&'static str> {
                 source["effective_scope"] = json!({"kind":"realm","realm_id":"ak:realm:wrong"})
             }
             "wrong_source_event" => {
-                source["group_state_event_ref"] = source["genesis_event_ref"].clone()
+                source["group_state_event_ref"] = source["genesis_event_id"].clone()
             }
             "wrong_context_start" => {
                 encryption["context"]["recording_start_event_id"] =
-                    source["genesis_event_ref"].clone()
+                    source["genesis_event_id"].clone()
             }
             "wrong_segment_bytes" => encryption["segment_bytes"] = json!(2048),
             "invalid_ciphertext_length_gap" => artifact["size_bytes"] = json!(width + 1),

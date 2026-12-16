@@ -2,7 +2,7 @@
 use arkret_models_collaboration::mimi_operations::{
     MimiProxyDownloadRequestBody, MimiProxyDownloadResponseBody,
 };
-use arkret_models_collaboration::objects::blob::{BlobPresignEnvelope, BlobUploadResponseBody};
+use arkret_models_collaboration::objects::blob::BlobUploadResponseBody;
 use arkret_models_collaboration::objects::interop::ProviderDirectory;
 use arkret_wire::{BlobRef, CommittedEventFullView, EventKind, RealmId};
 
@@ -12,7 +12,7 @@ use crate::scenarios::mls_lifecycle_live as mls;
 
 mod effects;
 
-const OPERATION: &str = "ak.open.mimi.command.proxy_download.v1";
+const OPERATION: &str = "ak.peer.mimi.media.command.proxy_download.v1";
 const SCOPE: [&str; 1] = [OPERATION];
 
 async fn accept(
@@ -76,7 +76,7 @@ async fn upload(
         );
     }
     let value = expect_json(
-        actor.post("/_arkret/self/blob/upload").multipart(form),
+        actor.post("/_arkret/self/blobs/upload").multipart(form),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -84,10 +84,6 @@ async fn upload(
     ensure!(
         receipt.blob_ref == BlobRef::from_bytes(bytes) && receipt.size_bytes == bytes.len() as u64,
         "native upload changed the actual bytes or content address"
-    );
-    ensure!(
-        receipt.upload_receipt.is_some(),
-        "native upload lacks its signed original receipt"
     );
     Ok(receipt)
 }
@@ -172,7 +168,6 @@ async fn download(
     let url: reqwest::Url = issued.download_ref.as_str().parse()?;
     ensure!(
         url.origin() == station.base_url().origin()
-            && url.path().ends_with("/_arkret/self/blob/get")
             && url.username().is_empty()
             && url.password().is_none()
             && url.fragment().is_none(),
@@ -218,24 +213,18 @@ async fn download(
             && head.bytes().await?.is_empty(),
         "native HEAD changed the accepted asset metadata"
     );
-    let pairs = url
-        .query_pairs()
-        .into_owned()
-        .collect::<std::collections::BTreeMap<_, _>>();
-    ensure!(
-        pairs.len() == 3
-            && pairs.get("blob_ref") == Some(&BlobRef::from_bytes(content).to_string())
-            && pairs.get("purpose").map(String::as_str) == Some("download"),
-        "native URL changed its object or purpose"
-    );
-    let envelope: BlobPresignEnvelope =
-        serde_json::from_slice(&arkret_canonical::base64url_decode(
-            pairs.get("presign").context("native presign envelope")?,
-        )?)?;
+    let (grant, digest) = super::blob_presign::observed_grant(
+        station
+            .owned_database_url()
+            .context("native public Blob grant")?,
+        &url,
+        &BlobRef::from_bytes(content),
+    )
+    .await?;
     Ok(
         json!({"url":url,"get_status":get_status.as_u16(),"repeated_status":repeated_status.as_u16(),
         "head_status":head_status.as_u16(),"head_length":length,"anonymous_request_headers":anonymous_headers,"fetched_base64url":arkret_canonical::base64url_encode(&fetched),
-        "repeated_base64url":arkret_canonical::base64url_encode(&repeated),"envelope":envelope}),
+        "repeated_base64url":arkret_canonical::base64url_encode(&repeated),"authorization_record":grant,"token_sha256":arkret_canonical::base64url_encode(&digest)}),
     )
 }
 
@@ -267,7 +256,7 @@ pub(super) async fn run() -> Result<()> {
         let initial_request: MimiProxyDownloadRequestBody = serde_json::from_value(json!({"asset_ref":refs[0],
             "requester_id":station.service_id(),"strand_id":strand}))?;
         let empty_refusal = refuse(station,&realm,&refs,empty.mimi.provider_id.as_str(),&initial_room,
-            "/_arkret/open/mimi/proxy-download","empty_configuration",&initial_request,501,arkret_wire::ErrorCode::UnsupportedFeature).await?;
+            "/_arkret/peer/mimi/media/proxy-download","empty_configuration",&initial_request,501,arkret_wire::ErrorCode::UnsupportedFeature).await?;
         station.restart_with_public_blob_refs(&allowlist).await?;
         let directory_value = expect_json(station.http().get(station.url("/_arkret/open/mimi/provider-directory")),reqwest::StatusCode::OK).await?;
         let directory: ProviderDirectory = serde_json::from_value(directory_value.clone())?;
@@ -379,6 +368,7 @@ pub(super) async fn run() -> Result<()> {
             "realm_id":realm,"strand_id":strand,"room":room,"allowlist":allowlist,"directory":directory_value,
             "empty_directory":empty_directory,"cold_directory":cold_directory_value,
             "content_base64url":arkret_canonical::base64url_encode(&content),"content_digest":arkret_canonical::sha256_digest(&content),
+            "upload_originals":{"upload":arkret_canonical::base64url_encode(&content),"private_upload":arkret_canonical::base64url_encode(&private),"unlisted_upload":arkret_canonical::base64url_encode(&unlisted),"orphan_upload":arkret_canonical::base64url_encode(&orphan)},
             "upload":uploaded,"private_upload":private_upload,"unlisted_upload":unlisted_upload,"orphan_upload":orphan_upload,
             "genesis":genesis,"binding":binding,"message":message,"allowed":allowed,"tightened":tightened,"restored":restored,
             "revoked":revoked,"request":request,"response":response,"issued_before":issued_before,"issued_after":issued_after,
@@ -465,9 +455,8 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
         count == 1,
         "native proxy needs one actual advertised successful operation"
     );
-    let envelope: BlobPresignEnvelope =
-        serde_json::from_value(evidence["download"]["envelope"].clone())?;
-    let payload = &envelope.payload;
+    let payload: coland_storage::BlobPresignGrant =
+        serde_json::from_value(evidence["download"]["authorization_record"].clone())?;
     let before: chrono::DateTime<chrono::Utc> =
         serde_json::from_value(evidence["issued_before"].clone())?;
     let after: chrono::DateTime<chrono::Utc> =
@@ -475,16 +464,12 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
     let issued: MimiProxyDownloadResponseBody =
         serde_json::from_value(evidence["response"].clone())?;
     ensure!(
-        envelope.proof.kind == "detached_jws"
-            && envelope.proof.kid == format!("{}#station-signing", directory.service_id)
-            && payload.issuer_id == directory.service_id
-            && payload.audience_hint.as_ref() == Some(&directory.service_id)
+        payload.issuer_id == directory.service_id
             && payload.blob_ref.as_str()
                 == evidence["upload"]["blob_ref"]
                     .as_str()
                     .context("actual upload reference")?
             && payload.scope_ref.is_none()
-            && payload.scheme == "ak.blob.presign.v1"
             && payload.purpose == "download"
             && payload.access_scope.method == ["GET", "HEAD"]
             && payload.access_scope.byte_range.is_none()
@@ -493,18 +478,8 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
             && payload.expires_at - payload.issued_at == chrono::Duration::seconds(300)
             && issued.expires_at == Some(payload.expires_at)
             && arkret_canonical::base64url_decode(&payload.nonce)?.len() >= 16,
-        "public capability changed its actual object, issuer, audience, read scope or finite lifetime"
+        "public capability changed its actual object, issuer, read scope or finite lifetime"
     );
-    let did =
-        arkret_identity::verification_method_did(directory.proof.0.verification_method.as_str())?;
-    let method =
-        arkret_wire::DidUrl::new(format!("{did}#station-signing")).map_err(anyhow::Error::msg)?;
-    let key = native_station_key(observations, &method, payload.issued_at)?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &envelope.proof.jws,
-        &arkret_canonical::canonical_json_bytes(payload)?,
-        &key,
-    )?;
     for field in [
         "upload",
         "private_upload",
@@ -512,22 +487,16 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
         "orphan_upload",
     ] {
         let upload: BlobUploadResponseBody = serde_json::from_value(evidence[field].clone())?;
-        let receipt = upload
-            .upload_receipt
-            .context("actual signed upload receipt")?;
-        let key = native_station_key(observations, &receipt.signature.kid, receipt.received_at)?;
-        ensure!(
-            receipt.signature.signature_algorithm == "Ed25519",
-            "upload signature algorithm changed"
-        );
-        arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
-            &arkret_canonical::canonical_json_bytes(
-                &json!({"blob_ref":receipt.blob_ref,"size_bytes":receipt.size_bytes,
-                "received_at":receipt.received_at,"issuer_id":receipt.issuer_id}),
-            )?,
-            &receipt.signature.signature,
-            &key,
+        let bytes = arkret_canonical::base64url_decode(
+            evidence["upload_originals"][field]
+                .as_str()
+                .context("actual upload bytes")?,
         )?;
+        ensure!(
+            upload.blob_ref == BlobRef::from_bytes(&bytes)
+                && upload.size_bytes == bytes.len() as u64,
+            "upload response does not bind the exact original bytes for {field}"
+        );
     }
     let originals = [
         "genesis",

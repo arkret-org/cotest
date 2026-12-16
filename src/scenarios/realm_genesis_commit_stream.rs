@@ -114,7 +114,7 @@ pub async fn realm_genesis_with_client(client: &TestActorClient) -> Result<()> {
     );
     let membership = events.last().unwrap();
     ensure!(
-        serde_json::to_value(&membership.actor_id)? == membership.payload["member_id"]
+        serde_json::to_value(&membership.actor_id)? == membership.payload["member_actor_id"]
             && membership.payload["membership"] == "join",
         "founding membership is not the creator's join"
     );

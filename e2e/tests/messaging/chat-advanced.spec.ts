@@ -1041,7 +1041,7 @@ test.describe("chat advanced", () => {
       expect(closure.scope_ref).toEqual(originalPoll.scope_ref);
       expect(closure.payload).toEqual({
         strand_id: (originalPoll.payload as Record<string, unknown>).strand_id,
-        poll_ref: sdkEventDerivedIds(originalPoll).object_id,
+        poll_message_id: sdkEventDerivedIds(originalPoll).object_id,
       });
       const closeOutcome = await closedPoll.json();
       assertAuthoritySubmitOutcome(closeOutcome, closure, "explicit poll closure");
@@ -1268,7 +1268,7 @@ test.describe("chat advanced", () => {
       const submittedSignals = new Map<string, { recipients?: number }>();
       const captureSignal = async (response: import("@playwright/test").Response) => {
         if (response.request().method() !== "POST" || response.status() !== 200
-          || new URL(response.url()).pathname !== "/_arkret/self/signal") return;
+          || new URL(response.url()).pathname !== "/_arkret/self/signals") return;
         const batch = await response.json().catch(() => null);
         if (!Array.isArray(batch?.results)) return;
         for (const receipt of batch.results) {

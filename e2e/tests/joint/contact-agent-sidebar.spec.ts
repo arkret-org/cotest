@@ -112,7 +112,7 @@ jointTest.describe("Contacts agent hierarchy @fully-implemented", () => {
         direct_conversation: {
           realm_id: "ak:realm:AdrCf1FpSdW2-osrupL1Va1DkS3PNlzZsPum0wyLnQwz",
           main_strand_id: "ak:strand:AQAG6N7vDa1nxssksTCIdqNm-FTDJoKuBrHIclJ7FBy0",
-          binding_event_ref: "ak:event:ARn7D_ihLMur4IPmD8Tz75ZThvC26r14I60hC2_uRS8q",
+          binding_event_id: "ak:event:ARn7D_ihLMur4IPmD8Tz75ZThvC26r14I60hC2_uRS8q",
           state: "found",
         },
       };
@@ -219,6 +219,7 @@ async function provisionPendingAgent(
   await page.locator(".agent-admin-provision-agent-slug").locator("input, textarea").fill(agentSlug);
   await expect(page.locator(".agent-admin-provision-button")).toBeEnabled();
 
+  let idempotencyKey = "";
   let releaseCommit = () => {};
   const commitGate = new Promise<void>((resolve) => {
     releaseCommit = resolve;
@@ -231,68 +232,45 @@ async function provisionPendingAgent(
     const intercepted = route.request();
     if (intercepted.method() === "POST") {
       const body = asJsonObject(intercepted.postDataJSON(), "provision request");
-      if (body.phase === "commit") {
-        observeCommit(body);
-        await commitGate;
-      }
+      idempotencyKey = intercepted.headers()["idempotency-key"] ?? "";
+      observeCommit(body);
+      await commitGate;
     }
     await route.continue();
   };
   await page.route("**/_arkret/self/agents", holdCommit);
 
   try {
-    const prepareResponsePromise = page.waitForResponse(
-      (response) => {
-        const outgoing = response.request();
-        return (
-          outgoing.method() === "POST" &&
-          new URL(outgoing.url()).pathname === "/_arkret/self/agents" &&
-          (outgoing.postDataJSON() as { phase?: string }).phase === "prepare"
-        );
-      },
-      { timeout: 90_000 },
-    );
     await page.locator(".agent-admin-provision-button").click();
-    const prepareResponse = await prepareResponsePromise;
-    const prepareText = await prepareResponse.text();
-    expect(prepareResponse.status(), prepareText).toBe(200);
-    const preparation = asJsonObject(
-      JSON.parse(prepareText),
-      "Agent provision prepare outcome",
-    );
-    expect(preparation.status).toBe("awaiting_controller_event");
-    const agentId = requiredString(preparation, "agent_id", "prepare outcome");
-    // The prepare phase is allocation-only.  The controller derives the Agent
-    // PCR id from its locally frozen genesis Event and first discloses it in
-    // the commit; the Station must not allocate or predict it here.
-    expect(preparation).not.toHaveProperty("principal_control_realm_id");
-    const controllerRealmId = requiredString(
-      preparation,
-      "controller_realm_id",
-      "prepare outcome",
-    );
-    const allocationHandle = requiredString(
-      preparation,
-      "allocation_handle",
-      "prepare outcome",
-    );
-    expect(preparation).not.toHaveProperty("requested_scope_digest");
-    expect(agentId).toMatch(/^ak:did_core:/);
-    expect(controllerRealmId).toMatch(/^ak:realm:/);
-    expect(allocationHandle).toBeTruthy();
-
     const commit = await commitObserved;
+    expect(idempotencyKey).not.toBe("");
+    expect(Object.keys(commit).sort()).toEqual([
+      "agent_id", "did", "genesis_event", "principal_control_realm_id",
+      "provision_event", "requested_scope", "slug",
+    ]);
+    const agentId = requiredString(commit, "agent_id", "Agent provision");
+    const did = requiredString(commit, "did", "Agent provision");
+    expect(did).toMatch(/^did:key:/);
+    expect(agentId).toBe(did.replace(/^did:/, "ak:did_core:"));
+    const controllerRealmId = controller.principalControlRealmId;
     const principalControlRealmId = requiredString(
       commit,
       "principal_control_realm_id",
       "Agent provision commit",
     );
     expect(principalControlRealmId).toMatch(/^ak:realm:/);
-    expect(commit.agent_id).toBe(agentId);
-    expect(commit.principal_control_realm_id).toBe(principalControlRealmId);
-    expect(commit.allocation_handle).toBe(allocationHandle);
-    expect(typeof commit.operation_id).toBe("string");
-    expect(typeof commit.idempotency_key).toBe("string");
+    const genesisSubmission = asJsonObject(commit.genesis_event, "genesis admission");
+    const genesis = asJsonObject(genesisSubmission.event, "Agent genesis");
+    expect(genesis.kind).toBe("ak.realm.create");
+    expect(genesis.event_id).toBe(principalControlRealmId.replace(/^ak:realm:/, "ak:event:"));
+    expect(genesis.actor_id).toEqual(accountActorId(agentId));
+    expect(genesis.executed_by).toEqual(accountActorId(controller.user.id));
+    expect(genesis.authorization_ref).toBe("ak.authority.owned_agent_birth_anchor.v1");
+    const birth = asJsonObject(genesis.payload, "Agent genesis payload");
+    expect(birth.birth_anchor_assertion).toMatchObject({
+      signature_algorithm: "Ed25519", signature: expect.stringMatching(/^[A-Za-z0-9_-]{86}$/),
+    });
+    expect(birth.object).toMatchObject({ initial_resolution: { did } });
     expect(commit.slug).toBe(agentSlug);
     const requestedScopeDigest = `sha256:${sha256CanonicalJson({
       agent_id: agentId,
@@ -300,6 +278,8 @@ async function provisionPendingAgent(
       kind: "ak.agent.requested_scope_commitment.v1",
       requested_scope: asJsonObject(commit.requested_scope, "Agent requested scope"),
     })}`;
+    expect(asJsonObject(birth.birth_anchor_assertion, "Agent birth assertion").requested_scope_digest).toBe(requestedScopeDigest);
+    expect(birth).not.toHaveProperty("requested_scope");
     const provisionSubmission = asJsonObject(
       commit.provision_event,
       "Agent provision commit.provision_event",
@@ -311,12 +291,14 @@ async function provisionPendingAgent(
     expect(provisionEvent.kind).toBe("ak.agent.provision");
     expect(provisionEvent.actor_id).toEqual(accountActorId(controller.user.id));
     expect(provisionEvent.scope_ref).toEqual({ kind: "realm", realm_id: controllerRealmId });
-    expect(provisionEvent.producer_proof).toMatchObject({
-      kind: "detached_jws",
-      verification_method: `${controller.user.did}#${controller.user.deviceId}`,
-      event_digest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
-      jws: expect.any(String),
-    });
+    for (const original of [provisionEvent, genesis]) {
+      const proof = asJsonObject(original.producer_proof, "controller proof");
+      expect(proof.verification_method).toBe(controller.user.did + "#" + controller.user.deviceId);
+      expect(proof.created_at).toEqual(expect.any(String));
+      expect(proof).not.toHaveProperty("event_digest");
+      expect(proof).not.toHaveProperty("kind");
+      expect([proof.signature, proof.jws].filter(value => typeof value === "string" && value.length > 0)).toHaveLength(1);
+    }
     expect(provisionEvent).not.toHaveProperty("proofs");
     const provisionPayload = asJsonObject(
       provisionEvent.payload,
@@ -331,8 +313,7 @@ async function provisionPendingAgent(
     expect(provisionPayload.agent_slug).toBe(agentSlug);
     expect(provisionPayload.requested_scope_digest).toBe(requestedScopeDigest);
 
-    // prepare is allocation-only: before commit is released, the Agent MUST
-    // not exist in the durable self projection and no pairing handle exists.
+    // Neither projection can exist before the controller submits both originals.
     const beforeCommit = await request.get(url, {
       headers: selfPathHeadersForDpopSession(controller, "GET", url),
     });
@@ -352,52 +333,30 @@ async function provisionPendingAgent(
       }),
     ).toBeFalsy();
 
-    const commitResponsePromise = page.waitForResponse((response) => {
-      const outgoing = response.request();
-      return (
-        outgoing.method() === "POST" &&
-        new URL(outgoing.url()).pathname === "/_arkret/self/agents" &&
-        asJsonObject(outgoing.postDataJSON(), "Agent provision request").phase ===
-          "commit"
-      );
-    });
     const terminal = page.waitForResponse(response =>
-      response.status() === 201 && response.request().method() === "POST"
+      response.request().method() === "POST"
       && new URL(response.url()).pathname === "/_arkret/self/agents"
-      && response.request().postDataJSON().operation_id === commit.operation_id,
+      && response.request().headers()["idempotency-key"] === idempotencyKey,
       { timeout: 180_000 });
     releaseCommit();
-    const commitResponse = await commitResponsePromise;
-    const commitText = await commitResponse.text();
-    expect(commitResponse.status(), commitText).toBe(200);
-    const awaitingPcrGenesis = asJsonObject(
-      JSON.parse(commitText),
-      "Agent provision awaiting-PCR-genesis outcome",
-    );
-    expect(awaitingPcrGenesis.status).toBe("awaiting_pcr_genesis");
-    expect(awaitingPcrGenesis.agent_id).toBe(agentId);
-    expect(awaitingPcrGenesis.principal_control_realm_id).toBe(
-      principalControlRealmId,
-    );
-    expect(awaitingPcrGenesis).not.toHaveProperty("requested_scope_digest");
-
-    // The client now submits and seals the separately frozen Agent PCR
-    // genesis and publishes the DID binding before exposing the target.
-    const first = await (await terminal).json();
+    const response = await terminal;
+    expect(response.status()).toBe(200);
+    const first = await response.json();
+    expect(first.status).toBe("complete");
+    expect(first.initial_resolution).toEqual(asJsonObject(birth.object, "genesis object").initial_resolution);
     await expect(page.locator(".agent-admin .write-status")).toContainText("Created", { timeout: 180_000 });
     expect(first.agent_account_id).toEqual(accountActorId(agentId).account_id);
     expect(first.controller_account_id).toEqual(controller.accountId);
     expect(new URL(first.station_base_url).href).toBe(new URL(colandBaseUrl()).href);
-    expect(new URL(first.auth_base_url).href).toBe(new URL(coauthBaseUrl()!).href);
+    expect(new URL(first.account_authority_base_url).href).toBe(new URL(coauthBaseUrl()!).href);
 
-    // Exact commit replay after those external acceptance steps returns the
-    // first terminal materialization without minting another pairing handle.
+    // Replay both originals under the original key and a fresh DPoP proof.
     const retry = await request.post(url, {
-      headers: selfPathHeadersForDpopSession(controller, "POST", url),
-      data: commit,
+      headers: { ...selfPathHeadersForDpopSession(controller, "POST", url), "Idempotency-Key": idempotencyKey, "content-type": "application/json" },
+      data: canonicalJson(commit),
     });
     const retryText = await retry.text();
-    expect(retry.status(), retryText).toBe(201);
+    expect(retry.status(), retryText).toBe(200);
     const completed = asJsonObject(
       JSON.parse(retryText),
       "Agent provision complete outcome",
@@ -432,7 +391,7 @@ async function establishDirectMessageContact(
     request,
     responder.grantJwt,
     {
-      requestId: outcome.request_event_ref,
+      requestId: outcome.request_event_id,
       requesterId: requester.user.id,
       action: "accept",
       grantedScopes: ["direct_message"],

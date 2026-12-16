@@ -503,7 +503,7 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
         "verification_method": "did:web:agent.example#runtime-key-1",
         "public_key": {
             "kty": "OKP", "algorithm": "Ed25519",
-            "kid": "did:web:agent.example#runtime-key-1",
+            "verification_method": "did:web:agent.example#runtime-key-1",
             "key": arkret_canonical::base64url_encode([1u8; 32])
         },
         "accountable_principal_id": "ak:did_core:web:alice.example",
@@ -814,11 +814,11 @@ fn expect_proof_denial(
 }
 
 pub fn run_agent_session_grant_replay_vector() -> Result<()> {
-    if arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1
-        != "ak.gate.account.command.issue_session_grant.v1"
+    if arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+        != "ak.gate.account.session_grant.command.issue.v1"
     {
         bail!(
-            "arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1 spelling drifted: arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1"
+            "arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1 spelling drifted: arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1"
         );
     }
     // Agent branch reject codes per §0.8:
@@ -1068,7 +1068,7 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
         "human-approval request",
     )?;
     if request.get("operation_id").and_then(Value::as_str)
-        != Some(arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1)
+        != Some(arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1)
         || request.get("proof_kind").and_then(Value::as_str) != Some("agent_key_proof")
         || request
             .get("requested_content_action")
@@ -1079,7 +1079,7 @@ pub fn run_agent_human_approval_required_vector() -> Result<()> {
                 "only_missing_explicit_owned_agent_grant_with_all_other_current_gates_satisfied",
             )
         || request.get("retry_evidence_member").and_then(Value::as_str)
-            != Some("approval_evidence_refs")
+            != Some("approval_evidence_event_ids")
         || request
             .get("retry_evidence_event_kind")
             .and_then(Value::as_str)

@@ -27,7 +27,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         created["event_response"]["commits"]
             .as_array()
             .and_then(|commits| commits.last())
-            .and_then(|commit| commit["event_ref"].as_str())
+            .and_then(|commit| commit["event_id"].as_str())
             .context("controller membership generation")?,
     )?;
     let mut operations = runtime_operations().to_vec();
@@ -73,7 +73,6 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .await?;
     let mode = arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
         agent_account_id: agent.agent_account.clone(),
-        controller_account_id: deployment.account.clone(),
         interaction_mode:
             arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
         expected_commit_id: None,
@@ -254,10 +253,9 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
         "request_canonical_digest":arkret_canonical::canonical_sha256(&target)?,
         "expires_at":arkret_canonical::format_timestamp_canonical(requested_at+chrono::Duration::minutes(5)),
-        "created_at":arkret_canonical::format_timestamp_canonical(requested_at),
     }))?;
     let selected_request = request.clone();
-    let private_created_at = request.created_at;
+    let private_created_at = requested_at;
     let private = sign(
         arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::AgentActionRequest>::new(
             ScopeRef::Realm {

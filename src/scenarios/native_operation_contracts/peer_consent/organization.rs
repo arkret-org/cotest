@@ -239,14 +239,13 @@ pub(super) async fn create(
             nonce: arkret_canonical::base64url_encode(entropy()?),
         },
         proof: ApprovalSignatureProof {
-            kind: ApprovalSignatureProofKind::DetachedJws,
             verification_method: control_method.clone(),
-            jws: String::new(),
+            signature: String::new(),
         },
     };
-    vote.proof.jws =
+    vote.proof.signature =
         arkret_signatures::Ed25519DetachedJwsSigner::new(control_key, control_method.to_string())
-            .sign_detached_jws(
+            .sign_raw_base64url(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
             );
     let original = EventAdmissionSubmission {
@@ -265,6 +264,8 @@ pub(super) async fn create(
         chrono::Utc::now(),
     )?;
     let request = PeerAuthorityForwardEventRequestBody {
+        endpoint_auth_bundles: vec![],
+        service_resolutions: vec![],
         branch: AuthorityForwardBranch::AuthorityForward,
         event_submission: original,
         mls_group_state_material: None,
@@ -302,7 +303,11 @@ pub(super) async fn create(
             governor
                 .station
                 .http()
-                .post(governor.station.url("/_arkret/open/realm-authority/bundle"))
+                .post(
+                    governor
+                        .station
+                        .url("/_arkret/open/realm-authority-bundles/resolve"),
+                )
                 .json(&bundle_request),
             reqwest::StatusCode::OK,
         )

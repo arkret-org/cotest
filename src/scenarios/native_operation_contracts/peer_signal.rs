@@ -65,7 +65,7 @@ pub(super) async fn exercise(
     let bytes = arkret_canonical::canonical_json_bytes(&request)?;
     let outgoing = station.signed_peer_post_request_with_idempotency_key(
         station,
-        "/_arkret/peer/signal",
+        "/_arkret/peer/signals/relay",
         &bytes,
         station.service_id(),
         None,
@@ -96,7 +96,7 @@ pub(super) async fn exercise(
                 SignalStreamFrame::Signal {
                     envelope: received,
                     delivery_authority,
-                } if received.proof.envelope_digest == envelope.proof.envelope_digest => {
+                } if received.envelope_digest()? == envelope.envelope_digest()? => {
                     break Ok::<_, anyhow::Error>((received, delivery_authority));
                 }
                 other => anyhow::bail!("unexpected native Signal frame: {other:?}"),
@@ -105,9 +105,9 @@ pub(super) async fn exercise(
     })
     .await
     .context("native peer Signal did not reach its actual recipient")??;
+    authority.validate_for_recipient(&received, &bob.account)?;
     ensure!(
         received == envelope
-            && authority.recipient_account_id == bob.account
             && authority.key.actor == alice.actor
             && authority.key.authorization_ref == alice.authorize_event_id,
         "native relay changed its original encrypted frame or accepted endpoints"

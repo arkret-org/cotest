@@ -280,7 +280,7 @@ impl Relay {
         headers.remove("content-length");
         headers.remove("transfer-encoding");
         headers.remove("connection");
-        if req.uri().path() == "/_arkret/self/signal/subscribe" {
+        if req.uri().path() == "/_arkret/self/signals/subscribe" {
             *res.headers_mut() = headers;
             res.stream(response.bytes_stream());
             return Ok(());
@@ -308,7 +308,7 @@ impl Relay {
                 ))?;
             }
         }
-        if req.uri().path() == "/_arkret/peer/strands/watch/current"
+        if req.uri().path() == "/_arkret/peer/current-state/exact"
             && res.status_code == Some(StatusCode::OK)
         {
             let gate = {

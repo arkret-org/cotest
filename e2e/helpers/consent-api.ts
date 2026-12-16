@@ -15,7 +15,7 @@ import type {
 export type { ConsentPeer, ConsentPermission, ConsentReplacePayload, ConsentView };
 export type ConsentSubmitOutcome = {
   status: "committed" | "duplicate";
-  commit: ConsentView["revision"] & { event_ref: string; committed_at: string };
+  commit: ConsentView["revision"] & { event_id: string; committed_at: string };
 };
 
 export function consentPermissions(current: ConsentCurrentReadResponseBody): ConsentPermission[] {
@@ -39,7 +39,7 @@ export async function readConsentCurrentApi(
     audience_actor_id: { kind: "service", service_id: colandServiceId(opts.server) },
     nonce: randomBytes(32).toString("base64url"),
   };
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/consent/current`;
+  const url = `${colandBaseUrl(opts.server)}/_arkret/self/consents/current`;
   const current = await expectJsonOk<ConsentCurrentReadResponseBody>(await request.post(url, {
     headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
     data: canonicalJson(input),
@@ -52,7 +52,7 @@ export async function readConsentCurrentApi(
   expect(Date.parse(current.expires_at) - Date.parse(current.evaluated_at)).toBeLessThanOrEqual(30_000);
   if (current.current.state === "present") {
     expect(current.current.current_state.selector).toEqual({ kind: "consent", peer_id: peer.actor_id });
-    expect(current.current.current_state.source_stream_ref).toEqual(current.effective_stream_head.stream_ref);
+    expect(current.current.current_state).not.toHaveProperty("source_stream_ref");
     expect(current.current.current_state.revision.stream_position).toBeLessThanOrEqual(current.effective_stream_head.stream_position);
   }
   // These fixture accounts are initial Human PCRs and never change governance.
@@ -94,7 +94,7 @@ export async function replaceConsentApi(
     data: submission,
   });
   const { commit } = await expectJsonOk<ConsentSubmitOutcome>(await submit(), "complete Consent replacement");
-  expect(commit.event_ref).toBe(event.event_id);
+  expect(commit.event_id).toBe(event.event_id);
   const current = await readConsentCurrentApi(request, token, holderId, payload.peer, opts);
   if (current.current.state !== "present") throw new Error("accepted Consent row is missing");
   const view: ConsentView = {

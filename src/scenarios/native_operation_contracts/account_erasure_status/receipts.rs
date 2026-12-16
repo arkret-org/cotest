@@ -53,7 +53,7 @@ pub(super) async fn exercise(
     let duplicate_typed = transport::verify_acceptance(package, &duplicate, target_resolution)?;
     ensure!(
         duplicate_typed.status == ErasureReceiptAcceptanceStatus::Duplicate
-            && duplicate_typed.accepted_at == first.accepted_at,
+            && duplicate_typed.receipt_id == first.receipt_id,
         "new-key duplicate lost original acceptance time or truthful status"
     );
     let path = format!(

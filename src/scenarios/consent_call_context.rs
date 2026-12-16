@@ -72,9 +72,9 @@ pub async fn read_peer_current(
         outcome.proof.verification_method.as_str(),
     )?
     .public_key;
-    arkret_signatures::proof::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &outcome.proof.jws,
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &outcome.signature_input()?,
+        &outcome.proof.signature,
         &key,
     )?;
     Ok(outcome)
@@ -131,7 +131,7 @@ pub async fn replace_peer_permissions(
     Ok((view, event))
 }
 
-pub(crate) async fn submit_and_read_consent(
+pub async fn submit_and_read_consent(
     holder: &crate::harness::TestActorClient,
     event: &arkret_wire::Event,
     peer: &arkret_models_collaboration::events_payloads::consent::ConsentPeer,
@@ -301,7 +301,8 @@ impl ConsentCallContext {
             realm_id: realm.clone(),
         };
         let mut caller_group = caller
-            .mls_identity()?
+            .mls_identity()
+            .await?
             .create_group_with_governance_binding(
                 &scope,
                 &MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?,
@@ -330,7 +331,6 @@ impl ConsentCallContext {
                         0,
                         0,
                     )?,
-                    created_at: chrono::Utc::now(),
                 })?)?,
             )
             .await?;

@@ -140,7 +140,7 @@ fn validate_consent_gate(vector: &Value) -> Result<()> {
         bail!("vector {name} must leave membership inactive for the negative gate");
     }
     let capability_refs = input
-        .get("capability_refs")
+        .get("delegated_grant_ids")
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("vector {name} missing capability_refs[]"))?;
     if !capability_refs.is_empty() {

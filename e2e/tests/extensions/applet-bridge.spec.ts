@@ -104,9 +104,9 @@ type AppletRegistration = {
   portal_realm_id: string;
   namespace: string;
   status: string;
-  /// `applet_install_response_body.registration_event_ref`: the bare EventId of the
+  /// `applet_install_response_body.registration_event_id`: the bare EventId of the
   /// accepted registration (applet-install-operations.schema.json).
-  registration_event_ref: string;
+  registration_event_id: string;
   capability_grants: Array<{
     grant_ref: string;
     actions: string[];
@@ -166,7 +166,7 @@ async function revokeAppletRuntime(
         reason_code: string;
       }>;
       membership_removals: Array<{
-        member_id: ActorId;
+        member_actor_id: ActorId;
         membership: "leave" | "remove";
         reason_code: string;
       }>;
@@ -196,7 +196,7 @@ async function revokeAppletRuntime(
       kind: "ak.member.state",
       scopeRef: effectiveScope,
       payload: {
-        member_id: intent.member_id,
+        member_actor_id: intent.member_actor_id,
         membership: intent.membership,
         reason: intent.reason_code,
       },
@@ -367,25 +367,25 @@ async function grantManagedActorActions(request: APIRequestContext, token: strin
     expect(current.status).toBe("present");
     expect(uint64Value(current.governance_generation)).toBeGreaterThanOrEqual(0n);
     expect(current.effective_stream_head.stream_ref).toEqual(effectiveScope);
-    expect(current.current_state.source_stream_ref).toEqual(effectiveScope);
+    expect(current.current_state).not.toHaveProperty("source_stream_ref");
     expect(current.current_state.selector.kind).toBe("capability_grant");
     expect(current.current_state.revision.stream_position).toBeLessThanOrEqual(current.effective_stream_head.stream_position);
   }
   const parents = material.grant_events.map(({event,commit})=> {
     expect(event.scope_ref).toEqual(effectiveScope);
-    expect(commit.event_ref).toBe(event.event_id);
+    expect(commit.event_id).toBe(event.event_id);
     expect(parentIds).toContain(retypeEventDerivedId(event.event_id,"grant"));
     return event as Record<string,unknown>;
   });
   const expiries=parents.flatMap(parent=> ((parent.payload as {grant:CapabilityGrantObject}).grant.constraints ?? []).flatMap(c=>c.constraint_kind==="temporal" && "expires_at" in c && typeof c.expires_at==="string" ? [c.expires_at] : []));
   const createdAt=canonicalTimestamp();
-  const grant: Pick<CapabilityGrantObject,"schema"|"realm_id"|"issuer_id"|"subject"|"actions"|"resources"|"constraints"|"issued_at"|"issuer_authority_refs">={
-    schema:"ak.schema.capability.v1",realm_id:realmId,issuer_id:service,subject:actorId,actions,resources:[effectiveScope],issued_at:createdAt,
+  const grant: Pick<CapabilityGrantObject,"schema"|"realm_id"|"issuer_actor_id"|"subject"|"actions"|"resources"|"constraints"|"issued_at"|"issuer_authority_refs">={
+    schema:"ak.schema.capability.v1",realm_id:realmId,issuer_actor_id:service,subject:actorId,actions,resources:[effectiveScope],issued_at:createdAt,
     issuer_authority_refs:[...new Set(parents.map(event=>retypeEventDerivedId(String(event.event_id),"grant")))].map(grant_id=>({kind:"grant" as const,grant_id})),
     constraints:[
-      {constraint_kind:"authority_control",effect:"allow",evaluation_class:"grant_local",max_authority_depth:0,authority_regrant_allowed:false},
-      {constraint_kind:"authority_control",constraint_subkind:"applet_authority",effect:"allow",evaluation_class:"grant_local",applet_id:signed.applet_package.applet_id,executed_by:actorId,registration_epoch:signed.applet_package.registration_epoch},
-      ...(expiries.length ? [{constraint_kind:"temporal" as const,constraint_subkind:"window" as const,effect:"allow" as const,evaluation_class:"stateless" as const,not_before:createdAt,expires_at:expiries.sort()[0]}] : []),
+      {constraint_kind:"authority_control",effect:"allow",max_authority_depth:0,authority_regrant_allowed:false},
+      {constraint_kind:"authority_control",constraint_subkind:"applet_authority",effect:"allow",applet_id:signed.applet_package.applet_id,executed_by:actorId,registration_epoch:signed.applet_package.registration_epoch},
+      ...(expiries.length ? [{constraint_kind:"temporal" as const,constraint_subkind:"window" as const,effect:"allow" as const,not_before:createdAt,expires_at:expiries.sort()[0]}] : []),
     ],
   };
   const unsigned={actor_id:service,kind:"ak.capability.grant",created_at:canonicalEventTimestamp(),scope_ref:effectiveScope,applet_id:signed.applet_package.applet_id,authorization_ref:parentIds[0],payload:{grant}};
@@ -444,7 +444,7 @@ async function rawDeliverAppletEvents(
   events: Array<Record<string, unknown>>,
   idempotencyKey: string,
 ): Promise<APIResponse> {
-  const targetUri = `${colandBaseUrl()}/_arkret/edge/applet/transactions`;
+  const targetUri = `${colandBaseUrl()}/_arkret/edge/applets/transactions`;
   const body = {
     applet_id: signed.applet_package.applet_id,
     source_id: signed.applet_package.service_id,
@@ -501,7 +501,7 @@ async function submitManagedActorCreation(
   expect(response.status(),text).toBe(200);
   const outcome=JSON.parse(text);
   expect(["committed","duplicate"],text).toContain(outcome.status);
-  expect(outcome.commit).toMatchObject({event_ref:event.event_id,stream_ref:event.scope_ref});
+  expect(outcome.commit).toMatchObject({event_id:event.event_id,stream_ref:event.scope_ref});
   return outcome.commit;
 }
 
@@ -516,7 +516,7 @@ async function rejectServiceProxyMembership(args: {
   const event = serviceProxyManagedActorEvent({
     signed:args.signed,realmId:args.realmId,actorId:args.actorId,
     authorizationRef:args.authorizationRef,kind:"ak.member.state",
-    payload:{realm_id:args.realmId,member_id:args.actorId,membership:"join"},
+    payload:{realm_id:args.realmId,member_actor_id:args.actorId,membership:"join"},
   });
   const response = await rawDeliverAppletEvents(args.request,args.signed,[event],args.idempotencyKey);
   await expectAppletTransactionProblem(response, "failed_precondition");
@@ -547,7 +547,7 @@ test.describe("applet bridge", () => {
       const otherRealm = await client.createRealm({ title: `AC other ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const signed = await signPackage(request, requireMockAppletRegistry(), { package_id: `package:ac:${stamp}`, namespace: `ac.${stamp}`, capabilities: ["ak.applet.bridge_error", "ak.applet.bot.provision"] });
       await publishAppletServiceIdDocument(request, signed);
-      const authoring = await prepareAppletInstallAuthoringBasis(request, token, signed, realm, { kind: "realm", realm_id: realm });
+      const registration_epoch_evidence = (appletRegistrationPayload(signed).manifest as Record<string,unknown>).registration_epoch_evidence;
       await client.gotoTimelineRealm(realm);
       await client.gotoAppPanel("/applets", ".applets-panel");
       const panel = client.page.locator(".applets-panel");
@@ -555,7 +555,7 @@ test.describe("applet bridge", () => {
       await panel.locator(".applet-install-button").click();
       const manifestInput = panel.locator(".applet-install-manifest-input").locator("textarea,input");
       const tampered = { ...signed.applet_package, rate_limited: !signed.applet_package.rate_limited };
-      await manifestInput.fill(canonicalJson({ applet_package: tampered, authoring_request_basis: authoring.basis }));
+      await manifestInput.fill(canonicalJson({ applet_package: tampered, registration_epoch_evidence }));
       await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).not.toBeChecked();
       await panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox").check();
       await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).toBeChecked();
@@ -563,7 +563,7 @@ test.describe("applet bridge", () => {
       await expect(panel.locator(".applet-install-status")).toContainText(/failed|失败|invalid|无效/i, { timeout: 60_000 });
       await expect(panel.locator(".applet-install-confirm-button")).toBeDisabled();
       await expect(panel.locator(".applet-audit-record")).toHaveCount(0);
-      await manifestInput.fill(canonicalJson({ applet_package: signed.applet_package, authoring_request_basis: authoring.basis }));
+      await manifestInput.fill(canonicalJson({ applet_package: signed.applet_package, registration_epoch_evidence }));
       await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).not.toBeChecked();
       await panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox").check();
       await expect(panel.locator(".applet-permission-choice").filter({ hasText: "ak.applet.bridge_error" }).getByRole("checkbox")).toBeChecked();
@@ -604,11 +604,11 @@ test.describe("applet bridge", () => {
       expect(installed).toEqual(acceptedInstallOriginal);
       expect(installed.widget_policy_ref).toBeNull();
       expect(installed.effective_status).toBe("partially_installed");
-      expect(installed.capability_grant_refs).toHaveLength(1);
+      expect(installed.capability_grant_ids).toHaveLength(1);
       await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);
       await panel.locator(".applet-audit-refresh").click();
-      await expect(panel.locator(".applet-audit-record")).toContainText(installed.registration_event_ref, { timeout: 60_000 });
-      for (const grant of installed.capability_grant_refs) await expect(panel.locator(".applet-audit-record")).toContainText(grant);
+      await expect(panel.locator(".applet-audit-record")).toContainText(installed.registration_event_id, { timeout: 60_000 });
+      for (const grant of installed.capability_grant_ids) await expect(panel.locator(".applet-audit-record")).toContainText(grant);
       await expect(panel.locator(".applet-audit-record")).toContainText("ak.applet.bot.provision");
       await expect(panel.locator(".applet-audit-record")).toContainText("partially_installed");
       await expect(panel.locator(".applet-audit-record")).toContainText("active", { timeout: 60_000 });
@@ -657,7 +657,7 @@ test.describe("applet bridge", () => {
       await panel.locator(".applet-audit-refresh").first().click();
       await expect(panel.locator(".applet-audit-record").first()).toContainText("revoked", { timeout: 60_000 });
       await client.page.screenshot({ path: testInfo.outputPath("applet-audit-recovered.png"), fullPage: true });
-      await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_ref: installed.registration_event_ref, capability_grant_refs: installed.capability_grant_refs, operation_id: revoked.operation_id, revoke_key: revokeKey, revoked_refs: revoked.revoked_refs }, null, 2), contentType: "application/json" });
+      await testInfo.attach("exact-request-recovery", { body: JSON.stringify({ realm, otherRealm, applet_id: installed.applet_id, service_id: installed.service_id, requested_scopes: signed.applet_package.requested_scopes, approved_actions: ["ak.applet.bridge_error"], registration_event_id: installed.registration_event_id, capability_grant_ids: installed.capability_grant_ids, operation_id: revoked.operation_id, revoke_key: revokeKey, revoked_refs: revoked.revoked_refs }, null, 2), contentType: "application/json" });
 
       const actorRealm = await client.createRealm({ title: `AC actors ${stamp}`, discoverability: "listed", historyAccess: "since_join", mlsActivated: false });
       const actorSigned = await signPackage(request, requireMockAppletRegistry(), {
@@ -672,7 +672,7 @@ test.describe("applet bridge", () => {
       await actorRecord.locator(".applet-audit-refresh").click();
       await expect(actorRecord.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
       const probePrivateMaterial = async (expectedStatus: number) => {
-        const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material`;
+        const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
         const body = { purpose: "current", actor_id: actorRegistration.bot_actor_id,
           request_nonce: randomBytes(32).toString("base64url"),
           selectors: [{ kind: "realm_actor_manager", actor_id: actorRegistration.bot_actor_id }] };
@@ -690,13 +690,13 @@ test.describe("applet bridge", () => {
       const auditRoot = realmAuthorityRootRef(undefined, actorRealm);
       expect(auditRoot).toBeDefined();
       const auditIssuedAt = canonicalTimestamp();
-      const auditGrant: Pick<CapabilityGrantObject, "schema" | "realm_id" | "issuer_id" | "subject" | "actions" | "resources" | "constraints" | "issued_at" | "issuer_authority_refs"> = {
+      const auditGrant: Pick<CapabilityGrantObject, "schema" | "realm_id" | "issuer_actor_id" | "subject" | "actions" | "resources" | "constraints" | "issued_at" | "issuer_authority_refs"> = {
         schema: "ak.schema.capability.v1", realm_id: actorRealm,
-        issuer_id: accountActorId(user.id), subject: accountActorId(user.id),
+        issuer_actor_id: accountActorId(user.id), subject: accountActorId(user.id),
         actions: ["ak.realm.actor.audit"],
         resources: [{ kind: "realm_actor", actor_id: actorRegistration.bot_actor_id }],
         constraints: [], issued_at: auditIssuedAt,
-        issuer_authority_refs: [{ kind: "realm_root", realm_id: actorRealm, authority_event_ref: auditRoot!, authority_generation: "0" }],
+        issuer_authority_refs: [{ kind: "realm_root", realm_id: actorRealm, authority_event_id: auditRoot!, authority_generation: "0" }],
       };
       const auditGrantEvent = signedEventEnvelope({ actorId: user.id, realmId: actorRealm, kind: "ak.capability.grant", createdAt: auditIssuedAt, payload: { grant: auditGrant } });
       const auditGrantOutcome = await submitSignedEventApi(request, token, auditGrantEvent);
@@ -706,7 +706,7 @@ test.describe("applet bridge", () => {
       const botPrincipal = actorRegistration.bot_actor_id.realm_actor_id.principal_id;
       await expect.poll(async () => {
         const text = await actorRecord.innerText();
-        if (text.includes(botPrincipal) && text.includes(actorRegistration.registration_event_ref)) return true;
+        if (text.includes(botPrincipal) && text.includes(actorRegistration.registration_event_id)) return true;
         const refresh = actorRecord.locator(".applet-audit-refresh");
         if (await refresh.isEnabled()) await refresh.click();
         return false;
@@ -719,7 +719,7 @@ test.describe("applet bridge", () => {
       await expect(gates).toContainText(["active", "active"]);
       await client.page.screenshot({ path: testInfo.outputPath("applet-audit-actors.png"), fullPage: true });
       await testInfo.attach("accepted-realm-actor-audit", { body: JSON.stringify({ realm_id: actorRealm, applet_id: actorRegistration.applet_id,
-        service_id: actorSigned.applet_package.service_id, registration_event_ref: actorRegistration.registration_event_ref,
+        service_id: actorSigned.applet_package.service_id, registration_event_id: actorRegistration.registration_event_id,
         audit_grant_ref: retypeEventDerivedId(String(auditGrantEvent.event_id), "grant"),
         bot_actor_id: actorRegistration.bot_actor_id }, null, 2), contentType: "application/json" });
       await submitSignedEventApi(request, token, signedEventEnvelope({ actorId: user.id, realmId: actorRealm, kind: "ak.capability.revoke",
@@ -754,7 +754,7 @@ test.describe("applet bridge", () => {
     await discoverRealmAuthorityRootRef(request, token, realmId);
     const issuer = accountActorId(admin.id);
     const root = { kind: "realm_root" as const, realm_id: realmId,
-      authority_event_ref: realmAuthorityRootRef(undefined, realmId)!, authority_generation: "0" };
+      authority_event_id: realmAuthorityRootRef(undefined, realmId)!, authority_generation: "0" };
     const createGrant = async (
       action: string, resource: CapabilityGrantObject["resources"][number],
     ) => {
@@ -762,11 +762,10 @@ test.describe("applet bridge", () => {
       const event = signedEventEnvelope({
         actorId: admin.id, realmId, kind: "ak.capability.grant", createdAt: issuedAt,
         payload: { grant: {
-          schema: "ak.schema.capability.v1", realm_id: realmId, issuer_id: issuer, subject: issuer,
+          schema: "ak.schema.capability.v1", realm_id: realmId, issuer_actor_id: issuer, subject: issuer,
           actions: [action], resources: [resource],
           constraints: action === "ak.realm.admin" ? [{
-            constraint_kind: "authority_control", effect: "allow", evaluation_class: "grant_local",
-            max_authority_depth: 1, authority_regrant_allowed: true,
+            constraint_kind: "authority_control", effect: "allow", max_authority_depth: 1, authority_regrant_allowed: true,
           }] : [],
           issued_at: issuedAt,
           issuer_authority_refs: [root],
@@ -785,7 +784,7 @@ test.describe("applet bridge", () => {
     });
     expect(installed.response.status(), await installed.response.text()).toBe(201);
     const registration = await installed.response.json();
-    const ghostGrants = (registration.capability_grant_refs as string[])
+    const ghostGrants = (registration.capability_grant_ids as string[])
       .filter(ref => installed.grantActionsById.get(ref)?.includes("ak.realm.ghost.create"));
     expect(ghostGrants).toHaveLength(1);
     const [authorizationRef] = ghostGrants;
@@ -817,7 +816,7 @@ test.describe("applet bridge", () => {
         events: [{ ...event, producer_proof: appletEventProof(keyId, event, signed.service_signing_private_key) }],
       };
     };
-    const targetUri = `${colandBaseUrl()}/_arkret/edge/applet/transactions`;
+    const targetUri = `${colandBaseUrl()}/_arkret/edge/applets/transactions`;
     const submitGhost = (body: ReturnType<typeof ghostTransaction>, idempotencyKey: string) =>
       request.post(targetUri, {
         headers: signedAppletTransactionHeaders({
@@ -839,7 +838,7 @@ test.describe("applet bridge", () => {
     const [target] = outcome.committed_event_refs;
     const ghostId = { realm_id: realmId, ghost_id: retypeEventDerivedId(event.event_id, "ghost") };
     const selector = { kind: "realm_ghost_status", realm_ghost_id: ghostId };
-    const materialUrl = `${colandBaseUrl()}/_arkret/self/realm-actors/material`;
+    const materialUrl = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
     const readMaterial = async (fields: object, status = 200) => {
       const body = { request_nonce: randomBytes(32).toString("base64url"), realm_ghost_id: ghostId, ...fields };
       const response = await request.post(materialUrl, {
@@ -861,7 +860,7 @@ test.describe("applet bridge", () => {
     const current = await readMaterial({ purpose: "current", selectors: [selector] });
     expect(current.material.entries).toEqual([{
       status: "present", source_ref: target, current_state: expect.objectContaining({
-        selector, source_stream_ref: streamRef,
+        selector,
         revision: { commit_id: target.commit_id, stream_position: target.stream_position },
         value: expect.objectContaining({ realm_ghost_id: ghostId, status: "active", external_ref: original.payload.external_ref }),
       }),
@@ -971,9 +970,9 @@ test.describe("applet bridge", () => {
     for (const field of ["bot_actor_id","managed_actor_provision_ref","principal_control_realm_id","profile_event_ref","accountability_grant_ref"]) expect(installation).not.toHaveProperty(field);
     const beforeBots = await queryRealmEventsApi(request,token,realmId);
     expect((beforeBots.events as Array<Record<string,unknown>>).some(event=>event.kind==="ak.realm.actor.create")).toBe(false);
-    const first = await provisionAppletBot(request,signed,realmId,`first-${stamp}`,{exerciseAuthoringKats:false});
+    const first = await provisionAppletBot(request,token,signed,realmId,`first-${stamp}`,{exerciseAuthoringKats:false});
     const secondIdentity = await buildRealmActorIdentity(request,colandBaseUrl(),`applet-bot-second-${stamp}`);
-    const second = await provisionAppletBot(request,signed,realmId,`second-${stamp}`,{exerciseAuthoringKats:false,botOperation:secondIdentity});
+    const second = await provisionAppletBot(request,token,signed,realmId,`second-${stamp}`,{exerciseAuthoringKats:false,botOperation:secondIdentity});
     expect(first.bot_actor_id).not.toEqual(second.bot_actor_id);
     expect(first.creation_ref).not.toEqual(second.creation_ref);
     for (const outcome of [first,second]) {
@@ -1037,7 +1036,7 @@ test.describe("applet bridge", () => {
         authorizationRef: typedId("grant"),
         payload: {
           realm_id: realmId,
-          member_id: botActorId(signed,realmId),
+          member_actor_id: botActorId(signed,realmId),
           membership: "join",
         },
       });
@@ -1069,11 +1068,11 @@ test.describe("applet bridge", () => {
         signed,
         realmId,
         actorId: registration.bot_actor_id,
-        authorizationRef: registration.registration_event_ref,
+        authorizationRef: registration.registration_event_id,
         kind: "ak.member.state",
         payload: {
           realm_id: realmId,
-          member_id: registration.bot_actor_id,
+          member_actor_id: registration.bot_actor_id,
           membership: "join",
         },
       });
@@ -1373,7 +1372,7 @@ test.describe("applet bridge", () => {
       package_id: `package:bridge:evidence-carrier-${stamp}`,
       namespace: `bridge.evidence.carrier.${stamp}`,
     });
-    const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/prepare`;
+    const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/preview`;
     await publishAppletServiceIdDocument(request, signed);
     const prepared = await prepareAppletInstallAuthoringBasis(
       request,
@@ -1382,17 +1381,9 @@ test.describe("applet bridge", () => {
       realmId,
       { kind: "realm", realm_id: realmId },
     );
-    const canonicalManifest = registrationManifestFromBasis(prepared.basis);
-    const registrationEvidence = structuredClone(
-      canonicalManifest.registration_epoch_evidence as Record<string, unknown>,
-    );
-    const missingBasis = structuredClone(prepared.basis);
-    const missingManifest = (
-      (missingBasis.registration_event as Record<string, unknown>)
-        .payload as Record<string, unknown>
-    ).manifest as Record<string, unknown>;
-    delete missingManifest.registration_epoch_evidence;
-
+    const registrationEvidence = structuredClone((appletRegistrationPayload(signed).manifest as Record<string,unknown>).registration_epoch_evidence as Record<string,unknown>);
+    const missingIntent = structuredClone(prepared.intent);
+    delete missingIntent.expected_commit_id;
     const missingEvidence = await request.fetch(previewUrl, {
       method: "POST",
       headers: {
@@ -1401,7 +1392,7 @@ test.describe("applet bridge", () => {
       },
       data: canonicalJson({
         applet_package: signed.applet_package,
-        authoring_request_basis: missingBasis,
+        install_intent: missingIntent,
       }),
     });
     expect(missingEvidence.status()).toBe(422);
@@ -1415,7 +1406,7 @@ test.describe("applet bridge", () => {
       },
       data: canonicalJson({
         applet_package: signed.applet_package,
-        authoring_request_basis: prepared.basis,
+        install_intent: prepared.intent,
         // Negative-only closed-shape probe: the canonical carrier is nested in
         // `authoring_request_basis.registration_event.payload.manifest`.
         registration_epoch_evidence: registrationEvidence,
@@ -1437,7 +1428,7 @@ test.describe("applet bridge", () => {
       },
       data: canonicalJson({
         applet_package: misplacedPackage,
-        authoring_request_basis: prepared.basis,
+        install_intent: prepared.intent,
       }),
     });
     expect(misplaced.status()).toBe(422);
@@ -1450,6 +1441,12 @@ test.describe("applet bridge", () => {
     // service DID, document digest and accepted signing keys. Changing those
     // inputs without changing the signed package fails transcript validation
     // before service DID resolution can decide a current-state mismatch.
+    const validPreview=await request.fetch(previewUrl,{method:"POST",
+      headers:{...authHeaders(aliceToken,"POST",previewUrl),"content-type":"application/json"},
+      data:canonicalJson({applet_package:signed.applet_package,install_intent:prepared.intent})});
+    expect(validPreview.ok()).toBeTruthy();
+    const {plan}=await validPreview.json();
+    const commitUrl=previewUrl.slice(0,-"/preview".length);
     const expectNestedEvidenceRejected = async (
       label: string,
       evidence: Record<string, unknown>,
@@ -1465,15 +1462,17 @@ test.describe("applet bridge", () => {
           manifest.registration_epoch_evidence = evidence;
         },
       );
-      const denied = await request.fetch(previewUrl, {
+      const denied = await request.fetch(commitUrl, {
         method: "POST",
         headers: {
-          ...authHeaders(aliceToken, "POST", previewUrl),
+          ...authHeaders(aliceToken, "POST", commitUrl),
           "content-type": "application/json",
+          "idempotency-key": "invalid-evidence-"+Date.now(),
         },
         data: canonicalJson({
           applet_package: signed.applet_package,
-          authoring_request_basis: candidate.basis,
+          authoring_request_basis: candidate.sign(),
+          plan_digest:plan.plan_digest,
         }),
       });
       const deniedBody = await denied.json();
@@ -1630,16 +1629,15 @@ test.describe("applet bridge", () => {
       namespace: `bridge.tamper.proof.${stamp}`,
     });
 
-    // Keep `package_digest` consistent with the body, but corrupt the proof's
-    // `payload_digest` so the controller proof no longer covers the canonical
-    // registration object. §4.1: the proof MUST cover the body; coland
-    // recomputes the payload digest and MUST reject the mismatch.
+    // Mutate only the detached controller signature.
     const tampered = tamperSignedPackage(signed, (pkg) => {
       const proof = pkg.proof as Record<string, unknown> | undefined;
       if (!proof) {
         throw new Error("signed package is missing controller proof");
       }
-      proof.payload_digest = `sha256:${"0".repeat(64)}`;
+      const bytes=Buffer.from(String(proof.signature),"base64url");
+      bytes[0]^=1;
+      proof.signature=bytes.toString("base64url");
     });
 
     const { response: denied } = await rawInstallApplet(
@@ -1709,11 +1707,11 @@ test.describe("applet bridge", () => {
 });
 
 // Spec: extensions/applet-integration.md §7.3.1. The inbound direction
-// app/bridge → arkret edge (`POST /_arkret/edge/applet/transactions`) MUST
+// app/bridge → arkret edge (`POST /_arkret/edge/applets/transactions`) MUST
 // verify an RFC 9421 HTTP Message Signature per delivery before processing any
 // event or side effect.
 test.describe("applet inbound transaction push — per-delivery source signature", () => {
-  const TRANSACTIONS_PATH = "/_arkret/edge/applet/transactions";
+  const TRANSACTIONS_PATH = "/_arkret/edge/applets/transactions";
 
   function transactionPushBody(args: {
     stamp: number;
@@ -2400,7 +2398,7 @@ async function signPackage(
         method: "did:webvh",
         version_id: built.versionId,
         version_created_at: versionTime,
-        unversioned_refetch: false,
+        unversioned_refetch_performed: false,
       },
       service_signing_public_jwk: servicePublicJwk,
       service_signing_private_jwk: serviceSigningKey.privateKey.export({
@@ -2473,7 +2471,7 @@ async function installApplet(
   expect(response.status(), responseText).toBe(201);
   const installed = JSON.parse(responseText) as AppletInstallResponseBody;
   expect(installed).not.toHaveProperty("bot_actor_id");
-  const bot = await provisionAppletBot(request,signed,realmId,idempotencyKey,options);
+  const bot = await provisionAppletBot(request,token,signed,realmId,idempotencyKey,options);
   // The registration is local fixture bookkeeping, not a provision wire DTO.
   // Preserve the actual response identity check before using the typed candidate.
   expect(bot.bot_actor_id).toEqual(botActorId(signed,realmId));
@@ -2530,7 +2528,7 @@ async function rawInstallApplet(
       options.ghostAuthority,
       options.delegateBotMessages,
     );
-    const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/prepare`;
+    const previewUrl = `${colandBaseUrl()}/_arkret/self/applets/install/preview`;
     const preview = await request.fetch(previewUrl, {
       method: "POST",
       headers: {
@@ -2539,7 +2537,7 @@ async function rawInstallApplet(
       },
       data: canonicalJson({
         applet_package: signed.applet_package,
-        authoring_request_basis: authoring.basis,
+        install_intent: authoring.intent,
       }),
     });
     if (!preview.ok()) {
@@ -2555,7 +2553,7 @@ async function rawInstallApplet(
     resolved = {
       commitBody: {
         applet_package: signed.applet_package,
-        authoring_request_basis: authoring.basis,
+        authoring_request_basis: authoring.sign(),
         plan_digest: plan.plan_digest,
       },
       grantActionsById: authoring.grantActionsById,
@@ -2592,19 +2590,10 @@ async function rawInstallApplet(
   };
 }
 
-async function provisionAppletBot(request: APIRequestContext,signed: SignedPackage,realmId:string,idempotencyKey:string,options:{exerciseAuthoringKats?:boolean; botOperation?: RealmActorIdentity}): Promise<Record<string,unknown>> {
-    const previewUrl=`${colandBaseUrl()}/_arkret/self/applets/${encodeURIComponent(signed.applet_package.applet_id)}/bots/provision/prepare`;
+async function provisionAppletBot(request: APIRequestContext,token:string,signed: SignedPackage,realmId:string,idempotencyKey:string,options:{exerciseAuthoringKats?:boolean; botOperation?: RealmActorIdentity}): Promise<Record<string,unknown>> {
+    const configureUrl=`${colandBaseUrl()}/_arkret/self/applets/${encodeURIComponent(signed.applet_package.applet_id)}/configuration`;
     const previewBody={effective_scope:{kind:"realm",realm_id:realmId},service_id:signed.applet_package.service_id,request_id:typedId("request"),display_name:"Applet Bot"};
     const serviceHeaders=(body:Record<string,unknown>,targetUri:string,key:string)=>signedAppletTransactionHeaders({body,targetUri,sourceServiceId:signed.applet_package.service_id,destinationServiceId:colandServiceId(),idempotencyKey:key,keyId:appletProducerKeyRef(signed),signingKey:signed.service_signing_private_key});
-    const preview=await request.post(previewUrl,{headers:serviceHeaders(previewBody,previewUrl,`${idempotencyKey}-bot-preview`),data:canonicalJson(previewBody)});
-    expect(preview.status(),await preview.text()).toBe(200);
-    const previewOutcome=await preview.json() as Record<string,unknown>;
-    const authoringRequest = previewOutcome.authoring_request;
-    if (!authoringRequest || typeof authoringRequest !== "object") {
-      throw new Error(
-        "Bot provision preview is missing its signed authoring request",
-      );
-    }
     const authorBaseUrl = String(signed.applet_package.base_url ?? "").replace(
       /\/$/,
       "",
@@ -2616,6 +2605,27 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
         material:{inception:{did:botOperation.did,scid:botOperation.scid,versionId:botOperation.versionId,entry:botOperation.entry,didDocument:botOperation.didDocument},control_seed_b64url:botOperation.control_seed_b64url,request_id:previewBody.request_id}},
     });
     expect(material.status(), await material.text()).toBe(200);
+    const {display_name,...fields}=previewBody;
+    const configureBody={command:"configure",intent:{...fields,selection:{kind:"new_bot",display_name}}};
+    const configure=()=>request.post(configureUrl,{headers:{...authHeaders(token,"POST",configureUrl),
+      "content-type":"application/json","Idempotency-Key":idempotencyKey+"-configure"},data:canonicalJson(configureBody)});
+    const configured=await configure();
+    expect(configured.status(),await configured.text()).toBe(200);
+    const result=await configured.json();
+    expect(result.request_id).toBe(previewBody.request_id);
+    expect(result.admission_status).toBe("accepted");
+    const original=await request.post(authorBaseUrl+"/inspect/configuration-original",{data:{
+      request_id:previewBody.request_id,applet_id:signed.applet_package.applet_id}});
+    expect(original.status(),await original.text()).toBe(200);
+    const execution=await original.json();
+    expect(execution.intent).toMatchObject(configureBody.intent);
+    const authoringRequest=execution.authoring_request;
+    expect(authoringRequest.basis.request_id).toBe(previewBody.request_id);
+    if(options.exerciseAuthoringKats!==false){
+      const replay=await configure();
+      expect(replay.status(),await replay.text()).toBe(200);
+      expect(await replay.json()).toEqual(result);
+    }
     const authorRequestOptions = {
       headers: { "content-type": "application/json" },
       data: canonicalJson({ authoring_request: authoringRequest }),
@@ -2628,7 +2638,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
         );
         expect(rotateStationTrust.status()).toBe(200);
         const staleButCryptographicallyValid = await request.post(
-          `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+          `${authorBaseUrl}/inspect/verify-authoring-original`,
           authorRequestOptions,
         );
         const staleTrustBody = await staleButCryptographicallyValid.json();
@@ -2654,26 +2664,17 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
       ).target_station_id = projectDidToCoreId(alternatePrincipalDid);
       const wrongTargetProof = wrongTarget.proof as Record<string, unknown>;
       wrongTargetProof.verification_method = `${alternatePrincipalDid}#station-signing`;
-      wrongTargetProof.payload_digest = canonicalHash(
-        authoringRequestUnsigned(wrongTarget),
-      );
-      const wrongTargetBinding = authoringProofBinding(
-        wrongTargetProof,
-        "ak.applet_managed_actor_authoring_request_proof.v1",
-      );
-      wrongTargetProof.jws = detachedJws(
-        wrongTargetBinding,
-        alternatePrincipalKey.privateKey,
-      );
-      expect(
-        verifyDetachedJws(
-          String(wrongTargetProof.jws),
-          wrongTargetBinding,
-          createPublicKey(alternatePrincipalKey.privateKey),
-        ),
-      ).toBe(true);
+      const context="ak.applet_managed_actor_authoring_request_proof.v1";
+      const wrongTargetBinding=Buffer.from(context+"\n"+canonicalJson({
+        context,payload_digest:canonicalHash(authoringRequestUnsigned(wrongTarget)),
+        verification_method:wrongTargetProof.verification_method,created_at:wrongTargetProof.created_at,
+        audience_id:wrongTargetProof.audience_id,
+      }));
+      const signature=sign(null,wrongTargetBinding,alternatePrincipalKey.privateKey);
+      wrongTargetProof.signature=signature.toString("base64url");
+      expect(verify(null,wrongTargetBinding,createPublicKey(alternatePrincipalKey.privateKey),signature)).toBe(true);
       const wrongTargetResponse = await request.post(
-        `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+        `${authorBaseUrl}/inspect/verify-authoring-original`,
         {
           headers: { "content-type": "application/json" },
           data: canonicalJson({ authoring_request: wrongTarget }),
@@ -2690,7 +2691,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
       const nestedUnknownBasis = nestedUnknown.basis as Record<string, unknown>;
       nestedUnknownBasis.legacy = true;
       const nestedUnknownResponse = await request.post(
-        `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+        `${authorBaseUrl}/inspect/verify-authoring-original`,
         {
           headers: { "content-type": "application/json" },
           data: canonicalJson({ authoring_request: nestedUnknown }),
@@ -2711,7 +2712,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
         ),
       );
       const invertedWindowResponse = await request.post(
-        `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+        `${authorBaseUrl}/inspect/verify-authoring-original`,
         {
           headers: { "content-type": "application/json" },
           data: canonicalJson({ authoring_request: invertedWindow }),
@@ -2728,7 +2729,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
       (untrustedStation.proof as Record<string, unknown>).jws =
         "eyJhbGciOiJFZDI1NTE5In0..dGFtcGVyZWQ";
       const untrustedStationResponse = await request.post(
-        `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+        `${authorBaseUrl}/inspect/verify-authoring-original`,
         {
           headers: { "content-type": "application/json" },
           data: canonicalJson({ authoring_request: untrustedStation }),
@@ -2744,17 +2745,17 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
     const authoredRequests = exerciseAuthoringKats
       ? await Promise.all([
           request.post(
-            `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+            `${authorBaseUrl}/inspect/verify-authoring-original`,
             authorRequestOptions,
           ),
           request.post(
-            `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+            `${authorBaseUrl}/inspect/verify-authoring-original`,
             authorRequestOptions,
           ),
         ])
       : [
           await request.post(
-            `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+            `${authorBaseUrl}/inspect/verify-authoring-original`,
             authorRequestOptions,
           ),
         ];
@@ -2777,7 +2778,7 @@ async function provisionAppletBot(request: APIRequestContext,signed: SignedPacka
       );
       expect(reloaded.status()).toBe(200);
       const replayed = await request.post(
-        `${authorBaseUrl}/_arkret/edge/applet/managed-actors/author`,
+        `${authorBaseUrl}/inspect/verify-authoring-original`,
         {
           headers: { "content-type": "application/json" },
           data: canonicalJson({ authoring_request: authoringRequest }),
@@ -2820,7 +2821,8 @@ async function prepareAppletInstallAuthoringBasis(
   ghostAuthority?: GhostInstallAuthority,
   delegateBotMessages = false,
 ): Promise<{
-  basis: Record<string, unknown>;
+  intent: Record<string, unknown>;
+  sign: () => Record<string, unknown>;
   grantActionsById: Map<string, string[]>;
 }> {
   const actorId = await currentActorIdApi(request, token);
@@ -2845,36 +2847,21 @@ async function prepareAppletInstallAuthoringBasis(
   }
 
   const createdAt = canonicalTimestamp();
-  const registrationEvent = signedEventEnvelope({
-    actorId,
-    realmId,
-    kind: "ak.applet.registration",
-    createdAt,
-    scopeRef: effectiveScope,
-    payload: registrationPayload as Record<string, unknown>,
-  });
-  const registrationEventId = registrationEvent.event_id;
-  if (typeof registrationEventId !== "string") {
-    throw new Error(
-      "Prepared Applet registration Event has an invalid actor frontier",
-    );
-  }
-
-  const capabilityGrantEvents: Array<Record<string, unknown>> = [];
+  const grants: Array<{actions: string[]; constraints: CapabilityGrantObject["constraints"]; payload:Record<string,unknown>}> = [];
   const grantActionsById = new Map<string, string[]>();
-  for (const [offset, action] of approvedActions.entries()) {
+  for (const action of approvedActions) {
     const botMessage = delegateBotMessages && action === "ak.message.create";
     const ghost = action === "ak.realm.ghost.create" ? ghostAuthority : undefined;
     if (action === "ak.realm.ghost.create" && !ghost) {
       throw new Error("Ghost creation requires an explicit Realm admin grant and an external namespace");
     }
     const unsignedGrant: Pick<CapabilityGrantObject,
-      "schema" | "realm_id" | "issuer_id" | "subject" | "actions" |
+      "schema" | "realm_id" | "issuer_actor_id" | "subject" | "actions" |
       "resources" | "constraints" | "issued_at" | "issuer_authority_refs"
     > = {
       schema: "ak.schema.capability.v1",
       realm_id: realmId,
-      issuer_id: accountActorId(actorId),
+      issuer_actor_id: accountActorId(actorId),
       subject: serviceActorId(signed.applet_package.service_id),
       actions: [action],
       resources: [effectiveScope],
@@ -2882,7 +2869,6 @@ async function prepareAppletInstallAuthoringBasis(
         {
           constraint_kind: "authority_control",
           effect: "allow",
-          evaluation_class: "grant_local",
           max_authority_depth: botMessage ? 1 : 0,
           authority_regrant_allowed: false,
           ...(botMessage ? { allowed_managed_actor_roles: ["bot" as const] } : {}),
@@ -2891,7 +2877,6 @@ async function prepareAppletInstallAuthoringBasis(
           constraint_kind: "authority_control",
           constraint_subkind: "applet_authority",
           effect: "allow",
-          evaluation_class: "grant_local",
           applet_id: signed.applet_package.applet_id,
           executed_by: serviceActorId(signed.applet_package.service_id),
           registration_epoch: signed.applet_package.registration_epoch,
@@ -2901,7 +2886,6 @@ async function prepareAppletInstallAuthoringBasis(
           constraint_kind: "temporal",
           constraint_subkind: "window",
           effect: "allow",
-          evaluation_class: "stateless",
           not_before: createdAt,
           expires_at: canonicalTimestamp(
             new Date(Date.parse(createdAt) + 24 * 60 * 60 * 1000),
@@ -2909,36 +2893,20 @@ async function prepareAppletInstallAuthoringBasis(
         },
       ],
       issued_at: createdAt,
-      issuer_authority_refs: ghost ? [{ kind: "grant", grant_id: ghost.adminGrantId }] : [
+      issuer_authority_refs: ghostAuthority ? [{ kind: "grant", grant_id: ghostAuthority.adminGrantId }] : [
         {
           kind: "realm_root",
           realm_id: realmId,
-          authority_event_ref: realmAuthorityRootRef(undefined, realmId)!,
+          authority_event_id: realmAuthorityRootRef(undefined, realmId)!,
           authority_generation: "0",
         },
       ],
     };
-    // The grant body is closed and carries no inner proof; the Event envelope
-    // proof is the sole durable issuer signature.
-    const grant = unsignedGrant;
-    const event = signedEventEnvelope({
-      actorId,
-      realmId,
-      kind: "ak.capability.grant",
-      createdAt,
-      scopeRef: effectiveScope,
-      payload: {
-        grant,
-      },
-    });
-    const grantId = retypeEventDerivedId(String(event.event_id), "grant");
-    capabilityGrantEvents.push(event);
-    grantActionsById.set(grantId, [action]);
+    unsignedGrant.constraints?.sort(compareCanonical);
+    grants.push({actions: [action],constraints:unsignedGrant.constraints,payload:{grant:unsignedGrant}});
   }
-
-  const basis: Record<string, unknown> = {
-    schema: "ak.schema.applet_install_authoring_request_basis.v1",
-    purpose: "install_applet",
+  grants.sort((a,b)=>compareCanonical(a.payload,b.payload));
+  const common = {
     target_station_id: colandServiceId(),
     install_actor_id: accountActorId(actorId),
     applet_id: signed.applet_package.applet_id,
@@ -2957,10 +2925,45 @@ async function prepareAppletInstallAuthoringBasis(
     },
     e2ee_policy: { mls_join_allowed: false },
     widget_policy: { widget_allowed: false },
-    registration_event: registrationEvent,
-    capability_grant_events: capabilityGrantEvents,
   };
-  return { basis, grantActionsById };
+  const intent = {
+    ...common,
+    schema:"ak.schema.applet_install_intent.v1",
+    expected_registration_epoch:signed.applet_package.registration_epoch,
+    expected_commit_id:registrationPayload.expected_commit_id,
+    issued_at:createdAt,
+    authority_ref:ghostAuthority ? ghostAuthority.adminGrantId.replace(/^ak:grant:/,"ak:event:") : realmAuthorityRootRef(undefined,realmId)!,
+    capability_grants:grants.map(({actions,constraints})=>({actions,constraints})),
+  };
+  const sign=()=>{
+  const registrationEvent = signedEventEnvelope({
+    actorId,
+    realmId,
+    kind: "ak.applet.registration",
+    createdAt,
+    scopeRef: effectiveScope,
+    payload: registrationPayload as Record<string, unknown>,
+  });
+  const registrationEventId = registrationEvent.event_id;
+  if (typeof registrationEventId !== "string") {
+    throw new Error(
+      "Prepared Applet registration Event has an invalid actor frontier",
+    );
+  }
+
+    const capabilityGrantEvents = grants.map(({actions,payload})=>{
+      const event=signedEventEnvelope({actorId,realmId,kind:"ak.capability.grant",createdAt,scopeRef:effectiveScope,payload});
+      grantActionsById.set(retypeEventDerivedId(String(event.event_id),"grant"),actions);
+      return event;
+    });
+    return {...common,schema:"ak.schema.applet_install_authoring_request_basis.v1",
+      registration_event:registrationEvent,capability_grant_events:capabilityGrantEvents};
+  };
+  return {intent,sign,grantActionsById};
+}
+
+function compareCanonical(a:unknown,b:unknown):number{
+  return Buffer.compare(Buffer.from(canonicalJson(a)),Buffer.from(canonicalJson(b)));
 }
 
 function appletRegistrationPayload(
@@ -3001,7 +3004,7 @@ function appletRegistrationPayload(
         method: "did:webvh",
         version_id: operation.versionId,
         version_created_at: versionTime,
-        unversioned_refetch: false,
+        unversioned_refetch_performed: false,
       },
       accepted_signing_keys: [
         {
@@ -3021,41 +3024,17 @@ function appletRegistrationPayload(
     claimed_profiles: pkg.claimed_profiles,
     protocols: pkg.protocols,
     namespaces: pkg.namespaces,
-    receive_events: pkg.receive_events,
-    receive_signals: pkg.receive_signals,
+    events_subscribed: pkg.events_subscribed,
+    signals_subscribed: pkg.signals_subscribed,
     rate_limited: pkg.rate_limited,
     requested_scopes: pkg.requested_scopes,
     registration_epoch: pkg.registration_epoch,
     webhook_signature_policy: pkg.webhook_signature_policy,
     manifest,
     proof: pkg.proof,
-    created_at: pkg.created_at,
   };
 }
 
-function registrationManifestFromBasis(
-  basis: Record<string, unknown>,
-): Record<string, unknown> {
-  const registrationEvent = basis.registration_event as
-    | Record<string, unknown>
-    | undefined;
-  const payload = registrationEvent?.payload as
-    | Record<string, unknown>
-    | undefined;
-  const manifest = payload?.manifest as Record<string, unknown> | undefined;
-  const evidence = manifest?.registration_epoch_evidence;
-  if (
-    !manifest ||
-    !evidence ||
-    typeof evidence !== "object" ||
-    Array.isArray(evidence)
-  ) {
-    throw new Error(
-      "Prepared registration Event has no registration epoch evidence",
-    );
-  }
-  return manifest;
-}
 
 
 function requiredAppletServiceDid(signed: SignedPackage): string {
@@ -3091,17 +3070,17 @@ function installRegistrationFromResponse(
     throw new Error("The local registration fixture requires its Realm candidate");
   }
   expect(acceptedBotActorId).toEqual(botActorId(signed,realmId));
-  const capabilityGrantRefs = Array.isArray(response.capability_grant_refs)
-    ? response.capability_grant_refs.map(String)
+  const capabilityGrantRefs = Array.isArray(response.capability_grant_ids)
+    ? response.capability_grant_ids.map(String)
     : [];
   expect(new Set(capabilityGrantRefs)).toEqual(
     new Set(grantActionsById.keys()),
   );
   // applet-install-operations.schema.json#/$defs/applet_install_response_body:
-  // `registration_event_ref` is a bare EventId, not a CommittedEventRef.
+  // `registration_event_id` is a bare EventId, not a CommittedEventRef.
   expect(
-    response.registration_event_ref,
-    JSON.stringify(response.registration_event_ref),
+    response.registration_event_id,
+    JSON.stringify(response.registration_event_id),
   ).toEqual(expect.stringMatching(/^ak:event:/));
   return {
     applet_id: String(response.applet_id),
@@ -3111,7 +3090,7 @@ function installRegistrationFromResponse(
       signed.applet_package.namespaces?.handles?.[0]?.pattern ??
       signed.applet_package.applet_id,
     status: String(response.effective_status),
-    registration_event_ref: String(response.registration_event_ref),
+    registration_event_id: String(response.registration_event_id),
     capability_grants: capabilityGrantRefs.map((grantRef) => ({
       grant_ref: grantRef,
       actions: grantActionsById.get(grantRef) ?? [],
@@ -3122,26 +3101,6 @@ function installRegistrationFromResponse(
 function typedAppletId(): string {
   return typedId("operation").replace("ak:operation:", "ak:applet:");
 }
-
-function detachedJws(
-  binding: Record<string, unknown>,
-  signingKey: KeyObject,
-): string {
-  const protectedHeader = Buffer.from('{"alg":"Ed25519"}', "utf8").toString(
-    "base64url",
-  );
-  const signingInput = `${protectedHeader}.${Buffer.from(
-    canonicalJson(binding),
-    "utf8",
-  ).toString("base64url")}`;
-  const signature = sign(
-    null,
-    Buffer.from(signingInput, "utf8"),
-    signingKey,
-  ).toString("base64url");
-  return `${protectedHeader}..${signature}`;
-}
-
 
 function canonicalHash(value: unknown): string {
   return `sha256:${createHash("sha256").update(canonicalJson(value)).digest("hex")}`;
@@ -3154,38 +3113,6 @@ function authoringRequestUnsigned(
   // member; managed creation has no installation plan digest.
   const { proof: _proof, ...unsigned } = request;
   return unsigned;
-}
-
-function authoringProofBinding(
-  proof: Record<string, unknown>,
-  context: string,
-): Record<string, unknown> {
-  return {
-    context,
-    payload_digest: proof.payload_digest,
-    verification_method: proof.verification_method,
-    created_at: proof.created_at,
-    audience_id: proof.audience_id,
-  };
-}
-
-function verifyDetachedJws(
-  jws: string,
-  binding: Record<string, unknown>,
-  publicKey: KeyObject,
-): boolean {
-  const [protectedHeader, payload, signature] = jws.split(".");
-  if (!protectedHeader || payload !== "" || !signature) return false;
-  const signingInput = `${protectedHeader}.${Buffer.from(
-    canonicalJson(binding),
-    "utf8",
-  ).toString("base64url")}`;
-  return verify(
-    null,
-    Buffer.from(signingInput, "utf8"),
-    publicKey,
-    Buffer.from(signature, "base64url"),
-  );
 }
 
 function appletEventProof(

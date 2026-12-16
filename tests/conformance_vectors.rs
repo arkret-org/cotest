@@ -1016,7 +1016,6 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
     )?;
 
     let payload_a = MemberIdentityUpdatePayload {
-        realm_id: realm.clone(),
         member_id: alice.clone(),
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![],
@@ -1024,7 +1023,6 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
         expected_state_digest: None,
     };
     let payload_b = MemberIdentityUpdatePayload {
-        realm_id: realm,
         member_id: alice,
         segment: MemberIdentitySegment::MemberIdentity,
         replaces: vec![MemberIdentityReplacementRef {

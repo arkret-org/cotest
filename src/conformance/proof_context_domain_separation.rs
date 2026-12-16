@@ -6,7 +6,7 @@
 //! signature minted for one family can never be replayed onto another. This
 //! module drives that closure from three sides:
 //!
-//! 1. **Registry closure** — the four current per-family contexts exist in `registry/proof-context-
+//! 1. **Registry closure** — the two current per-family contexts exist in `registry/proof-context-
 //!    registry.json`, are bound to their own `object_family`, are pairwise distinct and are all
 //!    reachable through the shared [`ProofContextId`] vocabulary. Retired contexts resolve nowhere.
 //! 2. **Owner closure** — each family's SDK binding transcript really emits its own context. The
@@ -21,36 +21,25 @@
 //! `mimi_update_consent_request` carries its proof in the dedicated
 //! `signature` member rather than `proofs[]`, and its transcript is produced by
 //! [`MimiUpdateConsentRequestBody::signature_binding_bytes`]. It is covered by
-//! the registry and owner closures here; its wire producer lives in
-//! `src/bin/cotest-wire.rs`.
+//! the same registry, ownership and cross-family theft checks as consent requests.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, anyhow, bail};
 use arkret_models_collaboration::mimi_operations::{
-    MimiIdentifierQueryRequestBody, MimiIdentifierQueryResponseBody, MimiRequestConsentRequestBody,
+    MimiRequestConsentRequestBody, MimiUpdateConsentRequestBody,
 };
 use arkret_signatures::proof::sign_ed25519_detached_jws;
 use arkret_signatures::{PublicKeyMaterial, verify_ed25519_detached_jws_payload_proof};
-use arkret_wire::{
-    Audience, DidUrl, DomainSeparationId, Hash, PayloadProof, ProofContextId, proof_kind,
-};
+use arkret_wire::{Audience, DidUrl, DomainSeparationId, Hash, PayloadProof, ProofContextId};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
 use super::load_artifact_json;
 
-/// The four current MIMI operation families that replaced the retired over-broad
+/// The two current MIMI operation families that replaced the retired over-broad
 /// `ak.mimi_operation_proof.v1`.
 pub const MIMI_PER_FAMILY_PROOF_CONTEXTS: &[(&str, &str)] = &[
-    (
-        ProofContextId::MIMI_IDENTIFIER_QUERY_OUTCOME_PROOF_V1,
-        "mimi_identifier_query_response_body",
-    ),
-    (
-        ProofContextId::MIMI_IDENTIFIER_QUERY_REQUEST_PROOF_V1,
-        "mimi_identifier_query_request",
-    ),
     (
         ProofContextId::MIMI_REQUEST_CONSENT_REQUEST_PROOF_V1,
         "mimi_request_consent_request",
@@ -206,12 +195,7 @@ fn assert_owner_closure(
         }
     }
     for (context, _) in registered {
-        // `mimi_update_consent_request` binds through `signature_binding_bytes`
-        // and is exercised by the cotest-wire producer, so it is registered
-        // here without a matrix row.
-        if !observed.contains(*context)
-            && *context != ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1
-        {
+        if !observed.contains(*context) {
             bail!("registered per-family context `{context}` has no owning SDK transcript here");
         }
     }
@@ -385,21 +369,37 @@ fn signed_proof(
 }
 
 fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
-    let identifier_query_outcome: MimiIdentifierQueryResponseBody =
-        serde_json::from_value(json!({
-            "matches": [{
-                "identifier_commitment":
-                    "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-                "matched": true
-            }]
-        }))?;
-    let identifier_query_request: MimiIdentifierQueryRequestBody = serde_json::from_value(json!({
-        "identifiers": [{
-            "kind": "handle",
-            "identifier_commitment":
-                "sha256:1111111111111111111111111111111111111111111111111111111111111111"
-        }],
-        "requester_id": REQUESTER_ID
+    use arkret_canonical::DigestSuite;
+    use arkret_wire::{ActorId, EventId, EventKind, RealmId, ScopeRef};
+    let holder: ActorId = serde_json::from_value(
+        json!({"kind":"account","account_id":{"principal_id":"ak:did_core:web:bob.example","station_id":"ak:did_core:web:holder-station.example"}}),
+    )?;
+    let realm_id = RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x21; 32]));
+    let at = PROOF_CREATED_AT.parse()?;
+    let event = arkret_wire::test_support::raw_event_for_actor_at(
+        EventKind::ConsentReplace.as_str(),
+        ScopeRef::Realm { realm_id },
+        holder.clone(),
+        json!({"peer":{"kind":"actor","actor_id":holder},"expected_commit_id":null,"permissions":[{"consent_scope":"voice_call"}]}),
+        at,
+    )?;
+    let mut authored =
+        arkret_wire::AuthoredEvent::finalize_with_digest_suite(event, DigestSuite::Sha256)?;
+    let did = arkret_wire::Did::new("did:web:bob.example").map_err(anyhow::Error::msg)?;
+    let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
+        [37; 32],
+        did.clone(),
+        DidUrl::new(format!("{did}#device-1")).map_err(anyhow::Error::msg)?,
+    );
+    arkret_signatures::sign_event(
+        &mut authored,
+        &signer,
+        arkret_signatures::SignEventOptions::new().with_created_at(at),
+    )?;
+    let update_consent: MimiUpdateConsentRequestBody = serde_json::from_value(json!({
+    "consent_id":"ak:consent:0198ff00-0000-7000-8000-000000000001","decision":"accept","actor_id":holder,
+    "consent_event":arkret_wire::EventAdmissionSubmission::new(authored.into_event()),
+    "signature":unsigned_proof(&Hash::new(format!("sha256:{}","ab".repeat(32))).map_err(anyhow::Error::msg)?,true)?
     }))?;
     // The signed request names both identities in full; the proof issuer is
     // the complete Actor and holder_account_id is a binding field. Contract:
@@ -422,16 +422,10 @@ fn mimi_families() -> Result<Vec<FamilyUnderTest>> {
 
     Ok(vec![
         family(
-            "mimi_identifier_query_response_body",
-            ProofContextId::MIMI_IDENTIFIER_QUERY_OUTCOME_PROOF_V1,
-            identifier_query_outcome.payload_digest()?,
-            move |proof| Ok(identifier_query_outcome.proof_binding_bytes(proof)?),
-        ),
-        family(
-            "mimi_identifier_query_request",
-            ProofContextId::MIMI_IDENTIFIER_QUERY_REQUEST_PROOF_V1,
-            identifier_query_request.payload_digest()?,
-            move |proof| Ok(identifier_query_request.proof_binding_bytes(proof)?),
+            "mimi_update_consent_request",
+            ProofContextId::MIMI_UPDATE_CONSENT_REQUEST_PROOF_V1,
+            update_consent.payload_digest()?,
+            move |proof| Ok(update_consent.unsigned_signature_binding_bytes(&proof.unsigned())?),
         ),
         family(
             "mimi_request_consent_request",

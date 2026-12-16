@@ -15,15 +15,75 @@ import check_native_operation_contracts as gate
 import audit_native_operation_schemas as schema_audit
 
 
+class NativeContactAndWatchBindings(unittest.TestCase):
+    def test_signed_contact_replay_uses_the_station_and_header_key(self):
+        source = {"kind": "account", "account_id": {"principal_id": "alice", "station_id": "a"}}
+        target = {"kind": "account", "account_id": {"principal_id": "bob", "station_id": "b"}}
+        requester = {"kind": "human", "account_id": source["account_id"]}
+        recipient = {"kind": "human", "account_id": target["account_id"]}
+        request = {"kind": "current_refresh", "requester": requester, "contact_address": {"recipient": recipient},
+                   "known_version": 2, "grant_event_refs": ["grant"]}
+        direction = {"head_operation": "head", "scope_instances": ["scope"], "scope_grants": ["grant"]}
+        state = {"current_state": {"directions": [direction], "initial_identity": "first", "round_events": ["first"]}}
+        material = {**direction, "historical_intervals": ["interval"], "initial_identity": "first",
+                    "round_events": ["first"], "current_proof": {"holder": recipient, "peer": requester,
+                    "version": 2, "scope_instances": ["scope"]}}
+        digest = "sha256:" + gate.canonical_digest(request)
+        response = {"operation_kind": "current_refresh", "status": "accepted", "material": material,
+                    "control_receipt": {"request_digest": digest}}
+        op = "ak.peer.contact.command.submit.v1"
+        control = {"operation_id": op, "authenticated_actor": {"kind": "service", "service_id": "a"},
+                   "idempotency_key": json.dumps([source, "key"], sort_keys=True, separators=(",", ":")),
+                   "request_hash": digest, "response_status": 200, "response_body": response}
+        row = {"operation_id": op, "request_body": request, "response_body": response, "response_status": 200,
+               "explicit_request_headers": {"idempotency-key": "key", "source-service-id": "a", "destination-service-id": "b"}}
+        proof = {"request": request, "response": response, "wire_key": "key", "replay": response,
+                 "conflict_code": "duplicate_conflict", "conflict_status": 409,
+                 "source_actor": source, "target_actor": target, "before": state, "after": state,
+                 "after_replay": state, "source_original": state, "accepted_source": {"state": "accepted"},
+                 "accepted_target": {"state": "accepted"}, "control": control, "control_replay": control,
+                 "observations": {"exchanges": [row, copy.deepcopy(row)], "accepted_identity_material": ["a", "b"]}}
+        gate.peer_contacts(proof)
+        for identity, replacement in [("authenticated_actor", source), ("idempotency_key", "key")]:
+            changed = copy.deepcopy(proof)
+            changed["control"][identity] = replacement
+            with self.assertRaises(ValueError):
+                gate.peer_contacts(changed)
+        with self.assertRaises(ValueError):
+            gate.peer_contacts({**proof, "conflict_status": 200})
+        proof["observations"]["exchanges"][1]["explicit_request_headers"]["idempotency-key"] = "other"
+        with self.assertRaises(ValueError):
+            gate.peer_contacts(proof)
+
+    def test_watch_comes_from_the_envelope_and_never_the_payload(self):
+        selector = {"kind": "strand_watch", "strand_id": "s", "watcher_actor_id": "watcher"}
+        evidence = {"request": {"selector": selector, "stream_ref": "stream"}}
+        for index, (operation, current, value) in enumerate(
+                [("watch", "current", {"level": "all"}), ("clear", "cleared", None)]):
+            revision = {"commit_id": operation, "stream_position": index}
+            event = {"actor_id": "watcher", "event_id": operation, "payload": {"strand_id": "s"}}
+            evidence[operation] = {"event": event, "commit": {**revision, "event_id": operation}}
+            evidence[current] = {"status": "present", "effective_stream_head": {"stream_ref": "stream"},
+                                 "current_state": {"selector": selector, "revision": revision, "value": value}}
+        gate.watch_current(evidence)
+        for key in ["watch", "clear"]:
+            changed = copy.deepcopy(evidence)
+            changed[key]["event"]["payload"]["watcher_actor_id"] = "watcher"
+            with self.assertRaises(ValueError):
+                gate.watch_current(changed)
+            changed = copy.deepcopy(evidence)
+            changed[key]["event"]["actor_id"] = "another"
+            with self.assertRaises(ValueError):
+                gate.watch_current(changed)
+
+
 class NativeOperationContractGates(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # Compute the actual recursive closure once. Individual gate mutations
         # do not need to rehash every unchanged schema in the workspace.
-        gate.declarations()
-        import check_operation_closure_locks as closure
-        reference = gate.read(closure.OPERATION_LOCK)["closures"]
-        guard = patch.object(closure, "operation_closures", return_value=reference)
+        reference = gate.current_operation_closures()
+        guard = patch.object(gate, "current_operation_closures", return_value=reference)
         guard.start()
         cls.addClassCleanup(guard.stop)
 
@@ -95,7 +155,7 @@ class NativeOperationContractGates(unittest.TestCase):
                     "refresh_checkpoint": checkpoint, "consumer_count_before": 0, "consumer_count_after": 1,
                     "canonical_before": [message["committed"]], "canonical_after": [message["committed"]],
                     "binding": binding, "realm_id": "component-realm", "recipient_account": {"station_id": "component-service"}}
-        exchange = {"operation_id": "ak.open.mimi.command.notify.v1", "response_status": 200,
+        exchange = {"operation_id": "ak.peer.mimi.strand.command.notify.v1", "response_status": 200,
                     "request_body": request, "response_body": evidence["accepted"],
                     "explicit_request_headers": {"source-service-id": "component-service", "destination-service-id": "component-service",
                      "provider-id": "component-provider", "mimi-room-uri": "component-room", "signature": "component-only", "signature-input": "component-only"}}
@@ -250,17 +310,20 @@ class NativeOperationContractGates(unittest.TestCase):
         # record, package, service, or native fixture and earn no coverage.
         account={"principal_id":"component-principal","station_id":"component-source"}
         terminal={"status":"erasure_pending","account_id":account,"account_status_record_id":"component-trigger"}
-        stub={"component_only":True}
         receipt={"issuer_id":"component-source","outcome":"completed",
                  "trigger":{"kind":"account_status_record","account_status_record_id":"component-trigger"},
                  "subject":{"kind":"principal","subject_ref":account["principal_id"]},
-                 "scope":{"storage_boundary":"account_private_store","target_refs":[account["principal_id"]],"service_scope":"account_status.erasure_execution"},
+                 "scope":{"storage_boundary":"account_private_store","service_scope":"account_status.erasure_execution"},
                  "erased_classes":["account_private_state","push_routes","device_secrets","projection_rows"],
-                 "proofs":["unsigned-component-marker"],"retained_stub_digest":"sha256:"+gate.canonical_digest(stub)}
+                 "proofs":[{"verification_method":"component-only","signature":"unsigned-component-marker"}]}
         evidence={"source_id":"component-source","receiver_id":"component-receiver",
-                  "package":{"receipt":receipt,"retained_stub":stub},
+                  "package":receipt,
                   "seed":{"before":{"data":[],"backups":[],"private_events":[],"routes":[]}},
                   "completion":{"after":{}}}
+        with self.assertRaisesRegex(ValueError,"malformed proof binding"):
+            stale = copy.deepcopy(evidence)
+            stale["package"]["proofs"][0]["payload_digest"] = "retired"
+            gate.native_erasure_receipts(stale, terminal, {"exchanges":[]})
         with self.assertRaisesRegex(ValueError,"no real pre-existing data"):
             gate.native_erasure_receipts(evidence,terminal,{"exchanges":[]})
 
@@ -289,7 +352,7 @@ class NativeOperationContractGates(unittest.TestCase):
     def test_schema_audit_collects_drift_without_granting_native_credit(self):
         root = {"controller_actor_id": {"kind": "service", "service_id": "ak:did_core:web:controller.example"},
                 "controller_epoch": 0, "authority_generation": 0,
-                "authority_event_ref": "ak:event:ARwa3HDa5tnXi6LS3su6qRZWOynOrcxh4u7Cai_7EdLm"}
+                "authority_event_id": "ak:event:ARwa3HDa5tnXi6LS3su6qRZWOynOrcxh4u7Cai_7EdLm"}
         document = {"operations": [{"operation_id": "component-only",
                     "request_schema_ref": "schemas/current-state.schema.json#/$defs/realm_authority_root_value",
                     "response_schema_ref": None}]}
@@ -352,15 +415,24 @@ class NativeOperationContractGates(unittest.TestCase):
             gate.declarations(document)
 
     def test_changed_recursive_contract_requires_review(self):
-        gate.declarations()
         import check_operation_closure_locks as closure
-        import check_mock_operation_review as review
-        rows = copy.deepcopy(gate.read(closure.OPERATION_LOCK)["closures"])
-        identifier = review.read(review.REVIEW)["operations"][0]["operation_id"]
-        next(row for row in rows if row["operation_id"] == identifier)["sha256"] = "sha256:" + "0" * 64
-        with patch.object(closure, "operation_closures", return_value=rows):
-            with self.assertRaisesRegex(ValueError, "reviewed operation contract changed"):
-                gate.declarations()
+        operation = next(row for row in gate.declarations()["operations"] if row.get("request_schema_ref"))
+        reference = operation["request_schema_ref"]
+        original = closure.schema_closure
+        # The same definition can occur in the request, response and error
+        # closures. Mutate it consistently wherever that document is reached.
+        nested = next(key for key in original(reference) if key != reference)
+        replacement = closure.digest({"type": "null"})
+        self.assertNotEqual(original(reference)[nested], replacement)
+        def changed(ref):
+            resolved = dict(original(ref))
+            if nested in resolved:
+                resolved[nested] = replacement
+            return resolved
+        with patch.object(closure, "schema_closure", side_effect=changed):
+            rows = closure.operation_closures(closure.load(closure.CONTRACT))
+        changed_hash = next(row["sha256"] for row in rows if row["operation_id"] == operation["operation_id"])
+        self.assertNotEqual(operation["operation_closure_sha256"], changed_hash)
 
     def test_changed_operation_binding_and_unimplemented_case_are_rejected(self):
         for member, replacement in (("path", "/_arkret/wrong"),
@@ -469,7 +541,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         def original(kind, label, position, payload):
             return {"event":{"kind":kind,"realm_id":"component-realm","scope_ref":scope,"actor_id":actor,
                              "event_id":"component-event-"+label,"payload":payload},
-                    "commit":{"commit_id":"component-commit-"+label,"event_ref":"component-event-"+label,
+                    "commit":{"commit_id":"component-commit-"+label,"event_id":"component-event-"+label,
                               "stream_ref":scope,"stream_position":position}}
         reg = original("ak.applet.registration","registration",0,{})
         grant = original("ak.capability.grant","grant",1,{})
@@ -484,13 +556,13 @@ class AppletInstallationProofGates(unittest.TestCase):
                  "registration_event":reg["event"],"capability_grant_events":[grant["event"]]}
         request = {"applet_package":package,"authoring_request_basis":basis,"plan_digest":"component-plan"}
         install = {"install_id":"component-install","applet_id":"component-applet","service_id":"component-service",
-                   "registration_event_ref":reg["event"]["event_id"],"registration_epoch":"component-epoch",
-                   "capability_grant_refs":["component-grant"],"rejections":[]}
+                   "registration_event_id":reg["event"]["event_id"],"registration_epoch":"component-epoch",
+                   "capability_grant_ids":["component-grant"],"rejections":[]}
         def snap(status, committed):
             grant_status = "active" if status=="installed" else "revoked"
             return {"installations":[{"record":{"install_id":"component-install","status":status,"effective_scope":scope,"owner_actor_id":actor,
                         "target_station_id":"component-station","install_body_digest":"sha256:"+gate.canonical_digest(request)}}],
-                    "sources":[{"install_id":"component-install","grant_id":"component-grant","registration_event_ref":reg["event"]["event_id"],
+                    "sources":[{"install_id":"component-install","grant_id":"component-grant","registration_event_id":reg["event"]["event_id"],
                                 "realm_id":"component-realm","applet_id":"component-applet","service_id":"component-service"}],
                     "grants":[{"grant_id":"component-grant","status":grant_status,"current_commit_id":(grant if status=="installed" else revoke)["commit"]["commit_id"]}],
                     "committed":committed,"events":[x["event"] for x in committed],
@@ -516,7 +588,7 @@ class AppletInstallationProofGates(unittest.TestCase):
         def exchange(operation, body, response, status=200, headers=None):
             raw = json.dumps(body,sort_keys=True,separators=(",",":")).encode()
             h = dict(headers or {})
-            if operation=="ak.self.applet.authority.read.material.v1":
+            if operation=="ak.edge.applet.authority_material.read.resolve.v1":
                 h.update({"source-service-id":"component-service","destination-service-id":"component-station",
                           "signature-input":'sig1=();keyid="component-service#key"',"signature":"component-only-not-crypto-proof",
                           "content-digest":"sha-256=:"+base64.b64encode(hashlib.sha256(raw).digest()).decode()+":"})
@@ -524,8 +596,8 @@ class AppletInstallationProofGates(unittest.TestCase):
                               "explicit_request_headers":h,"request_json_base64url":base64.urlsafe_b64encode(raw).decode().rstrip("=")})
         exchange("ak.self.applet.install.command.preview.v1",{"authoring_request_basis":basis},{"plan":{"plan_digest":"component-plan"}})
         for status in [201,200,200]:exchange("ak.self.applet.command.install.v1",request,install,status,{"idempotency-key":"component-install-key"})
-        for name in ["active","inactive","still_inactive"]:exchange("ak.self.applet.authority.read.material.v1",evidence["material_request"],evidence[name])
-        exchange("ak.self.applet.revoke.command.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
+        for name in ["active","inactive","still_inactive"]:exchange("ak.edge.applet.authority_material.read.resolve.v1",evidence["material_request"],evidence[name])
+        exchange("ak.self.applet.revoke.read.preview.v1",evidence["revoke_preview_request"],evidence["revoke_preview"])
         for _ in range(2):exchange("ak.self.applet.command.revoke.v1",revoke_request,outcome,headers={"idempotency-key":"component-revoke-key"})
         evidence["observations"]={"exchanges":exchanges}
         # Keep each snapshot/response independent so a single mutation cannot
@@ -568,7 +640,7 @@ def push_gateway_component_fixture():
     source, other, destination, device = "component-A", "component-B", "component-G", "component-device"
     method, did = "did:key:component-gateway#receipt", "did:key:component-gateway"
     request = {"registration_id":"registration_component_0000000000","push_target_id":"component-target","device_id":device,
-               "state":"active","push_key":"component-provider-token","app_id":"org.arkret.native-push","visible_notification_opt_in":False}
+               "state":"active","push_key":"component-provider-token","app_id":"org.arkret.native-push","visible_notification_opted_in":False}
     def response(body):
         receipt = {key:body[key] for key in ("registration_id","push_target_id","device_id","state")}
         receipt.update(request_digest="sha256:"+gate.canonical_digest(body),source_station_id=source,destination_gateway_id=destination,
@@ -580,7 +652,7 @@ def push_gateway_component_fixture():
     gateway_process = {"origin":"https://127.0.0.1:1234","component":"not-a-native-process"}
     gateway = {"gateway_resolution":{"service_id":destination,"service_kind":"push_gateway",
                "method_history_evidence":{"log_entries":[copy.deepcopy(original)]},"normalized_did_document":{"did":did}},
-               "gateway_history":{"did":did,"native_history":True,"entries":[copy.deepcopy(original)]},
+               "gateway_history":{"did":did,"native_history_supported":True,"entries":[copy.deepcopy(original)]},
                "onboarded_station_resolution":{"service_id":source},"process":gateway_process}
     initial = {"gateway_registrations":[],"push_devices":[],"push_registration_handoff_intents":[],
                "canonical_events":[{"component":"event-original"}],"stream_commits":[{"component":"commit-original"}],
@@ -624,7 +696,7 @@ def push_gateway_component_fixture():
              "revoked_notify":rejected,"processes":[{"component":str(index)} for index in range(4)]+[gateway_process],
              "observations":{"issuer_bindings":[{"component":"A"},{"component":"B"}],"exchanges":[]}}
     def actual(name, operation, body, result, status=200, sender=source):
-        path = "/_arkret/edge/push/registrations/apply" if operation.endswith("apply_registration.v1") else "/_arkret/edge/push/notify"
+        path = "/_arkret/edge/push/registrations/apply" if operation == "ak.edge.push.registration.command.apply.v1" else "/_arkret/edge/push/notify"
         url = gateway_process["origin"] + path
         headers = {"host":"127.0.0.1:1234","source-service-id":sender,
                    "destination-service-id":destination,"signature":f"component-signature-{name}",
@@ -638,7 +710,7 @@ def push_gateway_component_fixture():
         if 200 <= status < 300:
             value["observations"]["exchanges"].append({"operation_id":operation,"request_body":copy.deepcopy(body),"response_body":copy.deepcopy(result),
                 "url":url,"response_status":status,"explicit_request_headers":copy.deepcopy(headers),"observed_at":ingress["received_at"]})
-    apply, wakeup = "ak.edge.push.command.apply_registration.v1", "ak.edge.push.command.notify.v1"
+    apply, wakeup = "ak.edge.push.registration.command.apply.v1", "ak.edge.push.command.notify.v1"
     actual("apply",apply,request,accepted)
     actual("replay_exchange",apply,request,accepted)
     actual("changed_exchange",apply,changed,problem,409)

@@ -39,7 +39,7 @@ foreach ($origin in @('http://127.0.0.1:41001', 'http://127.0.0.1:41002')) {
 $backendScript = Join-Path $evidence 'backend.mjs'
 [IO.File]::WriteAllText($backendScript, @'
 import http from 'node:http';
-const known = new Set(['/_arkret/find/directory/describe', '/_arkret/find/directory/search-realms', '/_arkret/find/directory/resolve-realm']);
+const known = new Set(['/_arkret/find/directory/describe', '/_arkret/find/directory/realms/search', '/_arkret/find/directory/realms/resolve']);
 http.createServer((req,res) => { res.writeHead(req.method === 'OPTIONS' ? 204 : known.has(req.url) ? 200 : 404, {'Content-Type':'application/json'}); res.end(req.method === 'OPTIONS' ? '' : '{}'); }).listen(Number(process.argv[2]), '127.0.0.1');
 '@, [Text.UTF8Encoding]::new($false))
 $oldData = $env:XDG_DATA_HOME; $oldConfig = $env:XDG_CONFIG_HOME

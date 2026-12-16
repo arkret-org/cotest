@@ -141,8 +141,7 @@ pub(in crate::conformance::recovery_transaction_faults::native) async fn run(
         .inventory_blob_ref
         .context("missing prepared inventory")?;
     let raw = client
-        .get("/_arkret/self/blob/get")
-        .query(&[("blob_ref", reference.as_str())])
+        .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
         .send()
         .await?
         .error_for_status()?
@@ -240,7 +239,7 @@ async fn rekey_group(
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
     };
     let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
-        member.mls_identity()?,
+        member.mls_identity().await?,
         &base,
         &public,
         &current,
@@ -486,7 +485,7 @@ async fn publish_root(
         step_count == 2
             && terminal["winning_commit"]["commit_id"] == json!(final_view.commit.commit_id)
             && terminal["root_refs"] == json!([root.root_ref])
-            && terminal["backup_refs"] == json!([packet.backup_id])
+            && terminal["backup_ids"] == json!([packet.backup_id])
             && terminal["remaining_old_leaf_count"] == 0
     );
 

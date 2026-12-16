@@ -66,7 +66,10 @@ pub(super) async fn run(
         let digest: arkret_wire::Hash = arkret_canonical::canonical_sha256(&request)?.parse()?;
         std::fs::write(&path, serde_json::to_vec(&digest)?)?;
         let token = cotest::harness::expect_json(
-            holder.client.post("/_arkret/self/rtc/token").json(&request),
+            holder
+                .client
+                .post("/_arkret/self/rtc/media-tokens/issue")
+                .json(&request),
             if deny {
                 reqwest::StatusCode::FORBIDDEN
             } else {

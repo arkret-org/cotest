@@ -265,7 +265,7 @@ arkret-http-client = { workspace = true }
 arkret-identifiers = { workspace = true }
 arkret-identity = { workspace = true, features = ["extension-agent", "extension-applet", "extension-contact", "extension-realm-actor", "extension-submission", "native-backup"] }
 arkret-keystore = { workspace = true }
-arkret-mls = { workspace = true, features = ["extension-call"] }
+arkret-mls = { workspace = true, features = ["extension-call", "test-utils"] }
 arkret-models-collaboration = { workspace = true }
 arkret-models-crypto = { workspace = true }
 arkret-models-discovery = { workspace = true }

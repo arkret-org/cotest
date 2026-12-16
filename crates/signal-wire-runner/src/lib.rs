@@ -10,7 +10,7 @@ use arkret::mls::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, SignalSend
 use arkret_canonical::{base64url_decode, base64url_encode};
 use arkret_signatures::{Ed25519DetachedJwsSigner, PublicKeyMaterial};
 use arkret_wire::{
-    AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, Hash, RealmId, ScopeRef, SignalClass,
+    AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, RealmId, ScopeRef, SignalClass,
     SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof, StreamCommitId,
 };
 use chrono::{Duration, TimeZone, Utc};
@@ -70,7 +70,19 @@ impl Fixture {
                 .clone()
                 .context("fixture sender device")?,
             ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&ALICE_SEED)),
-        )?;
+        )?
+        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+            template
+                .sender_actor_id
+                .as_account_id()
+                .context("fixture sender account")?
+                .clone(),
+            template
+                .sender_device_id
+                .clone()
+                .context("fixture sender device")?,
+            ALICE_SEED,
+        )?)?;
         let mut sender = alice.create_group(&template.scope_ref)?;
         sender.install_local_creator_binding(
             template.sender_actor_id.clone(),
@@ -157,25 +169,23 @@ fn template() -> Result<SignalEnvelope> {
             ciphertext: "AA".to_owned(),
         },
         proof: SignalProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: DidUrl::new(format!("did:web:alice.example#{}", device.as_str()))
                 .map_err(|error| anyhow!(error))?,
-            envelope_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
+            signature: None,
             domain: None,
             audience: None,
-            jws: "a..b".to_owned(),
+            jws: Some("a..b".to_owned()),
         },
     })
 }
 
 fn attach_proof(signal: &mut SignalEnvelope) -> Result<()> {
-    signal.proof.envelope_digest = signal.envelope_digest()?;
     let binding = signal.proof_binding_bytes()?;
     let signer = Ed25519DetachedJwsSigner::new(
         SigningKey::from_bytes(&ALICE_SEED),
         signal.proof.verification_method.as_str(),
     );
-    signal.proof.jws = signer.sign_detached_jws(&binding);
+    signal.proof.jws = Some(signer.sign_detached_jws(&binding));
     Ok(())
 }
 
@@ -352,13 +362,14 @@ pub fn run_signal_wire_clean_break() -> Result<SignalWireExecution> {
     let mut fixture = Fixture::new()?;
     let valid = fixture.seal(plaintext)?;
     let mut forged = valid.clone();
-    forged.proof.envelope_digest = forged.envelope_digest()?;
     let binding = forged.proof_binding_bytes()?;
-    forged.proof.jws = Ed25519DetachedJwsSigner::new(
-        SigningKey::from_bytes(&BOB_SEED),
-        forged.proof.verification_method.as_str(),
-    )
-    .sign_detached_jws(&binding);
+    forged.proof.jws = Some(
+        Ed25519DetachedJwsSigner::new(
+            SigningKey::from_bytes(&BOB_SEED),
+            forged.proof.verification_method.as_str(),
+        )
+        .sign_detached_jws(&binding),
+    );
     let mut sink = ConsumerSink::default();
     let mut replay = AeadNonceReplayTracker::default();
     reject_without_effect(&fixture, &forged, &mut sink, &mut replay)?;

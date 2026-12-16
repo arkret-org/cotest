@@ -206,13 +206,13 @@ fn content_context() -> Result<AttachmentContentKeyContext> {
     let original: ContentContext =
         serde_json::from_value(fixture["kat"]["content_context"].clone())?;
     let context = AttachmentContentKeyContext {
-        effective_scope: original.root_context.effective_scope,
-        genesis_event_ref: original.root_context.genesis_event_ref,
+        effective_scope: original.root_context.effective_scope.clone(),
+        genesis_event_ref: original.root_context.genesis_event_ref.clone(),
         epoch: original.root_context.epoch,
         scheme: arkret_crypto::blob_aead::SCHEME_STREAM.to_owned(),
         encryption_algorithm: arkret_crypto::blob_aead::ALG_STREAM_XCHACHA.to_owned(),
-        content_key_salt: original.content_key_salt.try_into()?,
-        producer: original.producer,
+        content_key_salt: original.content_key_salt.clone().try_into()?,
+        producer: original.producer.clone(),
     };
     context.validate()?;
     Ok(context)

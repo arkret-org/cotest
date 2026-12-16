@@ -126,7 +126,7 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
     let prepared = prepare_explicit_invite(&inviter, &holder, "Invite Create And Dispatch")
         .await
         .context("commit the directed invite create")?;
-    let invite_event_id = prepared.request.invite_event_id.clone();
+    let invite_event_id = prepared.event_id.clone();
     let invite_id = prepared.invite_id.to_string();
 
     // (1) the create is on the Realm stream behind a StreamCommit.
@@ -135,7 +135,7 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
         .await
         .context("read the committed invite create")?;
     ensure!(
-        committed["commit"]["event_ref"] == invite_event_id.as_str()
+        committed["commit"]["event_id"] == invite_event_id.as_str()
             && committed["commit"]["stream_ref"]["kind"] == "realm",
         "the invite create must be committed on its Realm stream: {committed}"
     );

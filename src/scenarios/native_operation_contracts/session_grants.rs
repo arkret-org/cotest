@@ -10,8 +10,8 @@ use serde::Serialize;
 use super::*;
 
 const SCOPE: [&str; 3] = [
-    "ak.gate.account.command.issue_session_grant.v1",
-    "ak.gate.account.command.refresh_session_grant.v1",
+    "ak.gate.account.session_grant.command.issue.v1",
+    "ak.gate.account.session_grant.command.refresh.v1",
     "ak.gate.account.command.logout.v1",
 ];
 type Deployment =

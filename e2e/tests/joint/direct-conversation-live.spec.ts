@@ -109,6 +109,8 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   let lostAccepted!: () => void;
   const lostAcceptance = new Promise<void>(resolve => { lostAccepted = resolve; });
   let originalUnit: string | undefined;
+  let originalKey: string | undefined;
+  let originalChain: string | undefined;
   const foundingIds: string[][] = [];
   let observedUnitRaw: string | undefined;
   let unchangedUnit = true;
@@ -128,12 +130,22 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       const handler = async (route: import("@playwright/test").Route) => {
         if (route.request().postDataJSON()?.unit_kind !== "direct_conversation_founding") { await route.continue(); return; }
         const raw = route.request().postData()!;
+        const key = await route.request().headerValue("Idempotency-Key");
+        expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        expect(route.request().postDataJSON()).not.toHaveProperty("idempotency_key");
         const events = ingressEvents(decodeEventIngressBody(route.request().postDataJSON()));
         if (originalUnit !== undefined) {
           expect(raw, "lost acceptance must replay the exact signed four-Event unit").toBe(originalUnit);
-          await route.continue();
+          expect(key).toBe(originalKey);
+          const replay = await route.fetch();
+          expect(replay.ok()).toBe(true);
+          const duplicate = await replay.json();
+          expect(duplicate.status).toBe("duplicate");
+          expect(canonicalJson(duplicate.commits)).toBe(originalChain);
+          await route.fulfill({ response: replay });
           return;
         }
+        originalKey = key!;
         originalUnit = raw;
         founder = page;
         const create = route.request().postDataJSON().events[0].event;
@@ -142,7 +154,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           record.intent.effective_scope.kind === "realm" && record.intent.effective_scope.realm_id === realm);
         expect(records.length, "the original Direct creator intent must precede its first network write").toBe(1);
         expect(records[0].state).toBe("genesis_intent_persisted");
-        expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson(route.request().postDataJSON()),
+        expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson({ ...route.request().postDataJSON(), idempotency_key: originalKey }),
           "the durable intent retains the exact four-Event unit").toBe(true);
         expect(records[0].intent.creator_device_id === (page === alice ? aliceSession : bobSession).user.deviceId,
           "the original accepted Device owns the creator intent").toBe(true);
@@ -153,10 +165,11 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         expect(outcome.unit_kind).toBe("direct_conversation_founding");
         expect(outcome.status).toBe("committed");
         expect(outcome.commits).toHaveLength(4);
+        originalChain = canonicalJson(outcome.commits);
         for (let i = 0; i < 4; i += 1) {
-          expect(outcome.commits[i].event_ref).toBe(events[i].event_id);
+          expect(outcome.commits[i].event_id).toBe(events[i].event_id);
           expect(outcome.commits[i].stream_position).toBe(i);
-          expect(outcome.commits[i].previous_commit_ref ?? null).toBe(i ? outcome.commits[i - 1].commit_id : null);
+          expect(outcome.commits[i].previous_commit_id ?? null).toBe(i ? outcome.commits[i - 1].commit_id : null);
           originalCommits.push(outcome.commits[i].commit_id as string);
         }
         // The Station really commits; only the browser's receipt is lost.
@@ -266,7 +279,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await expect(pending.locator(".contact-message")).toHaveCount(0);
   }
   const accepted = await respondContactArkret(request, await currentBobToken(), {
-    requestId: outcome.request_event_ref,
+    requestId: outcome.request_event_id,
     requesterId: aliceSession.user.id,
     action: "accept",
     grantedScopes: ["direct_message", "presence"],
@@ -321,9 +334,9 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     expect(unit).toHaveLength(4);
     expect(acceptedBody.commits).toHaveLength(4);
     for (let i = 0; i < 4; i += 1) {
-      expect(acceptedBody.commits[i].event_ref).toBe(unit[i].event_id);
+      expect(acceptedBody.commits[i].event_id).toBe(unit[i].event_id);
       expect(acceptedBody.commits[i].stream_position).toBe(i);
-      expect(acceptedBody.commits[i].previous_commit_ref ?? null).toBe(i ? acceptedBody.commits[i - 1].commit_id : null);
+      expect(acceptedBody.commits[i].previous_commit_id ?? null).toBe(i ? acceptedBody.commits[i - 1].commit_id : null);
     }
     expect(foundingAcceptedAt).toBeDefined();
     const acceptedAt = foundingAcceptedAt!;
@@ -635,7 +648,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       ]);
       const joinedCut = Boolean(aliceGroup && bobGroup
         && uint64Value(aliceGroup.epoch) > 0n && aliceGroup.epoch === bobGroup.epoch
-        && aliceGroup.current_mls_commit_event_ref === bobGroup.current_mls_commit_event_ref
+        && aliceGroup.current_mls_commit_event_id === bobGroup.current_mls_commit_event_id
         && aliceGroup.current_key_access_revision === aliceGroup.covered_key_access_revision
         && bobGroup.current_key_access_revision === bobGroup.covered_key_access_revision);
       expect(joinedCut, "the two Stations must expose the same covered MLS cut before exchanging messages").toBe(true);
@@ -696,7 +709,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           body: JSON.stringify({ accepted_at_source: true, peer_scan_completed: Boolean(observed),
             peer_authorization_pending: observed?.authorizationPending === true,
             peer_has_exact_commit: observed?.commits.some(commit => commit.commit_id === accepted!.commitId
-              && commit.event_ref === accepted!.eventId) === true,
+              && commit.event_id === accepted!.eventId) === true,
             peer_has_full_event: observed?.events.some(event => event.event_id === accepted!.eventId) === true }),
         });
       }
@@ -728,7 +741,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
           realmId: requireEventRealmId(author), kind: "ak.member.state",
           authorizationRef: author.authorization_ref as string, semanticRefs: author.semantic_refs as Array<Record<string, unknown>>,
           proofVerificationMethod: (author.producer_proof as { verification_method: string }).verification_method,
-          payload: { member_id: author.actor_id, membership: "leave", reason: "self_leave" },
+          payload: { member_actor_id: author.actor_id, membership: "leave", reason: "self_leave" },
         });
         const token = await currentBobToken();
         await submitSignedEventApi(request, token, event, { context: "Direct participant self leave", controlObserverToken: await currentAliceToken() });
@@ -781,7 +794,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       record.intent.effective_scope.kind === "realm" && record.intent.effective_scope.realm_id === realm);
     expect(records.length, "cold recovery retains one original Direct creator transaction").toBe(1);
     expect(records[0].state).toBe("ready");
-    expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson(JSON.parse(originalUnit!)),
+    expect(canonicalJson(records[0].intent.signed_scope_create_unit) === canonicalJson({ ...JSON.parse(originalUnit!), idempotency_key: originalKey }),
       "the ready transaction retains the original founding bytes").toBe(true);
     expect(records[0].ready_receipt.accepted_genesis_event_id).toBe(records[0].accepted_genesis.accepted.event.event_id);
     await test.info().attach("founding-acceptance-lost-cold-resume", {

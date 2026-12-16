@@ -104,12 +104,7 @@ pub(in super::super) async fn restore(
         .own_station_result_client()?
         .context("issued replacement session")?;
     let principal = source
-        .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-            request_id: arkret_wire::RequestId::new_v7_at(
-                chrono::Utc::now().timestamp_millis().try_into()?,
-            ),
-            account_id: material.owner.account.clone(),
-        })
+        .current_principal(&material.owner.account.clone())
         .await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;

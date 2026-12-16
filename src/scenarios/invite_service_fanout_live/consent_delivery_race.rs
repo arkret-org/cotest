@@ -161,24 +161,16 @@ pub(super) async fn holder_independent_invite(
     )
     .await?;
     Ok(PreparedInvite {
+        event_id: event.event_id.clone(),
         invite_id: InviteId::from_event_id(&event.event_id),
         request: SelfInviteDispatchRequestBody {
             schema: arkret_wire::SchemaId::INVITE_DELIVERY_REQUEST_V1.into(),
-            invite_event_id: event.event_id.clone(),
+            invite_id: Some(InviteId::from_event_id(&event.event_id)),
+            signed_invite_event: None,
             invite_address: InviteAddress {
                 account_id: holder.account.clone(),
-                service_resolution: ServiceResolutionCarrier::ResolutionUrl {
-                    resolution_url: format!(
-                        "https://cotest.invalid{}",
-                        arkret_models_identity::canonical_service_resolution_path(
-                            &holder.account.station_id
-                        )
-                    ),
-                },
-                route_assistance: None,
             },
             introduction_evidence: evidence,
-            idempotency_key: event.event_id.to_string(),
         },
     })
 }

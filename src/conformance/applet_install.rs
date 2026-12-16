@@ -298,7 +298,8 @@ pub fn run_applet_registration_epoch_kat_suite() -> Result<()> {
     }
 
     let mut unversioned = transcript_value.clone();
-    unversioned["service_did_document"]["method_version"]["unversioned_refetch"] = json!(true);
+    unversioned["service_did_document"]["method_version"]["unversioned_refetch_performed"] =
+        json!(true);
     if transcript_schema.is_valid(&unversioned) {
         bail!("authoritative schema accepted unversioned evidence with version_id");
     }

@@ -112,7 +112,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
             .is_some_and(|commits| commits.len() == 7),
         "baseline bootstrap must accept exactly seven Events: {bootstrap}"
     );
-    let head_path = "/_arkret/self/realm-state-snapshot/head";
+    let head_path = "/_arkret/self/realm-state-snapshots/head/resolve";
     let genesis_snapshot = expect_json(
         author.get(head_path).query(&[(
             "stream_ref",
@@ -345,7 +345,7 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
     let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshot/head")
+                .get("/_arkret/self/realm-state-snapshots/head/resolve")
                 .query(&[(
                     "stream_ref",
                     arkret_canonical::canonical::canonical_json_string(
@@ -576,7 +576,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshot/head")
+                .get("/_arkret/self/realm-state-snapshots/head/resolve")
                 .query(&[(
                     "stream_ref",
                     arkret_canonical::canonical::canonical_json_string(
@@ -696,7 +696,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     let at_head: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshot/head")
+                .get("/_arkret/self/realm-state-snapshots/head/resolve")
                 .query(&[(
                     "stream_ref",
                     arkret_canonical::canonical::canonical_json_string(
@@ -809,7 +809,7 @@ pub fn by_ref_request(
 ) -> reqwest::RequestBuilder {
     client
         .get(&format!(
-            "/_arkret/self/realm-state-snapshot/{}",
+            "/_arkret/self/realm-state-snapshots/{}",
             snapshot_id.as_str()
         ))
         .query(&[(

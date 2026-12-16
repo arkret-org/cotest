@@ -84,7 +84,7 @@ export async function submitPrincipalGenesisEntry(
   built: BuiltWebvhGenesis,
 ): Promise<void> {
   const response = await request.post(
-    `${baseUrl.replace(/\/$/, "")}/_arkret/root/identity/submit-did-operation`,
+    `${baseUrl.replace(/\/$/, "")}/_arkret/root/identity/did-operations`,
     {
       headers: { "content-type": "application/json" },
       data: canonicalJson({

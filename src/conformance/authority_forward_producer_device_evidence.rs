@@ -10,7 +10,7 @@
 //!
 //! The protocol decisions are the SDK's: `Event::account_device_producer`, the
 //! validating `PeerAuthorityForward*Request` constructors, the untagged
-//! `PeerAuthoritySubmitRequestBody` wire parser and
+//! `PeerAuthoritySubmitHttpBody` wire parser and
 //! `arkret_identity::verify_forwarded_account_device_producer`. This module adds an
 //! independent model of the two Stations around them — the account Station's
 //! live gate, fresh signing and persist-before-send ledger, and the governance
@@ -28,7 +28,8 @@ use arkret_identity::account_device_signer_evidence::verify_forwarded_account_de
 use arkret_identity::build_authenticated_webvh_service_resolution;
 use arkret_models_collaboration::authority_commit::{
     AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
-    PeerAuthorityForwardMlsRequestBody, PeerAuthoritySubmitRequestBody,
+    PeerAuthorityForwardMlsRequestBody, PeerAuthoritySubmitHttpBody,
+    PeerAuthoritySubmitRequestBody,
 };
 use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
 use arkret_models_crypto::{
@@ -47,11 +48,11 @@ use arkret_signatures::{
 use arkret_wire::{
     AccountDeviceProducer, AccountDeviceRevocationAdmissionDecision, AccountId, ActorId,
     AuthoredEvent, DeviceId, Did, DidCoreId, DidKey, DidUrl, ErrorCode, Event,
-    EventAdmissionSubmission, EventId, EventKind, Hash, NonEmptyString, RealmId, ScopeRef,
-    ServiceKind,
+    EventAdmissionSubmission, EventId, EventKind, NonEmptyString, RealmId, ScopeRef, ServiceKind,
+    SignerEvidenceRef,
 };
 use chrono::{DateTime, Duration, Utc};
-use ed25519_dalek::{Signer as _, SigningKey};
+use ed25519_dalek::SigningKey;
 use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::SeedableRng as _;
 use serde_json::{Value, json};
@@ -75,7 +76,6 @@ const PEER_REQUEST: &str =
 const LOCAL_PCR_RESOLUTION: &str =
     "local_pcr_device_authorization_and_device_generation_at_acceptance_cut";
 
-const PRINCIPAL_DID: &str = "did:webvh:z6mkfixture:alice.example";
 const AGENT_DID: &str = "did:webvh:z6mkagent:agent.example";
 const AGENT_FRAGMENT: &str = "agent-runtime-1";
 const DEVICE: &str = "ak:device:019a8500-0000-7000-8000-000000000001";
@@ -209,7 +209,8 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
         .context("the closed Forward signer evidence definition is missing")?;
     ensure!(
         schema["additionalProperties"] == false
-            && schema["required"] == json!(["device_projection_attestation", "service_resolution"]),
+            && schema["required"]
+                == json!(["device_projection_attestation", "service_resolution_index"]),
         "account-device signer evidence is no longer the closed two-member root"
     );
     let operations = load_artifact_json("schemas/authority-commit-operations.schema.json")?;
@@ -232,57 +233,82 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
         !required_somewhere(request),
         "the schema must not decide presence; the Event does"
     );
-    let mut device_forward_branches = 0;
-    let mut atomic_forward_branches = 0;
+    ensure!(
+        request["properties"]
+            .get("atomic_producer_evidence")
+            .is_none(),
+        "retired atomic producer evidence must not reappear"
+    );
+    let mut direct = false;
+    let mut forwards = std::collections::BTreeSet::new();
     for branch in request["oneOf"]
         .as_array()
-        .context("peer_submit_request_body is no longer a oneOf of branches")?
+        .context("peer_submit_request_body must use oneOf")?
     {
-        let forbids_evidence = branch
+        let forbidden = branch
             .pointer("/not/anyOf")
             .and_then(Value::as_array)
-            .is_some_and(|forbidden| {
-                forbidden
-                    .iter()
-                    .any(|item| item == &json!({"required": [EVIDENCE_MEMBER]}))
-            });
-        ensure!(!required_somewhere(branch));
-        if branch.pointer("/properties/branch/const") == Some(&json!("authority_forward")) {
-            let required = branch["required"]
-                .as_array()
-                .context("authority_forward branch has no required members")?;
-            if required.iter().any(|name| name == "atomic_submission") {
-                ensure!(
-                    forbids_evidence
-                        && required
-                            .iter()
-                            .any(|name| name == "atomic_producer_evidence"),
-                    "atomic forward must use its own producer evidence and forbid Device evidence"
-                );
-                atomic_forward_branches += 1;
-            } else {
-                ensure!(
-                    required
-                        .iter()
-                        .filter(|name| { *name == "event_submission" || *name == "mls_submission" })
-                        .count()
-                        == 1
-                        && !forbids_evidence,
-                    "Event or MLS forward must allow producer_device_evidence"
-                );
-                device_forward_branches += 1;
-            }
-        } else {
+            .context("missing branch exclusions")?;
+        let forbids = |name: &str| {
+            forbidden
+                .iter()
+                .any(|item| item == &json!({"required":[name]}))
+        };
+        let required = branch["required"]
+            .as_array()
+            .context("branch requires a payload")?;
+        if branch.pointer("/properties/submission_kind/const") != Some(&json!("authority_forward"))
+        {
             ensure!(
-                forbids_evidence,
-                "a non-forward branch admits producer_device_evidence: {}",
-                branch["properties"]["branch"]
+                forbids(EVIDENCE_MEMBER),
+                "non-forward request permits producer Device evidence"
+            );
+            continue;
+        }
+        if required
+            .iter()
+            .any(|name| name == "direct_conversation_founding_forward")
+        {
+            let properties =
+                &operations["$defs"]["direct_conversation_founding_forward"]["properties"];
+            let rows = &properties["producer_device_evidences"];
+            ensure!(
+                !direct
+                    && forbids(EVIDENCE_MEMBER)
+                    && !forbids("service_resolutions")
+                    && !forbids("endpoint_auth_bundles")
+                    && properties.get(EVIDENCE_MEMBER).is_none()
+                    && rows["type"] == "array"
+                    && rows["minItems"] == 4
+                    && rows["maxItems"] == 4
+                    && rows["items"]["$ref"] == request["properties"][EVIDENCE_MEMBER]["$ref"],
+                "Direct forwarding requires exactly four indexed Device proofs and request-level dictionaries"
+            );
+            direct = true;
+            continue;
+        }
+        let kinds = ["event_submission", "mls_submission", "atomic_submission"]
+            .into_iter()
+            .filter(|kind| required.iter().any(|name| name == kind))
+            .collect::<Vec<_>>();
+        ensure!(
+            kinds.len() == 1
+                && forwards.insert(kinds[0])
+                && !forbids(EVIDENCE_MEMBER)
+                && !forbids("service_resolutions")
+                && !forbids("endpoint_auth_bundles"),
+            "each forward payload needs its own branch admitting Producer Device evidence and dictionaries"
+        );
+        if kinds[0] == "atomic_submission" {
+            ensure!(
+                forbids("producer_agent_evidence"),
+                "atomic forward must exclude Agent evidence"
             );
         }
     }
     ensure!(
-        device_forward_branches == 2 && atomic_forward_branches == 1,
-        "authority_forward must have two Device evidence branches and one separate atomic branch"
+        direct && forwards.len() == 3,
+        "missing Device-evidence forward branch"
     );
     Ok(())
 }
@@ -494,6 +520,7 @@ fn device_gate(
 /// The typed current device authorization of one exact device.
 #[derive(Clone)]
 struct DeviceRecord {
+    endpoint: arkret_wire::EndpointAuthBundleEntry,
     account_id: AccountId,
     device_id: DeviceId,
     signing_key_did: DidKey,
@@ -517,8 +544,8 @@ impl DeviceRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ForwardStep {
-    Persisted(Hash),
-    Sent(Option<Hash>),
+    Persisted(SignerEvidenceRef),
+    Sent(Option<SignerEvidenceRef>),
 }
 
 /// Station A: the producer's account Station, forwarding to the governance
@@ -528,7 +555,11 @@ struct AccountStation<'a> {
     destination: DidCoreId,
     device: DeviceRecord,
     attestation_ttl: Duration,
-    persisted: Vec<(Hash, ForwardAccountDeviceSignerEvidence)>,
+    persisted: Vec<(
+        SignerEvidenceRef,
+        coland_storage::ForwardEvidenceArchive,
+        arkret_wire::EndpointAuthBundleEntry,
+    )>,
     steps: Vec<ForwardStep>,
 }
 
@@ -579,6 +610,7 @@ impl<'a> AccountStation<'a> {
         };
         let attestation = sign_forward_device_projection_attestation(
             ForwardDeviceProjectionAttestationCore {
+                endpoint_auth_bundle_id: Some(self.device.endpoint.endpoint_auth_bundle_id.clone()),
                 account_id: self.device.account_id.clone(),
                 device_id: self.device.device_id.clone(),
                 device_signing_key_did: self.device.signing_key_did.clone(),
@@ -601,39 +633,57 @@ impl<'a> AccountStation<'a> {
         )?;
         let evidence = ForwardAccountDeviceSignerEvidence {
             device_projection_attestation: attestation,
-            service_resolution: self.keys.resolution()?,
+            service_resolution_index: 0,
         };
-        let reference = evidence_digest(&evidence)?;
-        self.persisted.push((reference.clone(), evidence.clone()));
+        let resolutions = vec![self.keys.resolution()?];
+        let reference = evidence_digest(&evidence, &resolutions)?;
+        verify_user_anchor(
+            &evidence,
+            std::slice::from_ref(&self.device.endpoint),
+            attempt_at,
+        )?;
+        self.persisted.push((
+            reference.clone(),
+            coland_storage::ForwardEvidenceArchive {
+                evidence: evidence.clone(),
+                service_resolutions: resolutions,
+            },
+            self.device.endpoint.clone(),
+        ));
         self.steps.push(ForwardStep::Persisted(reference));
         Ok(Some(evidence))
     }
 
     fn send(&mut self, request: PeerAuthoritySubmitRequestBody) -> Result<Value> {
         let reference = match &request {
-            PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(request) => {
-                request.producer_device_evidence.as_ref()
-            }
-            PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request) => {
-                request.producer_device_evidence.as_ref()
-            }
+            PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(request) => request
+                .producer_device_evidence
+                .as_ref()
+                .map(|e| evidence_digest(e, &request.service_resolutions)),
+            PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request) => request
+                .producer_device_evidence
+                .as_ref()
+                .map(|e| evidence_digest(e, &request.service_resolutions)),
             _ => bail!("the account Station only sends authority_forward"),
         }
-        .map(evidence_digest)
         .transpose()?;
         self.steps.push(ForwardStep::Sent(reference));
-        Ok(serde_json::to_value(request)?)
+        Ok(serde_json::to_value(request.http_body())?)
     }
 
     fn forward_event(&mut self, event: Event, attempt_at: DateTime<Utc>) -> Result<Value> {
-        let unsigned = event_forward_body(&event, None)?;
+        let unsigned = event_forward_body(&event, None, &self.device.endpoint)?;
         let evidence = self.fresh_evidence(&event, attempt_at, &unsigned)?;
-        let request = PeerAuthorityForwardEventRequestBody::new(
+        let mut request = PeerAuthorityForwardEventRequestBody::new(
             EventAdmissionSubmission::new(event),
             None,
             None,
             evidence,
+            vec![self.keys.resolution()?],
         )?;
+        request
+            .endpoint_auth_bundles
+            .push(self.device.endpoint.clone());
         self.send(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
             request,
         ))
@@ -645,11 +695,19 @@ impl<'a> AccountStation<'a> {
         material: arkret_models_collaboration::authority_commit::MlsGroupStateMaterial,
         attempt_at: DateTime<Utc>,
     ) -> Result<Value> {
-        let unsigned = json!({"branch":"authority_forward", "mls_submission": &submission,
+        let unsigned = json!({"endpoint_auth_bundles": [&self.device.endpoint],"submission_kind":"authority_forward", "mls_submission": &submission,
             "mls_group_state_material": &material});
         let evidence = self.fresh_evidence(&submission.commit_event, attempt_at, &unsigned)?;
-        let request =
-            PeerAuthorityForwardMlsRequestBody::new(submission, material, None, evidence)?;
+        let mut request = PeerAuthorityForwardMlsRequestBody::new(
+            submission,
+            material,
+            None,
+            evidence,
+            vec![self.keys.resolution()?],
+        )?;
+        request
+            .endpoint_auth_bundles
+            .push(self.device.endpoint.clone());
         self.send(PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request))
     }
 }
@@ -673,7 +731,11 @@ impl ResolutionSource {
 struct AcceptanceTransaction {
     event_id: EventId,
     resolution: ResolutionSource,
-    retained_evidence: Option<(Hash, ForwardAccountDeviceSignerEvidence)>,
+    retained_evidence: Option<(
+        SignerEvidenceRef,
+        coland_storage::ForwardEvidenceArchive,
+        arkret_wire::EndpointAuthBundleEntry,
+    )>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -757,25 +819,33 @@ impl GovernanceStation {
         source: &DidCoreId,
         now: DateTime<Utc>,
     ) -> Result<Admission> {
-        let request: PeerAuthoritySubmitRequestBody = serde_json::from_value(body.clone())
+        let request: PeerAuthoritySubmitHttpBody = serde_json::from_value(body.clone())
             .map_err(|_| rejected(RejectedBy::Schema, ErrorCode::SchemaViolation))?;
-        let (event, evidence) = match &request {
+        let key = body
+            .get("mls_submission")
+            .map(|_| -> Result<_> { Ok(arkret_wire::UuidV7::new(MLS_IDEMPOTENCY_KEY.parse()?)?) })
+            .transpose()?;
+        let request = request.into_submission(key).map_err(|e| {
+            rejected(
+                RejectedBy::GovernanceStation,
+                e.error_code().unwrap_or(ErrorCode::SchemaViolation),
+            )
+        })?;
+        let (event, evidence, resolutions, bundles) = match &request {
             PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(request) => (
                 &request.event_submission.event,
                 request.producer_device_evidence.as_ref(),
+                &request.service_resolutions,
+                &request.endpoint_auth_bundles,
             ),
             PeerAuthoritySubmitRequestBody::AuthorityForwardMls(request) => (
                 &request.mls_submission.commit_event,
                 request.producer_device_evidence.as_ref(),
+                &request.service_resolutions,
+                &request.endpoint_auth_bundles,
             ),
             _ => bail!("the governance model admits authority_forward only"),
         };
-        request.validate().map_err(|error| {
-            rejected(
-                RejectedBy::GovernanceStation,
-                error.error_code().unwrap_or(ErrorCode::SchemaViolation),
-            )
-        })?;
         // An exact duplicate returns its original outcome before evidence
         // freshness is looked at.
         if let Some(index) = self.original(&event.event_id) {
@@ -786,7 +856,7 @@ impl GovernanceStation {
         let body_digest =
             arkret_models_collaboration::authority_commit::authority_forward_body_digest(body)?;
         match verify_forwarded_account_device_producer(
-            evidence,
+            (evidence, resolutions),
             event,
             source,
             &self.station_id,
@@ -805,12 +875,23 @@ impl GovernanceStation {
                 return Err(rejected(RejectedBy::GovernanceStation, code));
             }
         }
-        let reference = evidence_digest(evidence)?;
-        ensure!(evidence_digest(evidence)? == reference);
+        verify_user_anchor(evidence, bundles, now)
+            .map_err(|_| rejected(RejectedBy::GovernanceStation, ErrorCode::SignatureInvalid))?;
+        let reference = evidence_digest(evidence, resolutions)?;
+        let [entry] = bundles.as_slice() else {
+            bail!("missing user endpoint archive")
+        };
         self.transactions.push(AcceptanceTransaction {
             event_id: event.event_id.clone(),
             resolution: ResolutionSource::ForwardedEvidence,
-            retained_evidence: Some((reference, evidence.clone())),
+            retained_evidence: Some((
+                reference,
+                coland_storage::ForwardEvidenceArchive {
+                    evidence: evidence.clone(),
+                    service_resolutions: resolutions.clone(),
+                },
+                entry.clone(),
+            )),
         });
         Ok(Admission::Committed(self.transactions.len() - 1))
     }
@@ -851,6 +932,9 @@ struct Setup {
 }
 
 struct World {
+    principal_did: String,
+    endpoint: arkret_wire::EndpointAuthBundleEntry,
+    genesis: arkret_wire::PcrGenesisUnit,
     setup: Setup,
     station_a: StationKeys,
     station_b: StationKeys,
@@ -887,13 +971,35 @@ impl World {
         let station_a = StationKeys::register(0xa1, "station-a.example", registered_at)?;
         let station_b = StationKeys::register(0xb2, "station-b.example", registered_at)?;
         let station_c = StationKeys::register(0xc3, "station-c.example", registered_at)?;
-        let account = AccountId::new(
-            arkret_wire::project_did_to_core_id(&Did::new(PRINCIPAL_DID)?)?,
-            station_a.service_id.clone(),
-        );
+        let fixture = arkret_test_kit::pcr_genesis::HumanPcrOriginalsFixture::webvh(
+            arkret_test_kit::pcr_genesis::HumanPcrFixtureInput {
+                station_id: &station_a.service_id,
+                endpoint: &"https://alice.example/".parse()?,
+                root_seed: [0x53; 32],
+                next_root_seed: [0x54; 32],
+                device_seed: DEVICE_SEED,
+                device_hpke_private_key: [0x55; 32],
+                device_id: DeviceId::new(DEVICE)?,
+                genesis_salt: arkret_wire::GenesisSalt::new(
+                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                )?,
+                created_at: setup.window.not_before,
+            },
+        )?;
+        let principal_did = fixture
+            .device_verification_method
+            .as_str()
+            .split_once('#')
+            .context("missing device fragment")?
+            .0
+            .to_owned();
+        let account = fixture.account;
         let realm_id =
             RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x41; 32]));
         Ok(Self {
+            principal_did,
+            endpoint: fixture.endpoint_auth_bundle,
+            genesis: fixture.unit,
             setup,
             station_a,
             station_b,
@@ -909,44 +1015,11 @@ impl World {
         &self,
         public: &[u8; 32],
     ) -> Result<arkret_wire::CommittedEventFullView> {
-        let genesis_ref = EventId::from_digest(DigestSuite::Sha256, [0x61; 32]);
+        let genesis_ref = self.genesis.events[0].event_id.clone();
         let pcr = RealmId::from_event_id(&genesis_ref);
         ensure!(pcr != self.realm_id);
-        let at = self.station_a.registered_at + Duration::seconds(30);
-        let mut payload: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
-            serde_json::from_value(json!({
-                "device_id": DEVICE,
-                "device_public_key_did": format!("did:key:{}", arkret_canonical::ed25519_pubkey_to_did_key_multibase(public)),
-                "hpke_key": "hpke-forward-fixture",
-                "algorithms": ["Ed25519", "HPKE-X25519-HKDF-SHA256-AES128GCM"],
-                "device_key_algorithm": "Ed25519",
-                "authorized_by": self.account.principal_id,
-                "not_before": arkret_canonical::format_timestamp_canonical(self.setup.window.not_before),
-                "expires_at": self.setup.window.expires_at.map(arkret_canonical::format_timestamp_canonical),
-                "authorization_binding_kind": "registration_anchor",
-                "authorized_generation_ref": 1,
-                "device_signature": "c2lnbmF0dXJl"
-            }))?;
-        let possession = SigningKey::from_bytes(&DEVICE_SEED)
-            .sign(&payload.device_possession_signature_input(&self.account)?);
-        payload.device_signature = serde_json::from_value(json!(
-            arkret_canonical::base64url_encode(possession.to_bytes())
-        ))?;
-        arkret_signatures::verify_device_authorize_possession(&payload, &self.account)?;
-        let event = sign(
-            arkret_wire::test_support::raw_event_for_actor_at(
-                EventKind::DeviceAuthorize.as_str(),
-                ScopeRef::Realm {
-                    realm_id: pcr.clone(),
-                },
-                ActorId::account(self.account.clone()),
-                serde_json::to_value(payload)?,
-                at,
-            )?,
-            &format!("{PRINCIPAL_DID}#{DEVICE}"),
-            DEVICE_SEED,
-            at,
-        )?;
+        let event = self.genesis.founding_authorize().clone();
+        let at = event.created_at;
         verify_producer_proof(
             &event,
             &DidKey::new(format!(
@@ -955,41 +1028,50 @@ impl World {
             ))
             .map_err(|error| anyhow!("{error}"))?,
         )?;
-        let body = json!({
-            "realm_id": pcr, "stream_ref": arkret_wire::StreamRef::Realm { realm_id: pcr.clone() },
-            "stream_position": 1, "previous_commit_ref": arkret_wire::StreamCommitId::from_digest([0x62; 32]),
-            "event_ref": event.event_id, "governance_generation": "0",
-            "authority_ref": genesis_ref, "committed_at": arkret_canonical::format_timestamp_canonical(at + Duration::seconds(1)),
-        });
-        let commit_id = arkret_wire::StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
-            &arkret_canonical::canonical_json_bytes(&body)?,
-        ));
-        let mut body = body;
-        body["commit_id"] = json!(commit_id);
-        let signature = arkret_signatures::detached_object::sign_detached_object(
-            &body,
-            arkret_wire::DetachedSignatureContext::StreamCommit,
-            self.station_a.method.clone(),
-            at + Duration::seconds(1),
-            &self.station_a.signing_key,
-        )?;
-        arkret_signatures::detached_object::verify_detached_object_signature(
-            &signature,
-            &body,
-            arkret_wire::DetachedSignatureContext::StreamCommit,
-            &PublicKeyMaterial::Ed25519Raw {
-                bytes: self
-                    .station_a
-                    .signing_key
-                    .verifying_key()
-                    .to_bytes()
-                    .to_vec(),
-            },
-        )?;
-        let mut value = body;
-        value["signature"] = serde_json::to_value(signature)?;
-        let commit: arkret_wire::StreamCommit = serde_json::from_value(value)?;
-        commit.validate_content_address()?;
+        let signed_commit = |event_id: &EventId,
+                             position: u64,
+                             previous: Option<&arkret_wire::StreamCommitId>|
+         -> Result<arkret_wire::StreamCommit> {
+            let body = json!({
+                "stream_ref": arkret_wire::StreamRef::Realm { realm_id: pcr.clone() },
+                "stream_position": position, "previous_commit_id": previous,
+                "event_id": event_id, "governance_generation": "0",
+                "authority_ref": genesis_ref, "committed_at": arkret_canonical::format_timestamp_canonical(at + Duration::seconds(1)),
+            });
+            let commit_id = arkret_wire::StreamCommitId::from_digest(
+                arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&body)?),
+            );
+            let mut body = body;
+            body["commit_id"] = json!(commit_id);
+            let signature = arkret_signatures::detached_object::sign_detached_object(
+                &body,
+                arkret_wire::DetachedSignatureContext::StreamCommit,
+                self.station_a.method.clone(),
+                at + Duration::seconds(1),
+                &self.station_a.signing_key,
+            )?;
+            arkret_signatures::detached_object::verify_detached_object_signature(
+                &signature,
+                &body,
+                arkret_wire::DetachedSignatureContext::StreamCommit,
+                &PublicKeyMaterial::Ed25519Raw {
+                    bytes: self
+                        .station_a
+                        .signing_key
+                        .verifying_key()
+                        .to_bytes()
+                        .to_vec(),
+                },
+            )?;
+            let mut value = body;
+            value["signature"] = serde_json::to_value(signature)?;
+            let commit: arkret_wire::StreamCommit = serde_json::from_value(value)?;
+            commit.validate_content_address()?;
+            Ok(commit)
+        };
+        let genesis = signed_commit(&genesis_ref, 0, None)?;
+        let commit = signed_commit(&event.event_id, 1, Some(&genesis.commit_id))?;
+        commit.validate_successor_of(&genesis)?;
         Ok(arkret_wire::CommittedEventFullView { event, commit })
     }
 
@@ -999,6 +1081,7 @@ impl World {
             .to_bytes();
         let original = self.original_device_authorization(&public)?;
         Ok(DeviceRecord {
+            endpoint: self.endpoint.clone(),
             account_id: self.account.clone(),
             device_id: DeviceId::new(DEVICE)?,
             signing_key_did: DidKey::new(format!(
@@ -1006,7 +1089,10 @@ impl World {
                 arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public)
             ))
             .map_err(|error| anyhow!("{error}"))?,
-            hpke_key: NonEmptyString::new("hpke-forward-fixture").map_err(anyhow::Error::msg)?,
+            hpke_key: NonEmptyString::new(arkret_crypto::identity_root::x25519_public_multikey(
+                &arkret_crypto::hpke::x25519_public_key(&[0x55; 32])?,
+            ))
+            .map_err(anyhow::Error::msg)?,
             authorize_event_id: original.event.event_id.clone(),
             original,
             generation: 1,
@@ -1052,7 +1138,7 @@ impl World {
             "ak.capability.grant" => json!({
                 "grant": {
                     "schema": "ak.schema.capability.v1",
-                    "issuer_id": ActorId::account(self.account.clone()),
+                    "issuer_actor_id": ActorId::account(self.account.clone()),
                     "subject": ActorId::account(AccountId::new(
                         DidCoreId::new("ak:did_core:webvh:z6mkcarol")?,
                         self.station_a.service_id.clone(),
@@ -1064,7 +1150,7 @@ impl World {
                 },
             }),
             "ak.mls.commit" => json!({
-                "base_group_state_ref": EventId::from_digest(DigestSuite::Sha256, [0x42; 32]),
+                "base_group_state_event_id": EventId::from_digest(DigestSuite::Sha256, [0x42; 32]),
                 "previous_epoch": "1",
                 "next_epoch": "2",
                 "covers_key_access_revision": "1",
@@ -1098,7 +1184,7 @@ impl World {
         self.signed_event(
             kind,
             ActorId::account(self.account.clone()),
-            &format!("{PRINCIPAL_DID}#{DEVICE}"),
+            &format!("{}#{DEVICE}", self.principal_did),
             DEVICE_SEED,
             created_at,
         )
@@ -1194,9 +1280,12 @@ fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
 fn event_forward_body(
     event: &Event,
     material: Option<arkret_models_collaboration::authority_commit::MlsGroupStateMaterial>,
+    endpoint: &arkret_wire::EndpointAuthBundleEntry,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
         PeerAuthorityForwardEventRequestBody {
+            endpoint_auth_bundles: vec![endpoint.clone()],
+            service_resolutions: vec![],
             content_backup_sources: None,
 
             branch: AuthorityForwardBranch::AuthorityForward,
@@ -1210,8 +1299,23 @@ fn event_forward_body(
     )?)
 }
 
-fn evidence_digest(evidence: &ForwardAccountDeviceSignerEvidence) -> arkret_wire::Result<Hash> {
-    Ok(Hash::new(arkret_canonical::canonical_sha256(evidence)?)?)
+fn evidence_digest(
+    evidence: &ForwardAccountDeviceSignerEvidence,
+    resolutions: &[AuthenticatedServiceResolution],
+) -> Result<SignerEvidenceRef> {
+    let archive = coland_storage::ForwardEvidenceArchive {
+        evidence: evidence.clone(),
+        service_resolutions: resolutions.to_vec(),
+    };
+    let original = arkret_canonical::canonical_json_bytes(&archive)?;
+    let reference = SignerEvidenceRef::new(format!(
+        "ak:signer_evidence:sha256:{}",
+        arkret_canonical::sha256_hex(original)
+    ))?;
+    ensure!(
+        coland_storage::forwarded_producer_device_evidence_ref(evidence, resolutions)? == reference
+    );
+    Ok(reference)
 }
 
 fn original_authorization(
@@ -1381,7 +1485,9 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
     };
 
     let evidence = body_evidence(&body)?;
-    let reference = evidence_digest(&evidence)?;
+    assert_forged_user_anchor_refused(world, &body, &evidence)?;
+    let resolutions = vec![world.station_a.resolution()?];
+    let reference = evidence_digest(&evidence, &resolutions)?;
     let fresh = evidence
         .device_projection_attestation
         .attestation
@@ -1394,16 +1500,20 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
             ForwardStep::Persisted(reference.clone()),
             ForwardStep::Sent(Some(reference.clone())),
         ]
-        && account.persisted[0].1 == evidence;
+        && account.persisted[0].1.evidence == evidence
+        && account.persisted[0].1.service_resolutions == resolutions
+        && account.persisted[0].2 == world.endpoint;
     let transaction = &governance.transactions[index];
     let retained_in_acceptance = transaction.event_id == event.event_id
         && transaction.resolution == ResolutionSource::ForwardedEvidence
-        && transaction
-            .retained_evidence
-            .as_ref()
-            .is_some_and(|(retained_ref, retained)| {
-                retained_ref == &reference && retained == &evidence
-            });
+        && transaction.retained_evidence.as_ref().is_some_and(
+            |(retained_ref, retained, endpoint)| {
+                retained_ref == &reference
+                    && retained.evidence == evidence
+                    && retained.service_resolutions == resolutions
+                    && endpoint == &world.endpoint
+            },
+        );
     Ok(json!({
         "decision": "accept",
         "evidence_signed_fresh_for_this_attempt": fresh,
@@ -1422,7 +1532,8 @@ fn mls_forward(world: &World) -> Result<Value> {
         actor.clone(),
         DeviceId::new(DEVICE)?,
         arkret::ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&DEVICE_SEED)),
-    )?;
+    )?
+    .with_endpoint_auth_bundle(world.endpoint.clone())?;
     let mut group = identity.create_group(&scope)?;
     let base = EventId::from_digest(DigestSuite::Sha256, [0x42; 32]);
     let binding =
@@ -1449,7 +1560,7 @@ fn mls_forward(world: &World) -> Result<Value> {
     )?;
     let commit_event = sign(
         event,
-        &format!("{PRINCIPAL_DID}#{DEVICE}"),
+        &format!("{}#{DEVICE}", world.principal_did),
         DEVICE_SEED,
         world.setup.event_created_at,
     )?;
@@ -1462,10 +1573,15 @@ fn mls_forward(world: &World) -> Result<Value> {
         idempotency_key: arkret_wire::UuidV7::new(MLS_IDEMPOTENCY_KEY.parse()?)?,
     };
     // The Commit Event's producer decides presence for the MLS branch too.
-    let missing =
-        PeerAuthorityForwardMlsRequestBody::new(submission.clone(), material.clone(), None, None)
-            .err()
-            .context("an MLS forward of a human Commit Event validated without evidence")?;
+    let missing = PeerAuthorityForwardMlsRequestBody::new(
+        submission.clone(),
+        material.clone(),
+        None,
+        None,
+        vec![],
+    )
+    .err()
+    .context("an MLS forward of a human Commit Event validated without evidence")?;
     ensure!(missing.error_code() == Some(ErrorCode::SchemaViolation));
 
     let mut account = world.account_station(LiveDeviceState::Active)?;
@@ -1563,7 +1679,8 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
             .attestation
             .attested_at
             == second_attempt_at
-            && evidence_digest(&second_evidence)? != evidence_digest(&first_evidence)?
+            && evidence_digest(&second_evidence, &[world.station_a.resolution()?])?
+                != evidence_digest(&first_evidence, &[world.station_a.resolution()?])?
             && account.persisted.len() == 2,
         "a new forwarding attempt reused cached evidence"
     );
@@ -1680,7 +1797,7 @@ fn substituted_event(world: &World, fragment: &str, seed: [u8; 32]) -> Result<Va
     let substituted = world.signed_event(
         EventKind::MemberState.as_str(),
         ActorId::account(world.account.clone()),
-        &format!("{PRINCIPAL_DID}#{fragment}"),
+        &format!("{}#{fragment}", world.principal_did),
         seed,
         world.setup.event_created_at,
     )?;
@@ -1755,6 +1872,7 @@ fn history_lacks_method(world: &World) -> Result<Value> {
         ensure!(device.covers(created_at) && device.covers(now));
         let attestation = sign_forward_device_projection_attestation(
             ForwardDeviceProjectionAttestationCore {
+                endpoint_auth_bundle_id: Some(device.endpoint.endpoint_auth_bundle_id.clone()),
                 account_id: device.account_id.clone(),
                 device_id: device.device_id.clone(),
                 device_signing_key_did: device.signing_key_did.clone(),
@@ -1769,21 +1887,23 @@ fn history_lacks_method(world: &World) -> Result<Value> {
                     &device,
                     &event,
                     &world.station_b.service_id,
-                    &event_forward_body(&event, None)?,
+                    &event_forward_body(&event, None, &device.endpoint)?,
                 )?,
             },
             world.station_a.method.clone(),
             &world.station_a.signing_key,
         )?;
-        let request = PeerAuthorityForwardEventRequestBody::new(
+        let mut request = PeerAuthorityForwardEventRequestBody::new(
             EventAdmissionSubmission::new(event),
             None,
             None,
             Some(ForwardAccountDeviceSignerEvidence {
                 device_projection_attestation: attestation,
-                service_resolution: world.station_a.resolution()?,
+                service_resolution_index: 0,
             }),
+            vec![world.station_a.resolution()?],
         )?;
+        request.endpoint_auth_bundles.push(device.endpoint.clone());
         let body = serde_json::to_value(PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
             request,
         ))?;
@@ -1814,6 +1934,7 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
         None,
         None,
         None,
+        vec![],
     );
     if event.actual_signer().as_account_id().is_some() {
         let missing_agent = without_human
@@ -1849,10 +1970,12 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
         .context("a non-Human producer accepted the Human sibling")?;
     ensure!(wrong_human.error_code() == Some(ErrorCode::SchemaViolation));
     let body = json!({
-        "branch": "authority_forward",
-        "event_submission": EventAdmissionSubmission::new(event),
-        EVIDENCE_MEMBER: honest[EVIDENCE_MEMBER].clone(),
-    });
+           "submission_kind": "authority_forward",
+           "event_submission": EventAdmissionSubmission::new(event),
+           EVIDENCE_MEMBER: honest[EVIDENCE_MEMBER].clone(),
+    "service_resolutions":honest["service_resolutions"].clone(),
+    "endpoint_auth_bundles":honest["endpoint_auth_bundles"].clone(),
+       });
     judge(world, &body, &world.station_a.service_id, world.setup.now)
 }
 
@@ -1862,6 +1985,8 @@ fn human_without_evidence(world: &World) -> Result<Value> {
         world.setup.event_created_at,
     )?;
     let body = serde_json::to_value(PeerAuthorityForwardEventRequestBody {
+        endpoint_auth_bundles: vec![],
+        service_resolutions: vec![],
         content_backup_sources: None,
 
         branch: AuthorityForwardBranch::AuthorityForward,
@@ -1880,7 +2005,7 @@ fn evidence_on_other_branch(world: &World, baseline: Value) -> Result<Value> {
     schema_valid(PEER_REQUEST, &baseline)?;
     // Positive control: without the member the baseline parses as the SDK
     // request; only the carried evidence makes it unrepresentable.
-    serde_json::from_value::<PeerAuthoritySubmitRequestBody>(baseline.clone())?;
+    serde_json::from_value::<PeerAuthoritySubmitHttpBody>(baseline.clone())?;
     let mut account = world.account_station(LiveDeviceState::Active)?;
     let honest = account.forward_event(
         world.human_event(
@@ -1903,4 +2028,93 @@ fn evidence_on_other_branch(world: &World, baseline: Value) -> Result<Value> {
         governance.durable_writes(),
         None,
     ))
+}
+
+fn verify_user_anchor(
+    evidence: &ForwardAccountDeviceSignerEvidence,
+    bundles: &[arkret_wire::EndpointAuthBundleEntry],
+    at: DateTime<Utc>,
+) -> Result<()> {
+    let core = &evidence.device_projection_attestation.attestation;
+    let [entry] = bundles else {
+        bail!("expected one original user anchor")
+    };
+    ensure!(core.endpoint_auth_bundle_id.as_ref() == Some(&entry.endpoint_auth_bundle_id));
+    let cert = &entry
+        .bundle
+        .generation_entries
+        .last()
+        .context("missing account generation")?
+        .certificate;
+    ensure!(cert.device_generation == core.authorized_generation_ref);
+    let key: [u8; 32] = arkret_canonical::base64url_decode(cert.anchor_signing_key.as_str())?
+        .try_into()
+        .map_err(|_| anyhow!("invalid anchor key length"))?;
+    ensure!(
+        core.device_signing_key_did.as_str()
+            == format!(
+                "did:key:{}",
+                arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key)
+            )
+    );
+    let hpke: [u8; 32] = arkret_canonical::base64url_decode(cert.anchor_hpke_key.as_str())?
+        .try_into()
+        .map_err(|_| anyhow!("invalid anchor hpke key length"))?;
+    ensure!(core.hpke_key.as_str() == arkret_crypto::identity_root::x25519_public_multikey(&hpke));
+    let subject = arkret_wire::EndpointSubject::HumanDevice {
+        device_id: core.device_id.clone(),
+        signing_key: cert.anchor_signing_key.clone(),
+        hpke_key: cert.anchor_hpke_key.clone(),
+        algorithms: cert.anchor_algorithms.clone(),
+    };
+    let pins = arkret_wire::EndpointAuthPins::default();
+    let verifier = arkret_identity::WebvhEndpointVerifier::new(entry, &core.account_id, at, &pins)?;
+    arkret_signatures::endpoint_auth::verify_endpoint_auth_bundle(
+        entry,
+        &core.account_id,
+        &subject,
+        at,
+        &verifier,
+    )?;
+    Ok(())
+}
+
+/// A genuine Station signature over a recomputed dictionary and digest cannot
+/// substitute for the holder's possession proof, even on a first contact.
+fn assert_forged_user_anchor_refused(
+    world: &World,
+    body: &Value,
+    evidence: &ForwardAccountDeviceSignerEvidence,
+) -> Result<()> {
+    let mut forged = world.endpoint.clone();
+    forged.bundle.generation_entries[0]
+        .certificate
+        .anchor_device_pop_signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
+            .map_err(anyhow::Error::msg)?;
+    forged.endpoint_auth_bundle_id = forged.bundle.content_id()?;
+    let mut changed = body.clone();
+    changed["endpoint_auth_bundles"] = json!([&forged]);
+    let mut core = evidence.device_projection_attestation.attestation.clone();
+    core.endpoint_auth_bundle_id = Some(forged.endpoint_auth_bundle_id);
+    core.event_authorization.forward_body_digest =
+        arkret_models_collaboration::authority_commit::authority_forward_body_digest(&changed)?;
+    let signature = sign_forward_device_projection_attestation(
+        core,
+        world.station_a.method.clone(),
+        &world.station_a.signing_key,
+    )?;
+    changed[EVIDENCE_MEMBER]["device_projection_attestation"] = serde_json::to_value(signature)?;
+    let mut governor = world.remote_governance();
+    let decision = expect_rejection(governor.admit_forward(
+        &changed,
+        &world.station_a.service_id,
+        world.setup.now,
+    ))?;
+    ensure!(
+        decision.by == RejectedBy::GovernanceStation
+            && decision.code == ErrorCode::SignatureInvalid
+            && governor.durable_writes() == 0
+    );
+    Ok(())
 }

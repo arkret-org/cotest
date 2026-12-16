@@ -2478,9 +2478,11 @@ dependencies = [
  "arkret-server",
  "arkret-signatures",
  "arkret-state",
+ "arkret-test-kit",
  "arkret-wire",
  "async-trait",
  "base64 0.23.1",
+ "chacha20poly1305 0.11.0",
  "chrono",
  "coland-domain",
  "coland-storage",
@@ -2508,6 +2510,7 @@ dependencies = [
  "url",
  "uuid",
  "webpki-roots 1.0.10",
+ "zeroize",
 ]
 
 [[package]]
@@ -3124,6 +3127,7 @@ dependencies = [
  "anyhow",
  "arkret",
  "arkret-canonical",
+ "arkret-crypto",
  "arkret-signatures",
  "arkret-wire",
  "chrono",

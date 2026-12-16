@@ -541,7 +541,7 @@ pub(super) fn build_runtime_session_request(
     scope_request: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
 ) -> Result<arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody> {
     use arkret_models_collaboration::session_grants::{
-        AgentSessionGrantProofInput, AgentSessionGrantSigningInput, SessionGrantDpopBindingProof,
+        AgentSessionGrantProofInput, AgentSessionGrantSigningInput, AgentSessionGrantTarget,
         SessionGrantRequestBody,
     };
     use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
@@ -558,8 +558,10 @@ pub(super) fn build_runtime_session_request(
             .collect(),
         authorization.clone(),
         scope_request,
-        SessionGrantDpopBindingProof {
-            proof_jwt: binding.proof_jwt,
+        AgentSessionGrantTarget {
+            holder_jkt: binding.jkt,
+            issuer_id: station.service_id().clone(),
+            canonical_target_uri: url,
         },
         AgentSessionGrantProofInput {
             challenge: random_session_challenge()?,
@@ -768,8 +770,6 @@ pub(super) async fn issue_runtime_session_outcome(
         if negative != "conflicting_intent" {
             body.proof.challenge = random_session_challenge()?;
         }
-        body.dpop_binding_proof.proof_jwt =
-            build_dpop_proof(&DpopProofRequest::new("POST", &url), key)?.proof_jwt;
         match negative {
             "conflicting_intent" => body
                 .requested_scope
@@ -1048,8 +1048,9 @@ pub(super) fn fresh_session_request(
     use base64::Engine as _;
     use ed25519_dalek::Signer as _;
     let mut body = original.clone();
-    body.dpop_binding_proof.proof_jwt =
-        build_dpop_proof(&DpopProofRequest::new("POST", url), key)?.proof_jwt;
+    let binding = build_dpop_proof(&DpopProofRequest::new("POST", url), key)?;
+    body.proof.holder_jkt = binding.jkt;
+    body.proof.canonical_target_uri = url.to_owned();
     body.proof.challenge = random_session_challenge()?;
     body.proof.issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     body.proof.expires_at = body.proof.issued_at + chrono::Duration::minutes(5);
@@ -1199,7 +1200,7 @@ pub(super) fn validate_issue_problem(problem: &arkret_wire::Problem) -> Result<(
         "universal error rule must name registered codes"
     );
     let operation = arkret_wire::ServiceOperationId::from_wire(
-        "ak.gate.account.command.issue_session_grant.v1",
+        "ak.gate.account.session_grant.command.issue.v1",
     )
     .context("canonical issue operation")?;
     let specific = operation.operation_specific_errors();

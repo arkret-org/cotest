@@ -72,7 +72,7 @@ pub(crate) async fn accepted_remote_agent(
         .verification_method;
     let request = json!({"sender_actor_id":original.actual_signer(),"sender_endpoint":{"kind":"agent_runtime","verification_method":method},
         "producer_agent_evidence":evidence,"event_submission":{"event":original}});
-    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let (status, accepted) = signed_post_from(
         governor,
         home,
@@ -85,7 +85,7 @@ pub(crate) async fn accepted_remote_agent(
     )
     .await?;
     ensure!(
-        status == StatusCode::OK && accepted["event_ref"] == json!(original.event_id),
+        status == StatusCode::OK && accepted["event_id"] == json!(original.event_id),
         "remote Agent original was refused or changed: {status} {accepted}"
     );
     let (status, replay) = signed_post_from(
@@ -270,7 +270,7 @@ pub(crate) async fn signed_post_from(
     if room.is_some() {
         covered.push(Component::Header("mimi-room-uri".into()));
     }
-    if path == "/_arkret/open/mimi/key-material" {
+    if path == "/_arkret/peer/mimi/key-material/request" {
         let claim: arkret_models_crypto::KeyPackagesClaimRequestBody =
             serde_json::from_slice(&body)?;
         for (name, value) in [
@@ -403,7 +403,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let directory = directory::read(server).await?;
     let provider = directory.directory().mimi.provider_id.as_str();
     let room = format!("{provider}/rooms/{strand}");
-    let path = format!("/_arkret/open/mimi/strands/{strand}/messages");
+    let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let original=member.client.author_event(&realm,EventKind::MessageCreate.as_str(),json!({
         "strand_id":strand,"track_name":"discussion","content":arkret::ContentBlock::text("from actual facade")
     })).await?;
@@ -487,7 +487,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     follower_body["event_submission"]["event"] = json!(follower_event);
     let (follower_status, follower_result) = signed_post(
         server,
-        &format!("/_arkret/open/mimi/strands/{follower_room_id}/messages"),
+        &format!("/_arkret/peer/mimi/strands/{follower_room_id}/messages"),
         &follower_room,
         server.service_id().as_str(),
         &follower_body,
@@ -498,7 +498,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         "follower facade refused: {follower_result}"
     );
     record(&mut admission, "follower_binding_passes_observer_guard", 1);
-    let event_ref = result["event_ref"]
+    let event_ref = result["event_id"]
         .as_str()
         .context("MIMI service Event id")?;
     let url = db.connect_url.clone();
@@ -519,7 +519,8 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     };
     let governance = arkret::MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut mls = member
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &governance)?;
     let leaf = crate::scenarios::cross_station_mls_welcome::genesis_creator_leaf_authority(
         &mut mls, &member,
@@ -530,7 +531,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let tree_ref = arkret_wire::BlobRef::from_bytes(&tree).to_string();
     let genesis=member.client.author_event(&realm,EventKind::MlsGenesis.as_str(),json!({
         "cipher_suite":crate::scenarios::mls_lifecycle_live::ACTIVE_SUITE,"group_info_ref":info_ref,"ratchet_tree_ref":tree_ref,
-        "governance_binding":governance,"creator_leaf_authority":leaf,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
+        "governance_binding":governance,"creator_leaf_authority":leaf,
     })).await?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &member.client,
@@ -594,7 +595,8 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
                 let governance =
                     arkret::MlsGovernanceBindingPayload::new(other_scope.clone(), None, 0, 0, 0)?;
                 let other = member
-                    .mls_identity()?
+                    .mls_identity()
+                    .await?
                     .create_group_with_governance_binding(&other_scope, &governance)?;
                 let (info, tree) = other.public_group_state_bytes()?;
                 Some(
@@ -661,12 +663,12 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
                 "hub_provider_id":server.service_id(),"local_provider_role":"hub","status":"accepted","mls_group_id":other_group})).await?;
             submit_and_expect_commit(&member.client, &member.account, DEVICE, &wrong).await?;
         }
-        let rejected_event=member.client.author_event(&realm,EventKind::MessageRedact.as_str(),json!({"message_id":arkret_wire::MessageId::from_event_id(&serde_json::from_value(result["event_ref"].clone())?)})).await?;
+        let rejected_event=member.client.author_event(&realm,EventKind::MessageRedact.as_str(),json!({"message_id":arkret_wire::MessageId::from_event_id(&serde_json::from_value(result["event_id"].clone())?)})).await?;
         let rejected = json!({"sender_actor_id":member.actor,"sender_endpoint":{"kind":"device","device_id":member.device},"event_submission":{"event":rejected_event},"mls_group_id":claimed_group});
         let before = counts(&db.connect_url, &realm).await?;
         let (status, result) = signed_post(
             server,
-            &format!("/_arkret/open/mimi/strands/{room_id}/messages"),
+            &format!("/_arkret/peer/mimi/strands/{room_id}/messages"),
             &addressed_room,
             server.service_id().as_str(),
             &rejected,
@@ -704,7 +706,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let result = expect_json(
         member
             .client
-            .post("/_arkret/open/mimi/consent/request")
+            .post("/_arkret/peer/mimi/consents/request")
             .canonical_json(&consent)?,
         StatusCode::UNAUTHORIZED,
     )
@@ -1055,7 +1057,6 @@ pub async fn verify_consent_identifier_exclusions(
                 .collect::<Result<Vec<_>>>()?,
             requester_id: None,
             privacy_profile: None,
-            proofs: vec![],
         };
         let response: MimiIdentifierQueryResponseBody = provider_sdk(server, provider)?
             .mimi_identifier_query(&request)

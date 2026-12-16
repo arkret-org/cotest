@@ -38,7 +38,7 @@ pub async fn identity_surface_and_receipts_work() -> Result<()> {
     let submitted = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/root/identity/submit-did-operation"))
+            .post(server.url("/_arkret/root/identity/did-operations"))
             .json(&prepared.submit_body),
         StatusCode::OK,
     )
@@ -70,14 +70,14 @@ pub async fn identity_surface_and_receipts_work() -> Result<()> {
     let log_after_submit = expect_json(
         server
             .http()
-            .get(server.url("/_arkret/root/identity/log"))
+            .get(server.url("/_arkret/root/identity/logs"))
             .query(&[("did", actor_id.as_str())]),
         StatusCode::OK,
     )
     .await?;
     assert_eq!(log_after_submit["did"], actor_id);
     assert_eq!(log_after_submit["method"], "did:webvh");
-    assert_eq!(log_after_submit["native_history"], true);
+    assert_eq!(log_after_submit["native_history_supported"], true);
     assert_eq!(log_after_submit["entries"].as_array().unwrap().len(), 1);
     assert_eq!(log_after_submit["entries"][0], prepared.log_entry);
 

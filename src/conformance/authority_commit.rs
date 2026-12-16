@@ -25,13 +25,12 @@ use arkret_state::{
 };
 use arkret_wire::{
     ActorId, AuthoritySubmitRequestBody, AuthoritySubmitResponseBody, Base64UrlString,
-    CommitStreamHead, CommittedEventRef, DetachedObjectSignature, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, DidUrl, EndpointId, Event, EventAdmissionSubmission, EventKind, Hash,
-    HistoryAccess, MlsCommitSubmission, MlsWelcomeDelivery, RealmAuthorityBundle,
-    RealmAuthorityBundleRequestBody, RealmAuthorityCurrentAssertion, RealmAuthorityHandoff,
-    RealmAuthorityTransition, RealmStateSnapshot, ReasonCode, RetentionAndHistoryFloor, ScopeRef,
-    StreamCommit, StreamCommitAuthorityRef, StreamRef, StreamScanRequestBody, UuidV7,
-    project_did_to_core_id,
+    CommitStreamHead, CommittedEventRef, DetachedObjectSignature, DetachedSignatureContext, DidUrl,
+    EndpointId, Event, EventAdmissionSubmission, EventKind, Hash, HistoryAccess,
+    MlsCommitSubmission, MlsWelcomeDelivery, RealmAuthorityBundle, RealmAuthorityBundleRequestBody,
+    RealmAuthorityCurrentAssertion, RealmAuthorityHandoff, RealmAuthorityTransition,
+    RealmStateSnapshot, ReasonCode, RetentionAndHistoryFloor, ScopeRef, StreamCommit,
+    StreamCommitAuthorityRef, StreamRef, StreamScanRequestBody, UuidV7, project_did_to_core_id,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
@@ -139,7 +138,7 @@ fn parse_independent_streams(fixture: &Value) -> Result<Vec<DeclaredStream>> {
         {
             let declared_id = required_str(commit, "commit_id")?.to_owned();
             let declared_previous = commit
-                .get("previous_commit_ref")
+                .get("previous_commit_id")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
             commits.push(DeclaredCommit {
@@ -551,7 +550,7 @@ fn verify_producer_event_carries_no_commit_ordering() -> Result<()> {
     // become legal on a producer Event.
     let commit_keys = commit_member_names()?;
     for member in &commit_keys {
-        if member == "event_ref" || member == "realm_id" {
+        if member == "event_id" || member == "realm_id" {
             continue;
         }
         ensure!(
@@ -797,7 +796,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?)?,
     ));
 
-    let handoff = RealmAuthorityHandoff {
+    let mut handoff = RealmAuthorityHandoff {
         private_state_digest: None,
         mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(Sha256::digest(b"cotest-handoff").into()),
@@ -822,6 +821,17 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?,
     };
 
+    let core = arkret_canonical::unsigned_value(
+        &handoff,
+        &[
+            "handoff_id",
+            "old_authority_signature",
+            "new_authority_acceptance_signature",
+        ],
+    )?;
+    handoff.handoff_id = RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
+        arkret_canonical::canonical_json_bytes(&core)?,
+    ));
     let realm_head = final_stream_heads
         .iter()
         .find(|head| head.stream_ref == realm_stream_ref)
@@ -852,11 +862,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
             change_commit,
             handoff: handoff.clone(),
         }],
-        current_generation: 1,
-        current_service_id: service_id(NEW_AUTHORITY_DID)?,
         current_route_record: json!({ "id": NEW_AUTHORITY_DID }),
-        realm_stream_head: realm_head,
-        bundle_issued_at: fixed_time(20),
         current_assertion,
     };
 
@@ -948,7 +954,9 @@ fn verify_join_bootstrap(fixture: &Value) -> Result<()> {
 
     // The invite-side locator cannot substitute itself for the chain's end.
     let mut inviter_claims_authority = authority.bundle.clone();
-    inviter_claims_authority.current_service_id = service_id(OLD_AUTHORITY_DID)?;
+    inviter_claims_authority
+        .current_assertion
+        .current_service_id = service_id(OLD_AUTHORITY_DID)?;
     ensure!(
         inviter_claims_authority.validate_shape().is_err(),
         "the original governance service must not remain current after a handoff"
@@ -1127,7 +1135,7 @@ fn verify_old_authority_writes_are_rejected(authority: &AuthorityFixture) -> Res
     );
 
     let accepted = StreamCommit {
-        governance_generation: authority.bundle.current_generation,
+        governance_generation: authority.bundle.current_assertion.current_generation,
         signature: authority_signature(DetachedSignatureContext::StreamCommit, NEW_AUTHORITY_DID)?,
         ..late_write
     };
@@ -1151,10 +1159,10 @@ fn commit_governance_generation_is_current(
         "commit belongs to another Realm"
     );
     ensure!(
-        commit.governance_generation == bundle.current_generation,
+        commit.governance_generation == bundle.current_assertion.current_generation,
         "commit governance generation {} is not the current generation {}",
         commit.governance_generation,
-        bundle.current_generation
+        bundle.current_assertion.current_generation
     );
     let signing_service = commit
         .signature
@@ -1164,7 +1172,7 @@ fn commit_governance_generation_is_current(
         .map(|(controller, _)| controller.to_owned())
         .ok_or_else(|| anyhow!("commit signature needs a verification method fragment"))?;
     ensure!(
-        service_id(&signing_service)? == bundle.current_service_id,
+        service_id(&signing_service)? == bundle.current_assertion.current_service_id,
         "commit was not signed by the current governance Station"
     );
     Ok(())
@@ -1187,7 +1195,7 @@ fn verify_new_generation_continues_imported_heads(authority: &AuthorityFixture) 
             stream_position: head.stream_position + 1,
             previous_commit_ref: Some(head.commit_id.clone()),
             event_ref: event.event_id.clone(),
-            governance_generation: authority.bundle.current_generation,
+            governance_generation: authority.bundle.current_assertion.current_generation,
             authority_ref: StreamCommitAuthorityRef::Handoff(authority.handoff.handoff_id.clone()),
             committed_at: fixed_time(70),
             producer_signer_fact_digest: None,

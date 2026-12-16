@@ -171,7 +171,7 @@ test.describe("key backup + restore", () => {
               (backup) =>
                 backup?.backup_kind === "secret_storage" &&
                 backup?.series_id === pointer.active_series_id &&
-                backup?.encryption?.recipient_method === "recovery_public_key",
+                backup?.encryption?.recipient_kind === "recovery_public_key",
             );
           },
           { timeout: 120_000 },

@@ -186,7 +186,8 @@ async fn genesis(
     let scope = ScopeRef::realm(realm.clone());
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = member
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     group.install_local_creator_binding(
         member.actor.clone(),
@@ -213,7 +214,6 @@ async fn genesis(
                 authorization_event_ref: member.authorize_event_id.clone(),
             },
         governance_binding: binding,
-        created_at: Utc::now(),
     };
     let mut event = member
         .client
@@ -223,12 +223,6 @@ async fn genesis(
             serde_json::to_value(payload)?,
         )
         .await?;
-    event.payload.insert(
-        "created_at".into(),
-        json!(arkret_canonical::format_timestamp_canonical(
-            event.created_at
-        )),
-    );
     sign_now(member, &mut event)?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &member.client,

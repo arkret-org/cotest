@@ -75,7 +75,6 @@ pub fn reservation(input: Value) -> Result<Value> {
             .map_err(anyhow::Error::msg)?,
         realm_id: input.event.require_realm_id()?,
         effective_scope: input.event.scope_ref.clone(),
-        mls_group_id: input.event.scope_ref.canonical_mls_group_id()?,
         governance_generation: input.governance_generation,
         base_group_state_ref: input.group.current_mls_commit_event_ref,
         previous_epoch: input.group.epoch,
@@ -116,12 +115,12 @@ pub fn commitment(input: Value) -> Result<Value> {
     };
     let mut value = MlsJoinCommitment {
         signature: placeholder,
-        reservation: input.reservation,
+        reservation_digest: Hash::new(arkret_canonical::canonical_sha256(&input.reservation)?)?,
         claim_attestation: None,
     };
     value.signature = signature(
         &seed(&input.signing_seed_b64url)?,
-        &value.reservation.committer.verification_method,
+        &input.reservation.committer.verification_method,
         &value.signing_bytes()?,
     )?;
     Ok(serde_json::to_value(value)?)
@@ -141,7 +140,7 @@ pub fn delegation(input: Value) -> Result<Value> {
     let input: DelegationInput = serde_json::from_value(input)?;
     arkret::verify_mls_join_receipt_signature(&input.receipt, &input.issuer)?;
     let now = Utc::now();
-    let r = &input.receipt.commitment.reservation;
+    let r = &input.receipt.reservation;
     r.verify_member_event(&input.event)?;
     let executor = r.committer.clone();
     let station = r.issuer_station_id.clone();

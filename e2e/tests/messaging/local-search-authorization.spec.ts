@@ -91,7 +91,7 @@ test("0540 real local search preserves native/browser source identity and withdr
     });
     const leave = signedEventEnvelope({
       actorId: flow.user.id, realmId: realms[0]!, kind: "ak.member.state",
-      payload: { member_id: accountActorId(flow.user.id), membership: "leave" },
+      payload: { member_actor_id: accountActorId(flow.user.id), membership: "leave" },
     });
     await submitSignedEventApi(request, token, leave, { context: "search target self departure" });
     await sendPlaintextMessageViaApi(request, token, realms[1]!, freshControl,

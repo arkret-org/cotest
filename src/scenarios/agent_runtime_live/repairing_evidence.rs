@@ -47,7 +47,7 @@ async fn view(
     let AgentGetResponseBody::Controller(ctrl_view) = response else {
         bail!("expected controller Agent projection");
     };
-    Ok(ctrl_view)
+    Ok(*ctrl_view)
 }
 
 fn supersedes_request(

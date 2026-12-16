@@ -15,7 +15,6 @@ use arkret_models_collaboration::governance::invite_addressing::{
     IntroductionEvidence, InviteAddress, InviteDelivery, InviteReceivePolicy,
     SelfInviteDispatchRequestBody,
 };
-use arkret_models_identity::ServiceResolutionCarrier;
 use arkret_models_identity::account::AccountDataPage;
 use arkret_wire::{AccountDataKey, InviteReceiveAction};
 use reqwest::StatusCode;
@@ -97,27 +96,21 @@ async fn dispatch_invite(
     introduction_evidence: IntroductionEvidence,
     idempotency_key: &str,
 ) -> Result<()> {
-    let service_id = arkret_identifiers::DidCoreId::new(inviter.service_id().to_owned())?;
-    // This carrier is byte-for-byte the one `invite_create_payload` commits to
-    // in the invite payload (§7 step 6 equality), so both sides read the same
-    // normalizer.
-    let service_resolution = ServiceResolutionCarrier::ResolutionUrl {
-        resolution_url: format!(
-            "https://cotest.invalid{}",
-            arkret_models_identity::canonical_service_resolution_path(&service_id)
-        ),
-    };
+    let service_id = arkret_identifiers::DidCoreId::new(invitee.service_id().to_owned())?;
     let invitee_core = arkret_identifiers::DidCoreId::new(actor_core_id(&invitee.actor)?)?;
     let delivery = SelfInviteDispatchRequestBody {
         schema: arkret_wire::SchemaId::INVITE_DELIVERY_REQUEST_V1.to_owned(),
-        invite_event_id: arkret_identifiers::EventId::new(invite_event_id.to_owned())?,
-        invite_address: InviteAddress::station(invitee_core, service_id, service_resolution),
+        invite_id: Some(arkret_wire::InviteId::from_event_id(
+            &arkret_identifiers::EventId::new(invite_event_id.to_owned())?,
+        )),
+        signed_invite_event: None,
+        invite_address: InviteAddress::station(invitee_core, service_id),
         introduction_evidence,
-        idempotency_key: idempotency_key.to_owned(),
     };
     let dispatched = expect_json(
         inviter
             .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", idempotency_key)
             .json(&delivery),
         StatusCode::OK,
     )

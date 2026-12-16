@@ -1,7 +1,7 @@
 //! Exercise the per-attempt governing result over the real C→G transport.
 use arkret_wire::{
     ApprovalContext, ApprovalSignature, ApprovalSignatureInput, ApprovalSignatureProof,
-    ApprovalSignatureProofKind, ApprovalTarget, Did, DidUrl, Hash, MlsWelcomeDelivery, UuidV7,
+    ApprovalTarget, Did, DidUrl, Hash, MlsWelcomeDelivery, UuidV7,
 };
 
 use super::*;
@@ -43,12 +43,11 @@ async fn vote(
             nonce,
         },
         proof: ApprovalSignatureProof {
-            kind: ApprovalSignatureProofKind::DetachedJws,
             verification_method: DidUrl::new(method).map_err(anyhow::Error::msg)?,
-            jws: String::new(),
+            signature: String::new(),
         },
     };
-    signature.proof.jws = signer.sign_detached_jws(
+    signature.proof.signature = signer.sign_raw_base64url(
         &arkret_signatures::approval_signature::approval_signature_signing_bytes(&signature)?,
     );
     Ok(signature)
@@ -200,7 +199,7 @@ pub(super) async fn run(
         "C did not probe G for its accepted outcome"
     );
     ensure!(
-        accepted.is_success() && body["commit"]["event_ref"] == event.event_id.as_str(),
+        accepted.is_success() && body["commit"]["event_id"] == event.event_id.as_str(),
         "supplement returned {accepted} {}",
         body.get("detail").unwrap_or(&body["status"])
     );
@@ -248,8 +247,7 @@ pub(super) async fn run(
     ]);
     let (paid, updated) = post(origin, &update).await?;
     ensure!(
-        paid.is_success()
-            && updated["commit"]["event_ref"] == update.commit_event.event_id.as_str(),
+        paid.is_success() && updated["commit"]["event_id"] == update.commit_event.event_id.as_str(),
         "no-Add supplement returned {paid} {}",
         updated["detail"]
     );

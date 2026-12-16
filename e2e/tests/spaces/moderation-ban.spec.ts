@@ -111,7 +111,7 @@ test.describe("moderation and ban", () => {
       kind: "ak.member.state",
       payload: {
         realm_id: realmId,
-        member_id: accountActorId(mallory.id),
+        member_actor_id: accountActorId(mallory.id),
         membership: "ban",
         reason: "non_moderator_attempt",
       },
@@ -136,7 +136,7 @@ test.describe("moderation and ban", () => {
       kind: "ak.member.state",
       payload: {
         realm_id: realmId,
-        member_id: accountActorId(mallory.id),
+        member_actor_id: accountActorId(mallory.id),
         membership: "ban",
         reason: "moderator_ban",
       },
@@ -240,13 +240,13 @@ test.describe("moderation and ban", () => {
       actorId: alice.id,
       realmId,
       kind: "ak.member.state",
-      payload: { realm_id: realmId, member_id: accountActorId(mallory.id), membership: "ban" },
+      payload: { realm_id: realmId, member_actor_id: accountActorId(mallory.id), membership: "ban" },
     });
     const secondBan = signedEventEnvelope({
       actorId: alice.id,
       realmId,
       kind: "ak.member.state",
-      payload: { realm_id: realmId, member_id: accountActorId(mallory.id), membership: "ban" },
+      payload: { realm_id: realmId, member_actor_id: accountActorId(mallory.id), membership: "ban" },
     });
 
     await submitSignedEventApi(request, aliceToken, firstBan, {

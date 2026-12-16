@@ -133,17 +133,17 @@ export async function provisionAgent(
     (response) => {
       const outgoing = response.request();
       return (
-        response.status() === 201 &&
+        response.status() === 200 &&
         outgoing.method() === "POST" &&
         new URL(outgoing.url()).pathname === AGENT_LIST_PATH &&
-        (outgoing.postDataJSON() as { phase?: string }).phase === "commit"
+        outgoing.postDataJSON()?.genesis_event?.event !== undefined
       );
     },
     { timeout: 180_000 },
   );
   await inkson.locator(".agent-admin-provision-button").click();
   const response = await commitResponsePromise;
-  expect(response.status()).toBe(201);
+  expect(response.status()).toBe(200);
   const body = await response.json();
   expect(body.status).toBe("complete");
   expect(body).not.toHaveProperty("pairing_code");
@@ -163,7 +163,7 @@ export async function provisionAgent(
     controller_account_id: body.controller_account_id,
     principal_control_realm_id: body.principal_control_realm_id,
     station_base_url: body.station_base_url,
-    auth_base_url: body.auth_base_url,
+    account_authority_base_url: body.account_authority_base_url,
   });
   await assertAgentPermissionOverview(inkson, agentSlug);
   return { agentId: body.agent_id };
@@ -326,7 +326,7 @@ export async function joinAgentToRealm(
     const available = actorRow(page.locator(".add-realm-agent-modal"), ".member-self-agent-row", accountActorId(agentId));
     await expect(available).toBeVisible({ timeout: 120_000 });
     const isTargetJoin = (event: SubmittedEvent) => {
-      const member = event.payload?.member_id as { kind?: string; account_id?: AccountId } | undefined;
+      const member = event.payload?.member_actor_id as { kind?: string; account_id?: AccountId } | undefined;
       return event.kind === "ak.member.state" && eventIsInRealm(event, realmId)
         && event.payload?.membership === "join" && member?.kind === "account"
         && member.account_id?.principal_id === agentId;

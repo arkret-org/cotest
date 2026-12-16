@@ -755,7 +755,7 @@ pub fn run_http_signature_freshness_boundaries_vector() -> Result<()> {
     }
     let resolved_by = required_string_array(vector, "resolved_by_operations")?;
     for operation in [
-        "ak.edge.applet.command.transaction.v1",
+        "ak.edge.applet.transaction.command.submit.v1",
         "ak.peer.keys.read.lookup.v1",
         "ak.peer.signal.command.relay.v1",
     ] {

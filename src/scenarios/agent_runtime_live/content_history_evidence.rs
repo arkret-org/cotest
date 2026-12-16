@@ -67,7 +67,7 @@ pub async fn run_agent_content_history_production()
         .filter_map(arkret::CommittedEventView::reducer_input)
         .filter(|event| {
             event.kind == arkret_wire::EventKind::MemberState
-                && event.payload["member_id"]
+                && event.payload["member_actor_id"]
                     == json!(ActorId::account(scene.deployment.account.clone()))
                 && event.payload["membership"] == "join"
         })
@@ -82,7 +82,7 @@ pub async fn run_agent_content_history_production()
             scene.realm.as_str(),
             "ak.member.state",
             json!({
-        "member_id":ActorId::account(scene.agent.agent_account.clone()),"membership":"leave"}),
+        "member_actor_id":ActorId::account(scene.agent.agent_account.clone()),"membership":"leave"}),
         )
         .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(

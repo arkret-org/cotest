@@ -71,7 +71,7 @@ pub(super) async fn handoff(
 
 struct PreparedPairing {
     public: Client,
-    staged: DevicePairingStageResponseBody,
+    staged: DevicePairingCreateResponseBody,
     target: DevicePairingTargetProof,
     approval: AccountDevicePairRequestBody,
     account: arkret_wire::AccountId,
@@ -108,28 +108,21 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .build()?;
     let mut client_nonce = [0u8; 32];
     getrandom::fill(&mut client_nonce).context("obtain pairing stage nonce OS entropy")?;
-    let stage_request: DevicePairingStageRequestBody = serde_json::from_value(json!({
-        "new_device_public_key":{"kty":"OKP","kid":device_id,"algorithm":"Ed25519","key":arkret_canonical::base64url_encode(identity_key.signing_key().verifying_key().to_bytes())},
-        "client_nonce":arkret_canonical::base64url_encode(client_nonce)
-    }))?;
-    let staged = public.device_pairing_stage(&stage_request).await?;
     let pending = handoff(fixture, holder_key.clone()).await?;
-    let target: DevicePairingTargetProof = serde_json::from_value(
+    let create: DevicePairingCreateRequestBody = serde_json::from_value(
         cotest_test_support::wire::device_pairing_target_proof(json!({
-            "account_id":account,"stage_request":stage_request,"stage_outcome":staged,
+            "account_id":account,"device_id":device_id,"client_nonce":arkret_canonical::base64url_encode(client_nonce),
+            "gate_audience_uri":fixture.endpoints.coauth_base_url.trim_end_matches('/'),
             "device_signing_seed_b64url":identity_key.seed_b64url,
             "hpke_public_key_b64url":arkret_canonical::base64url_encode(hpke.backup_hpke_public_key)
         }))?,
     )?;
-    let finalized = handoff_client(fixture, &pending)?
-        .auth_finalize_device_pairing(&DevicePairingFinalizeRequestBody {
-            device_pairing_request_id: staged.device_pairing_request_id.clone(),
-            pairing_code: staged.pairing_code.clone(),
-            target_proof: target.clone(),
-        })
+    let target = create.target_proof.clone();
+    let staged = handoff_client(fixture, &pending)?
+        .device_pairing_create(&create)
         .await?;
     ensure!(
-        finalized.state == DevicePairingState::ReadyForClaim,
+        staged.state == DevicePairingState::ReadyForClaim,
         "sibling proof did not become claimable"
     );
     let token = arkret_canonical::base64url_encode(arkret_canonical::canonical_json_bytes(
@@ -154,16 +147,21 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .filter(|row| row["account_id"] == json!(account))
         .collect::<Vec<_>>();
     ensure!(generations.len() == 1, "ambiguous PCR generation");
-    let generation = generations[0]["generation_state"]["current_device_generation_ref"]
+    let generation = generations[0]["generation_state"]["current_device_generation"]
         .as_u64()
         .filter(|v| *v >= 1)
         .context("positive current PCR generation")?;
+    let gate = Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+        .allow_insecure_localhost()
+        .http_client(fixture.http.clone())
+        .auth(session_auth(fixture.client.session())?)
+        .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::device_pairing_approval(json!({
+        cotest_test_support::wire::exchange_pairing_candidate(fixture.http.clone(),&gate,&public,json!({
             "bootstrap":bootstrap,"target_proof":target,"approving_account_id":account,"approving_did":original.did,
             "approving_device_id":original.device_id,"approving_signing_seed_b64url":arkret_canonical::base64url_encode(original.device_signing_key.to_bytes()),
-            "principal_control_realm_id":original.pcr_realm_id,"authorized_generation_ref":generation
-        }))?,
+            "principal_control_realm_id":original.pcr_realm_id,"authorized_device_generation":generation
+        }),&identity_key.seed_b64url).await?,
     )?;
     Ok(PreparedPairing {
         public,

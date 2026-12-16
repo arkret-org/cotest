@@ -22,7 +22,7 @@ mod organization;
 const SCOPE: [&str; 4] = [
     "ak.peer.consent.read.current.v1",
     "ak.peer.consent.command.proxy.v1",
-    "ak.peer.consent.command.publish_effects.v1",
+    "ak.peer.consent.effect.command.publish.v1",
     "ak.peer.consent.command.request.v1",
 ];
 
@@ -45,7 +45,7 @@ async fn inspect(
     response.validate_for_request(&request, 0, chrono::Utc::now())?;
     ensure!(
         response.realm_id == *org.realm()
-            && response.effective_stream_head == org.bundle.realm_stream_head
+            && response.effective_stream_head == org.bundle.current_assertion.realm_stream_head
             && matches!(response.current, ConsentCurrentReadState::NeverWritten),
         "a pending request became an invented Consent grant or another PCR"
     );
@@ -63,9 +63,9 @@ async fn inspect(
         arkret_identity::DidVerificationRelationship::AssertionMethod,
     )?;
     let key = arkret_identity::public_key_material_from_document(&document, method)?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &response.proof.jws,
+    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
         &response.signature_input()?,
+        &response.proof.signature,
         &key,
     )?;
     Ok(json!({"request":request,"response":response,"cli":cli,"governor_resolution":source}))
@@ -106,7 +106,7 @@ async fn exercise(
         expect_json(
             governor
                 .controller
-                .post("/_arkret/self/consent/request")
+                .post("/_arkret/self/consents/request")
                 .header("Idempotency-Key", &request_key)
                 .json(&request),
             reqwest::StatusCode::OK,
@@ -127,7 +127,7 @@ async fn exercise(
         expect_json(
             governor
                 .controller
-                .post("/_arkret/self/consent/request")
+                .post("/_arkret/self/consents/request")
                 .header("Idempotency-Key", &request_key)
                 .json(&request),
             reqwest::StatusCode::OK,
@@ -196,7 +196,7 @@ fn verify_transports(
         }
         let from_governor = matches!(
             exchange.operation_id.as_str(),
-            "ak.peer.consent.command.publish_effects.v1" | "ak.peer.consent.command.request.v1"
+            "ak.peer.consent.effect.command.publish.v1" | "ak.peer.consent.command.request.v1"
         );
         let (source, destination) = if from_governor { (g, h) } else { (h, g) };
         let header = |name: &str| {
@@ -231,11 +231,7 @@ fn verify_transports(
                 && target.origin() == origin.origin(),
             "peer observation changed its real source, destination or origin"
         );
-        let scenario = if exchange.operation_id.as_str() == SCOPE[0] {
-            HttpSignatureScenario::ConsentCurrentReadV1
-        } else {
-            HttpSignatureScenario::ServiceToServiceV1
-        };
+        let scenario = HttpSignatureScenario::ServiceToServiceV1;
         let required: &[&str] = if exchange.operation_id.as_str() == SCOPE[3] {
             &["content-digest", "idempotency-key"]
         } else {

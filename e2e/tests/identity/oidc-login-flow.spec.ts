@@ -51,8 +51,8 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
   const coauth = coauthBaseUrl();
   const optIn = optionalEnv("COTEST_REAL_OIDC_LOGIN");
 
-  for (const injectChallengeRateLimit of [false, true]) {
-    test(`unbound account completes Recovery Key onboarding through the real UI ${injectChallengeRateLimit ? "@identity-challenge-rate-limit" : "@identity-challenge-direct"} @onboarding-recovery-gate @onboarding-resume-gate`, async ({
+  for (const injectRegistrationRateLimit of [false, true]) {
+    test(`unbound account completes Recovery Key onboarding through the real UI ${injectRegistrationRateLimit ? "@identity-registration-rate-limit" : "@identity-registration-direct"} @onboarding-recovery-gate @onboarding-resume-gate`, async ({
       browser,
       request,
     }) => {
@@ -97,7 +97,6 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
       page.on("request", (request) => {
         const url = request.url();
         if (
-          url.includes("/_arkret/gate/account/identity-binding-challenges") ||
           url.includes("/_arkret/gate/account/register") ||
           url.includes("submit-did-operation")
         ) {
@@ -137,15 +136,15 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           .fill(recoveryKey);
 
         let interruptedRecoveryPolicyPublish = false;
-        const challengeAttempts: Array<{ body: string; at: number }> = [];
-        const challengeRetryAfterMs = 1_000;
-        await page.route("**/_arkret/gate/account/identity-binding-challenges", async (route) => {
+        const registrationAttempts: Array<{ body: string; at: number }> = [];
+        const registrationRetryAfterMs = 1_000;
+        await page.route("**/_arkret/gate/account/register", async (route) => {
           if (route.request().method() !== "POST") {
             await route.continue();
             return;
           }
-          challengeAttempts.push({ body: route.request().postData() ?? "", at: Date.now() });
-          if (injectChallengeRateLimit && challengeAttempts.length === 1) {
+          registrationAttempts.push({ body: route.request().postData() ?? "", at: Date.now() });
+          if (injectRegistrationRateLimit && registrationAttempts.length === 1) {
             await route.fulfill({
               status: 429,
               contentType: "application/problem+json",
@@ -158,9 +157,9 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
                 type: "https://arkret.org/problems/rate_limited",
                 title: "Rate limited",
                 status: 429,
-                detail: "identity-binding challenge issuance is rate limited",
-                instance: JSON.parse(challengeAttempts[0].body).request_id,
-                retry_after_ms: challengeRetryAfterMs,
+                detail: "identity registration is rate limited",
+                instance: "urn:uuid:01904100-0000-7000-8000-000000000001",
+                retry_after_ms: registrationRetryAfterMs,
               },
             });
             return;
@@ -190,7 +189,7 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
         );
         await page.locator("button.onboarding-bind-identity").click();
 
-        if (injectChallengeRateLimit) {
+        if (injectRegistrationRateLimit) {
           await expect(page.getByText(/The Account Authority asked this device to wait/)).toBeVisible();
         }
 
@@ -202,18 +201,18 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
           interruptedRecoveryPolicyPublish,
           "the test must interrupt the recovery-material gate after account acceptance",
         ).toBe(true);
-        if (injectChallengeRateLimit) {
-          expect(challengeAttempts.length).toBeGreaterThanOrEqual(2);
+        if (injectRegistrationRateLimit) {
+          expect(registrationAttempts.length).toBeGreaterThanOrEqual(2);
         } else {
-          expect(challengeAttempts).toHaveLength(1);
+          expect(registrationAttempts).toHaveLength(1);
         }
-        expect(challengeAttempts[0].body.length).toBeGreaterThan(0);
+        expect(registrationAttempts[0].body.length).toBeGreaterThan(0);
         expect(
-          challengeAttempts.every((attempt) => attempt.body === challengeAttempts[0].body),
-          "429 retries must retain the exact challenge request and device binding",
+          registrationAttempts.every((attempt) => attempt.body === registrationAttempts[0].body),
+          "429 retries must retain the exact registration request and device binding",
         ).toBe(true);
-        if (injectChallengeRateLimit) {
-          expect(challengeAttempts[1].at - challengeAttempts[0].at).toBeGreaterThanOrEqual(challengeRetryAfterMs);
+        if (injectRegistrationRateLimit) {
+          expect(registrationAttempts[1].at - registrationAttempts[0].at).toBeGreaterThanOrEqual(registrationRetryAfterMs);
         }
         const creationRequestCountAtInterruption =
           identityCreationRequests.length;
@@ -450,7 +449,6 @@ test.describe("real OIDC browser login lifecycle @fully-implemented", () => {
       page.on("request", (interceptedRequest) => {
         const url = interceptedRequest.url();
         if (
-          url.includes("/_arkret/gate/account/identity-binding-challenges") ||
           url.includes("/_arkret/gate/account/register") ||
           url.includes("submit-did-operation")
         ) {

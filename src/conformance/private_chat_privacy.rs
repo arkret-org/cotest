@@ -66,6 +66,7 @@ struct DirectConversationVectors {
     resolve_request_body: Value,
     resolve_unavailable_response: Value,
     resolve_response: Value,
+    #[serde(rename = "binding_event_id")]
     binding_event_ref: String,
     binding_payload: Value,
     contact_view: Value,
@@ -348,7 +349,7 @@ fn validate_direct_conversation_artifacts() -> Result<()> {
             "http": "POST /_arkret/self/direct-conversations/resolve",
             "request_field": "peer",
             "response_field": "state",
-            "binding_field": "binding_event_ref",
+            "binding_field": "binding_event_id",
             "main_strand_id_from_binding": true,
         }),
         &json!({
@@ -481,7 +482,7 @@ fn validate_direct_conversation_vectors(vectors: &DirectConversationVectors) -> 
             "request": &vectors.resolve_request_body,
             "unavailable_response": &vectors.resolve_unavailable_response,
             "response": &vectors.resolve_response,
-            "binding_event_ref": &vectors.binding_event_ref,
+            "binding_event_id": &vectors.binding_event_ref,
         }),
         &json!({
             "request_peer_field": true,
@@ -575,7 +576,7 @@ fn validate_resolver_uses_binding_main_strand(vectors: &DirectConversationVector
         .ok_or_else(|| anyhow!("found response missing coordinates"))?;
     let response_realm_id = required_str(response_coordinates, "realm_id")?;
     let response_main_strand_id = required_str(response_coordinates, "main_strand_id")?;
-    let response_binding_ref = required_str(response_coordinates, "binding_event_ref")?;
+    let response_binding_ref = required_str(response_coordinates, "binding_event_id")?;
     let binding_realm_id = required_str(&vectors.binding_payload, "realm_id")?;
     let binding_main_strand_id = required_str(&vectors.binding_payload, "main_strand_id")?;
 
@@ -657,7 +658,7 @@ fn validate_pending_contact_negative(case: &PendingContactNegative) -> Result<()
     {
         bail!("pending contact negative must fail with direct_conversation_unavailable");
     }
-    for forbidden in ["realm_id", "main_strand_id", "binding_event_ref"] {
+    for forbidden in ["realm_id", "main_strand_id", "binding_event_id"] {
         if case.observed_response.get(forbidden).is_some() {
             bail!("pending contact negative must not create or return `{forbidden}`");
         }

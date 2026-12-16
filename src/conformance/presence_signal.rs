@@ -59,6 +59,7 @@ fn accepted_presence(
     )?)?;
     let realm_id = RealmId::new("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_")?;
     Ok(SignalReceiveOutcome::Accepted {
+        sent_at,
         signer_verification_method: arkret_wire::DidUrl::new("did:web:alice.example#device-1")
             .unwrap(),
         product_authority: None,

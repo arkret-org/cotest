@@ -1283,7 +1283,7 @@ impl ArkretServer {
             format_signature_input_component_list("sig1", &covered)
                 .map_err(|error| anyhow!("{error}"))?,
             created
-                + if path == "/_arkret/peer/signal" {
+                + if path == "/_arkret/peer/signals/relay" {
                     5
                 } else {
                     300
@@ -2212,6 +2212,7 @@ impl ArkretServer {
             default_strands: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::BTreeMap::new(),
             )),
+            endpoint_pins: std::sync::Arc::new(garth::MemorySecureKeyStore::new()),
             held_grants: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::BTreeMap::new(),
             )),

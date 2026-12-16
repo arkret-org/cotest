@@ -10,7 +10,7 @@ use crate::harness::expect_json;
 
 const SCOPE: [&str; 2] = [
     "ak.root.identity.service_registration.command.ensure.v1",
-    "ak.root.identity.service_registration.resource.get.v1",
+    "ak.root.identity.service_registration.read.resolve.v1",
 ];
 
 async fn original(database: &str, key: &ServiceRegistrationKey) -> Result<Value> {
@@ -30,7 +30,7 @@ pub(super) async fn run() -> Result<()> {
         let key=ServiceRegistrationKey::new(ServiceKind::Station,CanonicalServiceUrl::new(deployment.station.base_url().as_str())?)?;
         let database=deployment.station.owned_database_url().context("owned registry database absent")?;
         let before=original(database,&key).await?;
-        let read=||deployment.station.http().get(deployment.station.url("/_arkret/root/identity/service-registrations")).bearer_auth(&deployment.webvh_registration_bearer).query(&[("service_kind",key.service_kind().as_str()),("public_base_url",key.public_base_url().as_str())]);
+        let read=||deployment.station.http().get(deployment.station.url("/_arkret/root/identity/service-registrations/resolve")).bearer_auth(&deployment.webvh_registration_bearer).query(&[("service_kind",key.service_kind().as_str()),("public_base_url",key.public_base_url().as_str())]);
         let found=expect_json(read(),reqwest::StatusCode::OK).await?;
         let accepted:ServiceRegistrationResponseBody=serde_json::from_value(found.clone())?;
         accepted.validate_for(&key)?;

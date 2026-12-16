@@ -31,7 +31,7 @@ type CotestWireCommand =
   | "key-backup-auth-signature"
   | "mimi-consent-proof"
   | "mimi-request-consent-proof"
-  | "mls-keypackage-upload-entry"
+  | "verify-directory-device"
   | "mls-keypackages"
   | "mls-genesis-material"
   | "mls-genesis"
@@ -53,6 +53,8 @@ type CotestWireCommand =
   | "principal-registration-fixture"
   | "identity-creation-register-request"
   | "device-pairing-target-proof"
+  | "device-pairing-propose"
+  | "device-pairing-confirm"
   | "device-pairing-approval"
   | "human-session-grant-request";
 

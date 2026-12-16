@@ -82,11 +82,11 @@ fn require_single_unit(before: &Value, after: &Value) -> Result<()> {
             .find(|row| row["realm_id"] == old["realm_id"])
             .context("PCR generation row disappeared")?;
         if new != old {
-            let generation = old["value"]["current_device_generation_ref"]
+            let generation = old["value"]["current_device_generation"]
                 .as_u64()
                 .context("positive prior generation")?;
             ensure!(
-                generation.checked_add(1) == new["value"]["current_device_generation_ref"].as_u64(),
+                generation.checked_add(1) == new["value"]["current_device_generation"].as_u64(),
                 "Recovery did not advance exactly one generation"
             );
             transitions += 1;
@@ -117,7 +117,7 @@ fn issuer_request(
     origin: &str,
     completed: &CompletedCandidate,
 ) -> Result<reqwest::RequestBuilder> {
-    let url = format!("{origin}/_arkret/gate/account/recovery-session-grants/issue");
+    let url = format!("{origin}/_arkret/gate/account/recovery-completion-grants/issue");
     let proof = arkret_signatures::dpop::build_dpop_proof(
         &arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
             .access_token(&completed.handoff.account_handoff_grant),

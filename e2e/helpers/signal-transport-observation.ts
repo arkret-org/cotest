@@ -62,7 +62,7 @@ export async function observeSignalTransport(page: Page, realm: string) {
     const value = object(event), response = object(value.response);
     if (typeof value.requestId !== "string" || typeof response.url !== "string") return;
     try {
-      if (new URL(response.url).pathname === "/_arkret/self/signal/subscribe" && streams.size < 16)
+      if (new URL(response.url).pathname === "/_arkret/self/signals/subscribe" && streams.size < 16)
         streams.add(value.requestId);
     } catch { /* No arbitrary transport value is retained. */ }
   };

@@ -123,7 +123,7 @@ async fn ordinary(
         created["event_response"]["commits"]
             .as_array()
             .and_then(|rows| rows.last())
-            .and_then(|row| row["event_ref"].as_str())
+            .and_then(|row| row["event_id"].as_str())
             .context("controller generation")?,
     )?;
     let mut membership = MembershipPayload::join(
@@ -221,16 +221,16 @@ pub async fn run_agent_content_direct_production()
     let station = &deployment.station;
     let controller = &deployment.controller;
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope([
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_READ_SCAN_V1,
         ServiceOperationId::SELF_COMMITTED_EVENT_RESOURCE_GET_V1,
-        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-        ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-        ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+        ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_EVENTS_COMMAND_SUBMIT_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-        ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
         ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
         ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
@@ -358,7 +358,7 @@ pub async fn run_agent_content_direct_production()
         .submit_event(
             unrelated.as_str(),
             "ak.member.state",
-            json!({"member_id":ActorId::account(deployment.account.clone()),"membership":"leave"}),
+            json!({"member_actor_id":ActorId::account(deployment.account.clone()),"membership":"leave"}),
         )
         .await?;
     match controller

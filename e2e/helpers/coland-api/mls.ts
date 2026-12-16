@@ -24,6 +24,7 @@ import type { KeyPackagesUploadResponseBody, MlsGroupValue } from "../generated/
 import { uint64Decimal, uint64Value } from "../uint64-decimal";
 export type { MlsGroupValue } from "../generated/spec-wire-objects";
 import {
+  verifyRegisteredEventSignerDeviceApi,
   accountActorId,
   assertAuthoritySubmitOutcome,
   canonicalTimestamp,
@@ -91,7 +92,7 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   if (!deviceId || typeof targetId !== "string" || governanceGeneration === undefined) throw new Error("private admission needs its actual prepared author and generation");
   const target: MlsDevice = { id: targetId, deviceId, token: targetToken, server: targetServer };
   const signer = (device: MlsDevice, authorization: string) => ({ actor_id: accountActorId(device.id, device.server),
-    endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_ref: authorization,
+    endpoint: { kind: "device", device_id: device.deviceId }, authorization_event_id: authorization,
     verification_method: deviceSigner(device).verificationMethod });
   const group = await readScopeMlsGroupCurrentApi(request, owner.token, event.scope_ref.realm_id, undefined, owner.server);
   if (!group) return undefined;
@@ -104,10 +105,8 @@ export async function prepareFixtureMlsMembership(request: APIRequestContext, ev
   const issueUrl = `${colandBaseUrl(owner.server)}/_arkret/self/mls/join-receipts/issue`;
   const issue = (body: unknown) => request.post(issueUrl, { headers: { ...authHeaders(owner.token, "POST", issueUrl), "content-type": "application/json" }, data: canonicalJson(body) });
   const claimRequestId = randomBytes(16).toString("base64url");
-  const reserved = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, claim_request_id: claimRequestId }), "reserve exact private membership");
-  expect(canonicalJson(reserved.reservation)).toBe(canonicalJson(reservation));
   const commitment = cotestWire<Record<string, any>>("mls-join-commitment", { reservation, signing_seed_b64url: deviceSigner(owner).signingSeedB64url });
-  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, commitment }), "issue one-use private membership receipt");
+  const issued = await expectJsonOk<Record<string, any>>(await issue({ event, reservation, commitment, claim_request_id: claimRequestId }), "issue one-use private membership receipt");
   if (!issued.admission_receipt) throw new Error("the issuing Station returned no signed receipt");
   const issuerUrl = `${colandBaseUrl(owner.server)}/_arkret/open/services/${encodeURIComponent(colandServiceId(owner.server))}/resolution`;
   const issuer = await expectJsonOk<Record<string, any>>(await request.get(issuerUrl), "resolve actual receipt issuer");
@@ -176,9 +175,13 @@ function deviceSigner(device: MlsDevice): {
   return { verificationMethod, signingSeedB64url, publicKeyB64url: jwk.x };
 }
 
-function endpointInput(device: MlsDevice): Record<string, unknown> {
+export async function endpointInput(request: APIRequestContext, device: MlsDevice): Promise<Record<string, unknown>> {
   const signer = deviceSigner(device);
   return {
+    endpoint_auth_bundle: await verifyRegisteredEventSignerDeviceApi(request, device.token, {
+      actorId: device.id, accountId: accountActorId(device.id, device.server).account_id,
+      deviceId: device.deviceId, verificationMethod: signer.verificationMethod, server: device.server,
+    }),
     actor_id: accountActorId(device.id, device.server),
     device_id: device.deviceId,
     verification_method: signer.verificationMethod,
@@ -194,7 +197,7 @@ async function deviceAuthorizeEventId(
 ): Promise<string> {
   const url = `${colandBaseUrl(device.server)}/_arkret/self/account/viewer`;
   const viewer = await expectJsonOk<{
-    devices?: Array<{ device_id?: unknown; authorized_event_ref?: unknown }>;
+    devices?: Array<{ device_id?: unknown; authorized_event_id?: unknown }>;
   }>(
     await request.get(url, { headers: authHeaders(device.token, "GET", url) }),
     `read account viewer for ${device.deviceId}`,
@@ -202,7 +205,7 @@ async function deviceAuthorizeEventId(
   const row = (viewer.devices ?? []).find(
     (candidate) => candidate.device_id === device.deviceId,
   );
-  const eventRef = row?.authorized_event_ref;
+  const eventRef = row?.authorized_event_id;
   if (typeof eventRef !== "string" || !eventRef.startsWith("ak:event:")) {
     throw new Error(
       `account viewer has no accepted authorization for ${device.deviceId}`,
@@ -253,7 +256,7 @@ export async function readScopeMlsGroupCurrentApi(
   scopeRef: Record<string, unknown> = { kind: "realm", realm_id: realmId },
   server?: ColandKey,
 ): Promise<MlsGroupValue | undefined> {
-  const url = new URL(`${colandBaseUrl(server)}/_arkret/self/realm-state-snapshot/head`);
+  const url = new URL(`${colandBaseUrl(server)}/_arkret/self/realm-state-snapshots/head/resolve`);
   url.search = snapshotQuery(realmId);
   const deadline = Date.now() + 30_000;
   let response;
@@ -311,7 +314,7 @@ export async function activateRealmMlsApi(
     ratchet_tree_b64url: string;
     group_state: string;
   }>("mls-genesis", {
-    endpoint: endpointInput(owner),
+    endpoint: await endpointInput(request, owner),
     device_authorize_event_id: await deviceAuthorizeEventId(request, owner),
     realm_id: realmId,
     ...(opts.scopeRef ? { scope_ref: opts.scopeRef } : {}),
@@ -343,7 +346,7 @@ export async function activateRealmMlsApi(
     },
   });
   const creatorAuthority = genesis.creator_leaf_authority as {
-    authorization_event_ref: string;
+    authorization_event_id: string;
   };
   realmMlsCreators.set(realmKey(owner.server, realmId, opts.scopeRef), {
     owner,
@@ -352,7 +355,7 @@ export async function activateRealmMlsApi(
       {
         actor_id: accountActorId(owner.id, owner.server, opts.stationId),
         device_id: owner.deviceId,
-        device_authorize_event_id: creatorAuthority.authorization_event_ref,
+        device_authorize_event_id: creatorAuthority.authorization_event_id,
         device_public_key_b64url: deviceSigner(owner).publicKeyB64url,
       },
     ],
@@ -381,7 +384,7 @@ export async function addRealmMlsMemberApi(
   const published = cotestWire<{
     upload_request: Record<string, unknown>;
     identity_state: string;
-  }>("mls-keypackages", { endpoint: endpointInput(member), count: 1 });
+  }>("mls-keypackages", { endpoint: await endpointInput(request, member), count: 1 });
   const uploadUrl = `${colandBaseUrl(member.server)}/_arkret/self/keys/keypackages/upload`;
   const uploaded = await expectJsonOk<KeyPackagesUploadResponseBody>(
     await request.post(uploadUrl, {
@@ -426,7 +429,7 @@ export async function addRealmMlsMemberApi(
       ...(admission ? { mls_join_admission_receipt: admission.receipt, target_membership_commit_id: admission.membershipCommitId } : {}),
       ...(opts.membershipCommitId && !admission ? {
         leaf_allocation: {
-          genesis_event_ref: allocationBase!.genesis_event_ref,
+          genesis_event_id: allocationBase!.genesis_event_id,
           target_membership_commit_id: opts.membershipCommitId,
           target: {
             account_id: accountActorId(member.id, member.server).account_id,
@@ -478,7 +481,7 @@ export async function addRealmMlsMemberApi(
   }>("mls-add-member", {
     group_state: creator.groupState,
     claim,
-    base_group_state_ref: current.current_mls_commit_event_ref,
+    base_group_state_ref: current.current_mls_commit_event_id,
     key_access_revision: current.current_key_access_revision,
   });
   expect(publicGroupBlobRef(added.group_info_b64url)).toBe(added.commit_payload.group_info_ref);
@@ -505,11 +508,11 @@ export async function addRealmMlsMemberApi(
       headers: {
         ...authHeaders(owner.token, "POST", eventsUrl),
         "content-type": "application/json",
+        "Idempotency-Key": uuidV7(),
       },
       data: canonicalJson({
         commit_event: commitEvent,
         welcomes: [welcome],
-        idempotency_key: uuidV7(),
         mls_group_state_material: {
           group_info_base64url: added.group_info_b64url,
           ratchet_tree_base64url: added.ratchet_tree_b64url,
@@ -666,7 +669,7 @@ export async function scopeMlsMemberGroupApi(
     request, realmId, device, { scopeRef },
   );
   const current = await readScopeMlsGroupCurrentApi(request, token, realmId, scopeRef, server);
-  if (!current || group.groupStateRef !== current.current_mls_commit_event_ref ||
+  if (!current || group.groupStateRef !== current.current_mls_commit_event_id ||
       group.epoch !== current.epoch) {
     throw new Error("Signal endpoint has not installed the accepted current MLS epoch");
   }
@@ -675,7 +678,7 @@ export async function scopeMlsMemberGroupApi(
 
 /// The group creator's own endpoint as an encrypting member at the scope's
 /// accepted current epoch. The creator installed every Add Commit this harness
-/// admitted, so its state is at `current_mls_commit_event_ref`; encrypting
+/// admitted, so its state is at `current_mls_commit_event_id`; encrypting
 /// through the returned group advances that same creator state.
 export async function realmMlsCreatorGroupApi(
   request: APIRequestContext,
@@ -699,7 +702,7 @@ export async function realmMlsCreatorGroupApi(
   return {
     realmId,
     epoch: current.epoch,
-    groupStateRef: current.current_mls_commit_event_ref,
+    groupStateRef: current.current_mls_commit_event_id,
     get groupState() {
       return creator.groupState;
     },

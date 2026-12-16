@@ -1,7 +1,7 @@
 //! Active public Gateway revocation is performed only by the erasure worker.
 
 use arkret_models_integration::{
-    PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceRequestBody,
+    PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceIntent,
     PushRegisterDeviceResponseBody, PushRegistrationHandoffRequestBody,
     PushRegistrationHandoffResponseBody, PushRegistrationHandoffState,
 };
@@ -12,7 +12,7 @@ use super::*;
 use crate::scenarios::_helpers::floria_bootstrap::{NativeFloria, NativePushProvider};
 
 const SCOPE: [&str; 2] = [
-    "ak.edge.push.command.apply_registration.v1",
+    "ak.edge.push.registration.command.apply.v1",
     "ak.edge.push.command.notify.v1",
 ];
 
@@ -170,17 +170,27 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
         .context("Gateway ingress")?
         .len();
     let push_key = format!("native-erasure-{}", uuid::Uuid::new_v4().simple());
-    let request = PushRegisterDeviceRequestBody {
-        request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
-        device_id: arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
-        push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
-        push_key: arkret_models_integration::PushKey::new(push_key.clone())
-            .map_err(anyhow::Error::msg)?,
-        platform: None,
-        app_id: Some("org.arkret.native-push".to_owned()),
-        display_name: None,
-        visible_notification_opt_in: false,
-    };
+    let request = source
+        .controller
+        .signed_push_registration(
+            PushRegisterDeviceIntent {
+                request_id: arkret_wire::RequestId::new(format!(
+                    "ak:request:{}",
+                    uuid::Uuid::now_v7()
+                ))?,
+                device_id: arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
+                push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
+                push_key: arkret_models_integration::PushKey::new(push_key.clone())
+                    .map_err(anyhow::Error::msg)?,
+                platform: None,
+                app_id: Some("org.arkret.native-push".to_owned()),
+                display_name: None,
+                visible_notification_opt_in: Some(false),
+            },
+            &gateway.identity.service_id,
+            0,
+        )
+        .await?;
     let registered = source
         .controller
         .sdk()

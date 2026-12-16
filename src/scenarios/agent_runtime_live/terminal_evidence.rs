@@ -60,6 +60,7 @@ fn claim_request(
 
 async fn current_key(material: &Materials<'_>) -> Result<arkret::SignerKeyQueryResponseBody> {
     let request = arkret::SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: Vec::new(),
         request_id: RequestId::new(format!("ak:request:{}", unique_uuid7()))?,
         stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: material.realm.clone(),
@@ -286,8 +287,8 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
         Utc::now() < presence.expires_at && Utc::now() < direct_presence.expires_at,
         "terminal Signal controls expired before the authorization gate was exercised"
     );
-    refusal(&runtime, "/_arkret/self/signal", &presence).await?;
-    refusal(&runtime, "/_arkret/self/signal", &direct_presence).await?;
+    refusal(&runtime, "/_arkret/self/signals", &presence).await?;
+    refusal(&runtime, "/_arkret/self/signals", &direct_presence).await?;
     ensure!(
         Utc::now() < pending.claim.proof_of_possession.expires_at,
         "the test waited for claim TTL expiry instead of exercising deactivation"

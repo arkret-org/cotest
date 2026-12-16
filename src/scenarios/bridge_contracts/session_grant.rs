@@ -160,18 +160,27 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
     // The Account Authority's issuer ledger holds this exact credential; the
     // Station submits the complete token and consumes the returned authority
     // metadata instead of rebuilding any issuer fact locally.
-    let push_url = server.url("/_arkret/edge/push/register-device");
-    let push_body = arkret_models_integration::PushRegisterDeviceRequestBody {
-        request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
-        device_id: arkret_wire::DeviceId::new(device_id.clone())?,
-        push_gateway_url: "https://floria.example/_arkret/edge/push/notify".to_owned(),
-        push_key: arkret_models_integration::PushKey::new("webpush:opaque-token")
-            .map_err(anyhow::Error::msg)?,
-        platform: Some("web".to_owned()),
-        app_id: Some("inkson".to_owned()),
-        display_name: None,
-        visible_notification_opt_in: false,
-    };
+    let push_url = server.url("/_arkret/edge/push/device-registrations/register");
+    let push_body = client
+        .signed_push_registration(
+            arkret_models_integration::PushRegisterDeviceIntent {
+                request_id: arkret_wire::RequestId::new(format!(
+                    "ak:request:{}",
+                    uuid::Uuid::now_v7()
+                ))?,
+                device_id: arkret_wire::DeviceId::new(device_id.clone())?,
+                push_gateway_url: "https://floria.example/_arkret/edge/push/notify".to_owned(),
+                push_key: arkret_models_integration::PushKey::new("webpush:opaque-token")
+                    .map_err(anyhow::Error::msg)?,
+                platform: Some("web".to_owned()),
+                app_id: Some("inkson".to_owned()),
+                display_name: None,
+                visible_notification_opt_in: Some(false),
+            },
+            &arkret_wire::DidCoreId::new("ak:did_core:web:floria.example")?,
+            0,
+        )
+        .await?;
 
     // The fixture Authority returns 503 until its issuer ledger is available.
     // This is an unavailable dependency, not an authoritative inactive grant;

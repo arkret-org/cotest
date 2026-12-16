@@ -171,8 +171,7 @@ async fn read_document(
         .as_ref()
         .context("missing inventory ref")?;
     let bytes = client
-        .get("/_arkret/self/blob/get")
-        .query(&[("blob_ref", reference.as_str())])
+        .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
         .send()
         .await?
         .error_for_status()?
@@ -228,14 +227,15 @@ async fn old_sidecar(
         view.participant_authority.digest()?,
     )?;
     let mut group = member
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let creator = welcome::genesis_creator_leaf_authority(&mut group, member)?;
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let payload = json!({"cipher_suite":ACTIVE_SUITE,"group_info_ref":arkret_wire::BlobRef::from_bytes(&info).to_string(),
-       "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree).to_string(),"creator_leaf_authority":creator,"governance_binding":binding,
-       "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())});
+    "ratchet_tree_ref":arkret_wire::BlobRef::from_bytes(&tree).to_string(),"creator_leaf_authority":creator,"governance_binding":binding,
+    });
     let mut event = member
         .client
         .author_event(realm.as_str(), EventKind::MlsGenesis.as_str(), payload)

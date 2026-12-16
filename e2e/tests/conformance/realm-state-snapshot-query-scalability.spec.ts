@@ -121,7 +121,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         mlsActivated: false,
       });
       const token = flow.session.grantJwt;
-      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head?${snapshotQuery(realmId)}`;
+      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve?${snapshotQuery(realmId)}`;
       let snapshot: Record<string, any> | undefined;
       await expect.poll(async () => {
         const response = await request.get(headUrl, {
@@ -147,7 +147,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         nonce: randomBytes(32).toString("base64url"),
       };
       const authorityBundle = await expectJsonOk(await request.post(
-        `${colandBaseUrl()}/_arkret/open/realm-authority/bundle`, {
+        `${colandBaseUrl()}/_arkret/open/realm-authority-bundles/resolve`, {
           headers: { "content-type": "application/json" },
           data: canonicalJson(authorityRequest),
         },

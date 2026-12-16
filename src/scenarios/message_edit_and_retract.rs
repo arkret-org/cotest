@@ -19,14 +19,14 @@ use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };
-use arkret_wire::{AccountId, DidCoreId, InviteId};
+use arkret_wire::InviteId;
 use chrono::{Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
 use serde_json::Value;
 
 use crate::harness::{
-    CanonicalJsonBody, TestActorClient, actor_core_id, expect_json, invite_create_payload,
-    message_redact_payload, message_revise_text_payload, submitted_event_id,
+    CanonicalJsonBody, TestActorClient, expect_json, invite_create_payload, message_redact_payload,
+    message_revise_text_payload, submitted_event_id,
 };
 use crate::scenarios::invite_create_and_dispatch::InviteStation;
 
@@ -42,7 +42,7 @@ async fn committed_stream(
         .ok_or_else(|| anyhow!("committed stream scan missing events: {scanned}"))?
         .iter()
         .map(|item| {
-            let event_ref = item["commit"]["event_ref"]
+            let event_ref = item["commit"]["event_id"]
                 .as_str()
                 .ok_or_else(|| anyhow!("committed row has no event_ref: {item}"))?
                 .to_owned();
@@ -132,17 +132,12 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
         )
         .await
         .context("invite Bob")?;
-    let member_account = AccountId::new(
-        DidCoreId::new(actor_core_id(&member.actor)?)?,
-        DidCoreId::new(member.service_id().to_owned())?,
-    );
     member
         .submit_event(
             &realm_id,
             "ak.invite.accept",
             serde_json::to_value(InviteAcceptPayload::directed(
                 InviteId::from_event_id(&submitted_event_id(&invited)?),
-                member_account,
                 InviteExpectedState::Pending,
             ))?,
         )

@@ -59,7 +59,7 @@ function loseFirstContactCommitResponse(request: APIRequestContext) {
         const [url, options] = args;
         const isCommit = url.endsWith("/_arkret/self/contacts/request") &&
           typeof options?.data === "string" &&
-          JSON.parse(options.data).phase === "commit";
+          JSON.parse(options.data).signed_event?.event_id !== undefined;
         if (isCommit) {
           commitBytes.push(options!.data as string);
           if (lostAt !== undefined && replayAt === undefined) replayAt = Date.now();
@@ -147,7 +147,7 @@ test.describe("contact confirmed display name", () => {
       );
       await lostContactResponse.assertExactRecovery(contactResponse);
       await respondContactArkret(request, bobToken, {
-        requestId: outcome.request_event_ref,
+        requestId: outcome.request_event_id,
         requesterId: alice.id,
         action: "accept",
         grantedScopes: ["direct_message"],
@@ -241,7 +241,7 @@ test.describe("contact confirmed display name", () => {
         { context: "prepare contact peer profile create" },
       );
       const created = await postProfile(createSubmission);
-      expect(created.commit?.event_ref).toBe(preparedEventId(createSubmission));
+      expect(created.commit?.event_id).toBe(preparedEventId(createSubmission));
       const profileId = retypeEventDerivedId(
         preparedEventId(createSubmission),
         "actor_profile",
@@ -287,7 +287,7 @@ test.describe("contact confirmed display name", () => {
         { context: "prepare contact peer profile update" },
       );
       const updated = await postProfile(updateSubmission);
-      expect(updated.commit?.event_ref).toBe(preparedEventId(updateSubmission));
+      expect(updated.commit?.event_id).toBe(preparedEventId(updateSubmission));
 
       // The cached row is only refreshed on its own freshness window, so the
       // notice is asserted after a fresh page load rather than in place.

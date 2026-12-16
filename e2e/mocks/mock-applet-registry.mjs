@@ -19,7 +19,7 @@
 //   POST /sign-package
 //     Returns a sealed controller-signed ak.schema.applet_package.v1 for
 //     coland's canonical ak.self.applet.install.command.preview.v1 / ak.self.applet.command.install.v1 strand.
-//   POST /_arkret/edge/applet/managed-actors/author
+//   POST /_arkret/edge/applets/configurations/execute
 //     Delegates the closed-carrier validation, proof verification, and canonical
 //     single RealmActor creation Event construction to cotest-wire's shared Rust SDK authoring kernel.
 //     JavaScript owns only HTTP orchestration and durable exact-replay storage.
@@ -322,8 +322,8 @@ function registrationEpochHash(packageBase, evidence) {
       base_url: packageBase.base_url,
       protocols: [...packageBase.protocols].sort(),
       namespaces: sortedNamespaces,
-      receive_events: packageBase.receive_events,
-      receive_signals: packageBase.receive_signals,
+      events_subscribed: packageBase.events_subscribed,
+      signals_subscribed: packageBase.signals_subscribed,
       rate_limited: packageBase.rate_limited,
       requested_scopes: [...packageBase.requested_scopes].sort(),
       created_at: packageBase.created_at,
@@ -720,8 +720,8 @@ function prepareSignedPackage(body) {
       endpoints: [
         {
           method: "POST",
-          path: "/_arkret/edge/applet/managed-actors/author",
-          authentication_kind: "none",
+          path: "/_arkret/edge/applets/configurations/execute",
+          authentication_kind: "webhook_signature",
         },
         {
           method: "POST",
@@ -741,8 +741,8 @@ function prepareSignedPackage(body) {
       ],
     },
     webhook_signature_policy: webhookAuth,
-    receive_events: body.receive_events ?? true,
-    receive_signals: body.receive_signals ?? false,
+    events_subscribed: body.events_subscribed ?? true,
+    signals_subscribed: body.signals_subscribed ?? false,
     rate_limited: body.rate_limited ?? true,
     limits: body.limits ?? {
       max_transaction_event_count: 100,
@@ -768,39 +768,18 @@ function prepareSignedPackage(body) {
   if (body.widget) {
     packageBase.widget = body.widget;
   }
+  const packageDigest = canonicalHash(packageBase);
   packageBase.registration_epoch =
     body.registration_epoch ??
     registrationEpochHash(packageBase, registrationEpochEvidence);
-  const packageDigest = canonicalHash(packageBase);
-  const sealedForSignature = {
-    ...packageBase,
-    package_digest: packageDigest,
-  };
   const sealed = { ...packageBase, package_digest: packageDigest };
-  const payloadDigest = canonicalHash(sealedForSignature);
-  // Detached JWS per RFC 7515 appendix F, matching the SDK contract
-  // (arkret-rust-sdk signatures/proof.rs): wire form is `header..signature`
-  // with an empty payload segment, signed over `header.BASE64URL(payload)`.
-  const jwsHeader = Buffer.from('{"alg":"Ed25519"}', "utf8").toString(
-    "base64url",
-  );
-  const signingInput = `${jwsHeader}.${Buffer.from(canonicalJson(sealedForSignature), "utf8").toString("base64url")}`;
-  const signature = sign(
-    null,
-    Buffer.from(signingInput, "utf8"),
-    privateKey,
-  ).toString("base64url");
-  const jws = `${jwsHeader}..${signature}`;
-  const appletPackage = {
-    ...sealed,
-    proof: {
-      kind: "detached_jws",
-      verification_method: registryVerificationMethod,
-      payload_digest: payloadDigest,
-      created_at: createdAt,
-      jws,
-    },
-  };
+  const proof = { verification_method: registryVerificationMethod, created_at: createdAt };
+  const context = "ak.applet_package_proof.v1";
+  const binding = { context, payload_digest: canonicalHash(sealed),
+    applet_id: sealed.applet_id, controller_principal_id: sealed.controller_principal_id, ...proof };
+  const signature = sign(null, Buffer.from(context + "\n" + canonicalJson(binding), "utf8"),
+    privateKey).toString("base64url");
+  const appletPackage = { ...sealed, proof: { ...proof, signature } };
   const packageInfo = {
     appletId,
     appletPackage,
@@ -998,11 +977,36 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
     return;
   }
 
-  if (
-    url.pathname === "/_arkret/edge/applet/managed-actors/author" &&
-    req.method === "POST"
-  ) {
-    const body = await readJson(req);
+  const execute = url.pathname === "/_arkret/edge/applets/configurations/execute";
+  if (url.pathname === "/inspect/configuration-original" && req.method === "POST") {
+    const query = await readJson(req);
+    const original = [...managedActorAuthoringOutcomes.values()].find(record =>
+      record.execution?.intent.request_id === query.request_id &&
+      record.execution?.intent.applet_id === query.applet_id);
+    if (!original) { res.statusCode = 404; res.end(); return; }
+    res.end(canonicalJson(original.execution));
+    return;
+  }
+  if ((execute || url.pathname === "/inspect/verify-authoring-original") && req.method === "POST") {
+    let execution;
+    let body;
+    if (execute) {
+      const parts = [];
+      for await (const chunk of req) parts.push(chunk);
+      try {
+        execution = runCotestWire("applet-configuration-delivery", {
+          bytes: Buffer.concat(parts).toString("base64url"), headers: req.headers,
+          url: serverBaseUrl() + req.url, station_id: stationId(),
+          station_verification_method: currentStationVerificationMethod,
+          station_public_jwk: createPublicKey(stationNotaryPrivateKey()).export({ format: "jwk" }),
+        });
+      } catch {
+        res.statusCode=401; res.end(canonicalJson({error:"http_signature_invalid"})); return;
+      }
+      body={authoring_request:execution.authoring_request};
+    } else {
+      body=await readJson(req);
+    }
     if (!body || !exactObjectKeys(body, ["authoring_request"])) {
       res.statusCode = 400;
       res.end(JSON.stringify({ error: "invalid_author_request" }));
@@ -1018,18 +1022,6 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       return;
     }
     const requestDigest = canonicalHash(authoringRequest);
-    const subject = [
-      authoringRequest?.purpose,
-      authoringRequest?.basis?.applet_id,
-      authoringRequest?.basis?.effective_scope?.realm_id ?? "",
-      authoringRequest?.basis?.request_id ?? "",
-      canonicalJson(authoringRequest?.basis?.external_ref ?? null),
-    ].join("\n");
-    const existing = managedActorAuthoringOutcomes.get(subject);
-    if (existing?.requestDigest === requestDigest) {
-      res.end(canonicalJson(existing.outcome));
-      return;
-    }
     const previewInput = {
       authoring_request: authoringRequest,
       applet_package: packageInfo.appletPackage,
@@ -1038,21 +1030,30 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       station_verification_method: currentStationVerificationMethod,
       station_public_jwk: createPublicKey(stationNotaryPrivateKey()).export({ format: "jwk" }),
     };
+    const verified = runCotestWire("applet-realm-actor-replay", previewInput);
+    if (verified.error) {
+      res.statusCode = verified.status ?? 400;
+      res.end(canonicalJson({error:verified.error})); return;
+    }
+    const subject = [
+      authoringRequest?.purpose,
+      authoringRequest?.basis?.applet_id,
+      authoringRequest?.basis?.effective_scope?.realm_id ?? "",
+      authoringRequest?.basis?.request_id ?? "",
+      canonicalJson(authoringRequest?.basis?.external_ref ?? null),
+    ].join("\n");
+    const existing = managedActorAuthoringOutcomes.get(subject);
     const immutableBasis = { ...authoringRequest?.basis };
     delete immutableBasis.target_station_id;
     if (existing) {
-      const verified = runCotestWire("applet-realm-actor-replay", previewInput);
-      if (verified.error) {
-        res.statusCode = verified.status ?? 400;
-        res.end(canonicalJson({ error: verified.error }));
-      } else if (canonicalJson(immutableBasis) === existing.immutableBasis) {
-        res.end(canonicalJson(existing.outcome));
-      } else {
-        res.statusCode = 409;
-        res.end(canonicalJson({ error: "duplicate_conflict" }));
+      if (existing.immutableBasis !== canonicalJson(immutableBasis) ||
+          (execute && canonicalJson(execution.intent) !== canonicalJson(existing.execution.intent))) {
+        res.statusCode = 409; res.end(canonicalJson({error:"duplicate_conflict"})); return;
       }
-      return;
+      res.end(canonicalJson(execute ? existing.response : existing.outcome)); return;
     }
+    // Inspection is read-only. Only an authenticated configuration can create a candidate.
+    if (!execute) { res.statusCode = 404; res.end(); return; }
     const material = authoringRequest?.purpose === "provision_bot"
       ? packageInfo.botAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope, authoringRequest?.basis?.request_id])]
       : packageInfo.ghostAuthoringMaterials?.[canonicalJson([authoringRequest?.basis?.effective_scope,authoringRequest?.basis?.external_ref ?? null])];
@@ -1085,13 +1086,17 @@ const server = createServer(isolateRequestFailure(async (req, res) => {
       res.end(canonicalJson({ error: outcome.error }));
       return;
     }
+    const response=runCotestWire("applet-configuration-candidate",{
+      execution,create_event:outcome.create_event,method:packageInfo.verificationMethod,seed:servicePrivateJwk.d,
+    });
     managedActorAuthoringOutcomes.set(subject, {
+      execution, response,
       requestDigest,
       immutableBasis: canonicalJson(immutableBasis),
       outcome,
     });
     persistDurableAuthoringState();
-    res.end(canonicalJson(outcome));
+    res.end(canonicalJson(response));
     return;
   }
 

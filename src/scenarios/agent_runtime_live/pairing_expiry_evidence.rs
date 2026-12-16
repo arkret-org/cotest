@@ -19,6 +19,7 @@ async fn replacement(
 }
 
 pub(super) struct ReplacementMaterial {
+    pub(super) endpoint_bundle: arkret_wire::EndpointAuthBundleEntry,
     pub(super) submission: arkret_wire::EventAdmissionSubmission,
     pub(super) claim: arkret_wire::AgentRuntimeKeyClaim,
     pub(super) verification_method: DidUrl,
@@ -113,21 +114,30 @@ pub(super) async fn replacement_material_with_scope(
             authorized_event_ref: dot.authorized_event_ref.clone(),
         })
         .collect();
-    authorization.key_id = NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?;
+    authorization.key_id = NonEmptyString::new(
+        method
+            .as_str()
+            .split_once('#')
+            .context("replacement key fragment")?
+            .1,
+    )
+    .map_err(anyhow::Error::msg)?;
     authorization.verification_method = method.clone();
-    authorization.public_key =
-        arkret_models_collaboration::governance::agent_artifacts::PublicKey {
-            kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
-            kid: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
-            algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
-            key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-                key.verifying_key().as_bytes(),
-            ))
-            .map_err(anyhow::Error::msg)?,
-            key_digest: None,
-        };
+    authorization.public_key = arkret_models_collaboration::agent_scope::AgentRuntimePublicKey {
+        kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
+        verification_method: method.clone(),
+        algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
+        key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            key.verifying_key().as_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?,
+    };
     authorization.issued_at = now;
     authorization.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
+    let endpoint_bundle = certify_runtime(controller, account, &mut authorization, |exchange| {
+        runtime_proof(exchange, &key)
+    })
+    .await?;
     let event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &authorization,
@@ -155,6 +165,7 @@ pub(super) async fn replacement_material_with_scope(
         &ctrl_view.key_state.requested_scope,
     )?;
     Ok(ReplacementMaterial {
+        endpoint_bundle,
         submission: arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
             event,
             claim.clone(),
@@ -259,8 +270,7 @@ pub async fn run_agent_pairing_expiry_production()
     let mut payload: AgentKeyAuthorizePayload =
         AgentKeyAuthorizePayload::try_from(&submission.event)?;
     payload.verification_method = controller_method.clone();
-    payload.public_key.kid =
-        NonEmptyString::new(controller_method.as_str()).map_err(anyhow::Error::msg)?;
+    payload.public_key.verification_method = controller_method.clone();
     let mut raw = arkret_wire::test_support::raw_event_for_actor_at(
         arkret_wire::EventKind::AgentKeyAuthorize.as_str(),
         ScopeRef::Realm {

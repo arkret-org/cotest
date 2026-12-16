@@ -141,6 +141,8 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
     };
 
     let request = PeerAuthorityForwardMlsRequestBody {
+        endpoint_auth_bundles: vec![],
+        service_resolutions: vec![],
         branch: AuthorityForwardBranch::AuthorityForward,
         mls_submission: PeerMlsCommitSubmission {
             mls_group_state_material: None,
@@ -159,7 +161,8 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
         producer_device_evidence: None,
         producer_agent_evidence: None,
     };
-    let mut body = serde_json::to_value(request)?;
+    let key = request.mls_submission.idempotency_key;
+    let mut body = serde_json::to_value(request.http_body())?;
     if name == "member_none" {
         body.as_object_mut()
             .unwrap()
@@ -177,7 +180,7 @@ async fn member_variant(scene: &Scene, name: &str) -> Result<()> {
         _ => ErrorCode::SchemaViolation,
     };
     scene
-        .peer_outcome(&candidate, &body, Some(expected))
+        .peer_outcome_with_key(&candidate, &body, Some(expected), Some(key))
         .await?;
     Ok(())
 }

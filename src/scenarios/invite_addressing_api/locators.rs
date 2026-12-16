@@ -106,7 +106,6 @@ async fn command<T: Serialize>(holder: &TestActorClient, path: &str, body: &T) -
 
 pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -> Result<()> {
     let issue_path = "/_arkret/self/invite-locators";
-    let rotate_path = "/_arkret/self/invite-locators/rotate";
     let revoke_path = "/_arkret/self/invite-locators/revoke";
     let hint = PrincipalLocatorDisplayHint {
         display_name_hint: Some("Cotest locator".into()),
@@ -118,6 +117,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(60_000),
                 one_time_use: Some(false),
                 display_hint: Some(hint.clone()),
@@ -184,9 +184,9 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     let rotated: InviteLocatorIssueResponseBody = private_json(
         command(
             holder,
-            rotate_path,
-            &InviteLocatorRotateRequestBody {
-                locator_id: issued.locator_id.clone(),
+            issue_path,
+            &InviteLocatorIssueRequestBody {
+                replaces_locator_id: Some(issued.locator_id.clone()),
                 ttl_ms: None,
                 one_time_use: None,
                 display_hint: None,
@@ -241,6 +241,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(ttl),
                 ..Default::default()
             },
@@ -256,6 +257,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             holder,
             issue_path,
             &InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(120_000),
                 display_hint: Some(PrincipalLocatorDisplayHint {
                     display_name_hint: Some("Clear me".into()),
@@ -270,12 +272,12 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     let one: InviteLocatorIssueResponseBody = private_json(
         command(
             holder,
-            rotate_path,
-            &InviteLocatorRotateRequestBody {
-                locator_id: fresh.locator_id,
+            issue_path,
+            &InviteLocatorIssueRequestBody {
+                replaces_locator_id: Some(fresh.locator_id),
                 ttl_ms: Some(60_000),
                 one_time_use: Some(true),
-                display_hint: Some(None),
+                display_hint: None,
             },
         )
         .await?,

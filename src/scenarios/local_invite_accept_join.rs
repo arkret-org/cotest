@@ -256,7 +256,6 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
     // (2) Bob accepts; the accept is his join.
     let accept = serde_json::to_value(InviteAcceptPayload::directed(
         invite_id.clone(),
-        bob_account.clone(),
         InviteExpectedState::Pending,
     ))?;
     let (status, body) = submit(&bob, &realm, "ak.invite.accept", accept.clone()).await?;
@@ -365,13 +364,14 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
 
     // (4b) Bob's `/head` names the same floor and every Realm state row.
     let head_body = expect_json(
-        bob.get("/_arkret/self/realm-state-snapshot/head").query(&[(
-            "stream_ref",
-            arkret_canonical::canonical::canonical_json_string(
-                &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
-            )
-            .expect("serializable Realm stream"),
-        )]),
+        bob.get("/_arkret/self/realm-state-snapshots/head/resolve")
+            .query(&[(
+                "stream_ref",
+                arkret_canonical::canonical::canonical_json_string(
+                    &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
+                )
+                .expect("serializable Realm stream"),
+            )]),
         StatusCode::OK,
     )
     .await

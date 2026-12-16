@@ -35,7 +35,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
     // the service cannot see `typing`/`strand_id` at all. The receiver-side
     // contract lives in `conformance::presence_signal`; the send-side
     // capability gate is a coland admission concern on
-    // `POST /_arkret/self/signal`.
+    // `POST /_arkret/self/signals`.
 
     let initial_sync = bob.sync().await?;
     assert!(

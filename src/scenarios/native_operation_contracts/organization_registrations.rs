@@ -7,10 +7,9 @@ use ed25519_dalek::SigningKey;
 use super::*;
 use crate::harness::{ArkretServer, TestActorClient, expect_json};
 
-const SCOPE: [&str; 5] = [
+const SCOPE: [&str; 4] = [
     "ak.root.identity.organization_registration.command.prepare.v1",
     "ak.root.identity.organization_registration.command.ensure.v1",
-    "ak.root.identity.organization_registration.command.refresh.v1",
     "ak.root.identity.organization_registration.command.revoke.v1",
     "ak.root.identity.organization_registration.resource.get.v1",
 ];
@@ -68,7 +67,7 @@ async fn prepare(
     request: &OrganizationRegistrationChallengeRequestBody,
 ) -> Result<OrganizationRegistrationChallenge> {
     let response = expect_json(
-        actor.post(&format!("{ROOT}:prepare")).json(request),
+        actor.post(&format!("{ROOT}/prepare")).json(request),
         reqwest::StatusCode::OK,
     )
     .await?;
@@ -80,11 +79,7 @@ async fn get(
     actor: &TestActorClient,
     id: &DidCoreId,
 ) -> Result<OrganizationRegistrationResponseBody> {
-    let value = expect_json(
-        actor.get(ROOT).query(&[("organization_id", id.as_str())]),
-        reqwest::StatusCode::OK,
-    )
-    .await?;
+    let value = expect_json(actor.get(&format!("{ROOT}/{id}")), reqwest::StatusCode::OK).await?;
     let response: OrganizationRegistrationResponseBody = serde_json::from_value(value)?;
     response.validate()?;
     ensure!(!response.created, "get creates no registration");
@@ -125,7 +120,7 @@ async fn publish(
     let value = expect_json(
         provider
             .http()
-            .post(provider.url("/_arkret/root/identity/submit-did-operation"))
+            .post(provider.url("/_arkret/root/identity/did-operations"))
             .bearer_auth(operator)
             .json(request),
         reqwest::StatusCode::OK,
@@ -161,9 +156,9 @@ pub(super) async fn run() -> Result<()> {
         let head=Hash::new(arkret_canonical::canonical_sha256(&inception.log_entry)?)?;
         let ensure_request=OrganizationRegistrationEnsureRequestBody {organization_id:organization.clone(),organization_did:did.clone(),challenge_id:challenge.challenge_id.clone(),version_id:inception.version_id.clone(),log_head_digest:head.clone(),control_proof:control(&challenge,&inception.version_id,&head,&control_key)?,local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None};
         ensure_request.validate_for_challenge_at(&challenge,chrono::Utc::now())?;
-        let issued:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
+        let issued:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
         issued.validate()?;ensure!(issued.created && issued.registration_generation()==1 && issued.registration_receipt.status==OrganizationRegistrationStatus::Active,"first organization generation was not created");
-        let replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
+        let replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
         ensure!(!replay.created && replay.registration_receipt==issued.registration_receipt,"ensure retry changed the accepted receipt");
         let first_get=get(&deployment.controller,&organization).await?;ensure!(first_get==replay,"get differs from accepted generation");
         let after_ensure=ledger(database,&organization).await?;
@@ -172,23 +167,23 @@ pub(super) async fn run() -> Result<()> {
         let accepted_rotation=publish(provider,operator,&rotation.submit_body).await?;
         let refresh_challenge=prepare(&deployment.controller,&request).await?;
         let refresh_head=Hash::new(arkret_canonical::canonical_sha256(&rotation.log_entry)?)?;
-        let refresh_request=OrganizationRegistrationRefreshRequestBody {organization_id:organization.clone(),organization_did:did.clone(),challenge_id:refresh_challenge.challenge_id.clone(),version_id:rotation.version_id.clone(),log_head_digest:refresh_head.clone(),control_proof:control(&refresh_challenge,&rotation.version_id,&refresh_head,&control_key)?};
-        refresh_request.validate_for_challenge_at(&refresh_challenge,&administrator,&request.requested_scopes,chrono::Utc::now())?;
-        let refreshed:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:refresh")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
+        let refresh_request=OrganizationRegistrationEnsureRequestBody {local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None,organization_id:organization.clone(),organization_did:did.clone(),challenge_id:refresh_challenge.challenge_id.clone(),version_id:rotation.version_id.clone(),log_head_digest:refresh_head.clone(),control_proof:control(&refresh_challenge,&rotation.version_id,&refresh_head,&control_key)?};
+        refresh_request.validate_for_challenge_at(&refresh_challenge,chrono::Utc::now())?;
+        let refreshed:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
         refreshed.validate()?;ensure!(!refreshed.created && refreshed.registration_generation()==1 && refreshed.version_id()==rotation.version_id && refreshed.registration_receipt.log_head_digest==refresh_head,"refresh changed generation or ignored the actual rotation");
-        let refresh_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:refresh")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
+        let refresh_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
         ensure!(refresh_replay==refreshed,"refresh retry changed its original receipt");
         let after_refresh=ledger(database,&organization).await?;
         let revoke_request=OrganizationRegistrationRevokeRequestBody {organization_id:organization.clone(),reason_code:Some(OrganizationRegistrationRevokeReason::OrganizationRegistrationWithdrawn)};
-        let revoked:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:revoke")).json(&revoke_request),reqwest::StatusCode::OK).await?)?;
+        let revoked:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/revoke")).json(&revoke_request),reqwest::StatusCode::OK).await?)?;
         revoked.validate()?;ensure!(!revoked.created && revoked.registration_generation()==1 && revoked.registration_receipt.status==OrganizationRegistrationStatus::Revoked,"revoke did not terminate the same local generation");
-        let revoke_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}:revoke")).json(&revoke_request),reqwest::StatusCode::OK).await?)?;
+        let revoke_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/revoke")).json(&revoke_request),reqwest::StatusCode::OK).await?)?;
         let final_get=get(&deployment.controller,&organization).await?;
         ensure!(revoke_replay==revoked && final_get==revoked,"terminal read or retry changed the revoked original");
         let after_revoke=ledger(database,&organization).await?;
         let external_after=method_entries(provider_database,&did).await?;
         ensure!(external_after==vec![inception.log_entry.clone(),rotation.log_entry.clone()] && method_entries(database,&did).await?.is_empty(),"local registration changed or hosted external method history");
-        let public_history:IdentityLogListResponseBody=serde_json::from_value(expect_json(provider.http().get(provider.url("/_arkret/root/identity/log")).query(&[("did",did.as_str())]),reqwest::StatusCode::OK).await?)?;
+        let public_history:IdentityLogListResponseBody=serde_json::from_value(expect_json(provider.http().get(provider.url("/_arkret/root/identity/logs")).query(&[("did",did.as_str())]),reqwest::StatusCode::OK).await?)?;
         ensure!(public_history.entries==external_after && public_history.did==did,"public organization history differs from accepted provider originals");
         arkret_signatures::webvh::validate_webvh_history_at(&did,&public_history.entries,chrono::Utc::now())?;
         Ok::<_,anyhow::Error>(json!({"organization_id":organization,"administrator":administrator,"challenge_request":request,"challenge":challenge,"ensure_request":ensure_request,"issued":issued,"ensure_replay":replay,"first_get":first_get,"after_ensure":after_ensure,"refresh_challenge":refresh_challenge,"refresh_request":refresh_request,"refreshed":refreshed,"refresh_replay":refresh_replay,"after_refresh":after_refresh,"revoke_request":revoke_request,"revoked":revoked,"revoke_replay":revoke_replay,"final_get":final_get,"after_revoke":after_revoke,"external_before":external_before,"external_after":external_after,"public_history":public_history,"accepted_inception":accepted_inception,"accepted_rotation":accepted_rotation,"registry_native_history":[],"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?,provider.native_process_identity()?,external.coauth.server.native_process_identity()?]}))

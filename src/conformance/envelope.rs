@@ -417,7 +417,7 @@ fn validate_event_payload(kind: &str, content: &Value) -> Option<String> {
             missing_payload_fields(content, &["board_id", "strand_id", "list_id", "rank"])
         }
         "ak.member.state" => {
-            if let Some(err) = missing_payload_fields(content, &["member_id", "membership"]) {
+            if let Some(err) = missing_payload_fields(content, &["member_actor_id", "membership"]) {
                 return Some(err);
             }
             // A joining member is an exact ActorId. Its AccountId or hosted

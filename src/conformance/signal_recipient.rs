@@ -57,7 +57,6 @@ fn delivery_authority(
 ) -> SignalDeliveryAuthority {
     let authority = SignalDeliveryAuthority {
         call_invitation: None,
-        recipient_account_id: recipient,
         key: StationSigningKey {
             actor: signal.sender_actor_id.clone(),
             verification_method: signal.proof.verification_method.clone(),
@@ -69,7 +68,9 @@ fn delivery_authority(
         },
         product_authority: None,
     };
-    authority.validate_for_envelope(signal).unwrap();
+    authority
+        .validate_for_recipient(signal, &recipient)
+        .unwrap();
     authority
 }
 
@@ -243,7 +244,6 @@ async fn signal_peer_client_requires_registered_empty_http_204() {
                 .scope_ref
                 .require_realm_id()
                 .expect("Realm signal")
-                .clone()
                 .clone(),
             signals: vec![signal],
         };
@@ -257,7 +257,7 @@ async fn signal_peer_client_requires_registered_empty_http_204() {
         assert_eq!(result.is_ok(), valid, "HTTP {status} {body:?}: {result:?}");
         let raw = server.join().unwrap();
         let head = String::from_utf8_lossy(&raw).to_ascii_lowercase();
-        assert!(head.starts_with("post /_arkret/peer/signal http/1.1"));
+        assert!(head.starts_with("post /_arkret/peer/signals/relay http/1.1"));
         assert!(!head.contains("arkret-operation:"));
         assert!(!head.contains("idempotency-key:"));
     }
@@ -319,7 +319,6 @@ async fn signal_peer_uncertain_http_outcome_is_not_retried() {
                 .scope_ref
                 .require_realm_id()
                 .expect("Realm signal")
-                .clone()
                 .clone(),
             signals: vec![signal],
         };
@@ -457,12 +456,12 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
     let original_event = crate::fixture_event_id("signal-product-grant");
     let grant: CapabilityGrant = serde_json::from_value(serde_json::json!({
         "id":GrantId::from_event_id(&original_event), "schema":"ak.schema.capability.v1", "realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),
-        "issuer_id":signal.sender_actor_id, "subject":signal.sender_actor_id,
+        "issuer_actor_id":signal.sender_actor_id, "subject":signal.sender_actor_id,
         "actions":[CapabilityActionId::MESSAGE_STREAM_SEND,CapabilityActionId::MESSAGE_CREATE],
         "resources":[{"kind":"strand","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"strand_id":strand}],
         "status":"active", "issued_at":"2026-07-01T00:00:00.000Z",
-        "issuer_authority_refs":[{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}],
-        "authority_root_ref":{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_ref":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}, "authority_depth":1
+        "issuer_authority_refs":[{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_id":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}],
+        "authority_root_ref":{"kind":"realm_root","realm_id":signal.scope_ref.require_realm_id().expect("Realm signal").clone(),"authority_event_id":crate::fixture_event_id("signal-product-root"),"authority_generation":"0"}, "authority_depth":1
     }))?;
     let head = CommitStreamHead {
         stream_ref: StreamRef::Realm {
@@ -470,22 +469,18 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                 .scope_ref
                 .require_realm_id()
                 .expect("Realm signal")
-                .clone()
                 .clone(),
         },
         commit_id: signal.authority_commit_id.clone(),
         stream_position: 1,
     };
     let material = arkret_models_collaboration::signal_delivery::RealmSignalProductAuthority {
-        authority_commit_id: signal.authority_commit_id.clone(),
-
-        current_realm_head: head.clone(),
-        current_scope_head: head,
-        sent_at: signal.sent_at,
+        current_realm_head: head,
+        current_matches_historical: None,
         grants: vec![grant.clone()],
-        current_grants: vec![grant],
+        current_grants: Some(vec![grant]),
         historical_product_policies: vec![],
-        current_product_policies: vec![],
+        current_product_policies: Some(vec![]),
         owner_actions: vec![],
         profile_actions: vec![],
         agent: None,
@@ -506,9 +501,9 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
             "missing_create" => product.grants[0]
                 .actions
                 .retain(|a| a != CapabilityActionId::MESSAGE_CREATE),
-            "revoked_source" => product.current_grants.clear(),
+            "revoked_source" => product.current_grants.as_mut().unwrap().clear(),
             "replacement_grant" => {
-                product.current_grants[0].id =
+                product.current_grants.as_mut().unwrap()[0].id =
                     GrantId::from_event_id(&crate::fixture_event_id("replacement-product-grant"))
             }
             "wrong_strand" => {
@@ -520,7 +515,13 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                 product.grants[0].subject=arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(ActorId::account(account));
             }
             "wrong_basis" => {
-                product.authority_commit_id = arkret_wire::StreamCommitId::from_digest([0x88; 32])
+                // A Realm product inherits its historical basis from the signed
+                // envelope. The separately carried current cut must be for that same Realm.
+                product.current_realm_head.stream_ref = StreamRef::Realm {
+                    realm_id: arkret_wire::RealmId::from_event_id(&crate::fixture_event_id(
+                        "other-signal-product-realm",
+                    )),
+                };
             }
             "explicit_null" => {
                 let mut value = serde_json::to_value(&product)?;
@@ -542,7 +543,9 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                 if historical {
                     product.grants[0].constraints.push(constraint)
                 } else {
-                    product.current_grants[0].constraints.push(constraint)
+                    product.current_grants.as_mut().unwrap()[0]
+                        .constraints
+                        .push(constraint)
                 }
             }
             _ => anyhow::bail!("unimplemented formal product mutation {mutation}"),
@@ -610,7 +613,7 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                     &domain.sender_actor_id,
                     &domain.scope_ref,
                     match frame.target_ref(){arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>return false},
-                    signal.sent_at,
+                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:signal.sent_at,now:signal.sent_at},
                 )
             },
             signal.sent_at,

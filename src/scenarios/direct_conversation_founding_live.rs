@@ -85,6 +85,7 @@ use crate::scenarios::mls_lifecycle_live::{
     recipient_welcomes, signed_welcome,
 };
 
+pub(crate) mod forward;
 const GROUP: &str = "direct-conversation-founding";
 const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002401";
 const ALICE_SECOND_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002404";
@@ -277,8 +278,8 @@ async fn fixed_station_bundle(
         &keys,
     )?;
     ensure!(
-        bundle.current_generation == 0
-            && bundle.current_service_id == alice.account.station_id
+        bundle.current_assertion.current_generation == 0
+            && bundle.current_assertion.current_service_id == alice.account.station_id
             && bundle.authority_transitions.is_empty()
             && bundle.current_assertion.last_handoff_ref.is_none(),
         "Direct Conversation did not retain its founding governance Station at generation zero"
@@ -318,7 +319,7 @@ async fn reject_direct_station_change(
         let snapshot =
             crate::scenarios::strand_watch_live::signed_snapshot(&alice.client, realm).await?;
         let current = binding_row(&snapshot)?;
-        ensure!(current["value"]["binding_event_ref"] == binding.event_id.as_str());
+        ensure!(current["value"]["binding_event_id"] == binding.event_id.as_str());
         Some(current)
     } else {
         None
@@ -326,7 +327,11 @@ async fn reject_direct_station_change(
     let payload =
         arkret_models_collaboration::events_payloads::RealmGovernanceStationChangePayload {
             expected_governance_generation: 0,
-            expected_realm_stream_commit_id: bundle.realm_stream_head.commit_id.clone(),
+            expected_realm_stream_commit_id: bundle
+                .current_assertion
+                .realm_stream_head
+                .commit_id
+                .clone(),
             new_governance_station_id: bob.account.station_id.clone(),
         };
     let change = authored(
@@ -464,7 +469,9 @@ async fn reject_direct_station_change(
         );
     }
     let after = fixed_station_bundle(alice, realm).await?;
-    ensure!(after.realm_stream_head == bundle.realm_stream_head);
+    ensure!(
+        after.current_assertion.realm_stream_head == bundle.current_assertion.realm_stream_head
+    );
     if let Some(current_before) = current_before {
         ensure!(
             binding_row(
@@ -611,6 +618,7 @@ async fn issued_locator(member: &Member) -> Result<PrincipalLocator> {
             .client
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(900_000),
                 ..Default::default()
             }),
@@ -709,7 +717,7 @@ async fn open_committed_message(
 
 /// The peer holds the entire founding stream even though `since_join` keeps
 /// the founder's join (position 1) outside the peer member's self read window.
-async fn wait_for_peer_founding_commits(
+pub(crate) async fn wait_for_peer_founding_commits(
     connect_url: &str,
     realm_id: &RealmId,
     expected: &[arkret_wire::StreamCommit; 4],
@@ -822,6 +830,45 @@ pub async fn blocklist_dm_binding_snapshot_live() -> Result<()> {
     run(false, false, true, false, false, None).await
 }
 
+async fn post_founding(
+    client: &crate::harness::TestActorClient,
+    unit: &DirectConversationFoundingUnitSubmission,
+) -> Result<(StatusCode, Vec<u8>)> {
+    use crate::harness::CanonicalJsonBody as _;
+    let response = client
+        .post("/_arkret/self/events")
+        .header(
+            "Idempotency-Key",
+            unit.idempotency_key.as_uuid().to_string(),
+        )
+        .canonical_json(&unit.http_body())?
+        .send()
+        .await?;
+    Ok((response.status(), response.bytes().await?.to_vec()))
+}
+
+pub(crate) async fn accepted_founding(
+    client: &crate::harness::TestActorClient,
+    unit: &DirectConversationFoundingUnitSubmission,
+) -> Result<DirectConversationFoundingAcceptanceOutcome> {
+    let (status, body) = post_founding(client, unit).await?;
+    ensure!(
+        status == StatusCode::OK,
+        "Direct founding failed: {status} {}",
+        String::from_utf8_lossy(&body)
+    );
+    let accepted: DirectConversationFoundingAcceptanceOutcome = serde_json::from_slice(&body)?;
+    accepted.validate()?;
+    for (submission, commit) in unit.events.iter().zip(&accepted.commits) {
+        arkret_wire::CommittedEventFullView {
+            event: submission.event.clone(),
+            commit: commit.clone(),
+        }
+        .validate_shape()?;
+    }
+    Ok(accepted)
+}
+
 fn founding_unit_for(
     founder: &Member,
     server: &crate::harness::ArkretServer,
@@ -906,7 +953,7 @@ pub(crate) fn signed_member_consume(
     scope: &ScopeRef,
     epoch: u64,
 ) -> Result<arkret_models_crypto::RecipientMlsDurableReceipt> {
-    let bob_signer = bob.mls_identity()?;
+    let bob_signer = bob.receipt_signer()?;
     let receipt = bob_signer.sign_recipient_mls_durable_receipt(
         arkret_models_crypto::RecipientMlsDurableReceipt {
             claim_id: arkret_wire::KeypackageClaimId::new(claim.claim_id.clone())?,
@@ -925,7 +972,6 @@ pub(crate) fn signed_member_consume(
             },
             recipient_id: bob.account.station_id.clone(),
             effective_scope: scope.clone(),
-            mls_group_id: scope.canonical_mls_group_id()?,
             mls_epoch: epoch,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest: welcome.durable_receipt_digest()?,
@@ -1026,17 +1072,7 @@ pub(crate) async fn found_recovery_direct(
         &round,
         arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
     )?;
-    use crate::harness::CanonicalJsonBody as _;
-    let receipt: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            founder
-                .client
-                .post("/_arkret/self/events")
-                .canonical_json(&unit)?,
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let receipt = accepted_founding(&founder.client, &unit).await?;
     receipt.validate()?;
     ensure!(receipt.status == AggregateAcceptanceStatus::Committed);
     ensure!(
@@ -1201,12 +1237,10 @@ pub(crate) async fn bind_recovery_direct(
     let bound = DirectConversationBoundPayload {
         pair_key: coordinates.pair_key,
         unordered_participant_ids: vec![founder.actor.clone(), peer.actor.clone()],
-        realm_id: plan.realm_id.clone(),
         main_strand_id: plan.main_strand_id.clone(),
         founding_unit_digest: plan.founding_unit_digest.clone(),
         authorization_basis: basis,
         initial_exact_pair_group_state_ref: event.event_id,
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
     };
     bound.validate_shape()?;
     let signed = authored(
@@ -1293,8 +1327,8 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
         founding_unit_for(&alice_second, founder_server, &bob.account, &round, key_b)?;
     ensure!(realm_a != realm_b);
     let (reply_a, reply_b) = tokio::join!(
-        post_bytes_at(&alice_first.client, "/_arkret/self/events", &unit_a),
-        post_bytes_at(&alice_second.client, "/_arkret/self/events", &unit_b),
+        post_founding(&alice_first.client, &unit_a),
+        post_founding(&alice_second.client, &unit_b),
     );
     let reply_a = reply_a?;
     let reply_b = reply_b?;
@@ -1331,16 +1365,7 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
                 && commit.realm_id() == Some(winner_realm)
         );
     }
-    let replayed: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            winner_member
-                .client
-                .post("/_arkret/self/events")
-                .json(winner_unit),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let replayed = accepted_founding(&winner_member.client, winner_unit).await?;
     ensure!(
         replayed.status == AggregateAcceptanceStatus::Duplicate
             && serde_json::to_vec(&replayed.commits)? == serde_json::to_vec(&founded.commits)?,
@@ -1353,12 +1378,8 @@ pub async fn cross_station_two_authorized_devices_race_founding() -> Result<()> 
         &round,
         winner_unit.idempotency_key,
     )?;
-    let (conflict_status, conflict_body) = post_bytes_at(
-        &winner_member.client,
-        "/_arkret/self/events",
-        &same_key_other_unit,
-    )
-    .await?;
+    let (conflict_status, conflict_body) =
+        post_founding(&winner_member.client, &same_key_other_unit).await?;
     ensure!(
         conflict_status == StatusCode::CONFLICT
             && problem_type(&conflict_body)? == "duplicate_conflict",
@@ -1423,21 +1444,16 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
             },
         )
     );
-    let first_request = first_request?;
-    let second_request = second_request?;
+    let (first_request, _) = first_request?;
+    let (second_request, _) = second_request?;
     ensure!(
-        first_request.core.request_event_ref != second_request.core.request_event_ref,
+        first_request.event_id != second_request.event_id,
         "glare requests share an Event ref"
     );
     wait_contact_state(&first, &second.account, arkret::ContactState::Accepted).await?;
     wait_contact_state(&second, &first.account, arkret::ContactState::Accepted).await?;
-    assert_peer_endpoint(
-        &first,
-        &second,
-        Some(&second_request.core.request_event_ref),
-    )
-    .await?;
-    assert_peer_endpoint(&second, &first, Some(&first_request.core.request_event_ref)).await?;
+    assert_peer_endpoint(&first, &second, Some(&second_request.event_id)).await?;
+    assert_peer_endpoint(&second, &first, Some(&first_request.event_id)).await?;
     let first_resolution = first
         .client
         .sdk()
@@ -1456,36 +1472,38 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
             },
         })
         .await?;
-    let (founder, peer, founder_server, peer_database, input) =
-        match (&first_resolution, &second_resolution) {
-            (
-                DirectConversationResolveResponseBody::CreationRequired {
-                    next_founding_input,
-                },
-                DirectConversationResolveResponseBody::AwaitingFounder { .. },
-            ) => (
-                &first,
-                &second,
-                group.server(0),
-                &peer_database,
-                next_founding_input,
-            ),
-            (
-                DirectConversationResolveResponseBody::AwaitingFounder { .. },
-                DirectConversationResolveResponseBody::CreationRequired {
-                    next_founding_input,
-                },
-            ) => (
-                &second,
-                &first,
-                group.server(1),
-                &founder_database,
-                next_founding_input,
-            ),
-            _ => bail!(
-                "glare did not select one founder: {first_resolution:?}, {second_resolution:?}"
-            ),
-        };
+    let (
+        DirectConversationResolveResponseBody::CreationRequired {
+            next_founding_input: first_input,
+        },
+        DirectConversationResolveResponseBody::CreationRequired {
+            next_founding_input: second_input,
+        },
+    ) = (&first_resolution, &second_resolution)
+    else {
+        bail!(
+            "both peers need founding evidence after glare: {first_resolution:?}, {second_resolution:?}"
+        )
+    };
+    let (_, governor) = first_input
+        .founding_authority_evidence
+        .participants_and_founder()?;
+    ensure!(
+        second_input
+            .founding_authority_evidence
+            .participants_and_founder()?
+            .1
+            == governor,
+        "Contact roots chose different governance Stations"
+    );
+    // Deliberately submit via H_other, keeping G_0 fixed by the root Contact.
+    let (founder, peer, founder_server, input) = if governor == first.actor {
+        (&second, &first, group.server(0), second_input)
+    } else {
+        ensure!(governor == second.actor);
+        (&first, &second, group.server(1), first_input)
+    };
+    ensure!(founder.account.station_id != *founder_server.service_id());
     let DirectConversationFoundingAuthorityEvidence::Human {
         contact_round_evidence,
         ..
@@ -1499,77 +1517,14 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
             && accepted_round_id(peer, &founder.account).await? == round,
         "glare founding input differs from accepted Contact round"
     );
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let genesis = direct_conversation_realm_create_payload(
-        GenesisSalt::generate()?,
-        founder_server.trust_domain().clone(),
-        founder_server.service_id().clone(),
-        at,
-    )?;
-    let create = authored_at(
+    let (realm_id, unit) = founding_unit_for(
         founder,
-        arkret_wire::event_kind_str::REALM_CREATE,
-        ScopeRef::RealmGenesis,
-        serde_json::to_value(genesis)?,
-        vec![SemanticRef::new(round.to_string(), CONTACT_ROUND_ROLE)],
-        Cites::Nothing,
-        at,
+        founder_server,
+        &peer.account,
+        &round,
+        arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     )?;
-    let realm_id = RealmId::from_event_id(&create.event_id);
-    let scope = ScopeRef::Realm {
-        realm_id: realm_id.clone(),
-    };
-    let founder_join = authored_at(
-        founder,
-        arkret_wire::event_kind_str::MEMBER_STATE,
-        scope.clone(),
-        serde_json::to_value(direct_conversation_member_join_payload(
-            realm_id.clone(),
-            founder.account.clone(),
-        ))?,
-        Vec::new(),
-        Cites::Nothing,
-        at,
-    )?;
-    let peer_join = authored_at(
-        founder,
-        arkret_wire::event_kind_str::MEMBER_STATE,
-        scope.clone(),
-        serde_json::to_value(direct_conversation_peer_membership_bootstrap(
-            realm_id.clone(),
-            &founder.account,
-            [founder.account.clone(), peer.account.clone()],
-        )?)?,
-        Vec::new(),
-        Cites::Nothing,
-        at,
-    )?;
-    let strand = authored_at(
-        founder,
-        arkret_wire::event_kind_str::STRAND_CREATE,
-        scope,
-        serde_json::to_value(direct_conversation_main_strand_create_payload(
-            realm_id.clone(),
-            founder.actor.clone(),
-            at,
-        ))?,
-        Vec::new(),
-        Cites::Nothing,
-        at,
-    )?;
-    let unit = DirectConversationFoundingUnitSubmission {
-        unit_kind: DirectConversationFoundingUnitKind::DirectConversationFounding,
-        idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
-        events: [create, founder_join, peer_join, strand].map(EventAdmissionSubmission::new),
-    };
-    unit.validate()?;
-    let founded: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            founder.client.post("/_arkret/self/events").json(&unit),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let founded = accepted_founding(&founder.client, &unit).await?;
     founded.validate()?;
     ensure!(founded.status == AggregateAcceptanceStatus::Committed);
     for (position, commit) in founded.commits.iter().enumerate() {
@@ -1580,7 +1535,43 @@ pub async fn cross_station_glare_founds_direct_conversation() -> Result<()> {
             "glare founding Commit {position} differs from its Event"
         );
     }
-    wait_for_peer_founding_commits(&peer_database.connect_url, &realm_id, &founded.commits).await?;
+    let (other, governance) = if governor == first.actor {
+        (
+            (group.server(1), peer_database.connect_url.as_str()),
+            (group.server(0), founder_database.connect_url.as_str()),
+        )
+    } else {
+        (
+            (group.server(0), founder_database.connect_url.as_str()),
+            (group.server(1), peer_database.connect_url.as_str()),
+        )
+    };
+    forward::verify_forward(other, governance, &unit, &founded).await?;
+    let replay = accepted_founding(&founder.client, &unit).await?;
+    ensure!(
+        replay.status == AggregateAcceptanceStatus::Duplicate
+            && arkret_canonical::canonical_json_bytes(&founded.commits)?
+                == arkret_canonical::canonical_json_bytes(&replay.commits)?
+            && replay.commits[3].committed_at == founded.commits[3].committed_at,
+        "forwarded replay changed a frozen commit"
+    );
+    let (changed_realm, changed) = founding_unit_for(
+        founder,
+        founder_server,
+        &peer.account,
+        &round,
+        unit.idempotency_key,
+    )?;
+    let (status, body) = post_founding(&founder.client, &changed).await?;
+    ensure!(
+        status == StatusCode::CONFLICT && problem_type(&body)? == "duplicate_conflict",
+        "same key with a changed forwarded unit was not rejected: {status} {}",
+        String::from_utf8_lossy(&body)
+    );
+    for url in [&founder_database.connect_url, &peer_database.connect_url] {
+        assert_no_peer_founding_writes(url, &changed_realm).await?;
+        wait_for_peer_founding_commits(url, &realm_id, &founded.commits).await?;
+    }
     Ok(())
 }
 
@@ -1776,14 +1767,7 @@ async fn run(
     ensure!(plan.realm_id == realm_id, "the unit derives its own Realm");
     let create_ref = unit.events[0].event.event_id.clone();
     let strand_id = plan.main_strand_id.clone();
-    let founded: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            alice.client.post("/_arkret/self/events").json(&unit),
-            StatusCode::OK,
-        )
-        .await?,
-    )
-    .context("the founding response is the closed founding outcome")?;
+    let founded = accepted_founding(&alice.client, &unit).await?;
     founded.validate()?;
     ensure!(
         founded.status == AggregateAcceptanceStatus::Committed,
@@ -1867,13 +1851,7 @@ async fn run(
         return Ok(());
     }
     // Section 5.5: an exact retry replays the same four source Commits.
-    let replayed: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
-        expect_json(
-            alice.client.post("/_arkret/self/events").json(&unit),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
+    let replayed = accepted_founding(&alice.client, &unit).await?;
     ensure!(
         replayed.status == AggregateAcceptanceStatus::Duplicate
             && replayed.commits == founded.commits,
@@ -1957,7 +1935,7 @@ async fn run(
     expect_rejected(&alice, &early, PARTICIPANT_DENIED).await?;
 
     // Bob publishes a KeyPackage under his device key.
-    let bob_identity = bob.mls_identity()?;
+    let bob_identity = bob.mls_identity().await?;
     let bob_package = bob_identity.key_package_record()?;
     let upload = bob_identity.signed_key_packages_upload_request(
         std::slice::from_ref(&bob_package),
@@ -1979,7 +1957,7 @@ async fn run(
     );
 
     // The root's materialization mask admits the scope's one Genesis.
-    let alice_identity = alice.mls_identity()?;
+    let alice_identity = alice.mls_identity().await?;
     let genesis_binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut alice_group =
         alice_identity.create_group_with_governance_binding(&scope, &genesis_binding)?;
@@ -2017,7 +1995,6 @@ async fn run(
             "ratchet_tree_ref": tree_ref,
             "creator_leaf_authority": creator_leaf_authority,
             "governance_binding": genesis_binding,
-            "created_at": arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),
         }),
         Vec::new(),
         Cites::Nothing,
@@ -2109,7 +2086,9 @@ async fn run(
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
-    let (status, outcome) = post_json(&alice.client, &submission).await?;
+    let (status, outcome) =
+        crate::scenarios::mls_lifecycle_live::post_mls_with_exact_retry(&alice.client, &submission)
+            .await?;
     ensure!(
         status == StatusCode::OK,
         "the Add Commit was not decided: {status} {outcome}"
@@ -2262,12 +2241,10 @@ async fn run(
         let payload = DirectConversationBoundPayload {
             pair_key: pair_key.clone(),
             unordered_participant_ids: vec![alice.actor.clone(), bob.actor.clone()],
-            realm_id: realm_id.clone(),
             main_strand_id: strand_id.clone(),
             founding_unit_digest: plan.founding_unit_digest.clone(),
             authorization_basis: authorization_basis.clone(),
             initial_exact_pair_group_state_ref: group_state_ref.clone(),
-            created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
         };
         payload.validate_shape()?;
         Ok(serde_json::to_value(payload)?)
@@ -2525,8 +2502,7 @@ async fn run(
                     "peer": contact.peer,
                     "contact_round_id": next.contact_round_id,
                     "version": next.version,
-                    "predecessor_event_ref": next.predecessor_event_ref,
-                    "block_peer": true,
+                    "predecessor_event_id": next.predecessor_event_ref,
                 }),
                 arkret_wire::event_kind_str::CONTACT_TOMBSTONE,
             )

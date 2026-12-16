@@ -1,9 +1,6 @@
 //! Production observations for the Agent PCR forward-declaration boundary.
 
-use arkret_models_collaboration::agent_operations::{
-    AgentPage, AgentProvisionAwaitingControllerEvent, AgentProvisionComplete,
-};
-use arkret_wire::StreamCommit;
+use arkret_models_collaboration::agent_operations::{AgentPage, AgentProvisionComplete};
 use serde_json::Value;
 
 use super::*;
@@ -12,6 +9,7 @@ use crate::harness::CanonicalJsonBody;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
 
 pub(crate) struct ProvisionEvidence {
+    pub(super) key: IdempotencyKey,
     database_url: String,
     forward_assertions: usize,
     negative_assertions: usize,
@@ -26,20 +24,40 @@ impl ProvisionEvidence {
     pub(super) async fn reject_wrong_station(
         &mut self,
         controller: &TestActorClient,
-        request: &AgentProvisionPrepareRequestBody,
+        request: &AgentProvisionRequestBody,
     ) -> Result<()> {
+        let mut wrong = request.clone();
+        let principal = controller
+            .principal
+            .as_ref()
+            .context("controller principal")?;
+        let ActorId::Account { account_id } = wrong
+            .genesis_event
+            .event
+            .executed_by
+            .as_mut()
+            .context("Agent genesis lacks controller")?
+        else {
+            bail!("Agent genesis controller is not an account")
+        };
+        account_id.station_id = principal.core_id.clone();
+        crate::harness::refresh_typed_event_proof_with_signing_seed(
+            &mut wrong.genesis_event.event,
+            principal.device_signing_key.to_bytes(),
+        )?;
         let before = self.snapshot().await?;
         crate::harness::expect_api_error(
             controller
                 .post("/_arkret/self/agents")
-                .canonical_json(&AgentProvisionRequestBody::Prepare(request.clone()))?,
-            StatusCode::CONFLICT,
-            "failed_precondition",
+                .header("Idempotency-Key", unique_uuid7())
+                .canonical_json(&wrong)?,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schema_violation",
         )
         .await?;
         ensure!(
             self.snapshot().await? == before,
-            "foreign controller Station prepare wrote accepting state"
+            "foreign controller Station genesis wrote accepting state"
         );
         self.forward_assertions += 2;
         Ok(())
@@ -153,9 +171,37 @@ impl ProvisionEvidence {
         controller: &TestActorClient,
         body: &AgentProvisionRequestBody,
     ) -> Result<()> {
-        let AgentProvisionRequestBody::Commit(original) = body else {
-            bail!("proof boundary requires the frozen commit");
-        };
+        let original = body;
+        // The initial commitment is authenticated by the Agent genesis and
+        // cannot be repaired by consulting the controller's private PCR.
+        for replacement in [None, Some(json!(format!("sha256:{}", "5".repeat(64))))] {
+            let mut request = serde_json::to_value(original)?;
+            let assertion = request["genesis_event"]["event"]["payload"]["birth_anchor_assertion"]
+                .as_object_mut()
+                .context("Agent birth assertion")?;
+            let initial = assertion
+                .remove("requested_scope_digest")
+                .context("initial Agent scope commitment")?;
+            if let Some(value) = replacement {
+                ensure!(value != initial);
+                assertion.insert("requested_scope_digest".to_owned(), value);
+            }
+            let before = self.snapshot().await?;
+            let response = controller
+                .post("/_arkret/self/agents")
+                .header("Idempotency-Key", unique_uuid7())
+                .canonical_json(&request)?
+                .send()
+                .await?;
+            ensure!(
+                response.status().is_client_error(),
+                "Agent birth accepted an absent or modified scope commitment"
+            );
+            ensure!(
+                self.snapshot().await? == before,
+                "Agent birth rejection changed accepting state"
+            );
+        }
         let mut unsigned = original.provision_event.event.clone();
         unsigned.producer_proof = None;
         let service_signed = sign(
@@ -227,7 +273,8 @@ impl ProvisionEvidence {
             let before = self.snapshot().await?;
             let response = controller
                 .post("/_arkret/self/agents")
-                .canonical_json(&AgentProvisionRequestBody::Commit(request))?
+                .header("Idempotency-Key", unique_uuid7())
+                .canonical_json(&request)?
                 .send()
                 .await?;
             ensure!(
@@ -278,16 +325,17 @@ impl ProvisionEvidence {
     ) -> Result<()> {
         let bytes = arkret_canonical::canonical_json_bytes(body)?;
         let before = self.snapshot().await?;
-        self.execute_owned_sql("CREATE FUNCTION agent_provision_projection_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned Agent provision final projection fault'; END $$; CREATE TRIGGER agent_provision_projection_fault BEFORE INSERT OR UPDATE ON agent_pcr_genesis_declaration_current_states FOR EACH ROW EXECUTE FUNCTION agent_provision_projection_fault()").await?;
+        self.execute_owned_sql("CREATE FUNCTION agent_provision_projection_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned Agent provision final projection fault'; END $$; CREATE TRIGGER agent_provision_projection_fault BEFORE INSERT OR UPDATE ON agent_principals FOR EACH ROW EXECUTE FUNCTION agent_provision_projection_fault()").await?;
         let failed = controller
             .post("/_arkret/self/agents")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header("Idempotency-Key", self.key.as_str())
             .body(bytes)
             .send()
             .await;
         // Remove the owned fault even when transport fails; the next call uses
         // the same frozen SDK request and must reach the original transaction.
-        self.execute_owned_sql("DROP TRIGGER agent_provision_projection_fault ON agent_pcr_genesis_declaration_current_states; DROP FUNCTION agent_provision_projection_fault()").await?;
+        self.execute_owned_sql("DROP TRIGGER agent_provision_projection_fault ON agent_principals; DROP FUNCTION agent_provision_projection_fault()").await?;
         let failed = failed?;
         ensure!(
             failed.status() == StatusCode::INTERNAL_SERVER_ERROR,
@@ -366,14 +414,13 @@ impl ProvisionEvidence {
         &mut self,
         server: &ArkretServer,
         controller: &TestActorClient,
-        prepared: &AgentProvisionAwaitingControllerEvent,
+        prepared: &AgentProvisionRequestBody,
         genesis: &Event,
     ) -> Result<()> {
         ensure!(
-            serde_json::to_value(prepared)?
-                .get("principal_control_realm_id")
-                .is_none(),
-            "prepare allocated a PCR before its content-bound genesis"
+            prepared.principal_control_realm_id == genesis.require_realm_id()?
+                && prepared.genesis_event.event == *genesis,
+            "provision did not freeze the content-bound genesis"
         );
         ensure!(
             genesis.require_realm_id().expect("Realm event")
@@ -385,7 +432,7 @@ impl ProvisionEvidence {
             arkret_canonical::DigestSuite::Sha256,
         )?;
         self.forward_assertions += 3;
-        let public = Self::public_document(server, &prepared.did).await?;
+        let public = Self::public_document(server, &Did::new(prepared.did.as_str())?).await?;
         ensure!(
             public
                 .get("service")
@@ -403,14 +450,13 @@ impl ProvisionEvidence {
             controller
                 .post("/_arkret/self/events")
                 .json(&arkret_wire::EventAdmissionSubmission::new(genesis.clone())),
-            StatusCode::CONFLICT,
-            "failed_precondition",
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schema_violation",
         )
         .await?;
-        let problem = serde_json::to_value(problem)?;
         ensure!(
-            problem["reason_code"] == "agent_pcr_genesis_declaration_missing",
-            "undeclared Agent genesis hit the wrong rejection: {problem}"
+            problem.status == 422,
+            "standalone genesis bypassed joint admission"
         );
         ensure!(
             self.snapshot().await? == before,
@@ -438,9 +484,7 @@ impl ProvisionEvidence {
         genesis: &Event,
         provision_event: &Event,
     ) -> Result<()> {
-        let AgentProvisionResponseBody::AwaitingPcrGenesis(waiting) = outcome else {
-            bail!("provision did not remain at the genesis boundary");
-        };
+        let waiting = outcome;
         ensure!(
             waiting.principal_control_realm_id == genesis.require_realm_id().expect("Realm event")
                 && provision_event.payload["principal_control_realm_id"]
@@ -450,25 +494,18 @@ impl ProvisionEvidence {
         let wire = serde_json::to_value(outcome)?;
         ensure!(
             wire.get("pairing_request_id").is_none() && wire.get("pairing_code").is_none(),
-            "unfounded provision exposed runtime pairing material"
+            "provision exposed runtime pairing material"
         );
         self.forward_assertions += 2;
-        self.invisible(controller, &waiting.agent_id).await?;
-        let public = Self::public_document(server, &waiting.did).await?;
         ensure!(
-            public
-                .get("service")
-                .and_then(Value::as_array)
-                .is_none_or(|services| services
-                    .iter()
-                    .all(|service| service["type"] != "ArkretPrincipalControlRealm")),
-            "accepted provision published the Agent PCR service before genesis"
+            waiting.agent_account_id.station_id == *server.service_id(),
+            "wrong owning Station"
         );
         let url = self.database_url.clone();
         let realm = genesis.require_realm_id().expect("Realm event").to_string();
         let (agent_id, event_ref): (String, String) = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            let row = db.query_one("SELECT d.value->>'agent_id',c.commit_json->>'event_ref' FROM agent_pcr_genesis_declaration_current_states d JOIN stream_commits c ON c.commit_id=d.current_commit_id WHERE d.principal_control_realm_id=$1", &[&realm])?;
+            let row = db.query_one("SELECT d.value->>'agent_id',c.commit_json->>'event_id' FROM agent_pcr_genesis_declaration_current_states d JOIN stream_commits c ON c.commit_id=d.current_commit_id WHERE d.principal_control_realm_id=$1", &[&realm])?;
             Ok((row.get(0), row.get(1)))
         }).await??;
         ensure!(
@@ -477,9 +514,7 @@ impl ProvisionEvidence {
         );
         self.forward_assertions += 2;
 
-        let AgentProvisionRequestBody::Commit(original) = body else {
-            bail!("accepted declaration must retain its exact provision commit request");
-        };
+        let original = body;
         ensure!(
             original.provision_event.approval_signatures.is_none()
                 && original.provision_event.event.producer_proof.is_some()
@@ -501,7 +536,7 @@ impl ProvisionEvidence {
         let url = self.database_url.clone();
         let projections: bool = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url,postgres::NoTls)?;
-            Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM agent_provisioning_current_states p JOIN identity_accountability_current_states a ON a.realm_id=p.realm_id AND a.subject_id=p.agent_id AND a.current_commit_id=p.current_commit_id JOIN agent_selector_claim_current_states s ON s.realm_id=p.realm_id AND s.current_commit_id=p.current_commit_id JOIN agent_pcr_genesis_declaration_current_states d ON d.realm_id=p.realm_id AND d.current_commit_id=p.current_commit_id JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND p.agent_id=$2 AND c.commit_json->>'event_ref'=$3)",&[&controller_realm,&agent,&event_id])?.get(0))
+            Ok(db.query_one("SELECT EXISTS(SELECT 1 FROM agent_provisioning_current_states p JOIN identity_accountability_current_states a ON a.realm_id=p.realm_id AND a.subject_id=p.agent_id AND a.current_commit_id=p.current_commit_id JOIN agent_selector_claim_current_states s ON s.realm_id=p.realm_id AND s.current_commit_id=p.current_commit_id JOIN agent_pcr_genesis_declaration_current_states d ON d.realm_id=p.realm_id AND d.current_commit_id=p.current_commit_id JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND p.agent_id=$2 AND c.commit_json->>'event_id'=$3)",&[&controller_realm,&agent,&event_id])?.get(0))
         }).await??;
         ensure!(
             projections,
@@ -517,18 +552,14 @@ impl ProvisionEvidence {
             .producer_proof
             .as_mut()
             .context("controller provision has no producer proof")?;
-        let mut signature = proof.effective_detached_jws()?.into_bytes();
-        let last = signature
-            .last_mut()
-            .context("controller proof has no signature bytes")?;
-        *last = if *last == b'A' { b'B' } else { b'A' };
-        proof.signature = None;
-        proof.jws = Some(String::from_utf8(signature)?);
+        proof.signature = Some(arkret_canonical::base64url_encode([0u8; 64]));
+        proof.jws = None;
         let before = self.snapshot().await?;
         crate::harness::expect_api_error(
             controller
                 .post("/_arkret/self/agents")
-                .json(&AgentProvisionRequestBody::Commit(changed)),
+                .header("Idempotency-Key", self.key.as_str())
+                .json(&changed),
             StatusCode::CONFLICT,
             "conflict",
         )
@@ -581,7 +612,7 @@ impl ProvisionEvidence {
             serde_json::from_slice(&std::fs::read(journal.path())?)?;
         ensure!(arkret_canonical::canonical_json_bytes(&recovered)? == frozen);
         let before = self.snapshot().await?;
-        let replay = provision(controller, &recovered, StatusCode::OK).await?;
+        let replay = provision(controller, &recovered, &self.key, StatusCode::OK).await?;
         ensure!(
             serde_json::to_value(replay)? == wire,
             "provision replay changed its first outcome"
@@ -598,7 +629,7 @@ impl ProvisionEvidence {
         &mut self,
         _server: &ArkretServer,
         controller: &TestActorClient,
-        original: &AgentProvisionCommitRequestBody,
+        original: &AgentProvisionRequestBody,
         provision_event: &Event,
     ) -> Result<()> {
         let ActorId::Account { account_id } = &provision_event.actor_id else {
@@ -618,46 +649,22 @@ impl ProvisionEvidence {
                 .as_bytes(),
         );
         let did = Did::new(format!("did:key:{public}"))?;
-        let head = arkret_canonical::sha256_digest(did.as_str().as_bytes());
-        let operation_id = ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?;
-        let idempotency_key = IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?;
-        let slug = "genesis-claim-collision".to_owned();
-        let prepared = provision(
-            controller,
-            &AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
-                phase: AgentProvisionPreparePhase::Prepare,
-                operation_id: operation_id.clone(),
-                idempotency_key: idempotency_key.clone(),
-                did: did.clone(),
-                slug: slug.clone(),
-                requested_scope: original.requested_scope.clone(),
-
-                controller_station_id: account_id.station_id.clone(),
-            }),
-            StatusCode::OK,
-        )
-        .await?;
-        let AgentProvisionResponseBody::AwaitingControllerEvent(prepared) = prepared else {
-            bail!("second Agent prepare did not await its controller Event");
-        };
+        let agent_id = arkret_wire::project_did_to_core_id(&did)?;
         ensure!(
-            prepared.agent_id != original.agent_id
-                && prepared.initial_resolution.did == did
-                && prepared.initial_resolution.version_id == format!("synthetic-did-{head}")
-                && prepared.initial_resolution.method_history_head == head,
-            "the collision must use a distinct real accepted Agent inception"
+            agent_id != original.agent_id,
+            "PCR collision requires another Agent"
         );
+        let slug = "genesis-claim-collision".to_owned();
         let scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
-            &prepared.agent_id,
+            &agent_id,
             &account_id.principal_id,
             &original.requested_scope,
         )?;
         let candidate = sign(
             arkret_bootstrap::build_agent_provision_intent(
                 &account_id.principal_id,
-                &prepared.controller_realm_id,
-                &prepared.agent_id,
+                &principal.pcr_realm_id,
+                &agent_id,
                 &original.principal_control_realm_id,
                 &slug,
                 &scope_digest,
@@ -680,35 +687,42 @@ impl ProvisionEvidence {
                     == original.principal_control_realm_id.as_str(),
             "second provision is not a distinct content-bound claim of the same PCR id"
         );
-        let request = AgentProvisionRequestBody::Commit(AgentProvisionCommitRequestBody {
-            phase: AgentProvisionCommitPhase::Commit,
-            operation_id,
-            idempotency_key,
-            agent_id: prepared.agent_id,
-            did,
-            principal_control_realm_id: original.principal_control_realm_id.clone(),
-            slug,
-            requested_scope: original.requested_scope.clone(),
-            allocation_handle: prepared.allocation_handle,
-            provision_event: arkret_wire::EventAdmissionSubmission::new(candidate),
-        });
+        let mut request = original.clone();
+        request.agent_id = agent_id;
+        request.did = arkret_wire::DidKey::new(did.as_str()).map_err(anyhow::Error::msg)?;
+        request.slug = slug;
+        request.provision_event = arkret_wire::EventAdmissionSubmission::new(candidate);
         let before = self.snapshot().await?;
+        // A second agent cannot reuse the first agent's signed genesis.
+        crate::harness::expect_api_error(
+            controller
+                .post("/_arkret/self/agents")
+                .header("Idempotency-Key", unique_uuid7())
+                .canonical_json(&request)?,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schema_violation",
+        )
+        .await?;
+        ensure!(
+            self.snapshot().await? == before,
+            "second Agent reused the accepted PCR"
+        );
         let problem = crate::harness::expect_api_error(
             controller
                 .post("/_arkret/self/agents")
-                .canonical_json(&request)?,
+                .header("Idempotency-Key", unique_uuid7())
+                .canonical_json(original)?,
             StatusCode::CONFLICT,
             "failed_precondition",
         )
         .await?;
         ensure!(
-            serde_json::to_value(problem)?["reason_code"]
-                == "agent_pcr_genesis_declaration_conflict",
-            "duplicate PCR declaration did not return its exact registered reason"
+            serde_json::to_value(problem)?["reason_code"] == "agent_provisioning_already_declared",
+            "new provisioning key reused an existing Agent"
         );
         ensure!(
             self.snapshot().await? == before,
-            "rejected second declaration changed accepted business or Agent state"
+            "another declaration changed accepted business or Agent state"
         );
         self.collision_assertions += 6;
         Ok(())
@@ -721,11 +735,8 @@ impl ProvisionEvidence {
         body: &AgentProvisionRequestBody,
         outcome: &AgentProvisionResponseBody,
         genesis: &Event,
-        commit: &StreamCommit,
     ) -> Result<()> {
-        let AgentProvisionResponseBody::Complete(waiting) = outcome else {
-            bail!("accepted genesis did not complete provisioning");
-        };
+        let waiting = outcome;
         ensure!(waiting.principal_control_realm_id == genesis.require_realm_id()?);
         self.forward_assertions += 1;
         ensure!(
@@ -746,24 +757,31 @@ impl ProvisionEvidence {
             serde_json::from_slice(&std::fs::read(journal.path())?)?;
         ensure!(arkret_canonical::canonical_json_bytes(&recovered)? == frozen);
         let before = self.snapshot().await?;
-        let replay: AuthoritySubmitResponseBody = serde_json::from_value(
-            expect_json(
-                controller.post("/_arkret/self/events").json(&recovered),
-                StatusCode::OK,
-            )
-            .await?,
-        )?;
+        crate::harness::expect_api_error(
+            controller.post("/_arkret/self/events").json(&recovered),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "schema_violation",
+        )
+        .await?;
+        let url = self.database_url.clone();
+        let realm = waiting.principal_control_realm_id.to_string();
+        let commit:arkret_wire::StreamCommit=tokio::task::spawn_blocking(move || -> Result<_>{
+            let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
+            let row=db.query_one("SELECT commit_json FROM stream_commits WHERE commit_json->'stream_ref'->>'realm_id'=$1 AND commit_json->>'stream_position'='0' AND commit_json->'stream_ref'->>'kind'='realm'",&[&realm])?;
+            Ok(serde_json::from_value(row.get(0))?)
+        }).await??;
+        commit.verify_commit_id_matches_content()?;
         ensure!(
-            matches!(replay, AuthoritySubmitResponseBody::Accepted {
-            status: AuthorityCommitStatus::Duplicate, commit: ref original
-        } if original == commit),
-            "genesis replay lost the original accepted Commit"
+            commit.event_ref == genesis.event_id
+                && commit.stream_position == 0
+                && commit.realm_id() == Some(&waiting.principal_control_realm_id),
+            "joint admission lost the frozen genesis at position zero"
         );
         ensure!(
             self.snapshot().await? == before,
             "genesis replay changed durable state"
         );
-        let replay = provision(controller, body, StatusCode::CREATED).await?;
+        let replay = provision(controller, body, &self.key, StatusCode::OK).await?;
         ensure!(
             serde_json::to_value(replay)? == serde_json::to_value(outcome)?,
             "provision recovery changed its complete outcome"
@@ -863,9 +881,7 @@ impl ProvisionEvidence {
             counts == (0, 0, 0),
             "provision completion prewrote profile, runtime key or backup projection"
         );
-        let AgentProvisionRequestBody::Commit(original) = body else {
-            bail!("completion requires original commit")
-        };
+        let original = body;
         let scope_digest = arkret_signatures::agent::agent_requested_scope_digest(
             &outcome.agent_id,
             &controller
@@ -877,6 +893,8 @@ impl ProvisionEvidence {
         )?;
         ensure!(
             original.provision_event.event.payload["requested_scope_digest"] == json!(scope_digest)
+                && original.genesis_event.event.payload["birth_anchor_assertion"]["requested_scope_digest"]
+                    == json!(scope_digest)
                 && original
                     .provision_event
                     .event
@@ -892,10 +910,9 @@ impl ProvisionEvidence {
             "controller scope or Agent PCR differs from the provision"
         );
         let before = self.snapshot().await?;
-        let replay = provision(controller, body, StatusCode::CREATED).await?;
+        let replay = provision(controller, body, &self.key, StatusCode::OK).await?;
         ensure!(
-            serde_json::to_value(replay)?
-                == serde_json::to_value(AgentProvisionResponseBody::Complete(outcome.clone()))?
+            serde_json::to_value(replay)? == serde_json::to_value(outcome)?
                 && self.snapshot().await? == before,
             "complete replay changed original outcome or accepted state"
         );
@@ -908,9 +925,10 @@ impl ProvisionEvidence {
         crate::harness::expect_api_error(
             controller
                 .post("/_arkret/self/agents")
-                .canonical_json(&AgentProvisionRequestBody::Commit(changed_scope))?,
+                .header("Idempotency-Key", self.key.as_str())
+                .canonical_json(&changed_scope)?,
             StatusCode::CONFLICT,
-            "failed_precondition",
+            "conflict",
         )
         .await?;
         ensure!(
@@ -996,6 +1014,7 @@ async fn run_agent_provision_cases(
     }
     let station = group.server(0);
     let mut evidence = ProvisionEvidence {
+        key: IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?,
         database_url: database.connect_url.clone(),
         forward_assertions: 0,
         negative_assertions: 0,
@@ -1013,7 +1032,7 @@ async fn run_agent_provision_cases(
             arkret_models_collaboration::governance::grant_constraint::GrantConstraintEffect::Allow,
         );
         required.constraint_subkind = Some(arkret_models_collaboration::governance::grant_constraint::GrantConstraintSubkind::Approval);
-        required.controller_approval_required = Some(true);
+        required.approval_required = Some(true);
         scope.constraints.push(required);
     }
     AgentRuntimeSession::establish_paired_observed(

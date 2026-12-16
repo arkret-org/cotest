@@ -60,7 +60,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
         GrantConstraintEffect::Allow,
     );
     mandatory.constraint_subkind = Some(GrantConstraintSubkind::Approval);
-    mandatory.controller_approval_required = Some(true);
+    mandatory.approval_required = Some(true);
     scope.constraints.push(mandatory.clone());
     let agent = AgentRuntimeSession::establish_paired_observed(
         station,
@@ -77,7 +77,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
             created["event_response"]["commits"]
                 .as_array()
                 .and_then(|commits| commits.last())
-                .and_then(|commit| commit["event_ref"].as_str())
+                .and_then(|commit| commit["event_id"].as_str())
                 .context("controller membership generation")?,
         )?;
         let mut join = MembershipPayload::join(

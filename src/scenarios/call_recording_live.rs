@@ -133,7 +133,8 @@ async fn genesis(
 ) -> Result<(ArkretMlsGroup, CommittedEventFullView)> {
     let binding = MlsGovernanceBindingPayload::new(scope.clone(), None, 0, 0, 0)?;
     let mut group = member
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     group.install_local_creator_binding(
         member.actor.clone(),
@@ -160,7 +161,6 @@ async fn genesis(
                 authorization_event_ref: member.authorize_event_id.clone(),
             },
         governance_binding: binding,
-        created_at: chrono::Utc::now(),
     };
     let mut event = member
         .client
@@ -171,12 +171,6 @@ async fn genesis(
         )
         .await?;
     event.scope_ref = scope.clone();
-    event.payload.insert(
-        "created_at".into(),
-        json!(arkret_canonical::format_timestamp_canonical(
-            event.created_at
-        )),
-    );
     crate::harness::refresh_typed_event_proof_with_signing_seed(&mut event, member.key.to_bytes())?;
     crate::scenarios::human_device_producer_live::submit_genesis_and_expect_commit(
         &member.client,
@@ -208,7 +202,6 @@ pub(crate) fn material_request_for_actor(
     let payload = &state.event.payload;
     Ok(MlsMemberGroupStateMaterialReadRequestBody {
         effective_scope: current.effective_scope.clone(),
-        mls_group_id: current.effective_scope.canonical_mls_group_id()?,
         epoch: current.epoch,
         group_state_event_id: current.current_mls_commit_event_ref.clone(),
         caller_actor_id: actor.clone(),
@@ -232,10 +225,10 @@ pub(crate) fn material_request_for_actor(
 
 async fn grant_start(member: &Member, realm: &RealmId) -> Result<CommittedEventFullView> {
     owner_event(member,realm,EventKind::CapabilityGrant,json!({"grant":{
-        "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_id":member.actor,"subject":member.actor,
+        "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_actor_id":member.actor,"subject":member.actor,
         "actions":["ak.call.record"],"resources":[{"kind":"realm","realm_id":realm}],
         "constraints":[{"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period":"PT1H","constraint_scope":"per_actor"}],
-        "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_ref":realm.event_id(),"authority_generation":"0"}],
+        "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_id":realm.event_id(),"authority_generation":"0"}],
         "issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await
 }
 
@@ -575,7 +568,7 @@ pub async fn run() -> Result<Value> {
     );
     let upload: BlobUploadResponseBody = serde_json::from_value(
         expect_json(
-            member.client.post("/_arkret/self/blob/upload").multipart(
+            member.client.post("/_arkret/self/blobs/upload").multipart(
                 crate::scenarios::delivery_media::blob_upload_classified_form(
                     &ciphertext,
                     "application/octet-stream",
@@ -619,10 +612,9 @@ pub async fn run() -> Result<Value> {
         "native current winner did not advance to the actual Q1"
     );
     let fetched = crate::harness::expect_response(
-        member.client.get(&format!(
-            "/_arkret/self/blob/get?blob_ref={}",
-            artifact.blob_ref
-        )),
+        member
+            .client
+            .get(&format!("/_arkret/self/blobs/{}", artifact.blob_ref)),
         reqwest::StatusCode::OK,
     )
     .await?;

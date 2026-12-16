@@ -22,7 +22,7 @@ pub async fn device_directory_requires_authentication() -> Result<()> {
     expect_api_error(
         server
             .http()
-            .post(server.url("/_arkret/self/keys/query"))
+            .post(server.url("/_arkret/self/keys/lookup"))
             .json(&KeysQueryRequestBody {
                 device_keys: Vec::new(),
                 timeout_ms: None,
@@ -257,7 +257,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         .demo_client(&alice_did, "ak:device:01904100-0000-7000-8000-0000000000a1")
         .await?;
     let alice = station.standard_grant_client(&alice)?;
-    let upload_path = "/_arkret/self/blob/upload";
+    let upload_path = "/_arkret/self/blobs/upload";
     let bytes = b"opaque-storage-classification";
     let missing = reqwest::multipart::Form::new()
         .text("size_bytes", bytes.len().to_string())
@@ -299,7 +299,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
         .context("plaintext blob_ref")?;
     assert_eq!(
         expect_text(
-            alice.get(&format!("/_arkret/self/blob/get?blob_ref={plaintext_ref}")),
+            alice.get(&format!("/_arkret/self/blobs/{plaintext_ref}")),
             StatusCode::OK
         )
         .await?,
@@ -351,7 +351,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
             station.server.restart_external_process().await?;
         }
         for (blob_ref, ciphertext) in &encrypted_refs {
-            let response = alice.get(&format!("/_arkret/self/blob/get?blob_ref={blob_ref}"));
+            let response = alice.get(&format!("/_arkret/self/blobs/{blob_ref}"));
             let response = expect_response(response, StatusCode::OK).await?;
             assert_eq!(
                 response.headers.get("content-type").unwrap(),
@@ -368,7 +368,7 @@ pub async fn blob_storage_classification_survives_restart() -> Result<()> {
             )
             .await?;
             expect_api_error(
-                alice.post("/_arkret/self/blob/presign").json(
+                alice.post("/_arkret/self/blobs/presign").json(
                     &arkret_models_collaboration::objects::blob::BlobPresignRequestBody {
                         blob_ref: blob_ref.parse()?,
                         scope_ref: None,
@@ -418,7 +418,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     expect_api_error(
         server
             .http()
-            .post(server.url("/_arkret/self/blob/upload"))
+            .post(server.url("/_arkret/self/blobs/upload"))
             .body("no auth"),
         StatusCode::UNAUTHORIZED,
         "unauthenticated",
@@ -426,7 +426,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     .await?;
     expect_api_error(
         alice
-            .authorize(server.http().post(server.url("/_arkret/self/blob/upload")))
+            .authorize(server.http().post(server.url("/_arkret/self/blobs/upload")))
             .multipart(blob_upload_form(b"blob-bytes", "text/plain")?.text(
                 "content_digest",
                 "sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
@@ -438,7 +438,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
 
     let blob = expect_json(
         alice
-            .authorize(server.http().post(server.url("/_arkret/self/blob/upload")))
+            .authorize(server.http().post(server.url("/_arkret/self/blobs/upload")))
             .multipart(blob_upload_form(b"encrypted-bytes", "text/plain")?.text(
                 "scope_ref",
                 serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),
@@ -450,7 +450,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
 
     let head = expect_response(
         bob.authorize(server.http().head(server.url(&format!(
-            "/_arkret/self/blob/get?blob_ref={blob_ref}&purpose=message.attachment"
+            "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment"
         )))),
         StatusCode::OK,
     )
@@ -459,7 +459,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
 
     let range = expect_text(
         bob.get(&format!(
-            "/_arkret/self/blob/get?blob_ref={blob_ref}&purpose=message.attachment"
+            "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment"
         ))
         .header("range", "bytes=0-8"),
         StatusCode::PARTIAL_CONTENT,
@@ -469,7 +469,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
 
     expect_api_error(
         bob.get(&format!(
-            "/_arkret/self/blob/get?blob_ref={blob_ref}&purpose=message.attachment"
+            "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment"
         ))
         .header("range", "bytes=99-100"),
         StatusCode::BAD_REQUEST,
@@ -478,7 +478,7 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     .await?;
     expect_api_error(
         server.http().get(server.url(&format!(
-            "/_arkret/self/blob/get?blob_ref={blob_ref}&purpose=message.attachment&access_token={}",
+            "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment&access_token={}",
             alice_bearer.expect_dev_bearer()
         ))),
         StatusCode::UNAUTHORIZED,
@@ -487,10 +487,10 @@ pub async fn blob_integrity_head_range_and_missing_edges_work() -> Result<()> {
     .await?;
     let _ = expect_indistinguishable_api_errors(
         carol.get(&format!(
-            "/_arkret/self/blob/get?blob_ref={blob_ref}&purpose=message.attachment"
+            "/_arkret/self/blobs/{blob_ref}?purpose=message.attachment"
         )),
         carol.get(
-            "/_arkret/self/blob/get?blob_ref=ak:blob:sha256:missing&purpose=message.attachment",
+            "/_arkret/self/blobs/ak:blob:sha256:0000000000000000000000000000000000000000000000000000000000000000?purpose=message.attachment",
         ),
         StatusCode::NOT_FOUND,
         "not_found",
@@ -534,7 +534,7 @@ pub async fn push_edges_are_enforced() -> Result<()> {
     expect_api_error(
         server
             .http()
-            .post(server.url("/_arkret/edge/push/unregister-device"))
+            .post(server.url("/_arkret/edge/push/device-registrations/unregister"))
             .header("content-type", "application/json")
             .body("{"),
         StatusCode::BAD_REQUEST,

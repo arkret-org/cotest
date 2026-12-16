@@ -117,7 +117,7 @@ pub(super) fn verify(
     let expected = claims.session_public_key.thumbprint_sha256()?;
     let issuer: reqwest::Url = original_exchange(
         observations,
-        "ak.gate.account.command.issue_session_grant.v1",
+        "ak.gate.account.session_grant.command.issue.v1",
     )?
     .url
     .parse()?;

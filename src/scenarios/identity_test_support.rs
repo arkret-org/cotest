@@ -75,7 +75,7 @@ pub async fn create_human_actor_profile(
     )
     .await?;
     anyhow::ensure!(
-        outcome["commit"]["event_ref"] == event.event_id.as_str(),
+        outcome["commit"]["event_id"] == event.event_id.as_str(),
         "PCR Human ProfileCreate was not committed: {outcome}"
     );
     Ok(())
@@ -193,7 +193,7 @@ async fn install_test_principal_control_document(
     let accepted = expect_json(
         server
             .http()
-            .post(server.url("/_arkret/root/identity/submit-did-operation"))
+            .post(server.url("/_arkret/root/identity/did-operations"))
             .json(&prepared.submit_body),
         StatusCode::OK,
     )
@@ -462,7 +462,7 @@ pub async fn bootstrap_registered_actor(
 
 /// Admit an additional device of an already-provisioned principal into its PCR
 /// as an `accepted_device` of the current generation (device-lifecycle.md
-/// §5.2, §5.4). `ak.gate.account.command.pair_device.v1` and its pending
+/// §5.2, §5.4). `ak.gate.account.device_pairing.command.approve.v1` and its pending
 /// pairing ledger belong to the Account Authority, which relays the frozen
 /// `ak.device.authorize` to the owning Station over the private admission
 /// channel; this single-process harness stands in for that relay, so the
@@ -491,7 +491,7 @@ async fn authorize_additional_principal_device(
         expect_json(
             server
                 .http()
-                .post(server.url("/_arkret/self/keys/query"))
+                .post(server.url("/_arkret/self/keys/lookup"))
                 .bearer_auth(&founding_token)
                 .json(&arkret_models_crypto::KeysQueryRequestBody {
                     device_keys: vec![arkret_models_crypto::QueryAccountDeviceSelector {
@@ -508,14 +508,61 @@ async fn authorize_additional_principal_device(
     let generation = keys
         .generation_for(&account)
         .context("keys/query omitted the current PCR device generation")?;
+    let candidate_time = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+    use arkret_signatures::endpoint_auth::sign_endpoint_input;
+    let frozen = EndpointCapabilityProposal {
+        account_id: account.clone(),
+        device_generation: generation.current_device_generation_ref,
+        issuer_device_id: founding.device_id.clone(),
+        delegation_depth: 1,
+        endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
+            device_id: new_device_id.clone(),
+            signing_key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                device_signing_key.verifying_key().to_bytes(),
+            ))
+            .map_err(anyhow::Error::msg)?,
+            hpke_key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                &hpke[2..],
+            ))
+            .map_err(anyhow::Error::msg)?,
+            algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
+        },
+        not_before: candidate_time,
+        expires_at: candidate_time + chrono::Duration::days(30),
+    };
+    let proof = frozen.clone().with_candidate_pop(sign_endpoint_input(
+        &frozen.signing_input()?,
+        &device_signing_key.to_bytes(),
+    )?)?;
+    let signature = sign_endpoint_input(
+        &proof.issuer_signing_input(&frozen, candidate_time)?,
+        &founding.device_signing_key.to_bytes(),
+    )?;
+    let key = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+        founding.device_signing_key.verifying_key().to_bytes(),
+    ))
+    .map_err(anyhow::Error::msg)?;
+    let cert = proof.finish(&frozen, candidate_time, &key, signature)?;
     let mut payload = DeviceAuthorizePayload {
+        account_generation_cert: None,
+        endpoint_capability_cert: Some(cert),
         expected_control_commit_id: None,
         expected_device_commit_id: None,
+        pairing_proof_context: Some(
+            arkret_models_collaboration::device_pairing::PairingProofContext {
+                gate_audience_uri: server.url("").trim_end_matches('/').to_owned(),
+                client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce::new(
+                    arkret_canonical::base64url_encode(uuid::Uuid::now_v7().as_bytes()),
+                )?,
+                issued_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            },
+        ),
         pairing_challenge_transcript_digest: Some(Hash::new(arkret_canonical::sha256_digest(
             format!("cotest:device-pairing:{actor}:{device_id}").as_bytes(),
         ))?),
         device_id: new_device_id,
-        device_public_key_did: NonEmptyString::new(format!("did:key:{device_multibase}"))
+        device_public_key_did: arkret_wire::DidKey::new(format!("did:key:{device_multibase}"))
             .map_err(anyhow::Error::msg)?,
         hpke_key: NonEmptyString::new(arkret_canonical::encode_multibase_base58btc(hpke))
             .map_err(anyhow::Error::msg)?,
@@ -526,8 +573,8 @@ async fn authorize_additional_principal_device(
         device_key_algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
         authorized_by: DeviceOrPrincipalRef::DeviceId(founding.device_id.clone()),
         scopes: None,
-        not_before: arkret::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-        expires_at: None,
+        not_before: candidate_time,
+        expires_at: Some(Some(frozen.expires_at)),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_generation_ref: generation.current_device_generation_ref,
         device_signature: SignatureMaterial::NonEmptyString(
@@ -654,17 +701,44 @@ async fn bootstrap_test_device_authorization(
     let device_id = DeviceId::new(device_id.to_owned())?;
     let device_multibase =
         ed25519_pubkey_to_did_key_multibase(&device_signing_key.verifying_key().to_bytes());
-    let device_public_key =
-        NonEmptyString::new(format!("did:key:{device_multibase}")).map_err(anyhow::Error::msg)?;
-    let hpke_key =
-        NonEmptyString::new("z6LSCotestFederationHpkeKey").map_err(anyhow::Error::msg)?;
-    let algorithms = vec![
-        NonEmptyString::new("ak.hpke_x25519_aead_chacha20poly1305.v1")
+    let device_public_key = arkret_wire::DidKey::new(format!("did:key:{device_multibase}"))
+        .map_err(anyhow::Error::msg)?;
+    let root_material = test_principal_root_key_seed(actor)?;
+    let root_id = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+        &SigningKey::from_bytes(&root_material)
+            .verifying_key()
+            .to_bytes(),
+    );
+    let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(
+        &device_signing_key.to_bytes(),
+        0,
+    )?
+    .backup_hpke_public_key;
+    let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+        arkret::AccountId::new(principal_actor_id.clone(), server.service_id().clone()),
+        device_id.clone(),
+        arkret_wire::DidUrl::new(format!("did:key:{root_id}#{root_id}"))
             .map_err(anyhow::Error::msg)?,
-    ];
+        root_material,
+        device_signing_key.to_bytes(),
+        created_at,
+        hpke,
+    )?;
+    let hpke_key = arkret_wire::NonEmptyString::new(
+        arkret_crypto::identity_root::x25519_public_multikey(&hpke),
+    )
+    .map_err(anyhow::Error::msg)?;
+    let algorithms = cert
+        .anchor_algorithms
+        .iter()
+        .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
+        .collect::<Result<Vec<_>>>()?;
     let mut payload = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert),
+        endpoint_capability_cert: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
+        pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: device_id.clone(),
         device_public_key_did: device_public_key.clone(),
@@ -806,8 +880,6 @@ async fn bootstrap_test_device_authorization(
     let control_proof =
         UnsignedIdentityCreationControlProof::new(UnsignedIdentityCreationControlProofBody {
             proof_kind: IdentityCreationControlProofKind::DidWebvhInceptionUpdateKey,
-            challenge_id: format!("cotest-pcr-genesis-{local_id}"),
-            challenge: format!("cotest-pcr-genesis-challenge-{local_id}"),
             purpose: IdentityBindingPurpose::AccountBindingAndPcrGenesis,
             principal_id: principal_core_id.clone(),
             did: principal.clone(),
@@ -828,8 +900,6 @@ async fn bootstrap_test_device_authorization(
             audience_id: server.service_id().clone(),
             origin: WebOrigin::new(server.account_authority_origin())?,
             trust_domain: server.trust_domain().clone(),
-            issued_at,
-            expires_at: issued_at + chrono::Duration::minutes(4),
             verification_key_multibase: validated_anchor.root_public_key_multibase,
             signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         })?;

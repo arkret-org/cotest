@@ -70,13 +70,14 @@ pub async fn run() -> Result<()> {
     let organization = arkret_wire::project_did_to_core_id(&did)?;
     let time = arkret_canonical::format_timestamp_canonical(chrono::Utc::now());
     let statement: RealmOrganizationPayload = serde_json::from_value(json!({
-        "statement_id":"organization-account-positive","realm_id":realm,"organization_id":organization,
+        "statement_id":"organization-account-positive","organization_id":organization,
         "relationship":"owner","status":"active","control_scopes":["official_badge"],"issued_at":time,
         "authorization":{"issuer_id":organization,"issuer_role":"organization",
         "verification_method":format!("{did}#{multibase}"),"signed_at":time,"proof":"placeholder"}}))?;
-    let signed = arkret_signatures::realm_organization_statement_sign(&statement, &key)?;
+    let realm_id = arkret_wire::RealmId::new(realm.clone())?;
+    let signed = arkret_signatures::realm_organization_statement_sign(&realm_id, &statement, &key)?;
     ensure!(
-        !realm_organization_statement_signing_bytes(&signed)?.is_empty(),
+        !realm_organization_statement_signing_bytes(&realm_id, &signed)?.is_empty(),
         "SDK transcript absent"
     );
     // Organization consent cannot substitute for target Realm write capability.

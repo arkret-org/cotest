@@ -385,14 +385,14 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
         &[
             (
                 "ak.self.blob.command.presign.v1",
-                "POST /_arkret/self/blob/presign",
+                "POST /_arkret/self/blobs/presign",
                 "typed_response",
                 None,
                 None,
             ),
             (
                 "ak.self.blob.resource.get.v1",
-                "GET /_arkret/self/blob/get",
+                "GET /_arkret/self/blobs/{blob_ref}",
                 "typed_response",
                 None,
                 None,
@@ -401,12 +401,12 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
         &[
             (
                 "POST",
-                "/_arkret/self/blob/presign",
+                "/_arkret/self/blobs/presign",
                 "ak.self.blob.command.presign.v1",
             ),
             (
                 "GET",
-                "/_arkret/self/blob/get",
+                "/_arkret/self/blobs/{blob_ref}",
                 "ak.self.blob.resource.get.v1",
             ),
         ],
@@ -442,7 +442,7 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
         ),
         (
             "presign POST followed by URL.path GET assertion",
-            "let value = expect_json(controller.post(\"/_arkret/self/blob/presign\").json(&request), OK).await?;\nlet issued = issued(value)?;\nlet url = issued.url.parse()?; ensure!(url.path() == \"/_arkret/self/blob/get\", \"path\");",
+            "let value = expect_json(controller.post(\"/_arkret/self/blobs/presign\").json(&request), OK).await?;\nlet issued = issued(value)?;\nlet url = issued.url.parse()?; ensure!(url.path() == \"/_arkret/self/blobs/{blob_ref}\", \"path\");",
             2,
             0,
         ),
@@ -454,7 +454,7 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
         ),
         (
             "an actual POST to the GET resource stays invalid",
-            r#"client.post("/_arkret/self/blob/get");"#,
+            r#"client.post("/_arkret/self/blobs/{blob_ref}");"#,
             1,
             1,
         ),
@@ -550,7 +550,7 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
         ),
         (
             "TypeScript GET predicate keeps its own URL method",
-            "const base = origin;\nconst write = () => waitForResponse(response => response.request().method() === \"POST\");\nconst viewer = () => waitForResponse(response => response.url() === `${base}/_arkret/self/blob/get` && response.request().method() === \"GET\");",
+            "const base = origin;\nconst write = () => waitForResponse(response => response.request().method() === \"POST\");\nconst viewer = () => waitForResponse(response => response.url() === `${base}/_arkret/self/blobs/{blob_ref}` && response.request().method() === \"GET\");",
             1,
             0,
         ),
@@ -596,7 +596,7 @@ fn metadata_values_and_url_assertions_do_not_borrow_request_methods() -> Result<
             let assertion = report
                 .entries
                 .iter()
-                .find(|entry| entry.path == "/_arkret/self/blob/get")
+                .find(|entry| entry.path == "/_arkret/self/blobs/{blob_ref}")
                 .expect("the URL assertion still checks the registered path");
             assert_eq!(assertion.method, None);
         }

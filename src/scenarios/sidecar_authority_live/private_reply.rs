@@ -142,7 +142,6 @@ async fn confirm_current_audience(
         epoch: None,
         expected_audience_revision: view.audience_state.audience_revision,
         participant_authority: current.clone(),
-        participant_authority_digest: current.digest()?,
         encryption_mode: view.sidecar.encryption_mode,
         genesis_event_ref: Some(
             view.mls_context
@@ -247,7 +246,8 @@ async fn admit_and_consume(
         agent.verification_method.clone(),
         agent.key_authorization.clone(),
         arkret::ArkretMlsSigner::from_ed25519_signing_key(agent.runtime_key.clone()),
-    )?;
+    )?
+    .with_endpoint_auth_bundle(agent.endpoint_bundle.clone())?;
     let package = identity.key_package_record()?;
     let upload = identity.signed_key_packages_upload_request(
         std::slice::from_ref(&package),
@@ -277,14 +277,14 @@ async fn admit_and_consume(
             "target_agent_key_authorize_event_id":agent.key_authorization,
             "target_keypackage_ref":package.keypackage_ref,
             "requester_account_id":controller.account,"intended_scope":scope,
-            "mls_group_id":scope.canonical_mls_group_id()?,"claim_purpose":"realm_membership",
+            "mls_group_id":scope.canonical_mls_group_id()?,"claim_kind":"realm_membership",
             "required_capabilities":["ak.content.v1"],
             "expires_at":arkret_canonical::format_timestamp_canonical(now+chrono::Duration::minutes(4)),
             "service_binding":{"source_id":controller.account.station_id,"destination_id":agent.agent_account.station_id},
             "requester_authorization":{"kind":"device","verification_method":controller.method,
                 "requester_device_id":controller.device,"device_authorize_event_id":controller.authorize_event_id,
                 "signed_at":arkret_canonical::format_timestamp_canonical(now),
-                "signature":{"kid":controller.method,"signature_algorithm":"Ed25519","signature":"AA"}}
+                "signature":{"verification_method":controller.method,"signature":"AA"}}
         }),
     )?;
     let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
@@ -492,7 +492,6 @@ async fn admit_and_consume(
             installation_nonce: None,
             full_manifest_digest: None,
             effective_scope: scope.clone(),
-            mls_group_id: scope.canonical_mls_group_id()?,
             target_commit_event_ref: event.event_id.clone(),
             target_epoch,
             caller_actor_id: actor,
@@ -574,7 +573,6 @@ async fn admit_and_consume(
         },
         recipient_id: agent.agent_account.station_id.clone(),
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         mls_epoch: target_epoch,
         welcome_ref: welcome.welcome_id.clone(),
         welcome_digest: welcome.durable_receipt_digest()?,

@@ -1147,7 +1147,6 @@ fn authenticated_state(limits: &FixtureLimits) -> Result<WebSocketConnectionStat
         dpop_proof: format!("{}.{}.{}", "a".repeat(11), "b".repeat(11), "c".repeat(11)),
     })?;
     state.observe_server(&WebSocketServerFrame::Welcome {
-        connection_id: connection_id.to_owned(),
         limits: fixture_limits(limits),
         authentication_expires_at: Utc::now() + chrono::Duration::minutes(5),
     })?;
@@ -1184,7 +1183,6 @@ fn open_channel(
     })?;
     state.observe_server(&WebSocketServerFrame::Opened {
         channel_id: channel_id.to_owned(),
-        operation_id,
     })?;
     Ok(())
 }
@@ -1521,7 +1519,6 @@ fn run_drain_and_close_traces(
                     .minimum_reconnect_delay_ms
                     .ok_or_else(|| anyhow!("case {} needs the drain reconnect delay", case.name))?;
                 let drain = WebSocketServerFrame::ConnectionControl {
-                    frame_scope: arkret_models_collaboration::sync_frames::websocket::WebSocketConnectionScope::Connection,
                     payload: arkret_models_collaboration::sync_frames::websocket::WebSocketConnectionDrainPayload {
                         kind: arkret_models_collaboration::sync_frames::websocket::WebSocketDrainMarker::Drain,
                         reconnect_after_ms,

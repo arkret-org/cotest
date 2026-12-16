@@ -35,7 +35,7 @@ async fn current(
     };
     let response: ConsentCurrentReadResponseBody = serde_json::from_value(
         expect_json(
-            holder.post("/_arkret/self/consent/current").json(&request),
+            holder.post("/_arkret/self/consents/current").json(&request),
             reqwest::StatusCode::OK,
         )
         .await?,
@@ -73,13 +73,13 @@ pub(super) async fn run() -> Result<()> {
         let before=originals(database,&deployment.account).await?;
         let request=ConsentRequestRequestBody {holder_account_id:deployment.account.clone(),consent_scope:ConsentRequestScope::VoiceCall};
         let request_key = arkret_identifiers::new_prefixed_uuid7("consent:");
-        let accepted=expect_json(requester.post("/_arkret/self/consent/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
+        let accepted=expect_json(requester.post("/_arkret/self/consents/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
         let pending=originals(database,&deployment.account).await?;
         ensure!(pending["quarantine"].as_array().is_some_and(|cells|cells.len()==1),"constant Consent response did not prove actual quarantine admission");
         let cell:arkret_models_collaboration::governance::holder_quarantine::HolderQuarantine=serde_json::from_value(pending["quarantine"][0]["payload"].clone())?;
         cell.validate_holder(&deployment.account)?;
         ensure!(cell.live_consent_request(peer.actor_id(),request.consent_scope).is_some(),"quarantine has no exact admitted requester and scope");
-        let replay=expect_json(requester.post("/_arkret/self/consent/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
+        let replay=expect_json(requester.post("/_arkret/self/consents/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
         let pending_replay=originals(database,&deployment.account).await?;
         ensure!(replay==accepted && pending_replay==pending,"repeated pending Consent request duplicated or changed the actual admission");
         let first=current(&deployment.controller,&peer).await?;
@@ -115,9 +115,9 @@ pub(super) async fn run() -> Result<()> {
             &response.proof.verification_method,
             response.evaluated_at,
         )?;
-        arkret_signatures::proof::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-            &response.proof.jws,
+        arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
             &response.signature_input()?,
+            &response.proof.signature,
             &key,
         )?;
     }

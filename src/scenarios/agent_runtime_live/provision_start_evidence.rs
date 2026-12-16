@@ -1,4 +1,4 @@
-//! Real provision prerequisites before any Agent inception or private key.
+//! Real provision prerequisites before any accepted Agent inception.
 
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
@@ -24,22 +24,19 @@ pub async fn run_agent_provision_prerequisites_boundary() -> Result<()> {
         CONTROLLER_DEVICE,
     )
     .await?;
-    // This is a parse-only identifier. No Agent key or DID operation exists.
-    let unpublished = Did::new("did:web:agent-not-created.example")?;
-    let request = AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
-        phase: AgentProvisionPreparePhase::Prepare,
-        operation_id: ProtocolOperationId::new(format!("ak:operation:{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?,
-        idempotency_key: IdempotencyKey::new(unique_uuid7()).map_err(anyhow::Error::msg)?,
-        did: unpublished.clone(),
-        slug: "prerequisite-agent".to_owned(),
-        requested_scope: requested_scope(&runtime_operations())?,
-
-        controller_station_id: account.station_id.clone(),
-    });
+    let request = owned_agent_request(
+        station,
+        &controller,
+        &account,
+        "prerequisite-agent",
+        &requested_scope(&runtime_operations())?,
+    )?;
     let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
     let problem = crate::harness::expect_api_error(
-        controller.post("/_arkret/self/agents").json(&request),
+        controller
+            .post("/_arkret/self/agents")
+            .header("Idempotency-Key", unique_uuid7())
+            .json(&request),
         StatusCode::CONFLICT,
         arkret_wire::ErrorCode::FAILED_PRECONDITION,
     )

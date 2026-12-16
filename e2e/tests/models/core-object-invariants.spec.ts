@@ -134,7 +134,7 @@ test.describe("core object invariants", () => {
 
       // Check membership in the signed Realm snapshot and creator identity in
       // the committed genesis Event.
-      const snapshotUrl = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
+      const snapshotUrl = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
       snapshotUrl.search = snapshotQuery(realmId);
       const realmRes = await request.get(snapshotUrl.toString(), {
         headers: authFor("GET", snapshotUrl.toString()),
@@ -477,7 +477,7 @@ test.describe("core object invariants", () => {
     });
     await submit(move, "establish live Strand placement");
     const snapshotEntries = async () => {
-      const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshot/head`);
+      const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
       url.search = snapshotQuery(realmId);
       const response = await request.get(url.toString(), {
         headers: authHeaders(token, "GET", url.toString()),
@@ -593,7 +593,7 @@ test.describe("core object invariants", () => {
       [moved, moveOutcome], [detached, detachOutcome], [childTerminal, childOutcome],
       [parentTerminal, parentOutcome]] as const) {
       expect(history.events.filter(row => row.event_id === event.event_id)).toHaveLength(1);
-      expect(history.commits.filter(row => row.event_ref === event.event_id)).toEqual([accepted.commit]);
+      expect(history.commits.filter(row => row.event_id === event.event_id)).toEqual([accepted.commit]);
     }
   });
 

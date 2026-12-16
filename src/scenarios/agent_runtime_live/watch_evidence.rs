@@ -2,13 +2,15 @@
 use arkret_models_collaboration::events_payloads::strand::{
     StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
 };
-use arkret_models_collaboration::strand_watch_operations::{
-    StrandWatchCurrentRequestBody, StrandWatchCurrentResponseBody, StrandWatchValue,
+use arkret_models_collaboration::exact_current_state::{
+    ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use arkret_wire::EventKind;
 
 use super::*;
 use crate::scenarios::human_device_producer_live::grant_realm_actions;
+use crate::scenarios::strand_watch_live::WatchTarget;
 
 pub async fn run_registered_agent_watch_live() -> Result<()> {
     let name = "registered-agent-watch-live";
@@ -40,7 +42,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         "ak.event.read",
         "ak.object.read",
         "ak.strand.read",
-        "ak.self.strand.watch.read.current.v1",
+        "ak.self.current_state.read.exact.v1",
     ]);
     let created = controller
         .create_realm_with(json!({
@@ -112,7 +114,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     let generation: EventId = created["event_response"]["commits"]
         .as_array()
         .and_then(|v| v.last())
-        .and_then(|v| v["event_ref"].as_str())
+        .and_then(|v| v["event_id"].as_str())
         .context("creator generation")?
         .parse()?;
     let mut joined = MembershipPayload::join(
@@ -146,7 +148,6 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     .await?;
     let public_mode = arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
         agent_account_id: agent.agent_account.clone(),
-        controller_account_id: account.clone(),
         interaction_mode:
             arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
         expected_commit_id: None,
@@ -171,13 +172,13 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
 
     let watcher = ActorId::account(agent.agent_account.clone());
     let strand: arkret_wire::StrandId = strand.parse()?;
-    let request = StrandWatchCurrentRequestBody {
+    let request = WatchTarget {
         realm_id: realm.clone(),
         strand_id: strand.clone(),
         watcher_actor_id: watcher.clone(),
-    };
-    let payload =
-        StrandWatchSetPayload::set(strand.clone(), watcher.clone(), StrandWatchLevel::All, None);
+    }
+    .request();
+    let payload = StrandWatchSetPayload::set(strand.clone(), StrandWatchLevel::All, None);
     let event = agent
         .runtime
         .author_event(
@@ -191,20 +192,20 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         accepted["status"] == "committed",
         "Agent own Watch was not accepted: {accepted}"
     );
-    let current = agent.runtime.sdk().strand_watch_current(&request).await?;
+    let current = agent.runtime.sdk().exact_current_state(&request, 0).await?;
     current
-        .validate_for_request(&request)
+        .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        matches!(&current, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.value == StrandWatchValue::Set(StrandWatchExpectedValue { level: StrandWatchLevel::All, level_public: None })),
+        matches!(&current, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.value == StrandWatchValue::Set(StrandWatchExpectedValue { level: StrandWatchLevel::All, level_public: None })),
         "Agent own Watch did not retain its current value"
     );
-    let clear = StrandWatchSetPayload::clear(strand, watcher).with_expected_value(
-        StrandWatchValue::Set(StrandWatchExpectedValue {
+    let clear = StrandWatchSetPayload::clear(strand).with_expected_value(StrandWatchValue::Set(
+        StrandWatchExpectedValue {
             level: StrandWatchLevel::All,
             level_public: None,
-        }),
-    );
+        },
+    ));
     let event = agent
         .runtime
         .author_event(
@@ -218,12 +219,12 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         accepted["status"] == "committed",
         "Agent own Watch clear was not accepted: {accepted}"
     );
-    let current = agent.runtime.sdk().strand_watch_current(&request).await?;
+    let current = agent.runtime.sdk().exact_current_state(&request, 0).await?;
     current
-        .validate_for_request(&request)
+        .validate_for_request(&request, 0)
         .map_err(anyhow::Error::msg)?;
     ensure!(
-        matches!(&current, StrandWatchCurrentResponseBody::Current { current_state, .. } if current_state.value == StrandWatchValue::Cleared(())),
+        matches!(&current, ExactCurrentStateReadResponseBody::Present { current_state: ExactCurrentState::StrandWatch(current_state), .. } if current_state.value == StrandWatchValue::Cleared(())),
         "Agent own Watch clear became absence"
     );
     let _ = public_commit;

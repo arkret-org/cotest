@@ -100,7 +100,7 @@ pub async fn run() -> Result<()> {
             json!({
                 "strand_id":strand,"track_name":"discussion",
                 "content":{"kind":"ak.content.poll.response","body":"vote",
-                    "poll_response":{"poll_ref":poll_ref,"selections":["a"]}}
+                    "poll_response":{"poll_message_id":poll_ref,"selections":["a"]}}
             }),
         )
         .await?;
@@ -131,8 +131,8 @@ pub async fn run() -> Result<()> {
                 "strand_id":strand,"track_name":"discussion",
                 "encrypted_content":encrypted,
                 "poll_response_heads":[{
-                    "poll_event_ref":poll.event_id,
-                    "response_event_ref":first.event_id,
+                    "poll_event_id":poll.event_id,
+                    "response_event_id":first.event_id,
                 }],
             }),
         )

@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
-use arkret_identifiers::{CallId, DeviceId, DidCoreId, Hash, RealmId, StreamCommitId};
+use arkret_identifiers::{CallId, DeviceId, DidCoreId, RealmId, StreamCommitId};
 use arkret_models_collaboration::call_signal::CallSignalPlaintext;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::proof::verify_ed25519_signal_proof;
@@ -215,11 +215,17 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
         .aead_binding()
         .aad_bytes(&envelope.encrypted_payload.nonce)?;
     let wire = serde_json::to_value(&envelope)?;
+    let mut mirrored = wire.clone();
+    mirrored["realm_id"] = wire["scope_ref"]["realm_id"].clone();
+    if serde_json::from_value::<SignalEnvelope>(mirrored).is_ok() {
+        bail!("Signal accepted a mirrored realm identifier");
+    }
+    let mut mirrored = wire.clone();
+    mirrored["proof"]["envelope_digest"] = json!(envelope.envelope_digest()?);
+    if serde_json::from_value::<SignalEnvelope>(mirrored).is_ok() {
+        bail!("Signal accepted a mirrored proof digest");
+    }
     let aad_field_mutations = vec![
-        (
-            "/realm_id",
-            json!("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_"),
-        ),
         (
             "/scope_ref/realm_id",
             json!("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_"),
@@ -239,7 +245,10 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
         ("/signal_class", json!("moderation")),
         ("/sent_at", json!("2026-04-26T00:00:01.000Z")),
         ("/expires_at", json!("2026-04-26T00:01:59.000Z")),
-        ("/encrypted_payload/scheme", json!("ak.signal.changed.v1")),
+        (
+            "/encrypted_payload/encryption_profile",
+            json!("ak.signal.changed.v1"),
+        ),
         (
             "/encrypted_payload/key_ref/group_state_ref",
             json!(crate::fixture_event_id("call-signal-aad-group-state")),
@@ -270,7 +279,10 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
     // envelope no longer validates against its own proof.
     let mut tampered = envelope.clone();
     tampered.encrypted_payload.ciphertext = "VGFtcGVyZWQ".to_owned();
-    if tampered.validate_structural().is_ok() {
+    tampered.validate_structural()?;
+    if tampered.envelope_digest()? == envelope.envelope_digest()?
+        || verify_ed25519_signal_proof(&tampered, &public).is_ok()
+    {
         bail!("a tampered ciphertext still matched the recorded envelope_digest");
     }
 
@@ -297,7 +309,6 @@ pub fn run_proof_detached_jws_vector() -> Result<()> {
     {
         bail!("a rewritten sender Station did not change canonical Signal AAD bytes");
     }
-    other_account.proof.envelope_digest = other_account.envelope_digest()?;
     other_account.validate_structural()?;
     if verify_ed25519_signal_proof(&other_account, &public).is_ok() {
         bail!("a proof was replayed under another Station account with the same principal");
@@ -483,14 +494,13 @@ fn signed_call_signal_envelope(
             ciphertext: "Q2lwaGVydGV4dFBsYWNlaG9sZGVy".to_owned(),
         },
         proof: SignalProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: crate::fixture_did_url(format!(
                 "did:web:alice.example.com#{device_id}"
             )),
-            envelope_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             domain: None,
             audience: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, signing_key);

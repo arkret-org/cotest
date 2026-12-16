@@ -108,9 +108,9 @@ async function runHolderRevocation(
           const pointer = current.active_series?.secret_storage;
           return pointer?.state === "active" && Array.isArray(current.backups)
             && current.backups.some((backup: { backup_kind?: string; series_id?: string;
-              encryption?: { recipient_method?: string } }) => backup.backup_kind === "secret_storage"
+              encryption?: { recipient_kind?: string } }) => backup.backup_kind === "secret_storage"
               && backup.series_id === pointer.active_series_id
-              && backup.encryption?.recipient_method === "recovery_public_key");
+              && backup.encryption?.recipient_kind === "recovery_public_key");
         }, { timeout: 120_000 }).toBe(true);
         observations.push({ step: "authoritative-secret-storage-series-before-device-rotation",
           realRecoverySettingsUiCompleted: activePolicy === null,

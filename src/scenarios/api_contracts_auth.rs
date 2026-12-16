@@ -218,7 +218,25 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
             .await?,
     )?;
 
-    let self_request = alice.contact_request_prepare(&alice.actor)?;
+    // A deliberately invalid self-targeted write still carries a genuine
+    // producer signature. A self lookup must not be needed to manufacture it.
+    let self_request = alice.signed_contact_request(
+        arkret::contact_operations::ContactPrestateResponseBody {
+            state: arkret::contact_operations::ContactPrestateState::NeverWritten,
+            trust_domain: server.trust_domain().clone(),
+            peer: arkret::contact_operations::ContactPeer::Human {
+                account_id: arkret_wire::AccountId::new(
+                    alice.principal.as_ref().unwrap().core_id.clone(),
+                    server.service_id().clone(),
+                ),
+            },
+            own_direction_head: None,
+            inbound_pending_request: None,
+            active_relationship: None,
+            closed_fact: None,
+        },
+        arkret::ContactIntroductionEvidence::ExplicitAddress,
+    )?;
     match alice
         .sdk()
         .contacts_request(&alice.verify_publication(self_request)?)
@@ -236,48 +254,40 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
         }
     }
 
-    // Contact prepare/commit records the holder-local request fact. Target
+    // The signed Contact request records the holder-local request fact. Target
     // resolution and delivery are a later phase, so an offline or currently
     // unresolvable peer is not rejected while authoring that local fact.
     let missing_target = "did:web:missing-contact.example";
     let missing_target_core_id = actor_core_id(missing_target)?;
     let alice_core_id = actor_core_id(&alice.actor)?;
     let bob_core_id = actor_core_id(&bob.actor)?;
-    let missing_receipt = alice.request_contact(missing_target).await?;
+    let (missing, _) = alice.request_contact(missing_target).await?;
+    let payload: arkret::ContactRequestedPayload =
+        serde_json::from_value(serde_json::to_value(&missing.payload)?)?;
     assert_eq!(
-        missing_receipt
-            .core
-            .holder
-            .contact_actor_id()
-            .signing_principal_id()
-            .as_str(),
+        missing.actor_id.signing_principal_id().as_str(),
         alice_core_id
     );
     assert_eq!(
-        missing_receipt
-            .core
+        payload
             .peer
             .contact_actor_id()
             .signing_principal_id()
             .as_str(),
         missing_target_core_id
     );
-    assert_eq!(missing_receipt.core.version, 1);
-    assert!(missing_receipt.core.predecessor_event_ref.is_none());
+    assert_eq!(payload.version, 1);
+    assert!(payload.predecessor_event_ref.is_none());
 
-    let receipt = bob.request_contact(&alice.actor).await?;
+    let (request, _) = bob.request_contact(&alice.actor).await?;
+    let payload: arkret::ContactRequestedPayload =
+        serde_json::from_value(serde_json::to_value(&request.payload)?)?;
     assert_eq!(
-        receipt
-            .core
-            .holder
-            .contact_actor_id()
-            .signing_principal_id()
-            .as_str(),
+        request.actor_id.signing_principal_id().as_str(),
         bob_core_id
     );
     assert_eq!(
-        receipt
-            .core
+        payload
             .peer
             .contact_actor_id()
             .signing_principal_id()
@@ -311,66 +321,43 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
 pub(crate) async fn contact_command(
     client: &crate::harness::TestActorClient,
     path: &str,
-    prepare: serde_json::Value,
+    intent: serde_json::Value,
     kind: &str,
 ) -> Result<arkret::contact_operations::ContactOperationResponseBody> {
     use arkret::contact_operations::{
-        ContactCommitPhase, ContactCommitRequestBody, ContactOperationResponseBody,
-        ContactPreparedResponseBody,
+        ContactRejectRequestBody, ContactScopeUpdateRequestBody, ContactTombstoneRequestBody,
     };
-    let operation_id = arkret::ProtocolOperationId::new(crate::harness::next_typed_id("operation"))
-        .map_err(anyhow::Error::msg)?;
-    let idempotency_key = arkret::IdempotencyKey::new(crate::harness::next_typed_id("idempotency"))
-        .map_err(anyhow::Error::msg)?;
-    let mut body = prepare;
-    body["phase"] = json!("prepare");
-    body["operation_id"] = json!(operation_id);
-    body["idempotency_key"] = json!(idempotency_key);
-    let prepared: ContactOperationResponseBody =
-        serde_json::from_value(expect_json(client.post(path).json(&body), StatusCode::OK).await?)?;
-    let (reservation_handle, event_draft) = match prepared {
-        ContactOperationResponseBody::Prepared { outcome } => match outcome {
-            ContactPreparedResponseBody::Request {
-                reservation_handle,
-                event_draft,
-                ..
-            }
-            | ContactPreparedResponseBody::Response {
-                reservation_handle,
-                event_draft,
-                ..
-            }
-            | ContactPreparedResponseBody::Reject {
-                reservation_handle,
-                event_draft,
-                ..
-            }
-            | ContactPreparedResponseBody::ScopeUpdate {
-                reservation_handle,
-                event_draft,
-                ..
-            }
-            | ContactPreparedResponseBody::Tombstone {
-                reservation_handle,
-                event_draft,
-                ..
-            } => (reservation_handle, event_draft),
-        },
-        other => return Err(anyhow::anyhow!("{path} prepare did not prepare: {other:?}")),
-    };
-    let commit = ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        operation_id,
-        reservation_handle,
-        signed_event: client.sign_prepared_contact_event(&event_draft, kind)?,
-    };
-    Ok(serde_json::from_value(
-        expect_json(client.post(path).json(&commit), StatusCode::OK).await?,
-    )?)
+    use arkret_wire::event_kind_str::*;
+    let signed_event = client.contact_mutation(intent, kind).await?;
+    Ok(match (kind, path) {
+        (CONTACT_REJECTED, "/_arkret/self/contacts/reject") => {
+            client
+                .sdk()
+                .contacts_reject(
+                    &client.verify_publication(ContactRejectRequestBody { signed_event })?,
+                )
+                .await?
+        }
+        (CONTACT_SCOPE_UPDATE, "/_arkret/self/contacts/scope/update") => {
+            client
+                .sdk()
+                .contacts_scope_update(
+                    &client.verify_publication(ContactScopeUpdateRequestBody { signed_event })?,
+                )
+                .await?
+        }
+        (CONTACT_TOMBSTONE, "/_arkret/self/contacts/tombstone") => {
+            client
+                .sdk()
+                .contacts_tombstone(
+                    &client.verify_publication(ContactTombstoneRequestBody { signed_event })?,
+                )
+                .await?
+        }
+        _ => anyhow::bail!("Contact Event and endpoint mismatch"),
+    })
 }
 
-/// The holder's current list row for `peer`.
 async fn contact_row(
     client: &crate::harness::TestActorClient,
     peer: &str,
@@ -422,8 +409,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         "/_arkret/self/contacts/reject",
         json!({
             "peer": pending.peer,
-            "request_event_ref": pending.request_event_ref,
-            "action": "reject",
+            "request_event_id": pending.request_event_ref,
         }),
         arkret_wire::event_kind_str::CONTACT_REJECTED,
     )
@@ -452,12 +438,12 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
         assert_eq!(next.version, 2);
         let updated = contact_command(
             holder,
-            "/_arkret/self/contacts/scope-update",
+            "/_arkret/self/contacts/scope/update",
             json!({
                 "peer": row.peer,
                 "contact_round_id": next.contact_round_id,
                 "version": next.version,
-                "predecessor_event_ref": next.predecessor_event_ref,
+                "predecessor_event_id": next.predecessor_event_ref,
                 "granted_to_peer_scopes": [],
             }),
             arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE,
@@ -492,8 +478,7 @@ pub async fn contact_reject_scope_update_and_tombstone_commit_atomically() -> Re
             "peer": row.peer,
             "contact_round_id": next.contact_round_id,
             "version": next.version,
-            "predecessor_event_ref": next.predecessor_event_ref,
-            "block_peer": false,
+            "predecessor_event_id": next.predecessor_event_ref,
         }),
         arkret_wire::event_kind_str::CONTACT_TOMBSTONE,
     )

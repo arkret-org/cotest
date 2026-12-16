@@ -1987,7 +1987,7 @@ impl Probe {
         let mut commits = Vec::new();
         for title in ["Missing original one", "Visible original two"] {
             let event = producer.client.author_event(other_realm.as_str(), arkret_wire::EventKind::StrandCreate.as_str(),
-                serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"is_primary":true,"profile":"discussion"}},
+                serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"primary":true,"profile":"discussion"}},
                     "metadata":{"title":title}, "state":"active", "created_by":producer.actor}})).await?;
             commits.push(
                 submit_and_expect_commit(
@@ -2332,7 +2332,7 @@ impl Probe {
             .context("second Realm baseline checkpoint")?;
         drop(batches);
         let strand = controller.client.author_event(other_realm.as_str(), arkret_wire::EventKind::StrandCreate.as_str(),
-            serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"is_primary":true,"profile":"discussion"}},
+            serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"primary":true,"profile":"discussion"}},
                 "metadata":{"title":"Independent second Realm tail"}, "state":"active", "created_by":controller.actor}})).await?;
         let commit = submit_and_expect_commit(
             &controller.client,
@@ -2497,7 +2497,7 @@ impl Probe {
         let mut commits = Vec::new();
         for title in ["Gap predecessor", "Gap successor"] {
             let event = controller.client.author_event(other_realm.as_str(), arkret_wire::EventKind::StrandCreate.as_str(),
-                serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"is_primary":true,"profile":"discussion"}},
+                serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"primary":true,"profile":"discussion"}},
                     "metadata":{"title":title}, "state":"active", "created_by":controller.actor}})).await?;
             commits.push(
                 submit_and_expect_commit(
@@ -2682,7 +2682,7 @@ impl Probe {
         };
         let parent_key = serde_json::to_string(&parent_stream)?;
         let strand = controller.client.author_event(other_realm.as_str(), arkret_wire::EventKind::StrandCreate.as_str(),
-            serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"is_primary":true,"profile":"discussion"}},
+            serde_json::json!({"object":{"schema":"ak.schema.strand.v1", "realm_id":other_realm, "tracks":{"discussion":{"primary":true,"profile":"discussion"}},
                 "metadata":{"title":"second Realm gap recovery"}, "state":"active", "created_by":controller.actor}})).await?;
         let commit = submit_and_expect_commit(
             &controller.client,
@@ -2892,9 +2892,9 @@ pub async fn run_sync_production_cases(
     ensure!(
         commits.len() == 2
             && commits[0]["stream_position"] == 0
-            && commits[0]["previous_commit_ref"].is_null()
+            && commits[0]["previous_commit_id"].is_null()
             && commits[1]["stream_position"] == 1
-            && commits[1]["previous_commit_ref"] == commits[0]["commit_id"],
+            && commits[1]["previous_commit_id"] == commits[0]["commit_id"],
         "second Realm fixture no longer declares the independent continuous zero/one tail"
     );
     let ordering = fixture["checkpoint_ordering"]
@@ -3020,7 +3020,7 @@ pub async fn run_sync_production_cases(
                 .as_array()
                 .is_some_and(|commits| commits.len() == 1
                     && commits[0]["stream_position"] == 0
-                    && commits[0]["previous_commit_ref"].is_null()),
+                    && commits[0]["previous_commit_id"].is_null()),
         "independent Sidecar tail case drifted from its actual authenticated context unit"
     );
     let realm_tail = fixture["stream_tails"]
@@ -3037,12 +3037,12 @@ pub async fn run_sync_production_cases(
             && realm_tail["expected"] == "accepted"
             && commits.len() >= 2
             && commits[0]["stream_position"] == 0
-            && commits[0]["previous_commit_ref"].is_null()
+            && commits[0]["previous_commit_id"].is_null()
             && commits.windows(2).all(|pair| pair[0]["stream_position"]
                 .as_u64()
                 .and_then(|position| position.checked_add(1))
                 == pair[1]["stream_position"].as_u64()
-                && pair[1]["previous_commit_ref"] == pair[0]["commit_id"]),
+                && pair[1]["previous_commit_id"] == pair[0]["commit_id"]),
         "Realm continuous tail fixture drifted"
     );
     let delivery = fixture["delivery_cancellation"]

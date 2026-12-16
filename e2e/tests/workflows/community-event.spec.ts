@@ -118,7 +118,7 @@ test("three browser-owned members deliver a community event through encrypted di
         const url = new URL(response.url());
         const path = url.pathname;
         if (path.startsWith("/_arkret/self/")) requests.push({ actor, method: response.request().method(), path, status: response.status() });
-        if (actor !== "manager" || path !== "/_arkret/self/realm-state-snapshot/head" || response.status() !== 200) return;
+        if (actor !== "manager" || path !== "/_arkret/self/realm-state-snapshots/head/resolve" || response.status() !== 200) return;
         const snapshot = await response.json().catch(() => undefined);
         const entries = snapshot?.current_state_entries;
         if (!Array.isArray(entries)) return;

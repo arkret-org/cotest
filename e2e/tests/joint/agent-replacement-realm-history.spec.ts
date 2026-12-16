@@ -70,9 +70,9 @@ test("replacement gateway reads one pre-join encrypted Realm message with the ol
     await expect.poll(async () => {
       const history = await scanRealmStreamApi(request, jointUsers.aliceToken, authorization.scope_ref.realm_id, { waitForJoinedCut: false });
       return history.events.some(e => {
-        const progress = e.payload as { state?: string; replacement?: { authorization_event_ref?: string } };
+        const progress = e.payload as { state?: string; replacement?: { authorization_event_id?: string } };
         return e.kind === "ak.mls.history_recovery" && progress.state === "ready"
-          && progress.replacement?.authorization_event_ref === authorization.event_id;
+          && progress.replacement?.authorization_event_id === authorization.event_id;
       });
     }, { timeout: 150_000, intervals: [1500, 3000], message: "owner observes this runtime's signed completion before the independent Realm read" }).toBe(true);
     await addAgentToRealm(controller, realm, first.agentId);

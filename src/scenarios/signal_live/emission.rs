@@ -151,7 +151,7 @@ async fn reached(path: &Path, signal: &SignalEnvelope) -> Result<()> {
 
 async fn outcome(path: &Path, signal: &SignalEnvelope, admitted: bool) -> Result<()> {
     let observed = observation(&path.with_extension("outcome.json")).await?;
-    ensure!(observed["envelope_digest"] == signal.proof.envelope_digest.as_str());
+    ensure!(observed["envelope_digest"] == signal.envelope_digest()?.as_str());
     ensure!(
         observed["admitted"] == admitted,
         "actual final gate decision: {observed}"
@@ -189,8 +189,7 @@ fn verify_plaintext(
     head: &StreamCommitId,
     sequence: u64,
 ) -> Result<()> {
-    authority.validate_for_envelope(signal)?;
-    ensure!(authority.recipient_account_id == receiver.account);
+    authority.validate_for_recipient(signal, &receiver.account)?;
     verify_candidate_plaintext(sender, group, signal, &authority.key, state, head, sequence)
 }
 

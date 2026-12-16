@@ -56,7 +56,7 @@ impl GrantFixture {
             created["event_response"]["commits"]
                 .as_array()
                 .and_then(|rows| rows.last())
-                .and_then(|row| row["event_ref"].as_str())
+                .and_then(|row| row["event_id"].as_str())
                 .context("controller join generation")?,
         )?;
         let b = arkret_wire::StrandId::new(
@@ -80,17 +80,17 @@ impl GrantFixture {
         ]);
         if mls {
             draft.extend([
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CLAIM_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-                ServiceOperationId::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
                 ServiceOperationId::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
                 ServiceOperationId::SELF_DEVICE_MESSAGES_READ_LIST_V1,
                 ServiceOperationId::SELF_DEVICE_MESSAGES_COMMAND_ACK_V1,
-                ServiceOperationId::SELF_REALM_READ_STREAMS_V1,
-                ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-                ServiceOperationId::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
-                ServiceOperationId::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
+                ServiceOperationId::SELF_REALM_STREAM_READ_LIST_V1,
+                ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
+                ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
             ]);
         }
         let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(draft)?;
@@ -137,7 +137,7 @@ impl GrantFixture {
         )?;
         committed(controller.submit_event(realm.as_str(), "ak.agent.interaction.set", serde_json::to_value(
             arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
-                agent_account_id:agent.agent_account.clone(), controller_account_id:deployment.account.clone(),
+                agent_account_id:agent.agent_account.clone(),
                 interaction_mode:arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
                 expected_commit_id:None,
             })?).await?)?;
@@ -578,7 +578,7 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
                 scene.realm.as_str(),
                 "ak.member.state",
                 json!({
-        "member_id":ActorId::account(scene.agent.agent_account.clone()),"membership":"leave"}),
+        "member_actor_id":ActorId::account(scene.agent.agent_account.clone()),"membership":"leave"}),
             )
             .await?,
     )?;

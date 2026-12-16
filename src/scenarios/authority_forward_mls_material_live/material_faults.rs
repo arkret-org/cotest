@@ -119,10 +119,15 @@ mod tests {
             DidCoreId::new("ak:did_core:web:material-station.example")?,
         );
         let identity = arkret::ArkretMlsIdentity::new_human_device(
-            ActorId::account(account),
+            ActorId::account(account.clone()),
             DeviceId::new("ak:device:01904100-0000-7000-8000-000000000071")?,
             arkret::ArkretMlsSigner::from_ed25519_signing_key(key.clone()),
-        )?;
+        )?
+        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+            account,
+            DeviceId::new("ak:device:01904100-0000-7000-8000-000000000071")?,
+            key.to_bytes(),
+        )?)?;
         let scope = ScopeRef::realm(RealmId::new(
             "ak:realm:AQdmOQIzsGDs6LjeW5Icy92GXh1n9_6SGgVCJJ_2a3FV",
         )?);

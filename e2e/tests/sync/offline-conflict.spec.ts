@@ -396,7 +396,6 @@ async function createRealmProfileSuccessionFixture(
       {
         constraint_kind: "field_access",
         effect: "allow",
-        evaluation_class: "stateless",
         allowed_write_fields: ["title", "summary", "avatar_blob_ref"],
       },
     ],

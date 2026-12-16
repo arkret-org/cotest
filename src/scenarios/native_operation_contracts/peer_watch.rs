@@ -16,7 +16,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         observations
             .exchanges
             .iter()
-            .any(|row| row.operation_id.as_str() == "ak.peer.strand.watch.read.current.v1"),
+            .any(|row| row.operation_id.as_str() == "ak.peer.current_state.read.exact.v1"),
         "own Watch read did not cross its original Account Station"
     );
     super::watch_current::verify(observations, evidence)

@@ -1807,7 +1807,7 @@ function Write-JointCaddyConfig {
             })
             if ($corsOrigins.Count -gt 0) {
                 $lines += "`t@directoryBrowser {"
-                $lines += "`t`tpath /_arkret/find/directory/describe /_arkret/find/directory/search-realms /_arkret/find/directory/resolve-realm /webvh/flagon/did.json /webvh/flagon/did.jsonl /webvh/flagon/did-witness.json"
+                $lines += "`t`tpath /_arkret/find/directory/describe /_arkret/find/directory/realms/search /_arkret/find/directory/realms/resolve /webvh/flagon/did.json /webvh/flagon/did.jsonl /webvh/flagon/did-witness.json"
                 $lines += "`t`tmethod GET POST OPTIONS"
                 foreach ($origin in $corsOrigins) {
                     $lines += "`t`theader Origin `"$origin`""

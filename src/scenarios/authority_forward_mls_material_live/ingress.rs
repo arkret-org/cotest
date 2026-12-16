@@ -16,6 +16,8 @@ impl Scene {
         material: Option<MlsGroupStateMaterial>,
     ) -> Result<Value> {
         let request = PeerAuthorityForwardEventRequestBody {
+            endpoint_auth_bundles: vec![],
+            service_resolutions: vec![],
             branch: AuthorityForwardBranch::AuthorityForward,
             event_submission: EventAdmissionSubmission::new(event.clone()),
             mls_group_state_material: material,
@@ -39,9 +41,12 @@ impl Scene {
         // The owned origin signs each final candidate, including deliberate faults.
         let value: Value = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            Ok(db.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1", &[&device])?.get(0))
+            Ok(db.query_one("SELECT jsonb_build_object('archive',e.evidence_json,'endpoint',b.original) FROM forwarded_producer_device_evidence e JOIN endpoint_remote_bundles b ON b.bundle_id=e.evidence_json #>> '{evidence,device_projection_attestation,attestation,endpoint_auth_bundle_id}' WHERE e.device_id=$1 ORDER BY e.attested_at DESC LIMIT 1", &[&device])?.get(0))
         }).await??;
-        let mut evidence: ForwardAccountDeviceSignerEvidence = serde_json::from_value(value)?;
+        let mut evidence: ForwardAccountDeviceSignerEvidence =
+            serde_json::from_value(value["archive"]["evidence"].clone())?;
+        request["service_resolutions"] = value["archive"]["service_resolutions"].clone();
+        request["endpoint_auth_bundles"] = serde_json::json!([value["endpoint"]]);
         let core = &mut evidence.device_projection_attestation.attestation;
         ensure!(
             core.account_id == self.publisher.account && core.device_id == self.publisher.device
@@ -78,6 +83,16 @@ impl Scene {
         body: &Value,
         expected: Option<ErrorCode>,
     ) -> Result<()> {
+        self.peer_outcome_with_key(publication, body, expected, None)
+            .await
+    }
+    pub(super) async fn peer_outcome_with_key(
+        &self,
+        publication: &Publication,
+        body: &Value,
+        expected: Option<ErrorCode>,
+        key: Option<arkret_wire::UuidV7>,
+    ) -> Result<()> {
         let governor = self
             .governor
             .station
@@ -96,11 +111,12 @@ impl Scene {
         let (status, raw) = self
             .governor
             .station
-            .signed_peer_post(
+            .signed_peer_post_with_idempotency_key(
                 &self.forwarding.station,
                 "/_arkret/peer/events",
                 &arkret_canonical::canonical_json_bytes(body)?,
                 self.governor.station.service_id(),
+                key.map(|v| v.as_uuid().to_string()).as_deref(),
             )
             .await?;
         if let Some(expected) = expected {
@@ -143,7 +159,10 @@ impl Scene {
                 .with_context(|| {
                     format!("native peer response: {}", String::from_utf8_lossy(&raw))
                 })?;
-            let request: PeerAuthoritySubmitRequestBody = serde_json::from_value(body.clone())?;
+            let request: PeerAuthoritySubmitRequestBody = serde_json::from_value::<
+                arkret_models_collaboration::authority_commit::PeerAuthoritySubmitHttpBody,
+            >(body.clone())?
+            .into_submission(key)?;
             outcome.validate_for_request(&request)?;
             let PeerAuthoritySubmitResponseBody::AuthorityForward(
                 PeerAuthorityForwardResponseBody {

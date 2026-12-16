@@ -66,7 +66,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
       const page = flow.page.page;
       const uploadRequests: import("@playwright/test").Request[] = [];
       const observe = (req: import("@playwright/test").Request) => {
-        if (new URL(req.url()).pathname === "/_arkret/self/blob/upload" && req.method() === "POST") {
+        if (new URL(req.url()).pathname === "/_arkret/self/blobs/upload" && req.method() === "POST") {
           uploadRequests.push(req);
         }
       };
@@ -77,7 +77,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
         const filePath = testInfo.outputPath(`private-note-${encrypted}.txt`);
         writeFileSync(filePath, body, "utf8");
         const [response] = await Promise.all([
-          page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/blob/upload"
+          page.waitForResponse(response => new URL(response.url()).pathname === "/_arkret/self/blobs/upload"
             && response.request().method() === "POST", { timeout: 90_000 }),
           dropNativeFile(page, filePath),
         ]);
@@ -90,7 +90,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
         expect(uploadRequests).toHaveLength(1);
         await expect(page.locator(".chat-input")).toHaveValue("");
         const base = colandBaseUrl();
-        const downloadUrl = `${base}/_arkret/self/blob/get?blob_ref=${encodeURIComponent(expectedRef)}`;
+        const downloadUrl = `${base}/_arkret/self/blobs/${encodeURIComponent(expectedRef)}`;
         const download = await request.get(downloadUrl, {
           headers: selfPathHeadersForDpopSession(flow.session, "GET", downloadUrl),
         });
@@ -103,7 +103,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
         if (!encrypted) {
           // This Realm has not opted into direct download; plaintext also
           // requires policy authorization before a bearer URL can be issued.
-          const presignUrl = `${base}/_arkret/self/blob/presign`;
+          const presignUrl = `${base}/_arkret/self/blobs/presign`;
           const presigned = await request.post(presignUrl, {
             headers: { ...selfPathHeadersForDpopSession(flow.session, "POST", presignUrl), "content-type": "application/json" },
             data: canonicalJson({ blob_ref: expectedRef, scope_ref: { kind: "realm", realm_id: realmId }, purpose: "media_inline" }),
@@ -131,8 +131,8 @@ test("Blob storage classification survives multipart, tus and a real Station res
     title: `Blob acceptance ${Date.now()}`, ownerId: owner.user.id,
   });
   const base = colandBaseUrl();
-  const uploadUrl = `${base}/_arkret/self/blob/upload`;
-  const presignUrl = `${base}/_arkret/self/blob/presign`;
+  const uploadUrl = `${base}/_arkret/self/blobs/upload`;
+  const presignUrl = `${base}/_arkret/self/blobs/presign`;
   const tusUrl = `${base}/_arkret/self/blob/resumable`;
   const whole = JSON.stringify({ scheme: "ak.blob.whole_file_aead.v1" });
   const stream = JSON.stringify({ scheme: "ak.blob.stream_aead.v1" });
@@ -140,7 +140,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const refFor = (bytes: Buffer) => `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
   const scope = canonicalJson({ kind: "realm", realm_id: realmId });
   const metadata = (encryption: string) => `encryption ${Buffer.from(encryption).toString("base64")},scope_ref ${Buffer.from(scope).toString("base64")}`;
-  const getUrl = (ref: string) => `${base}/_arkret/self/blob/get?blob_ref=${encodeURIComponent(ref)}`;
+  const getUrl = (ref: string) => `${base}/_arkret/self/blobs/${encodeURIComponent(ref)}`;
   const evidence: Array<{ blob_ref: string; encryption: unknown; size_bytes: number }> = [];
   const rejectedRefs: string[] = [];
 

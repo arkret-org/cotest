@@ -14,10 +14,10 @@ use super::*;
 use crate::harness::{CanonicalJsonBody as _, expect_json, expect_response};
 
 const SCOPE: [&str; 5] = [
-    "ak.self.keys.backups.command.issue_unlock_challenge.v1",
+    "ak.self.keys.backup.unlock_challenge.command.issue.v1",
     "ak.self.keys.backups.command.unlock.v1",
-    "ak.self.keys.backups.command.issue_delete_challenge.v1",
-    "ak.self.keys.backups.command.delete.v1",
+    "ak.self.keys.backup.delete_challenge.command.issue.v1",
+    "ak.self.keys.backups.command.erase.v1",
     "ak.self.actor_private_events.command.submit.v1",
 ];
 

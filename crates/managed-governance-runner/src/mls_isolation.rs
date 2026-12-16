@@ -5,10 +5,10 @@ use anyhow::{Result, ensure};
 use arkret_mls::{ArkretMlsGroup, ArkretMlsIdentity, MlsMemberAdditionArtifacts};
 use arkret_models_crypto::{MlsCommitPayload, MlsGovernanceBindingPayload, MlsKeyPackageState};
 use arkret_wire::{
-    AccountId, ActorId, CommittedEventFullView, DetachedObjectSignature,
-    DetachedSignatureAlgorithm, DetachedSignatureContext, DeviceId, DidCoreId, DidUrl, EndpointId,
-    Event, EventId, EventKind, Hash, KeypackageClaimId, MlsWelcomeDelivery, MlsWelcomeDeliveryId,
-    RealmId, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId,
+    AccountId, ActorId, CommittedEventFullView, DetachedObjectSignature, DetachedSignatureContext,
+    DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind, KeypackageClaimId,
+    MlsWelcomeDelivery, MlsWelcomeDeliveryId, RealmId, ScopeRef, StreamCommit,
+    StreamCommitAuthorityRef, StreamCommitId,
 };
 
 const REALM: &str = "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT";
@@ -150,8 +150,8 @@ fn encrypt(
     seed: u8,
 ) -> arkret_models_crypto::EncryptedPayload {
     use arkret_models_crypto::{
-        ContentContext, ContentEncryptionAlgorithm, ContentProtection, ContentPurpose,
-        ContentRootContext, EventContentMaterial,
+        ContentEncryptionAlgorithm, ContentProtection, ContentPurpose, ContentRootContext,
+        EventContentMaterial,
     };
     let reference = EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [seed; 32]);
     let root_context = ContentRootContext {
@@ -165,15 +165,16 @@ fn encrypt(
     };
     let root = group.export_content_root(&root_context).unwrap();
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &root_context).unwrap();
-    let context = ContentContext {
-        root_context,
+    let context = arkret_models_crypto::ContentKdfContext {
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret_wire::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer: group.local_content_endpoint().unwrap(),
         content_key_salt: arkret_crypto::content_history::fresh_content_key_salt().unwrap(),
-    };
+    }
+    .resolve(root_context)
+    .expect("matching MLS content root context");
     let key = arkret_crypto::content_history::derive_content_key(&root, &context).unwrap();
     // This local MLS isolation fixture makes no native backup/admission claim.
     let material = EventContentMaterial {

@@ -262,19 +262,33 @@ async fn seed_bound_account(database_url: &str, audience: &str) -> Result<String
         actor_id.clone(),
         head,
     );
+    // The authenticated registration channel owns this closed metadata. Check
+    // the local ledger coordinates before seeding it. No portable receipt
+    // signature is defined; Station preflight and grant proofs remain live.
+    let receipt = &input.binding_receipt;
+    receipt.validate_shape()?;
+    ensure!(
+        receipt.binding_state == arkret_models_identity::AccountBindingState::Bound
+            && receipt.binding_kind == arkret_models_identity::AccountBindingKind::IdentityCreation
+            && receipt.operation_status
+                == arkret_models_identity::IdentityCreationOperationStatus::Accepted
+            && receipt.account_authority_id
+                == test_utils::account_authority_core_id("did:web:fixture.example")
+            && receipt.principal_id == input.principal_id
+            && receipt.did == input.verified_did
+            && receipt.did_version_id == input.verified_version_id
+            && input.account_id == test_utils::account_id(&actor_id, audience)
+            && input.accepted_id == input.audience_id,
+        "issuer-ledger fixture does not bind the accepted identity and Station"
+    );
+    let mut retired = serde_json::to_value(receipt)?;
+    ensure!(retired.get("proof").is_none());
+    retired["proof"] = json!({});
+    ensure!(
+        serde_json::from_value::<arkret_models_identity::AccountBindingReceipt>(retired).is_err()
+    );
     input.binding_receipt_digest =
-        arkret_identifiers::Hash::new(arkret_canonical::canonical_sha256(&input.binding_receipt)?)?;
-    // Pin the fixture's provenance before trusting it as this case's input.
-    let receipt_jws = input.binding_receipt.proof.effective_detached_jws()?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new()
-        .verify_detached_jws(
-            &receipt_jws,
-            &input.binding_receipt.canonical_proof_binding_bytes()?,
-            &arkret_signatures::proof::PublicKeyMaterial::Ed25519Raw {
-                bytes: test_utils::fixture_account_authority_verifying_key().to_vec(),
-            },
-        )
-        .map_err(|error| anyhow::anyhow!("invalid issuer-ledger binding fixture: {error}"))?;
+        arkret_identifiers::Hash::new(arkret_canonical::canonical_sha256(receipt)?)?;
     repo.principal_did()
         .add_verified(&mut rng, &clock, &user, input)
         .await?;

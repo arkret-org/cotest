@@ -92,7 +92,7 @@ pub async fn assert_station_binding(
     };
     let hidden = holder
         .client
-        .post("/_arkret/open/realm-authority/bundle")
+        .post("/_arkret/open/realm-authority-bundles/resolve")
         .canonical_json(&request)?
         .send()
         .await?;
@@ -107,7 +107,7 @@ pub async fn assert_station_binding(
     };
     let missing = holder
         .client
-        .post("/_arkret/open/realm-authority/bundle")
+        .post("/_arkret/open/realm-authority-bundles/resolve")
         .canonical_json(&unknown)?
         .send()
         .await?;
@@ -362,14 +362,16 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         .context("accepted sibling custody")?
         .device_signing_key
         .to_bytes();
-    let (request, _) = author.rotation(
-        "2343",
-        principal.device_id.as_str(),
-        seed,
-        seed,
-        &old,
-        &source,
-    )?;
+    let (request, _) = author
+        .rotation(
+            "2343",
+            principal.device_id.as_str(),
+            seed,
+            seed,
+            &old,
+            &source,
+        )
+        .await?;
     let mut transaction = super::security_rotation_live::create(&sibling, &request).await?;
     ensure!(
         transaction.revoke_proposal.is_some(),
@@ -397,30 +399,12 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         transaction.accepted_steps.len() == 4,
         "native rotation aborted: {transaction:?}"
     );
-    let arkret_models_crypto::SecurityTransactionCreateRequestBody::SecurityRotation(rotation) =
-        &request
-    else {
-        anyhow::bail!("not a rotation");
-    };
-    let commit = author.local_commit(&transaction, rotation)?;
-    transaction = serde_json::from_value(
-        crate::harness::expect_json(
-            sibling
-                .post(&format!(
-                    "/_arkret/self/security-transactions/{}/continue",
-                    transaction.transaction_id
-                ))
-                .json(&commit),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
     ensure!(
         matches!(
             transaction.terminal_outcome,
             Some(arkret_models_crypto::SecurityTransactionTerminalOutcome::Completed { .. })
         ),
-        "actual revoke did not reach the local commit: {transaction:?}"
+        "actual revoke did not reach the completed server state: {transaction:?}"
     );
     // Issuer time and current PCR admission have independent owners. Even a
     // still-live issuer credential must not let this frozen Device write.

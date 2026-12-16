@@ -70,7 +70,7 @@ pub(super) async fn external_candidate(
         base.current_key_access_revision,
     )?;
     let candidate = arkret::PreparedMlsRecoveryExternalCommit::prepare(
-        member.mls_identity()?,
+        member.mls_identity().await?,
         original,
         public,
         base,

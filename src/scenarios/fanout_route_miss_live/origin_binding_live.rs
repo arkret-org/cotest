@@ -1,7 +1,6 @@
 //! An unchanged active key cannot replay after a verified origin handoff.
 use arkret_models_collaboration::authority_commit::{
     AuthorityRealmAuthorityHandoffRequestBody, HistoricalProducerSignerFactEntry,
-    historical_signer_facts_digest,
 };
 use arkret_wire::{
     Base64UrlString, DetachedSignatureContext, Hash, RealmAuthorityBundleRequestBody,
@@ -210,6 +209,7 @@ async fn activate_successor_from_material(
         .sdk()
         .realm_authority_bundle(&request)
         .await?
+        .current_assertion
         .realm_stream_head;
     let change = owner.author_event(realm, EventKind::RealmGovernanceStationChange.as_str(), json!({"expected_governance_generation":"0","expected_realm_stream_commit_id":head.commit_id,"new_governance_station_id":new.service_id()})).await?;
     let changed = submit_and_expect_commit(owner, owner_account, &owner.device_id, &change).await?;
@@ -316,7 +316,7 @@ async fn activate_successor_from_material(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
-    let private_state = serde_json::to_value(&management)?;
+    let private_state = management.clone().into();
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: Some(arkret_canonical::canonical_sha256(&private_state)?),
         mls_admission_floor_at,
@@ -335,6 +335,17 @@ async fn activate_successor_from_material(
         old_authority_signature: changed.signature.clone(),
         new_authority_acceptance_signature: changed.signature.clone(),
     };
+    let core = arkret_canonical::unsigned_value(
+        &handoff,
+        &[
+            "handoff_id",
+            "old_authority_signature",
+            "new_authority_acceptance_signature",
+        ],
+    )?;
+    handoff.handoff_id = RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
+        arkret_canonical::canonical_json_bytes(&core)?,
+    ));
     let unsigned = arkret_canonical::unsigned_value(
         &handoff,
         &[
@@ -360,11 +371,8 @@ async fn activate_successor_from_material(
         change_commit: changed.clone(),
         handoff: handoff.clone(),
     });
-    bundle.current_generation = 1;
-    bundle.current_service_id = new.service_id().clone();
     bundle.current_route_record =
         serde_json::to_value(new.sdk()?.open_service_resolution(new.service_id()).await?)?;
-    bundle.bundle_issued_at = at;
     bundle.current_assertion.current_generation = 1;
     bundle.current_assertion.current_service_id = new.service_id().clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());

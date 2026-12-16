@@ -1,18 +1,11 @@
 use anyhow::Result;
-use arkret::{
-    AgentKeyScope, AgentKeyScopeResource, AgentKeyScopeResourceKind, AgentProvisionRequestBody, Did,
-};
-use arkret_models_collaboration::agent_operations::{
-    AgentProvisionPreparePhase, AgentProvisionPrepareRequestBody,
-};
+use arkret::{AgentKeyScope, AgentKeyScopeResource, AgentKeyScopeResourceKind};
 use arkret_models_collaboration::device_pairing::{
-    DevicePairingNonce, DevicePairingResolveRequestBody, DevicePairingStageRequestBody,
-    DevicePairingStageResponseBody, DevicePairingState, DevicePairingStatusRequestBody,
-    DevicePairingStatusResponseBody,
+    DevicePairingCode, DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
+    DevicePairingStatusRequestBody, DevicePairingStatusResponseBody,
 };
-use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
 use arkret_models_discovery::ServiceDescribe;
-use arkret_wire::{Base64UrlString, NonEmptyString};
+use arkret_wire::NonEmptyString;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::StatusCode;
@@ -46,10 +39,10 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
     for required in [
         "ak.edge.applet.read.ping.v1",
         "ak.edge.applet.read.describe.v1",
-        "ak.self.applet.install.command.prepare.v1",
+        "ak.self.applet.install.read.preview.v1",
         "ak.self.applet.command.install.v1",
         "ak.self.applet.command.revoke.v1",
-        "ak.self.applet.ghost.command.prepare.v1",
+        "ak.self.applet.configuration.command.submit.v1",
     ] {
         assert!(
             advertised.contains(&required),
@@ -58,7 +51,7 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
     }
     let ping: arkret_models_integration::AppletPingResponseBody = serde_json::from_value(
         expect_json(
-            server.http().get(server.url("/_arkret/edge/applet/ping")),
+            server.http().get(server.url("/_arkret/edge/applets/ping")),
             StatusCode::OK,
         )
         .await?,
@@ -69,7 +62,7 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
         expect_json(
             server
                 .http()
-                .get(server.url("/_arkret/edge/applet/describe")),
+                .get(server.url("/_arkret/edge/applets/describe")),
             StatusCode::OK,
         )
         .await?,
@@ -112,7 +105,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
         "ak.self.agent.read.list.v1",
         "ak.self.agent.resource.get.v1",
         "ak.self.events.command.submit.v1",
-        "ak.self.agent.command.renew_pairing.v1",
+        "ak.self.agent.participation.resource.get.v1",
         "ak.self.sidecar.command.ensure.v1",
     ] {
         assert!(
@@ -128,16 +121,18 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
     assert!(empty_list.agents.is_empty() && !empty_list.has_more);
 
     let requested_operation = "ak.self.events.command.submit.v1";
-    let provision = AgentProvisionRequestBody::Prepare(AgentProvisionPrepareRequestBody {
-        phase: AgentProvisionPreparePhase::Prepare,
-        operation_id: arkret::ProtocolOperationId::new(crate::harness::next_typed_id("operation"))
-            .expect("fixture operation id"),
-        idempotency_key: arkret::IdempotencyKey::new("extension-surface-agent-provision")
-            .expect("fixture idempotency key"),
-        did: Did::new("did:webvh:z6mkfixtureagent:agent.example").expect("fixture Agent DID"),
-        controller_station_id: arkret::DidCoreId::new(alice.service_id().to_owned())?,
-        slug: "planner".to_owned(),
-        requested_scope: AgentKeyScope {
+    let principal = alice
+        .principal
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("missing Agent controller"))?;
+    let account =
+        arkret_wire::AccountId::new(principal.core_id.clone(), server.service_id().clone());
+    let provision = super::agent_runtime_live::owned_agent_request(
+        server,
+        &alice,
+        &account,
+        "planner",
+        &AgentKeyScope {
             actions: vec![
                 requested_operation.to_owned(),
                 "ak.message.create".to_owned(),
@@ -152,9 +147,12 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
             }],
             constraints: Vec::new(),
         },
-    });
+    )?;
     let provision_error = expect_api_error(
-        alice.post("/_arkret/self/agents").json(&provision),
+        alice
+            .post("/_arkret/self/agents")
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
+            .json(&provision),
         StatusCode::CONFLICT,
         "failed_precondition",
     )
@@ -171,9 +169,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
 }
 
 pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Result<()> {
-    // This surface test uses a narrow AA fixture for the private stage,
-    // resolve and status legs. The real Coauth finalize/pair_device flow is
-    // covered separately by the two-process pairing tail-in task.
+    // The authenticated create path runs against real Coauth in native_operation_contracts.
     let authority = MockCoauthIntrospectionServer::spawn_with_pairing_handoff(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
     )
@@ -202,46 +198,26 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
         "Station must advertise the registered device-pairing handoff bundle"
     );
 
-    let stage: DevicePairingStageResponseBody = serde_json::from_value(
-        expect_json(
-            server
-                .http()
-                .post(server.url("/_arkret/open/device-pairing/requests"))
-                .json(&DevicePairingStageRequestBody {
-                    new_device_public_key: PublicKey {
-                        kty: NonEmptyString::new("OKP").map_err(anyhow::Error::msg)?,
-                        kid: NonEmptyString::new("ak:device:01994100-0000-7000-8000-0000000000d1")
-                            .map_err(anyhow::Error::msg)?,
-                        algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
-                        key: Base64UrlString::new(URL_SAFE_NO_PAD.encode([7_u8; 32]))
-                            .map_err(anyhow::Error::msg)?,
-                        key_digest: None,
-                    },
-                    client_nonce: DevicePairingNonce::new(URL_SAFE_NO_PAD.encode([9_u8; 16]))
-                        .map_err(anyhow::Error::msg)?,
-                    display_name: None,
-                    device_metadata: None,
-                }),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let request_id = stage.device_pairing_request_id.clone();
-    let pairing_code = stage.pairing_code.clone();
+    let request_id = DevicePairingRequestId::new(format!(
+        "device_pairing_request:{}",
+        crate::scenarios::mls_lifecycle_live::fresh_uuid_v7()
+    ))?;
+    let pairing_code = DevicePairingCode::new("ABCDEFGH".to_owned())?;
+    authority.seed_ready_pairing(request_id.clone(), pairing_code.clone());
     let token = URL_SAFE_NO_PAD.encode(arkret_canonical::canonical_json_bytes(&json!({
-        "c": pairing_code.as_str(),
-        "r": request_id.as_str()
+        "c":"ABCDEFGJ","r":request_id.as_str()
     }))?);
-
-    // `device-lifecycle.md` 2.1.1: stage is account-less and lands in `staged`.
-    // Resolve, code claim and `pair_device` all require `ready_for_claim`, so a
-    // record that has not been finalized is indistinguishable from one that
-    // never existed. Anything that resolves here would mean the anonymous stage
-    // call alone produced a claimable pairing.
+    let removed = server
+        .http()
+        .post(server.url("/_arkret/open/device-pairing/requests"))
+        .json(&json!({}))
+        .send()
+        .await?;
+    assert_eq!(removed.status(), StatusCode::NOT_FOUND);
     expect_api_error(
         server
             .http()
-            .post(server.url("/_arkret/open/device-pairing/resolve"))
+            .post(server.url("/_arkret/open/device-pairings/resolve"))
             .json(&DevicePairingResolveRequestBody {
                 pairing_token: NonEmptyString::new(token).map_err(anyhow::Error::msg)?,
             }),
@@ -250,14 +226,12 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
     )
     .await?;
 
-    // `status` is the one surface that keeps answering for a staged record: its
-    // query credential is the request id plus the pairing code, which only the
-    // candidate device that minted them holds.
+    // Only the exact credential can read the ready status.
     let status: DevicePairingStatusResponseBody = serde_json::from_value(
         expect_json(
             server
                 .http()
-                .post(server.url("/_arkret/open/device-pairing/requests/status"))
+                .post(server.url("/_arkret/open/device-pairings/status"))
                 .json(&DevicePairingStatusRequestBody {
                     device_pairing_request_id: request_id,
                     pairing_code,
@@ -266,11 +240,11 @@ pub async fn device_pairing_handoff_bundle_selects_all_canonical_routes() -> Res
         )
         .await?,
     )?;
-    assert_eq!(status.state, DevicePairingState::Staged);
+    assert_eq!(status.state, DevicePairingState::ReadyForClaim);
     assert!(
         status.device_id.is_none() && status.authorized_event_ref.is_none(),
-        "a staged record exposes no device identity and no authorization"
+        "an unapproved record exposes no device identity and no authorization"
     );
-    assert_eq!(authority.pairing_calls(), ["stage", "resolve", "status"]);
+    assert_eq!(authority.pairing_calls(), ["resolve", "status"]);
     Ok(())
 }

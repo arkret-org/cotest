@@ -52,6 +52,7 @@ pub(crate) const MESSAGE_CONTENT_TYPE: &str = "application/vnd.arkret.message+js
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeviceEndpointInput {
+    endpoint_auth_bundle: arkret_wire::EndpointAuthBundleEntry,
     actor_id: ActorId,
     device_id: DeviceId,
     verification_method: DidUrl,
@@ -70,7 +71,8 @@ impl DeviceEndpointInput {
             self.actor_id.clone(),
             self.device_id.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(self.signing_key()?),
-        )?)
+        )?
+        .with_endpoint_auth_bundle(self.endpoint_auth_bundle.clone())?)
     }
 }
 
@@ -188,6 +190,7 @@ struct ClaimRequesterInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimLeafAllocationInput {
+    #[serde(rename = "genesis_event_id")]
     genesis_event_ref: EventId,
     target_membership_commit_id: arkret_wire::StreamCommitId,
     target: ClaimRequesterInput,
@@ -240,7 +243,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         "requester_account_id": requester.account_id,
         "intended_scope": scope,
         "mls_group_id": scope.canonical_mls_group_id()?,
-        "claim_purpose": "realm_membership",
+        "claim_kind": "realm_membership",
         "required_capabilities": [CONTENT_CAPABILITY],
         "expires_at": arkret_canonical::format_timestamp_canonical(
             signed_at + chrono::Duration::seconds(input.lifetime_seconds),
@@ -256,8 +259,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             "device_authorize_event_id": requester.device_authorize_event_id,
             "signed_at": arkret_canonical::format_timestamp_canonical(signed_at),
             "signature": {
-                "kid": requester.verification_method,
-                "signature_algorithm": "Ed25519",
+                "verification_method": requester.verification_method,
                 "signature": "AA",
             },
         },
@@ -269,9 +271,6 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             "one claim cannot use two admission branches"
         );
         body.target_membership_commit_id = input.target_membership_commit_id;
-        body.join_admission_receipt_digest = Some(arkret_wire::Hash::new(
-            arkret_canonical::canonical_sha256(&receipt)?,
-        )?);
         body.mls_join_admission_receipt = Some(receipt);
     }
     if let Some(allocation) = input.leaf_allocation {
@@ -299,7 +298,6 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             genesis_event_ref: allocation.genesis_event_ref,
             target_membership_commit_id: allocation.target_membership_commit_id,
             effective_scope: body.intended_scope.clone(),
-            mls_group_id: body.mls_group_id.clone(),
             target: participant(&allocation.target),
             committer: participant(requester),
             issued_at: signed_at,
@@ -320,9 +318,6 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
             .map_err(anyhow::Error::msg)?,
         });
         body.target_membership_commit_id = Some(grant.target_membership_commit_id.clone());
-        body.leaf_allocation_digest = Some(arkret_wire::Hash::new(
-            arkret_canonical::canonical_sha256(&grant)?,
-        )?);
         body.leaf_allocation = Some(Box::new(grant));
     }
     let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
@@ -414,7 +409,7 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
     Ok(json!({
         "commit_payload": payload,
         "welcome": {
-            "keypackage_claim_ref": add.welcome.keypackage_claim_ref,
+            "keypackage_claim_id": add.welcome.keypackage_claim_ref,
             "ciphertext_base64url": add.welcome.ciphertext_base64url,
         },
         "group_state": encode_group(&group)?,
@@ -426,6 +421,7 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WelcomeDraftInput {
+    #[serde(rename = "keypackage_claim_id")]
     keypackage_claim_ref: KeypackageClaimId,
     ciphertext_base64url: Base64UrlString,
 }
@@ -622,10 +618,7 @@ pub fn mls_open_signals(input: Value) -> Result<Value> {
         else {
             bail!("expected a captured Signal frame");
         };
-        ensure!(
-            delivery_authority.recipient_account_id == input.recipient_account_id,
-            "Signal recipient mismatch"
-        );
+        delivery_authority.validate_for_recipient(&envelope, &input.recipient_account_id)?;
         let raw: [u8; 32] = decode_b64(delivery_authority.key.public_key_base64url.as_str())?
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid Signal public key"))?;
@@ -787,7 +780,17 @@ mod scope_tests {
     }
 
     fn endpoint() -> Value {
+        let entry = arkret::crypto::test_support::codec_only_anchor(
+            AccountId::new(
+                DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+                DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            ),
+            DeviceId::new("ak:device:01904100-0000-7000-8000-000000000006").unwrap(),
+            [7; 32],
+        )
+        .unwrap();
         json!({
+            "endpoint_auth_bundle": entry,
             "actor_id": ActorId::account(AccountId::new(
                 DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
                 DidCoreId::new("ak:did_core:web:station.example").unwrap(),
@@ -915,8 +918,8 @@ mod scope_tests {
                 "purpose": "ak.signal.v1", "aead_profile": genesis["cipher_suite"],
                 "epoch": "0", "nonce": encode_b64(&[0; 12]), "ciphertext": encode_b64(&[0; 16]),
             },
-            "proof": {"kind": "detached_jws", "verification_method": format!("did:web:alice.example#{}", endpoint["device_id"].as_str().unwrap()),
-                "envelope_digest": format!("sha256:{}", "0".repeat(64)), "jws": ""},
+            "proof": {"verification_method": format!("did:web:alice.example#{}", endpoint["device_id"].as_str().unwrap()),
+                "jws": "a..b"},
         })).unwrap();
         let plaintext = json!({"kind": "ak.receipt.read", "payload_sequence": "1",
             "actor_id": endpoint["actor_id"], "event_id": state_ref, "read_scope": {"kind": "realm"}});
@@ -930,21 +933,20 @@ mod scope_tests {
             arkret_canonical::canonical_json_bytes(&plaintext).unwrap()
         );
         let sign = |envelope: &mut arkret_wire::SignalEnvelope| {
-            envelope.proof.envelope_digest = envelope.envelope_digest().unwrap();
             let header = encode_b64(br#"{"alg":"Ed25519"}"#);
             let input = format!(
                 "{header}.{}",
                 encode_b64(&envelope.proof_binding_bytes().unwrap())
             );
             let signature = SigningKey::from_bytes(&[7; 32]).sign(input.as_bytes());
-            envelope.proof.jws = format!("{header}..{}", encode_b64(&signature.to_bytes()));
+            envelope.proof.jws = Some(format!("{header}..{}", encode_b64(&signature.to_bytes())));
         };
         sign(&mut envelope);
         let recipient: AccountId =
             serde_json::from_value(endpoint["actor_id"]["account_id"].clone()).unwrap();
         let frame = |envelope: &arkret_wire::SignalEnvelope| {
             json!({"kind":"signal", "envelope": envelope,
-            "delivery_authority": {"recipient_account_id": recipient, "key": {
+            "delivery_authority": {"key": {
                 "actor": endpoint["actor_id"], "verification_method": envelope.proof.verification_method,
                 "public_key_base64url": encode_b64(SigningKey::from_bytes(&[7;32]).verifying_key().as_bytes()),
                 "authorization_ref": authorization}}})

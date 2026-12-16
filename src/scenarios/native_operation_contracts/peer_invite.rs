@@ -50,7 +50,10 @@ async fn peer(
         "/_arkret/peer/invites",
         &raw,
         station.service_id(),
-        Some(&body.idempotency_key),
+        Some(&format!(
+            "native-peer-invite:{}",
+            body.invite_event.event_id
+        )),
     )?;
     let frozen = request
         .try_clone()
@@ -92,7 +95,7 @@ pub(super) async fn exercise(
         "Native authenticated peer invite",
     )
     .await?;
-    let source = mls::accepted_full_view(&alice.client, &prepared.request.invite_event_id).await?;
+    let source = mls::accepted_full_view(&alice.client, &prepared.invite_id.event_id()).await?;
     let genesis =
         mls::accepted_full_view(&alice.client, &source.event.require_realm_id()?.event_id())
             .await?;
@@ -114,7 +117,6 @@ pub(super) async fn exercise(
         }],
         prepared.request.invite_address,
         prepared.request.introduction_evidence,
-        format!("native-peer-invite:{}", source.event.event_id),
     )?;
     let before_originals = holder_originals(station, bob).await?;
     let started = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());

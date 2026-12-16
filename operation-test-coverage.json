@@ -1,18 +1,18 @@
 {
   "allowed_uncovered_operation_ids": [
-    "ak.peer.mls.command.reconcile_recovery_scope.v1",
-    "ak.peer.mls.read.claim_finality.v1",
+    "ak.peer.mls.recovery_scope.command.reconcile.v1",
+    "ak.peer.mls.claim_finality.read.resolve.v1",
     "ak.self.agent.participation.resource.get.v1",
     "ak.self.sidecar.read.list.v1",
     "ak.self.sidecar.resource.get.v1",
     "ak.self.contact.command.reject.v1",
     "ak.self.contact.command.request.v1",
-    "ak.self.contact.command.scope_update.v1",
+    "ak.self.contact.scope.command.update.v1",
     "ak.self.contact.command.tombstone.v1",
-    "ak.self.current_principal.read.resolve.v1",
+    "ak.self.account.current_principal.resource.get.v1",
     "ak.self.invite_locator.command.revoke.v1",
-    "ak.self.keys.keypackages.read.disposal.v1",
-    "ak.self.mls.command.issue_join_receipt.v1",
+    "ak.self.keys.keypackage_disposal.read.resolve.v1",
+    "ak.self.mls.join_receipt.command.issue.v1",
     "ak.self.mls.content_recovery.command.stage_manifest.v1"
   ]
 }

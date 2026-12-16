@@ -75,7 +75,7 @@ pub(super) async fn run(
         inkson::conformance::read_native_call_consent(&consumer, &request.invitation).await?;
     let before = before.source().value()?.clone();
     let mut rail = ready_signal_rail(holder).await?;
-    let peer = "/_arkret/peer/rtc/invitation";
+    let peer = "/_arkret/peer/rtc/invitations/relay";
     control.set_path_unavailable(peer, true);
     let opaque = sender.client.sdk().call_invitation_send(&request).await?;
     ensure!(opaque.status == CallInvitationSendStatus::Deferred);
@@ -130,7 +130,7 @@ pub(super) async fn run(
         .receive(&envelope, &authority, &decryptor, chrono::Utc::now())
         .await?;
     drop(rail);
-    let read = "/_arkret/self/consent/current";
+    let read = "/_arkret/self/consents/current";
     control.set_path_unavailable(read, true);
     ensure!(
         inkson::conformance::observe_native_call_projection(&consumer, received).await? == 0,

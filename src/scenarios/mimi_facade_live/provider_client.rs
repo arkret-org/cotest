@@ -40,7 +40,7 @@ pub(super) async fn run(
     provider: &str,
 ) -> Result<()> {
     let room = format!("{provider}/rooms/{strand}");
-    let path = format!("/_arkret/open/mimi/strands/{strand}/notify");
+    let path = format!("/_arkret/peer/mimi/strands/{strand}/notify");
     let notify = json!({"notification":{"kind":"delivery"}});
     let before = counts(database, realm).await?;
     for mutation in [
@@ -600,7 +600,7 @@ async fn reject_nonholder_current_reads(
     // must reach the receiver's exact holder comparison after session/DPoP.
     let response = requester
         .client
-        .post("/_arkret/self/consent/current")
+        .post("/_arkret/self/consents/current")
         .canonical_json(&request)?
         .send()
         .await?;
@@ -620,7 +620,7 @@ async fn reject_nonholder_current_reads(
     let (status, body) = server
         .signed_peer_post(
             server,
-            "/_arkret/peer/consent/current",
+            "/_arkret/peer/consents/current",
             &arkret_canonical::canonical_json_bytes(&request)?,
             server.service_id(),
         )

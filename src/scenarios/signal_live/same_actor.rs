@@ -50,7 +50,7 @@ async fn next(
                 SignalStreamFrame::Signal {
                     envelope,
                     delivery_authority,
-                } if envelope.proof.envelope_digest == expected.proof.envelope_digest => {
+                } if envelope.envelope_digest()? == expected.envelope_digest()? => {
                     return Ok((envelope, delivery_authority));
                 }
                 _ => anyhow::bail!("unexpected frame in same-Actor Signal delivery"),
@@ -163,9 +163,11 @@ pub(crate) async fn exercise(
         let outcome = sender.client.sdk().signal_send(&signal).await?;
         ensure!(outcome.accepted);
         let delivered = next(&mut stream, &signal).await?;
+        delivered
+            .1
+            .validate_for_recipient(&delivered.0, &receiver.account)?;
         ensure!(
-            delivered.1.recipient_account_id == receiver.account
-                && delivered.1.key.actor == sender.actor
+            delivered.1.key.actor == sender.actor
                 && delivered.1.key.authorization_ref == sender.authorize_event_id
         );
         ensure!(matches!(

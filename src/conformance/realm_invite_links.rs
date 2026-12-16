@@ -5,7 +5,7 @@ use arkret_models_collaboration::governance::realm_invite_link::*;
 use arkret_signatures::realm_invite_link::{
     sign_realm_invite_link_proof, verify_realm_invite_link_proof,
 };
-use arkret_wire::{AccountId, Hash, RealmId, RealmInviteLinkId, RequestId};
+use arkret_wire::{AccountId, RealmId, RealmInviteLinkId, RequestId};
 use serde_json::Value;
 
 use super::{CaseExecutionResult, SuiteExecutionResult, load_fixture_value};

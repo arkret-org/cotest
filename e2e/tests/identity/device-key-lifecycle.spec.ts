@@ -166,7 +166,7 @@ test.describe("holder device key lifecycle separation @fully-implemented", () =>
           ).toBeTruthy();
           const resolve = await request.post(
             new URL(
-              "/_arkret/open/device-pairing/resolve",
+              "/_arkret/open/device-pairings/resolve",
               pairingLink.origin,
             ).toString(),
             { data: { pairing_token: pairingToken } },

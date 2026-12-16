@@ -32,10 +32,15 @@ pub(crate) async fn advance(
         .principal
         .as_ref()
         .context("cursor requires the actual accepted Device")?;
-    let event = client.author_event(realm.as_str(),"ak.read_cursor.advance",json!({
-        "schema":"ak.schema.read_cursor.v1","actor_id":ActorId::account(arkret_wire::AccountId::new(principal.core_id.clone(), client.service_id().parse()?)),
-        "device_id":principal.device_id,"realm_id":realm,"read_scope":scope,"position":position
-    })).await?;
+    let event = client
+        .author_event(
+            realm.as_str(),
+            "ak.read_cursor.advance",
+            json!({
+                "read_scope":scope,"position":position
+            }),
+        )
+        .await?;
     let result = client
         .sdk()
         .submit_actor_private_event(&client.verify_publication(
@@ -50,7 +55,14 @@ pub(crate) async fn advance(
     };
     ensure!(
         outcome.realm_id == *realm
-            && outcome.actor_id == event.actor_id
+            && event
+                .account_device_producer()?
+                .is_some_and(|signer| signer.device_id == principal.device_id)
+            && event.actor_id
+                == ActorId::account(arkret_wire::AccountId::new(
+                    principal.core_id.clone(),
+                    client.service_id().parse()?
+                ))
             && outcome.read_scope == *scope,
         "cursor outcome changed its actor-private key"
     );

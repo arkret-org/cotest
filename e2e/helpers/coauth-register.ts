@@ -1,7 +1,7 @@
 // Canonical account-first registration helpers.
 //
 // A Coauth service account is created without a principal DID. The harness then
-// runs the same holder-bound OIDC handoff / lease / challenge / register
+// runs the same holder-bound OIDC handoff / lease / register
 // protocol as Inkson. All canonical DTO construction and root signatures are
 // delegated to cotest-wire, which consumes Garth and the Arkret Rust SDK.
 
@@ -70,7 +70,6 @@ type PrincipalRegistrationFixture = {
   principal_registration_anchor: Record<string, unknown>;
   recovery_key: string;
   checkpoint: Record<string, unknown>;
-  challenge_request: Record<string, unknown>;
 };
 
 type OidcAuthorization = {
@@ -497,24 +496,11 @@ export async function registerCoauthPasswordAccount(
   if (!did || fixture.recovery_key.split(/\s+/).length !== 24) {
     throw new Error("cotest principal registration fixture is incomplete");
   }
-  const challengeUrl = `${coauthBase}/_arkret/gate/account/identity-binding-challenges`;
-  const challenge = await responseJsonRecord(
-    await request.post(challengeUrl, {
-      data: fixture.challenge_request,
-      headers: accountHandoffHeaders({
-        deviceKey: handoff.deviceKey,
-        accountHandoffGrant: handoff.accountHandoffGrant,
-        method: "POST",
-        url: challengeUrl,
-      }),
-    }),
-    "identity-binding challenge",
-  );
   const registerBody = cotestWire<Record<string, unknown>>(
     "identity-creation-register-request",
     {
-      challenge,
-      challenge_request: fixture.challenge_request,
+      lease,
+      anchor: fixture.principal_registration_anchor,
       account_subject: handoff.accountSubject,
       origin: new URL(coauthBase).origin,
       trust_domain: trustDomain,

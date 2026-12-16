@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use arkret_signatures::{PublicKeyMaterial, verify_ed25519_signal_proof};
 use arkret_wire::{
-    AccountId, ActorId, DeviceId, Did, DidCoreId, Hash, MAX_SIGNAL_RELAY_CANONICAL_BODY_BYTES,
+    AccountId, ActorId, DeviceId, Did, DidCoreId, MAX_SIGNAL_RELAY_CANONICAL_BODY_BYTES,
     MAX_SIGNAL_RELAY_ITEMS, RealmId, ScopeRef, SignalClass, SignalEncryptedPayload, SignalEnvelope,
     SignalKeyRef, SignalProof, SignalRelayRequestBody, StreamCommitId, project_did_to_core_id,
 };
@@ -52,15 +52,14 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
             ciphertext: "Q2lwaGVydGV4dFBsYWNlaG9sZGVy".to_owned(),
         },
         proof: SignalProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: crate::fixture_did_url(format!(
                 "{}#{}",
                 "did:web:alice.example", "ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb"
             )),
-            envelope_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             domain: None,
             audience: None,
-            jws: "a..b".to_owned(),
+            signature: None,
+            jws: None,
         },
     };
     crate::harness::attach_signal_proof(&mut envelope, &SigningKey::from_bytes(&SIGNING_SEED));
@@ -518,18 +517,18 @@ fn validate_role_case_contract(case: &Value) -> Result<()> {
                 }
             }
             let mut mismatch = envelope()?;
-            mismatch.proof.envelope_digest = Hash::new(format!("sha256:{}", "0".repeat(64)))?;
+            mismatch.proof.signature = Some(arkret_canonical::base64url_encode([0; 64]));
+            mismatch.validate_structural()?;
             SignalRelayRequestBody {
                 realm_id: mismatch
                     .scope_ref
                     .require_realm_id()
                     .expect("Realm signal")
-                    .clone()
                     .clone(),
                 signals: vec![mismatch.clone()],
             }
             .validate()?;
-            if mismatch.validate_structural().is_ok()
+            if verify_ed25519_signal_proof(&mismatch, &signing_public_key()).is_ok()
                 || expected["per_item_results_exposed"] != false
             {
                 bail!("peer request and per-item rejection boundary drifted");

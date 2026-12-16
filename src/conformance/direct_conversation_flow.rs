@@ -2,7 +2,8 @@
 //! recovery, transactions and founding are exercised by contact_federation_live.
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::contact_operations::ContactCurrentProof;
-use arkret_signatures::{Ed25519DetachedJwsVerifier, PublicKeyMaterial};
+use arkret_signatures::PublicKeyMaterial;
+use arkret_signatures::proof::verify_ed25519_raw_transcript_signature;
 use serde_json::json;
 
 use super::load_artifact_json;
@@ -29,9 +30,18 @@ pub fn run_direct_conversation_flow_suite() -> Result<()> {
     let proof: ContactCurrentProof = serde_json::from_value(fixture["signed_current"].clone())?;
     proof.validate_shape()?;
     let bytes = proof.canonical_signing_bytes()?;
+    const DOMAIN: &[u8] = b"ak.contact.contact_current_proof.v1\n";
+    let original = fixture["canonical_unsigned"]
+        .as_str()
+        .context("Contact current unsigned body missing")?
+        .as_bytes();
     ensure!(
-        Some(bytes.as_slice()) == fixture["canonical_unsigned"].as_str().map(str::as_bytes),
-        "Contact current canonical bytes differ"
+        bytes == [DOMAIN, original].concat(),
+        "Contact current canonical transcript differs"
+    );
+    ensure!(
+        fixture["expected_signed_digest"] == arkret_canonical::canonical_sha256(&proof)?,
+        "Contact current signed digest differs"
     );
     let key = PublicKeyMaterial::Ed25519Raw {
         bytes: arkret_canonical::base64url_decode(
@@ -40,21 +50,28 @@ pub fn run_direct_conversation_flow_suite() -> Result<()> {
                 .context("source key absent")?,
         )?,
     };
-    let verifier = Ed25519DetachedJwsVerifier::new();
-    verifier.verify_detached_jws(&proof.signature.jws, &bytes, &key)?;
+    let signature = proof.signature.signature.as_str();
+    verify_ed25519_raw_transcript_signature(&bytes, signature, &key)?;
+    ensure!(
+        verify_ed25519_raw_transcript_signature(original, signature, &key).is_err(),
+        "Contact signature accepted without the domain"
+    );
     let mut body = serde_json::to_value(&proof)?;
     body.as_object_mut().unwrap().remove("signature");
     for member in body.as_object().unwrap().keys() {
         let mut changed = body.clone();
         changed.as_object_mut().unwrap().remove(member);
         ensure!(
-            verifier
-                .verify_detached_jws(
-                    &proof.signature.jws,
-                    &arkret_canonical::canonical_json_bytes(&changed)?,
-                    &key
-                )
-                .is_err(),
+            verify_ed25519_raw_transcript_signature(
+                &[
+                    DOMAIN,
+                    arkret_canonical::canonical_json_bytes(&changed)?.as_slice()
+                ]
+                .concat(),
+                signature,
+                &key
+            )
+            .is_err(),
             "source signature failed to cover {member}"
         );
     }

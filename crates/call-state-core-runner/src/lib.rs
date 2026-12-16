@@ -26,9 +26,9 @@ use arkret_models_collaboration::objects::media::{
     CallMediaTokenExchangeResponseBody, MediaBackendKind, MediaBackendToken,
 };
 use arkret_wire::{
-    AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedObjectSignature,
-    DetachedSignatureAlgorithm, DetachedSignatureContext, DidUrl, EventId, EventKind, Hash,
-    ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId, StreamRef,
+    AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedObjectSignature, DidUrl,
+    EventId, EventKind, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId,
+    StreamRef,
 };
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use coland_domain::reducer::{
@@ -307,7 +307,7 @@ fn token_request() -> CallMediaTokenExchangeRequestBody {
                 nonce: base64url_encode([18u8; 32]),
                 proof: arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
                     verification_method: "did:web:alice.example#device".to_owned(),
-                    jws: "unused-issuer-verification-fixture".to_owned(),
+                    signature: base64url_encode([1_u8; 64]),
                 },
             },
         ),

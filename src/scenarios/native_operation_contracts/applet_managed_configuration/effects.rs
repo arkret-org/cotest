@@ -256,7 +256,7 @@ pub(super) fn delivered_original(
     for batch in service.host.observations()? {
         for exchange in batch.exchanges {
             if exchange.operation_id.as_str()
-                != ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1
+                != ServiceOperationId::EDGE_APPLET_TRANSACTION_COMMAND_SUBMIT_V1
             {
                 continue;
             }

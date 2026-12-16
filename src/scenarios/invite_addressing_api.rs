@@ -40,7 +40,7 @@ async fn peer(
             "/_arkret/peer/invites",
             &arkret_canonical::canonical_json_bytes(body)?,
             receiver.service_id(),
-            Some(&body.idempotency_key),
+            Some(&format!("invite-addressing-{}", body.invite_event.event_id)),
         )
         .await?;
     Ok((status, serde_json::from_slice(&bytes)?))
@@ -65,14 +65,9 @@ async fn exercise(
     .await?;
     let mut request = prepared.request;
     request.invite_address.account_id.station_id = receiver.service_id().clone();
-    request.invite_address.service_resolution =
-        arkret_models_identity::ServiceResolutionCarrier::ResolutionUrl {
-            resolution_url: receiver.url(
-                &arkret_models_identity::canonical_service_resolution_path(receiver.service_id()),
-            ),
-        };
     let accepted =
-        super::mls_lifecycle_live::accepted_full_view(alice, &request.invite_event_id).await?;
+        super::mls_lifecycle_live::accepted_full_view(alice, &prepared.invite_id.event_id())
+            .await?;
     let event = accepted.event.clone();
     let commit = accepted.commit.clone();
     let realm = event.require_realm_id()?.to_string();
@@ -89,7 +84,6 @@ async fn exercise(
         }],
         request.invite_address.clone(),
         request.introduction_evidence.clone(),
-        format!("invite-addressing-{}", event.event_id),
     )?;
     untouched(holder).await?;
     let (status, outcome) = peer(receiver, source, &body).await?;
@@ -114,8 +108,8 @@ async fn exercise(
             "first contact disclosed foreign Realm history"
         );
         for mutation in 0..3 {
-            let mut invalid = body.clone();
-            invalid.idempotency_key = format!("{}-invalid-{mutation}", body.idempotency_key);
+            let invalid = body.clone();
+            let invalid_key = format!("{}-invalid-{mutation}", body.invite_event.event_id);
             // Keep the outer transport signature genuine; corrupt only the
             // original producer or governing authority material under test.
             let mut wire = serde_json::to_value(&invalid)?;
@@ -150,7 +144,7 @@ async fn exercise(
                     "/_arkret/peer/invites",
                     &arkret_canonical::canonical_json_bytes(&wire)?,
                     receiver.service_id(),
-                    Some(&invalid.idempotency_key),
+                    Some(&invalid_key),
                 )
                 .await?;
             let problem: arkret_wire::Problem = serde_json::from_slice(&bytes)?;
@@ -163,7 +157,17 @@ async fn exercise(
     } else {
         for _ in 0..2 {
             let outcome = expect_json(
-                alice.post("/_arkret/self/invites/dispatch").json(&request),
+                alice
+                    .post("/_arkret/self/invites/dispatch")
+                    .header(
+                        "idempotency-key",
+                        request
+                            .invite_id
+                            .as_ref()
+                            .context("existing invitation")?
+                            .as_str(),
+                    )
+                    .json(&request),
                 StatusCode::OK,
             )
             .await?;
@@ -174,7 +178,7 @@ async fn exercise(
             );
         }
         let mut absent = request.clone();
-        absent.invite_event_id = alice
+        let absent_id = alice
             .author_event(
                 &realm,
                 "ak.invite.create",
@@ -182,10 +186,17 @@ async fn exercise(
             )
             .await?
             .event_id;
-        absent.idempotency_key.push_str("-absent");
+        absent.invite_id = Some(arkret_wire::InviteId::from_event_id(&absent_id));
         for (client, body) in [(alice, &absent), (holder, &request)] {
             let response = client
                 .post("/_arkret/self/invites/dispatch")
+                .header(
+                    "idempotency-key",
+                    body.invite_id
+                        .as_ref()
+                        .context("existing invitation")?
+                        .as_str(),
+                )
                 .canonical_json(body)?
                 .send()
                 .await?;

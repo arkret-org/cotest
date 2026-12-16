@@ -189,7 +189,6 @@ async fn reserve_for(
             .map_err(anyhow::Error::msg)?,
         realm_id: realm.clone(),
         effective_scope: base.effective_scope.clone(),
-        mls_group_id: base.effective_scope.canonical_mls_group_id()?,
         governance_generation: head.governance_generation,
         base_group_state_ref: base.current_mls_commit_event_ref.clone(),
         previous_epoch: base.epoch,
@@ -216,7 +215,27 @@ async fn reserve_for(
     )?;
     let mut request_id = [0u8; 16];
     getrandom::fill(&mut request_id)?;
-    let reserve = json!({"event":event,"reservation":r,"claim_request_id":arkret_canonical::base64url_encode(request_id)});
+    let make_issue = |reservation: &MlsJoinReservation| -> Result<serde_json::Value> {
+        let mut commitment = MlsJoinCommitment {
+            reservation_digest: Hash::new(arkret_canonical::canonical_sha256(reservation)?)?,
+            claim_attestation: None,
+            signature: reservation.signature.clone(),
+        };
+        commitment.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
+            &committer.key.to_bytes(),
+            committer.method.as_str(),
+            &commitment.signing_bytes()?,
+        )?;
+        let command = arkret_wire::MlsJoinReceiptIssueRequestBody {
+            event: event.clone(),
+            reservation: Box::new(reservation.clone()),
+            commitment: Box::new(commitment),
+            claim_request_id: Base64UrlString::new(arkret_canonical::base64url_encode(request_id))
+                .map_err(anyhow::Error::msg)?,
+        };
+        command.validate()?;
+        Ok(serde_json::to_value(command)?)
+    };
     ensure!(origin.service_id() == &committer.account.station_id);
     if governor.service_id() != origin.service_id() {
         // The target can sign a valid reservation but has no occupied leaf yet.
@@ -228,8 +247,7 @@ async fn reserve_for(
             target.method.as_str(),
             &unqualified.signing_bytes()?,
         )?;
-        let mut negative = reserve.clone();
-        negative["reservation"] = serde_json::to_value(&unqualified)?;
+        let negative = make_issue(&unqualified)?;
         let rejected = crate::harness::send_recorded(
             committer
                 .client
@@ -243,18 +261,7 @@ async fn reserve_for(
             "C must reject a correctly signed reservation naming a successor without an occupied leaf"
         );
     }
-    ensure!(stage(committer, &reserve).await? == json!({"reservation":r}));
-    let mut commitment = MlsJoinCommitment {
-        reservation: r.clone(),
-        claim_attestation: None,
-        signature: r.signature.clone(),
-    };
-    commitment.signature = arkret_signatures::keypackages::sign_keypackage_signing_input(
-        &committer.key.to_bytes(),
-        committer.method.as_str(),
-        &commitment.signing_bytes()?,
-    )?;
-    let issue = json!({"event":event,"commitment":commitment});
+    let issue = make_issue(&r)?;
     let result = stage(committer, &issue).await?;
     ensure!(
         stage(committer, &issue).await? == result,
@@ -262,7 +269,10 @@ async fn reserve_for(
     );
     let receipt: MlsJoinAdmissionReceipt =
         serde_json::from_value(result["admission_receipt"].clone())?;
-    ensure!(receipt.commitment == commitment);
+    ensure!(
+        receipt.reservation == r
+            && serde_json::to_value(&receipt.commitment)? == issue["commitment"]
+    );
     let core = MembershipCompensationDelegationCore {
         admission_id: id,
         join_event_ref: event.event_id.clone(),
@@ -477,7 +487,7 @@ fn signed_claim_request(
     join: &arkret_wire::StreamCommitId,
     lifetime: Duration,
 ) -> Result<KeyPackagesClaimRequestBody> {
-    let r = &a.receipt.commitment.reservation;
+    let r = &a.receipt.reservation;
     let mut request = lifecycle::claim_request_between_scoped(
         owner,
         origin,
@@ -488,9 +498,6 @@ fn signed_claim_request(
         lifetime,
     )?;
     request.target_membership_commit_id = Some(join.clone());
-    request.join_admission_receipt_digest = Some(
-        Hash::new(arkret_canonical::canonical_sha256(&a.receipt)?).map_err(anyhow::Error::msg)?,
-    );
     request.mls_join_admission_receipt = Some(Box::new(a.receipt.clone()));
     request.expires_at = request.expires_at.min(r.expires_at);
     lifecycle::sign_device_claim(owner, &mut request)?;
@@ -562,7 +569,7 @@ pub(super) async fn claim(
     Vec<u8>,
     KeyPackagesClaimRequestBody,
 )> {
-    let r = &a.receipt.commitment.reservation;
+    let r = &a.receipt.reservation;
     let mut request = signed_claim_request(
         owner,
         governor,
@@ -622,11 +629,12 @@ pub(super) async fn claim(
                 .owned_database_url()
                 .context("H allocation database")?;
             let join = a.join.commit_id.to_string();
-            let digest = request
-                .join_admission_receipt_digest
-                .as_ref()
-                .context("receipt digest")?
-                .to_string();
+            let digest = arkret_canonical::canonical_sha256(
+                request
+                    .mls_join_admission_receipt
+                    .as_deref()
+                    .context("join admission receipt")?,
+            )?;
             let scope = serde_json::to_value(&r.effective_scope)?;
             let actor = serde_json::to_value(&r.target.actor_id)?;
             let (slots, packages): (i64, i64) = query(db, move |connection| {
@@ -784,7 +792,7 @@ pub(super) async fn author_offline(
         h.station.stop_external_process().await?;
         None
     };
-    let r = &a.receipt.commitment.reservation;
+    let r = &a.receipt.reservation;
     human::ensure_same_commit(
         &a.join,
         &human::wait_for_committed(&executor.client, &a.member_event.event_id).await?,
@@ -828,7 +836,7 @@ pub(super) async fn author_offline(
         .author_event(
             realm.as_str(),
             EventKind::MemberState.as_str(),
-            json!({"realm_id":realm,"member_id":r.target.actor_id,"membership":"leave"}),
+            json!({"realm_id":realm,"member_actor_id":r.target.actor_id,"membership":"leave"}),
         )
         .await?;
     event.actor_id = recovered.event.actor_id;

@@ -136,7 +136,7 @@ pub(super) async fn exercise(
         owner_transfer_acceptance: None,
     };
     request.validate()?;
-    let keys = peer(station, "/_arkret/peer/keys/query", &request).await?;
+    let keys = peer(station, "/_arkret/peer/keys/lookup", &request).await?;
     let response: PeerKeysQueryResponseBody = serde_json::from_value(keys.clone())?;
     response.validate_for_request(&request)?;
     ensure!(
@@ -186,7 +186,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
     let received_at = serde_json::from_value(artifact["bootstrap_received_at"].clone())?;
     bundle.validate_for_request(&authority_request, received_at)?;
     ensure!(
-        bundle.current_generation == 0
+        bundle.current_assertion.current_generation == 0
             && bundle.authority_transitions.is_empty()
             && bundle
                 .genesis_event

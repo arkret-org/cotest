@@ -268,7 +268,7 @@ pub(super) async fn list_backups(
     anyhow::ensure!(
         row["encryption"]
             == serde_json::json!({
-                "recipient_method": "secret_storage_key",
+                "recipient_kind": "secret_storage_key",
                 "recipient_key_ref": "mls_group_secrets_backup_key"
             }),
         "list row encryption is not the recipient summary: {row}"
@@ -314,8 +314,8 @@ async fn describe_backup_operations(server: &ArkretServer) -> Result<()> {
         "ak.self.keys.backups.resource.replace.v1",
         "ak.self.keys.backups.read.list.v1",
         "ak.self.keys.backups.command.unlock.v1",
-        "ak.self.keys.backups.command.issue_unlock_challenge.v1",
-        "ak.self.keys.backups.command.delete.v1",
+        "ak.self.keys.backup.unlock_challenge.command.issue.v1",
+        "ak.self.keys.backups.command.erase.v1",
     ] {
         assert!(
             description.supports_operation(

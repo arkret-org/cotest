@@ -94,7 +94,6 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
         body: AccountDataBody::Value(serde_json::to_value(encrypted)?),
         encrypted_payload: None,
         tombstone: false,
-        updated_at: None,
     };
     payload.validate()?;
     let event = source

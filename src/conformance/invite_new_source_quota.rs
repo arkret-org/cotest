@@ -90,7 +90,7 @@ const FORBIDDEN_SIGNALS: [&str; 4] = [
 
 const CONVERGING_SURFACE_OPERATION_IDS: [&str; 3] = [
     "ak.peer.invites.command.submit.v1",
-    "ak.peer.contacts.command.submit.v1",
+    "ak.peer.contact.command.submit.v1",
     "ak.self.consent.command.request.v1",
 ];
 
@@ -891,7 +891,7 @@ fn check_chokepoint_contract(contract: &ChokepointContract) -> Result<()> {
                     "holder_quarantine_entry".to_owned()
                 ),
                 (
-                    "ak.peer.contacts.command.submit.v1".to_owned(),
+                    "ak.peer.contact.command.submit.v1".to_owned(),
                     "contact_pending_incoming_head".to_owned()
                 ),
                 (
@@ -908,7 +908,7 @@ fn check_chokepoint_contract(contract: &ChokepointContract) -> Result<()> {
                     "ak.peer.invites.command.submit.v1".to_owned(),
                     Some("invite_delivery".to_owned())
                 ),
-                ("ak.peer.contacts.command.submit.v1".to_owned(), None),
+                ("ak.peer.contact.command.submit.v1".to_owned(), None),
                 (
                     "ak.self.consent.command.request.v1".to_owned(),
                     Some("consent_request".to_owned())

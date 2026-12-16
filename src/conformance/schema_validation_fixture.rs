@@ -550,7 +550,8 @@ fn run_sdk_claim_semantic_cases(runner: &Value, cases: &[SchemaValidationCase]) 
             revision,
             |_, proof, signing_bytes| {
                 let Some(multibase) = proof
-                    .kid
+                    .verification_method
+                    .as_str()
                     .split('#')
                     .next()
                     .and_then(|did| did.strip_prefix("did:key:"))

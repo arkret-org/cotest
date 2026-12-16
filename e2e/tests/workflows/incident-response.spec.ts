@@ -364,7 +364,7 @@ async function scanRealmEventsWithDpop(
   const events = scan.committed_events.map((row) => {
     expect(row.commit.stream_ref).toEqual(streamRef);
     if (!("event" in row)) throw new Error("the owner's incident Event readback must be fully disclosed");
-    expect(row.event.event_id).toBe(row.commit.event_ref);
+    expect(row.event.event_id).toBe(row.commit.event_id);
     return row.event;
   });
   return { events };

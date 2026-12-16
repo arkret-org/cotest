@@ -41,14 +41,7 @@ pub(in super::super) async fn start(
     let source = sdk
         .own_station_result_client()?
         .context("replacement lacks issued session")?;
-    let principal = source
-        .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-            account_id: member.account.clone(),
-            request_id: arkret_wire::RequestId::new_v7_at(
-                chrono::Utc::now().timestamp_millis().try_into()?,
-            ),
-        })
-        .await?;
+    let principal = source.current_principal(&member.account).await?;
     let pcr =
         garth::own_station_results::read_own_station_human_pcr_genesis(&source, principal).await?;
     let coverage = pcr

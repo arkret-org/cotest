@@ -95,9 +95,8 @@ impl ManagedService {
         );
         package.endpoint_policy = AppletEndpointPolicy {
             endpoints: [
-                "/_arkret/edge/applet/transactions",
-                "/_arkret/edge/applet/managed-actors/author",
-                "/_arkret/edge/applet/configuration",
+                "/_arkret/edge/applets/transactions",
+                "/_arkret/edge/applets/configurations/execute",
             ]
             .into_iter()
             .map(|path| AppletEndpointEntry {
@@ -300,77 +299,6 @@ impl ManagedService {
         Ok((response, registration, grant))
     }
 
-    pub fn service_request<T: serde::Serialize>(
-        &self,
-        governor: &ArkretServer,
-        path: &str,
-        operation: ServiceOperationId,
-        body: &T,
-        idempotency_key: Option<&str>,
-    ) -> Result<reqwest::RequestBuilder> {
-        use arkret_signatures::http_signature::{
-            ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
-            sign_http_message_for_scenario,
-        };
-        let bytes = arkret_canonical::canonical_json_bytes(body)?;
-        let target = governor.url(path);
-        let url: url::Url = target.parse()?;
-        ensure!(
-            operation.matches_http_request("POST", url.path()),
-            "operation does not match {url}"
-        );
-        let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;
-        let mut headers = vec![
-            ("content-type".into(), "application/json".into()),
-            ("content-digest".into(), digest.clone()),
-            (
-                "source-service-id".into(),
-                self.package.service_id.to_string(),
-            ),
-            (
-                "destination-service-id".into(),
-                governor.service_id().to_string(),
-            ),
-            (
-                "source-trust-domain".into(),
-                governor.trust_domain().to_string(),
-            ),
-            (
-                "destination-trust-domain".into(),
-                governor.trust_domain().to_string(),
-            ),
-        ];
-        let mut required = vec!["content-digest"];
-        if let Some(key) = idempotency_key {
-            headers.push(("idempotency-key".into(), key.to_owned()));
-            required.push("idempotency-key");
-        }
-        let signed = sign_http_message_for_scenario(
-            &SignedRequestParts {
-                method: "POST".into(),
-                target_uri: target.clone(),
-                authority: url[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
-                path: url.path().into(),
-                headers: headers.clone(),
-                body_digest: Some(digest),
-            },
-            HttpSignatureScenario::ServiceToServiceV1,
-            &required,
-            "sig1",
-            self.identity.verification_method.as_str(),
-            chrono::Utc::now().timestamp(),
-            &self.identity.signing_key,
-        )?;
-        let raw: &reqwest::Client = &governor.http();
-        let mut request = raw.post(target).body(bytes);
-        for (name, value) in headers {
-            request = request.header(name, value);
-        }
-        Ok(request
-            .header("signature-input", signed.signature_input_header)
-            .header("signature", signed.signature_header))
-    }
-
     pub fn governor_request<T: serde::Serialize>(
         &self,
         governor: &ArkretServer,
@@ -485,7 +413,7 @@ impl ManagedService {
             crate::harness::expect_json(
                 self.governor_request(
                     governor,
-                    "/_arkret/edge/applet/configuration",
+                    "/_arkret/edge/applets/configurations/execute",
                     ServiceOperationId::EdgeAppletConfigurationCommandExecuteV1,
                     &request,
                     Some(request.intent.request_id.as_str()),

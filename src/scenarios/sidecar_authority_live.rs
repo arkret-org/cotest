@@ -183,7 +183,7 @@ async fn run_with_options(
         created["event_response"]["commits"]
             .as_array()
             .and_then(|v| v.last())
-            .and_then(|v| v["event_ref"].as_str())
+            .and_then(|v| v["event_id"].as_str())
             .context("controller join")?,
     )?;
     let join = outsider.client.author_event(
@@ -203,15 +203,15 @@ async fn run_with_options(
         use arkret_wire::ServiceOperationId as Op;
         let mut requested = vec![
             Op::SELF_COMMITTED_EVENT_READ_SCAN_V1,
-            Op::SELF_REALM_READ_STREAMS_V1,
-            Op::SELF_REALM_STATE_SNAPSHOT_READ_MANIFEST_HEAD_V1,
-            Op::SELF_REALM_STATE_SNAPSHOT_READ_BY_REF_V1,
-            Op::SELF_MLS_READ_GROUP_STATE_MATERIAL_V1,
-            Op::SELF_KEYS_KEYPACKAGES_UPLOAD_CREATE_V1,
-            Op::SELF_KEYS_KEYPACKAGES_READ_CLAIM_V1,
-            Op::SELF_KEYS_KEYPACKAGES_READ_DISPOSAL_V1,
+            Op::SELF_REALM_STREAM_READ_LIST_V1,
+            Op::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
+            Op::SELF_REALM_STATE_SNAPSHOT_RESOURCE_GET_V1,
+            Op::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
+            Op::SELF_KEYS_KEYPACKAGES_COMMAND_UPLOAD_V1,
+            Op::SELF_KEYS_KEYPACKAGE_CLAIM_READ_RESOLVE_V1,
+            Op::SELF_KEYS_KEYPACKAGE_DISPOSAL_READ_RESOLVE_V1,
             Op::SELF_KEYS_KEYPACKAGES_COMMAND_CONSUME_V1,
-            Op::SELF_MLS_READ_ROSTER_AUTHORITY_V1,
+            Op::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
             Op::SELF_SIGNER_KEYS_READ_RESOLVE_V1,
             Op::SELF_CURRENT_STATE_READ_EXACT_V1,
             Op::SELF_DEVICE_MESSAGES_READ_LIST_V1,
@@ -443,7 +443,8 @@ async fn run_with_options(
         view.participant_authority.digest()?,
     )?;
     let mut group = controller
-        .mls_identity()?
+        .mls_identity()
+        .await?
         .create_group_with_governance_binding(&scope, &binding)?;
     let leaf = genesis_creator_leaf_authority(&mut group, &controller)?;
     let (group_info, tree) = group.public_group_state_bytes()?;
@@ -453,7 +454,6 @@ async fn run_with_options(
     let mut genesis=controller.client.author_event(realm.as_str(),EventKind::MlsGenesis.as_str(),canonical(json!({
         "cipher_suite":ACTIVE_SUITE,"group_info_ref":group_info_ref,"ratchet_tree_ref":tree_ref,
         "governance_binding":binding,"creator_leaf_authority":leaf,
-        "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
     }))?).await?;
     genesis.scope_ref = scope.clone();
     crate::harness::refresh_typed_event_proof(&mut genesis)?;
@@ -520,7 +520,7 @@ async fn run_with_options(
         "native Genesis creator is not ready at its accepted participant cut"
     );
     let material=arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody{
-        effective_scope:scope.clone(),mls_group_id:scope.canonical_mls_group_id()?,epoch:Default::default(),
+        effective_scope:scope.clone(),epoch:Default::default(),
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
         group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
     };
@@ -540,7 +540,7 @@ async fn run_with_options(
     let response = expect_json(
         controller
             .client
-            .post("/_arkret/self/mls/group-state-material/query")
+            .post("/_arkret/self/mls/group-state-material/resolve")
             .canonical_json(&material)?,
         reqwest::StatusCode::OK,
     )
@@ -554,7 +554,6 @@ async fn run_with_options(
     let roster =
         arkret_models_collaboration::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {installation_nonce:None,full_manifest_digest:None,
             effective_scope: scope.clone(),
-            mls_group_id: material.mls_group_id.clone(),
             target_commit_event_ref: genesis.event_id.clone(),
             target_epoch: 0,
             caller_actor_id: controller.actor.clone(),
@@ -707,7 +706,7 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
                 EventKind::SidecarContextAttach.as_str(),
                 canonical(json!({
                 "source_context_ref":self.attach.payload["source_context_ref"],
-                "version":2,"predecessor_event_ref":self.attach.event_id}))?,
+                "version":2,"predecessor_event_id":self.attach.event_id}))?,
             )
             .await?;
         private.scope_ref = accepted.event.scope_ref.clone();

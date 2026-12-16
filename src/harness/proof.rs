@@ -132,15 +132,12 @@ fn event_fixture_label(event: &Value) -> String {
 /// device and commits to `envelope_digest` — the envelope with `proof`
 /// removed — so a signature from one rail can never be replayed on the other
 /// (`zh/sync/signal.md` §1). The binding bytes come from
-/// [`arkret_wire::SignalEnvelope::proof_binding_bytes`] and the JWS wire form
+/// [`arkret_wire::SignalEnvelope::proof_binding_bytes`] and the raw signature
 /// from the SDK signer, so this helper cannot drift from the verifier.
 pub fn attach_signal_proof(
     envelope: &mut arkret_wire::SignalEnvelope,
     signing_key: &ed25519_dalek::SigningKey,
 ) {
-    envelope.proof.envelope_digest = envelope
-        .envelope_digest()
-        .expect("signal envelope is canonicalizable");
     let binding_bytes = envelope
         .proof_binding_bytes()
         .expect("signal proof binding is canonicalizable");
@@ -151,7 +148,8 @@ pub fn attach_signal_proof(
         signing_key.clone(),
         envelope.proof.verification_method.as_str(),
     );
-    envelope.proof.jws = signer.sign_detached_jws(&binding_bytes);
+    envelope.proof.jws = None;
+    envelope.proof.signature = Some(signer.sign_raw_base64url(&binding_bytes));
 }
 
 /// [`attach_signal_proof`] for callers holding a raw JSON envelope: the value
@@ -220,7 +218,6 @@ mod tests {
     fn raw_signal_envelope_can_be_signed_and_verifies() {
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&[0x5f; 32]);
         let mut envelope = json!({
-            "realm_id": "ak:realm:AR321Vop7tDLHqivAB0TKKtPZj9DccBtl1inhW0gLJNA",
             "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AR321Vop7tDLHqivAB0TKKtPZj9DccBtl1inhW0gLJNA"},
             "sender_actor_id": {
                 "kind": "account",
@@ -235,7 +232,7 @@ mod tests {
             "sent_at": "2026-07-07T00:00:00.000Z",
             "expires_at": "2026-07-07T00:00:30.000Z",
             "encrypted_payload": {
-                "scheme": "ak.signal_exporter_aead.v1",
+                "encryption_profile": "ak.signal_exporter_aead.v1",
                 "key_ref": {
                     "group_state_ref": "ak:event:Ab1ksa-umr9kNJE_n2EEj6AVhUsqM_Xml_hJgWyMpwq8"
                 },
@@ -246,15 +243,7 @@ mod tests {
                 "ciphertext": "Q2lwaGVydGV4dFBsYWNlaG9sZGVy"
             },
             "proof": {
-                "kind": "detached_jws",
                 "verification_method": "did:web:alice.example#ak:device:019f3b1c-76c8-7000-8000-000000000001",
-                "envelope_digest": format!("sha256:{}", "0".repeat(64)),
-                // `created_at` is a transcript member injected from the outer
-                // `sent_at`, not a wire member of the proof
-                // (`signal-envelope.schema.json#/$defs/signal_proof` is closed
-                // over four members). Carrying it here made the envelope
-                // unparseable by the shared type.
-                "jws": "eyJhbGciOiJFZDI1NTE5In0..c2ln"
             }
         });
 

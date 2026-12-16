@@ -340,14 +340,7 @@ pub(in super::super) async fn run(
         let source = sdk
             .own_station_result_client()?
             .context("bound current device")?;
-        let identity = source
-            .current_principal(&arkret_models_identity::CurrentPrincipalRequestBody {
-                request_id: arkret_wire::RequestId::new_v7_at(
-                    chrono::Utc::now().timestamp_millis().try_into()?,
-                ),
-                account_id: member.account.clone(),
-            })
-            .await?;
+        let identity = source.current_principal(&member.account.clone()).await?;
         let pcr = garth::own_station_results::read_own_station_human_pcr_genesis(&source, identity)
             .await?;
         let coverage = pcr

@@ -291,7 +291,7 @@ pub fn run_sidecar_ensure_idempotent_vector() -> Result<()> {
         "trust_domain":"ak:trust_domain:station.example","security_class":"standard",
         "governance_station_id":account()["station_id"],"initial_join_rule":"closed",
         "initial_history_access":"since_join","initial_discoverability":"invite_only",
-        "encryption_mode":"mls_required","initial_encryption_backup_strategy":"ak.encryption_backup.epoch_content_roots.v1"
+        "encryption_mode":"mls_required","initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"
     }});
     let create: RealmCreatePayload = serde_json::from_value(source.clone())?;
     create.object.validate()?;
@@ -313,7 +313,7 @@ pub fn run_sidecar_eligibility_states_vector() -> Result<()> {
     let desired_agent: arkret_models_collaboration::sidecar::SidecarParticipantAuthorityAgent =
         serde_json::from_value(json!({
             "agent_account_id":{"principal_id":agent(),"station_id":account()["station_id"]},
-            "agent_join_event_ref":event_id(7),"admission_generation":"1"
+            "agent_join_event_id":event_id(7),"admission_generation":"1"
         }))?;
     ensure!(
         desired_agent.agent_join_event_ref == event_id(7)
@@ -424,7 +424,7 @@ pub fn run_sidecar_context_locator_recovery_vector() -> Result<()> {
     first.validate()?;
     let second: SidecarContextAttachPayload = serde_json::from_value(json!({
         "source_context_ref": context(),
-        "version": 2, "predecessor_event_ref": event_id(7)
+        "version": 2, "predecessor_event_id": event_id(7)
     }))?;
     second.validate()?;
     ensure!(

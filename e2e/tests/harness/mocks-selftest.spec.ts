@@ -272,7 +272,7 @@ test.describe("harness mocks selftest @fully-implemented", () => {
     await request.delete(`${baseUrl}/scenarios`);
 
     const pusherId = `selftest-pusher-${Date.now()}`;
-    const reg = await request.post(`${baseUrl}/_arkret/edge/push/register-device`, {
+    const reg = await request.post(`${baseUrl}/_arkret/edge/push/device-registrations/register`, {
       data: {
         pusher_id: pusherId,
         app_id: "selftest",
@@ -345,8 +345,8 @@ test.describe("harness mocks selftest @fully-implemented", () => {
     expect(Array.isArray(body.applet_package.endpoint_policy?.endpoints)).toBe(true);
     expect(body.applet_package.endpoint_policy.endpoints).toContainEqual({
       method: "POST",
-      path: "/_arkret/edge/applet/managed-actors/author",
-      authentication_kind: "none",
+      path: "/_arkret/edge/applets/configurations/execute",
+      authentication_kind: "webhook_signature",
     });
     expect(body.applet_package.endpoint_set).toBeUndefined();
     expect(body.applet_package.receive_signals).toBe(false);
@@ -368,20 +368,20 @@ test.describe("harness mocks selftest @fully-implemented", () => {
     expect(body.signing_did).toBe(identity.did);
     expect(body.applet_package.controller_principal_id).toBe(projectDidToCoreId(identity.did));
     const { proof, ...sealedPackage } = body.applet_package;
-    const { package_digest, ...packageBody } = sealedPackage;
+    const { package_digest, registration_epoch, ...packageBody } = sealedPackage;
+    expect(registration_epoch).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(package_digest).toBe(body.package_digest);
     expect(package_digest).toBe(`sha256:${sha256CanonicalJson(packageBody)}`);
-    expect(proof.payload_digest).toBe(`sha256:${sha256CanonicalJson(sealedPackage)}`);
-    expect(proof.kind).toBe("detached_jws");
+    expect(Object.keys(proof).sort()).toEqual(["created_at", "signature", "verification_method"]);
     expect(proof.verification_method.split("#")[0]).toBe(identity.did);
-    const [header, payload, signature] = proof.jws.split(".");
-    expect(payload).toBe("");
-    expect(JSON.parse(Buffer.from(header, "base64url").toString("utf8"))).toEqual({ alg: "Ed25519" });
+    const { signature, ...metadata } = proof;
     const publicKey = createPublicKey({ key: identity.public_jwk, format: "jwk" });
-    const signedBytes = (value: unknown) => Buffer.from(
-      `${header}.${Buffer.from(canonicalJson(value), "utf8").toString("base64url")}`,
-      "utf8",
-    );
+    const context = "ak.applet_package_proof.v1";
+    const signedBytes = (value: unknown) => Buffer.from(context + "\n" + canonicalJson({
+      context, payload_digest: `sha256:${sha256CanonicalJson(value)}`,
+      applet_id: sealedPackage.applet_id, controller_principal_id: sealedPackage.controller_principal_id,
+      ...metadata,
+    }), "utf8");
     expect(verify(null, signedBytes(sealedPackage), publicKey, Buffer.from(signature, "base64url"))).toBe(true);
     expect(verify(null, signedBytes({
       ...sealedPackage,

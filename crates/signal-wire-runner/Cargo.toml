@@ -9,6 +9,7 @@ publish.workspace = true
 anyhow = { workspace = true }
 arkret = { workspace = true }
 arkret-canonical = { workspace = true }
+arkret-crypto = { workspace = true, features = ["test-support"] }
 arkret-signatures = { workspace = true }
 arkret-wire = { workspace = true }
 chrono = { workspace = true }

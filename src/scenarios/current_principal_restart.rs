@@ -1,8 +1,8 @@
 //! Live current-principal continuity across index eviction and process restart.
 
 use anyhow::{Context, Result};
-use arkret_models_identity::{CurrentPrincipalRequestBody, CurrentPrincipalResponseBody};
-use arkret_wire::{AccountId, RequestId};
+use arkret_models_identity::CurrentPrincipalResponseBody;
+use arkret_wire::AccountId;
 use reqwest::StatusCode;
 
 use crate::harness::{ArkretServer, expect_json};
@@ -10,12 +10,10 @@ use crate::scenarios::identity_test_support::actor_did_for_service_did;
 
 async fn read_current(
     client: &crate::harness::TestActorClient,
-    request: &CurrentPrincipalRequestBody,
+    account: &AccountId,
 ) -> Result<(serde_json::Value, CurrentPrincipalResponseBody)> {
     let value = expect_json(
-        client
-            .post("/_arkret/self/account/current-principal")
-            .json(request),
+        client.get("/_arkret/self/account/current-principal"),
         StatusCode::OK,
     )
     .await?;
@@ -27,15 +25,13 @@ async fn read_current(
         .collect::<std::collections::BTreeSet<_>>();
     anyhow::ensure!(
         keys == std::collections::BTreeSet::from([
-            "account_id",
             "principal_control_realm_id",
-            "request_id",
             "resolution_projection",
         ]),
-        "current-principal outcome is not the closed four-field carrier: {value}"
+        "current-principal outcome is not the closed two-field carrier: {value}"
     );
     let outcome: CurrentPrincipalResponseBody = serde_json::from_value(value.clone())?;
-    outcome.validate_for_request(request)?;
+    outcome.validate_for_request(account)?;
     Ok((value, outcome))
 }
 
@@ -78,11 +74,7 @@ pub async fn current_principal_survives_index_eviction_and_restart() -> Result<(
         .as_ref()
         .context("registered live client omitted its PCR")?;
     let account_id = AccountId::new(principal.core_id.clone(), server.service_id().clone());
-    let request = CurrentPrincipalRequestBody {
-        request_id: RequestId::new("ak:request:01904100-0000-7000-8000-0000000000c1")?,
-        account_id: account_id.clone(),
-    };
-    let (initial_value, initial) = read_current(&client, &request)
+    let (initial_value, initial) = read_current(&client, &account_id)
         .await
         .context("read current-principal after registration")?;
     anyhow::ensure!(
@@ -118,7 +110,7 @@ pub async fn current_principal_survives_index_eviction_and_restart() -> Result<(
         before == 1 && deleted == 1 && after == 0,
         "live index eviction did not remove exactly one principal_resolutions row"
     );
-    let (after_eviction_value, after_eviction) = read_current(&client, &request)
+    let (after_eviction_value, after_eviction) = read_current(&client, &account_id)
         .await
         .context("read current-principal after evicting its index")?;
     anyhow::ensure!(
@@ -127,7 +119,7 @@ pub async fn current_principal_survives_index_eviction_and_restart() -> Result<(
     );
 
     server.restart_external_process().await?;
-    let (after_restart_value, after_restart) = read_current(&client, &request)
+    let (after_restart_value, after_restart) = read_current(&client, &account_id)
         .await
         .context("read current-principal after restart")?;
     anyhow::ensure!(

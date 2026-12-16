@@ -72,15 +72,15 @@ async fn material(
             },
         )
         .await?;
-    let content_context = ContentContext {
-        root_context: context,
+    let content_context = arkret_models_crypto::ContentKdfContext {
         root_ref: root_ref.clone(),
         purpose: ContentPurpose::EventBody,
         encryption_scheme: arkret::EncryptedPayloadScheme::EpochContentAead,
         encryption_algorithm: ContentEncryptionAlgorithm::Aes128Gcm,
         producer,
         content_key_salt: salt,
-    };
+    }
+    .resolve(context)?;
     let key = arkret_crypto::content_history::derive_content_key(&root, &content_context)?;
     Ok(EventContentMaterial {
         outer_event: EventContentMaterial::outer_event_for(original)?,
@@ -558,7 +558,7 @@ async fn run(
             "ak.member.state",
             json!({
                 "realm_id":enrollment.require_realm_id()?,
-                "member_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
+                "member_actor_id":ActorId::account(agent.agent_account.clone()),"membership":"leave"
             }),
         )
         .await?;

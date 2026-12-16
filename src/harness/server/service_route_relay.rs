@@ -191,7 +191,7 @@ impl Relay {
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_READ_CURRENT_V1
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_REQUEST_V1
                     | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PROXY_V1
-                    | arkret_wire::ServiceOperationId::PEER_CONSENT_COMMAND_PUBLISH_EFFECTS_V1
+                    | arkret_wire::ServiceOperationId::PEER_CONSENT_EFFECT_COMMAND_PUBLISH_V1
             )
         }) {
             let public = self.public_base.join(

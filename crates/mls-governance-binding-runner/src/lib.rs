@@ -304,7 +304,7 @@ fn run_public_state_and_payload(case: &Value) -> Result<CaseExecutionResult> {
     let scope: ScopeRef =
         serde_json::from_value(case["station_public_state"]["effective_scope"].clone())?;
     let base: EventId =
-        serde_json::from_value(case["station_public_state"]["base_group_state_ref"].clone())?;
+        serde_json::from_value(case["station_public_state"]["base_group_state_event_id"].clone())?;
     let public_state = MlsGovernanceBindingPublicState::new(
         scope,
         Some(base),

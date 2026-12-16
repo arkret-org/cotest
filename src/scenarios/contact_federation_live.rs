@@ -4,9 +4,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret::contact_operations::{
-    ContactPeer, ContactPreparePhase, ContactState, ContactTombstonePrepareRequestBody,
-};
+use arkret::contact_operations::{ContactPeer, ContactState, ContactTombstoneRequestBody};
 use arkret_models_collaboration::contact_operations::RequestAcceptanceReceipt;
 use arkret_models_collaboration::direct_conversation::{
     DirectConversationResolveRequestBody, DirectConversationResolveResponseBody,
@@ -50,6 +48,33 @@ async fn service_webvh_history(
         .collect()
 }
 
+/// Only the digest is returned to the submitting client. The rotation
+/// scenario reads the original from the originating Station's owned database.
+async fn stored_receipt(
+    url: &str,
+    accepted: (arkret_wire::Event, arkret_wire::Hash),
+) -> Result<RequestAcceptanceReceipt> {
+    let url = url.to_owned();
+    tokio::task::spawn_blocking(move || -> Result<RequestAcceptanceReceipt> {
+        let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
+        for row in client.query("SELECT request_receipts::text FROM contacts", &[])? {
+            let receipts: Vec<RequestAcceptanceReceipt> =
+                serde_json::from_str(&row.get::<_, String>(0))?;
+            for receipt in receipts {
+                if receipt.core.request_event_ref == accepted.0.event_id {
+                    ensure!(
+                        arkret_canonical::canonical_sha256(&receipt)? == accepted.1.as_str(),
+                        "stored receipt differs from the frozen request response"
+                    );
+                    return Ok(receipt);
+                }
+            }
+        }
+        bail!("accepted Contact receipt missing at origin")
+    })
+    .await?
+}
+
 fn receipt_key_at(
     did: &Did,
     history: &[serde_json::Value],
@@ -89,6 +114,7 @@ async fn issued_locator_with_ttl(
         holder
             .post("/_arkret/self/invite-locators")
             .json(&InviteLocatorIssueRequestBody {
+                replaces_locator_id: None,
                 ttl_ms: Some(u64::from(ttl_seconds) * 1000),
                 ..Default::default()
             }),
@@ -143,56 +169,16 @@ async fn tombstone_contact(
     holder: &TestActorClient,
     row: &arkret::contact_operations::ContactView,
 ) -> Result<()> {
-    use arkret::contact_operations::{
-        ContactAcceptedResponseBody, ContactCommitPhase, ContactCommitRequestBody,
-        ContactOperationResponseBody, ContactPreparedResponseBody,
-    };
+    use arkret::contact_operations::{ContactAcceptedResponseBody, ContactOperationResponseBody};
     let next = row
         .next_prepare_input
         .as_ref()
-        .context("accepted Contact has no next prepare input")?;
-    let operation_id = arkret::ProtocolOperationId::new(crate::harness::next_typed_id("operation"))
-        .map_err(anyhow::Error::msg)?;
-    let idempotency_key = arkret::IdempotencyKey::new(crate::harness::next_typed_id("idempotency"))
-        .map_err(anyhow::Error::msg)?;
+        .context("accepted Contact has no direction cursor")?;
     let path = "/_arkret/self/contacts/tombstone";
-    let prepared: ContactOperationResponseBody = serde_json::from_value(
-        expect_json(
-            holder.post(path).json(&ContactTombstonePrepareRequestBody {
-                phase: ContactPreparePhase::Prepare,
-                operation_id: operation_id.clone(),
-                idempotency_key: idempotency_key.clone(),
-                peer: row.peer.clone(),
-                contact_round_id: next.contact_round_id.clone(),
-                version: next.version,
-                predecessor_event_ref: next.predecessor_event_ref.clone(),
-                block_peer: false,
-            }),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::Tombstone {
-                reservation_handle,
-                event_draft,
-                ..
-            },
-    } = prepared
-    else {
-        bail!("cross-Station tombstone did not prepare: {prepared:?}");
-    };
-    let commit = ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        operation_id,
-        reservation_handle,
-        signed_event: holder.sign_prepared_contact_event(
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_TOMBSTONE,
-        )?,
-    };
+    let signed_event=holder.contact_mutation(serde_json::json!({
+        "peer":row.peer,"contact_round_id":next.contact_round_id,"version":next.version,"predecessor_event_id":next.predecessor_event_ref,
+    }),arkret_wire::event_kind_str::CONTACT_TOMBSTONE).await?;
+    let commit = holder.verify_publication(ContactTombstoneRequestBody { signed_event })?;
     let frozen = arkret_canonical::canonical_json_bytes(&commit)?;
     let deadline = Instant::now() + Duration::from_secs(15);
     let committed: ContactOperationResponseBody = loop {
@@ -200,6 +186,7 @@ async fn tombstone_contact(
             holder
                 .post(path)
                 .header("content-type", "application/json")
+                .header("Idempotency-Key", commit.signed_event.event_id.as_str())
                 .body(frozen.clone()),
         )
         .await?;
@@ -215,31 +202,30 @@ async fn tombstone_contact(
             response.context()
         );
         // Retry only the original canonical commit body, including the signed
-        // Event, reservation and both keys. A lineage conflict is never retried.
+        // Event and its idempotency key. A lineage conflict is never retried.
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
     let ContactOperationResponseBody::Accepted {
         outcome:
             ContactAcceptedResponseBody::Tombstone {
-                operation_id,
-                lineage,
-                current_proof,
+                head_event_id,
+                version,
             },
     } = &committed
     else {
-        bail!("cross-Station tombstone was not accepted: {committed:?}");
+        bail!("cross-Station tombstone was not accepted: {committed:?}")
     };
     ensure!(
-        operation_id == &commit.operation_id
-            && lineage.event_ref == commit.signed_event.event_id
-            && lineage.issuer.contact_actor_id() == commit.signed_event.actor_id
-            && lineage.peer == row.peer
-            && lineage.contact_round_id.as_ref() == Some(&next.contact_round_id)
-            && lineage.version == next.version
-            && lineage.predecessor_event_ref.as_ref() == Some(&next.predecessor_event_ref)
-            && current_proof.head_event_ref == commit.signed_event.event_id
-            && current_proof.version == next.version,
-        "tombstone response changed its frozen operation, Event, holder or lineage"
+        head_event_id == &commit.signed_event.event_id && version == &next.version,
+        "tombstone result changed its signed head"
+    );
+    let state = holder.contact_prestate(row.peer.clone()).await?;
+    ensure!(
+        state.closed_fact.is_some()
+            && state
+                .own_direction_head
+                .is_some_and(|h| h.head_event_id == *head_event_id && h.version == *version),
+        "tombstone not reflected in authenticated prestate"
     );
     Ok(())
 }
@@ -254,54 +240,17 @@ async fn scope_update_contact(
         .next_prepare_input
         .as_ref()
         .context("accepted Contact cursor missing")?;
-    let operation_id = arkret::ProtocolOperationId::new(crate::harness::next_typed_id("operation"))
-        .map_err(anyhow::Error::msg)?;
-    let idempotency_key = arkret::IdempotencyKey::new(crate::harness::next_typed_id("idempotency"))
-        .map_err(anyhow::Error::msg)?;
-    let path = "/_arkret/self/contacts/scope-update";
-    let prepared: ContactOperationResponseBody = serde_json::from_value(
-        expect_json(
-            holder
-                .post(path)
-                .json(&ContactScopeUpdatePrepareRequestBody {
-                    phase: ContactPreparePhase::Prepare,
-                    operation_id: operation_id.clone(),
-                    idempotency_key: idempotency_key.clone(),
-                    peer: row.peer.clone(),
-                    contact_round_id: next.contact_round_id.clone(),
-                    version: next.version,
-                    predecessor_event_ref: next.predecessor_event_ref.clone(),
-                    granted_to_peer_scopes: scopes,
-                }),
-            StatusCode::OK,
-        )
-        .await?,
-    )?;
-    let ContactOperationResponseBody::Prepared {
-        outcome:
-            ContactPreparedResponseBody::ScopeUpdate {
-                reservation_handle,
-                event_draft,
-                ..
-            },
-    } = prepared
-    else {
-        bail!("scope update did not prepare: {prepared:?}");
-    };
-    let body = ContactCommitRequestBody {
-        phase: ContactCommitPhase::Commit,
-        idempotency_key: ContactCommitRequestBody::idempotency_key_for(&operation_id)?,
-        operation_id,
-        reservation_handle,
-        signed_event: holder.sign_prepared_contact_event(
-            &event_draft,
-            arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE,
-        )?,
-    };
-    let outcome: ContactOperationResponseBody =
-        serde_json::from_value(expect_json(holder.post(path).json(&body), StatusCode::OK).await?)?;
-    let replay: ContactOperationResponseBody =
-        serde_json::from_value(expect_json(holder.post(path).json(&body), StatusCode::OK).await?)?;
+    let signed_event=holder.contact_mutation(serde_json::json!({
+        "peer":row.peer,"contact_round_id":next.contact_round_id,"version":next.version,"predecessor_event_id":next.predecessor_event_ref,"granted_to_peer_scopes":scopes,
+    }),arkret_wire::event_kind_str::CONTACT_SCOPE_UPDATE).await?;
+    let event_id = signed_event.event_id.clone();
+    let frozen = holder.verify_publication(ContactScopeUpdateRequestBody { signed_event })?;
+    let outcome = holder.sdk().contacts_scope_update(&frozen).await?;
+    let replay = holder.sdk().contacts_scope_update(&frozen).await?;
+    ensure!(
+        matches!(&outcome,ContactOperationResponseBody::Accepted{outcome:ContactAcceptedResponseBody::ScopeUpdate{head_event_id,version}} if head_event_id==&event_id && *version==next.version),
+        "scope update changed the signed direction head"
+    );
     ensure!(
         serde_json::to_value(&outcome)? == serde_json::to_value(&replay)?,
         "scope commit retry changed its frozen source result"
@@ -348,14 +297,16 @@ async fn native_contact_history(group: &TestServerGroup) -> Result<NativeContact
 async fn submit_current_control(
     group: &TestServerGroup,
     request: &arkret::contact_operations::PeerContactSubmitRequestBody,
+    idempotency_key: &arkret::IdempotencyKey,
 ) -> Result<arkret::contact_operations::PeerContactSubmitResponseBody> {
     let (status, body) = group
         .server(1)
-        .signed_peer_post(
+        .signed_peer_post_with_idempotency_key(
             group.server(0),
             "/_arkret/peer/contacts",
             &arkret_canonical::canonical_json_bytes(request)?,
             group.server(1).service_id(),
+            Some(idempotency_key.as_str()),
         )
         .await?;
     ensure!(
@@ -390,9 +341,8 @@ async fn exercise_native_scope_aba_and_frozen_current(
     let row = wait_contact(bob, alice_actor, ContactState::Accepted).await?;
     let removed = scope_update_contact(bob, &row, vec![]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
-        lineage: removed_lineage,
-        current_proof: removed_proof,
-        ..
+        head_event_id: removed_head,
+        version: removed_version,
     } = &removed
     else {
         bail!("scope result kind");
@@ -406,16 +356,16 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .context("Alice is Human")?
             .clone(),
     };
+    let idempotency_key = arkret::IdempotencyKey::new(crate::harness::next_typed_id("idempotency"))
+        .map_err(anyhow::Error::msg)?;
     let request = PeerContactSubmitRequestBody::CurrentRefresh {
-        idempotency_key: arkret::IdempotencyKey::new(crate::harness::next_typed_id("idempotency"))
-            .map_err(anyhow::Error::msg)?,
         requester,
         trust_domain_id: group.server(1).trust_domain().clone(),
         initial_contact_round_id: original
             .initial_identity
             .as_ref()
             .map(|i| i.round.contact_round_id.clone()),
-        known_version: removed_proof.version,
+        known_version: *removed_version,
         grant_event_refs: vec![old_grant.clone()],
         contact_address: PeerContactAddress::for_recipient(
             peer,
@@ -434,7 +384,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .is_none(),
         "current depended on a mirror"
     );
-    let frozen = submit_current_control(group, &request).await?;
+    let frozen = submit_current_control(group, &request, &idempotency_key).await?;
     let histories = native_contact_history(group).await?;
     arkret::contact_authorization::verify_contact_current_refresh_response(
         &request,
@@ -468,29 +418,38 @@ async fn exercise_native_scope_aba_and_frozen_current(
         interval
             .closed_by
             .as_ref()
-            .is_some_and(|op| op.event().event_id == removed_lineage.event_ref),
+            .is_some_and(|op| &op.event().event_id == removed_head),
         "source did not certify the first actual close"
     );
     let row = wait_contact(bob, alice_actor, ContactState::Accepted).await?;
     let added = scope_update_contact(bob, &row, vec![ContactScope::DirectMessage]).await?;
     let ContactAcceptedResponseBody::ScopeUpdate {
-        lineage: added_lineage,
-        current_proof: added_proof,
-        ..
+        head_event_id: added_head,
+        version: added_version,
     } = added
     else {
         bail!("readd scope kind");
     };
+    let persisted: ContactPrivateState =
+        serde_json::from_value(bounded_contact_snapshot(bob_database).await?)?;
+    let added_proof = persisted
+        .direction_actor(bob_actor)
+        .context("readded direction missing")?;
+    ensure!(
+        added_proof.head_operation.version() == added_version
+            && added_proof.head_operation.event().event_id == added_head,
+        "readded scope differs from accepted head"
+    );
     let dm = added_proof
         .scope_instances
         .iter()
         .find(|i| i.contact_scope == ContactScope::DirectMessage)
         .context("readded DM missing")?;
     ensure!(
-        dm.grant_event_ref == added_lineage.event_ref && dm.grant_event_ref != old_grant,
+        dm.grant_event_ref == added_head && dm.grant_event_ref != old_grant,
         "scope ABA reused its removed grant"
     );
-    let replay = submit_current_control(group, &request).await?;
+    let replay = submit_current_control(group, &request, &idempotency_key).await?;
     ensure!(
         serde_json::to_value(&frozen)? == serde_json::to_value(&replay)?,
         "same current key renewed or reselected its source cut"
@@ -527,10 +486,10 @@ async fn exercise_native_scope_aba_and_frozen_current(
             .bidirectional_scopes
             .contains(&ContactScope::DirectMessage)
             && peer_current.direction_actor(bob_actor).is_some_and(|d| {
-                d.head_operation.version() >= added_proof.version
+                d.head_operation.version() >= added_version
                     && d.scope_instances.iter().any(|i| {
                         i.contact_scope == ContactScope::DirectMessage
-                            && i.grant_event_ref == added_lineage.event_ref
+                            && i.grant_event_ref == added_head
                     })
             })
         {
@@ -561,7 +520,7 @@ async fn assert_cross_station_consent_request(
     };
     let send = |body: &ConsentRequestRequestBody| {
         requester
-            .post("/_arkret/self/consent/request")
+            .post("/_arkret/self/consents/request")
             .header("Idempotency-Key", &key)
             .json(body)
     };
@@ -665,7 +624,7 @@ pub async fn normal_round_crosses_two_stations() -> Result<()> {
     let alice_actor = ActorId::account(alice_account);
     let incoming = wait_contact(&bob, &alice_actor, ContactState::PendingIncoming).await?;
     ensure!(
-        incoming.request_event_ref.as_ref() == Some(&receipt.core.request_event_ref),
+        incoming.request_event_ref.as_ref() == Some(&receipt.0.event_id),
         "peer mirror changed the exact request Event ref"
     );
     bob.accept_contact(&alice).await?;
@@ -814,6 +773,7 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
             },
         )
         .await?;
+    let old_receipt = stored_receipt(&alice_database.connect_url, old_receipt).await?;
     wait_contact(&bob, &alice_actor, ContactState::PendingIncoming)
         .await
         .context("old-signer Contact request did not arrive at Bob")?;
@@ -850,6 +810,7 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
             },
         )
         .await?;
+    let new_receipt = stored_receipt(&alice_database.connect_url, new_receipt).await?;
     ensure!(
         new_receipt.core.accepted_at >= version_created_at,
         "new Contact evidence precedes the signer successor's effective time"
@@ -909,7 +870,11 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
         "an unregistered Contact verification method was selected"
     );
     let mut tampered = new_receipt.clone();
-    tampered.signature.jws.push('x');
+    let mut bytes = arkret_canonical::base64url_decode(tampered.signature.signature.as_str())?;
+    bytes[0] ^= 1;
+    tampered.signature.signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(bytes))
+            .map_err(anyhow::Error::msg)?;
     ensure!(
         arkret_signatures::contact_receipt::verify_contact_request_acceptance_receipt(
             &tampered,
@@ -984,7 +949,7 @@ pub async fn concurrent_requests_complete_glare_round() -> Result<()> {
     let alice_receipt = alice_result?;
     let bob_receipt = bob_result?;
     ensure!(
-        alice_receipt.core.request_event_ref != bob_receipt.core.request_event_ref,
+        alice_receipt.0.event_id != bob_receipt.0.event_id,
         "glare requests have the same Event ref"
     );
     let alice_row = wait_contact(
@@ -1221,30 +1186,12 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
     // outbox cadence makes 66 rounds exceed the default 15-minute lifetime;
     // request the existing v1 one-hour maximum for this long fixture.
     let locator = issued_locator_with_ttl(&bob, 3600).await?;
-    // Freeze an uncommitted first-request draft. After a real accepted round
-    // becomes terminal, retrying it must replay, not select new server history.
-    let frozen_prepare = if !cross_station {
-        let request = alice.contact_request_prepare_with_peer(
-            peer.clone(),
-            ContactIntroductionEvidence::LocatorRef {
-                principal_locator: locator.clone(),
-            },
-        )?;
-        let prepared = alice
-            .sdk()
-            .contacts_request(&alice.verify_publication(request.clone())?)
-            .await?;
-        ensure!(
-            matches!(
-                prepared,
-                arkret::contact_operations::ContactOperationResponseBody::Prepared { .. }
-            ),
-            "initial replay fixture did not prepare"
-        );
-        Some((request, prepared))
-    } else {
-        None
-    };
+    // Retain the first accepted command byte-for-byte across the later
+    // tombstone. Retrying must never reselect mutable Contact state.
+    let mut frozen_request: Option<(
+        arkret::contact_operations::ContactOperationRequestBody,
+        arkret::contact_operations::ContactOperationResponseBody,
+    )> = None;
     let mut initial_identity = None;
     let mut previous_versions = std::collections::BTreeMap::new();
     let mut authenticated_at = Instant::now();
@@ -1268,7 +1215,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
             tombstone_contact(&alice, &current).await?;
             wait_contact(&bob, &alice_actor, ContactState::Tombstoned).await?;
             if round == 1
-                && let Some((request, original)) = &frozen_prepare
+                && let Some((request, original)) = &frozen_request
             {
                 let replay = alice
                     .sdk()
@@ -1276,24 +1223,24 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
                     .await?;
                 ensure!(
                     serde_json::to_value(original)? == serde_json::to_value(replay)?,
-                    "prepare retry reselected mutable server state"
+                    "signed request retry reselected mutable server state"
                 );
                 let mut changed = request.clone();
-                let arkret::contact_operations::ContactOperationRequestBody::Prepare(body) =
-                    &mut changed
-                else {
-                    unreachable!()
-                };
-                body.message = Some("different retry bytes".to_owned());
+                changed.introduction_evidence = Some(ContactIntroductionEvidence::ExplicitAddress);
+                let response = crate::harness::send_recorded(
+                    alice
+                        .post("/_arkret/self/contacts/request")
+                        .header("Idempotency-Key", changed.signed_event.event_id.as_str())
+                        .json(&changed),
+                )
+                .await?;
                 ensure!(
-                    matches!(
-                        alice
-                            .sdk()
-                            .contacts_request(&alice.verify_publication(changed)?)
-                            .await,
-                        Err(arkret_http_client::Error::Api { status: 409, .. })
-                    ),
-                    "changed caller bytes reused a frozen prepare identity"
+                    response.status == StatusCode::CONFLICT
+                        && serde_json::from_value::<arkret_wire::Problem>(response.json()?)?
+                            .error_code()
+                            == Some(arkret_wire::ErrorCode::DuplicateConflict),
+                    "changed introduction reused a frozen request: {}",
+                    response.context()
                 );
             }
         }
@@ -1306,14 +1253,26 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
             // Both requests remain unconsumed. The distinct-Station case
             // separately exercises simultaneous HTTP writers; here the same
             // pair row may legitimately refuse a stale row revision.
-            alice
-                .request_contact_with_peer(
-                    peer.clone(),
-                    ContactIntroductionEvidence::LocatorRef {
-                        principal_locator: locator.clone(),
-                    },
-                )
+            let request = alice.signed_contact_request(
+                alice.contact_prestate(peer.clone()).await?,
+                ContactIntroductionEvidence::LocatorRef {
+                    principal_locator: locator.clone(),
+                },
+            )?;
+            let accepted = alice
+                .sdk()
+                .contacts_request(&alice.verify_publication(request.clone())?)
                 .await?;
+            ensure!(
+                matches!(
+                    accepted,
+                    arkret::contact_operations::ContactOperationResponseBody::Accepted {
+                        outcome: arkret::contact_operations::ContactAcceptedResponseBody::Request { .. }
+                    }
+                ),
+                "initial request was not accepted"
+            );
+            frozen_request = Some((request, accepted));
             bob.request_contact_with_peer(
                 ContactPeer::Human {
                     account_id: alice_account.clone(),

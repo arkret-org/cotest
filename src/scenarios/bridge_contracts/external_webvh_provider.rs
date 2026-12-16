@@ -46,7 +46,7 @@ pub async fn external_webvh_provider_is_discoverable() -> Result<()> {
         vec![arkret_wire::ProfileId::IDENTITY_REGISTRY_V1.to_owned()]
     );
     assert!(typed.supports_operation_binding(
-        arkret_wire::ServiceOperationId::RootIdentityRegistryReadDescribeV1,
+        arkret_wire::ServiceOperationId::RootIdentityReadDescribeV1,
         arkret_wire::BindingKind::HttpJson,
     ));
     let identity = &describe["x_coland_identity_registry"];

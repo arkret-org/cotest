@@ -33,9 +33,9 @@ use arkret_state::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
 use arkret_wire::{
-    ActorId, Base64UrlString, DetachedObjectSignature, DetachedSignatureAlgorithm,
-    DetachedSignatureContext, DidUrl, ErrorCode, Event, EventKind, Hash, ReasonCode, ScopeRef,
-    StreamCommit, StreamCommitAuthorityRef, StreamRef, project_did_to_core_id,
+    ActorId, Base64UrlString, DetachedObjectSignature, DidUrl, ErrorCode, Event, EventKind,
+    ReasonCode, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamRef,
+    project_did_to_core_id,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
@@ -374,7 +374,7 @@ fn parse_stream_tails(fixture: &Value) -> Result<Vec<DeclaredTail>> {
         let (stream_ref, scope_ref) = parse_stream_ref(required_field(case, "stream_ref")?)?;
         let mut commits = Vec::new();
         for commit in value_array(required_field(case, "commits")?, "commits")? {
-            let previous_commit_ref = match commit.get("previous_commit_ref") {
+            let previous_commit_ref = match commit.get("previous_commit_id") {
                 None | Some(Value::Null) => None,
                 Some(value) => Some(StreamCommitId::new(
                     value

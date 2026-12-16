@@ -14,10 +14,10 @@
 //!    Realm-bound media upload is refused. Y forwards Bob's Genesis with
 //!    `mls_group_state_material`, X verifies the content addresses and the RFC 9420 public state,
 //!    commits it under its own signature and replicates the Commit back to Y.
-//! 4. X serves the exact two Blobs through `ak.peer.mls.read.group_state_material.v1` to Y; Bob
-//!    also reads through `ak.self.mls.read.group_state_material.v1` across Stations, Alice reads
-//!    through her governing Station, and Eve is refused. The byte-identical Genesis submitted again
-//!    returns the original Commit.
+//! 4. X serves the exact two Blobs through `ak.peer.mls.group_state_material.read.resolve.v1` to Y;
+//!    Bob also reads through `ak.self.mls.group_state_material.read.resolve.v1` across Stations,
+//!    Alice reads through her governing Station, and Eve is refused. The byte-identical Genesis
+//!    submitted again returns the original Commit.
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret::{
@@ -60,8 +60,8 @@ const ALICE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002501";
 const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002502";
 const EVE_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000002503";
 const ACTIVE_SUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
-const GROUP_STATE_MATERIAL: &str = "/_arkret/peer/mls/group-state-material";
-const SELF_GROUP_STATE_MATERIAL: &str = "/_arkret/self/mls/group-state-material/query";
+const GROUP_STATE_MATERIAL: &str = "/_arkret/peer/mls/group-state-material/resolve";
+const SELF_GROUP_STATE_MATERIAL: &str = "/_arkret/self/mls/group-state-material/resolve";
 
 fn canonical(value: Value) -> Result<Value> {
     Ok(serde_json::from_slice(
@@ -99,7 +99,7 @@ async fn realm_bound_upload(
     bytes: &[u8],
 ) -> Result<(StatusCode, Value)> {
     let response = client
-        .post("/_arkret/self/blob/upload")
+        .post("/_arkret/self/blobs/upload")
         .multipart(blob_upload_form(bytes, "application/octet-stream")?.text(
             "scope_ref",
             serde_json::json!({"kind":"realm","realm_id":realm_id}).to_string(),
@@ -140,7 +140,6 @@ fn genesis_payload(
         "ratchet_tree_ref": ratchet_tree_ref,
         "governance_binding": binding,
         "creator_leaf_authority": creator_leaf_authority,
-        "created_at": arkret_canonical::format_timestamp_canonical(Utc::now()),
     }))
 }
 
@@ -217,7 +216,6 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
             EventKind::InviteAccept.as_str(),
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
-                bob_account.clone(),
                 InviteExpectedState::Pending,
             ))?,
         )
@@ -266,6 +264,14 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
         ActorId::account(bob_account.clone()),
         principal.device_id.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(
+        bob.verified_mls_device(
+            &bob_account,
+            &principal.device_id,
+            &principal.founding_authorize_event_id,
+        )
+        .await?,
     )?;
     let scope = ScopeRef::Realm {
         realm_id: realm_id.clone(),
@@ -386,7 +392,6 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     //     whose replication right covers the Genesis Commit.
     let request = MlsGroupStateMaterialRequestBody {
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
         group_state_event_id: genesis.event_id.clone(),
         caller_actor_id: None,
@@ -421,7 +426,6 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
     // the same caller-bearing request and serves the exact accepted bytes.
     let member_request = MlsMemberGroupStateMaterialReadRequestBody {
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
         group_state_event_id: genesis.event_id.clone(),
         caller_actor_id: ActorId::account(bob_account.clone()),
@@ -575,7 +579,6 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
             EventKind::InviteAccept.as_str(),
             serde_json::to_value(InviteAcceptPayload::directed(
                 invite_id,
-                bob_account.clone(),
                 InviteExpectedState::Pending,
             ))?,
         )
@@ -598,6 +601,15 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
         ActorId::account(alice_account.clone()),
         principal.device_id.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(principal.device_signing_key.clone()),
+    )?
+    .with_endpoint_auth_bundle(
+        alice
+            .verified_mls_device(
+                &alice_account,
+                &principal.device_id,
+                &principal.founding_authorize_event_id,
+            )
+            .await?,
     )?;
     let mut mls_group = identity.create_group_with_governance_binding(&scope, &binding)?;
     mls_group.install_local_creator_binding(
@@ -660,7 +672,6 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
 
     let request = MlsMemberGroupStateMaterialReadRequestBody {
         effective_scope: scope.clone(),
-        mls_group_id: scope.canonical_mls_group_id()?,
         epoch: 0,
         group_state_event_id: genesis.event_id.clone(),
         caller_actor_id: ActorId::account(bob_account.clone()),

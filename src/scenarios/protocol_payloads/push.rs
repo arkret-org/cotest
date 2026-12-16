@@ -14,9 +14,7 @@
 //! single-Station payload walk.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_integration::{
-    PushKey, PushRegisterDeviceRequestBody, PushUnregisterDeviceRequestBody,
-};
+use arkret_models_integration::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
 use arkret_wire::DeviceId;
 use reqwest::StatusCode;
 
@@ -42,17 +40,25 @@ async fn register_with_not_onboarded_gateway(
 ) -> Result<()> {
     let problem = expect_api_error(
         client
-            .post("/_arkret/edge/push/register-device")
-            .json(&PushRegisterDeviceRequestBody {
-                request_id: request_id.clone(),
-                device_id: DeviceId::new(client.device_id.clone())?,
-                push_gateway_url: NOT_ONBOARDED_GATEWAY_URL.to_owned(),
-                push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
-                platform: Some("desktop".to_owned()),
-                app_id: Some(APP_ID.to_owned()),
-                display_name: None,
-                visible_notification_opt_in: false,
-            }),
+            .post("/_arkret/edge/push/device-registrations/register")
+            .json(
+                &client
+                    .signed_push_registration(
+                        PushRegisterDeviceIntent {
+                            request_id: request_id.clone(),
+                            device_id: DeviceId::new(client.device_id.clone())?,
+                            push_gateway_url: NOT_ONBOARDED_GATEWAY_URL.to_owned(),
+                            push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
+                            platform: Some("desktop".to_owned()),
+                            app_id: Some(APP_ID.to_owned()),
+                            display_name: None,
+                            visible_notification_opt_in: Some(false),
+                        },
+                        &arkret_wire::DidCoreId::new("ak:did_core:web:push.example")?,
+                        0,
+                    )
+                    .await?,
+            ),
         StatusCode::SERVICE_UNAVAILABLE,
         "push_gateway_unreachable",
     )
@@ -67,14 +73,22 @@ async fn register_with_not_onboarded_gateway(
 
 async fn unregister_is_idempotent_without_installation(client: &TestActorClient) -> Result<()> {
     let response = expect_response(
-        client.post("/_arkret/edge/push/unregister-device").json(
-            &PushUnregisterDeviceRequestBody {
-                registration_id: arkret_models_integration::PushRegistrationId::new(
-                    "registration-never-installed",
-                )
-                .map_err(anyhow::Error::msg)?,
-            },
-        ),
+        client
+            .post("/_arkret/edge/push/device-registrations/unregister")
+            .json(
+                &client
+                    .signed_push_revocation(
+                        PushUnregisterDeviceIntent {
+                            registration_id: arkret_models_integration::PushRegistrationId::new(
+                                "registration-never-installed",
+                            )
+                            .map_err(anyhow::Error::msg)?,
+                        },
+                        &format!("gateway:{}", "0".repeat(64)),
+                        0,
+                    )
+                    .await?,
+            ),
         StatusCode::NO_CONTENT,
     )
     .await?;
