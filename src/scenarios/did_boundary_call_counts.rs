@@ -117,9 +117,8 @@ fn corrupt_detached_jws(event: &mut arkret_wire::Event) -> Result<()> {
     let jws = event
         .producer_proof
         .as_ref()
-        .map(|proof| proof.jws.as_str())
-        .context("authored Event carries no producer_proof.jws")?
-        .to_owned();
+        .context("authored Event carries no producer_proof")?
+        .effective_detached_jws()?;
     let (header, signature) = jws
         .rsplit_once('.')
         .context("producer_proof.jws is not a detached JWS")?;
@@ -135,11 +134,12 @@ fn corrupt_detached_jws(event: &mut arkret_wire::Event) -> Result<()> {
     // the structural decoder before signature verification.
     *first ^= 1;
     let corrupted = URL_SAFE_NO_PAD.encode(bytes);
-    event
+    let proof = event
         .producer_proof
         .as_mut()
-        .context("authored Event carries no producer_proof")?
-        .jws = format!("{header}.{corrupted}");
+        .context("authored Event carries no producer_proof")?;
+    proof.signature = None;
+    proof.jws = Some(format!("{header}.{corrupted}"));
     Ok(())
 }
 

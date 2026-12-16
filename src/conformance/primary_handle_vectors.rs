@@ -507,7 +507,8 @@ pub fn run_claim_digest_stable_under_hint_vector() -> Result<()> {
     // stay byte-identical.
     let mut hinted = canonical.clone();
     hinted.verified_at = Some(at(2026, 5, 26));
-    hinted.status_proof.jws = "different.status.signature".to_owned();
+    hinted.status_proof.signature = None;
+    hinted.status_proof.jws = Some("different.status.signature".to_owned());
     let after = claim_digest(&hinted).map_err(|e| anyhow!("claim_digest hinted: {e}"))?;
     if base != after {
         bail!(

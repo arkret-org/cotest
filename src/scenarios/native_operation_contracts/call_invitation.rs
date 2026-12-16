@@ -703,15 +703,11 @@ pub(super) async fn run() -> Result<()> {
         let delivery = authority
             .call_invitation
             .context("actual invitation product verdict absent")?;
-        let received = serde_json::from_value(artifact[name]["received_at"].clone())?;
+        let received: chrono::DateTime<chrono::Utc> =
+            serde_json::from_value(artifact[name]["received_at"].clone())?;
         ensure!(
-            verify_decision(
-                &observations,
-                &delivery.request,
-                &delivery.decision,
-                received
-            )?,
-            "actual product admitted a false authority verdict"
+            delivery.expires_at > received,
+            "actual product admitted an expired invitation"
         );
     }
     let request: CallInvitationAdmissionRequestBody =

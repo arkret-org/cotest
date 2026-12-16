@@ -214,12 +214,14 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
         .producer_proof
         .clone()
         .context("negative producer proof")?;
-    proof.event_digest = digest;
-    proof.jws = arkret_signatures::jws::sign_jws_ed25519(
-        &proof.canonical_binding_bytes(&event.actor_id)?,
-        &principal.device_signing_key,
-    )
-    .map_err(anyhow::Error::msg)?;
+    proof.signature = None;
+    proof.jws = Some(
+        arkret_signatures::jws::sign_jws_ed25519(
+            &proof.canonical_binding_bytes(&digest, &event.actor_id)?,
+            &principal.device_signing_key,
+        )
+        .map_err(anyhow::Error::msg)?,
+    );
     arkret_signatures::proof::verify_ed25519_detached_jws_proof_with_digest_suite(
         &proof,
         &bytes,

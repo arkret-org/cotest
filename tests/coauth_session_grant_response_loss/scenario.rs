@@ -265,9 +265,10 @@ async fn seed_bound_account(database_url: &str, audience: &str) -> Result<String
     input.binding_receipt_digest =
         arkret_identifiers::Hash::new(arkret_canonical::canonical_sha256(&input.binding_receipt)?)?;
     // Pin the fixture's provenance before trusting it as this case's input.
+    let receipt_jws = input.binding_receipt.proof.effective_detached_jws()?;
     arkret_signatures::Ed25519DetachedJwsVerifier::new()
         .verify_detached_jws(
-            &input.binding_receipt.proof.jws,
+            &receipt_jws,
             &input.binding_receipt.canonical_proof_binding_bytes()?,
             &arkret_signatures::proof::PublicKeyMaterial::Ed25519Raw {
                 bytes: test_utils::fixture_account_authority_verifying_key().to_vec(),

@@ -50,8 +50,6 @@ pub(super) async fn pending(
         state: ContentRecoveryState::Pending,
         pcr_cut: inventory.pcr_cut.clone(),
         restored_event_count: 0,
-        cleanup_inventory_digest: None,
-        cleanup_completed: false,
         inventory_blob_ref: reference.clone(),
         cleanup_blob_ref: None,
         replacement: inventory.replacement.clone(),
@@ -153,14 +151,6 @@ pub(super) async fn rejected_progress(
     // A real inventory Blob is not evidence of completed group cleanup.
     checkpoint.state = ContentRecoveryState::Ready;
     checkpoint.restored_event_count = checkpoint.pcr_cut.stream_position + 1;
-    checkpoint.cleanup_completed = true;
-    checkpoint.cleanup_inventory_digest = Some(arkret_wire::Hash::new(
-        checkpoint
-            .inventory_blob_ref
-            .as_str()
-            .strip_prefix("ak:blob:")
-            .context("addressed inventory")?,
-    )?);
     checkpoint.cleanup_blob_ref = Some(checkpoint.inventory_blob_ref.clone());
     checkpoint.validate()?;
     let early = runtime_event(agent, &checkpoint)?;

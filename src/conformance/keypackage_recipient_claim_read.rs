@@ -1037,10 +1037,7 @@ fn signed_welcome(
         keypackage_claim_ref: KeypackageClaimId::new(world.claim_ids["bob_claim"].clone())?,
         ciphertext_base64url: draft.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
             verification_method: method.clone(),
-            signed_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             created_at: world.claimed_at,
             signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
         },

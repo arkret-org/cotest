@@ -84,24 +84,12 @@ impl RevokeAfterIssuance {
             .current_state_entries
             .iter()
             .filter(|row| {
-                let CurrentState::Value {
-                    selector,
-                    source_stream_ref,
-                    ..
-                } = row;
-                (source_stream_ref == &window.stream_ref
-                    && !matches!(selector, CurrentSelector::Sidecar { .. }))
-                    || selector == &member
+                let CurrentState::Value { selector, .. } = row;
+                !matches!(selector, CurrentSelector::Sidecar { .. }) || selector == &member
             })
             .cloned()
             .collect::<Vec<_>>();
-        let mut sources = BTreeSet::from([window.stream_ref.clone()]);
-        for row in &expected_entries {
-            let CurrentState::Value {
-                source_stream_ref, ..
-            } = row;
-            sources.insert(source_stream_ref.clone());
-        }
+        let sources = BTreeSet::from([window.stream_ref.clone()]);
         let expected_heads = self
             .issued
             .visible_stream_heads

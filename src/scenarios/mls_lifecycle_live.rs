@@ -2149,10 +2149,7 @@ pub fn signed_welcome(
         keypackage_claim_ref: draft.keypackage_claim_ref.clone(),
         ciphertext_base64url: draft.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: method.clone(),
-            signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             created_at: chrono::Utc::now(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned())
                 .map_err(anyhow::Error::msg)?,

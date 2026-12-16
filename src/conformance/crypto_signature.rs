@@ -163,8 +163,11 @@ fn check_sdk_producer_proof(
         .with_context(|| format!("{name}: proof is not the closed SDK producer proof"))?;
     let actor: ActorId = serde_json::from_value(binding["actor_id"].clone())
         .with_context(|| format!("{name}: binding actor_id is not an SDK ActorId"))?;
+    let event_digest: arkret_wire::Hash =
+        serde_json::from_value(binding["event_digest"].clone())
+            .with_context(|| format!("{name}: binding event_digest is not an SDK Hash"))?;
     ensure!(
-        typed.canonical_binding_bytes(&actor)? == canonical.as_bytes(),
+        typed.canonical_binding_bytes(&event_digest, &actor)? == canonical.as_bytes(),
         "{name}: the SDK producer-proof binding differs from the fixture binding"
     );
     Ok(())

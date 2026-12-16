@@ -345,9 +345,11 @@ mod tests {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let event = sample_event();
         let mut proof = signed_proof(&event, &signing_key);
-        let header_b64 = proof.jws.split('.').next().unwrap().to_owned();
+        let jws = proof.effective_detached_jws().unwrap();
+        let header_b64 = jws.split('.').next().unwrap().to_owned();
         let forged_sig = base64url_encode([0u8; 64]);
-        proof.jws = format!("{header_b64}..{forged_sig}");
+        proof.signature = None;
+        proof.jws = Some(format!("{header_b64}..{forged_sig}"));
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),
@@ -369,11 +371,9 @@ mod tests {
     #[test]
     fn verifier_rejects_mismatched_event_digest() {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
-        let event = sample_event();
-        let mut proof = signed_proof(&event, &signing_key);
-        proof.event_digest =
-            Hash::new("sha256:1111111111111111111111111111111111111111111111111111111111111111")
-                .unwrap();
+        let mut event = sample_event();
+        let proof = signed_proof(&event, &signing_key);
+        event["payload"]["body"] = serde_json::json!("tampered");
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),
@@ -386,7 +386,8 @@ mod tests {
         let event = sample_event();
         let canonical = canonical_event_payload_bytes(&event).unwrap();
         let mut proof = signed_proof(&event, &signing_key);
-        proof.jws = sign_ed25519_detached_jws(&signing_key, &canonical).unwrap();
+        proof.signature = None;
+        proof.jws = Some(sign_ed25519_detached_jws(&signing_key, &canonical).unwrap());
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),

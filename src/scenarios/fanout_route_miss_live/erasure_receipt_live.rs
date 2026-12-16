@@ -58,7 +58,7 @@ fn package(
         service_scope: Some("receipt rail process verification".into()),
     };
     let stub = VerificationStub {
-        stub_schema: arkret_wire::SchemaId::ERASURE_VERIFICATION_STUB_V1.into(),
+        stub_schema: "ak.schema.erasure_verification_stub.v1".into(),
         trigger: trigger.clone(),
         subject: VerificationStubSubject {
             kind: "event".into(),
@@ -101,8 +101,6 @@ fn package(
             completed_at: at,
             issued_at: Some(at),
             proofs: Vec::new(),
-            fanout_status: None,
-            peer_receipts: Vec::new(),
         },
     };
     sign(source, &mut package)?;

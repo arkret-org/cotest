@@ -401,10 +401,7 @@ async fn admit_and_consume(
         keypackage_claim_ref: add.welcome.keypackage_claim_ref,
         ciphertext_base64url: add.welcome.ciphertext_base64url,
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: controller.method.clone(),
-            signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             created_at: now,
             signature: arkret_wire::Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
         },

@@ -129,11 +129,12 @@ pub(super) async fn run(
         expires_at: None,
         proofs: vec![proof(server, &requester.method)?],
     };
-    request.proofs[0].payload_digest = request.payload_digest()?;
-    request.proofs[0].jws = sign(
+    request.proofs[0].payload_digest = Some(request.payload_digest()?);
+    request.proofs[0].signature = None;
+    request.proofs[0].jws = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
-    )?;
+    )?);
     let before = correlations(database).await?;
     let first = sdk.mimi_request_consent(&request).await?;
     ensure!(
@@ -197,9 +198,10 @@ pub(super) async fn run(
         reason: None,
         expires_at: None,
     };
-    update.signature.payload_digest = update.payload_digest()?;
+    update.signature.payload_digest = Some(update.payload_digest()?);
     let bytes = update.unsigned_signature_binding_bytes(&update.signature.unsigned())?;
-    update.signature.jws = sign(&bytes, &requester.key)?;
+    update.signature.signature = None;
+    update.signature.jws = Some(sign(&bytes, &requester.key)?);
     let before = counts(database, pcr.as_str()).await?;
     let failure = sdk.mimi_update_consent(&update).await.unwrap_err();
     let arkret_http_client::Error::Api { error, .. } = failure else {
@@ -214,7 +216,8 @@ pub(super) async fn run(
         counts(database, pcr.as_str()).await? == before,
         "wrong actor proof changed durable state"
     );
-    update.signature.jws = sign(&bytes, &holder.key)?;
+    update.signature.signature = None;
+    update.signature.jws = Some(sign(&bytes, &holder.key)?);
     // Persist before transport; a later local recovery reuses this exact Event.
     let frozen_dir = tempfile::tempdir()?;
     let frozen_path = frozen_dir.path().join("consent-update.json");
@@ -282,12 +285,13 @@ pub(super) async fn run(
     );
     let mut other_correlation = recovered.clone();
     other_correlation.consent_id = second.consent_id.clone();
-    other_correlation.signature.payload_digest = other_correlation.payload_digest()?;
-    other_correlation.signature.jws = sign(
+    other_correlation.signature.payload_digest = Some(other_correlation.payload_digest()?);
+    other_correlation.signature.signature = None;
+    other_correlation.signature.jws = Some(sign(
         &other_correlation
             .unsigned_signature_binding_bytes(&other_correlation.signature.unsigned())?,
         &holder.key,
-    )?;
+    )?);
     let failure = sdk
         .mimi_update_consent(&other_correlation)
         .await
@@ -399,11 +403,12 @@ pub(super) async fn run(
     later.consent_id = second.consent_id.clone();
     later.consent_event = EventAdmissionSubmission::new(later_event.clone());
     later.signature = proof(server, &holder.method)?;
-    later.signature.payload_digest = later.payload_digest()?;
-    later.signature.jws = sign(
+    later.signature.payload_digest = Some(later.payload_digest()?);
+    later.signature.signature = None;
+    later.signature.jws = Some(sign(
         &later.unsigned_signature_binding_bytes(&later.signature.unsigned())?,
         &holder.key,
-    )?;
+    )?);
     ensure!(sdk.mimi_update_consent(&later).await?.event_ref == later_event.event_id);
     let before_replay = counts(database, pcr.as_str()).await?;
     let replay = sdk.mimi_update_consent(&update).await?;
@@ -424,11 +429,12 @@ pub(super) async fn run(
     let mut relabeled = update.clone();
     relabeled.consent_id = second.consent_id.clone();
     relabeled.signature = proof(server, &holder.method)?;
-    relabeled.signature.payload_digest = relabeled.payload_digest()?;
-    relabeled.signature.jws = sign(
+    relabeled.signature.payload_digest = Some(relabeled.payload_digest()?);
+    relabeled.signature.signature = None;
+    relabeled.signature.jws = Some(sign(
         &relabeled.unsigned_signature_binding_bytes(&relabeled.signature.unsigned())?,
         &holder.key,
-    )?;
+    )?);
     let failure = sdk.mimi_update_consent(&relabeled).await.unwrap_err();
     ensure!(
         matches!(failure, arkret_http_client::Error::Api { ref error, .. } if error.code() == "not_found"),
@@ -440,11 +446,12 @@ pub(super) async fn run(
     // or accepted correlation cannot be relabeled to another Event or decision.
     let mut removal_request = request.clone();
     removal_request.proofs = vec![proof(server, &requester.method)?];
-    removal_request.proofs[0].payload_digest = removal_request.payload_digest()?;
-    removal_request.proofs[0].jws = sign(
+    removal_request.proofs[0].payload_digest = Some(removal_request.payload_digest()?);
+    removal_request.proofs[0].signature = None;
+    removal_request.proofs[0].jws = Some(sign(
         &removal_request.unsigned_proof_binding_bytes(&removal_request.proofs[0].unsigned())?,
         &requester.key,
-    )?;
+    )?);
     let removal_correlation = sdk.mimi_request_consent(&removal_request).await?;
     ensure!(removal_correlation.consent_id != second.consent_id);
     let remove = holder
@@ -462,11 +469,12 @@ pub(super) async fn run(
     deny.decision = MimiConsentDecision::Deny;
     deny.consent_event = EventAdmissionSubmission::new(remove.clone());
     deny.signature = proof(server, &holder.method)?;
-    deny.signature.payload_digest = deny.payload_digest()?;
-    deny.signature.jws = sign(
+    deny.signature.payload_digest = Some(deny.payload_digest()?);
+    deny.signature.signature = None;
+    deny.signature.jws = Some(sign(
         &deny.unsigned_signature_binding_bytes(&deny.signature.unsigned())?,
         &holder.key,
-    )?;
+    )?);
     ensure!(sdk.mimi_update_consent(&deny).await?.event_ref == remove.event_id);
     let current =
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
@@ -756,11 +764,12 @@ async fn revoke_expired_voice(
 
     let mut request = original_request.clone();
     request.proofs = vec![proof(server, &requester.method)?];
-    request.proofs[0].payload_digest = request.payload_digest()?;
-    request.proofs[0].jws = sign(
+    request.proofs[0].payload_digest = Some(request.payload_digest()?);
+    request.proofs[0].signature = None;
+    request.proofs[0].jws = Some(sign(
         &request.unsigned_proof_binding_bytes(&request.proofs[0].unsigned())?,
         &requester.key,
-    )?;
+    )?);
     let correlation_count = correlations(database).await?;
     let correlation = sdk.mimi_request_consent(&request).await?;
     ensure!(correlations(database).await? == correlation_count + 1);
@@ -791,11 +800,12 @@ async fn revoke_expired_voice(
         reason: None,
         expires_at: None,
     };
-    revoke.signature.payload_digest = revoke.payload_digest()?;
-    revoke.signature.jws = sign(
+    revoke.signature.payload_digest = Some(revoke.payload_digest()?);
+    revoke.signature.signature = None;
+    revoke.signature.jws = Some(sign(
         &revoke.unsigned_signature_binding_bytes(&revoke.signature.unsigned())?,
         &holder.key,
-    )?;
+    )?);
     let before = counts(database, pcr.as_str()).await?;
     let accepted = sdk.mimi_update_consent(&revoke).await?;
     let after = counts(database, pcr.as_str()).await?;

@@ -106,15 +106,7 @@ pub fn run_realm_invite_link_proof_suite() -> Result<SuiteExecutionResult> {
                 .concat();
                 proof.validate_transcript(&bytes).is_err()
             }
-            "transcript_digest" => {
-                let mut altered = proof.clone();
-                altered.transcript_digest =
-                    Hash::new(arkret_canonical::sha256_digest(b"different transcript"))?;
-                verify_realm_invite_link_proof(
-                    public, &altered, &realm, &link, &account, &request, true,
-                )
-                .is_err()
-            }
+            "transcript_digest" => proof.validate_transcript(b"different transcript").is_err(),
             "signature" => {
                 let mut altered = proof.clone();
                 let mut raw = arkret_canonical::base64url_decode(&altered.signature)?;

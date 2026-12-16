@@ -119,8 +119,9 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
             else {
                 anyhow::bail!("the founder's own rows are disclosed in full");
             };
-            first.commit.signature.signed_digest =
-                arkret_wire::Hash::new(format!("sha256:{}", "f".repeat(64)))?;
+            first.commit.signature.signature =
+                arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
+                    .map_err(anyhow::Error::msg)?;
             let mut untouched = garth::RealmReplica::new(realm_id.clone());
             untouched.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;
             ensure!(

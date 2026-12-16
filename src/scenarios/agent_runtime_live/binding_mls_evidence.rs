@@ -263,8 +263,11 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         .key_state
         .current_signer_evidence
         .context("Station signer evidence")?;
-    config["signerResolutionEvidenceRef"] =
-        json!(current_signer_evidence.signer_resolution_evidence_ref);
+    config["signerResolutionEvidenceRef"] = json!(
+        current_signer_evidence
+            .authenticated_signer_evidence
+            .signer_evidence_ref()?
+    );
     config["currentSignerEvidence"] = json!(current_signer_evidence);
     std::fs::write(channel_file, serde_json::to_vec(&channel)?)?;
     std::fs::write(

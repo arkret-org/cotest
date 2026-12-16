@@ -54,7 +54,7 @@ pub(super) async fn run() -> Result<()> {
         serde_json::from_value(artifact["get"].clone())?;
     let receipt = &response.registration_receipt;
     ensure!(
-        receipt.proof.payload_digest == receipt.expected_payload_digest()?
+        receipt.proof.payload_digest.as_ref() == Some(&receipt.expected_payload_digest()?)
             && receipt.registration_receipt_id == receipt.expected_registration_receipt_id()?,
         "registration receipt changed its canonical identity"
     );
@@ -63,8 +63,9 @@ pub(super) async fn run() -> Result<()> {
         &receipt.proof.verification_method,
         receipt.proof.created_at,
     )?;
+    let jws = receipt.proof.effective_detached_jws()?;
     arkret_signatures::proof::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &receipt.proof.jws,
+        &jws,
         &receipt.proof_binding_bytes()?,
         &key,
     )?;

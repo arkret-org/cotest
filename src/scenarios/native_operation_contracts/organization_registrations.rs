@@ -50,14 +50,16 @@ fn control(
         proof_kind: OrganizationControlProofKind::ResolvedVerificationMethod,
         min_signature_count: None,
         proofs: vec![PayloadProof {
-            kind: "detached_jws".into(),
             verification_method: method,
-            payload_digest: Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?,
+            payload_digest: Some(Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?),
             created_at: created,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: signer.sign_detached_jws(&arkret_canonical::canonical_json_bytes(&transcript)?),
+            signature: None,
+            jws: Some(
+                signer.sign_detached_jws(&arkret_canonical::canonical_json_bytes(&transcript)?),
+            ),
         }],
     })
 }
@@ -225,11 +227,13 @@ pub(super) async fn run() -> Result<()> {
             )?;
             let transcript = json!({"context":ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1,"challenge_id":request["challenge_id"],"organization_id":request["organization_id"],"organization_did":request["organization_did"],"local_admin_subject_id":challenge["local_admin_subject_id"],"version_id":request["version_id"],"log_head_digest":request["log_head_digest"],"verification_method":proof.verification_method,"created_at":proof.created_at});
             ensure!(
-                proof.payload_digest.as_str() == arkret_canonical::canonical_sha256(&transcript)?,
+                proof.payload_digest.as_ref().map(Hash::as_str)
+                    == Some(arkret_canonical::canonical_sha256(&transcript)?.as_str()),
                 "control transcript differs from actual beneficiary-bound request"
             );
+            let jws = proof.effective_detached_jws()?;
             arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-                &proof.jws,
+                &jws,
                 &arkret_canonical::canonical_json_bytes(&transcript)?,
                 &key,
             )?;
@@ -245,8 +249,9 @@ pub(super) async fn run() -> Result<()> {
             &receipt.proof.verification_method,
             receipt.issued_at,
         )?;
+        let jws = receipt.proof.effective_detached_jws()?;
         arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-            &receipt.proof.jws,
+            &jws,
             &receipt.proof_signing_bytes()?,
             &key,
         )?;

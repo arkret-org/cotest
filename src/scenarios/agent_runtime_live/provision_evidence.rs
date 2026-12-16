@@ -211,11 +211,12 @@ impl ProvisionEvidence {
                 "dev_proof",
                 {
                     let mut event = original.provision_event.event.clone();
-                    event
+                    let proof = event
                         .producer_proof
                         .as_mut()
-                        .context("controller proof absent")?
-                        .kind = "dev-proof".to_owned();
+                        .context("controller proof absent")?;
+                    proof.signature = None;
+                    proof.jws = Some("dev-proof".to_owned());
                     event
                 },
                 "schema_violation",
@@ -516,12 +517,13 @@ impl ProvisionEvidence {
             .producer_proof
             .as_mut()
             .context("controller provision has no producer proof")?;
-        let mut signature = proof.jws.as_bytes().to_vec();
+        let mut signature = proof.effective_detached_jws()?.into_bytes();
         let last = signature
             .last_mut()
             .context("controller proof has no signature bytes")?;
         *last = if *last == b'A' { b'B' } else { b'A' };
-        proof.jws = String::from_utf8(signature)?;
+        proof.signature = None;
+        proof.jws = Some(String::from_utf8(signature)?);
         let before = self.snapshot().await?;
         crate::harness::expect_api_error(
             controller

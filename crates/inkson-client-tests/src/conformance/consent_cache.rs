@@ -970,7 +970,7 @@ fn product_attempt_on_ready_stream<'a>(
             if call.call_id == request.invitation.call_id);
             let product_live = call_invitation
                 .as_ref()
-                .is_some_and(|view| view.decision.expires_at > Utc::now());
+                .is_some_and(|view| view.invitation.expires_at > Utc::now());
             let current = inkson::conformance::retained_realm_current(
                 &native.state_store(),
                 &member.account,
@@ -1000,30 +1000,16 @@ fn product_attempt_on_ready_stream<'a>(
                 ..
             } => Some((
                 serde_json::json!({
-                    "request_valid": delivery.request.validate().is_ok(),
-                    "request_digest_matches": canonical_request_digest(&delivery.request)
-                        .is_ok_and(|digest| digest == delivery.decision.request_digest),
-                    "admitted": delivery.decision.admitted,
-                    "evaluated_not_future": delivery.decision.evaluated_at <= pre_consumer_now,
-                    "decision_live": delivery.decision.expires_at > pre_consumer_now,
-                    "decision_window_at_most_30s": delivery.decision.expires_at
-                        <= delivery.decision.evaluated_at + Duration::seconds(30),
-                    "decision_within_invitation": delivery.decision.expires_at
-                        <= delivery.request.invitation.expires_at,
-                    "invitation_live": delivery.request.invitation.expires_at > pre_consumer_now,
+                    "invitation_live": delivery.invitation.expires_at > pre_consumer_now,
                     "signal_live": *effective_expires_at > pre_consumer_now,
-                    "decision_remaining_ms": delivery.decision.expires_at
-                        .signed_duration_since(pre_consumer_now).num_milliseconds(),
-                    "invitation_remaining_ms": delivery.request.invitation.expires_at
+                    "invitation_remaining_ms": delivery.invitation.expires_at
                         .signed_duration_since(pre_consumer_now).num_milliseconds(),
                     "signal_remaining_ms": effective_expires_at
                         .signed_duration_since(pre_consumer_now).num_milliseconds(),
-                    "decision_age_ms": pre_consumer_now
-                        .signed_duration_since(delivery.decision.evaluated_at).num_milliseconds(),
                     "generation_matches_consumer_fresh_cut": null,
                 }),
-                delivery.decision.expires_at,
-                delivery.request.invitation.expires_at,
+                delivery.invitation.expires_at,
+                delivery.invitation.expires_at,
                 *effective_expires_at,
             )),
             _ => None,

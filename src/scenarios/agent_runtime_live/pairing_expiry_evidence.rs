@@ -233,8 +233,13 @@ pub async fn run_agent_pairing_expiry_production()
         .producer_proof
         .as_mut()
         .context("controller producer proof")?;
-    let prefix = proof.jws.rsplit_once('.').context("detached JWS shape")?.0;
-    proof.jws = format!("{prefix}.{}", arkret_canonical::base64url_encode([0u8; 64]));
+    let jws = proof.effective_detached_jws()?;
+    let prefix = jws.rsplit_once('.').context("detached JWS shape")?.0;
+    proof.signature = None;
+    proof.jws = Some(format!(
+        "{prefix}.{}",
+        arkret_canonical::base64url_encode([0u8; 64])
+    ));
     observations.push(
         refusal(
             &controller,

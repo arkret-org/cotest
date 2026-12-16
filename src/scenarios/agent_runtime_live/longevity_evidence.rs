@@ -174,12 +174,6 @@ pub(super) async fn renew_with_real_issuer(
         .context("replacement compact signer root")?
         .authenticated_signer_evidence;
     root.authority_commit_id = original.commit().commit_id.clone();
-    let reference = root.signer_evidence_ref()?;
-    replayed
-        .current_signer_evidence
-        .as_mut()
-        .context("mutated compact signer root")?
-        .signer_resolution_evidence_ref = reference;
     ensure!(replayed.validate_signer_evidence_delivery().is_err());
     let mut wrong_subject = current.clone();
     let root = &mut wrong_subject
@@ -188,12 +182,6 @@ pub(super) async fn renew_with_real_issuer(
         .context("subject-bound compact signer root")?
         .authenticated_signer_evidence;
     root.subject_id = agent.controller_account.principal_id.clone();
-    let reference = root.signer_evidence_ref()?;
-    wrong_subject
-        .current_signer_evidence
-        .as_mut()
-        .context("mutated subject root")?
-        .signer_resolution_evidence_ref = reference;
     ensure!(wrong_subject.validate_signer_evidence_delivery().is_err());
     let mut unsigned = current.clone();
     if let Some(source) = unsigned.current_key_authorization.as_mut() {
@@ -404,15 +392,28 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         .await?;
     let state = view.key_state.context("renewed current key")?;
     ensure!(
-        state.authorized_event_ref.as_ref() == Some(&winner.event_id),
+        state
+            .current_key_authorization
+            .as_ref()
+            .map(|v| &v.commit().event_ref)
+            == Some(&winner.event_id),
         "runtime binding did not advance to the same-key replacement"
     );
-    ensure!(state.authorized_verification_method.as_ref() == Some(&payload.verification_method));
     let current_evidence = state
         .current_signer_evidence
         .as_ref()
         .context("renewed signer evidence")?;
-    current_evidence.validate_against(&current_evidence.signer_resolution_evidence_ref)?;
+    ensure!(
+        current_evidence
+            .authenticated_signer_evidence
+            .verification_method
+            == payload.verification_method
+    );
+    current_evidence.validate_against(
+        &current_evidence
+            .authenticated_signer_evidence
+            .signer_evidence_ref()?,
+    )?;
     let [dot] = state.active_authorizations.as_slice() else {
         bail!("same-key renewal merged permission heads");
     };

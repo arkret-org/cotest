@@ -59,8 +59,6 @@ pub(in super::super) async fn start(
         state: ContentRecoveryState::Pending,
         pcr_cut: inventory.pcr_cut.clone(),
         restored_event_count: 0,
-        cleanup_inventory_digest: None,
-        cleanup_completed: false,
         inventory_blob_ref: reference,
         cleanup_blob_ref: None,
         replacement: inventory.replacement.clone(),
@@ -119,7 +117,7 @@ pub(in super::super) async fn finish(
             .map(|g| serde_json::from_value(g["result"].clone()))
             .collect::<serde_json::Result<_>>()?,
     };
-    let digest =
+    let _digest =
         arkret_crypto::content_history::recovery_cleanup_digest(&progress.inventory, &cleanup)?;
     let bytes = arkret_canonical::canonical_json_bytes(&cleanup)?;
     let reference = arkret_wire::BlobRef::new(format!(
@@ -129,8 +127,6 @@ pub(in super::super) async fn finish(
     ensure!(client.sdk().blob_download(&reference, None).await? == bytes);
     checkpoint.state = ContentRecoveryState::Ready;
     checkpoint.restored_event_count = progress.verified;
-    checkpoint.cleanup_completed = true;
-    checkpoint.cleanup_inventory_digest = Some(digest);
     checkpoint.cleanup_blob_ref = Some(reference);
     let event = private_event(
         &member,

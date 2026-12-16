@@ -194,7 +194,7 @@ fn run_negative_case(
             revocation["proof"]["payload_digest"] = json!(parsed_rev.digest()?.as_str());
             status["revocation"] = revocation;
             let mut parsed: HandleClaim = serde_json::from_value(status)?;
-            parsed.status_proof.payload_digest = parsed.status_digest()?;
+            parsed.status_proof.payload_digest = Some(parsed.status_digest()?);
             ensure!(
                 parsed.validate().is_err(),
                 "revoker_account_station_mismatch must fail validation"
@@ -208,7 +208,7 @@ fn run_negative_case(
             revocation["proof"]["payload_digest"] = json!(format!("sha256:{}", "00".repeat(32)));
             status["revocation"] = revocation;
             let mut parsed: HandleClaim = serde_json::from_value(status)?;
-            parsed.status_proof.payload_digest = parsed.status_digest()?;
+            parsed.status_proof.payload_digest = Some(parsed.status_digest()?);
             ensure!(
                 parsed.validate().is_err(),
                 "revocation_digest_mismatch must fail validation"

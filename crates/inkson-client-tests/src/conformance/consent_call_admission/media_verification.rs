@@ -120,14 +120,22 @@ pub(super) fn reject_changed_admission_requests<'a>(
                 anyhow::bail!("real product admission material")
             };
             match changed {
-                "audience" => delivery.request.audience_actor_id = sender.actor.clone(),
-                "subject" => delivery.request.subject_actor_id = sender.actor.clone(),
+                "audience" => delivery.invitation.holder_account_id = sender.account.clone(),
+                "subject" => {
+                    delivery.invitation.inviter_actor_id = arkret_wire::ActorId::account(
+                        delivery.invitation.holder_account_id.clone(),
+                    );
+                }
                 "device" => {
+                    let other_device = arkret_wire::DeviceId::new(
+                        "ak:device:01904100-0000-7000-8000-00000000ffff",
+                    )
+                    .map_err(anyhow::Error::msg)?;
                     ensure!(
-                        delivery.request.subject_endpoint != member_endpoint(sender),
+                        delivery.envelope.sender_device_id.as_ref() != Some(&other_device),
                         "ringing mutation requires distinct registered Devices"
                     );
-                    delivery.request.subject_endpoint = member_endpoint(sender);
+                    delivery.envelope.sender_device_id = Some(other_device);
                 }
                 _ => unreachable!(),
             }

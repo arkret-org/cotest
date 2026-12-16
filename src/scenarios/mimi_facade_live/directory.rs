@@ -69,11 +69,12 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         .await?;
     let original = direct.directory().clone();
     let sign = |mut value: ProviderDirectory| -> Result<ProviderDirectory> {
-        value.proof.0.payload_digest = value.payload_digest()?;
-        value.proof.0.jws = arkret_signatures::sign_ed25519_detached_jws(
+        value.proof.0.payload_digest = Some(value.payload_digest()?);
+        value.proof.0.signature = None;
+        value.proof.0.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
             &server.federation_signing_key()?,
             &value.proof_binding_bytes()?,
-        )?;
+        )?);
         Ok(value)
     };
     let refuse = |value: ProviderDirectory| -> Result<()> {
@@ -86,13 +87,15 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         Ok(())
     };
     let mut value = original.clone();
-    value.proof.0.jws = "eyJhbGciOiJFZDI1NTE5In0..AA".into();
+    value.proof.0.signature = None;
+    value.proof.0.jws = Some("eyJhbGciOiJFZDI1NTE5In0..AA".into());
     refuse(value)?;
     let mut value = original.clone();
-    value.proof.0.jws = arkret_signatures::sign_ed25519_detached_jws(
+    value.proof.0.signature = None;
+    value.proof.0.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
         &server.federation_signing_key()?,
         &value.unsigned_projection_bytes()?,
-    )?;
+    )?);
     refuse(value)?;
     let mut value = original.clone();
     value.proof.0.created_at += chrono::Duration::seconds(1);

@@ -12,10 +12,9 @@ fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Resul
         .filter_map(|row| match row {
             CurrentState::Value {
                 selector: CurrentSelector::Strand { strand_id },
-                source_stream_ref,
                 revision,
                 ..
-            } => Some((strand_id, source_stream_ref, revision)),
+            } => Some((strand_id, revision)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -24,10 +23,9 @@ fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Resul
         .filter_map(|row| match row {
             CurrentState::Value {
                 selector: CurrentSelector::CalendarScheduleSource { strand_id },
-                source_stream_ref,
                 revision,
                 value,
-            } => Some((strand_id, source_stream_ref, revision, value)),
+            } => Some((strand_id, revision, value)),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -35,14 +33,15 @@ fn ensure_paired_calendar_source(entries: &[arkret_wire::CurrentState]) -> Resul
         strands.len() == 1 && sources.len() == 1,
         "the founder Strand must have exactly one paired calendar source"
     );
-    let (strand, stream, revision) = strands[0];
-    let (source_strand, source_stream, source_revision, value) = sources[0];
+    let (strand, revision) = strands[0];
+    let (source_strand, source_revision, value) = sources[0];
     ensure!(
-        source_strand == strand && source_stream == stream && source_revision == revision,
+        source_strand == strand && source_revision == revision,
         "calendar source differs from its paired Strand cut"
     );
     let source: arkret_wire::CalendarScheduleSourceValue = serde_json::from_value(value.clone())?;
-    source.validate_for_current(stream.require_realm_id()?, stream, revision)?;
+    let stream = arkret_wire::StreamRef::from_scope(&source.effective_scope, None)?;
+    source.validate_for_current(stream.require_realm_id()?, &stream, revision)?;
     ensure!(
         source.source.is_none() && source.metadata_context.is_none(),
         "discussion Strand calendar source must retain its empty schedule intent"
@@ -467,16 +466,8 @@ pub async fn limited_window_strand_tail_verifies_with_same_cut_current_through_i
         .and_then(|entry| entry.current.as_mut())
         .context("forged current")?
         .entries;
-    if let Some(arkret_wire::CurrentState::Value {
-        source_stream_ref, ..
-    }) = forged_entries.first_mut()
-    {
-        *source_stream_ref = arkret_wire::StreamRef::Realm {
-            realm_id: arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
-                arkret_canonical::DigestSuite::Sha256,
-                [0x6f; 32],
-            )),
-        };
+    if let Some(arkret_wire::CurrentState::Value { revision, .. }) = forged_entries.first_mut() {
+        revision.stream_position += 1;
     }
     let Err(error) =
         inkson::realm_events_engine::verify_account_frame_commits(&http, &forged).await

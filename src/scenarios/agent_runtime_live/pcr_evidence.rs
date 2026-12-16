@@ -407,26 +407,27 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             at - chrono::Duration::seconds(1),
             None,
             arkret_wire::PayloadProof {
-                kind: "detached_jws".to_owned(),
                 verification_method: agent.verification_method.clone(),
-                payload_digest: arkret_wire::Hash::new(arkret_canonical::sha256_digest(b""))
-                    .map_err(anyhow::Error::msg)?,
+                payload_digest: None,
                 created_at: at,
                 domain: None,
                 audience: None,
                 proof_purpose: None,
-                jws: String::new(),
+                signature: None,
+                jws: None,
             },
         );
-        grant.proof.payload_digest = grant.payload_digest()?;
+        grant.proof.payload_digest = Some(grant.payload_digest()?);
         let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
             agent.runtime_key.to_bytes(),
             agent.agent_did.clone(),
             agent.verification_method.clone(),
         );
-        grant.proof.jws = signer
-            .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-            .jws;
+        grant.proof.jws = Some(
+            signer
+                .sign_payload(&grant.canonical_proof_binding_bytes()?)?
+                .jws,
+        );
         let unsupported = sign(
             arkret_event_draft::TypedEventDraft::<
                 arkret_wire::event_spec::IdentityAccountabilityGrant,

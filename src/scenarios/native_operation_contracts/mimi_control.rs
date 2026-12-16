@@ -348,12 +348,13 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     directory.validate()?;
     let proof = &directory.proof.0;
     ensure!(
-        proof.payload_digest == directory.payload_digest()?,
+        proof.payload_digest.as_ref() == Some(&directory.payload_digest()?),
         "provider directory changed its signed original"
     );
     let key = native_station_key(observations, &proof.verification_method, proof.created_at)?;
+    let jws = proof.effective_detached_jws()?;
     arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &proof.jws,
+        &jws,
         &directory.proof_binding_bytes()?,
         &key,
     )?;

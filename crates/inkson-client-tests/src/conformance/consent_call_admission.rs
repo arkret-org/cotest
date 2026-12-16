@@ -800,16 +800,11 @@ fn run_call_cases<'a>(
             };
             eprintln!("[consent-call] phase=decrypted_invitation video={video}");
             ensure!(
-                delivery.decision.admitted
-                    && delivery.invitation.call_id == call
+                delivery.invitation.call_id == call
                     && delivery.invitation.holder_account_id == holder.account,
                 "product cut differs from exact holder/Call"
             );
-            let join = CallMediaJoinContext::Invitation(CallInvitationJoinContext {
-                kind: CallInvitationJoinKind::Invitation,
-                invitation: delivery.invitation.clone(),
-                envelope: delivery.request.envelope.clone(),
-            });
+            let join = CallMediaJoinContext::Invitation(delivery.as_ref().clone());
             let mut ordinary_payload = payload.clone();
             let inkson::signal::SignalPayload::CallSignal { sequence, .. } = &mut ordinary_payload
             else {
@@ -1157,7 +1152,7 @@ fn run_call_cases<'a>(
                 anyhow::bail!("fresh replacement control omitted its product verdict");
             };
             ensure!(
-                product.decision.expires_at > chrono::Utc::now(),
+                product.invitation.expires_at > chrono::Utc::now(),
                 "revocation control crossed its original product window"
             );
             ensure!(

@@ -150,11 +150,12 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
             ] {
                 let mut substituted = event.clone();
                 if label == "dev_proof" {
-                    substituted
+                    let proof = substituted
                         .producer_proof
                         .as_mut()
-                        .context("grant proof absent")?
-                        .kind = "dev-proof".to_owned();
+                        .context("grant proof absent")?;
+                    proof.signature = None;
+                    proof.jws = Some("dev-proof".to_owned());
                 } else {
                     substituted.producer_proof = None;
                     let signing_method = if label == "service_method" {

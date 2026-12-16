@@ -53,16 +53,18 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
         &canonical,
     )?;
     let proof = PayloadProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method,
-        payload_digest: challenge
-            .delete_intent_digest(Some(reason.as_str()))
-            .map_err(|error| anyhow!("delete-intent digest: {error}"))?,
+        payload_digest: Some(
+            challenge
+                .delete_intent_digest(Some(reason.as_str()))
+                .map_err(|error| anyhow!("delete-intent digest: {error}"))?,
+        ),
         created_at: challenge.issued_at,
         domain: None,
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-        jws,
+        signature: None,
+        jws: Some(jws),
     };
 
     let body = serde_json::json!({

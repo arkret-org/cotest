@@ -159,7 +159,10 @@ fn reactions(
     ensure!(rows.next().is_none(), "duplicate Reaction current");
     let set: MessageReactionsCurrentValue = serde_json::from_value(value.clone())?;
     let stream = arkret_wire::StreamRef::Realm {
-        realm_id: snapshot.realm_id.clone(),
+        realm_id: snapshot
+            .realm_id
+            .clone()
+            .context("Reaction snapshot realm_id absent")?,
     };
     let head = snapshot
         .visible_stream_heads

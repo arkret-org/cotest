@@ -139,7 +139,7 @@ impl RotationAuthor {
         rotation: &SecurityRotationTransactionCreateRequestBody,
     ) -> Result<SecurityTransactionContinueRequestBody> {
         let artifact = SecurityRotationLocalCommit {
-            schema: arkret_wire::SchemaId::SECURITY_ROTATION_LOCAL_COMMIT_V1.to_owned(),
+            schema: "ak.schema.security_rotation_local_commit.v1".to_owned(),
             transaction_id: current.transaction_id.clone(),
             transaction_request_digest: current.request_digest.clone(),
             prepared_plan_digest: current.prepared_plan_digest.clone(),
@@ -1044,7 +1044,7 @@ pub async fn security_rotation_runs_worker_steps_to_local_commit() -> Result<()>
     //    rotation.
     let local_commit = |seed: [u8; 32]| -> Result<SecurityTransactionContinueRequestBody> {
         let artifact = SecurityRotationLocalCommit {
-            schema: arkret_wire::SchemaId::SECURITY_ROTATION_LOCAL_COMMIT_V1.to_owned(),
+            schema: "ak.schema.security_rotation_local_commit.v1".to_owned(),
             transaction_id: erased.transaction_id.clone(),
             transaction_request_digest: erased.request_digest.clone(),
             prepared_plan_digest: erased.prepared_plan_digest.clone(),
@@ -2054,18 +2054,18 @@ async fn quorum_delete(
             Ok(HighRiskDeviceQuorumSignature {
                 device_id: DeviceId::new((*device).to_owned())?,
                 proof: PayloadProof {
-                    kind: proof_kind::DETACHED_JWS.to_owned(),
                     verification_method: DidUrl::new(format!("{actor}#{device}"))
                         .map_err(anyhow::Error::msg)?,
-                    payload_digest: digest.clone(),
+                    payload_digest: Some(digest.clone()),
                     created_at: challenge.issued_at,
                     domain: None,
                     audience: None,
                     proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-                    jws: arkret_signatures::sign_ed25519_detached_jws(
+                    signature: None,
+                    jws: Some(arkret_signatures::sign_ed25519_detached_jws(
                         &SigningKey::from_bytes(seed),
                         &canonical,
-                    )?,
+                    )?),
                 },
             })
         })
@@ -2471,17 +2471,17 @@ async fn recovery_unlock_delete(
         &challenge.delete_intent_transcript(Some(reason.as_str())),
     )?;
     let proof = PayloadProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method: recovery_method.clone(),
-        payload_digest: challenge.delete_intent_digest(Some(reason.as_str()))?,
+        payload_digest: Some(challenge.delete_intent_digest(Some(reason.as_str()))?),
         created_at: challenge.issued_at,
         domain: None,
         audience: None,
         proof_purpose: Some(PayloadProofPurpose::IssuerAttestation),
-        jws: arkret_signatures::sign_ed25519_detached_jws(
+        signature: None,
+        jws: Some(arkret_signatures::sign_ed25519_detached_jws(
             &SigningKey::from_bytes(&recovery_seed),
             &canonical,
-        )?,
+        )?),
     };
     let challenge_id = challenge.challenge_id.to_string();
     let body = KeysBackupsDeleteRequestBody {

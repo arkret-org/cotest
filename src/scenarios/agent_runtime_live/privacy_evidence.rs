@@ -19,12 +19,13 @@ fn sign_disclosure(
         .context("controller proof template")?
         .clone();
     disclosure.proofs.clear();
-    proof.payload_digest = disclosure.payload_digest()?;
+    proof.payload_digest = Some(disclosure.payload_digest()?);
     proof.created_at = disclosure.issued_at;
-    proof.jws = arkret_signatures::sign_ed25519_detached_jws(
+    proof.signature = None;
+    proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
         &principal.device_signing_key,
         &disclosure.canonical_proof_binding_bytes(&proof)?,
-    )?;
+    )?);
     disclosure.proofs.push(proof);
     Ok(())
 }
@@ -256,7 +257,8 @@ pub async fn run_agent_requested_scope_privacy_production()
     )?;
     material.disclosure.validate()?;
     ensure!(
-        material.disclosure.proofs[0].payload_digest == material.disclosure.payload_digest()?,
+        material.disclosure.proofs[0].payload_digest.as_ref()
+            == Some(&material.disclosure.payload_digest()?),
         "controller proof does not bind the exact disclosure"
     );
 
@@ -269,8 +271,9 @@ pub async fn run_agent_requested_scope_privacy_production()
     );
 
     let mut bad_digest = material.disclosure.clone();
-    bad_digest.proofs[0].payload_digest =
-        arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).map_err(anyhow::Error::msg)?;
+    bad_digest.proofs[0].payload_digest = Some(
+        arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).map_err(anyhow::Error::msg)?,
+    );
     ensure!(
         bad_digest.validate().is_err(),
         "disclosure with mismatched payload digest passed validation"

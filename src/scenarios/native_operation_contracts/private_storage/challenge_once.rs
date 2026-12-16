@@ -172,13 +172,15 @@ fn delete_request(
         request.reason.as_deref(),
         &authority.recovery_session_id,
     );
-    authority.proof.payload_digest =
-        arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?;
+    authority.proof.payload_digest = Some(arkret_wire::Hash::new(
+        arkret_canonical::canonical_sha256(&transcript)?,
+    )?);
     authority.proof.created_at = challenge.issued_at;
-    authority.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
+    authority.proof.signature = None;
+    authority.proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
         signer,
         &arkret_canonical::canonical_json_bytes(&transcript)?,
-    )?;
+    )?);
     request.validate()?;
     Ok(request)
 }

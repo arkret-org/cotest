@@ -418,8 +418,9 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
     )
     .context("Snapshot must verify under the historical Station key")?;
     let mut tampered = snapshot.clone();
-    tampered.signature.signed_digest =
-        arkret_wire::Hash::new(format!("sha256:{}", "f".repeat(64)))?;
+    tampered.signature.signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
+            .map_err(anyhow::Error::msg)?;
     ensure!(
         arkret_signatures::detached_object::verify_detached_object_signature(
             &tampered.signature,

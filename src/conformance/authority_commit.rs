@@ -241,14 +241,11 @@ fn verify_streams_have_no_global_position(streams: &[DeclaredStream]) -> Result<
 // ── Store-backed execution of the declared streams ──────────────────────────
 
 fn authority_signature(
-    context: DetachedSignatureContext,
+    _context: DetachedSignatureContext,
     did: &str,
 ) -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("{did}#key-1")).map_err(anyhow::Error::msg)?,
-        signed_digest: Hash::new(format!("sha256:{}", "11".repeat(32)))?,
         created_at: fixed_time(0),
         signature: Base64UrlString::new("AQ").map_err(anyhow::Error::msg)?,
     })
@@ -652,15 +649,16 @@ fn verify_event_commit_submission_is_the_only_event_dto() -> Result<()> {
 fn signed_event(mut event: Event) -> Result<Event> {
     let digest = Hash::new(format!("sha256:{}", "22".repeat(32)))?;
     event.producer_proof = Some(arkret_wire::ProducerEventProof {
-        kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
         verification_method: DidUrl::new(format!("{PRODUCER_DID}#key-1"))
             .map_err(anyhow::Error::msg)?,
-        event_digest: digest.clone(),
         created_at: fixed_time(0),
         domain: None,
         audience: None,
         proof_purpose: None,
-        jws: arkret_wire::test_support::structural_only_detached_jws(&digest),
+        signature: None,
+        jws: Some(arkret_wire::test_support::structural_only_detached_jws(
+            &digest,
+        )),
     });
     event
         .validate_for_submit_structural()
@@ -800,8 +798,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     ));
 
     let handoff = RealmAuthorityHandoff {
-        pcr_private_state_digest: None,
-        management_private_state_digest: None,
+        private_state_digest: None,
         mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(Sha256::digest(b"cotest-handoff").into()),
         realm_id: realm_id.clone(),
@@ -813,9 +810,6 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
             &final_stream_heads,
         )?)?,
         snapshot_ref: snapshot.snapshot_id.clone(),
-        historical_signer_facts_digest: Some(
-            arkret_models_collaboration::authority_commit::historical_signer_facts_digest(&[])?,
-        ),
         change_event_ref: change_event.event_id.clone(),
         change_commit_id: change_commit.commit_id.clone(),
         old_authority_signature: authority_signature(
@@ -1059,13 +1053,11 @@ fn verify_handoff(fixture: &Value) -> Result<()> {
 
     let request =
         arkret_models_collaboration::authority_commit::AuthorityRealmAuthorityHandoffRequestBody {
-            management_private_state: None,
-            pcr_private_state: None,
             handoff: authority.handoff.clone(),
             final_stream_heads: authority.final_stream_heads.clone(),
             snapshot: authority.snapshot.clone(),
             authority_bundle: authority.bundle.clone(),
-            historical_signer_facts: Some(Vec::new()),
+            private_state: None,
         };
     request
         .validate_shape()

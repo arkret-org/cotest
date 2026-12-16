@@ -447,8 +447,7 @@ impl World {
         )?;
         let handoff = seal_handoff(
             RealmAuthorityHandoff {
-                pcr_private_state_digest: None,
-                management_private_state_digest: None,
+                private_state_digest: None,
                 mls_admission_floor_at: None,
                 handoff_id: RealmAuthorityHandoffId::from_digest([0x21; 32]),
                 realm_id: realm_id.clone(),
@@ -458,11 +457,6 @@ impl World {
                 to_service_id: core_id(STATION_B)?,
                 final_stream_heads_digest: hash('a')?,
                 snapshot_ref: RealmSnapshotId::from_digest([0x44; 32]),
-                historical_signer_facts_digest: Some(
-                    arkret_models_collaboration::authority_commit::historical_signer_facts_digest(
-                        &[],
-                    )?,
-                ),
                 change_event_ref: change_event.event_id.clone(),
                 change_commit_id: change_commit.commit_id.clone(),
                 old_authority_signature: placeholder_signature(
@@ -738,7 +732,7 @@ fn execute_variant(world: &World, name: &str) -> Result<Value> {
         "proof_event_digest_mismatch" => {
             let mut event = world.foreign_message()?;
             let proof = event.producer_proof.as_mut().context("producer proof")?;
-            proof.event_digest = Hash::new(format!("sha256:{}", "0".repeat(64)))?;
+            proof.created_at += chrono::Duration::seconds(1);
             let commit = world.governance_commit(&event)?;
             replicate(world, &event, &commit)
         }

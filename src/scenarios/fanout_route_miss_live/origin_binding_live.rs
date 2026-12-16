@@ -316,9 +316,9 @@ async fn activate_successor_from_material(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
+    let private_state = serde_json::to_value(&management)?;
     let mut handoff = RealmAuthorityHandoff {
-        pcr_private_state_digest: None,
-        management_private_state_digest: Some(management.digest()?),
+        private_state_digest: Some(arkret_canonical::canonical_sha256(&private_state)?),
         mls_admission_floor_at,
         handoff_id: RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
             change.event_id.as_str().as_bytes(),
@@ -331,7 +331,6 @@ async fn activate_successor_from_material(
         change_event_ref: change.event_id.clone(),
         change_commit_id: changed.commit_id.clone(),
         final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(&heads)?)?,
-        historical_signer_facts_digest: Some(historical_signer_facts_digest(&facts)?),
         snapshot_ref: snapshot.snapshot_id.clone(),
         old_authority_signature: changed.signature.clone(),
         new_authority_acceptance_signature: changed.signature.clone(),
@@ -377,16 +376,14 @@ async fn activate_successor_from_material(
         &new_key,
     )?;
     let activation = AuthorityRealmAuthorityHandoffRequestBody {
-        management_private_state: Some(management.clone()),
-        pcr_private_state: None,
         handoff,
         final_stream_heads: heads,
         snapshot,
         authority_bundle: bundle,
-        historical_signer_facts: Some(facts),
+        private_state: Some(private_state),
     };
     activation.validate_new_handoff()?;
-    activation.validate_imported_signer_facts(&originals)?;
+    activation.validate_imported_signer_facts(&facts, &originals)?;
     drop(store);
     drop(originals);
     // Preserve the incoming deployment identity while importing all private

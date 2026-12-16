@@ -39,13 +39,12 @@ pub(super) async fn run(
     inventory: &ContentRecoveryInventory,
     entry: &ContentRecoveryInventoryEntry,
 ) -> Result<()> {
-    let mut request = Request {
+    let request = Request {
         authorization_event_ref: inventory.authorization_event_ref.clone(),
         inventory_digest: arkret_crypto::content_history::recovery_inventory_digest(inventory)?,
         effective_scope: entry.effective_scope.clone(),
         genesis_event_ref: entry.genesis_event_ref.clone(),
         nonce_base64url: fresh()?,
-        delivery_challenge_base64url: fresh()?,
     };
     let initial = request.clone();
     refuse(client, &initial, "failed_precondition")
@@ -53,7 +52,6 @@ pub(super) async fn run(
         .context("current member at G")?;
     let mut conflicting = initial.clone();
     conflicting.nonce_base64url = fresh()?;
-    conflicting.delivery_challenge_base64url = fresh()?;
     refuse(client, &conflicting, "duplicate_conflict").await?;
 
     let realm = entry.effective_scope.require_realm_id()?;
@@ -77,7 +75,6 @@ pub(super) async fn run(
     refuse(client, &initial, "failed_precondition")
         .await
         .context("retained denial after member loss")?;
-    request.delivery_challenge_base64url = fresh()?;
     let pending_request = request.clone();
     let pending = client
         .sdk()
@@ -108,7 +105,6 @@ pub(super) async fn run(
             .await?
             == pending
     );
-    request.delivery_challenge_base64url = fresh()?;
     let original = client
         .sdk()
         .self_mls_reconcile_recovery_scope(&request)
@@ -132,7 +128,6 @@ pub(super) async fn run(
         )
         .await?;
     successor.station.restart_external_process().await?;
-    request.delivery_challenge_base64url = fresh()?;
     let returned = client
         .sdk()
         .self_mls_reconcile_recovery_scope(&request)
@@ -147,8 +142,6 @@ pub(super) async fn run(
                 == *successor.station.service_id()
             && delivered.delivery_attestation.governance_generation
                 > retired.delivery_attestation.governance_generation
-            && delivered.delivery_attestation.delivery_challenge_base64url
-                == request.delivery_challenge_base64url
     );
     Ok(())
 }

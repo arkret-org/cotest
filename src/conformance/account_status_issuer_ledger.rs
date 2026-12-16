@@ -376,7 +376,7 @@ fn verify_record_identity_and_proof_binding(
             .payload_digest()
             .map_err(|error| anyhow!("{name}: payload digest failed: {error}"))?;
         ensure!(
-            proof.payload_digest == payload_digest,
+            proof.payload_digest.as_ref() == Some(&payload_digest),
             "{name}: the proof does not name the digest of its own core"
         );
         unsigned
@@ -859,14 +859,14 @@ fn head_receipt_proof(
     verification_method: DidUrl,
 ) -> Result<PayloadProof> {
     Ok(PayloadProof {
-        kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
         verification_method,
-        payload_digest: receipt.payload_digest()?,
+        payload_digest: Some(receipt.payload_digest()?),
         created_at: receipt.accepted_at,
         domain: None,
         audience: None,
         proof_purpose: None,
-        jws: "eyJhbGciOiJFZDI1NTE5In0..AA".to_owned(),
+        signature: None,
+        jws: Some("eyJhbGciOiJFZDI1NTE5In0..AA".to_owned()),
     })
 }
 

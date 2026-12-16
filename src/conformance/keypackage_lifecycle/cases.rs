@@ -164,20 +164,14 @@ fn realm_scope() -> Result<ScopeRef> {
 }
 
 fn fixed_signature(
-    context: arkret_wire::DetachedSignatureContext,
+    _context: arkret_wire::DetachedSignatureContext,
     seed: u8,
 ) -> Result<arkret_wire::DetachedObjectSignature> {
     Ok(arkret_wire::DetachedObjectSignature {
-        context,
-        signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         verification_method: arkret_wire::DidUrl::new(
             "did:web:keypackage-suite-station.example#key-1".to_owned(),
         )
         .map_err(|error| anyhow!(error))?,
-        signed_digest: arkret_wire::Hash::new(format!(
-            "sha256:{}",
-            format!("{seed:02x}").repeat(32)
-        ))?,
         created_at: arkret_canonical::parse_timestamp_canonical("2026-09-26T00:00:00.000Z")?,
         signature: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             [seed; 64],

@@ -250,7 +250,7 @@ fn assert_cross_family_theft_is_rejected(
                 continue;
             }
             let mut stolen = proof.clone();
-            stolen.payload_digest = target.payload_digest.clone();
+            stolen.payload_digest = Some(target.payload_digest.clone());
 
             // The digest gate must not be what rejects the theft: the target
             // family has to build its transcript over the stolen proof before
@@ -323,8 +323,11 @@ fn assert_context_alone_decides(
     }
 
     let mut signed = proof;
-    signed.jws = sign_ed25519_detached_jws(signing_key, &forged_bytes)
-        .map_err(|error| anyhow!("sign forged-context transcript: {error}"))?;
+    signed.signature = None;
+    signed.jws = Some(
+        sign_ed25519_detached_jws(signing_key, &forged_bytes)
+            .map_err(|error| anyhow!("sign forged-context transcript: {error}"))?,
+    );
     // Same key, same body digest, same verification_method / created_at /
     // domain / audience: only `context` differs, and only the forged transcript
     // verifies.
