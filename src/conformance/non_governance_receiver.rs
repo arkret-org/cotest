@@ -868,12 +868,9 @@ fn hash(byte: char) -> Result<Hash> {
     ))?)
 }
 
-fn placeholder_signature(context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {
+fn placeholder_signature(_context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: method(STATION_A)?,
-        signed_digest: hash('1')?,
         created_at: DateTime::parse_from_rfc3339(CHAIN_START)?.to_utc(),
         signature: b64u("A".repeat(86))?,
     })

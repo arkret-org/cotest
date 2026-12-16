@@ -170,9 +170,8 @@ fn retain_diagnostic(name: &str, diagnostic: &Value) -> Result<()> {
     }
     Ok(())
 }
-const ACCOUNT_CREATION: [&str; 4] = [
+const ACCOUNT_CREATION: [&str; 3] = [
     "ak.gate.account.exchange.create_handoff.v1",
-    "ak.gate.account.command.issue_identity_binding_challenge.v1",
     "ak.gate.account.command.register.v1",
     "ak.gate.account.read.onboarding.v1",
 ];

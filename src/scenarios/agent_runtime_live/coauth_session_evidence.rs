@@ -1108,27 +1108,28 @@ pub(super) async fn set_accountability_with_source(
         created_at - chrono::Duration::seconds(1),
         None,
         arkret_wire::PayloadProof {
-            kind: "detached_jws".to_owned(),
             verification_method: method.clone(),
-            payload_digest: arkret_wire::Hash::new(arkret_canonical::sha256_digest(b""))
-                .map_err(anyhow::Error::msg)?,
+            payload_digest: None,
             created_at,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
     );
     grant.grant_status = status;
-    grant.proof.payload_digest = grant.payload_digest()?;
+    grant.proof.payload_digest = Some(grant.payload_digest()?);
     let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
         principal.device_signing_key.to_bytes(),
         principal.did.clone(),
         method.clone(),
     );
-    grant.proof.jws = signer
-        .sign_payload(&grant.canonical_proof_binding_bytes()?)?
-        .jws;
+    grant.proof.jws = Some(
+        signer
+            .sign_payload(&grant.canonical_proof_binding_bytes()?)?
+            .jws,
+    );
     let event = super::sign(
         arkret_event_draft::accountability_grant_intent(
             &grant,

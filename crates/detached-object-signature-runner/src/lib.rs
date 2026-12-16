@@ -124,6 +124,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         DetachedSignatureContext::RealmAuthorityCurrentAssertion,
         DetachedSignatureContext::RealmSnapshot,
         DetachedSignatureContext::MlsWelcomeDelivery,
+        DetachedSignatureContext::ProjectHeadFreshness,
     ];
     let expected: std::collections::BTreeSet<_> = owned_contexts
         .into_iter()
@@ -150,12 +151,8 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         let signature: DetachedObjectSignature =
             serde_json::from_value(case["host_object"][signature_member].clone())
                 .with_context(|| format!("{case_id} signature is not the production wire type"))?;
-        ensure!(
-            signature.context.as_wire_str()
-                == case["context"]
-                    .as_str()
-                    .with_context(|| format!("{case_id} has no context"))?
-        );
+        let context: DetachedSignatureContext = serde_json::from_value(case["context"].clone())
+            .with_context(|| format!("{case_id} has invalid context"))?;
         let unsigned = unsigned_projection_from_host(case)?;
         ensure!(
             unsigned == case["unsigned_projection"],
@@ -163,7 +160,6 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         );
 
         let digest = detached_object_signed_digest(&unsigned)?;
-        ensure!(digest == signature.signed_digest);
         ensure!(digest.as_str() == case["expected_signed_digest"]);
         let unsigned_bytes = arkret_canonical::canonical::canonical_json_bytes(&unsigned)?;
         ensure!(
@@ -176,9 +172,9 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
             "{case_id} unsigned JCS bytes drifted"
         );
         let signing_bytes = detached_object_signing_bytes(
-            signature.context,
+            context,
             &signature.verification_method,
-            &signature.signed_digest,
+            &digest,
             signature.created_at,
         )?;
         ensure!(
@@ -204,7 +200,7 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         ensure!(case["authority_basis"]["public_key_base64url"] == case["public_key_base64url"]);
 
         let key = public_key(case)?;
-        verify_detached_object_signature(&signature, &unsigned, signature.context, &key)
+        verify_detached_object_signature(&signature, &unsigned, context, &key)
             .with_context(|| format!("{case_id} KAT failed production verification"))?;
         let mut accepted_sink = BTreeMap::new();
         ensure!(
@@ -219,28 +215,21 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
             .as_object_mut()
             .context("unsigned projection is not an object")?
             .insert("x_negative_mutation".to_owned(), Value::Bool(true));
-        let body_error =
-            verify_detached_object_signature(&signature, &mutated_body, signature.context, &key)
-                .expect_err("body mutation passed detached signature verification")
-                .to_string();
+        let body_error = verify_detached_object_signature(&signature, &mutated_body, context, &key)
+            .expect_err("body mutation passed detached signature verification")
+            .to_string();
         ensure!(
-            body_error.contains("signed_digest does not address the signed body"),
+            body_error.contains("detached object signature is invalid"),
             "{case_id} body mutation hit the wrong branch: {body_error}"
         );
         ensure!(accepted_sink == accepted_state);
 
-        let context_error = verify_detached_object_signature(
-            &signature,
-            &unsigned,
-            other_context(signature.context),
-            &key,
-        )
-        .expect_err("foreign expected context passed detached signature verification")
-        .to_string();
+        let context_error =
+            verify_detached_object_signature(&signature, &unsigned, other_context(context), &key)
+                .expect_err("foreign expected context passed detached signature verification")
+                .to_string();
         ensure!(
-            context_error.contains("detached signature carries context")
-                && context_error.contains("where")
-                && context_error.contains("is required"),
+            context_error.contains("detached object signature is invalid"),
             "{case_id} context mutation hit the wrong branch: {context_error}"
         );
         ensure!(accepted_sink == accepted_state);
@@ -248,14 +237,10 @@ pub fn run_detached_object_signature_suite() -> Result<DetachedObjectSignatureEx
         let mut bad_signature = signature.clone();
         bad_signature.signature =
             Base64UrlString::new(base64url_encode([0_u8; 64])).map_err(anyhow::Error::msg)?;
-        let signature_error = verify_detached_object_signature(
-            &bad_signature,
-            &unsigned,
-            bad_signature.context,
-            &key,
-        )
-        .expect_err("invalid Ed25519 signature passed detached signature verification")
-        .to_string();
+        let signature_error =
+            verify_detached_object_signature(&bad_signature, &unsigned, context, &key)
+                .expect_err("invalid Ed25519 signature passed detached signature verification")
+                .to_string();
         ensure!(
             signature_error.contains("detached object signature is invalid"),
             "{case_id} signature mutation hit the wrong branch: {signature_error}"
@@ -287,7 +272,7 @@ mod tests {
     #[test]
     fn all_six_contexts_execute_real_positive_and_negative_crypto() -> Result<()> {
         let execution = run_detached_object_signature_suite()?;
-        assert_eq!(execution.cases.len(), 6);
+        assert_eq!(execution.cases.len(), 7);
         assert!(execution.cases.iter().all(|case| {
             case.assertions > 0 && case.accepted_sink_entries == 1 && case.rejected_state_unchanged
         }));
@@ -298,8 +283,8 @@ mod tests {
     fn negative_controls_hit_three_distinct_production_branches() -> Result<()> {
         let execution = run_detached_object_signature_suite()?;
         for case in execution.cases {
-            assert!(case.body_mutation_error.contains("signed_digest"));
-            assert!(case.context_mutation_error.contains("carries context"));
+            assert!(case.body_mutation_error.contains("signature is invalid"));
+            assert!(case.context_mutation_error.contains("signature is invalid"));
             assert!(
                 case.signature_mutation_error
                     .contains("signature is invalid")

@@ -163,11 +163,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         paired.device_id == device_id
             && paired.authorized_event_ref == approval.authorize_event.event.event_id
     );
-    let accepted = accepted_full_view(
-        &deployment.controller,
-        &paired.authorized_event_ref,
-    )
-    .await?;
+    let accepted = accepted_full_view(&deployment.controller, &paired.authorized_event_ref).await?;
     ensure!(accepted.event == approval.authorize_event.event);
 
     let authorization = provisioning::authorize_with_current_account(

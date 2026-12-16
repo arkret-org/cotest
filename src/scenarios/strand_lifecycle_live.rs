@@ -39,7 +39,6 @@ async fn value(
     for entry in snapshot.current_state_entries {
         if let CurrentState::Value {
             selector: CurrentSelector::Strand { strand_id },
-            source_stream_ref,
             revision,
             value,
         } = entry
@@ -50,8 +49,7 @@ async fn value(
             if let Some(commit) = commit {
                 ensure!(
                     revision.commit_id == commit.commit_id
-                        && revision.stream_position == commit.stream_position
-                        && source_stream_ref == commit.stream_ref,
+                        && revision.stream_position == commit.stream_position,
                     "snapshot Strand revision differs from actual accepted Commit"
                 );
             }

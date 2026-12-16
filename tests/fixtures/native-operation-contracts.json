@@ -112,10 +112,6 @@
       "native_case": "applet_managed_configuration"
     },
     {
-      "operation_id": "ak.edge.applet.managed_actor.command.author.v1",
-      "native_case": "applet_managed_configuration"
-    },
-    {
       "operation_id": "ak.edge.push.command.apply_registration.v1",
       "native_case": "push_gateway"
     },
@@ -130,14 +126,6 @@
     {
       "operation_id": "ak.gate.account.command.finalize_device_pairing.v1",
       "native_case": "account_device_pairing"
-    },
-    {
-      "operation_id": "ak.gate.account.command.issue_did_binding_challenge.v1",
-      "native_case": "identity_reservations"
-    },
-    {
-      "operation_id": "ak.gate.account.command.issue_identity_binding_challenge.v1",
-      "native_case": "account_identity_creation"
     },
     {
       "operation_id": "ak.gate.account.command.issue_recovery_completion_grant.v1",
@@ -320,10 +308,6 @@
       "native_case": "service_registrations"
     },
     {
-      "operation_id": "ak.self.account.command.revoke_cursor.v1",
-      "native_case": "account_private_storage"
-    },
-    {
       "operation_id": "ak.self.actor_private_events.command.submit.v1",
       "native_case": "account_private_storage"
     },
@@ -414,18 +398,6 @@
     {
       "operation_id": "ak.self.applet.authority.read.material.v1",
       "native_case": "applet_installations"
-    },
-    {
-      "operation_id": "ak.self.management_review.command.request.v1",
-      "native_case": null
-    },
-    {
-      "operation_id": "ak.self.management_review.command.decide.v1",
-      "native_case": null
-    },
-    {
-      "operation_id": "ak.self.management_review.read.status.v1",
-      "native_case": null
     },
     {
       "operation_id": "ak.self.call.invitation.command.send.v1",

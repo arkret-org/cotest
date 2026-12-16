@@ -1110,19 +1110,19 @@ fn requested_scope_disclosure(
         proofs: Vec::new(),
     };
     let mut proof = arkret_wire::PayloadProof {
-        kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
         verification_method: signing_method,
-        payload_digest: disclosure.payload_digest()?,
+        payload_digest: Some(disclosure.payload_digest()?),
         created_at: issued_at,
         domain: None,
         audience: None,
         proof_purpose: None,
-        jws: String::new(),
+        signature: None,
+        jws: None,
     };
-    proof.jws = arkret_signatures::sign_ed25519_detached_jws(
+    proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
         &SigningKey::from_bytes(&signing_seed),
         &disclosure.canonical_proof_binding_bytes(&proof)?,
-    )?;
+    )?);
     disclosure.proofs.push(proof);
     disclosure.validate()?;
     Ok(disclosure)
@@ -2114,10 +2114,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         keypackage_claim_ref: add.welcome.keypackage_claim_ref.clone(),
         ciphertext_base64url: add.welcome.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: controller_method.clone(),
-            signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             created_at: Utc::now(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned())
                 .map_err(anyhow::Error::msg)?,
@@ -2497,8 +2494,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         receipt.consumed_at,
     )
     .map_err(anyhow::Error::msg)?;
-    let receipt_method =
-        DidUrl::new(receipt.signature.kid.as_str()).map_err(anyhow::Error::msg)?;
+    let receipt_method = DidUrl::new(receipt.signature.kid.as_str()).map_err(anyhow::Error::msg)?;
     arkret_identity::validate_verification_method_relationship(
         &service_document,
         &receipt_method,

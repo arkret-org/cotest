@@ -6,23 +6,18 @@ use arkret_crypto::backup::{
     KeyBackupAuthorizationBinding, build_key_backup_envelope, decrypt_key_backup_envelope,
     derive_vault_kek,
 };
-use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeParameters;
 use arkret_models_crypto::*;
-use arkret_models_identity::account::{AccountCursorRevokeRequestBody, CursorRevokeScope};
-use arkret_wire::{
-    ActorId, Base64UrlString, DidUrl, PayloadProof, PayloadProofPurpose, ReasonCode,
-};
+use arkret_wire::{ActorId, Base64UrlString, DidUrl, PayloadProof, PayloadProofPurpose};
 use ed25519_dalek::Signer as _;
 
 use super::*;
 use crate::harness::{CanonicalJsonBody as _, expect_json, expect_response};
 
-const SCOPE: [&str; 6] = [
+const SCOPE: [&str; 5] = [
     "ak.self.keys.backups.command.issue_unlock_challenge.v1",
     "ak.self.keys.backups.command.unlock.v1",
     "ak.self.keys.backups.command.issue_delete_challenge.v1",
     "ak.self.keys.backups.command.delete.v1",
-    "ak.self.account.command.revoke_cursor.v1",
     "ak.self.actor_private_events.command.submit.v1",
 ];
 
@@ -178,8 +173,8 @@ pub(super) async fn run() -> Result<()> {
         let trusted_transcript = trusted_challenge.delete_intent_transcript_for_trusted_recovery_service(None, &recovery_session.recovery_session_id);
         let trusted_canonical = arkret_canonical::canonical_json_bytes(&trusted_transcript)?;
         let trusted_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&trusted_transcript)?)?;
-        let trusted_proof=PayloadProof { kind:arkret_wire::proof_kind::DETACHED_JWS.into(),verification_method:trusted_method,payload_digest:trusted_digest,created_at:trusted_challenge.issued_at,domain:None,audience:None,proof_purpose:Some(PayloadProofPurpose::IssuerAttestation),
-            jws:arkret_signatures::sign_ed25519_detached_jws(&fixture.server.federation_signing_key()?,&trusted_canonical)? };
+        let trusted_proof=PayloadProof { verification_method:trusted_method,payload_digest:Some(trusted_digest),created_at:trusted_challenge.issued_at,domain:None,audience:None,proof_purpose:Some(PayloadProofPurpose::IssuerAttestation),signature:None,
+            jws:Some(arkret_signatures::sign_ed25519_detached_jws(&fixture.server.federation_signing_key()?,&trusted_canonical)?) };
         let trusted_request=KeysBackupsDeleteRequestBody { request_id:trusted_challenge.request_id.clone(),challenge_id:trusted_challenge.challenge_id.clone(),proof:HighRiskAuthorityProof::TrustedRecoveryService(HighRiskTrustedRecoveryServiceProofBody { kind:TrustedRecoveryServiceProofKind::TrustedRecoveryService,service_id:fixture.server.service_id().clone(),recovery_session_id:recovery_session.recovery_session_id.clone(),proof:trusted_proof }),reason:None };
         let mut wrong_service=trusted_request.clone();
         if let HighRiskAuthorityProof::TrustedRecoveryService(body)=&mut wrong_service.proof { body.service_id=deployment.account.principal_id.clone(); }
@@ -190,13 +185,6 @@ pub(super) async fn run() -> Result<()> {
         let trusted_key=format!("{}:{}:{}",SCOPE[3],trusted_envelope.backup_id,trusted_request.request_id);
         let trusted_original=delete_footprint(&database,trusted_envelope.backup_id.as_str(),trusted_challenge.challenge_id.as_str(),&trusted_key).await?;
         ensure!(accepted_delete["backups"].as_array().is_some_and(Vec::is_empty), "native delete did not remove the accepted envelope");
-        let cursor=client.sdk().account_subscribe_batch(&AccountSubscribeParameters { catchup:Some(true),..Default::default() }).await?.cursor;
-        let revoke=AccountCursorRevokeRequestBody { cursor:cursor.clone(),reason_code:ReasonCode::from_wire("user_requested"),revoke_scope:CursorRevokeScope::ThisCursor };
-        let revoked=expect_json(client.post("/_arkret/self/account/cursor/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
-        let replay=expect_json(client.post("/_arkret/self/account/cursor/revoke").json(&revoke),reqwest::StatusCode::OK).await?;
-        ensure!(revoked==replay,"cursor revoke replay changed the durable original");
-        let error=client.sdk().account_subscribe_batch(&AccountSubscribeParameters { after:Some(cursor.clone()),catchup:Some(true),..Default::default() }).await.expect_err("revoked cursor was accepted");
-        ensure!(error.error_code()==Some(arkret_wire::ErrorCode::CursorRevoked),"cursor refusal did not reach its actual revocation fence");
         let id=deletion_envelope.backup_id.to_string();
         let challenge_id=delete_challenge.challenge_id.to_string();
         let after=tokio::task::spawn_blocking(move || -> Result<Value> {
@@ -204,17 +192,16 @@ pub(super) async fn run() -> Result<()> {
             let raw_id=id.strip_prefix("ak:backup:").context("backup id prefix")?;
             let remaining:i64=db.query_one("SELECT count(*) FROM key_backups WHERE id::text=$1",&[&raw_id])?.get(0);
             let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_id=$1",&[&challenge_id])?.get(0);
-            let revocations=db.query("SELECT to_jsonb(r) FROM sync_cursor_revocations r",&[])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
-            Ok(json!({"backup_count":remaining,"delete_challenge":challenge,"cursor_revocations":revocations}))
+            Ok(json!({"backup_count":remaining,"delete_challenge":challenge}))
         }).await??;
-        ensure!(after["backup_count"]==0 && after["delete_challenge"]["consumed_at"].is_string() && after["cursor_revocations"].as_array().is_some_and(|rows|rows.len()==1), "native delete or cursor side effect is missing");
+        ensure!(after["backup_count"]==0 && after["delete_challenge"]["consumed_at"].is_string(), "native delete side effect is missing");
         let combo_envelope=seal(arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?)?;
         let combo_delete_signer=ed25519_dalek::SigningKey::from_bytes(&recovery_authority.seed);
         let challenge_once=crate::harness::heap_future(|| challenge_once::run(
             &mut fixture.server,client,&envelope,&combo_envelope,&delete_request,
             &combo_delete_signer,
         )).await?;
-        Ok::<_,anyhow::Error>(json!({"private_route":private_route,"envelope":envelope,"deletion_envelope":deletion_envelope,"accepted_pointer":accepted_pointer,"recovery_policy":policy,"recovery_session":recovery_session,"unlocked":unlocked,"unlock_challenge":challenge,"delete_challenge":delete_challenge,"delete_request":delete_request,"deleted":deleted,"trusted_envelope":trusted_envelope,"trusted_request":trusted_request,"trusted_deleted":trusted_deleted,"trusted_original":trusted_original,"delete_replay":delete_replay,"sdk_delete_replay_verified":true,"accepted_delete":accepted_delete,"rollback_probe":{"status":refused_status.as_u16(),"response":refused_body,"before":rollback_before,"after":rollback_after},"cursor":cursor,"revoke_request":revoke,"revoked":revoked,"before":before,"after":after,"challenge_once":challenge_once,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"private_route":private_route,"envelope":envelope,"deletion_envelope":deletion_envelope,"accepted_pointer":accepted_pointer,"recovery_policy":policy,"recovery_session":recovery_session,"unlocked":unlocked,"unlock_challenge":challenge,"delete_challenge":delete_challenge,"delete_request":delete_request,"deleted":deleted,"trusted_envelope":trusted_envelope,"trusted_request":trusted_request,"trusted_deleted":trusted_deleted,"trusted_original":trusted_original,"delete_replay":delete_replay,"sdk_delete_replay_verified":true,"accepted_delete":accepted_delete,"rollback_probe":{"status":refused_status.as_u16(),"response":refused_body,"before":rollback_before,"after":rollback_after},"before":before,"after":after,"challenge_once":challenge_once,"processes":[deployment.coauth.server.native_process_identity()?,fixture.server.native_process_identity()?]}))
     }).await;
     retain_attempt("account-private-storage", &observations)?;
     let mut artifact = result?;

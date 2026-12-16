@@ -125,7 +125,6 @@
       ],
       "source_refs": [
         "cotest/src/conformance/named_suite_audit.rs",
-        "cotest/src/scenarios/cursor_revocation_live.rs",
         "coland/crates/http/src/routing/events/sync/websocket.rs"
       ],
       "tests": [
@@ -188,72 +187,6 @@
           "symbol": "canonical_federation_cases_use_real_ingress_and_current_origin_binding",
           "kind": "live",
           "covers": "正式生产子集4/5；binding移除仍缺，complete显式拒绝"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "same_device_sessions_remain_distinct_across_durable_cursor_revocation",
-          "kind": "live",
-          "covers": "同设备不同session、重复撤销不续期、新句柄覆盖及独立重启零写拒绝"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "a_revoked_waiting_http_continuation_never_publishes_or_advances",
-          "kind": "live",
-          "covers": "真实HTTP等待中撤销；fresh read cursor_revoked及完整句柄/业务/ACK零推进"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "a_revoked_waiting_websocket_preserves_the_canonical_cursor_error",
-          "kind": "live",
-          "covers": "真实WS等待中撤销正式cursor_revoked及channel关闭零推进"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "queued_account_frames_recheck_revocation_at_physical_websocket_output",
-          "kind": "live",
-          "covers": "真实排队Account frame正对照原字节与撤销后物理输出拒绝"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "cursor_revocation_is_visible_between_two_processes_sharing_one_durable_issuer",
-          "kind": "live",
-          "covers": "两个OS进程共享耐久issuer/PG/加密keystore；跨进程组撤销及独立重启"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "concurrent_issuance_cannot_install_a_cut_after_its_input_was_revoked",
-          "kind": "live",
-          "covers": "真实PG INSERT阻塞与完成this_cursor撤销；正式cursor_revoked及handle/retention/业务/ACK原子回滚"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "completed_revocation_remains_visible_under_a_repeatable_read_database_default",
-          "kind": "live",
-          "covers": "独立数据库默认repeatable-read、新OS进程与完成撤销可见性；完整拒绝零推进"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "old_realm_pages_keep_their_original_snapshot_and_independent_revocation_identity",
-          "kind": "live",
-          "covers": "真实Realm-list旧页冻结窗口/原句柄不变；单页撤销隔离与完整零副作用"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "legal_wire_expiry_precedes_unknown_binding_and_revocation_without_state_changes",
-          "kind": "live",
-          "covers": "合法wire到期优先未知/撤销/不同绑定；read/revoke八次正式拒绝零写"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "realm_list_issuance_cannot_install_a_page_after_its_input_was_revoked",
-          "kind": "live",
-          "covers": "真实续页INSERT等待与完成原页撤销；拒绝时完整handle/retention/业务/ACK回滚"
-        },
-        {
-          "path": "cotest/tests/cursor_revocation_live.rs",
-          "symbol": "immutable_cursor_issuance_lookup_and_gc_costs_are_measured_on_real_postgres",
-          "kind": "live",
-          "covers": "同SUT单/八并发真实续页、签发行数/空间、PG查表/GC成本；原进度/期限/撤销身份保持"
         },
         {
           "path": "cotest/tests/agent_pairing_expiry_live.rs",
@@ -325,28 +258,6 @@
         "**CD-S3 交付等价。** 合法Human/Agent读取以及controller撤权、membership变化、过期、会话替换、输出替换、取消、连接错误均保持现行合同；撤权与交付竞态、空输出和异常退出无泄漏、无guard/连接遗留。",
         "**CD-S4 成本与默认栈。** 对同一输入记录重构前后查询次数、future尺寸、锁持有与默认栈运行结果；本任务新增嵌套无栈溢出，不以增大测试栈或省略门禁验收。已存在的业务首红交原唯一owner，未闭合前不能声称对应路径通过。",
         "**CD-S5 统一收尾。** 受影响库/HTTP与真实PG回归在最终源码运行；复核差异仅为内部编排，wire/签名原像/错误码/授权时效不变，旧副本零真实caller后清理归档。"
-      ]
-    },
-    {
-      "task": "2026-10-15-2312-management-review-typed-pins.md",
-      "criteria_count": 4,
-      "criteria_sha256": "5fce40a4f51461023a4c1094cb7e178804a14baa48e3562aab404e5b752609c0",
-      "spec_refs": [],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/2026-10-15-2312-management-review-typed-pins.md",
-        "coland/Cargo.toml",
-        "arkret-rust-sdk/Cargo.toml",
-        "coland/crates/storage-postgres/src/agent_management_review.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Map every approval pin to its source, signature coverage and invalidation condition before changing its storage representation."
-      ],
-      "remaining_scenarios": [
-        "**MP-S1 字段依据。** 清单覆盖原Event/target digest、controller/agent join、ownership、Policy/interaction revision、producer/administrator current及实际参与资格；保留每项来源、缺失拒绝与变化失效规则。",
-        "**MP-S2 显式内部结构。** 以显式查询列和有类型的pins替代SQL整行镜像；相关语义变化仍使审批失效。仅剔除经规范和真实caller证明无授权作用的列，不能为了减少JSON使旧审批适用于新政策或主人rejoin。",
-        "**MP-S3 外部等价。** request/target digest、签名原像、nonce/expiry、票资格、quorum、consume和exact replay合同不变；有签名覆盖或规范要求的pins不能改投影。若无法证明内部表示等价，先保留该表示，不在本任务裁决协议变更。",
-        "**MP-S4 正反与删除。** 真实PG覆盖Policy/ownership/membership/interaction/administrator变化、批准后撤权、异digest、并发consume与重启；另证明无关存储列不进入身份。删除旧整行构造/比较及专属无用helper，未知来源继续失败关闭。"
       ]
     },
     {

@@ -148,11 +148,13 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
     let producer: ContentEndpoint = serde_json::from_value(case["producer"].clone())?;
     event.verify_event_id_matches_content_with_digest_suite(DigestSuite::Sha256)?;
     event.verify_producer_proof_self_consistency(DigestSuite::Sha256)?;
+    let event_digest =
+        arkret_wire::Hash::new(event.event_digest_with_digest_suite(DigestSuite::Sha256)?)?;
     let proof = event
         .producer_proof
         .as_ref()
         .context("real producer proof")?;
-    let binding = proof.canonical_binding_bytes(&event.actor_id)?;
+    let binding = proof.canonical_binding_bytes(&event_digest, &event.actor_id)?;
     ensure!(
         hex::encode(&binding) == case["producer_binding_hex"],
         "independent producer transcript"
@@ -160,11 +162,8 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
     let public: [u8; 32] = bytes(&case["producer"]["signature_key_base64url"])?
         .try_into()
         .map_err(|_| anyhow::anyhow!("producer key width"))?;
-    let signature = proof
-        .jws
-        .split_once("..")
-        .context("detached producer JWS")?
-        .1;
+    let jws = proof.effective_detached_jws()?;
+    let signature = jws.split_once("..").context("detached producer JWS")?.1;
     VerifyingKey::from_bytes(&public)?.verify_strict(
         &binding,
         &Signature::from_slice(&base64url_decode(signature)?)?,

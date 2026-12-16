@@ -1938,9 +1938,8 @@ async fn exercise_sidecar(
         ensure!(
             known.current_state_entries.iter().any(|row| matches!(row,
                 arkret_wire::CurrentState::Value {
-                    selector: arkret_wire::CurrentSelector::Strand { strand_id },
-                    source_stream_ref: arkret_wire::StreamRef::Realm { realm_id }, ..
-                } if strand_id == &strand && realm_id == &realm
+                    selector: arkret_wire::CurrentSelector::Strand { strand_id }, ..
+                } if strand_id == &strand
             )),
             "the owner's G snapshot must actually identify the ordinary project Strand"
         );

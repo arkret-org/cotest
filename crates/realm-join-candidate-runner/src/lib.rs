@@ -579,12 +579,9 @@ fn hash(byte: char) -> Result<Hash> {
     ))?)
 }
 
-fn placeholder_signature(context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {
+fn placeholder_signature(_context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: method(STATION_A)?,
-        signed_digest: hash('1')?,
         created_at: issued_at(),
         signature: Base64UrlString::new("A".repeat(86)).map_err(anyhow::Error::msg)?,
     })
@@ -766,8 +763,7 @@ fn signed_chain() -> Result<SignedChain> {
     )?;
     let handoff = seal_handoff(
         RealmAuthorityHandoff {
-            pcr_private_state_digest: None,
-            management_private_state_digest: None,
+            private_state_digest: None,
             mls_admission_floor_at: None,
             handoff_id: RealmAuthorityHandoffId::from_digest([0x21; 32]),
             realm_id: realm_id(),
@@ -777,9 +773,6 @@ fn signed_chain() -> Result<SignedChain> {
             to_service_id: core_id(STATION_B)?,
             final_stream_heads_digest: hash('a')?,
             snapshot_ref: RealmSnapshotId::from_digest([0x44; 32]),
-            historical_signer_facts_digest: Some(
-                arkret_models_collaboration::authority_commit::historical_signer_facts_digest(&[])?,
-            ),
             change_event_ref: change_event.event_id.clone(),
             change_commit_id: change_commit.commit_id.clone(),
             old_authority_signature: placeholder_signature(

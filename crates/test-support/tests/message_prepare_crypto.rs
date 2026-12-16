@@ -28,12 +28,9 @@ const REALM: &str = "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT";
 /// `CommittedEventFullView` and `MlsWelcomeDelivery` validate the signature *shape* and its
 /// domain context; the cryptographic check belongs to the accepting service and
 /// is exercised live, so this composition test carries a well-formed carrier.
-fn detached(context: DetachedSignatureContext) -> DetachedObjectSignature {
+fn detached(_context: DetachedSignatureContext) -> DetachedObjectSignature {
     DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("did:web:station.example#{STATION}")).unwrap(),
-        signed_digest: Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap(),
         created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
         signature: Base64UrlString::new("c2lnbmF0dXJl").unwrap(),
     }

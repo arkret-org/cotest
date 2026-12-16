@@ -110,17 +110,14 @@ fn mls_current(
 ) -> Result<MlsGroupValue> {
     let mut rows = snapshot.current_state_entries.iter().filter_map(|row| {
         let CurrentState::Value {
-            selector,
-            value,
-            source_stream_ref,
-            ..
+            selector, value, ..
         } = row;
         matches!(selector, CurrentSelector::MlsGroup { scope_ref } if scope_ref==scope)
-            .then_some((source_stream_ref, value))
+            .then_some(value)
     });
-    let (stream, value) = rows.next().context("native MLS current absent")?;
+    let value = rows.next().context("native MLS current absent")?;
     ensure!(
-        rows.next().is_none() && stream == &arkret_wire::StreamRef::from_scope(scope, None)?,
+        rows.next().is_none(),
         "native MLS current is duplicate or foreign"
     );
     Ok(garth::current_ingest::closed_current_value(

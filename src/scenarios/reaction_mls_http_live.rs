@@ -133,19 +133,13 @@ async fn snapshot(member: &Member, realm: &RealmId) -> Result<RealmStateSnapshot
 fn current_group(snapshot: &RealmStateSnapshot, scope: &ScopeRef) -> Result<MlsGroupValue> {
     let mut rows = snapshot.current_state_entries.iter().filter_map(|row| {
         let CurrentState::Value {
-            selector,
-            value,
-            source_stream_ref,
-            ..
+            selector, value, ..
         } = row;
         matches!(selector, CurrentSelector::MlsGroup { scope_ref } if scope_ref==scope)
-            .then_some((value, source_stream_ref))
+            .then_some(value)
     });
-    let (value, stream) = rows.next().context("actual current MLS group absent")?;
-    ensure!(
-        rows.next().is_none() && stream.scope_ref() == *scope,
-        "duplicate/foreign MLS current"
-    );
+    let value = rows.next().context("actual current MLS group absent")?;
+    ensure!(rows.next().is_none(), "duplicate/foreign MLS current");
     Ok(garth::current_ingest::closed_current_value(
         value,
         "mls_group",
@@ -157,21 +151,24 @@ fn reactions(
     target: &EventId,
 ) -> Result<MessageReactionsCurrentValue> {
     let mut rows = snapshot.current_state_entries.iter().filter_map(|row| {
-        let CurrentState::Value { selector, value, source_stream_ref, revision } = row;
+        let CurrentState::Value { selector, value, revision } = row;
         matches!(selector, CurrentSelector::MessageReactions { target_ref } if target_ref == arkret_wire::MessageId::from_event_id(target).as_str())
-            .then_some((value, source_stream_ref, revision))
+            .then_some((value, revision))
     });
-    let (value, stream, revision) = rows.next().context("actual Reaction current absent")?;
+    let (value, revision) = rows.next().context("actual Reaction current absent")?;
     ensure!(rows.next().is_none(), "duplicate Reaction current");
     let set: MessageReactionsCurrentValue = serde_json::from_value(value.clone())?;
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: snapshot.realm_id.clone(),
+    };
     let head = snapshot
         .visible_stream_heads
         .iter()
-        .find(|head| &head.stream_ref == stream)
+        .find(|head| head.stream_ref == stream)
         .context("Reaction current stream head absent")?;
     set.validate_installation(
         arkret_wire::MessageId::from_event_id(target).as_ref(),
-        stream,
+        &stream,
         revision,
         head,
         None,

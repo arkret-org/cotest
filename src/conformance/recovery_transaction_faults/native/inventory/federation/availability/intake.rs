@@ -207,23 +207,23 @@ impl<'a> EntryGate<'a> {
             "created_at":arkret_canonical::format_timestamp_canonical(created_at),"issuer_id":self.station.service_id(),"claims":["member"],"proofs":[]
         }))?;
         let mut proof = arkret_wire::PayloadProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: arkret_wire::DidUrl::new(format!(
                 "{}#station-signing",
                 self.station.service_did()
             ))
             .map_err(anyhow::Error::msg)?,
-            payload_digest: claim.payload_digest()?,
+            payload_digest: Some(claim.payload_digest()?),
             created_at,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         };
-        proof.jws = arkret_signatures::sign_ed25519_detached_jws(
+        proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
             &self.station.federation_signing_key()?,
             &arkret_canonical::canonical_json_bytes(&claim.proof_binding_object(&proof)?)?,
-        )?;
+        )?);
         claim.proofs.push(proof);
         let mut payload = serde_json::to_value(original.payload)?;
         payload["gate_proofs"] = json!([claim]);

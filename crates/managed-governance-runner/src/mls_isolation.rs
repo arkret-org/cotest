@@ -38,12 +38,9 @@ fn scope() -> ScopeRef {
     }
 }
 
-fn signature(context: DetachedSignatureContext) -> DetachedObjectSignature {
+fn signature(_context: DetachedSignatureContext) -> DetachedObjectSignature {
     DetachedObjectSignature {
-        context,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new("did:web:station.example#authority").unwrap(),
-        signed_digest: Hash::new(format!("sha256:{}", "3".repeat(64))).unwrap(),
         created_at: chrono::Utc::now(),
         signature: arkret_wire::Base64UrlString::new("c2lnbmF0dXJl".to_owned()).unwrap(),
     }

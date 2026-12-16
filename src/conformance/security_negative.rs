@@ -306,18 +306,20 @@ mod tests {
         let canonical = canonical_event_payload_bytes(event).unwrap();
         let actor_id: arkret_wire::ActorId =
             serde_json::from_value(event["actor_id"].clone()).unwrap();
+        let event_digest = Hash::new(sha256_prefixed(&canonical)).unwrap();
         let mut proof = ProducerEventProof {
-            kind: proof_kind::DETACHED_JWS.to_owned(),
             verification_method: crate::fixture_did_url("did:web:alice.example#device"),
-            event_digest: Hash::new(sha256_prefixed(&canonical)).unwrap(),
             created_at: Utc.with_ymd_and_hms(2026, 5, 2, 0, 0, 0).unwrap(),
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         };
-        let binding_bytes = proof.canonical_binding_bytes(&actor_id).unwrap();
-        proof.jws = sign_ed25519_detached_jws(signing_key, &binding_bytes).unwrap();
+        let binding_bytes = proof
+            .canonical_binding_bytes(&event_digest, &actor_id)
+            .unwrap();
+        proof.jws = Some(sign_ed25519_detached_jws(signing_key, &binding_bytes).unwrap());
         proof
     }
 

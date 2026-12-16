@@ -54,7 +54,7 @@ pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
     let failed = serde_json::json!({
         "supported_profiles": ["ak.profile.core_event_store.v1"],
         "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ]),
         "supported_event_kinds": [
             "ak.space.create",
@@ -89,7 +89,7 @@ pub fn profile_claim_gate_negative_claims_fail_closed() -> Result<()> {
     let missing_required_fixture = serde_json::json!({
         "supported_profiles": ["ak.vector_group.capability.v1"],
         "supported_operation_bundles": operation_bundles(&[
-            "ak.operation_bundle.station.http_core_current.v1"
+            "ak.operation_bundle.station.http_core_active.v1"
         ]),
         "verified_fixtures": [],
     });

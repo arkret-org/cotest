@@ -439,10 +439,7 @@ impl World {
             ))
             .map_err(anyhow::Error::msg)?,
             producer_proof: arkret_wire::DetachedObjectSignature {
-                context: DetachedSignatureContext::MlsWelcomeDelivery,
-                signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
                 verification_method: self.alice_method.clone(),
-                signed_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
                 created_at: self.created_at()?,
                 signature: Base64UrlString::new("AA").map_err(anyhow::Error::msg)?,
             },

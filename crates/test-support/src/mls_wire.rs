@@ -470,10 +470,7 @@ pub fn mls_welcome_delivery(input: Value) -> Result<Value> {
         ciphertext_base64url: input.welcome.ciphertext_base64url,
         // Replaced below: the proof signs the projection without itself.
         producer_proof: arkret_wire::DetachedObjectSignature {
-            context: DetachedSignatureContext::MlsWelcomeDelivery,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: method.clone(),
-            signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
             created_at: chrono::Utc::now(),
             signature: Base64UrlString::new("AA".to_owned()).map_err(anyhow::Error::msg)?,
         },

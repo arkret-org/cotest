@@ -1883,7 +1883,6 @@ async fn read_complete_roster(
             for row in &snapshot.current_state_entries {
                 let arkret_wire::CurrentState::Value {
                     selector: arkret_wire::CurrentSelector::CallRoster { call_id },
-                    source_stream_ref,
                     revision,
                     value,
                 } = row
@@ -1895,11 +1894,7 @@ async fn read_complete_roster(
                 }
                 let current: arkret_models_collaboration::events_payloads::call::CallRosterCurrentValue =
                     serde_json::from_value(value.clone())?;
-                ensure!(
-                    source_stream_ref == &stream,
-                    "roster belongs to another stream"
-                );
-                current.validate_for_axis(source_stream_ref, revision)?;
+                current.validate_for_axis(&stream, revision)?;
                 if &current.last_source.source_commit.event_ref == expected_source {
                     arkret::verify_call_roster_bindings(&stream.scope_ref(), call, &current)?;
                     ensure!(

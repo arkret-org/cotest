@@ -116,7 +116,6 @@ pub(super) async fn scope_policy_acceptance(
         let rows = verified_policy_rows(ctx.source, ctx.holder, realm).await?;
         let [
             arkret_wire::CurrentState::Value {
-                source_stream_ref,
                 revision,
                 value: accepted,
                 ..
@@ -126,11 +125,7 @@ pub(super) async fn scope_policy_acceptance(
             anyhow::bail!("expected one receipt policy for the Realm");
         };
         ensure!(
-            source_stream_ref
-                == &arkret::StreamRef::Realm {
-                    realm_id: realm.clone()
-                }
-                && accepted == &value
+            accepted == &value
                 && revision.commit_id == commit.commit_id
                 && revision.stream_position == commit.stream_position,
             "receipt policy differs from its accepted whole value, source or revision"
@@ -463,18 +458,14 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         let rows = verified_policy_rows(ctx.source, ctx.holder, ctx.realm).await?;
         let [
             arkret_wire::CurrentState::Value {
-                source_stream_ref,
-                revision,
-                value,
-                ..
+                revision, value, ..
             },
         ] = rows.as_slice()
         else {
             anyhow::bail!("expected one receipt policy for the Realm");
         };
         ensure!(
-            source_stream_ref == &commit.stream_ref
-                && revision.commit_id == commit.commit_id
+            revision.commit_id == commit.commit_id
                 && revision.stream_position == commit.stream_position
                 && value == &serde_json::to_value(payload)?,
             "receipt policy snapshot lost its exact accepted current revision"

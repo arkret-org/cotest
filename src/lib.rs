@@ -115,14 +115,14 @@ pub fn fixture_verified_handle_claim_at(
     .map_err(|error| arkret_wire::WireError::Protocol(error.to_owned()))?;
     let placeholder = Hash::new(format!("sha256:{}", "0".repeat(64)))?;
     let proof = |purpose, payload_digest, created_at| PayloadProof {
-        kind: "detached_jws".to_owned(),
         verification_method: verification_method.clone(),
-        payload_digest,
+        payload_digest: Some(payload_digest),
         created_at,
         domain: Some(arkret_models_identity::HANDLE_CLAIM_PROOF_DOMAIN.to_owned()),
         audience: None,
         proof_purpose: Some(purpose),
-        jws: "eyJhbGciOiJFZERTQSJ9..c2ln".to_owned(),
+        signature: None,
+        jws: Some("eyJhbGciOiJFZERTQSJ9..c2ln".to_owned()),
     };
     let mut core = HandleClaimCore {
         schema: HandleClaimCore::SCHEMA.to_owned(),
@@ -154,8 +154,8 @@ pub fn fixture_verified_handle_claim_at(
         ],
     };
     let claim_digest = core.claim_digest()?;
-    core.proofs[0].payload_digest = claim_digest.clone();
-    core.proofs[1].payload_digest = claim_digest.clone();
+    core.proofs[0].payload_digest = Some(claim_digest.clone());
+    core.proofs[1].payload_digest = Some(claim_digest.clone());
 
     let maximum_fresh_until = status_as_of + chrono::Duration::seconds(300);
     let cache_expires_at = expires_at
@@ -177,7 +177,7 @@ pub fn fixture_verified_handle_claim_at(
         ),
     };
     claim.status_proof.domain = Some(arkret_models_identity::HANDLE_CLAIM_STATUS_DOMAIN.to_owned());
-    claim.status_proof.payload_digest = claim.status_digest()?;
+    claim.status_proof.payload_digest = Some(claim.status_digest()?);
     claim.validate()?;
     Ok(claim)
 }

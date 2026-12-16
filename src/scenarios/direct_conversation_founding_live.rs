@@ -2716,21 +2716,13 @@ async fn run(
                                 pair_key: subject,
                             },
                         value,
-                        source_stream_ref,
                         ..
-                    } if subject == &pair_key => Some((value, source_stream_ref)),
+                    } if subject == &pair_key => Some(value),
                     _ => None,
                 })
                 .context("signed participant Snapshot omitted its exact DM binding current")?;
-            ensure!(
-                binding.1
-                    == &arkret_wire::StreamRef::Realm {
-                        realm_id: realm_id.clone(),
-                    },
-                "DM binding current has another source stream"
-            );
             let value: arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBindingCurrentValue =
-                serde_json::from_value(binding.0.clone())?;
+                serde_json::from_value(binding.clone())?;
             ensure!(
                 value.binding_event_ref == bob_binding.event_id
                     && serde_json::to_value(value.binding)?

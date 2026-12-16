@@ -25,7 +25,7 @@ fn adjudicated_station_bundles_and_erase_retirement_are_exact() {
         ))
         .is_none()
     );
-    let core = operation_bundle_descriptor("ak.operation_bundle.station.http_core_current.v1")
+    let core = operation_bundle_descriptor("ak.operation_bundle.station.http_core_active.v1")
         .expect("current Station core bundle");
     assert_eq!(core.service_kind, ServiceKind::Station);
     for (bundle_id, member) in [

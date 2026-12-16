@@ -26,15 +26,14 @@ fn committed_ref(event: &Event, commit: &StreamCommit) -> CommittedEventRef {
 fn row<'a>(
     snapshot: &'a RealmStateSnapshot,
     wanted: &CurrentSelector,
-) -> Option<(&'a StreamRef, &'a CurrentRevision, &'a Value)> {
+) -> Option<(&'a CurrentRevision, &'a Value)> {
     snapshot.current_state_entries.iter().find_map(|entry| {
         let CurrentState::Value {
             selector,
-            source_stream_ref,
             revision,
             value,
         } = entry;
-        (selector == wanted).then_some((source_stream_ref, revision, value))
+        (selector == wanted).then_some((revision, value))
     })
 }
 
@@ -347,11 +346,10 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
         .context("revised current Snapshot absent")?;
     require_floor(visible, &join_commit)?;
     let visible_snapshot_id = visible.snapshot_id.clone();
-    let (body_stream, body_revision, body) =
+    let (body_revision, body) =
         row(visible, &message_selector).context("post-join current body absent")?;
     ensure!(
-        body_stream == &stream
-            && body_revision.commit_id == revision_commit.commit_id
+        body_revision.commit_id == revision_commit.commit_id
             && body_revision.stream_position == revision_commit.stream_position
             && body == &serde_json::to_value(&revised.payload)?,
         "current Message body does not come from the actual accepted revision"
@@ -360,13 +358,12 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
         body["content"]["body"] == REVISED_BODY,
         "current body contains the wrong plaintext revision"
     );
-    let (reaction_stream, reaction_revision, value) = row(visible, &reaction_selector)
+    let (reaction_revision, value) = row(visible, &reaction_selector)
         .context("active pre-join Reaction current absent after target becomes visible")?;
     let active: MessageReactionsCurrentValue = serde_json::from_value(value.clone())?;
     let alice_actor = ActorId::account(alice_account.clone());
     ensure!(
-        reaction_stream == &stream
-            && reaction_revision.commit_id == add_commit.commit_id
+        reaction_revision.commit_id == add_commit.commit_id
             && reaction_revision.stream_position == add_commit.stream_position
             && active.entries().len() == 1
             && active.entries()[0].actor_id == alice_actor
@@ -426,7 +423,7 @@ pub async fn since_join_current_reaction_survives_a_new_message_revision() -> Re
         .context("removed current Snapshot absent")?;
     require_floor(cleared, &join_commit)?;
     let removed_snapshot_id = cleared.snapshot_id.clone();
-    let (_, revision, value) =
+    let (revision, value) =
         row(cleared, &reaction_selector).context("empty Reaction row lost its revision")?;
     let empty: MessageReactionsCurrentValue = serde_json::from_value(value.clone())?;
     ensure!(

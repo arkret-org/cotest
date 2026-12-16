@@ -351,18 +351,18 @@ fn transcript_member(binding_bytes: &[u8], member: &str) -> Result<String> {
 
 fn unsigned_proof(payload_digest: &Hash, mimi: bool) -> Result<PayloadProof> {
     Ok(PayloadProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method: DidUrl::new(VERIFICATION_METHOD).map_err(anyhow::Error::msg)?,
-        payload_digest: payload_digest.clone(),
+        payload_digest: Some(payload_digest.clone()),
         created_at: PROOF_CREATED_AT.parse()?,
         // The MIMI binding requires the provider domain and audience.
         domain: mimi.then(|| MIMI_DOMAIN.to_owned()),
         audience: Some(Audience::Single(MIMI_AUDIENCE.to_owned())),
         proof_purpose: None,
+        signature: None,
         // The carrier is overwritten by the real detached JWS a line later,
         // but  now rejects anything that is not
         // compact-JWS shaped, so the placeholder has to be shaped like one.
-        jws: "eyJhbGciOiJFZDI1NTE5In0..cGxhY2Vob2xkZXI".to_owned(),
+        jws: Some("eyJhbGciOiJFZDI1NTE5In0..cGxhY2Vob2xkZXI".to_owned()),
     })
 }
 
@@ -374,8 +374,10 @@ fn signed_proof(
 ) -> Result<PayloadProof> {
     let mut proof = unsigned_proof(payload_digest, mimi)?;
     let binding = binding_bytes(&proof)?;
-    proof.jws = sign_ed25519_detached_jws(signing_key, &binding)
-        .map_err(|error| anyhow!("sign per-family proof transcript: {error}"))?;
+    proof.jws = Some(
+        sign_ed25519_detached_jws(signing_key, &binding)
+            .map_err(|error| anyhow!("sign per-family proof transcript: {error}"))?,
+    );
     Ok(proof)
 }
 

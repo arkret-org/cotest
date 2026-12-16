@@ -2150,20 +2150,21 @@ fn sign_event_proof(input: &EventProofInput, digest_mode: EventDigestMode) -> Re
     };
 
     let mut proof = ProducerEventProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method: input.verification_method.clone(),
-        event_digest,
         created_at,
         domain: None,
         audience: None,
         proof_purpose: None,
-        jws: String::new(),
+        signature: None,
+        jws: None,
     };
     let binding_bytes = proof
-        .canonical_binding_bytes(&actor)
+        .canonical_binding_bytes(&event_digest, &actor)
         .context("encode event proof binding")?;
-    proof.jws = arkret_signatures::proof::sign_ed25519_detached_jws(&signing_key, &binding_bytes)
-        .map_err(|err| anyhow::anyhow!("sign event proof: {err}"))?;
+    proof.jws = Some(
+        arkret_signatures::proof::sign_ed25519_detached_jws(&signing_key, &binding_bytes)
+            .map_err(|err| anyhow::anyhow!("sign event proof: {err}"))?,
+    );
 
     serde_json::to_value(proof).context("serialize event proof")
 }
@@ -2217,21 +2218,20 @@ pub fn mimi_consent_proof(input: Value) -> Result<Value> {
         consent_event: serde_json::from_value::<EventAdmissionSubmission>(consent_event)
             .context("parse MIMI consent Event")?,
         signature: PayloadProof {
-            kind: proof_kind::DETACHED_JWS.to_owned(),
             verification_method: input.verification_method.clone(),
-            payload_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))
-                .context("build placeholder payload digest")?,
+            payload_digest: None,
             created_at,
             domain: Some(input.domain),
             audience: Some(Audience::Single(input.audience)),
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: None,
         },
         reason,
         expires_at,
     };
     request.signature.payload_digest =
-        request.payload_digest().context("digest consent request")?;
+        Some(request.payload_digest().context("digest consent request")?);
     let binding = request
         .unsigned_signature_binding_bytes(&request.signature.unsigned())
         .context("encode MIMI consent proof binding")?;
@@ -2743,9 +2743,10 @@ mod tests {
                 .unwrap()
         );
         let key = SigningKey::from_bytes(&[27; 32]);
+        let jws = proof.effective_detached_jws().unwrap();
         arkret_signatures::Ed25519DetachedJwsVerifier::new()
             .verify_detached_jws(
-                &proof.jws,
+                &jws,
                 &bytes,
                 &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                     bytes: key.verifying_key().to_bytes().to_vec(),
@@ -2756,7 +2757,8 @@ mod tests {
             DidCoreId::new("ak:did_core:web:mallory.example").unwrap();
         assert!(request.proof_binding_bytes(&proof).is_err());
         let mut malformed = proof;
-        malformed.jws = "pending".to_owned();
+        malformed.signature = None;
+        malformed.jws = Some("pending".to_owned());
         assert!(malformed.validate_production().is_err());
     }
 

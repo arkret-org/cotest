@@ -245,7 +245,7 @@ fn scope_receipt_decision(input: &Value) -> Result<Value> {
             >(Value::Object(original)) else {
                 return Ok(denied());
             };
-            if current.validate().is_err() || current.source_stream_ref.scope_ref() != scope {
+            if current.validate().is_err() || current.selector.scope_ref != scope {
                 return Ok(denied());
             }
             current.value.resolved()

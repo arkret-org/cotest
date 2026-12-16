@@ -33,7 +33,10 @@ pub fn run_keypackage_write_transcripts_suite() -> Result<SuiteExecutionResult> 
             .decode(required_str(key_obj, "public_key")?)?
             .try_into()
             .map_err(|bytes: Vec<u8>| {
-                anyhow!("{field_name} public key has {} bytes, expected 32", bytes.len())
+                anyhow!(
+                    "{field_name} public key has {} bytes, expected 32",
+                    bytes.len()
+                )
             })?;
         Ok(VerifyingKey::from_bytes(&public_key)?)
     };

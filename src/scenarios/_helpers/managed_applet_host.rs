@@ -289,8 +289,7 @@ impl ManagedAppletHost {
             for exchange in &observations.exchanges {
                 let url: url::Url = exchange.url.parse()?;
                 ensure!(url.origin() == self.launch.origin.origin()
-                    && [arkret_wire::ServiceOperationId::EDGE_APPLET_MANAGED_ACTOR_COMMAND_AUTHOR_V1,
-                        arkret_wire::ServiceOperationId::EDGE_APPLET_CONFIGURATION_COMMAND_EXECUTE_V1,
+                    && [arkret_wire::ServiceOperationId::EDGE_APPLET_CONFIGURATION_COMMAND_EXECUTE_V1,
                         arkret_wire::ServiceOperationId::EDGE_APPLET_COMMAND_TRANSACTION_V1].contains(&exchange.operation_id.as_str())
                     && exchange.operation_id.matches_http_request(&exchange.method, url.path())
                     && (200..300).contains(&exchange.response_status), "unexpected managed host exchange");

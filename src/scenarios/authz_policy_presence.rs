@@ -235,7 +235,10 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
         alice
             .post("/_arkret/edge/push/register-device")
             .json(&PushRegisterDeviceRequestBody {
-                request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
+                request_id: arkret_wire::RequestId::new(format!(
+                    "ak:request:{}",
+                    uuid::Uuid::now_v7()
+                ))?,
                 device_id: DeviceId::new(alice.device_id.clone())?,
                 push_gateway_url: "https://push.example".to_owned(),
                 push_key: PushKey::new("opaque").map_err(anyhow::Error::msg)?,
@@ -257,7 +260,10 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
         alice
             .post("/_arkret/edge/push/unregister-device")
             .json(&PushUnregisterDeviceRequestBody {
-                registration_id: arkret_models_integration::PushRegistrationId::new("registration-never-installed").map_err(anyhow::Error::msg)?,
+                registration_id: arkret_models_integration::PushRegistrationId::new(
+                    "registration-never-installed",
+                )
+                .map_err(anyhow::Error::msg)?,
             }),
         StatusCode::NO_CONTENT,
     )

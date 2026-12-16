@@ -633,11 +633,8 @@ fn producer_event(scope_ref: &ScopeRef, declared: &DeclaredCommit) -> Result<Eve
 
 fn authority_signature() -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
-        context: DetachedSignatureContext::StreamCommit,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("{AUTHORITY_DID}#key-1"))
             .map_err(anyhow::Error::msg)?,
-        signed_digest: Hash::new(format!("sha256:{}", "11".repeat(32)))?,
         created_at: fixed_time(0),
         signature: Base64UrlString::new("AQ").map_err(anyhow::Error::msg)?,
     })

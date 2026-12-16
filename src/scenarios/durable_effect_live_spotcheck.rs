@@ -180,7 +180,10 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     let response = alice
         .post("/_arkret/edge/push/register-device")
         .canonical_json(&arkret_models_integration::PushRegisterDeviceRequestBody {
-            request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
+            request_id: arkret_wire::RequestId::new(format!(
+                "ak:request:{}",
+                uuid::Uuid::now_v7()
+            ))?,
             device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,
             push_gateway_url: "https://push.example/spotcheck".to_owned(),
             push_key: arkret_models_integration::PushKey::new("cotest-spotcheck-key")

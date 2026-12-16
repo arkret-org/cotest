@@ -313,14 +313,10 @@ async fn assert_signed_snapshot_rsvp(
         })
         .ok_or_else(|| anyhow!("signed Snapshot omits the exact RSVP current"))?;
     let arkret_wire::CurrentState::Value {
-        source_stream_ref,
-        revision,
-        value,
-        ..
+        revision, value, ..
     } = current;
     ensure!(
-        source_stream_ref == &accepted.stream_ref
-            && revision.commit_id == accepted.commit_id
+        revision.commit_id == accepted.commit_id
             && revision.stream_position == accepted.stream_position
             && value == entry,
         "signed RSVP current differs from the accepted Commit and complete entry: {current:?}"

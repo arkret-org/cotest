@@ -347,7 +347,11 @@ impl AgentRuntimeHandle {
             .key_state
             .context("accepted Agent key state unavailable")?;
         ensure!(
-            refreshed_state.authorized_event_ref.as_ref() == Some(&authorization),
+            refreshed_state
+                .current_key_authorization
+                .as_ref()
+                .map(|view| &view.commit().event_ref)
+                == Some(&authorization),
             "accepted runtime key activation did not complete"
         );
         let evidence = &refreshed_state
@@ -360,21 +364,9 @@ impl AgentRuntimeHandle {
             evidence.signer_kind == arkret_models_identity::AuthenticatedSignerKind::Agent
                 && evidence.subject_id == agent_id
                 && evidence.verification_method == verification_method
-                && refreshed_state.authorized_verification_method.as_ref()
-                    == Some(&verification_method)
                 && jwk.get("kty").and_then(Value::as_str) == Some("OKP")
                 && jwk.get("crv").and_then(Value::as_str) == Some("Ed25519")
-                && jwk.get("x").and_then(Value::as_str) == Some(key_b64.as_str())
-                && refreshed_state
-                    .authorized_public_key_digest
-                    .as_ref()
-                    .map(|x| x.as_str())
-                    == Some(
-                        arkret_canonical::canonical::sha256_digest(
-                            runtime_key.verifying_key().as_bytes()
-                        )
-                        .as_str()
-                    ),
+                && jwk.get("x").and_then(Value::as_str) == Some(key_b64.as_str()),
             "activated Agent signer differs from the original frozen key"
         );
         ensure!(

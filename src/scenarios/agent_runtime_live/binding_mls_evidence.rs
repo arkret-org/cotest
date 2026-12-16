@@ -235,8 +235,9 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     ensure!(
         active_ctrl
             .key_state
-            .authorized_verification_method
+            .current_signer_evidence
             .as_ref()
+            .map(|e| &e.authenticated_signer_evidence.verification_method)
             == Some(&verification_method)
     );
 

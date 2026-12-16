@@ -478,13 +478,11 @@ pub async fn recover(departure: Option<bool>) -> Result<()> {
             && hidden.commit == private_commit && last.event == target && last.commit == target_commit),
         "governor did not provide the exact authorized Full/Withheld/Full prefix: {authorized:?}"
     );
-    ensure!(
-        authorized.producer_signer_facts.iter().all(|fact| {
-            !serde_json::to_string(fact)
-                .unwrap_or_default()
-                .contains(private_commit.event_ref.as_str())
-        })
-    );
+    ensure!(authorized.producer_signer_facts.iter().all(|fact| {
+        !serde_json::to_string(fact)
+            .unwrap_or_default()
+            .contains(private_commit.event_ref.as_str())
+    }));
     ensure!(!serde_json::to_string(&authorized)?.contains("withheld plaintext gap secret"));
     gate_through(&receiver_url, &target_commit, head.stream_position, true).await?;
     let before = acceptance_rows(&receiver_url).await?;

@@ -316,9 +316,9 @@ pub async fn run_strand_watch_current_live() -> Result<()> {
     current(read(&alice, &request).await?, &first, first_value)?;
     let first_snapshot = signed_snapshot(&alice, &request.realm_id).await?;
     ensure!(first_snapshot.current_state_entries.iter().any(|entry| matches!(entry,
-        arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::StrandWatch { strand_id, watcher_actor_id }, source_stream_ref, revision, value }
+        arkret_wire::CurrentState::Value { selector: arkret_wire::CurrentSelector::StrandWatch { strand_id, watcher_actor_id }, revision, value }
         if strand_id == &request.strand_id && watcher_actor_id == &request.watcher_actor_id
-            && source_stream_ref == &first.stream_ref && revision.commit_id == first.commit_id
+            && revision.commit_id == first.commit_id
             && revision.stream_position == first.stream_position && value == &serde_json::json!({"level":"all","level_public":true})
     )), "signed snapshot omitted or changed the registered complete watch current row");
 

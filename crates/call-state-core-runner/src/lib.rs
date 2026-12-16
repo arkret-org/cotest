@@ -268,10 +268,7 @@ fn committed_transition(from: &str, to: &str) -> CommittedEventFullView {
             committed_at: Utc.timestamp_opt(1_800_000_001, 0).unwrap(),
             producer_signer_fact_digest: None,
             signature: DetachedObjectSignature {
-                context: DetachedSignatureContext::StreamCommit,
-                signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
                 verification_method: DidUrl::new("did:web:station.example#key-1").unwrap(),
-                signed_digest: Hash::new(format!("sha256:{}", "44".repeat(32))).unwrap(),
                 created_at: Utc.timestamp_opt(1_800_000_001, 0).unwrap(),
                 signature: Base64UrlString::new("AQ").unwrap(),
             },
