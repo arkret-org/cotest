@@ -714,6 +714,7 @@ struct HistoricalHumanQueryInput {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HistoricalHumanFactInput {
+    recipient_account_id: AccountId,
     event: Event,
     commit: arkret_wire::StreamCommit,
     query: arkret_models_identity::SignerKeysQueryRequestBody,
@@ -776,7 +777,9 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
 pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
     use arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact;
     use arkret_models_identity::SignerKeyResolution;
-    let input: HistoricalHumanFactInput = serde_json::from_value(input)?;
+    let mut input: HistoricalHumanFactInput = serde_json::from_value(input)?;
+    // The self request intentionally omits local recipient coordinates.
+    input.query.recipient_account_id = Some(input.recipient_account_id);
     let selector = historical_human_selector(&input.event, &input.commit)?;
     ensure!(
         input.query.stream_ref == input.event.stream_ref()? && input.query.queries == [selector],
@@ -795,6 +798,12 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
     else {
         bail!("original Human historical signer source is unavailable");
     };
+    garth::endpoint_auth::historical_signer(
+        &outcome.resolutions[0],
+        &outcome.endpoint_auth_bundles,
+        input.commit.committed_at,
+        &arkret_wire::EndpointAuthPins::default(),
+    )?;
     let producer = input
         .event
         .account_device_producer()?

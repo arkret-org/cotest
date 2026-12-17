@@ -5974,6 +5974,7 @@ export type InviteDeliveryRequestBody = {
   };
   "introduction_evidence": {
     "kind": "locator_ref";
+    "principal_locator_digest": string;
   } | {
     "kind": "consent_grant";
     "consent_grant_event_id": string;
@@ -6066,6 +6067,277 @@ export type SelfInviteDispatchRequestBody = {
   };
   "introduction_evidence": {
     "kind": "locator_ref";
+    "principal_locator": {
+      "schema": "ak.schema.principal_locator.v1";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+      "service_resolution": {
+        "inline": {
+          "service_id": string;
+          "service_kind": string;
+          "method_history_evidence": {
+            "evidence_kind": "webvh_log";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+            "log_entries": Array<Record<string, unknown>>;
+            "witness_records": Array<Record<string, unknown>>;
+          } | {
+            "evidence_kind": "did_web_document";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+          } | {
+            "evidence_kind": "did_key_expansion";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+          };
+          "normalized_did_document": {
+            "did": string;
+            "contexts": Array<string | Record<string, unknown>>;
+            "controller_dids": string[];
+            "also_known_as": string[];
+            "verification_methods": Array<{
+              "verification_method": string;
+              "controller_did": string;
+              "verification_method_suite": string;
+              "public_key_material": Record<string, unknown>;
+              "extensions": Array<{
+                "name": string;
+                "value": unknown;
+              }>;
+            }>;
+            "authentication": Array<{
+              "verification_method": string;
+            }>;
+            "assertion_methods": Array<{
+              "verification_method": string;
+            }>;
+            "key_agreements": Array<{
+              "verification_method": string;
+            }>;
+            "capability_invocations": Array<{
+              "verification_method": string;
+            }>;
+            "capability_delegations": Array<{
+              "verification_method": string;
+            }>;
+            "services": Array<{
+              "uri": string;
+              "protocol_names": string[];
+              "endpoint": unknown;
+              "extensions": Array<{
+                "name": string;
+                "value": unknown;
+              }>;
+            }>;
+            "metadata": {
+              "primary_handle"?: string;
+            };
+            "extensions": Array<{
+              "name": string;
+              "value": unknown;
+            }>;
+          };
+        };
+      } | {
+        "resolution_url": string;
+      };
+      "route_assistance"?: {
+        "mirror_hints": Array<{
+          "mirror_id": string;
+          "service_resolution": {
+            "inline": {
+              "service_id": string;
+              "service_kind": string;
+              "method_history_evidence": {
+                "evidence_kind": "webvh_log";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+                "log_entries": Array<Record<string, unknown>>;
+                "witness_records": Array<Record<string, unknown>>;
+              } | {
+                "evidence_kind": "did_web_document";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+              } | {
+                "evidence_kind": "did_key_expansion";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+              };
+              "normalized_did_document": {
+                "did": string;
+                "contexts": Array<string | Record<string, unknown>>;
+                "controller_dids": string[];
+                "also_known_as": string[];
+                "verification_methods": Array<{
+                  "verification_method": string;
+                  "controller_did": string;
+                  "verification_method_suite": string;
+                  "public_key_material": Record<string, unknown>;
+                  "extensions": Array<{
+                    "name": string;
+                    "value": unknown;
+                  }>;
+                }>;
+                "authentication": Array<{
+                  "verification_method": string;
+                }>;
+                "assertion_methods": Array<{
+                  "verification_method": string;
+                }>;
+                "key_agreements": Array<{
+                  "verification_method": string;
+                }>;
+                "capability_invocations": Array<{
+                  "verification_method": string;
+                }>;
+                "capability_delegations": Array<{
+                  "verification_method": string;
+                }>;
+                "services": Array<{
+                  "uri": string;
+                  "protocol_names": string[];
+                  "endpoint": unknown;
+                  "extensions": Array<{
+                    "name": string;
+                    "value": unknown;
+                  }>;
+                }>;
+                "metadata": {
+                  "primary_handle"?: string;
+                };
+                "extensions": Array<{
+                  "name": string;
+                  "value": unknown;
+                }>;
+              };
+            };
+          } | {
+            "resolution_url": string;
+          };
+        }>;
+      };
+      "issued_at": string;
+      "expires_at": string;
+      "locator_ref_digest": string;
+      "display_hint"?: {
+        "display_name_hint"?: string;
+        "avatar_blob_ref"?: string;
+      };
+      "proofs": Array<{
+        "proof_purpose": "recipient_service_acceptance";
+        "proof": unknown;
+      }>;
+    };
   } | {
     "kind": "consent_grant";
     "consent_grant_event_id": string;
@@ -6228,6 +6500,130 @@ export type SelfInviteDispatchRequestBody = {
     "producer_proof": unknown;
   };
   "invite_id"?: never;
+  "service_resolution"?: {
+    "inline": {
+      "service_id": string;
+      "service_kind": string;
+      "method_history_evidence": {
+        "evidence_kind": "webvh_log";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+        "log_entries": Array<Record<string, unknown>>;
+        "witness_records": Array<Record<string, unknown>>;
+      } | {
+        "evidence_kind": "did_web_document";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+      } | {
+        "evidence_kind": "did_key_expansion";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+      };
+      "normalized_did_document": {
+        "did": string;
+        "contexts": Array<string | Record<string, unknown>>;
+        "controller_dids": string[];
+        "also_known_as": string[];
+        "verification_methods": Array<{
+          "verification_method": string;
+          "controller_did": string;
+          "verification_method_suite": string;
+          "public_key_material": Record<string, unknown>;
+          "extensions": Array<{
+            "name": string;
+            "value": unknown;
+          }>;
+        }>;
+        "authentication": Array<{
+          "verification_method": string;
+        }>;
+        "assertion_methods": Array<{
+          "verification_method": string;
+        }>;
+        "key_agreements": Array<{
+          "verification_method": string;
+        }>;
+        "capability_invocations": Array<{
+          "verification_method": string;
+        }>;
+        "capability_delegations": Array<{
+          "verification_method": string;
+        }>;
+        "services": Array<{
+          "uri": string;
+          "protocol_names": string[];
+          "endpoint": unknown;
+          "extensions": Array<{
+            "name": string;
+            "value": unknown;
+          }>;
+        }>;
+        "metadata": {
+          "primary_handle"?: string;
+        };
+        "extensions": Array<{
+          "name": string;
+          "value": unknown;
+        }>;
+      };
+    };
+  } | {
+    "resolution_url": string;
+  };
 } | {
   "schema": "ak.schema.invite_delivery_request.v1";
   "invite_address": {
@@ -6238,6 +6634,277 @@ export type SelfInviteDispatchRequestBody = {
   };
   "introduction_evidence": {
     "kind": "locator_ref";
+    "principal_locator": {
+      "schema": "ak.schema.principal_locator.v1";
+      "account_id": {
+        "principal_id": string;
+        "station_id": string;
+      };
+      "service_resolution": {
+        "inline": {
+          "service_id": string;
+          "service_kind": string;
+          "method_history_evidence": {
+            "evidence_kind": "webvh_log";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+            "log_entries": Array<Record<string, unknown>>;
+            "witness_records": Array<Record<string, unknown>>;
+          } | {
+            "evidence_kind": "did_web_document";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+          } | {
+            "evidence_kind": "did_key_expansion";
+            "boundary": {
+              "from_method_history_head": string;
+              "from_version_id": string;
+              "to_method_history_head": string;
+              "to_version_id": string;
+            };
+            "evidence": {
+              "kind": "ak.did.binding_evidence.v1";
+              "method": string;
+              "document_digest": string;
+              "method_proofs": Array<{
+                "kind": "webvh_log";
+                "history_head": string;
+                "witnesses": Array<{
+                  "witness_did": string;
+                  "controlling_organization_did": string;
+                }>;
+                "witness_proofs_digest": string;
+              }>;
+            };
+          };
+          "normalized_did_document": {
+            "did": string;
+            "contexts": Array<string | Record<string, unknown>>;
+            "controller_dids": string[];
+            "also_known_as": string[];
+            "verification_methods": Array<{
+              "verification_method": string;
+              "controller_did": string;
+              "verification_method_suite": string;
+              "public_key_material": Record<string, unknown>;
+              "extensions": Array<{
+                "name": string;
+                "value": unknown;
+              }>;
+            }>;
+            "authentication": Array<{
+              "verification_method": string;
+            }>;
+            "assertion_methods": Array<{
+              "verification_method": string;
+            }>;
+            "key_agreements": Array<{
+              "verification_method": string;
+            }>;
+            "capability_invocations": Array<{
+              "verification_method": string;
+            }>;
+            "capability_delegations": Array<{
+              "verification_method": string;
+            }>;
+            "services": Array<{
+              "uri": string;
+              "protocol_names": string[];
+              "endpoint": unknown;
+              "extensions": Array<{
+                "name": string;
+                "value": unknown;
+              }>;
+            }>;
+            "metadata": {
+              "primary_handle"?: string;
+            };
+            "extensions": Array<{
+              "name": string;
+              "value": unknown;
+            }>;
+          };
+        };
+      } | {
+        "resolution_url": string;
+      };
+      "route_assistance"?: {
+        "mirror_hints": Array<{
+          "mirror_id": string;
+          "service_resolution": {
+            "inline": {
+              "service_id": string;
+              "service_kind": string;
+              "method_history_evidence": {
+                "evidence_kind": "webvh_log";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+                "log_entries": Array<Record<string, unknown>>;
+                "witness_records": Array<Record<string, unknown>>;
+              } | {
+                "evidence_kind": "did_web_document";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+              } | {
+                "evidence_kind": "did_key_expansion";
+                "boundary": {
+                  "from_method_history_head": string;
+                  "from_version_id": string;
+                  "to_method_history_head": string;
+                  "to_version_id": string;
+                };
+                "evidence": {
+                  "kind": "ak.did.binding_evidence.v1";
+                  "method": string;
+                  "document_digest": string;
+                  "method_proofs": Array<{
+                    "kind": "webvh_log";
+                    "history_head": string;
+                    "witnesses": Array<{
+                      "witness_did": string;
+                      "controlling_organization_did": string;
+                    }>;
+                    "witness_proofs_digest": string;
+                  }>;
+                };
+              };
+              "normalized_did_document": {
+                "did": string;
+                "contexts": Array<string | Record<string, unknown>>;
+                "controller_dids": string[];
+                "also_known_as": string[];
+                "verification_methods": Array<{
+                  "verification_method": string;
+                  "controller_did": string;
+                  "verification_method_suite": string;
+                  "public_key_material": Record<string, unknown>;
+                  "extensions": Array<{
+                    "name": string;
+                    "value": unknown;
+                  }>;
+                }>;
+                "authentication": Array<{
+                  "verification_method": string;
+                }>;
+                "assertion_methods": Array<{
+                  "verification_method": string;
+                }>;
+                "key_agreements": Array<{
+                  "verification_method": string;
+                }>;
+                "capability_invocations": Array<{
+                  "verification_method": string;
+                }>;
+                "capability_delegations": Array<{
+                  "verification_method": string;
+                }>;
+                "services": Array<{
+                  "uri": string;
+                  "protocol_names": string[];
+                  "endpoint": unknown;
+                  "extensions": Array<{
+                    "name": string;
+                    "value": unknown;
+                  }>;
+                }>;
+                "metadata": {
+                  "primary_handle"?: string;
+                };
+                "extensions": Array<{
+                  "name": string;
+                  "value": unknown;
+                }>;
+              };
+            };
+          } | {
+            "resolution_url": string;
+          };
+        }>;
+      };
+      "issued_at": string;
+      "expires_at": string;
+      "locator_ref_digest": string;
+      "display_hint"?: {
+        "display_name_hint"?: string;
+        "avatar_blob_ref"?: string;
+      };
+      "proofs": Array<{
+        "proof_purpose": "recipient_service_acceptance";
+        "proof": unknown;
+      }>;
+    };
   } | {
     "kind": "consent_grant";
     "consent_grant_event_id": string;
@@ -6311,6 +6978,130 @@ export type SelfInviteDispatchRequestBody = {
   };
   "signed_invite_event"?: never;
   "invite_id": string;
+  "service_resolution"?: {
+    "inline": {
+      "service_id": string;
+      "service_kind": string;
+      "method_history_evidence": {
+        "evidence_kind": "webvh_log";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+        "log_entries": Array<Record<string, unknown>>;
+        "witness_records": Array<Record<string, unknown>>;
+      } | {
+        "evidence_kind": "did_web_document";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+      } | {
+        "evidence_kind": "did_key_expansion";
+        "boundary": {
+          "from_method_history_head": string;
+          "from_version_id": string;
+          "to_method_history_head": string;
+          "to_version_id": string;
+        };
+        "evidence": {
+          "kind": "ak.did.binding_evidence.v1";
+          "method": string;
+          "document_digest": string;
+          "method_proofs": Array<{
+            "kind": "webvh_log";
+            "history_head": string;
+            "witnesses": Array<{
+              "witness_did": string;
+              "controlling_organization_did": string;
+            }>;
+            "witness_proofs_digest": string;
+          }>;
+        };
+      };
+      "normalized_did_document": {
+        "did": string;
+        "contexts": Array<string | Record<string, unknown>>;
+        "controller_dids": string[];
+        "also_known_as": string[];
+        "verification_methods": Array<{
+          "verification_method": string;
+          "controller_did": string;
+          "verification_method_suite": string;
+          "public_key_material": Record<string, unknown>;
+          "extensions": Array<{
+            "name": string;
+            "value": unknown;
+          }>;
+        }>;
+        "authentication": Array<{
+          "verification_method": string;
+        }>;
+        "assertion_methods": Array<{
+          "verification_method": string;
+        }>;
+        "key_agreements": Array<{
+          "verification_method": string;
+        }>;
+        "capability_invocations": Array<{
+          "verification_method": string;
+        }>;
+        "capability_delegations": Array<{
+          "verification_method": string;
+        }>;
+        "services": Array<{
+          "uri": string;
+          "protocol_names": string[];
+          "endpoint": unknown;
+          "extensions": Array<{
+            "name": string;
+            "value": unknown;
+          }>;
+        }>;
+        "metadata": {
+          "primary_handle"?: string;
+        };
+        "extensions": Array<{
+          "name": string;
+          "value": unknown;
+        }>;
+      };
+    };
+  } | {
+    "resolution_url": string;
+  };
 };
 
 /** `stream-commit.schema.json#/$defs/stream_head` — closed object schema. */

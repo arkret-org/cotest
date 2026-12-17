@@ -1,5 +1,5 @@
 import { endpointInput } from "./coland-api/mls";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   expect,
   type APIRequestContext,
@@ -12,7 +12,6 @@ import {
   acceptInviteApi,
   authHeaders,
   canonicalJson,
-  canonicalServiceResolution,
   canonicalTimestamp,
   currentActorIdApi,
   originalHumanSignerFactApi,
@@ -229,6 +228,7 @@ export async function resolvePrincipalLocator(
   const issue = await request.post(issueUrl, {
     headers: {
       ...authHeaders(sessionToken, "POST", issueUrl),
+      "Idempotency-Key": randomUUID(),
       "content-type": "application/json",
     },
     data: canonicalJson({ ttl_ms: 900_000 }),
@@ -530,7 +530,6 @@ async function deliverInvite(
       principal_id: args.inviteeId,
       station_id: recipientServiceId,
     },
-    service_resolution: canonicalServiceResolution(args.recipientServer),
   };
   const idempotencyKey =
     args.idempotencyKey ?? `${args.idempotencyKeyPrefix}:${inviteId}`;

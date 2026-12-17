@@ -83,7 +83,7 @@ async fn exercise(
             source: AuthorityLocatorSource::Invite,
         }],
         request.invite_address.clone(),
-        request.introduction_evidence.clone(),
+        request.introduction_evidence.delivery_evidence()?,
     )?;
     untouched(holder).await?;
     let (status, outcome) = peer(receiver, source, &body).await?;
@@ -246,6 +246,7 @@ pub async fn invite_addressing_api_migration() -> Result<()> {
     locators::exercise(source, alice).await?;
     exercise(source, source, alice, &local, false).await?;
     exercise(source, receiver, alice, foreign, true).await?;
+    locators::dispatch(receiver, alice, foreign).await?;
     println!(
         "invite addressing: real locator lifecycle, opaque retries, dispatch preconditions, first-contact proof admission and zero holder-private writes verified"
     );

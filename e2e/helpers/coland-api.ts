@@ -1788,22 +1788,26 @@ export async function originalHumanSignerFactApi(
   commit: InviteDeliveryRequestBody["invite_commit"],
   opts: { server?: ColandKey } = {},
 ): Promise<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>> {
+  const server = opts.server;
+  const recipient_account_id = {
+    principal_id: await currentActorIdApi(request, token, { server }),
+    station_id: colandServiceId(server),
+  };
   const query = cotestWire<Record<string, unknown>>("historical-human-signer-query", {
-    event,
-    commit,
-    recipient_account_id: {
-      principal_id: await currentActorIdApi(request, token, opts),
-      station_id: colandServiceId(opts.server),
-    },
+    event, commit, recipient_account_id,
   });
-  const url = `${colandBaseUrl(opts.server)}/_arkret/self/signer-keys/resolve`;
+  const url = `${colandBaseUrl(server)}/_arkret/self/signer-keys/resolve`;
   const response = await request.post(url, {
     data: canonicalJson(query),
     headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
   });
   const outcome = await expectJsonOk<Record<string, unknown>>(response, "read original Human signer fact");
+  if (recipient_account_id.principal_id !== await currentActorIdApi(request, token, { server }) ||
+      recipient_account_id.station_id !== colandServiceId(server)) {
+    throw new Error("Historical signer query session changed");
+  }
   return cotestWire<NonNullable<InviteDeliveryRequestBody["producer_signer_fact"]>>(
-    "historical-human-signer-fact", { event, commit, query, outcome },
+    "historical-human-signer-fact", { event, commit, recipient_account_id, query, outcome },
   );
 }
 
@@ -2834,8 +2838,8 @@ export type { InviteDeliveryRequestBody, InviteDeliveryResponseBody, SelfInviteD
 // §7 requires.
 export function selfInviteDispatchBody(args: {
   eventId: string;
-  inviteAddress: InviteDeliveryRequestBody["invite_address"];
-  evidence: InviteDeliveryRequestBody["introduction_evidence"];
+  inviteAddress: SelfInviteDispatchRequestBody["invite_address"];
+  evidence: SelfInviteDispatchRequestBody["introduction_evidence"];
 }): SelfInviteDispatchRequestBody {
   return {
     schema: "ak.schema.invite_delivery_request.v1",

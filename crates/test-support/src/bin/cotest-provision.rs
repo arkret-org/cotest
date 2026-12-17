@@ -875,14 +875,18 @@ impl Session {
                 );
                 let session_key =
                     FoundingDeviceKey::restore(&identity.session_signing_seed_b64url)?;
-                principal
-                    .validate_restored(
-                        &identity.coauth_base,
-                        &identity.station_base,
-                        &identity.trust_domain,
+                let sdk = heap_operation(|| {
+                    cotest_test_support::native_content::registered_device_client(
+                        self.http.clone(),
+                        principal,
                         &session_key,
+                        &identity.station_base,
+                        &identity.coauth_base,
+                        &identity.trust_domain,
+                        &self.ca_pem,
                     )
-                    .await?;
+                })
+                .await?;
                 let seed = principal
                     .event_signing_seed_b64url()
                     .context("accepted Device signer seed is unavailable")?;
@@ -894,10 +898,7 @@ impl Session {
                     .store_root
                     .join(sanitize_path_component(&body.handoff_id));
                 let client = GarthClientHandle::new(GarthClientConfig {
-                    http: self.http.clone(),
-                    station_base_url: &body.coland_base_url,
-                    session_grant: principal.session_grant().session_grant.as_str().to_owned(),
-                    signing_key: session_key.signing_key(),
+                    sdk,
                     account_id: body.account_id,
                     device_id: &body.device_id,
                     store_root: &store_root,

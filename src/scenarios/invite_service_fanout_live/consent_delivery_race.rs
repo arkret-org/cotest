@@ -142,7 +142,7 @@ pub(super) async fn holder_independent_invite(
     let payload =
         arkret_models_collaboration::governance::membership_invite::InviteCreatePayload::new(
             holder.account.clone(),
-            arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&evidence)?)?,
+            arkret_wire::Hash::new(evidence.delivery_digest()?.to_string())?,
             Utc::now() + ChronoDuration::days(1),
         );
     let event = inviter
@@ -166,6 +166,7 @@ pub(super) async fn holder_independent_invite(
         request: SelfInviteDispatchRequestBody {
             schema: arkret_wire::SchemaId::INVITE_DELIVERY_REQUEST_V1.into(),
             invite_id: Some(InviteId::from_event_id(&event.event_id)),
+            service_resolution: None,
             signed_invite_event: None,
             invite_address: InviteAddress {
                 account_id: holder.account.clone(),

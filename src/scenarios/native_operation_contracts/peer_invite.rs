@@ -116,7 +116,7 @@ pub(super) async fn exercise(
             source: AuthorityLocatorSource::Invite,
         }],
         prepared.request.invite_address,
-        prepared.request.introduction_evidence,
+        prepared.request.introduction_evidence.delivery_evidence()?,
     )?;
     let before_originals = holder_originals(station, bob).await?;
     let started = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());

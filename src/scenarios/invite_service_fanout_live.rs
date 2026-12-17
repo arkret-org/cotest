@@ -148,7 +148,7 @@ pub(crate) async fn prepare_invite_with_evidence(
     let payload = invite_create_payload(
         &holder.actor,
         holder.service_id(),
-        arkret_canonical::canonical_sha256(&evidence)?,
+        evidence.delivery_digest()?.to_string(),
         Utc::now() + ChronoDuration::days(7),
     )?;
     let accepted = inviter
@@ -159,6 +159,7 @@ pub(crate) async fn prepare_invite_with_evidence(
     let request = SelfInviteDispatchRequestBody {
         schema: arkret_wire::SchemaId::INVITE_DELIVERY_REQUEST_V1.to_owned(),
         invite_id: Some(InviteId::from_event_id(&event_id)),
+        service_resolution: None,
         signed_invite_event: None,
         invite_address: InviteAddress::station(
             DidCoreId::new(actor_core_id(&holder.actor)?)?,

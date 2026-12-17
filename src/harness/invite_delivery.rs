@@ -103,6 +103,7 @@ async fn dispatch_invite(
         invite_id: Some(arkret_wire::InviteId::from_event_id(
             &arkret_identifiers::EventId::new(invite_event_id.to_owned())?,
         )),
+        service_resolution: None,
         signed_invite_event: None,
         invite_address: InviteAddress::station(invitee_core, service_id),
         introduction_evidence,

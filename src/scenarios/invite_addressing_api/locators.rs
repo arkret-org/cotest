@@ -12,11 +12,7 @@ use crate::harness::{ArkretServer, CanonicalJsonBody, TestActorClient};
 
 async fn private_json<T: serde::de::DeserializeOwned>(response: Response) -> Result<T> {
     if response.status() != StatusCode::OK {
-        anyhow::bail!(
-            "locator command failed: {} {}",
-            response.status(),
-            response.text().await?
-        );
+        anyhow::bail!("locator command failed: {}", response.status());
     }
     ensure!(
         response
@@ -93,7 +89,11 @@ fn verify(
         .find(|p| p.proof_purpose == PrincipalLocatorProofPurpose::RecipientServiceAcceptance)
         .context("Station locator acceptance proof")?;
     Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &proof.proof.jws,
+        proof
+            .proof
+            .jws
+            .as_deref()
+            .context("expected Station detached JWS")?,
         &locator.proof_signing_bytes(&proof.proof)?,
         &key,
     )?;
@@ -101,7 +101,11 @@ fn verify(
 }
 
 async fn command<T: Serialize>(holder: &TestActorClient, path: &str, body: &T) -> Result<Response> {
-    Ok(holder.post(path).canonical_json(body)?.send().await?)
+    let mut request = holder.post(path);
+    if path == "/_arkret/self/invite-locators" {
+        request = request.header("Idempotency-Key", uuid::Uuid::now_v7().to_string());
+    }
+    Ok(request.canonical_json(body)?.send().await?)
 }
 
 pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -> Result<()> {
@@ -120,7 +124,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
                 replaces_locator_id: None,
                 ttl_ms: Some(60_000),
                 one_time_use: Some(false),
-                display_hint: Some(hint.clone()),
+                display_hint: Some(Some(hint.clone())),
             },
         )
         .await?,
@@ -259,10 +263,10 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             &InviteLocatorIssueRequestBody {
                 replaces_locator_id: None,
                 ttl_ms: Some(120_000),
-                display_hint: Some(PrincipalLocatorDisplayHint {
+                display_hint: Some(Some(PrincipalLocatorDisplayHint {
                     display_name_hint: Some("Clear me".into()),
                     avatar_blob_ref: None,
-                }),
+                })),
                 ..Default::default()
             },
         )
@@ -277,7 +281,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
                 replaces_locator_id: Some(fresh.locator_id),
                 ttl_ms: Some(60_000),
                 one_time_use: Some(true),
-                display_hint: None,
+                display_hint: Some(None),
             },
         )
         .await?,
@@ -300,6 +304,123 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     ensure!(
         one_locator.display_hint.is_none(),
         "explicit null did not clear locator display hint"
+    );
+    Ok(())
+}
+
+async fn issue_one(
+    station: &ArkretServer,
+    holder: &TestActorClient,
+) -> Result<(InviteLocatorIssueResponseBody, PrincipalLocator)> {
+    let key = uuid::Uuid::now_v7().to_string();
+    let issue = || -> Result<_> {
+        Ok(holder
+            .post("/_arkret/self/invite-locators")
+            .header("Idempotency-Key", &key)
+            .canonical_json(&InviteLocatorIssueRequestBody {
+                one_time_use: Some(true),
+                ..Default::default()
+            })?)
+    };
+    let first: InviteLocatorIssueResponseBody = private_json(issue()?.send().await?).await?;
+    let replay: InviteLocatorIssueResponseBody = private_json(issue()?.send().await?).await?;
+    ensure!(
+        first == replay && first.one_time_use,
+        "issue retry changed the original one-time code"
+    );
+    let locator: PrincipalLocator = resolve(station, &first.locator_token)
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    verify(station, holder, &first, &locator)?;
+    Ok((first, locator))
+}
+
+async fn binding_count(
+    station: &ArkretServer,
+    issue: &InviteLocatorIssueResponseBody,
+) -> Result<i64> {
+    let url = station
+        .owned_database_url()
+        .context("recipient database")?
+        .to_owned();
+    let id = issue.locator_id.to_string();
+    tokio::task::spawn_blocking(move || -> Result<i64> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        Ok(db
+            .query_one(
+                "SELECT count(*) FROM invite_locator_bindings WHERE one_time_locator=$1",
+                &[&id],
+            )?
+            .get(0))
+    })
+    .await?
+}
+
+/// Exercise the authenticated sender, its outbox, and the actual recipient CAS.
+pub(super) async fn dispatch(
+    station: &ArkretServer,
+    inviter: &TestActorClient,
+    holder: &TestActorClient,
+) -> Result<()> {
+    let (issued, original) = issue_one(station, holder).await?;
+    let (other, replacement) = issue_one(station, holder).await?;
+    let evidence = IntroductionEvidence::LocatorRef {
+        principal_locator: original,
+    };
+    let prepared = crate::scenarios::invite_service_fanout_live::prepare_invite_with_evidence(
+        inviter,
+        holder,
+        "one-time cross-station invite",
+        evidence,
+    )
+    .await?;
+    let send = |body: &SelfInviteDispatchRequestBody, key: &str| -> Result<_> {
+        Ok(inviter
+            .post("/_arkret/self/invites/dispatch")
+            .header("Idempotency-Key", key)
+            .canonical_json(body)?)
+    };
+    let mut swapped = prepared.request.clone();
+    swapped.introduction_evidence = IntroductionEvidence::LocatorRef {
+        principal_locator: replacement,
+    };
+    let mismatch = send(&swapped, "wrong-original")?.send().await?;
+    ensure!(
+        mismatch.status().is_client_error(),
+        "dispatch accepted another code for the same account"
+    );
+    ensure!(
+        binding_count(station, &other).await? == 0 && binding_count(station, &issued).await? == 0,
+        "rejected dispatch consumed a delivery binding"
+    );
+    for key in ["initial", "initial", "different-transport-key"] {
+        let outcome: InviteDeliveryResponseBody = send(&prepared.request, key)?
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        ensure!(
+            matches!(
+                outcome.status,
+                InviteDeliveryOutcomeStatus::Accepted | InviteDeliveryOutcomeStatus::Duplicate
+            ) && outcome.disclosed_outcome.is_none(),
+            "cross-station retry revealed a private result"
+        );
+    }
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while binding_count(station, &issued).await? == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await
+    .context("one-time delivery did not reach the holder")??;
+    ensure!(
+        binding_count(station, &issued).await? == 1 && binding_count(station, &other).await? == 0,
+        "cross-station dispatch failed to bind the exact one-time code"
     );
     Ok(())
 }

@@ -617,6 +617,7 @@ async fn issued_locator(member: &Member) -> Result<PrincipalLocator> {
         member
             .client
             .post("/_arkret/self/invite-locators")
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .json(&InviteLocatorIssueRequestBody {
                 replaces_locator_id: None,
                 ttl_ms: Some(900_000),

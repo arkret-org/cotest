@@ -1652,6 +1652,10 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
         holder
             .client
             .post("/_arkret/self/invite-locators")
+            .header(
+                "Idempotency-Key",
+                "blocklist-projection-holder-contact-locator",
+            )
             .json(&InviteLocatorIssueRequestBody {
                 replaces_locator_id: None,
                 ttl_ms: Some(900_000),

@@ -1152,23 +1152,18 @@ fn requested_scope_disclosure(
         challenge: NonEmptyString::new(pairing_request_id.as_str()).map_err(anyhow::Error::msg)?,
         issued_at,
         expires_at: issued_at + chrono::Duration::seconds(240),
-        proofs: Vec::new(),
+        proofs: [
+            arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
+                verification_method: signing_method,
+                created_at: issued_at,
+                jws: String::new(),
+            },
+        ],
     };
-    let mut proof = arkret_wire::PayloadProof {
-        verification_method: signing_method,
-        payload_digest: Some(disclosure.payload_digest()?),
-        created_at: issued_at,
-        domain: None,
-        audience: None,
-        proof_purpose: None,
-        signature: None,
-        jws: None,
-    };
-    proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+    disclosure.proofs[0].jws = arkret_signatures::sign_ed25519_detached_jws(
         &SigningKey::from_bytes(&signing_seed),
-        &disclosure.canonical_proof_binding_bytes(&proof)?,
-    )?);
-    disclosure.proofs.push(proof);
+        &disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?,
+    )?;
     disclosure.validate()?;
     Ok(disclosure)
 }

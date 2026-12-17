@@ -113,6 +113,7 @@ async fn issued_locator_with_ttl(
     let issued = expect_json(
         holder
             .post("/_arkret/self/invite-locators")
+            .header("Idempotency-Key", uuid::Uuid::now_v7().to_string())
             .json(&InviteLocatorIssueRequestBody {
                 replaces_locator_id: None,
                 ttl_ms: Some(u64::from(ttl_seconds) * 1000),

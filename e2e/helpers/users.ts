@@ -217,8 +217,12 @@ export async function issueInviteLocatorToken(
   const response = await request.post(
     issueUrl,
     {
-      headers: authHeaders(sessionToken, "POST", issueUrl),
-      data: { ttl_ms: 900_000 },
+      headers: {
+        ...authHeaders(sessionToken, "POST", issueUrl),
+        "Idempotency-Key": randomUUID(),
+        "content-type": "application/json",
+      },
+      data: canonicalJson({ ttl_ms: 900_000 }),
     },
   );
   expect(response.status(), "invite locator issuance").toBe(200);

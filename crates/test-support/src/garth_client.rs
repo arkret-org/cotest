@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use arkret_event_draft::{EventSpec, TypedEventDraft};
-use arkret_http_client::{Auth, Client as SdkClient, DpopAuth};
+use arkret_http_client::Client as SdkClient;
 use arkret_identifiers::DeviceId;
 use arkret_signatures::{Ed25519DetachedJwsSigner, SignEventOptions, sign_event};
 use arkret_wire::{AccountId, ActorId, Event, EventId, RealmId, ScopeRef, StrandId, event_spec};
@@ -54,10 +54,7 @@ pub struct GarthClientHandle {
 
 /// Transport, identity and durable storage for one founded Garth client.
 pub struct GarthClientConfig<'a> {
-    pub http: reqwest::Client,
-    pub station_base_url: &'a str,
-    pub session_grant: String,
-    pub signing_key: SigningKey,
+    pub sdk: SdkClient,
     pub account_id: AccountId,
     pub device_id: &'a str,
     pub store_root: &'a Path,
@@ -89,18 +86,10 @@ impl GarthClientHandle {
     /// transport doing it, not a pre-baked header.
     /// `http` must already trust the run-scoped CA.
     ///
-    /// Building a fresh client here instead was the first thing that broke: the
-    /// harness terminates TLS with a per-run authority, so a default client
-    /// cannot reach the Station at all — and the failure did not look like one.
-    /// Garth's loop treats a transport error as retryable, so it backed off and
-    /// retried until the bridge's call timeout, which reads as a hang rather
-    /// than as "this client cannot connect".
+    /// Use the registration host and its accepted trust roots for all reads.
     pub fn new(config: GarthClientConfig<'_>) -> Result<Self> {
         let GarthClientConfig {
-            http,
-            station_base_url,
-            session_grant,
-            signing_key,
+            sdk,
             account_id,
             device_id,
             store_root,
@@ -108,12 +97,13 @@ impl GarthClientHandle {
             event_verification_method,
             trust_domain,
         } = config;
-        let signing_key = Arc::new(signing_key);
-        let auth = Auth::Dpop(DpopAuth::with_dpop_token(session_grant, move |request| {
-            garth::session::dpop::build_http_dpop_proof(request, &signing_key).map_err(|error| {
-                arkret_http_client::Error::Protocol(format!("build DPoP proof: {error}"))
-            })
-        }));
+        let bound = sdk
+            .own_station_result_client()?
+            .context("Garth runtime requires its authenticated registration host")?;
+        ensure!(
+            bound.session()?.account_id() == &account_id,
+            "Garth session account differs from the accepted registration"
+        );
         let method_did = arkret_identity::verification_method_did(event_verification_method)?;
         ensure!(
             arkret_wire::project_did_to_core_id(&method_did)? == account_id.principal_id,
@@ -123,29 +113,6 @@ impl GarthClientHandle {
             event_verification_method.ends_with(&format!("#{device_id}")),
             "Event signer does not belong to the founded Device"
         );
-        let station_url =
-            url::Url::parse(station_base_url).context("parse the Station base URL")?;
-        let mut builder = SdkClient::builder(station_url.clone())
-            .auth(auth)
-            .http_client(http);
-        // The supplied deployment endpoint authorizes only this fixture's local
-        // DNS namespace and HTTPS port; public discovery keeps the SDK policy.
-        if let Some(host) = station_url.host_str() {
-            for namespace in ["arkret_local", "localhost"] {
-                if host == namespace || host.ends_with(&format!(".{namespace}")) {
-                    builder = builder.loopback_service_discovery(
-                        namespace,
-                        station_url
-                            .port_or_known_default()
-                            .context("Station port missing")?,
-                    )?;
-                    break;
-                }
-            }
-        }
-        let sdk = builder
-            .build()
-            .context("build the Garth client's Station transport")?;
         std::fs::create_dir_all(store_root).context("create the Garth store directory")?;
         let store_path = store_root.join("account.json");
         let store = FileStore::open(&store_path).map_err(anyhow::Error::msg)?;
@@ -636,18 +603,43 @@ impl GarthClientHandle {
         }
         // Validate each original Human producer against its exact accepted historical signer fact.
         // A current-key lookup cannot establish the signer of an already committed message.
+        let source = http
+            .own_station_result_client()?
+            .context("historical signer source unavailable")?;
+        let recipient = source.session()?.account_id().clone();
+        ensure!(
+            Some(&recipient) == self.actor_id.as_account_id(),
+            "historical signer account changed"
+        );
         for full in &messages {
-            let query: arkret_models_identity::SignerKeysQueryRequestBody = serde_json::from_value(
-                crate::wire::historical_human_signer_query(
+            let mut query: arkret_models_identity::SignerKeysQueryRequestBody =
+                serde_json::from_value(crate::wire::historical_human_signer_query(
                     json!({"event":full.event,"commit":full.commit,
                     "recipient_account_id":self.actor_id.as_account_id().context("recipient Account unavailable")?}),
-                )?,
+                )?)?;
+            query.recipient_account_id = Some(recipient.clone());
+            let bound = source.signer_keys_query(&query).await?;
+            let outcome = bound.value()?;
+            let row = outcome
+                .resolutions
+                .first()
+                .context("historical signer missing")?;
+            let owner = row
+                .selector()
+                .actor()
+                .as_account_id()
+                .context("historical signer must be an Account")?;
+            garth::endpoint_auth::historical_signer(
+                row,
+                &outcome.endpoint_auth_bundles,
+                full.commit.committed_at,
+                &source.endpoint_auth_pins(owner)?,
             )?;
-            let outcome = http.signer_keys_query(&query).await?;
             crate::wire::historical_human_signer_fact(
-                json!({"event":full.event,"commit":full.commit,"query":query,"outcome":outcome}),
+                json!({"event":full.event,"commit":full.commit,"recipient_account_id":recipient,"query":query,"outcome":outcome}),
             )?;
         }
+        source.check_session()?;
         for full in &messages {
             self.runtime
                 .store()

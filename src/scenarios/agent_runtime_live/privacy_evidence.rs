@@ -13,20 +13,11 @@ fn sign_disclosure(
         .principal
         .as_ref()
         .context("accepted controller")?;
-    let mut proof = disclosure
-        .proofs
-        .first()
-        .context("controller proof template")?
-        .clone();
-    disclosure.proofs.clear();
-    proof.payload_digest = Some(disclosure.payload_digest()?);
-    proof.created_at = disclosure.issued_at;
-    proof.signature = None;
-    proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+    disclosure.proofs[0].created_at = disclosure.issued_at;
+    disclosure.proofs[0].jws = arkret_signatures::sign_ed25519_detached_jws(
         &principal.device_signing_key,
-        &disclosure.canonical_proof_binding_bytes(&proof)?,
-    )?);
-    disclosure.proofs.push(proof);
+        &disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?,
+    )?;
     Ok(())
 }
 
@@ -256,11 +247,27 @@ pub async fn run_agent_requested_scope_privacy_production()
         &serde_json::to_value(&material.disclosure)?,
     )?;
     material.disclosure.validate()?;
-    ensure!(
-        material.disclosure.proofs[0].payload_digest.as_ref()
-            == Some(&material.disclosure.payload_digest()?),
-        "controller proof does not bind the exact disclosure"
-    );
+    let controller_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: controller
+            .principal
+            .as_ref()
+            .context("controller")?
+            .device_signing_key
+            .verifying_key()
+            .to_bytes()
+            .to_vec(),
+    };
+    let verify = |value: &AgentRequestedScopeDisclosure| -> Result<()> {
+        let proof = &value.proofs[0];
+        arkret_signatures::Ed25519DetachedJwsVerifier::new()
+            .verify_detached_jws(
+                &proof.jws,
+                &value.canonical_proof_binding_bytes(proof)?,
+                &controller_key,
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))
+    };
+    verify(&material.disclosure)?;
 
     let mut stale_disclosure = material.disclosure.clone();
     stale_disclosure.expires_at = stale_disclosure.issued_at;
@@ -270,13 +277,21 @@ pub async fn run_agent_requested_scope_privacy_production()
         "zero-duration disclosure passed validation"
     );
 
-    let mut bad_digest = material.disclosure.clone();
-    bad_digest.proofs[0].payload_digest = Some(
-        arkret_wire::Hash::new(format!("sha256:{}", "8".repeat(64))).map_err(anyhow::Error::msg)?,
-    );
+    let mut replaced = material.disclosure.clone();
+    replaced.challenge = NonEmptyString::new("another-challenge").map_err(anyhow::Error::msg)?;
     ensure!(
-        bad_digest.validate().is_err(),
-        "disclosure with mismatched payload digest passed validation"
+        verify(&replaced).is_err(),
+        "proof survived a challenge substitution"
+    );
+    let mut mirrored = serde_json::to_value(&material.disclosure)?;
+    mirrored["proofs"][0]["payload_digest"] =
+        serde_json::to_value(material.disclosure.payload_digest()?)?;
+    ensure!(
+        serde_json::from_value::<AgentRequestedScopeDisclosure>(mirrored.clone()).is_err()
+            && registry
+                .validate_value("ak.schema.agent_requested_scope_disclosure.v1", &mirrored)
+                .is_err(),
+        "legacy digest mirror must be rejected by the SDK and schema"
     );
 
     let material =
