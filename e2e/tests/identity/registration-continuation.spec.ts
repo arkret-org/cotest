@@ -257,14 +257,16 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
         expect(outcome.commit.event_id).toBe(event.event_id);
         expect(outcome.commit).not.toHaveProperty("producer_signer_fact_digest");
         const lookup = lookupRequest.postDataJSON();
-        expect(lookup.recipient_account_id).toEqual(event.actor_id.account_id);
+        expect(lookup).not.toHaveProperty("recipient_account_id");
+        expect(lookup.stream_ref).toEqual(outcome.commit.stream_ref);
+        expect((await lookupRequest.headerValue("authorization"))?.startsWith("DPoP ")).toBe(true);
         expect(lookup.queries).toContainEqual({
           verification_mode: "historical_event", sender_kind: "account_device",
           actor: event.actor_id, device_id: firstDevice,
           verification_method: event.producer_proof.verification_method,
           committed_event_ref: {
             event_id: event.event_id, commit_id: outcome.commit.commit_id,
-            stream_ref: outcome.commit.stream_ref, stream_position: outcome.commit.stream_position,
+            stream_position: outcome.commit.stream_position,
           },
         });
         if (losePointerResponse) {

@@ -331,7 +331,7 @@ impl AgentRuntimeHandle {
             agent_key_scope: state.requested_scope.clone(),
             audience: vec![controller_account.station_id.to_string()],
             issued_at: now,
-            expires_at: None,
+            expires_at: Some(frozen.expires_at),
             supersedes: vec![],
             revocation_check_ref: None,
             runtime_attestation: None,
