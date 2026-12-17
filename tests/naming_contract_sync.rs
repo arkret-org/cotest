@@ -469,7 +469,7 @@ fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() 
     let public_key = PublicKeyMaterial::Ed25519Raw {
         bytes: signer.verifying_key().to_bytes().to_vec(),
     };
-    let preview = json!({"value":{"mode":"directory_card","audiences":["anonymous"],
+    let preview = json!({"value":{"preview_kind":"directory_card","audiences":["anonymous"],
         "fields":["title"],"token":{"token_required":true,"target_digest_binding_required":true}}});
     for (kind, payload, pointer, old, new) in [
         (
@@ -486,6 +486,13 @@ fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() 
             "/value/token",
             "required",
             "token_required",
+        ),
+        (
+            "ak.realm.preview_policy",
+            preview.clone(),
+            "/value",
+            "mode",
+            "preview_kind",
         ),
         (
             "ak.realm.preview_policy",

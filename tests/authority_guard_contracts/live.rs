@@ -189,7 +189,7 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
     let expiry = issued + chrono::Duration::hours(1);
     let event = alice.author_event(&realm, "ak.capability.grant", json!({"grant":{
         "schema":"ak.schema.capability.v1","realm_id":realm,
-        "issuer_id":ActorId::account(account(alice)?),"subject":ActorId::account(account(&bob)?),
+        "issuer_actor_id":ActorId::account(account(alice)?),"subject":ActorId::account(account(&bob)?),
         "actions":["ak.message.create"],"resources":[{"kind":"realm","realm_id":realm}],
         "constraints":[{"constraint_kind":"temporal","effect":"allow","expires_at":arkret_canonical::format_timestamp_canonical(expiry)}],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,

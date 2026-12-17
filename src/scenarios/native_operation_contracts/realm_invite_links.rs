@@ -252,7 +252,7 @@ pub(crate) async fn publish_link_preview_policy(alice: &Member, realm: &RealmId)
 
     let policy = PreviewPolicyPayload {
         value: PreviewPolicyPayloadValue {
-            mode: "directory_card".to_owned(),
+            preview_kind: "directory_card".to_owned(),
             audiences: vec!["link_token_holder".to_owned()],
             fields: vec!["join_rule".to_owned(), "history_access".to_owned()],
             history: None,

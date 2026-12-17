@@ -260,7 +260,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
             EventKind::RealmPreviewPolicy.as_str(),
             serde_json::to_value(PreviewPolicyPayload {
                 value: PreviewPolicyPayloadValue {
-                    mode: "directory_card".to_owned(),
+                    preview_kind: "directory_card".to_owned(),
                     audiences: vec!["invited".to_owned(), "realm_member".to_owned()],
                     fields: vec![
                         "title".to_owned(),
