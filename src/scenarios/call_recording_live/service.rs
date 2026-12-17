@@ -387,10 +387,11 @@ impl RecorderService {
             sign_http_message_for_scenario,
         };
         let bytes = arkret_canonical::canonical_json_bytes(body)?;
-        let target = station.url(&format!(
-            "/_arkret/self/applets/{}/authority/material",
-            self.package.applet_id
-        ));
+        let path = arkret_wire::ServiceOperationId::EdgeAppletAuthorityMaterialReadResolveV1
+            .descriptor()
+            .http_path
+            .replace("{applet_id}", &self.package.applet_id.to_string());
+        let target = station.url(&path);
         let url = url::Url::parse(&target)?;
         let digest = ContentDigest::compute(&bytes, ContentDigestAlgorithm::Sha256).wire_value;
         let headers = vec![
