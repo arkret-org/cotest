@@ -193,7 +193,7 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
         "actions":["ak.message.create"],"resources":[{"kind":"realm","realm_id":realm}],
         "constraints":[{"constraint_kind":"temporal","effect":"allow","expires_at":arkret_canonical::format_timestamp_canonical(expiry)}],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,
-            "authority_event_ref":arkret_identifiers::RealmId::new(realm.clone())?.event_id(),"authority_generation":"0"}],
+            "authority_event_id":arkret_identifiers::RealmId::new(realm.clone())?.event_id(),"authority_generation":"0"}],
         "issued_at":arkret_canonical::format_timestamp_canonical(issued)
     }})).await?;
     let first = accepted(alice, &realm, &event).await?;
