@@ -1326,7 +1326,7 @@ export async function acceptPreparedInviteApi(
   // authority bundle and the same Realm stream head, and reserves nothing.
   expect(prepared.request_id).toBe(input.request_id);
   expect(prepared.authority_bundle?.realm_id).toBe(realmId);
-  const head = prepared.realm_stream_head as CommitStreamHead;
+  const head = prepared.authority_bundle.current_assertion.realm_stream_head as CommitStreamHead;
   expect(head.stream_ref).toEqual({ kind: "realm", realm_id: realmId });
   expect(typeof head.stream_position).toBe("number");
   expect(head.commit_id).toMatch(/^ak:stream_commit:/);
@@ -1344,7 +1344,7 @@ export async function acceptPreparedInviteApi(
   });
   const submitUrl = `${colandBaseUrl(opts.server)}/_arkret/self/events`;
   const privateAdmission = await prepareFixtureMlsMembership(request, event, token, opts.server,
-    prepared.authority_bundle.current_generation, opts.committer);
+    prepared.authority_bundle.current_assertion.current_generation, opts.committer);
   const signed = canonicalJson(privateAdmission?.submission ?? { event });
   const submit = () => request.post(submitUrl, {
     headers: { ...authHeaders(token, "POST", submitUrl), "content-type": "application/json" },
@@ -1673,14 +1673,12 @@ function accountDataSetSubmission(args: {
   } else {
     payload.body = args.value;
   }
-  return {
-    event: signedEventEnvelope({
-      actorId: args.actorId,
-      realmId: principalControlRealmForId(args.actorId),
-      kind: "ak.account_data.set",
-      payload,
-    }),
-  };
+  return signedEventEnvelope({
+    actorId: args.actorId,
+    realmId: principalControlRealmForId(args.actorId),
+    kind: "ak.account_data.set",
+    payload,
+  });
 }
 export async function replaceAccountDataApi(
   request: APIRequestContext,
@@ -1704,7 +1702,7 @@ export async function replaceAccountDataApi(
   expect(response.status(), `${opts.context ?? `replace account_data ${key}`} returned ${response.status()}: ${text}`).toBe(200);
   const accepted = parseJsonOrRaw(text) as Record<string, unknown>;
   expect(accepted).toMatchObject({
-    event_kind: "ak.account_data.set", accepted_event_id: submission.event.event_id, revision: expectedRevision + 1,
+    event_kind: "ak.account_data.set", accepted_event_id: submission.event_id, revision: expectedRevision + 1,
   });
   return { account_data_key: key, revision: accepted.revision, content, updated_at: accepted.updated_at };
 }
@@ -1757,7 +1755,6 @@ export function encryptedAccountDataValue(
     key_ref: digest(key),
     nonce: base64url(nonce),
     ciphertext: base64url(ciphertext),
-    aad,
   };
 }
 
@@ -2923,7 +2920,10 @@ export async function rawSubmitPeerInviteDeliveryApi(
   const url = `${colandBaseUrl(opts.server)}/_arkret/peer/invites`;
   return await request.post(url, {
     data: canonicalJson(body),
-    headers: signedFederationPushHeaders(opts.origin, destination, url, body),
+    headers: {
+      ...signedFederationPushHeaders(opts.origin, destination, url, body),
+      "Idempotency-Key": body.invite_event.event_id,
+    },
   });
 }
 

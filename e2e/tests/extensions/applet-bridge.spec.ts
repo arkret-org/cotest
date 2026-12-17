@@ -2680,7 +2680,7 @@ async function provisionAppletBot(request: APIRequestContext,token:string,signed
         verification_method:wrongTargetProof.verification_method,created_at:wrongTargetProof.created_at,
         audience_id:wrongTargetProof.audience_id,
       }));
-      const signature=sign(null,wrongTargetBinding,alternatePrincipalKey.privateKey);
+      const signature = sign(null,wrongTargetBinding,alternatePrincipalKey.privateKey);
       wrongTargetProof.signature=signature.toString("base64url");
       expect(verify(null,wrongTargetBinding,createPublicKey(alternatePrincipalKey.privateKey),signature)).toBe(true);
       const wrongTargetResponse = await request.post(

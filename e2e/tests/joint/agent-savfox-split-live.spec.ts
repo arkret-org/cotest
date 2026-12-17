@@ -100,7 +100,7 @@ const privatePairingTest = jointTest.extend({
   trace: "off", screenshot: "off", video: "off",
   prepareJointAlicePage: async ({}, use) => {
     await use(async page => { await prepareAccountStreamOutage(page,
-      operationSelector("GET", ACCOUNT_SUBSCRIBE_PATH)); });
+      operationSelector("POST", ACCOUNT_SUBSCRIBE_PATH)); });
   },
 });
 privatePairingTest.describe("Agent Savfox split live @fully-implemented", () => {

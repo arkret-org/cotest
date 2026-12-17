@@ -609,15 +609,15 @@ export class JointUserPage {
       `${this.serverUrl}/_arkret/self/authz/effective-grants/resolve`,
     );
     const subject = { kind: "account" as const, account_id: subjectAccount };
-    grantsUrl.searchParams.set("subject_actor_id", canonicalJson(subject));
-    grantsUrl.searchParams.set("realm_id", realmId);
     let projectedGrantId: string | undefined;
     await expect
       .poll(
         async () => {
-          const response = await this.page.request.get(grantsUrl.toString(), {
+          const response = await this.page.request.post(grantsUrl.toString(), {
+            data: canonicalJson({ realm_id: realmId, subject_actor_id: subject }),
             headers: {
-              ...this.selfPathHeaders("GET", grantsUrl.toString()),
+              ...this.selfPathHeaders("POST", grantsUrl.toString()),
+              "content-type": "application/json",
             },
           });
           if (response.status() !== 200) return false;

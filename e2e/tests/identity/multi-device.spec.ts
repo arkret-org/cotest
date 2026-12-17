@@ -277,11 +277,13 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       ]);
       expect(creation.ok()).toBe(true);
       const completed = await creation.json();
-      // Recovery create returns the completed transaction at the same cut (§2.2).
+      const receipt = creation.request().postDataJSON().recovery_receipt;
       expect(completed.kind).toBe("recovery");
-      expect(typeof completed.transaction_id === "string"
-        && completed.recovery_receipt?.transaction_id === completed.transaction_id
-        && Boolean(completed.completion_attestation)).toBe(true);
+      expect(typeof completed.transaction_id).toBe("string");
+      expect(completed.transaction_id).toBe(receipt.transaction_id);
+      expect(completed.completion_attestation.transaction_id).toBe(receipt.transaction_id);
+      expect(completed.account_id).toEqual(receipt.account_id);
+      expect(completed).not.toHaveProperty("recovery_receipt");
 
       if (cut !== "none") {
         await expect(recoveryStatus).toContainText(

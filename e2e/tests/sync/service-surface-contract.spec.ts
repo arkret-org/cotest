@@ -21,6 +21,7 @@
 // Phases A.E1/B/C/D probes, so the extra live probes do not broaden PR-level
 // gating.
 
+import { sdkEventEnvelopeProof } from "../../helpers/coland-api/wire-client";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -72,7 +73,14 @@ test("single, batch and refreshed Event proofs round-trip through the SDK", () =
   expect(single.producer_proof).toEqual(originalProof);
   refreshEventEnvelopeProof(single, method);
   expect(single.event_id).toBe(second.event_id);
-  expect(single.producer_proof).toEqual(second.producer_proof);
+  // Proof timestamps are independent of the Event timestamp and of each other.
+  for (const event of [single, first, second]) {
+    const { producer_proof, ...unsigned } = event;
+    expect(producer_proof).toEqual(sdkEventEnvelopeProof({
+      actorDid: method.split("#")[0]!, verificationMethod: method, event: unsigned,
+      createdAt: (producer_proof as { created_at: string }).created_at,
+    }));
+  }
   expect(single.producer_proof).not.toHaveProperty("event_digest");
   for (const event of [single, first, second]) {
     expect(cotestWire("event-envelope-parse", event)).toEqual({ valid: true });

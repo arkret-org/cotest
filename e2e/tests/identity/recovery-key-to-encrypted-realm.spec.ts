@@ -165,14 +165,10 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
             hit.path === "/_arkret/self/keys/keypackages/upload" &&
             hit.status === 200,
         )!;
-        expect(upload.requestBody?.principal_id).toBe(identity.coreId);
+        expect(upload.requestBody?.actor_id).toEqual({ kind: "account", account_id: identity.accountId });
         expect(upload.requestBody?.device_id).toBe(identity.deviceId);
-        const endpointSignature = upload.requestBody?.endpoint_signature as
-          | { kid?: string }
-          | undefined;
-        expect(endpointSignature?.kid).toMatch(
-          new RegExp(`^${escapeRegex(identity.did)}#`),
-        );
+        expect(upload.requestBody).not.toHaveProperty("principal_id");
+        expect(upload.requestBody).not.toHaveProperty("endpoint_signature");
         const entries = upload.requestBody?.keypackages;
         expect(entries).toHaveLength(8);
         for (const entry of entries as Array<Record<string, unknown>>) {
@@ -653,13 +649,13 @@ function keyPackageUploadRecovered(pending: ProtocolHit, hits: ProtocolHit[]): b
   if (pending.method !== "POST" || pending.path !== "/_arkret/self/keys/keypackages/upload"
     || pending.status !== 503 || pending.errorCode !== "temporarily_unavailable"
     || pending.responseBody?.detail !== "KeyPackage operation refused by its current authority"
-    || !request?.principal_id || !request.device_id || !request.actor_id
+    || !request?.device_id || !request.actor_id
     || !Array.isArray(request.keypackages) || request.keypackages.length !== 8) return false;
   // The PCR can be locked during registration. Require a later, complete
   // publication by the same endpoint before counting that refusal as recovered.
   return hits.some(hit => hit.observedAt > pending.observedAt && hit.path === pending.path
     && hit.method === pending.method && hit.status === 200
-    && hit.requestBody !== undefined && hit.requestBody.principal_id === request.principal_id
+    && hit.requestBody !== undefined
     && hit.requestBody.device_id === request.device_id
     && isDeepStrictEqual(hit.requestBody.actor_id, request.actor_id)
     && Array.isArray(hit.requestBody.keypackages) && hit.requestBody.keypackages.length === 8
@@ -706,10 +702,6 @@ async function readActiveIdentity(page: Page): Promise<{
     }
     return { coreId, accountId: { principal_id: coreId, station_id: stationId }, did, deviceId };
   });
-}
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function waitForEventIngress(

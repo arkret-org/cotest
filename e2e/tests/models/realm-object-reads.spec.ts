@@ -152,11 +152,9 @@ test("paired devices share encrypted notification inbox state", async ({ request
   };
   const inboxUrl = `${colandBaseUrl()}/_arkret/self/account-data/${encodeURIComponent(inboxKey)}`;
   const privateSubmit = `${colandBaseUrl()}/_arkret/self/actor-private-events`;
-  const setValue = (expected: number, value?: Record<string, unknown>) => ({
-    event: signedEventEnvelope({
-      actorId: actor, realmId: alice.principalControlRealmId, kind: "ak.account_data.set",
-      payload: { key: inboxKey, expected_server_revision: expected, ...(value ? { encrypted_payload: value } : { tombstone: true }) },
-    }),
+  const setValue = (expected: number, value?: Record<string, unknown>) => signedEventEnvelope({
+    actorId: actor, realmId: alice.principalControlRealmId, kind: "ak.account_data.set",
+    payload: { key: inboxKey, expected_server_revision: expected, ...(value ? { encrypted_payload: value } : { tombstone: true }) },
   });
   const sibling = await pairSiblingDeviceSession(request, alice);
   const siblingToken = await issueUserSession(request, sibling.user, { deviceId: sibling.user.deviceId });

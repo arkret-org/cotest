@@ -649,7 +649,7 @@ export async function allowDirectChatReplies(page: Page, agentId: string, realmI
     page.waitForResponse(response => {
       if (response.request().method() !== "POST" ||
           new URL(response.url()).pathname !== "/_arkret/self/actor-private-events") return false;
-      const event = response.request().postDataJSON()?.event;
+      const event = response.request().postDataJSON();
       if (event?.kind !== "ak.agent.participation.set" || event.payload?.agent_id !== agentId ||
           event.payload?.target_scope?.strand_id !== strandId) return false;
       submitted = true;

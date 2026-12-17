@@ -147,10 +147,10 @@ test("ordinary member explicitly grants, withdraws cold and confirms a new owned
     realmId: realm, actions: ["ak.message.create"],
   });
   const grantsUrl = new URL("/_arkret/self/authz/effective-grants/resolve", colandBaseUrl());
-  grantsUrl.searchParams.set("realm_id", realm);
   const href = grantsUrl.toString();
-  const grants = await request.get(href, {
-    headers: authHeaders(await jointRealm.bobPage.currentSessionGrant(), "GET", href),
+  const grants = await request.post(href, {
+    data: canonicalJson({ realm_id: realm }),
+    headers: { ...authHeaders(await jointRealm.bobPage.currentSessionGrant(), "POST", href), "content-type": "application/json" },
   });
   expect(grants.status()).toBe(200);
   const actions = new Set(((await grants.json()) as { grants: Array<{ grant: { actions: string[] } }> })
