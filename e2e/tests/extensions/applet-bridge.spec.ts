@@ -602,7 +602,7 @@ test.describe("applet bridge", () => {
       expect(installResponse.status(), await installResponse.text()).toBe(200);
       const installed = await installResponse.json();
       expect(installed).toEqual(acceptedInstallOriginal);
-      expect(installed.widget_policy_ref).toBeNull();
+      expect(installed.widget_policy_event_id).toBeNull();
       expect(installed.effective_status).toBe("partially_installed");
       expect(installed.capability_grant_ids).toHaveLength(1);
       await expect(panel.locator(".applet-audit-resume")).toHaveCount(0);

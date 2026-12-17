@@ -1,3 +1,4 @@
+import { completeRecoverySetup } from "../../helpers/recovery-setup";
 import { boardSwitcher, openNewBoard, prepareBoardTitle, addBoardList, fillCardNarrative } from "../../helpers/kanban-product-ui";
 import { clickCardSave } from "../../helpers/card-save";
 import { eventIsInRealm, decodeIngressEvents } from "../../helpers/event-ingress";
@@ -1071,7 +1072,7 @@ async function createMlsRecoveryBackupFromPrompt(
   keyBackupPuts: KeyBackupPut[],
   bootstrapRecoveryKey?: string,
 ): Promise<string> {
-  const setupRecoveryKey = await completeRecoveryKeySetupPrompt(page, 30_000);
+  const setupRecoveryKey = await completeRecoveryKeySetupPrompt(page, 30_000, bootstrapRecoveryKey);
   if (setupRecoveryKey) {
     return setupRecoveryKey;
   }
@@ -1127,6 +1128,7 @@ async function createMlsRecoveryBackupFromPrompt(
 async function completeRecoveryKeySetupPrompt(
   page: Page,
   timeout: number,
+  bootstrapRecoveryKey?: string,
 ): Promise<string | undefined> {
   const setupPrompt = page.getByRole("dialog", { name: "Set up your recovery key", exact: true });
   const setupPromptVisible = await setupPrompt
@@ -1146,6 +1148,9 @@ async function completeRecoveryKeySetupPrompt(
     "true",
   );
 
+  if (bootstrapRecoveryKey && await setupPrompt.getByText(/^Enter the 24 words you saved when you registered/).isVisible()) {
+    return completeRecoverySetup(page, bootstrapRecoveryKey);
+  }
   const generatedKeyField = page
     .locator(".recovery-key-setup-modal .recovery-key-words")
     .last();

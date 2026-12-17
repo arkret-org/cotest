@@ -336,7 +336,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       const outcome = await response.json();
       const objects = await holderAttachments(alice.page);
       const object = objects.find(o => o.blobRef === outcome.blob_ref);
-      expect(object?.descriptor?.scheme).toBe("ak.blob.stream_aead.v1");
+      expect(object?.descriptor?.encryption_profile).toBe("ak.blob.stream_aead.v1");
       expect(object?.descriptor?.content_key_salt).toBe(object?.salt);
       const ciphertext = Buffer.from(object!.ciphertext);
       expect(sha(ciphertext)).toBe(outcome.blob_ref.split(":").at(-1));
@@ -346,8 +346,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
       expect(body).not.toContain("image/png");
       expect(body).not.toContain(object!.salt);
       expect(body).toContain("application/octet-stream");
-      expect(body).toContain('{"scheme":"ak.blob.stream_aead.v1"}');
-      uploads.push({ref: outcome.blob_ref, size: outcome.size_bytes, digest: sha(ciphertext), metadata: {scheme: "ak.blob.stream_aead.v1"}});
+      expect(body).toContain('{"encryption_profile":"ak.blob.stream_aead.v1"}');
+      uploads.push({ref: outcome.blob_ref, size: outcome.size_bytes, digest: sha(ciphertext), metadata: {encryption_profile: "ak.blob.stream_aead.v1"}});
       if (cut) { cut = false; await route.abort("failed"); } else { await route.fulfill({response}); }
     });
     // Exercise the actual file chooser in an encrypted composer (Inkson #39).
@@ -505,7 +505,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(sourceReads.length).toBe(Math.ceil(large.length / nativeReadBytes));
     const largeObject = (await holderAttachments(alice.page)).find(o => o.filename === "large-private.bin")!;
     expect(largeObject.descriptor).toMatchObject({
-      scheme: "ak.blob.stream_aead.v1", segment_bytes: 262_144, size_bytes: large.length,
+      encryption_profile: "ak.blob.stream_aead.v1", segment_bytes: 262_144, size_bytes: large.length,
     });
     const receivedRanges = recordBlobRanges(bob.page, largeObject.blobRef);
     const segmentedBody = `${marker} fresh and segmented`;
@@ -653,7 +653,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     const storedBlobs = await inspectStoredBlobs(preparedBlobs.map(o => o.blobRef));
     expect(storedBlobs).toHaveLength(preparedBlobs.length);
     for (const stored of storedBlobs) {
-      expect(stored.payload).toEqual({encryption: {scheme: "ak.blob.stream_aead.v1"}});
+      expect(stored.payload).toEqual({encryption: {encryption_profile: "ak.blob.stream_aead.v1"}});
       expect(stored.media_type).toBe("application/octet-stream");
       expect(stored.filename).toBeNull();
       expect(stored.size_bytes).toBe(preparedBlobs.find(o => o.blobRef === stored.id)!.ciphertext.length);
@@ -734,7 +734,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
     expect(tampered).toBeGreaterThan(0);
     await expect(bob.page.getByRole("img", {name: "private-image.png", exact: true})).toHaveCount(0);
     await testInfo.attach("encrypted-attachment-two-device-evidence.json", {body: JSON.stringify({realm, senderDevice: aliceSession.user.deviceId, receiverDevice: bobSession.user.deviceId,
-      blobs: preparedBlobs.map(o => ({blob_ref: o.blobRef, encryption: {scheme: "ak.blob.stream_aead.v1"}, size_bytes: o.ciphertext.length})),
+      blobs: preparedBlobs.map(o => ({blob_ref: o.blobRef, encryption: {encryption_profile: "ak.blob.stream_aead.v1"}, size_bytes: o.ciphertext.length})),
       postgres_rows: storedBlobs, uploads, original_descriptor: before.descriptor,
       assertions: {exact_restart_object: true, private_structured_send: true, receiver_bytes_and_pixels: true, receiver_restart: true,
         accepted_keypackage_response_lost: lostKeyPackageResponse, advertised_private_states_survive_failure_and_reload: advertisedPrivateStateNames.length,

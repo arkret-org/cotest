@@ -255,9 +255,9 @@ test.describe("contact graph federation (server1/server2)", () => {
     );
     expect(resolved.ok(), await resolved.text()).toBeTruthy();
     const body = await resolved.json();
-    expect(body.state).toBe("awaiting_founder");
+    expect(body.state).toBe("creation_required");
     expect(body.coordinates).toBeUndefined();
-    expect(body.next_founding_input).toBeUndefined();
+    expect(body.next_founding_input.founding_authority_evidence.kind).toBe("human");
 
     const founderRequest = {
       data: canonicalJson({
@@ -285,6 +285,8 @@ test.describe("contact graph federation (server1/server2)", () => {
     expect(evidence.contact_round_evidence.current_proofs).toHaveLength(2);
     expect(evidence.contact_round_evidence.normal_response_receipt).toBeTruthy();
     const bundle = evidence.contact_round_evidence;
+    expect(body.next_founding_input.founding_authority_evidence.contact_round_evidence.contact_round_id)
+      .toBe(bundle.contact_round_id);
     const expectedProofs = new Map([
       [canonicalJson({ principal_id: alice.id, station_id: colandServiceId("server1") }),
         [bundle.normal_response_receipt.response_event_id, colandServiceId("server2")]],
@@ -294,7 +296,7 @@ test.describe("contact graph federation (server1/server2)", () => {
     const directions = new Set<string>();
     for (const proof of bundle.current_proofs) {
       directions.add(canonicalJson(proof.peer.account_id));
-      expect([proof.head_event_ref, proof.issuer_id]).toEqual(
+      expect([proof.head_event_id, proof.issuer_id]).toEqual(
         expectedProofs.get(canonicalJson(proof.peer.account_id)),
       );
     }
@@ -403,10 +405,8 @@ test.describe("contact graph federation (server1/server2)", () => {
         )
         .toBe("accepted");
 
-      // The normal-branch founder is the responder
-      // (contact-and-direct-conversation.md 5.2): only Bob's current Station
-      // can admit the founding unit, and Alice's resolver answers
-      // `awaiting_founder` until it is accepted (9.1). Bob opens first.
+      // Either Human may author the unit at the same governance Station.
+      // Open Bob first to exercise Alice's subsequent cross-Station read.
       await bobPage.gotoHome();
       await bobPage.page.getByRole("link", { name: "Contacts", exact: true }).click();
       await (await contactMessage(bobPage.page, accountActorId(alice.id, "server1").account_id)).click();

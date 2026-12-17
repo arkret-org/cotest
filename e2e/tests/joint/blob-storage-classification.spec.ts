@@ -55,7 +55,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
   test.setTimeout(300_000);
   const flow = await openDpopUserPage(browser, request, `blob-drop-${Date.now()}`);
   if (!flow) throw new Error("Blob file-drop acceptance requires real Coauth DPoP login");
-  const evidence: Array<{ realm_id: string; blob_ref: string; encryption: null | {scheme: string}; size_bytes: number }> = [];
+  const evidence: Array<{ realm_id: string; blob_ref: string; encryption: null | {encryption_profile: string}; size_bytes: number }> = [];
   try {
     for (const encrypted of [false, true]) {
       const realmId = await flow.page.createRealm({
@@ -113,7 +113,7 @@ test("Chat file drop freezes structured plaintext and encrypted attachments", as
           expect(problem.type).toBe("https://arkret.org/problems/not_found");
           expect(problem.status).toBe(presigned.status());
         }
-        evidence.push({ realm_id: realmId, blob_ref: expectedRef, encryption: encrypted ? {scheme: "ak.blob.stream_aead.v1"} : null, size_bytes: stored.length });
+        evidence.push({ realm_id: realmId, blob_ref: expectedRef, encryption: encrypted ? {encryption_profile: "ak.blob.stream_aead.v1"} : null, size_bytes: stored.length });
       } finally { page.off("request", observe); }
     }
     await testInfo.attach("blob-file-drop-classification-refs.json", {
@@ -134,8 +134,8 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const uploadUrl = `${base}/_arkret/self/blobs/upload`;
   const presignUrl = `${base}/_arkret/self/blobs/presign`;
   const tusUrl = `${base}/_arkret/self/blob/resumable`;
-  const whole = JSON.stringify({ scheme: "ak.blob.whole_file_aead.v1" });
-  const stream = JSON.stringify({ scheme: "ak.blob.stream_aead.v1" });
+  const whole = JSON.stringify({ encryption_profile: "ak.blob.whole_file_aead.v1" });
+  const stream = JSON.stringify({ encryption_profile: "ak.blob.stream_aead.v1" });
   const headers = (method: string, url: string) => selfPathHeadersForDpopSession(owner, method, url);
   const uploadHeaders = () => ({ ...headers("POST", uploadUrl), "Idempotency-Key": randomUUID() });
   const refFor = (bytes: Buffer) => `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -153,7 +153,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
       size_bytes: String(bytes.length), scope_ref: scope,
     };
     if (variant !== "missing") form.encryption = variant === "private_descriptor"
-      ? JSON.stringify({ scheme: "ak.blob.stream_aead.v1", key_ref: "private" }) : stream;
+      ? JSON.stringify({ encryption_profile: "ak.blob.stream_aead.v1", key_ref: "private" }) : stream;
     if (variant === "conflicting_mime") form.media_type = "image/png";
     const rejected = await request.post(uploadUrl, { headers: uploadHeaders(), multipart: form });
     expect(rejected.status(), variant).toBe(422);
@@ -212,7 +212,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const tusHeaders = (method: string, url: string) => ({
     ...headers(method, url), "tus-resumable": "1.0.0",
   });
-  for (const classification of [undefined, "{}", JSON.stringify({ scheme: "unknown" })]) {
+  for (const classification of [undefined, "{}", JSON.stringify({ encryption_profile: "unknown" })]) {
     const rejected = await request.post(tusUrl, { headers: {
       ...tusHeaders("POST", tusUrl), "upload-length": "51",
       ...(classification === undefined ? {} : { "upload-metadata": metadata(classification) }),
