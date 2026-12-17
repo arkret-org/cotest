@@ -51,7 +51,7 @@ pub(super) async fn exercise(
     };
     let policy = PreviewPolicyPayload {
         value: PreviewPolicyPayloadValue {
-            mode: "directory_card".into(),
+            preview_kind: "directory_card".into(),
             audiences: vec!["realm_member".into()],
             fields: vec!["title".into(), "join_rule".into(), "history_access".into()],
             history: None,
