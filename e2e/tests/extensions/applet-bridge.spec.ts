@@ -673,13 +673,14 @@ test.describe("applet bridge", () => {
       await expect(actorRecord.locator(".applet-audit-line").filter({ hasText: /Bot \/ Ghost manager binding|Bot／Ghost 管理绑定/ })).toContainText(/Unconfirmed|不可确认/);
       const probePrivateMaterial = async (expectedStatus: number) => {
         const url = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
-        const body = { purpose: "current", actor_id: actorRegistration.bot_actor_id,
+        const body = { material_kind: "current" as const, actor_id: actorRegistration.bot_actor_id,
           request_nonce: randomBytes(32).toString("base64url"),
           selectors: [{ kind: "realm_actor_manager", actor_id: actorRegistration.bot_actor_id }] };
         const response = await request.post(url, { headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" }, data: canonicalJson(body) });
         expect(response.status(), await response.text()).toBe(expectedStatus);
         const outcome = await response.json();
         if (expectedStatus === 200) {
+          expect(outcome.material_kind).toBe(body.material_kind);
           expect(outcome.request_nonce).toBe(body.request_nonce);
           expect(outcome.requester_actor_id).toEqual(accountActorId(user.id));
           expect(outcome.actor_id).toEqual(actorRegistration.bot_actor_id);
@@ -839,7 +840,10 @@ test.describe("applet bridge", () => {
     const ghostId = { realm_id: realmId, ghost_id: retypeEventDerivedId(event.event_id, "ghost") };
     const selector = { kind: "realm_ghost_status", realm_ghost_id: ghostId };
     const materialUrl = `${colandBaseUrl()}/_arkret/self/realm-actors/material/resolve`;
-    const readMaterial = async (fields: object, status = 200) => {
+    const readMaterial = async (
+      fields: { material_kind: "current"; selectors: [typeof selector] } | { material_kind: "event"; target: typeof target },
+      status = 200,
+    ) => {
       const body = { request_nonce: randomBytes(32).toString("base64url"), realm_ghost_id: ghostId, ...fields };
       const response = await request.post(materialUrl, {
         headers: { ...authHeaders(token, "POST", materialUrl), "content-type": "application/json" },
@@ -848,16 +852,16 @@ test.describe("applet bridge", () => {
       expect(response.status(), await response.text()).toBe(status);
       const value = await response.json();
       if (status === 200) {
-        expect(value).toMatchObject({ realm_ghost_id: ghostId, request_nonce: body.request_nonce, requester_actor_id: issuer });
+        expect(value).toMatchObject({ material_kind: body.material_kind, realm_ghost_id: ghostId, request_nonce: body.request_nonce, requester_actor_id: issuer });
         expect(response.headers()["cache-control"]).toBe("no-store");
       } else {
         expect(value).not.toHaveProperty("material");
       }
       return value;
     };
-    await readMaterial({ purpose: "event", target }, 404);
+    await readMaterial({ material_kind: "event", target }, 404);
     const auditGrant = await createGrant("ak.realm.ghost.audit", { kind: "realm_ghost", realm_ghost_id: ghostId });
-    const current = await readMaterial({ purpose: "current", selectors: [selector] });
+    const current = await readMaterial({ material_kind: "current", selectors: [selector] });
     expect(current.material.entries).toEqual([{
       status: "present", source_ref: target, current_state: expect.objectContaining({
         selector,
@@ -865,7 +869,7 @@ test.describe("applet bridge", () => {
         value: expect.objectContaining({ realm_ghost_id: ghostId, status: "active", external_ref: original.payload.external_ref }),
       }),
     }]);
-    const readBack = await readMaterial({ purpose: "event", target });
+    const readBack = await readMaterial({ material_kind: "event", target });
     expect(readBack.material.event).toEqual(body.events[0]);
     expect(readBack.material.commit).toMatchObject({ commit_id: target.commit_id, stream_ref: streamRef });
     expect(readBack.material.producer_signer_fact).toBeDefined();
@@ -875,8 +879,8 @@ test.describe("applet bridge", () => {
         payload: { grant_id: grant.grantId, expected_commit_id: grant.commit.commit_id, reason: "requested_by_admin" },
       }));
     await revokeGrant(auditGrant);
-    await readMaterial({ purpose: "current", selectors: [selector] }, 404);
-    await readMaterial({ purpose: "event", target }, 404);
+    await readMaterial({ material_kind: "current", selectors: [selector] }, 404);
+    await readMaterial({ material_kind: "event", target }, 404);
 
     await revokeGrant(adminGrant);
     const deniedBody = ghostTransaction({
