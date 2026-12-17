@@ -175,7 +175,7 @@ pub async fn run_station_binding_live() -> Result<()> {
     let current = read_peer_current(&holder.client, &peer).await?;
     ensure!(
         matches!(
-            &current.current,
+            &current.value()?.current,
             arkret_models_collaboration::consent_operations::ConsentCurrentReadState::Present {
                 current_state
             } if current_state.revision.commit_id == commit.commit_id

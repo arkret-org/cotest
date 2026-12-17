@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
-use arkret_models_collaboration::consent_operations::ConsentView;
+use arkret_models_collaboration::consent_operations::{ConsentCurrentReadState, ConsentView};
 use arkret_models_collaboration::events_payloads::consent::ConsentPermission;
 use arkret_models_collaboration::objects::media::{
     CallMediaDesiredMedia, CallMediaTokenExchangeRequestBody, CallMediaTokenExchangeResponseBody,
@@ -813,8 +813,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     let latest =
         inkson::conformance::read_native_consent_current(&native, context.caller.actor.clone())
             .await?;
-    ensure!(latest.value()?.expected_commit_id() == revoked_read.value()?.expected_commit_id());
-    ensure!(latest.value()?.current_permissions() == revoked_read.value()?.current_permissions());
+    ensure!(latest.value()?.current() == revoked_read.value()?.current());
     cotest::harness::heap_future(|| {
         direct_actor_refresh_matrix(&mut context, &token, &outcome, &refreshed)
     })
@@ -1516,9 +1515,7 @@ async fn independent_windows(
         .await?
     );
     ensure!(
-        expired
-            .value()?
-            .current_permissions()
+        current_permissions(expired.value()?.current())
             .unwrap_or_default()
             .iter()
             .any(
@@ -1559,9 +1556,7 @@ async fn independent_windows(
             .await?
         );
         ensure!(
-            ineligible
-                .value()?
-                .current_permissions()
+            current_permissions(ineligible.value()?.current())
                 .unwrap_or_default()
                 .iter()
                 .filter(|permission| permission.consent_scope == ConsentScope::VoiceCall)
@@ -1628,12 +1623,9 @@ async fn independent_windows(
         .await?
     );
     ensure!(
-        current
-            .value()?
-            .current_permissions()
-            .is_some_and(|permissions| permissions
-                .iter()
-                .any(|p| p.consent_scope == concrete.scope))
+        current_permissions(current.value()?.current()).is_some_and(|permissions| permissions
+            .iter()
+            .any(|p| p.consent_scope == concrete.scope))
     );
     verify_token(context, &token, &exchange(&context.holder, &token).await?).await?;
     let (replacement, _) = grant(
@@ -1649,9 +1641,7 @@ async fn independent_windows(
         inkson::conformance::read_native_consent_current(native, context.caller.actor.clone())
             .await?;
     ensure!(
-        current
-            .value()?
-            .current_permissions()
+        current_permissions(current.value()?.current())
             .unwrap_or_default()
             .iter()
             .filter(|p| p.consent_scope == ConsentScope::VoiceCall)
@@ -1680,8 +1670,20 @@ async fn independent_windows(
         )
         .await?
     );
-    ensure!(current.value()?.current_permissions().is_some());
+    ensure!(matches!(
+        current.value()?.current(),
+        ConsentCurrentReadState::Present { .. }
+    ));
     Ok(())
+}
+
+fn current_permissions(state: &ConsentCurrentReadState) -> Option<&[ConsentPermission]> {
+    match state {
+        ConsentCurrentReadState::Present { current_state } => {
+            Some(&current_state.value.permissions)
+        }
+        ConsentCurrentReadState::NeverWritten => None,
+    }
 }
 
 async fn presence_peer_grant(
@@ -1835,11 +1837,12 @@ async fn presence_current(
         inkson::conformance::read_native_consent_current(native, context.caller.actor.clone())
             .await?;
     ensure!(
-        current.value()?.expected_commit_id() == Some(empty.revision.commit_id,)
-            && current
-                .value()?
-                .current_permissions()
-                .is_some_and(|permissions| permissions.is_empty()),
+        matches!(
+            current.value()?.current(),
+            ConsentCurrentReadState::Present { current_state }
+                if current_state.revision == empty.revision
+                    && current_state.value.permissions.is_empty()
+        ),
         "empty was not retained as a real present revision"
     );
     for scope in ConsentScope::ALL {
@@ -2183,7 +2186,7 @@ async fn human_station_binding(
         inkson::conformance::read_native_consent_current(native, context.caller.actor.clone())
             .await?;
     ensure!(
-        fresh.value()?.governance_generation == old.value()?.governance_generation,
+        fresh.value()?.governance_generation() == old.value()?.governance_generation(),
         "rejected Human transfer changed tenure"
     );
     ensure!(

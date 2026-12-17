@@ -1013,7 +1013,7 @@ fn run_call_cases<'a>(
             let fresh =
                 inkson::conformance::read_native_call_consent(holder_host, &delivery.invitation)
                     .await?;
-            let revoked_head = fresh.source().value()?.effective_stream_head.clone();
+            let revoked_head = fresh.source().value()?.effective_stream_head().clone();
             let generation = fresh.authority_generation()?;
             let delayed = older
                 .permits(
@@ -1040,16 +1040,18 @@ fn run_call_cases<'a>(
                     .await?;
             let current = after_retry.source().value()?;
             ensure!(
-                current.effective_stream_head == revoked_head,
+                current.effective_stream_head() == &revoked_head,
                 "exact retries allocated another Commit"
             );
             ensure!(
-                current.expected_commit_id() == Some(revoked.revision.commit_id.clone()),
+                matches!(current.current(), ConsentCurrentReadState::Present { current_state } if current_state.revision.commit_id == revoked.revision.commit_id),
                 "exact retry rolled current back from its accepted replacement"
             );
-            ensure!(current.current_permissions().is_some_and(|permissions| {
-                !permissions.iter().any(|p| p.consent_scope == revoked.scope)
-            }));
+            ensure!(
+                matches!(current.current(), ConsentCurrentReadState::Present { current_state } if {
+                    !current_state.value.permissions.iter().any(|p| p.consent_scope == revoked.scope)
+                })
+            );
             eprintln!(
                 "[consent-call] video={video} original_grant_revoke_retries=2 new_commits=0 actual_older_read_rejected=1"
             );

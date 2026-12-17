@@ -27,8 +27,8 @@ pub(super) async fn grant(
         actor_id: peer.clone(),
     };
     let current = super::consent_set::read(holder, &peer).await?;
-    let expected_commit_id = current.expected_commit_id();
-    let mut permissions = current.current_permissions().unwrap_or_default().to_vec();
+    let expected_commit_id = current.expected_commit_id()?;
+    let mut permissions = current.current_permissions()?.unwrap_or_default().to_vec();
     permissions.retain(|permission| {
         !entries
             .iter()
@@ -56,7 +56,7 @@ pub(super) async fn clear(holder: &Member, peer: &ActorId) -> Result<(ConsentVie
         holder,
         ConsentReplacePayload {
             peer,
-            expected_commit_id: current.expected_commit_id(),
+            expected_commit_id: current.expected_commit_id()?,
             permissions: Vec::new(),
         },
     )

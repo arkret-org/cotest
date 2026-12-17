@@ -1,6 +1,14 @@
 //! Actual accepted-device, membership and MLS source for Consent call acceptance.
 use anyhow::{Context, Result, ensure};
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
+use arkret_http_client::own_station_results::{
+    BoundOwnStationResponse, ConsentCurrentReadAuthority,
+};
+use arkret_models_collaboration::consent_operations::{
+    ConsentCurrentReadRequestBody, ConsentCurrentReadState,
+    HumanSelfConsentCurrentReadResponseBody, SelfConsentCurrentReadResponseBody,
+};
+use arkret_models_collaboration::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_wire::{
     AuthoritySubmitResponseBody, EventId, EventKind, MlsCommitSubmission, RealmId, ScopeRef,
 };
@@ -21,69 +29,96 @@ use super::mls_lifecycle_live::{
 };
 use crate::harness::{ArkretServer, CanonicalJsonBody};
 
-/// Read the complete exact peer cut through the authenticated Human holder path.
-/// The signature, nonce, PCR and fixed native authority are verified before edit.
+/// A Human fixture cut fenced by its original authenticated live session.
+pub struct HumanConsentCut(
+    BoundOwnStationResponse<ConsentCurrentReadRequestBody, SelfConsentCurrentReadResponseBody>,
+);
+
+impl HumanConsentCut {
+    pub fn request(&self) -> &ConsentCurrentReadRequestBody {
+        self.0.request()
+    }
+
+    pub fn value(&self) -> Result<&HumanSelfConsentCurrentReadResponseBody> {
+        let SelfConsentCurrentReadResponseBody::HumanSelf(value) = self.0.value()? else {
+            anyhow::bail!("fixed Human holder did not receive the closed own-Station result")
+        };
+        Ok(value)
+    }
+
+    pub fn expected_commit_id(&self) -> Result<Option<arkret_wire::StreamCommitId>> {
+        Ok(match &self.value()?.current {
+            ConsentCurrentReadState::Present { current_state } => {
+                Some(current_state.revision.commit_id.clone())
+            }
+            ConsentCurrentReadState::NeverWritten => None,
+        })
+    }
+
+    pub fn current_permissions(&self) -> Result<Option<&[ConsentPermission]>> {
+        Ok(match &self.value()?.current {
+            ConsentCurrentReadState::Present { current_state } => {
+                Some(&current_state.value.permissions)
+            }
+            ConsentCurrentReadState::NeverWritten => None,
+        })
+    }
+}
+
+/// Read the exact peer cut through the fixed Human holder's own Station.
 pub async fn read_peer_current(
     holder: &crate::harness::TestActorClient,
-    peer: &arkret_models_collaboration::events_payloads::consent::ConsentPeer,
-) -> Result<arkret_models_collaboration::consent_operations::ConsentCurrentReadResponseBody> {
-    use arkret_models_collaboration::consent_operations::ConsentCurrentReadRequestBody;
+    peer: &ConsentPeer,
+) -> Result<HumanConsentCut> {
     let principal = holder
         .principal
         .as_ref()
         .context("accepted holder identity")?;
     let account =
         arkret_wire::AccountId::new(principal.core_id.clone(), holder.service_id().parse()?);
+    let client = holder
+        .sdk()
+        .own_station_result_client()?
+        .context("Consent read requires a bound native session")?;
+    ensure!(client.session()?.account_id() == &account);
+
+    let pcr = &principal.pcr_realm_id;
+    let genesis_id =
+        EventId::from_digest(pcr.digest_suite_code().digest_suite(), pcr.digest_bytes());
+    let genesis = client.committed_event_get(&genesis_id).await?;
+    let authority = ConsentCurrentReadAuthority::from_human_genesis(&account, pcr, &genesis)?;
+
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).map_err(anyhow::Error::msg)?;
     let request = ConsentCurrentReadRequestBody {
         holder_account_id: account.clone(),
         peer: peer.clone(),
-        audience_actor_id: arkret_wire::ActorId::service(account.station_id.clone()),
+        audience_actor_id: arkret_wire::ActorId::service(account.station_id),
         nonce: arkret_canonical::base64url_encode(nonce),
     };
-    let http = holder.sdk();
-    let outcome = http.consent_current_read(&request).await?;
-    outcome.validate_for_request(&request, 0, chrono::Utc::now())?;
-    ensure!(
-        outcome.realm_id == principal.pcr_realm_id,
-        "complete Consent cut belongs to another PCR"
+    let outcome = HumanConsentCut(
+        client
+            .consent_current_self(&request, pcr, &authority)
+            .await?,
     );
-    let did = arkret_identity::verification_method_did(outcome.proof.verification_method.as_str())?;
-    let service = arkret_wire::project_did_to_core_id(&did)?;
+
+    nonce[0] ^= 1;
+    let mut other_request = request;
+    other_request.nonce = arkret_canonical::base64url_encode(nonce);
     ensure!(
-        service == account.station_id,
-        "Human Consent authority differs from its owning Station"
+        outcome
+            .value()?
+            .validate_for_request(&other_request, chrono::Utc::now())
+            .is_err(),
+        "the own-Station Consent result rebound to a different request nonce"
     );
-    let resolution = http.open_service_resolution(&service).await?;
-    let document = arkret_identity::authenticated_service_document_at(
-        &resolution,
-        &service,
-        outcome.evaluated_at,
-    )?;
-    arkret_identity::validate_verification_method_relationship(
-        &document,
-        &outcome.proof.verification_method,
-        &did,
-        arkret_identity::DidVerificationRelationship::AssertionMethod,
-    )?;
-    let key = arkret_identity::resolve_verification_method_key_from_document(
-        &document,
-        outcome.proof.verification_method.as_str(),
-    )?
-    .public_key;
-    arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
-        &outcome.signature_input()?,
-        &outcome.proof.signature,
-        &key,
-    )?;
     Ok(outcome)
 }
 
 pub async fn replace_peer_permissions(
     holder: &crate::harness::TestActorClient,
     peer: arkret_models_collaboration::events_payloads::consent::ConsentPeer,
-    current: &arkret_models_collaboration::consent_operations::ConsentCurrentReadResponseBody,
+    current: &HumanConsentCut,
     permissions: Vec<arkret_models_collaboration::events_payloads::consent::ConsentPermission>,
 ) -> Result<(
     arkret_models_collaboration::consent_operations::ConsentView,
@@ -91,13 +126,19 @@ pub async fn replace_peer_permissions(
 )> {
     use arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload;
     let principal = holder.principal.as_ref().context("accepted holder PCR")?;
+    let client = holder
+        .sdk()
+        .own_station_result_client()?
+        .context("Consent replacement requires a bound native session")?;
     ensure!(
-        current.realm_id == principal.pcr_realm_id,
-        "replacement read belongs to another holder"
+        client.session()? == current.0.session()
+            && current.value()?.realm_id == principal.pcr_realm_id
+            && current.request().peer == peer,
+        "replacement read belongs to another session, holder or peer"
     );
     if let arkret_models_collaboration::consent_operations::ConsentCurrentReadState::Present {
         current_state: row,
-    } = &current.current
+    } = &current.value()?.current
     {
         ensure!(
             &row.selector.peer_id == peer.actor_id(),
@@ -106,7 +147,7 @@ pub async fn replace_peer_permissions(
     }
     let payload = ConsentReplacePayload {
         peer: peer.clone(),
-        expected_commit_id: current.expected_commit_id(),
+        expected_commit_id: current.expected_commit_id()?,
         permissions,
     };
     payload.validate()?;
@@ -117,6 +158,7 @@ pub async fn replace_peer_permissions(
             serde_json::to_value(&payload)?,
         )
         .await?;
+    current.value()?;
     let view = submit_and_read_consent(holder, &event, &peer).await?;
     ensure!(
         view.peer == peer
@@ -136,7 +178,7 @@ pub async fn submit_and_read_consent(
     event: &arkret_wire::Event,
     peer: &arkret_models_collaboration::events_payloads::consent::ConsentPeer,
 ) -> Result<arkret_models_collaboration::consent_operations::ConsentView> {
-    use arkret_models_collaboration::consent_operations::{ConsentCurrentReadState, ConsentView};
+    use arkret_models_collaboration::consent_operations::ConsentView;
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let response = crate::harness::expect_json(
         holder
@@ -151,12 +193,12 @@ pub async fn submit_and_read_consent(
         anyhow::bail!("Consent replacement must return an accepted Commit");
     };
     let current = read_peer_current(holder, peer).await?;
-    let ConsentCurrentReadState::Present { current_state } = current.current else {
+    let ConsentCurrentReadState::Present { current_state } = &current.value()?.current else {
         anyhow::bail!("accepted Consent row is missing");
     };
     ensure!(
         current_state.revision.commit_id == commit.commit_id,
-        "signed Consent current differs from the accepted Commit"
+        "authenticated Consent current differs from the accepted Commit"
     );
     let view = ConsentView {
         peer: peer.clone(),
@@ -167,7 +209,7 @@ pub async fn submit_and_read_consent(
             .map(|permission| permission.consent_scope)
             .collect(),
         updated_at: commit.committed_at,
-        revision: current_state.revision,
+        revision: current_state.revision.clone(),
     };
     view.validate()?;
     Ok(view)

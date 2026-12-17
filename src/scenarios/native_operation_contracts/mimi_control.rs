@@ -265,7 +265,7 @@ pub(super) async fn exercise(
             EventKind::ConsentReplace.as_str(),
             serde_json::to_value(ConsentReplacePayload {
                 peer: peer.clone(),
-                expected_commit_id: current.expected_commit_id(),
+                expected_commit_id: current.expected_commit_id()?,
                 permissions: vec![ConsentPermission {
                     consent_scope: arkret_wire::ConsentScope::VoiceCall,
                     not_before: None,
@@ -329,7 +329,7 @@ pub(super) async fn exercise(
     ensure!(
         consent_commit.event == event
             && consent_current
-                .current_permissions()
+                .current_permissions()?
                 .context("accepted complete Consent")?
                 .len()
                 == 1,
@@ -337,7 +337,7 @@ pub(super) async fn exercise(
     );
     let after_update = snapshot(database, realm).await?;
     Ok(
-        json!({"claim_material":claim_material,"directory":directory,"binding_request":binding_request,"bound":bound,"binding_commit":bound_commit,"receipt_request":receipt_request,"receipt":receipt,"before_receipt":before_receipt,"after_receipt":after_receipt,"identifier_request":identifier_request,"identifiers":identifiers,"consent_request":request,"correlation":correlation,"after_request":after_request,"consent_update":update,"consent_accepted":accepted,"consent_replay":replay,"consent_commit":consent_commit,"consent_current":consent_current,"after_update":after_update}),
+        json!({"claim_material":claim_material,"directory":directory,"binding_request":binding_request,"bound":bound,"binding_commit":bound_commit,"receipt_request":receipt_request,"receipt":receipt,"before_receipt":before_receipt,"after_receipt":after_receipt,"identifier_request":identifier_request,"identifiers":identifiers,"consent_request":request,"correlation":correlation,"after_request":after_request,"consent_update":update,"consent_accepted":accepted,"consent_replay":replay,"consent_commit":consent_commit,"consent_current":consent_current.value()?,"after_update":after_update}),
     )
 }
 

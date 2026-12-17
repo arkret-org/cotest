@@ -830,10 +830,34 @@ def account_consent(evidence):
             len(evidence["observations"]["accepted_identity_material"]) == 2,
             "Consent lacks both independently admitted identities and immutable accepted versions")
     exchanges = evidence["observations"]["exchanges"]
+    holder = evidence["request"]["holder_account_id"]
+    pcr_stream = evidence["grant_commit"]["commit"]["stream_ref"]
+    nonces = set()
     for cut in evidence["currents"]:
+        request, response = cut["request"], cut["response"]
+        head = response["effective_stream_head"]
+        require(set(response) == {"request_digest", "realm_id", "governance_generation",
+                                  "effective_stream_head", "current", "evaluated_at", "expires_at"}
+                and response["governance_generation"] == "0"
+                and request["holder_account_id"] == holder
+                and request["peer"] == evidence["peer"]
+                and request["nonce"] not in nonces
+                and response["request_digest"] == "sha256:" + canonical_digest(request)
+                and head["stream_ref"] == pcr_stream == {"kind": "realm", "realm_id": response["realm_id"]},
+                "Human Consent current is not a closed own-Station cut bound to its exact request and PCR")
+        nonces.add(request["nonce"])
+        evaluated = datetime.fromisoformat(response["evaluated_at"].replace("Z", "+00:00"))
+        expiry = datetime.fromisoformat(response["expires_at"].replace("Z", "+00:00"))
+        require(0 < (expiry - evaluated).total_seconds() <= 30, "Human Consent cut has an invalid lease")
+        if response["current"]["state"] == "present":
+            revision = response["current"]["current_state"]["revision"]
+            position, head_position = int(revision["stream_position"]), int(head["stream_position"])
+            require(1 <= position <= head_position and
+                    (position < head_position or revision["commit_id"] == head["commit_id"]),
+                    "Human Consent row revision differs from the accepted PCR cut")
         require(any(row["operation_id"] == "ak.self.consent.read.current.v1" and
-                    row["request_body"] == cut["request"] and row["response_body"] == cut["response"]
-                    for row in exchanges), "Consent current changed its actual request or signed response")
+                    row["request_body"] == request and row["response_body"] == response
+                    for row in exchanges), "Human Consent current differs from its authenticated HTTP exchange")
     for event, accepted in ((evidence["grant"], evidence["grant_commit"]), (evidence["revoke"], evidence["revoke_commit"])):
         require(any(row["operation_id"] == "ak.self.events.command.submit.v1" and
                     row["request_body"].get("event") == event and

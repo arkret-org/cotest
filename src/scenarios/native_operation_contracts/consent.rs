@@ -1,52 +1,17 @@
-//! Holder consent through admitted identities, signed PCR state and real quarantine effects.
+//! Holder consent through admitted identities, authenticated PCR state and real quarantine effects.
 use arkret_models_collaboration::consent_operations::*;
 use arkret_models_collaboration::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_wire::{ActorId, ConsentRequestScope, ConsentScope, DeviceId};
 
 use super::*;
-use crate::harness::{CanonicalClientRequest, TestActorClient, expect_json};
+use crate::harness::{CanonicalClientRequest, expect_json};
+use crate::scenarios::consent_call_context::read_peer_current;
 
 const SCOPE: [&str; 3] = [
     "ak.self.consent.command.request.v1",
     "ak.self.events.command.submit.v1",
     "ak.self.consent.read.current.v1",
 ];
-
-async fn current(
-    holder: &TestActorClient,
-    peer: &ConsentPeer,
-) -> Result<(
-    ConsentCurrentReadRequestBody,
-    ConsentCurrentReadResponseBody,
-)> {
-    let principal = holder
-        .principal
-        .as_ref()
-        .context("admitted holder custody absent")?;
-    let account =
-        arkret_wire::AccountId::new(principal.core_id.clone(), holder.service_id().parse()?);
-    let mut nonce = [0u8; 32];
-    getrandom::fill(&mut nonce).context("obtain Consent nonce entropy")?;
-    let request = ConsentCurrentReadRequestBody {
-        holder_account_id: account.clone(),
-        peer: peer.clone(),
-        audience_actor_id: ActorId::service(account.station_id),
-        nonce: arkret_canonical::base64url_encode(nonce),
-    };
-    let response: ConsentCurrentReadResponseBody = serde_json::from_value(
-        expect_json(
-            holder.post("/_arkret/self/consents/current").json(&request),
-            reqwest::StatusCode::OK,
-        )
-        .await?,
-    )?;
-    response.validate_for_request(&request, 0, chrono::Utc::now())?;
-    ensure!(
-        response.realm_id == principal.pcr_realm_id,
-        "Consent current changed its founding PCR"
-    );
-    Ok((request, response))
-}
 
 async fn originals(database: &str, holder: &arkret_wire::AccountId) -> Result<Value> {
     let database = database.to_owned();
@@ -82,45 +47,31 @@ pub(super) async fn run() -> Result<()> {
         let replay=expect_json(requester.post("/_arkret/self/consents/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
         let pending_replay=originals(database,&deployment.account).await?;
         ensure!(replay==accepted && pending_replay==pending,"repeated pending Consent request duplicated or changed the actual admission");
-        let first=current(&deployment.controller,&peer).await?;
-        ensure!(matches!(first.1.current,ConsentCurrentReadState::NeverWritten),"fresh peer unexpectedly has an existing consent");
+        let first=read_peer_current(&deployment.controller,&peer).await?;
+        let first_observation=json!({"request":first.request(),"response":first.value()?});
+        ensure!(matches!(&first.value()?.current,ConsentCurrentReadState::NeverWritten),"fresh peer unexpectedly has an existing consent");
         let permissions=vec![ConsentPermission {consent_scope:ConsentScope::VoiceCall,not_before:None,expires_at:Some(arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::minutes(10))),constraints:None,evidence_ref:None,reason:None}];
-        let (granted,grant)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&first.1,permissions.clone()).await?;
+        let (granted,grant)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&first,permissions.clone()).await?;
         let grant_commit=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&grant.event_id).await?;
-        let second=current(&deployment.controller,&peer).await?;
-        let ConsentCurrentReadState::Present {current_state}=&second.1.current else {anyhow::bail!("admitted consent was absent from signed current");};
-        ensure!(current_state.value.permissions==permissions,"signed Consent current changed accepted permissions");
+        let second=read_peer_current(&deployment.controller,&peer).await?;
+        let second_observation=json!({"request":second.request(),"response":second.value()?});
+        let ConsentCurrentReadState::Present {current_state}=&second.value()?.current else {anyhow::bail!("admitted consent was absent from authenticated current");};
+        ensure!(current_state.value.permissions==permissions,"authenticated Consent current changed accepted permissions");
         let granted_originals=originals(database,&deployment.account).await?;
-        let (revoked,revoke)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&second.1,Vec::new()).await?;
+        let (revoked,revoke)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&second,Vec::new()).await?;
         let revoke_commit=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&revoke.event_id).await?;
-        let third=current(&deployment.controller,&peer).await?;
-        let ConsentCurrentReadState::Present {current_state}=&third.1.current else {anyhow::bail!("revocation lost the accepted empty current tombstone");};
+        let third=read_peer_current(&deployment.controller,&peer).await?;
+        let third_observation=json!({"request":third.request(),"response":third.value()?});
+        let ConsentCurrentReadState::Present {current_state}=&third.value()?.current else {anyhow::bail!("revocation lost the accepted empty current tombstone");};
         ensure!(current_state.value.permissions.is_empty() && current_state.revision!=granted.revision,"Consent revocation did not advance its exact current revision");
         let after=originals(database,&deployment.account).await?;
         retain_diagnostic("consent-originals",&json!({"before":before,"pending":pending,"granted":granted_originals,"after":after}))?;
         ensure!(after["current"].as_array().is_some_and(|r|r.len()==1) && after["versions"].as_array().is_some_and(|r|r.len()==2),"Consent current lacks both immutable accepted versions");
-        Ok::<_,anyhow::Error>(json!({"peer":peer,"request":request,"accepted":accepted,"pending_replay":pending_replay,"before":before,"pending":pending,"granted_originals":granted_originals,"after":after,"currents":[{"request":first.0,"response":first.1},{"request":second.0,"response":second.1},{"request":third.0,"response":third.1}],"grant":grant,"granted":granted,"grant_commit":grant_commit,"revoke":revoke,"revoked":revoked,"revoke_commit":revoke_commit,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
+        Ok::<_,anyhow::Error>(json!({"peer":peer,"request":request,"accepted":accepted,"pending_replay":pending_replay,"before":before,"pending":pending,"granted_originals":granted_originals,"after":after,"currents":[first_observation,second_observation,third_observation],"grant":grant,"granted":granted,"grant_commit":grant_commit,"revoke":revoke,"revoked":revoked,"revoke_commit":revoke_commit,"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?]}))
     }).await;
     retain_attempt("account-consent", &observations)?;
     let mut artifact = result?;
     validate_exchange_schemas(&observations, &SCOPE)?;
-    for cut in artifact["currents"]
-        .as_array()
-        .context("Consent current originals absent")?
-    {
-        let response: ConsentCurrentReadResponseBody =
-            serde_json::from_value(cut["response"].clone())?;
-        let key = native_station_key(
-            &observations,
-            &response.proof.verification_method,
-            response.evaluated_at,
-        )?;
-        arkret_signatures::proof::verify_ed25519_raw_transcript_signature(
-            &response.signature_input()?,
-            &response.proof.signature,
-            &key,
-        )?;
-    }
     verify_native_pcr_commits(
         &observations,
         &[

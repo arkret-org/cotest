@@ -1,8 +1,5 @@
 //! Real full-value Consent fixture writes; no display summary supplies a CAS basis.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::call_invitation::{
-    ConsentCurrentReadRequestBody, ConsentCurrentReadResponseBody,
-};
 use arkret_models_collaboration::consent_operations::ConsentView;
 use arkret_models_collaboration::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
@@ -25,30 +22,8 @@ impl std::ops::Deref for PermissionWrite {
 pub(super) async fn read(
     holder: &Member,
     peer: &ConsentPeer,
-) -> Result<ConsentCurrentReadResponseBody> {
-    let request = ConsentCurrentReadRequestBody {
-        holder_account_id: holder.account.clone(),
-        peer: peer.clone(),
-        audience_actor_id: ActorId::service(holder.account.station_id.clone()),
-        nonce: {
-            let mut bytes = [0_u8; 32];
-            getrandom::fill(&mut bytes).map_err(anyhow::Error::msg)?;
-            arkret_canonical::base64url_encode(bytes)
-        },
-    };
-    let outcome = holder.client.sdk().consent_current_read(&request).await?;
-    holder
-        .client
-        .verify_consent_current_read(&request, &outcome)?;
-    let mut bad_proof = outcome.clone();
-    bad_proof.proof.signature.clear();
-    ensure!(
-        holder
-            .client
-            .verify_consent_current_read(&request, &bad_proof)
-            .is_err()
-    );
-    Ok(outcome)
+) -> Result<cotest::scenarios::consent_call_context::HumanConsentCut> {
+    cotest::scenarios::consent_call_context::read_peer_current(&holder.client, peer).await
 }
 
 pub(super) async fn replace_scope(
@@ -58,7 +33,7 @@ pub(super) async fn replace_scope(
     replacement: Option<ConsentPermission>,
 ) -> Result<(PermissionWrite, Event)> {
     let current = read(holder, peer).await?;
-    let mut permissions = current.current_permissions().unwrap_or_default().to_vec();
+    let mut permissions = current.current_permissions()?.unwrap_or_default().to_vec();
     permissions.retain(|p| p.consent_scope != scope);
     if let Some(replacement) = replacement {
         ensure!(replacement.consent_scope == scope);
@@ -72,7 +47,7 @@ pub(super) async fn replace_scope(
     });
     let payload = ConsentReplacePayload {
         peer: peer.clone(),
-        expected_commit_id: current.expected_commit_id(),
+        expected_commit_id: current.expected_commit_id()?,
         permissions,
     };
     payload.validate()?;

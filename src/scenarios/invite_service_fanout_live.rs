@@ -428,40 +428,11 @@ pub(crate) async fn read_consent_set(
     holder: &TestActorClient,
     peer: &ConsentPeer,
 ) -> Result<(Option<arkret_wire::StreamCommitId>, Vec<ConsentPermission>)> {
-    use arkret_models_collaboration::call_invitation::{
-        ConsentCurrentReadRequestBody, ConsentCurrentReadState,
-    };
-    let principal = holder.principal.as_ref().context("holder has no PCR")?;
-    let account = AccountId::new(
-        principal.core_id.clone(),
-        DidCoreId::new(holder.service_id())?,
-    );
-    let request = ConsentCurrentReadRequestBody {
-        holder_account_id: account.clone(),
-        peer: peer.clone(),
-        audience_actor_id: ActorId::service(account.station_id),
-        nonce: {
-            let mut bytes = [0_u8; 32];
-            getrandom::fill(&mut bytes).map_err(anyhow::Error::msg)?;
-            arkret_canonical::base64url_encode(bytes)
-        },
-    };
-    let outcome = holder.sdk().consent_current_read(&request).await?;
-    holder.verify_consent_current_read(&request, &outcome)?;
-    let mut bad_proof = outcome.clone();
-    bad_proof.proof.signature.clear();
-    ensure!(
-        holder
-            .verify_consent_current_read(&request, &bad_proof)
-            .is_err(),
-        "a malformed Consent current proof supplied an editing prestate"
-    );
-    match outcome.current {
-        ConsentCurrentReadState::NeverWritten => Ok((None, vec![])),
-        ConsentCurrentReadState::Present {
-            current_state: result,
-        } => Ok((Some(result.revision.commit_id), result.value.permissions)),
-    }
+    let current = super::consent_call_context::read_peer_current(holder, peer).await?;
+    Ok((
+        current.expected_commit_id()?,
+        current.current_permissions()?.unwrap_or_default().to_vec(),
+    ))
 }
 
 pub(crate) async fn submit_consent_set(
@@ -981,10 +952,10 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         listed.consents == vec![granted.clone()],
         "list does not contain exact committed Consent"
     );
-    let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
+    let current = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        signed.expected_commit_id() == Some(granted.revision.commit_id.clone()),
-        "signed exact-peer Consent read differs from the accepted revision"
+        current.expected_commit_id()? == Some(granted.revision.commit_id.clone()),
+        "authenticated exact-peer Consent read differs from the accepted revision"
     );
     let peer_list: ConsentPage = serde_json::from_value(
         expect_json(inviter.get("/_arkret/self/consents"), StatusCode::OK).await?,
@@ -1055,10 +1026,10 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
         stale["type"] == "https://arkret.org/problems/failed_precondition",
         "stale Consent did not keep its registered CAS error"
     );
-    let signed = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
+    let current = super::consent_call_context::read_peer_current(&holder, &granted.peer).await?;
     ensure!(
-        signed.expected_commit_id() == Some(revoked.revision.commit_id.clone()),
-        "signed exact-peer Consent read differs from the accepted revision"
+        current.expected_commit_id()? == Some(revoked.revision.commit_id.clone()),
+        "authenticated exact-peer Consent read differs from the accepted revision"
     );
     let old_result: Value = expect_json(
         holder.post("/_arkret/self/events").json(&retry_body),

@@ -372,7 +372,7 @@ pub(super) async fn run(
     let current =
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
     let mut permissions = current
-        .current_permissions()
+        .current_permissions()?
         .context("complete peer pre-state")?
         .to_vec();
     permissions.retain(|item| item.consent_scope != arkret_wire::ConsentScope::VoiceCall);
@@ -397,7 +397,7 @@ pub(super) async fn run(
     );
     permissions.sort_by_key(|item| item.consent_scope);
     let later_event = holder.client.author_event(pcr.as_str(), EventKind::ConsentReplace.as_str(), json!({
-        "peer":peer, "expected_commit_id":current.expected_commit_id(), "permissions":permissions
+        "peer":peer, "expected_commit_id":current.expected_commit_id()?, "permissions":permissions
     })).await?;
     let mut later = update.clone();
     later.consent_id = second.consent_id.clone();
@@ -422,7 +422,7 @@ pub(super) async fn run(
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
     ensure!(
         current
-            .current_permissions()
+            .current_permissions()?
             .context("second correlation current")?
             == permissions.as_slice()
     );
@@ -460,7 +460,7 @@ pub(super) async fn run(
             pcr.as_str(),
             EventKind::ConsentReplace.as_str(),
             json!({
-                "peer":peer, "expected_commit_id":current.expected_commit_id(), "permissions":preserved
+                "peer":peer, "expected_commit_id":current.expected_commit_id()?, "permissions":preserved
             }),
         )
         .await?;
@@ -480,7 +480,7 @@ pub(super) async fn run(
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
     ensure!(
         current
-            .current_permissions()
+            .current_permissions()?
             .context("remaining accepted revision")?
             == preserved.as_slice(),
         "removing an expired correlated permission changed an unrelated entry"

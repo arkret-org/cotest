@@ -71,6 +71,7 @@ async fn consent(holder: &Member, sender: &Member, grant: bool) -> Result<Value>
     };
     let before =
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
+    let before_observation = before.value()?.clone();
     let permissions = if grant {
         vec![ConsentPermission {
             consent_scope: arkret_wire::ConsentScope::VoiceCall,
@@ -95,8 +96,8 @@ async fn consent(holder: &Member, sender: &Member, grant: bool) -> Result<Value>
     let accepted = mls::accepted_full_view(&holder.client, &event.event_id).await?;
     let current =
         crate::scenarios::consent_call_context::read_peer_current(&holder.client, &peer).await?;
-    let ConsentCurrentReadState::Present { current_state } = &current.current else {
-        anyhow::bail!("accepted Consent has no signed current")
+    let ConsentCurrentReadState::Present { current_state } = &current.value()?.current else {
+        anyhow::bail!("accepted Consent has no authenticated current")
     };
     ensure!(
         accepted.event == event
@@ -105,7 +106,9 @@ async fn consent(holder: &Member, sender: &Member, grant: bool) -> Result<Value>
             && current_state.value.permissions.is_empty() != grant,
         "Consent original/current differs from actual acceptance"
     );
-    Ok(json!({"before":before,"summary":summary,"accepted":accepted,"current":current}))
+    Ok(
+        json!({"before":before_observation,"summary":summary,"accepted":accepted,"current":current.value()?}),
+    )
 }
 
 #[derive(serde::Serialize)]
