@@ -1366,7 +1366,7 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
         &arkret_canonical::canonical_sha256(&draft.log_entry)?,
         &draft.root_public_key_multibase,
         &draft.root_verification_method,
-        &key_material.root_seed,
+        &key_material,
         &input.device_id,
         device_hpke_multibase(device_hpke.public_key())?,
         created_at,
@@ -1411,6 +1411,57 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
     }))
 }
 
+pub fn registered_policy(
+    event: &arkret_wire::Event,
+    principal: &Did,
+    trust_domain: &str,
+    keys: &arkret::identity_root::IdentityRecoveryKeyMaterial,
+    device_seed: &[u8; 32],
+) -> Result<arkret_models_crypto::RecoveryPolicy> {
+    let cert: arkret_wire::AccountGenerationCert = serde_json::from_value(
+        event
+            .payload
+            .get("account_generation_cert")
+            .context("registration generation certificate absent")?
+            .clone(),
+    )?;
+    let policy = founding_policy(principal, &cert, trust_domain, keys, device_seed)?;
+    anyhow::ensure!(
+        canonical::canonical_sha256(&policy)?
+            == cert.initial_recovery_policy.policy_digest.as_str(),
+        "registration recovery policy digest mismatch"
+    );
+    Ok(policy)
+}
+
+fn founding_policy(
+    principal: &Did,
+    certificate: &arkret_wire::AccountGenerationCert,
+    trust_domain: &str,
+    keys: &arkret::identity_root::IdentityRecoveryKeyMaterial,
+    device_seed: &[u8; 32],
+) -> Result<arkret_models_crypto::RecoveryPolicy> {
+    use arkret_signatures::endpoint_auth::sign_endpoint_input;
+    let device_id = certificate.anchor_device_id.as_str();
+    let nonce = device_id
+        .strip_prefix("ak:device:")
+        .context("invalid device id")?;
+    let mut policy = arkret::identity_root::initial_recovery_policy_draft(
+        principal,
+        &certificate.account_id,
+        arkret_wire::TrustDomainId::new(trust_domain.to_owned())?,
+        keys,
+        &format!("{principal}#{device_id}"),
+        arkret_wire::PolicyId::new(format!("ak:policy:{nonce}"))?,
+        certificate.issued_at,
+    )?;
+    policy.signature_proof.signature = sign_endpoint_input(
+        &arkret_models_crypto::recovery_policy_signature_transcript_bytes(&policy)?,
+        device_seed,
+    )?;
+    Ok(policy)
+}
+
 /// The founding Principal Control Realm genesis Event, signed by the identity
 /// root the 24 words derive.
 ///
@@ -1429,11 +1480,12 @@ fn build_pcr_genesis_unit(
     method_history_head: &str,
     root_public_key_multibase: &str,
     root_verification_method: &str,
-    root_seed: &[u8; 32],
+    keys: &arkret::identity_root::IdentityRecoveryKeyMaterial,
     device_id: &str,
     hpke_key: NonEmptyString,
     created_at: chrono::DateTime<Utc>,
 ) -> Result<(arkret_wire::PcrGenesisUnit, String)> {
+    let root_seed = &keys.root_seed;
     let principal_id = project_did_to_core_id(principal)?;
     let principal_device_id = DeviceId::new(device_id.to_owned()).context("parse device id")?;
     let device_key = fresh_device_event_key()?;
@@ -1464,6 +1516,16 @@ fn build_pcr_genesis_unit(
     certificate.anchor_algorithms = algorithms.iter().map(|a| a.as_str().to_owned()).collect();
     use arkret_signatures::endpoint_auth::{
         generation_certificate_input, sign_endpoint_input, sign_generation_anchor_pop,
+    };
+    let policy = founding_policy(principal, &certificate, trust_domain, keys, &device_seed)?;
+    certificate.initial_recovery_policy = arkret_wire::EndpointRecoveryPolicyCore {
+        policy_revision: policy.policy_revision,
+        policy_digest: arkret_wire::Hash::new(canonical::canonical_sha256(&policy)?)?,
+        custody_mode: arkret_wire::EndpointCustodyMode::SelfCustodial,
+        methods: policy.methods,
+        cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
+        not_before: policy.not_before.unwrap_or(policy.issued_at),
+        expires_at: policy.expires_at,
     };
     sign_generation_anchor_pop(&mut certificate, &device_seed)?;
     certificate.authority_proof.signatures = vec![sign_endpoint_input(
@@ -2299,6 +2361,20 @@ pub fn did_web_document_url(input: Value) -> Result<Value> {
     let input: Input =
         serde_json::from_value(input).context("parse did:web document locator input")?;
     Ok(json!({"document_url":arkret_models_identity::did_web_document_url(&input.did)?}))
+}
+
+pub fn applet_service_resolution(input: Value) -> Result<Value> {
+    let document: arkret_models_identity::DidDocument =
+        serde_json::from_value(input["document"].clone())?;
+    let resolution = arkret_identity::build_authenticated_webvh_service_resolution(
+        project_did_to_core_id(&document.id)?,
+        "applet_service".to_owned(),
+        document,
+        vec![input["entry"].clone()],
+        Vec::new(),
+        Utc::now(),
+    )?;
+    Ok(serde_json::to_value(resolution)?)
 }
 
 pub fn did_document_digest(input: Value) -> Result<Value> {

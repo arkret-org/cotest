@@ -119,7 +119,11 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
     )?;
     let target = create.target_proof.clone();
     let staged = handoff_client(fixture, &pending)?
-        .device_pairing_create(&create)
+        .device_pairing_create(
+            &create,
+            &arkret_wire::IdempotencyKey::new(arkret_canonical::canonical_sha256(&create)?)
+                .map_err(anyhow::Error::msg)?,
+        )
         .await?;
     ensure!(
         staged.state == DevicePairingState::ReadyForClaim,
@@ -163,6 +167,18 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
             "principal_control_realm_id":original.pcr_realm_id,"authorized_device_generation":generation
         }),&identity_key.seed_b64url).await?,
     )?;
+    let challenge =
+        arkret_signatures::device_pairing::ServerDevicePairingChallenge::from_bootstrap(&bootstrap);
+    let (_, digest) = arkret_signatures::device_pairing::server_device_pairing_transcript(
+        &bootstrap.new_device_public_key,
+        &challenge,
+    )?;
+    let payload = &approval.authorize_event.event.payload;
+    ensure!(
+        payload["pairing_challenge_transcript_digest"] == json!(digest)
+            && payload["pairing_proof_context"] == json!(target.context()),
+        "authorization did not bind the server challenge and target proof context"
+    );
     Ok(PreparedPairing {
         public,
         staged,
@@ -293,7 +309,6 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         "hpke_key",
         "algorithms",
         "device_signature",
-        "pairing_challenge_transcript_digest",
     ] {
         ensure!(
             payload[field] == target_value[field],

@@ -157,10 +157,10 @@ pub async fn run() -> Result<()> {
         let result: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
             serde_json::from_value(
                 expect_json(
-                    owner
-                        .post("/_arkret/self/events")
-                        .header("content-type", "application/json")
-                        .body(arkret_canonical::canonical_json_bytes(&request)?),
+                    crate::harness::bind_realm_bootstrap(
+                        owner.post("/_arkret/self/events"),
+                        &request,
+                    )?,
                     StatusCode::OK,
                 )
                 .await?,

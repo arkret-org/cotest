@@ -1,4 +1,4 @@
-import { snapshotQuery } from "./snapshot-url";
+import { snapshotBody } from "./snapshot-url";
 import type { ActorPrivateEventSubmitResponseBody, AgentParticipationResponseBody, AgentParticipationSetPayload } from "./generated/spec-wire-objects";
 import { prepareDirectStructureForm } from "./direct-structure-form";
 import { eventIdFromMessage, expectPlaintextMessage } from "./message-evidence";
@@ -189,9 +189,8 @@ async function verifyStructureSnapshotAuthority(request: APIRequestContext, real
 async function readDirectCurrentSnapshot(proof: DirectStructureProof, realm: string,
   viewer?: { token: string; server: ColandKey }): Promise<Record<string, any>> {
   const url = new URL(`${colandBaseUrl(viewer?.server)}/_arkret/self/realm-state-snapshots/head/resolve`);
-  url.search = snapshotQuery(realm);
   return readCurrentSnapshot(
-    remainingMs => proof.request.get(url.toString(), { headers: authHeaders(viewer?.token ?? proof.token, "GET", url.toString()), timeout: Math.min(30_000, remainingMs) }),
+    remainingMs => proof.request.post(url.toString(), { data: snapshotBody(realm), headers: authHeaders(viewer?.token ?? proof.token, "POST", url.toString()), timeout: Math.min(30_000, remainingMs) }),
     async body => {
       const snapshot = body as Record<string, any>;
       await verifyStructureSnapshotAuthority(proof.request, realm, snapshot);
@@ -204,8 +203,8 @@ async function structureCut(proof: DirectStructureProof, realm: string,
   let result!: StructureCut;
   await expect(async () => {
     const base = colandBaseUrl(viewer?.server);
-    const url = `${base}/_arkret/self/realm-state-snapshots/head/resolve?${snapshotQuery(realm)}`;
-    const response = await proof.request.get(url, { headers: authHeaders(viewer?.token ?? proof.token, "GET", url) });
+    const url = `${base}/_arkret/self/realm-state-snapshots/head/resolve`;
+    const response = await proof.request.post(url, { data: snapshotBody(realm), headers: authHeaders(viewer?.token ?? proof.token, "POST", url) });
     expect(response.status(), "complete signed structure-boundary snapshot").toBe(200);
     const snapshot = await response.json();
     const authority = await verifyStructureSnapshotAuthority(proof.request, realm, snapshot);
@@ -1752,10 +1751,9 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   await rejectDirectStructureEvent(proof!, classified, "third-party-chat-write", "ak.strand.archive", { target_ref: chatId },
     "direct_conversation_participant_authority_denied", { token: boundary.thirdToken, actor: boundary.thirdActor });
   const privateCurrent = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
-  privateCurrent.search = snapshotQuery(realmId);
   await readDirectCurrentSnapshot(proof!, realmId);
-  const hidden = await proof!.request.get(privateCurrent.toString(), {
-    headers: authHeaders(boundary.thirdToken, "GET", privateCurrent.toString()),
+  const hidden = await proof!.request.post(privateCurrent.toString(), { data: snapshotBody(realmId),
+    headers: authHeaders(boundary.thirdToken, "POST", privateCurrent.toString()),
   });
   expect(hidden.status(), await hidden.text()).toBe(404);
   const hiddenBody = await hidden.json();

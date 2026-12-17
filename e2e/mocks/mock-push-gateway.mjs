@@ -11,7 +11,7 @@
 //     gateway accepted a payload without re-revealing E2EE content.
 //
 // Endpoints:
-//   POST /_arkret/edge/push/register-device
+//   POST /_arkret/edge/push/device-registrations/register
 //     body = { pusher_id, app_id, push_key, push_token, device_did, kind, dnd? }
 //     Register a pusher. `kind` ∈ {"http","apns","fcm"}.
 //   POST /_arkret/edge/push/notify
@@ -242,7 +242,7 @@ const server = createServer(async (req, res) => {
     }
   }
 
-  if (url.pathname === "/_arkret/edge/push/register-device" && req.method === "POST") {
+  if (url.pathname === "/_arkret/edge/push/device-registrations/register" && req.method === "POST") {
     const body = await readJson(req);
     if (
       !body ||

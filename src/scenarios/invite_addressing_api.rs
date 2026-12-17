@@ -115,15 +115,20 @@ async fn exercise(
             let mut wire = serde_json::to_value(&invalid)?;
             match mutation {
                 0 => {
-                    wire["invite_event"]["producer_proof"]["event_digest"] =
-                        json!(format!("sha256:{}", "0".repeat(64)))
+                    let proof = &mut wire["invite_event"]["producer_proof"];
+                    let signature = proof["signature"].as_str().context("producer signature")?;
+                    proof["signature"] = json!(format!(
+                        "{}{}",
+                        if signature.starts_with('A') { "B" } else { "A" },
+                        &signature[1..]
+                    ));
                 }
                 1 => {
                     let method = wire["invite_event"]["producer_proof"]["verification_method"]
                         .as_str()
                         .context("producer method")?;
                     wire["invite_event"]["producer_proof"]["verification_method"] = json!(format!(
-                        "{}#ak:device:00000000",
+                        "{}#ak:device:01904100-0000-7000-8000-00000000ffff",
                         method.split('#').next().context("producer DID")?
                     ));
                 }
@@ -150,7 +155,8 @@ async fn exercise(
             let problem: arkret_wire::Problem = serde_json::from_slice(&bytes)?;
             ensure!(
                 status == StatusCode::UNAUTHORIZED && problem.code() == "signature_invalid",
-                "tampered invite proof was not rejected at proof admission"
+                "tampered invite proof {mutation}: expected signature_invalid, got {status} {}",
+                problem.code()
             );
             untouched(holder).await?;
         }

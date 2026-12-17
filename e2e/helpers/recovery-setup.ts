@@ -115,6 +115,7 @@ export function completeRecoverySetup(
 export async function installRecoverySetupHandler(
   page: Page,
   onConfigured?: (key: string) => void,
+  registeredKey?: string,
 ): Promise<void> {
   const rearmAfter = (completion: Promise<unknown>) => {
     void completion.then(arm, arm).catch((error) => {
@@ -124,8 +125,10 @@ export async function installRecoverySetupHandler(
   const arm = async () => {
     if (closingRecoveryPages.has(page) || page.isClosed()) return;
     await page.addLocatorHandler(
-      generatedRecoveryKey(page),
-      async (generated) => {
+      registeredKey
+        ? recoverySetupDialog(page).getByRole("textbox", { name: "Re-enter the saved recovery key", exact: true })
+        : generatedRecoveryKey(page),
+      async () => {
         if (closingRecoveryPages.has(page)) return;
         if (failedRecoverySetups.has(page)) throw failedRecoverySetups.get(page);
         const active = recoverySetupCompletions.get(page);
@@ -133,7 +136,9 @@ export async function installRecoverySetupHandler(
           rearmAfter(active);
           return;
         }
-        const recoveryKey = (await generated.inputValue()).trim();
+        const recoveryKey = registeredKey && !await generatedRecoveryKey(page).isVisible()
+          ? registeredKey
+          : (await generatedRecoveryKey(page).inputValue()).trim();
         const configured = completeRecoverySetup(page, recoveryKey)
           .then(() => onConfigured?.(recoveryKey));
         // After the initial 5s the handler is removed, while the sole writer

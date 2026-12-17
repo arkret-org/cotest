@@ -24,7 +24,7 @@
 - `arkret/spec/v1/artifacts/registry/event-kind-registry.json`：当前 active event kind 清单。
 - `arkret/spec/v1/artifacts/registry/operation-registry.json`：当前 canonical operation 清单。
 - `arkret/spec/v1/artifacts/registry/forbidden-wire-fields.json`：当前 wire hard-reject 守卫，包括仍需负向测试的旧 event kind 值。
-- `arkret/spec/v1/artifacts/registry/forbidden-model-terms.json`：服务器管理字段中的禁用术语。
+- `arkret/tools/data/registries/forbidden-model-terms.json`：服务器管理字段中的禁用术语。
 
 ## 拓扑和前置条件
 

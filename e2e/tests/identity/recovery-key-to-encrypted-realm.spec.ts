@@ -599,7 +599,7 @@ async function recordResponse(
     path,
     status: response.status(),
     observedAt,
-    requestRealmId: requestedSnapshotRealm(new URL(response.url())),
+    requestRealmId: requestedSnapshotRealm(response.request()),
     requestBody,
     responseBody,
     errorCode: errorCode(responseBody),
@@ -670,7 +670,7 @@ function keyPackageUploadRecovered(pending: ProtocolHit, hits: ProtocolHit[]): b
 // unavailable response is pending, and the journey requires a later real read.
 function isExpectedSnapshotCutPending(hit: ProtocolHit, realmIds: string[]): boolean {
   return hit.status === 503 && hit.errorCode === "realm_state_snapshot_unavailable" &&
-    hit.method === "GET" && hit.path === "/_arkret/self/realm-state-snapshots/head/resolve" &&
+    hit.method === "POST" && hit.path === "/_arkret/self/realm-state-snapshots/head/resolve" &&
     hit.requestRealmId !== undefined && realmIds.includes(hit.requestRealmId);
 }
 

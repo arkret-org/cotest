@@ -113,15 +113,11 @@ export async function accountSubscribeFramesApi(
   const url = new URL(
     `${colandBaseUrl(opts.server)}/_arkret/self/account/subscribe`,
   );
-  if (opts.catchup !== false) {
-    url.searchParams.set("catchup", "true");
-  }
-  if (opts.filter) {
-    url.searchParams.set("filter", canonicalJson(opts.filter));
-  }
-  if (opts.after) {
-    url.searchParams.set("after", opts.after);
-  }
+  const body = canonicalJson({
+    catchup_requested: opts.catchup !== false,
+    ...(opts.filter ? { filter: opts.filter } : {}),
+    ...(opts.after ? { after: opts.after } : {}),
+  });
 
   const controller = new AbortController();
   const timeoutMs = opts.timeoutMs ?? 30_000;
@@ -134,8 +130,11 @@ export async function accountSubscribeFramesApi(
 
   try {
     const response = await fetch(url, {
+      method: "POST",
+      body,
       headers: {
-        ...authHeaders(token, "GET", url.toString()),
+        "content-type": "application/json",
+        ...authHeaders(token, "POST", url.toString()),
         ...opts.headers,
         ...(opts.waitFor ? { "X-Arkret-Wait-For": opts.waitFor } : {}),
         accept: "application/x-ndjson",

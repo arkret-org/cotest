@@ -51,7 +51,7 @@ import {
   submitSignedEventApi,
   typedId,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
   pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
@@ -133,8 +133,7 @@ async function waitForMember(
   await expect
     .poll(
       async () => {
-        const url = realmSnapshotHeadUrl(colandBaseUrl(server), realmId);
-        const response = await request.get(url, { headers: authHeaders(token, "GET", url) });
+        const response = await readRealmSnapshotHead(request, token, colandBaseUrl(server), realmId);
         if (await pendingRealmSnapshot(response)) return false;
         expect(response.status(), await response.text()).toBe(200);
         const body = await response.json();
@@ -491,15 +490,15 @@ test.describe("cross-server federation", () => {
         id: aliceFlow.user.id, deviceId: aliceFlow.user.deviceId, server: "server1",
         token: await issueUserSession(request, aliceFlow.user, { server: "server1" }),
       });
-      const server1RealmUrl =
-        realmSnapshotHeadUrl(colandBaseUrl("server1"), realmId);
+      const server1RealmUrl = `${colandBaseUrl("server1")}/_arkret/self/realm-state-snapshots/head/resolve`;
       await expect
         .poll(
           async () => {
-            const response = await request.get(server1RealmUrl, {
+            const response = await request.post(server1RealmUrl, {
+              data: { stream_ref: { kind: "realm", realm_id: realmId } },
               headers: selfPathHeadersForDpopSession(
                 aliceFlow.session,
-                "GET",
+                "POST",
                 server1RealmUrl,
               ),
             });
@@ -669,8 +668,7 @@ test.describe("cross-server federation", () => {
     await expect
       .poll(
         async () => {
-          const url = realmSnapshotHeadUrl(colandBaseUrl("server1"), realmId);
-          const response = await request.get(url, { headers: authHeaders(aliceToken, "GET", url) });
+          const response = await readRealmSnapshotHead(request, aliceToken, colandBaseUrl("server1"), realmId);
           expect(response.status(), await response.text()).toBe(200);
           const body = await response.json();
           return joinedRealmActors(body).some((member) =>
@@ -784,9 +782,8 @@ test.describe("cross-server federation", () => {
     ]) {
       const invitation = await waitForInviteDeliveryApi(request, participant.token, participant.user.id, realmId, participant.server);
       await acceptPreparedInviteApi(request, participant.token, participant.user.id, realmId, invitation.id, { server: participant.server });
-      const realmUrl = realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId);
       await expect.poll(async () => {
-        const response = await request.get(realmUrl, { headers: authHeaders(participant.token, "GET", realmUrl) });
+        const response = await readRealmSnapshotHead(request, participant.token, colandBaseUrl(participant.server), realmId);
         if (await pendingRealmSnapshot(response)) return false;
         expect(response.status(), await response.text()).toBe(200);
         return true;

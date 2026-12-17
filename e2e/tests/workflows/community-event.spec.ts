@@ -122,7 +122,7 @@ test("three browser-owned members deliver a community event through encrypted di
         const snapshot = await response.json().catch(() => undefined);
         const entries = snapshot?.current_state_entries;
         if (!Array.isArray(entries)) return;
-        const scopeRealm = requestedSnapshotRealm(url);
+        const scopeRealm = requestedSnapshotRealm(response.request());
         const mls = entries.find(entry => entry.selector?.kind === "mls_group"
           && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === scopeRealm)?.value;
         const members = new Set<string>(entries.filter(entry => entry.selector?.kind === "member_state"

@@ -1,5 +1,5 @@
 import { expect, type APIRequestContext, type Page, type Response } from "@playwright/test";
-import { registerRequestAuth, scanRealmStreamApi, sdkEventDerivedIds, wireErrCode } from "./coland-api";
+import { canonicalJson, registerRequestAuth, scanRealmStreamApi, sdkEventDerivedIds, wireErrCode } from "./coland-api";
 import { selfPathHeadersForDpopSession, type DpopUserSession } from "./users";
 import { assertAcceptedRealmScanAlignment, isCanonicalSessionGrant, orderedResponseObservation, sessionGrantRotationObservation } from "./session-transport-observation";
 
@@ -65,14 +65,14 @@ export function accountTransportRotationProbe(page: Page, request: APIRequestCon
       const code = response.status() === 401 ? wireErrCode(await response.json()) : undefined;
       rotation.viewer(response.status(), authorization, code);
     }
-    if (armed && path === "/_arkret/self/account/subscribe" && response.request().method() === "GET") {
+    if (armed && path === "/_arkret/self/account/subscribe" && response.request().method() === "POST") {
       const url = new URL(response.url());
       // Reconnecting installs the same demand as a replacement. Keep the
       // cursor, catch-up mode and complete filter in the recovery identity.
-      url.searchParams.delete("replace_filter");
-      url.searchParams.sort();
+      const parameters = response.request().postDataJSON();
+      delete parameters.filter_replaced;
       const code = response.status() === 401 ? wireErrCode(await response.json()) : undefined;
-      if (rotation.subscription(response.status(), url.href, authorization, code)) {
+      if (rotation.subscription(response.status(), canonicalJson([url.href, parameters]), authorization, code)) {
         retiredSubscriptionResponses.add(response);
       }
     }

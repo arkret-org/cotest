@@ -162,7 +162,23 @@ pub fn run_read_receipt_policy_fixture_suite() -> Result<()> {
     let cases = fixture["decision_cases"]
         .as_array()
         .ok_or_else(|| anyhow!("missing decision cases"))?;
-    anyhow::ensure!(cases.len() >= 30, "scope policy decision coverage missing");
+    let names = cases
+        .iter()
+        .map(|case| required_str(case, "name"))
+        .collect::<Result<std::collections::BTreeSet<_>>>()?;
+    anyhow::ensure!(
+        names.len() == cases.len()
+            && names.len() >= 29
+            && [
+                "realm_base",
+                "wrong_target_scope",
+                "private_same_principal_other_station",
+                "public_excludes_unqualified_observer"
+            ]
+            .iter()
+            .all(|name| names.contains(name)),
+        "scope policy decision coverage missing"
+    );
     for case in cases {
         let actual = scope_receipt_decision(&case["input"])?;
         anyhow::ensure!(

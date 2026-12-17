@@ -9,10 +9,15 @@ use crate::conformance::forbidden_wire::ForbiddenWireScanner;
 use crate::harness::{TestActorClient, expect_json, expect_response, message_create_text_payload};
 
 pub fn artifact(relative: &str) -> Result<Value> {
+    arkret_json(&format!("spec/v1/artifacts/{relative}"))
+}
+
+fn arkret_json(relative: &str) -> Result<Value> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../arkret/spec/v1/artifacts")
+        .join("../arkret")
         .join(relative);
-    Ok(serde_json::from_slice(&std::fs::read(path)?)?)
+    let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+    serde_json::from_slice(&bytes).with_context(|| format!("parse {}", path.display()))
 }
 
 fn profile_claims<'a>(value: &'a Value, path: &mut Vec<String>, claims: &mut Vec<&'a str>) {
@@ -74,7 +79,7 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
     let operations = artifact("registry/operation-registry.json")?;
     let kinds = artifact("registry/event-kind-registry.json")?;
     let wire = artifact("registry/forbidden-wire-fields.json")?;
-    let terms = artifact("registry/forbidden-model-terms.json")?;
+    let terms = arkret_json("tools/data/registries/forbidden-model-terms.json")?;
     let scanner = ForbiddenWireScanner::new(wire.clone(), kinds.clone())?;
     let describe = serde_json::to_value(
         client
@@ -153,7 +158,9 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
     .await?;
     let event_value = serde_json::to_value(&event)?;
     ensure!(
-        event_value["producer_proof"]["kind"] == "detached_jws"
+        event_value["producer_proof"].get("kind").is_none()
+            && (event_value["producer_proof"]["signature"].is_string()
+                ^ event_value["producer_proof"]["jws"].is_string())
             && event_value["producer_proof"]["verification_method"]
                 == format!("{}#{}", client.actor, client.device_id),
         "ordinary device producer proof mismatch"

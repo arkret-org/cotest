@@ -142,7 +142,7 @@ async function runReliefProject(admission: "concurrent" | "late-welcome", browse
             const body = await response.json().catch(() => undefined);
             const entries = body?.current_state_entries;
             if (!Array.isArray(entries)) return;
-            const target = requestedSnapshotRealm(new URL(response.url()));
+            const target = requestedSnapshotRealm(response.request());
             const mls = entries.find(entry => entry.selector?.kind === "mls_group" && entry.selector.scope_ref?.kind === "realm" && entry.selector.scope_ref.realm_id === target)?.value;
             if (target && mls) cuts.set(target, {
               members: new Set(entries.filter(entry => entry.selector?.kind === "member_state" && entry.value?.membership === "join").map(entry => canonicalJson(entry.selector.actor_id))),

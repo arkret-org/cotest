@@ -81,7 +81,7 @@ async function contactBasis(request: APIRequestContext, token: string, peer: Con
   const trust_domain = trustDomainFromServiceId(colandServiceId(server));
   const actor = accountActorId(await currentActorIdApi(request, token, {server}), server);
   const state = await expectJsonOk<ContactPrestateResponseBody>(await request.post(url, {
-    headers: authHeaders(token, "POST", url), data: { trust_domain, peer },
+    headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" }, data: canonicalJson({ trust_domain, peer }),
   }), "resolve exact Contact prestate");
   expect(state.peer).toEqual(peer);
   expect(state.trust_domain).toBe(trust_domain);

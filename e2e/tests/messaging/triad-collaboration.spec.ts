@@ -24,7 +24,7 @@ import {
   signedEventEnvelope,
   submitSignedEventApi,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
 } from "../../helpers/coland-api";
 import { grantInviteConsentArkret } from "../../helpers/contact-api";
 import {
@@ -601,10 +601,7 @@ test.describe("single-server triad collaboration", () => {
         },
       );
 
-      const realmAfterLeave = await request.get(
-        realmSnapshotHeadUrl(colandBaseUrl(), realmId),
-        { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
-      );
+      const realmAfterLeave = await readRealmSnapshotHead(request, aliceToken, colandBaseUrl(), realmId);
       expect(realmAfterLeave.status()).toBe(200);
       expect(joinedRealmActors(await realmAfterLeave.json())).not.toContainEqual(accountActorId(bob.id));
 

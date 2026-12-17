@@ -1106,8 +1106,11 @@ pub(crate) async fn ensure_controller_recovery_policy(
     device_method: &DidUrl,
     trust_domain: &arkret_wire::TrustDomainId,
 ) -> Result<cotest_test_support::native_content::AgentHistoryCustody> {
-    let mnemonic =
-        arkret::identity_root::format_bip39_identity_recovery_mnemonic(&principal.root_key_seed)?;
+    let policy = &principal
+        .native_root_rotation
+        .as_ref()
+        .context("missing registration custody")?
+        .founding_policy;
     let http = controller.sdk();
     crate::harness::heap_future(|| {
         cotest_test_support::native_content::ensure_controller_recovery_policy(
@@ -1118,7 +1121,7 @@ pub(crate) async fn ensure_controller_recovery_policy(
             device_method,
             trust_domain,
             &principal.device_signing_key,
-            &mnemonic,
+            policy,
         )
     })
     .await

@@ -572,27 +572,32 @@ async fn run_lifecycle(
     )?;
     let valid_upload =
         assert_closed_upload_boundary(&bob.client, &valid_upload, &bob.key, &database_url).await?;
-    for (label, identity) in [
+    for (label, account, signing_key) in [
         (
             "wrong_leaf_station",
-            ArkretMlsIdentity::new_human_device(
-                ActorId::account(AccountId::new(
-                    bob.account.principal_id.clone(),
-                    arkret_wire::DidCoreId::new("ak:did_core:web:another-station.example")?,
-                )),
-                bob.device.clone(),
-                ArkretMlsSigner::from_ed25519_signing_key(bob.key.clone()),
-            )?,
+            AccountId::new(
+                bob.account.principal_id.clone(),
+                arkret_wire::DidCoreId::new("ak:did_core:web:another-station.example")?,
+            ),
+            bob.key.clone(),
         ),
         (
             "unauthorized_leaf_key",
-            ArkretMlsIdentity::new_human_device(
-                bob.actor.clone(),
-                bob.device.clone(),
-                ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&[97; 32])),
-            )?,
+            bob.account.clone(),
+            SigningKey::from_bytes(&[97; 32]),
         ),
     ] {
+        let bundle = arkret_test_kit::endpoint_auth::codec_only_anchor(
+            account.clone(),
+            bob.device.clone(),
+            signing_key.to_bytes(),
+        )?;
+        let identity = ArkretMlsIdentity::new_human_device(
+            ActorId::account(account),
+            bob.device.clone(),
+            ArkretMlsSigner::from_ed25519_signing_key(signing_key),
+        )?
+        .with_endpoint_auth_bundle(bundle)?;
         let before = upload_durable_cut(&database_url).await?;
         let mut unsigned = valid_upload.clone();
         unsigned.keypackages = vec![
@@ -604,11 +609,11 @@ async fn run_lifecycle(
                 .post("/_arkret/self/keys/keypackages/upload")
                 .header("content-type", "application/json")
                 .body(arkret_canonical::canonical_json_bytes(&unsigned)?),
-            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
         )
         .await?;
         ensure!(
-            response.to_string().contains("param_invalid"),
+            response["type"] == "https://arkret.org/problems/capability_denied",
             "{label}: {response}"
         );
         ensure!(
@@ -1264,15 +1269,10 @@ pub(crate) async fn assert_closed_upload_boundary(
         "invalid_rfc_signature_with_recomputed_hash".into(),
         candidate,
     ));
-    let mut missing = original.clone();
-    ensure!(
-        missing
-            .as_object_mut()
-            .unwrap()
-            .remove("endpoint_auth_bundles")
-            .is_some()
-    );
-    negatives.push(("missing_endpoint_authorization".into(), missing));
+    let mut mismatched = original.clone();
+    mismatched["endpoint_auth_bundles"][0]["endpoint_auth_bundle_id"] =
+        json!(format!("ak:endpoint_bundle:sha256:{}", "0".repeat(64)));
+    negatives.push(("mismatched_endpoint_authorization".into(), mismatched));
     let mut duplicate = original.clone();
     let first = duplicate["endpoint_auth_bundles"][0].clone();
     duplicate["endpoint_auth_bundles"]
@@ -1310,7 +1310,12 @@ pub(crate) async fn assert_closed_upload_boundary(
             "{name} wrote durable state"
         );
     }
-    Ok(upload.clone())
+    // The owning Station resolves the current bundle from its own directory.
+    // Signed KeyPackages must retain their exact bundle references even when
+    // the optional transport dictionary is omitted.
+    let mut cached = upload.clone();
+    cached.endpoint_auth_bundles.clear();
+    Ok(cached)
 }
 
 #[allow(clippy::too_many_arguments)]

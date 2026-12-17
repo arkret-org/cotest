@@ -41,7 +41,7 @@ import {
   assertAuthoritySubmitOutcome,
   wireErrCode,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
 } from "../../helpers/coland-api";
 import {
   ensureRegistered,
@@ -545,10 +545,7 @@ test.describe("contact graph federation (server1/server2)", () => {
       request, bobTokenServer2, bob.id, realmId, "server2",
     );
     expect(invite.id).toBe(inviteId);
-    const realmUrl = realmSnapshotHeadUrl(colandBaseUrl("server2"), realmId);
-    const beforeJoin = await request.get(realmUrl, {
-      headers: authHeaders(bobTokenServer2, "GET", realmUrl),
-    });
+    const beforeJoin = await readRealmSnapshotHead(request, bobTokenServer2, colandBaseUrl("server2"), realmId);
     expect(beforeJoin.status(), "notification grants no Realm read authority").toBe(404);
 
     // Prepare verifies the delivered locator hints; acceptance and exact retry
@@ -559,9 +556,7 @@ test.describe("contact graph federation (server1/server2)", () => {
     await expect
       .poll(
         async () => {
-          const response = await request.get(realmUrl, {
-            headers: authHeaders(bobTokenServer2, "GET", realmUrl),
-          });
+          const response = await readRealmSnapshotHead(request, bobTokenServer2, colandBaseUrl("server2"), realmId);
           return {
             status: response.status(),
             memberIds: response.ok() ? joinedRealmActors(await response.json()) : undefined,

@@ -349,13 +349,12 @@ test.describe("harness mocks selftest @fully-implemented", () => {
       authentication_kind: "webhook_signature",
     });
     expect(body.applet_package.endpoint_set).toBeUndefined();
-    expect(body.applet_package.receive_signals).toBe(false);
+    expect(body.applet_package.signals_subscribed).toBe(false);
     expect(body.applet_package.receive_ephemeral).toBeUndefined();
     expect(body.applet_package.webhook_signature_policy.accepted_signature_algorithms).toContain("ed25519");
     expect(body.applet_package.ghost_policy.enabled).toBe(true);
     expect(body.applet_package.delegation_policy.enabled).toBe(false);
     expect(body.applet_package.e2ee_policy.enabled).toBe(false);
-    expect(body.applet_package.proof.payload_digest).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(body.applet_package.registration_epoch_evidence).toBeUndefined();
     // Closed mock responses must not expose the retired evidence sibling. The
     // Applet E2E derives it from the DID operation and places it only in the

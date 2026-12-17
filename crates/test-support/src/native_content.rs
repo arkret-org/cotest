@@ -324,10 +324,7 @@ pub async fn prepare(
             author,
             recipient_key_ref: recipient,
             recovery_policy_ref: policy,
-            domain_separation: KeyBackupDomainSeparation {
-                subdomain: "content_epoch_root".into(),
-                aead_aad_extensions: Default::default(),
-            },
+            domain_separation: KeyBackupDomainSeparation::default(),
             series_id: arkret::BackupSeriesId::new(arkret::new_prefixed_uuid7(
                 "ak:backup_series:",
             ))?,

@@ -146,6 +146,22 @@ pub async fn seal_device_message(
             .get("content")
             .context("native message plaintext absent")?,
     )?;
+    let material = arkret::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &principal.recovery_key,
+        "",
+        0,
+    )?;
+    let policy = crate::wire::registered_policy(
+        creation
+            .pcr_genesis_unit
+            .events
+            .get(1)
+            .context("missing Device authorization")?,
+        &arkret_wire::Did::new(principal.did.clone())?,
+        source.binding().trust_domain.as_str(),
+        &material,
+        &seed,
+    )?;
     let custody = heap_step(|| {
         super::ensure_controller_recovery_policy(
             http,
@@ -155,7 +171,7 @@ pub async fn seal_device_message(
             &method,
             &source.binding().trust_domain,
             &signing_key,
-            &principal.recovery_key,
+            &policy,
         )
     })
     .await?;

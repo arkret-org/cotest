@@ -31,7 +31,7 @@ import {
   waitForInviteDeliveryApi,
   type CommittedEventFullView,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
   pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
@@ -257,11 +257,8 @@ async function createThreeServerRealm(
     joinPositions.push(Number(joinCommit!.stream_position));
     // Freeze the pre-grant readable baseline so the following grant really
     // invalidates an installed cut instead of racing the first snapshot.
-    const memberRealmUrl = realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId);
     await expect.poll(async () => {
-      const response = await request.get(memberRealmUrl, {
-        headers: authHeaders(participant.token, "GET", memberRealmUrl),
-      });
+      const response = await readRealmSnapshotHead(request, participant.token, colandBaseUrl(participant.server), realmId);
       if (await pendingRealmSnapshot(response)) return false;
       expect(response.status(), await response.text()).toBe(200);
       return true;
@@ -297,10 +294,7 @@ async function createThreeServerRealm(
   try {
     await expect.poll(async () => {
       const views = await Promise.all(participants.map(async (participant) => {
-        const response = await request.get(
-          realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId),
-          { headers: authHeaders(participant.token, "GET", realmSnapshotHeadUrl(colandBaseUrl(participant.server), realmId)) },
-        );
+        const response = await readRealmSnapshotHead(request, participant.token, colandBaseUrl(participant.server), realmId);
         const members = response.ok() ? joinedRealmActors(await response.json()) : [];
         return {
           server: participant.server,
@@ -409,8 +403,7 @@ test.describe("three-server federation P0 @three-server-p0", () => {
       payload: { member_actor_id: accountActorId(realm.bob.user.id, "server2"), membership: "leave" },
     }), { server: "server2", context: "bob leaves the Realm from server2" });
     await expect.poll(async () => {
-      const url = realmSnapshotHeadUrl(colandBaseUrl("server1"), realm.realmId);
-      const response = await request.get(url, { headers: authHeaders(realm.alice.token, "GET", url) });
+      const response = await readRealmSnapshotHead(request, realm.alice.token, colandBaseUrl("server1"), realm.realmId);
       expect(response.status(), await response.text()).toBe(200);
       return joinedRealmActors(await response.json()).some((member) =>
         member?.kind === "account" && member.account_id?.principal_id === realm.bob.user.id,

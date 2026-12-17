@@ -1,15 +1,13 @@
-// StreamRef is one RFC 8785 query value. Both keys are in canonical order.
-export function snapshotQuery(realmId: string): string {
-  return new URLSearchParams({
-    stream_ref: JSON.stringify({ kind: "realm", realm_id: realmId }),
-  }).toString();
+import type { Request } from "@playwright/test";
+
+export function snapshotBody(realmId: string) {
+  return { stream_ref: { kind: "realm", realm_id: realmId } };
 }
 
-export function requestedSnapshotRealm(url: URL): string | undefined {
-  const selectors = url.searchParams.getAll("stream_ref");
-  if (selectors.length !== 1) return undefined;
+export function requestedSnapshotRealm(request: Request): string | undefined {
+  if (request.method() !== "POST") return undefined;
   try {
-    const stream = JSON.parse(selectors[0]);
+    const stream = request.postDataJSON()?.stream_ref;
     return stream?.kind === "realm" && typeof stream.realm_id === "string"
       ? stream.realm_id : undefined;
   } catch {

@@ -27,7 +27,7 @@ import {
   submitSignedEventApi,
   wireErrCode,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
 } from "../../helpers/coland-api";
 import {
   allowExplicitInviteNotifications,
@@ -145,10 +145,7 @@ test.describe("moderation and ban", () => {
       context: `ban ${mallory.id} from ${realmId}`,
     });
 
-    const realmAfterBan = await request.get(
-      realmSnapshotHeadUrl(colandBaseUrl(), realmId),
-      { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
-    );
+    const realmAfterBan = await readRealmSnapshotHead(request, aliceToken, colandBaseUrl(), realmId);
     expect(realmAfterBan.ok()).toBeTruthy();
     const realmAfterBanBody = await realmAfterBan.json();
     expect(joinedRealmActors(realmAfterBanBody)).not.toContainEqual(accountActorId(mallory.id));
@@ -265,9 +262,7 @@ test.describe("moderation and ban", () => {
     expect(wireErrCode(secondBanProblem)).toBe("failed_precondition");
     expect(secondBanProblem.reason_code).toBe("invalid_membership_transition");
 
-    const realm = await request.get(realmSnapshotHeadUrl(colandBaseUrl(), realmId), {
-      headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)),
-    });
+    const realm = await readRealmSnapshotHead(request, aliceToken, colandBaseUrl(), realmId);
     expect(realm.ok()).toBeTruthy();
     const body = await realm.json();
     expect(joinedRealmActors(body)).not.toContainEqual(accountActorId(mallory.id));
@@ -318,10 +313,7 @@ test.describe("moderation and ban", () => {
       });
       await expect(malloryRow).toHaveCount(0);
 
-      const realm = await request.get(
-        realmSnapshotHeadUrl(colandBaseUrl(), realmId),
-        { headers: authHeaders(aliceToken, "GET", realmSnapshotHeadUrl(colandBaseUrl(), realmId)) },
-      );
+      const realm = await readRealmSnapshotHead(request, aliceToken, colandBaseUrl(), realmId);
       expect(realm.ok()).toBeTruthy();
       const body = await realm.json();
       expect(joinedRealmActors(body)).not.toContainEqual(accountActorId(mallory.id));

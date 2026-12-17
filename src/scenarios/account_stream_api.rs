@@ -317,22 +317,23 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
         "initial window duplicated Events"
     );
 
-    for query in [
-        "filter.max_window_event_count=invalid",
-        "filter.max_window_event_count=-1",
-        "filter.max_window_event_count=1&filter.max_window_event_count=2",
-        "filter.realms=invalid",
-        "filter.event_kinds=ak.message.create",
-        "filter.not_event_kinds=ak.message.create",
-        "filter.strand_ids=ak:strand:retired",
-        "filter.lazy_load_members=invalid",
-        "filter.realm_ids=invalid",
-        "filter=%7B%22realm_ids%22%3A%5B%22ak%3Arealm%3Aduplicate%22%2C%22ak%3Arealm%3Aduplicate%22%5D%7D",
+    let subscribe = "/_arkret/self/account/subscribe";
+    for invalid in [
+        json!({"max_window_event_count":"invalid"}),
+        json!({"max_window_event_count":-1}),
+        json!({"max_window_event_count":[1,2]}),
+        json!({"realms":"invalid"}),
+        json!({"event_kinds":"ak.message.create"}),
+        json!({"not_event_kinds":"ak.message.create"}),
+        json!({"strand_ids":"ak:strand:retired"}),
+        json!({"lazy_load_members":"invalid"}),
+        json!({"realm_ids":"invalid"}),
+        json!({"realm_ids":[realm,realm]}),
     ] {
         crate::harness::expect_api_error(
-            client.get(&format!(
-                "/_arkret/self/account/subscribe?catchup=true&{query}"
-            )),
+            client
+                .post(subscribe)
+                .json(&json!({"catchup_requested":true,"filter":invalid})),
             reqwest::StatusCode::BAD_REQUEST,
             "param_invalid",
         )
@@ -352,14 +353,14 @@ pub async fn canonical_account_stream_api_migration() -> Result<()> {
         } else {
             filter(std::slice::from_ref(&realm), 99)?
         };
-        let filter_json = arkret_canonical::canonical_json_string(&wrong_filter)?;
-        let query = url::form_urlencoded::Serializer::new(String::new())
-            .append_pair("catchup", "true")
-            .append_pair("after", &after)
-            .append_pair("filter", &filter_json)
-            .finish();
+        let parameters = AccountSubscribeParameters {
+            after: Some(after.clone()),
+            catchup: Some(true),
+            filter: Some(wrong_filter),
+            ..Default::default()
+        };
         crate::harness::expect_api_error(
-            wrong.get(&format!("/_arkret/self/account/subscribe?{query}")),
+            wrong.post(subscribe).json(&parameters),
             reqwest::StatusCode::BAD_REQUEST,
             "cursor_integrity_invalid",
         )

@@ -48,10 +48,10 @@ pub use event_builder::{
     submit_event, submit_event_with_signing_seed_and_verification_method,
 };
 pub(crate) use event_builder::{
-    event_envelope_for_device, event_envelope_with_signing_identity, member_join_payload_value,
-    member_transition_payload, message_create_text_payload, message_redact_payload,
-    message_revise_text_payload, ordinary_realm_bootstrap_submission, parse_strand_id,
-    realm_bootstrap_event_batch_for_device,
+    bind_realm_bootstrap, event_envelope_for_device, event_envelope_with_signing_identity,
+    member_join_payload_value, member_transition_payload, message_create_text_payload,
+    message_redact_payload, message_revise_text_payload, ordinary_realm_bootstrap_submission,
+    parse_strand_id, realm_bootstrap_event_batch_for_device,
 };
 pub use invite_delivery::dispatch_accepted_invite_and_await_delivery;
 pub use principal::ProvisionedTestPrincipal;

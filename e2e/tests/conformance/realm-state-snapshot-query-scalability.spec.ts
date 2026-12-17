@@ -30,7 +30,7 @@
 //     requires the endpoint to exist). This is the same "posture ⇔ surface"
 //     sanity used by registry-drift / profile-gates.
 
-import { snapshotQuery } from "../../helpers/snapshot-url";
+import { snapshotBody } from "../../helpers/snapshot-url";
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -121,11 +121,11 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         mlsActivated: false,
       });
       const token = flow.session.grantJwt;
-      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve?${snapshotQuery(realmId)}`;
+      const headUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`;
       let snapshot: Record<string, any> | undefined;
       await expect.poll(async () => {
-        const response = await request.get(headUrl, {
-          headers: authHeaders(token, "GET", headUrl),
+        const response = await request.post(headUrl, { data: snapshotBody(realmId),
+          headers: authHeaders(token, "POST", headUrl),
         });
         if (response.status() === 503) {
           const problem = await response.json() as { type?: string };
@@ -137,7 +137,7 @@ test.describe("conformance snapshot/query/scalability vectors @fully-implemented
         return response.status();
       }, { timeout: 30_000, intervals: [250, 500, 1_000, 2_000] }).toBe(200);
       if (!snapshot) throw new Error("signed snapshot head returned no body");
-      const exactUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshot/${encodeURIComponent(snapshot.snapshot_id)}?${snapshotQuery(realmId)}`;
+      const exactUrl = `${colandBaseUrl()}/_arkret/self/realm-state-snapshots/${encodeURIComponent(snapshot.snapshot_id)}`;
       const exact = await expectJsonOk(await request.get(exactUrl, {
         headers: authHeaders(token, "GET", exactUrl),
       }), "read exact signed snapshot");

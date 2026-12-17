@@ -4,7 +4,6 @@ use anyhow::{Context as _, Result, ensure};
 use arkret_models_crypto::*;
 use arkret_wire::{AccountId, DidUrl, ScopeRef};
 use chrono::Utc;
-use ed25519_dalek::Signer as _;
 use serde_json::json;
 
 pub async fn approved_recovery_policy_submission(
@@ -104,7 +103,7 @@ pub async fn ensure_controller_recovery_policy(
     device_method: &DidUrl,
     trust_domain: &arkret_wire::TrustDomainId,
     signing_key: &ed25519_dalek::SigningKey,
-    recovery_mnemonic: &str,
+    policy: &RecoveryPolicy,
 ) -> Result<AgentHistoryCustody> {
     let source = http
         .own_station_result_client()?
@@ -128,48 +127,19 @@ pub async fn ensure_controller_recovery_policy(
         source.check_session()?;
         return Ok(custody);
     }
-    let material = arkret::identity_root::derive_identity_recovery_key_material_from_bip39(
-        recovery_mnemonic,
-        "",
-        0,
-    )?;
+    ensure!(
+        previous.is_none(),
+        "existing policy has no usable recovery recipient"
+    );
+    ensure!(
+        &policy.account_id == account
+            && &policy.trust_domain == trust_domain
+            && &policy.signature_proof.verification_method == device_method,
+        "wrong founding policy"
+    );
     let issued = arkret::canonical::normalize_timestamp_canonical(Utc::now());
-    let issued_wire = arkret_canonical::format_timestamp_canonical(issued);
-    let expires_wire =
-        arkret_canonical::format_timestamp_canonical(issued + chrono::Duration::days(3650));
-    let proof_ref = DidUrl::new(format!("{did}#recovery-proof-0")).map_err(anyhow::Error::msg)?;
-    let backup_ref = DidUrl::new(format!("{did}#backup-hpke-0")).map_err(anyhow::Error::msg)?;
-    let policy_id = arkret::new_prefixed_uuid7("ak:policy:");
-    let revision = previous
-        .as_ref()
-        .map(|policy| policy.policy_revision.checked_add(1))
-        .unwrap_or(Some(1))
-        .context("recovery policy revision exhausted")?;
-    let mut policy: RecoveryPolicy = serde_json::from_value(json!({
-        "schema":"ak.schema.recovery_policy.v1", "policy_id":policy_id,
-        "account_id":account, "policy_revision":revision,
-        "supersedes_id":previous.as_ref().map(|policy| &policy.policy_id),
-        "trust_domain":trust_domain, "issued_at":issued_wire,
-        "signature_proof":{"verification_method":device_method,
-            "signature_algorithm":"Ed25519", "signature":"AA"},
-        "methods":[{"kind":"recovery_unlock","keys":[{
-            "verification_method":proof_ref,
-            "public_key_multibase":material.recovery_proof_public_key_multikey,
-            "signature_algorithm":"Ed25519", "not_before":issued_wire, "expires_at":expires_wire,
-            "backup_hpke":{"key_agreement_ref":backup_ref,
-                "key_agreement_algorithm":"X25519",
-                "public_key_multibase":material.backup_hpke_public_key_multikey,
-                "hpke_suites":["ak.hpke_x25519_aead_chacha20poly1305.v1"],
-                "use":"backup_hpke", "not_before":issued_wire,"expires_at":expires_wire}
-        }]}]
-    }))?;
-    policy.signature_proof.signature =
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-            signing_key
-                .sign(&recovery_policy_signature_transcript_bytes(&policy)?)
-                .to_bytes(),
-        ))
-        .map_err(anyhow::Error::msg)?;
+    let policy_id = policy.policy_id.to_string();
+    let revision = policy.policy_revision;
     let mut event = arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::PolicySet>::new(
         ScopeRef::Realm {
             realm_id: pcr.clone(),

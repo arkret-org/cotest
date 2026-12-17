@@ -7,7 +7,7 @@ import { authHeaders } from "../../helpers/coland-api";
 //   - §7 (key backup), §7.2 (envelope), §7.3 (restore), §7.7 (recovery UI
 //     MUST take the Recovery Key), §7.10 (automatic backup), §8 (threshold)
 
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
@@ -78,7 +78,7 @@ async function sessionBackupSigner(
 ): Promise<BackupDeviceSigner> {
   const viewerUrl = `${colandBaseUrl()}/_arkret/self/account/viewer`;
   const viewer = await expectJsonOk<{
-    devices?: Array<{ device_id?: unknown; authorized_event_ref?: unknown }>;
+    devices?: Array<{ device_id?: unknown; authorized_event_id?: unknown }>;
   }>(
     await request.get(viewerUrl, {
       headers: authHeaders(token, "GET", viewerUrl),
@@ -86,7 +86,7 @@ async function sessionBackupSigner(
     "read the session device authorization",
   );
   const row = (viewer.devices ?? []).find((device) => device.device_id === deviceId);
-  const deviceAuthorizeEventId = row?.authorized_event_ref;
+  const deviceAuthorizeEventId = row?.authorized_event_id;
   if (typeof deviceAuthorizeEventId !== "string") {
     throw new Error(`account viewer has no accepted authorization for ${deviceId}`);
   }
@@ -107,16 +107,13 @@ function secretStorageEnvelope(opts: {
   const backupId = `ak:backup:${uuidv7Like()}`;
   const seriesId = `ak:backup_series:${uuidv7Like()}`;
   const createdAt = new Date().toISOString();
-  const backupClass = "secret_storage";
-  const subdomain = "account_keys";
   const itemTypes = ["mls_group_secrets_backup_key"];
   const ciphertext = randomBytes(48);
   const envelope: Record<string, unknown> = {
     backup_id: backupId,
     actor_id: accountActorId(opts.actorId),
     device_id: opts.signer.deviceId,
-    backup_kind: backupClass,
-    mixed_secret_storage: opts.mixed,
+    secret_storage_mixed: opts.mixed,
     backup_version: "kb_1",
     created_at: createdAt,
     encryption: {
@@ -138,20 +135,11 @@ function secretStorageEnvelope(opts: {
       },
       key_commitment: "sha256:" + randomBytes(32).toString("hex"),
     },
-    // key-backup.schema.json: the HKDF info and the fixed AEAD AAD base are
-    // derived from the envelope by key-management.md §7.2, so only the
-    // subdomain (plus genuine `x_*` extensions) travels on the wire.
-    domain_separation: {
-      subdomain,
-    },
     contents: itemTypes.map((item_kind) => ({
       item_kind,
       secret_id: item_kind,
     })),
     ciphertext: ciphertext.toString("base64url"),
-    // coland re-derives this from the ciphertext bytes, so a random digest is
-    // rejected before any KDF/domain rule is reached.
-    ciphertext_digest: `sha256:${createHash("sha256").update(ciphertext).digest("hex")}`,
     series_id: seriesId,
     series_sequence: 0,
     signature_proof: {
@@ -177,6 +165,8 @@ async function putBackup(
   backupId: string,
   envelope: Record<string, unknown>,
 ) {
+  const { backup_id, ...upload } = envelope;
+  expect(backup_id).toBe(backupId);
   return request.put(
     `${colandBaseUrl()}/_arkret/self/keys/backups/${encodeURIComponent(backupId)}`,
     {
@@ -185,7 +175,7 @@ async function putBackup(
         "content-type": "application/json",
         "idempotency-key": `cotest-key-backup-${backupId}`,
       },
-      data: canonicalJson(envelope),
+      data: canonicalJson(upload),
     },
   );
 }
@@ -354,15 +344,15 @@ test.describe("account recovery", () => {
     }
   });
 
-  test("E8.6 mixed_secret_storage envelope honors the §7.1 KDF floor and domain rules", async ({
+  test("E8.6 secret_storage_mixed envelope honors the §7.1 KDF floor and domain rules", async ({
     request,
   }) => {
     // spec: key-management.md §7.1
     // §7.1: only `ak.profile.personal_node.v1` MAY accept
-    // `mixed_secret_storage=true`; the dedicated profile reason code was
+    // `secret_storage_mixed=true`; the dedicated profile reason code was
     // dropped from the registry (spec C47), so coland now enforces the
     // mixed-storage discipline through the key-management decode path:
-    // A `mixed_secret_storage=true` envelope MUST satisfy the hardened
+    // A `secret_storage_mixed=true` envelope MUST satisfy the hardened
     //       Argon2id floor (memory_kib >= 262144, iterations >= 4) — a weaker
     //       KDF is rejected as schema_violation regardless of profile.
     const alice = uniqueUser("recovery-e8-6");
@@ -373,7 +363,7 @@ test.describe("account recovery", () => {
     // floor the mixed flag raises.
     const signer = await sessionBackupSigner(request, token, alice.id, alice.deviceId);
 
-    // mixed_secret_storage=true with a weak Argon2id floor is rejected.
+    // secret_storage_mixed=true with a weak Argon2id floor is rejected.
     const weakMixed = secretStorageEnvelope({
       actorId: alice.id,
       signer,
@@ -390,7 +380,7 @@ test.describe("account recovery", () => {
     );
     expect(
       weakResp.status(),
-      `mixed_secret_storage below the hardened Argon2id floor must be rejected: ${await weakResp.text()}`,
+      `secret_storage_mixed below the hardened Argon2id floor must be rejected: ${await weakResp.text()}`,
     ).toBeGreaterThanOrEqual(400);
 
     // Control: a NON-mixed secret_storage envelope at the base floor is the

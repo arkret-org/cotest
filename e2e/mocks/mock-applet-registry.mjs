@@ -787,6 +787,12 @@ function prepareSignedPackage(body) {
     safe,
     serviceId,
     serviceDid,
+    serviceResolution: body.service_genesis_entry
+      ? runCotestWire("applet-service-resolution", {
+          document: serviceIdDocument,
+          entry: body.service_genesis_entry,
+        })
+      : null,
     packageDigest,
     registrationEpoch: packageBase.registration_epoch,
     verificationMethod: webhookAuth.key_ref,
@@ -814,6 +820,17 @@ function prepareSignedPackage(body) {
 const server = createServer(isolateRequestFailure(async (req, res) => {
   const url = new URL(req.url, "http://127.0.0.1");
   res.setHeader("content-type", "application/json");
+
+  if (req.method === "GET" && url.pathname.startsWith("/_arkret/open/services/")) {
+    const info = [...packagesByApplet.values()].find((item) =>
+      url.pathname === `/_arkret/open/services/${encodeURIComponent(item.serviceId)}/resolution`);
+    if (!info?.serviceResolution) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.end(JSON.stringify(info.serviceResolution));
+    return;
+  }
 
   if (url.pathname === "/inspect/authoring-reload" && req.method === "POST") {
     reloadDurableAuthoringState();

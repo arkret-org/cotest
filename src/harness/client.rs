@@ -815,9 +815,8 @@ impl TestActorClient {
             .expect("cotest controlled-Realm set is not poisoned")
             .insert(realm_id.clone());
         let request = super::event_builder::ordinary_realm_bootstrap_submission(events)?;
-        request.validate()?;
         let event_response = expect_json(
-            self.post("/_arkret/self/events").json(&request),
+            super::bind_realm_bootstrap(self.post("/_arkret/self/events"), &request)?,
             StatusCode::OK,
         )
         .await?;
@@ -844,13 +843,11 @@ impl TestActorClient {
             draft,
         )?;
         let request = super::event_builder::ordinary_realm_bootstrap_submission(events)?;
-        request.validate()?;
-        Ok(self
-            .post("/_arkret/self/events")
-            .header(reqwest::header::CONTENT_TYPE, "application/json")
-            .body(arkret_canonical::canonical_json_bytes(&request)?)
-            .send()
-            .await?)
+        Ok(
+            super::bind_realm_bootstrap(self.post("/_arkret/self/events"), &request)?
+                .send()
+                .await?,
+        )
     }
 
     /// Bring `member` into the Realm the way `realm-membership.md` admits a

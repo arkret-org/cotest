@@ -51,7 +51,7 @@ export async function readConsentCurrentApi(
   expect(Date.parse(current.expires_at)).toBeGreaterThan(Date.now());
   expect(Date.parse(current.expires_at) - Date.parse(current.evaluated_at)).toBeLessThanOrEqual(30_000);
   if (current.current.state === "present") {
-    expect(current.current.current_state.selector).toEqual({ kind: "consent", peer_id: peer.actor_id });
+    expect(current.current.current_state.selector).toEqual({ kind: "consent", peer_actor_id: peer.actor_id });
     expect(current.current.current_state).not.toHaveProperty("source_stream_ref");
     expect(current.current.current_state.revision.stream_position).toBeLessThanOrEqual(current.effective_stream_head.stream_position);
   }

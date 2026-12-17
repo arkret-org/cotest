@@ -1,4 +1,4 @@
-import { snapshotQuery } from "./snapshot-url";
+import { snapshotBody } from "./snapshot-url";
 import {
   createHash,
   createPrivateKey,
@@ -732,6 +732,7 @@ export async function createRealmApi(
     },
   };
   pushBootstrapEvent("ak.member.state", {
+    realm_id: realmId,
     member_actor_id: creatorActorId,
     membership: "join",
   });
@@ -2629,10 +2630,9 @@ export async function resolveDefaultStrandId(
   return strandId;
 }
 
-export function realmSnapshotHeadUrl(baseUrl: string, realmId: string): string {
-  const url = new URL(`${baseUrl}/_arkret/self/realm-state-snapshots/head/resolve`);
-  url.search = snapshotQuery(realmId);
-  return url.toString();
+export function readRealmSnapshotHead(request: APIRequestContext, token: string, baseUrl: string, realmId: string) {
+  const url = `${baseUrl}/_arkret/self/realm-state-snapshots/head/resolve`;
+  return request.post(url, { headers: authHeaders(token, "POST", url), data: snapshotBody(realmId) });
 }
 
 export async function pendingRealmSnapshot(response: APIResponse): Promise<boolean> {

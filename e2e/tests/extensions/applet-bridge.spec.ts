@@ -2360,7 +2360,7 @@ async function signPackage(
     x: serviceSigningKey.publicKey.toString("base64url"),
   };
   const built = buildWebvhGenesisEntry({
-    baseUrl: colandBaseUrl(),
+    baseUrl: registryBase,
     localId: `applet-${typedId("operation").split(":").at(-1)}`,
     rootKey: generateWebvhKey(),
     nextRootKey: generateWebvhKey(),
@@ -2372,6 +2372,12 @@ async function signPackage(
         [`${did}#applet-service-key`]: encodeEd25519PubkeyMultibase(serviceSigningKey.publicKey),
       },
       assertionMethod: [`${did}#applet-service-key`],
+      service: [{
+        id: `${did}#applet`,
+        type: "ArkretService",
+        serviceEndpoint: new URL("/", registryBase).href,
+        service_kind: "applet_service",
+      }],
       updated: versionTime,
     }),
   });
@@ -2394,6 +2400,7 @@ async function signPackage(
       requested_scopes: [...new Set([...(data.requested_scopes as string[] ?? data.requested_capabilities as string[] ?? data.capabilities as string[] ?? ["ak.message.create"]), "ak.applet.bot.provision"])],
       service_id: projectDidToCoreId(built.did),
       service_id_document: built.didDocument,
+      service_genesis_entry: built.entry,
       service_id_method_version_evidence: {
         method: "did:webvh",
         version_id: built.versionId,

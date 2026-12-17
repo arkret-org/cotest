@@ -275,13 +275,14 @@ pub async fn create_realm(
     )?;
     let (realm_id, events) = realm_bootstrap_event_batch(actor, draft)?;
     let request = ordinary_realm_bootstrap_submission(events)?;
-    request.validate()?;
     expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/events"))
-            .bearer_auth(token)
-            .json(&request),
+        bind_realm_bootstrap(
+            server
+                .http()
+                .post(server.url("/_arkret/self/events"))
+                .bearer_auth(token),
+            &request,
+        )?,
         StatusCode::OK,
     )
     .await?;
@@ -311,13 +312,14 @@ pub async fn create_realm_with_signing_seed(
         &verification_method_for_actor(actor),
     )?;
     let request = ordinary_realm_bootstrap_submission(events)?;
-    request.validate()?;
     expect_json(
-        server
-            .http()
-            .post(server.url("/_arkret/self/events"))
-            .bearer_auth(token)
-            .json(&request),
+        bind_realm_bootstrap(
+            server
+                .http()
+                .post(server.url("/_arkret/self/events"))
+                .bearer_auth(token),
+            &request,
+        )?,
         StatusCode::OK,
     )
     .await?;
@@ -394,6 +396,20 @@ pub fn realm_bootstrap_event_batch_with_signing_seed(
         verification_method,
         None,
     )
+}
+
+pub(crate) fn bind_realm_bootstrap(
+    builder: reqwest::RequestBuilder,
+    unit: &arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
+) -> Result<reqwest::RequestBuilder> {
+    unit.validate()?;
+    Ok(builder
+        .header(
+            arkret_http_client::HEADER_IDEMPOTENCY_KEY,
+            unit.idempotency_key.as_uuid().to_string(),
+        )
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(arkret_canonical::canonical_json_bytes(&unit.http_body())?))
 }
 
 pub(crate) fn ordinary_realm_bootstrap_submission(

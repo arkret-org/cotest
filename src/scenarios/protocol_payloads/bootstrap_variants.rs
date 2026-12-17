@@ -138,7 +138,7 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
     let request = ordinary_realm_bootstrap_submission(events)?;
     request.validate()?;
     let first = expect_json(
-        author.post("/_arkret/self/events").json(&request),
+        crate::harness::bind_realm_bootstrap(author.post("/_arkret/self/events"), &request)?,
         StatusCode::OK,
     )
     .await?;
@@ -148,7 +148,7 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
     ))?;
     ensure!(first["status"] == "committed", "{first}");
     let replay = expect_json(
-        author.post("/_arkret/self/events").json(&request),
+        crate::harness::bind_realm_bootstrap(author.post("/_arkret/self/events"), &request)?,
         StatusCode::OK,
     )
     .await?;
@@ -196,7 +196,7 @@ pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_w
             .collect(),
     )?;
     let problem = expect_json(
-        author.post("/_arkret/self/events").json(&conflict),
+        crate::harness::bind_realm_bootstrap(author.post("/_arkret/self/events"), &conflict)?,
         StatusCode::CONFLICT,
     )
     .await?;

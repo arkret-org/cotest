@@ -102,6 +102,7 @@ type UserSession = {
   /// Real grant + DPoP material for direct (non-browser) self-path API calls.
   /// Present when the session was opened with an injected grant.
   grant?: SessionGrantMaterial;
+  recoveryKey?: string;
   onRecoveryKeyConfigured?: (key: string) => void;
 };
 type SessionGrantMaterial = {
@@ -830,6 +831,11 @@ export class JointUserPage {
       return undefined;
     }
 
+    if (this.session.recoveryKey && await dialog.getByText(/^Enter the 24 words you saved when you registered/).isVisible()) {
+      const key = await completeRecoverySetup(this.page, this.session.recoveryKey);
+      this.session.onRecoveryKeyConfigured?.(key);
+      return key;
+    }
     const generatedKeyField = generatedRecoveryKey(this.page);
     const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
@@ -2852,7 +2858,7 @@ export async function openUser(
   // generated key, mirror it into the confirm field, and save. Idempotent and a
   // no-op when the modal is absent.
   if (opts.autoCompleteRecoveryKeySetup !== false) {
-    await installRecoverySetupHandler(page, opts.onRecoveryKeyConfigured);
+    await installRecoverySetupHandler(page, opts.onRecoveryKeyConfigured, opts.recoveryKey);
   }
   const consoleLines = new SessionDiagnostics();
   const networkLines = new SessionDiagnostics();
@@ -2958,6 +2964,7 @@ export async function openUser(
     keepDeviceAuthorizationModal: opts.keepDeviceAuthorizationModal === true,
     sessionCredential,
     grant,
+    recoveryKey: opts.recoveryKey,
     onRecoveryKeyConfigured: opts.onRecoveryKeyConfigured,
   };
 }

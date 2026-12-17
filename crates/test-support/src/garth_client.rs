@@ -432,7 +432,7 @@ impl GarthClientHandle {
         );
         slot!(
             event_spec::MemberState,
-            json!({"member_actor_id":self.actor_id,"membership":"join"})
+            json!({"realm_id":realm_id,"member_actor_id":self.actor_id,"membership":"join"})
         );
         let request_id =
             arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
@@ -493,8 +493,10 @@ impl GarthClientHandle {
     pub async fn join_realm(&self, realm_id: RealmId) -> Result<Value> {
         let item = self
             .submit_event(self.signed::<event_spec::MemberState>(
-                ScopeRef::Realm { realm_id },
-                json!({"member_actor_id":self.actor_id,"membership":"join"}),
+                ScopeRef::Realm {
+                    realm_id: realm_id.clone(),
+                },
+                json!({"realm_id":realm_id,"member_actor_id":self.actor_id,"membership":"join"}),
             )?)
             .await?;
         Ok(serde_json::to_value(item.commit())?)

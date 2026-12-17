@@ -16,6 +16,7 @@ fn main() -> Result<()> {
         "canonical-json" => wire::canonical_json(input)?,
         "project-did-core-id" => wire::project_did_core_id(input)?,
         "sha256-canonical-json" => wire::sha256_canonical_json(input)?,
+        "applet-service-resolution" => wire::applet_service_resolution(input)?,
         "did-document-digest" => wire::did_document_digest(input)?,
         "did-web-document-url" => wire::did_web_document_url(input)?,
         "event-envelope-proof" => wire::event_proof(input, EventDigestMode::RawCanonicalJson)?,

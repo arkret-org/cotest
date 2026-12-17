@@ -1,4 +1,4 @@
-import { snapshotQuery } from "../../helpers/snapshot-url";
+import { snapshotBody } from "../../helpers/snapshot-url";
 import { createHash } from "node:crypto";
 import { readOutboundVaults, writeOutboundVaultFault } from "../../helpers/outbound-vault";
 import { contentHistoryProof } from "../../helpers/content-history-proof";
@@ -345,11 +345,10 @@ async function waitForOriginalCreatorReady(
     // Use the registered caller-visible snapshot, with each request bounded by
     // the same readiness deadline instead of a nested independent retry budget.
     const url = new URL(`${colandBaseUrl()}/_arkret/self/realm-state-snapshots/head/resolve`);
-    url.search = snapshotQuery(realmId);
-    const response = await proof.request.get(url.toString(), {
+    const response = await proof.request.post(url.toString(), { data: snapshotBody(realmId),
       timeout: remaining(),
       headers: selfPathGrantHeaders({ deviceKey: proof.session.deviceKey,
-        grantJwt: proof.session.grantJwt, method: "GET", url: url.toString() }),
+        grantJwt: proof.session.grantJwt, method: "POST", url: url.toString() }),
     });
     if (response.status() === 503) {
       const problem = await response.json();

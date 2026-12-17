@@ -23,7 +23,7 @@ import {
   submitSignedEventApi,
   waitForInviteDeliveryApi,
   joinedRealmActors,
-  realmSnapshotHeadUrl,
+  readRealmSnapshotHead,
   pendingRealmSnapshot,
 } from "../../helpers/coland-api";
 import {
@@ -255,9 +255,8 @@ test.describe("offline sync + conflict repair", () => {
     await resolveDefaultStrandId(request, aliceToken, realmId, { server: "server1" });
     const invitation = await waitForInviteDeliveryApi(request, bobToken, bob.id, realmId, "server2");
     await acceptPreparedInviteApi(request, bobToken, bob.id, realmId, invitation.id, { server: "server2" });
-    const realmUrl = realmSnapshotHeadUrl(colandBaseUrl("server2"), realmId);
     await expect.poll(async () => {
-      const response = await request.get(realmUrl, { headers: authHeaders(bobToken, "GET", realmUrl) });
+      const response = await readRealmSnapshotHead(request, bobToken, colandBaseUrl("server2"), realmId);
       if (await pendingRealmSnapshot(response)) return false;
       expect(response.status(), await response.text()).toBe(200);
       return joinedRealmActors(await response.json()).some((member) => member.kind === "account" &&
