@@ -601,21 +601,18 @@ async function blocklistStoredOpaque(
 function isEncryptedAccountDataCarrier(
   content: Record<string, unknown>,
 ): boolean {
-  const aad = (content.aad ?? {}) as Record<string, unknown>;
+  // AAD is reconstructed locally. The closed wire carrier has six fields.
   return (
     content.schema === "ak.schema.account_data_encrypted_value.v1" &&
     content.version === "1.0" &&
     content.aead_profile === "ak.aead.xchacha20_poly1305.v1" &&
     typeof content.key_ref === "string" &&
     /^sha256:[0-9a-f]{64}$/.test(content.key_ref) &&
-    !("aad_digest" in content) &&
-    aad.schema === "ak.schema.account_data_encrypted_value.v1" &&
-    aad.account_data_key === BLOCKLIST_DATA_TYPE &&
+    Object.keys(content).length === 6 &&
     typeof content.ciphertext === "string" &&
-    content.ciphertext.length > 0 &&
-    !("ciphertext_digest" in content) &&
+    /^[A-Za-z0-9_-]{22,}$/.test(content.ciphertext) &&
     typeof content.nonce === "string" &&
-    content.nonce.length > 0
+    /^[A-Za-z0-9_-]{32}$/.test(content.nonce)
   );
 }
 

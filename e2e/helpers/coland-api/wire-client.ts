@@ -25,6 +25,7 @@ type CotestWireCommand =
   | "historical-human-signer-fact"
   | "project-committed-stream-scan"
   | "verify-realm-state-snapshot"
+  | "verify-human-self-consent-current"
   | "verify-consent-current"
   | "validate-applet-authority-material"
   | "content-backup-coverage"

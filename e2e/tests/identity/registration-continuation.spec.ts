@@ -30,7 +30,7 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
     });
     let page = jointPage.page;
     let lostResponse = false;
-    const leaseIds: string[] = [];
+    const leases: Array<{ id: string; fence: number; expires: number }> = [];
     const holderPublicKeys: string[] = [];
     page.on("request", (request) => {
       if (new URL(request.url()).pathname.endsWith("/authentication-handoffs") && request.method() === "POST") {
@@ -49,7 +49,10 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
         expect(response.status()).toBe(200);
         const outcome = await response.json();
         expect(outcome.binding.state).toBe("identity_creation_active");
-        leaseIds.push(outcome.binding.identity_creation_lease.identity_creation_lease_id);
+        const lease = outcome.binding.identity_creation_lease;
+        expect(lease.identity_creation_lease_id).toBeTruthy();
+        expect(Number.isSafeInteger(lease.fence)).toBe(true);
+        leases.push({ id: lease.identity_creation_lease_id, fence: lease.fence, expires: Date.parse(lease.expires_at) });
         const injectFault = !lostResponse && (loseHandoffResponse || staleBusy);
         if (injectFault) lostResponse = true;
         if (injectFault && loseHandoffResponse) {
@@ -130,8 +133,14 @@ for (const scenario of ["fresh browser", "handoff response loss", "stale busy ch
       }
       await expect(page.locator(".choose-new-identity")).toBeVisible();
       await expect(page.getByText("Setup is already in progress", { exact: true })).toHaveCount(0);
-      expect(leaseIds).toHaveLength(2);
-      expect(leaseIds[1], "same-device reauthentication must retain the live setup lease").toBe(leaseIds[0]);
+      expect(leases).toHaveLength(2);
+      // account-lifecycle §2.1.2 requires a new ID precisely when the
+      // same holder extends an unfrozen lease. Its fence stays unchanged.
+      const [initial, renewed] = leases;
+      expect(renewed!.fence).toBe(initial!.fence);
+      expect(renewed!.expires).toBeGreaterThanOrEqual(initial!.expires);
+      expect(renewed!.id !== initial!.id, "lease ID rotation must match deadline extension")
+        .toBe(renewed!.expires > initial!.expires);
       expect(holderPublicKeys).toHaveLength(2);
       expect(holderPublicKeys[0]).toBeTruthy();
       expect(holderPublicKeys[1], "reauthentication must use the exact original DPoP public key").toBe(holderPublicKeys[0]);

@@ -29,6 +29,7 @@ fn main() -> Result<()> {
         "content-backup-coverage" => wire::content_backup_coverage(input)?,
         "project-committed-stream-scan" => wire::project_committed_stream_scan(input)?,
         "verify-realm-state-snapshot" => wire::verify_realm_state_snapshot(input)?,
+        "verify-human-self-consent-current" => wire::verify_human_self_consent_current(input)?,
         "verify-consent-current" => wire::verify_consent_current(input)?,
         "mimi-consent-proof" => wire::mimi_consent_proof(input)?,
         "mimi-request-consent-proof" => wire::mimi_request_consent_proof(input)?,

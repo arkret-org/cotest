@@ -1002,6 +1002,29 @@ pub fn verify_consent_current_read_material(
     Ok(())
 }
 
+/// Only for the original Human holder's authenticated Station session.
+/// Organization and peer reads use the independent signed oracle below.
+pub fn verify_human_self_consent_current(input: Value) -> Result<Value> {
+    use arkret_models_collaboration::call_invitation::{
+        ConsentCurrentReadRequestBody, HumanSelfConsentCurrentReadResponseBody,
+    };
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct HumanSelfRead {
+        request: ConsentCurrentReadRequestBody,
+        outcome: HumanSelfConsentCurrentReadResponseBody,
+        expected_realm_id: arkret_wire::RealmId,
+    }
+    let read: HumanSelfRead = serde_json::from_value(input)?;
+    ensure!(
+        read.outcome.realm_id == read.expected_realm_id,
+        "wrong holder PCR"
+    );
+    read.outcome
+        .validate_for_request(&read.request, Utc::now())?;
+    Ok(json!({"verified": true}))
+}
+
 /// Read-only CLI oracle. A service-resolution carrier must include its
 /// authenticated method history; a bare advertised DID document is insufficient.
 pub fn verify_consent_current(input: Value) -> Result<Value> {

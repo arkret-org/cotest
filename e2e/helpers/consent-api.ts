@@ -1,9 +1,9 @@
 // Exact-peer complete Consent editing. List summaries are display-only.
 import { randomBytes } from "node:crypto";
 import { expect, type APIRequestContext } from "@playwright/test";
-import { colandBaseUrl, colandServiceDid, colandServiceId, colandServiceResolution, type ColandKey } from "./env";
+import { colandBaseUrl, colandServiceId, type ColandKey } from "./env";
 import {
-  accountActorId, authHeaders, canonicalJson, cotestWire, expectJsonOk,
+  accountActorId, authHeaders, canonicalJson, cotestWire, currentActorIdApi, expectJsonOk,
   principalControlRealmForId, principalControlRootAuthorizationRefForId,
   sha256CanonicalJson, signedEventEnvelope,
 } from "./coland-api";
@@ -12,18 +12,20 @@ import type {
   ConsentPermission, ConsentReplacePayload, ConsentView,
 } from "./generated/spec-wire-objects";
 
+type HumanSelfConsent = Omit<ConsentCurrentReadResponseBody, "proof">;
+
 export type { ConsentPeer, ConsentPermission, ConsentReplacePayload, ConsentView };
 export type ConsentSubmitOutcome = {
   status: "committed" | "duplicate";
   commit: ConsentView["revision"] & { event_id: string; committed_at: string };
 };
 
-export function consentPermissions(current: ConsentCurrentReadResponseBody): ConsentPermission[] {
+export function consentPermissions(current: HumanSelfConsent): ConsentPermission[] {
   return current.current.state === "present"
     ? structuredClone(current.current.current_state.value.permissions) : [];
 }
 
-export function consentExpectedCommitId(current: ConsentCurrentReadResponseBody): ConsentReplacePayload["expected_commit_id"] {
+export function consentExpectedCommitId(current: HumanSelfConsent): ConsentReplacePayload["expected_commit_id"] {
   return current.current.state === "present"
     ? current.current.current_state.revision.commit_id
     : null;
@@ -32,7 +34,11 @@ export function consentExpectedCommitId(current: ConsentCurrentReadResponseBody)
 export async function readConsentCurrentApi(
   request: APIRequestContext, token: string, holderId: string, peer: ConsentPeer,
   opts: { server?: ColandKey } = {},
-): Promise<ConsentCurrentReadResponseBody> {
+): Promise<HumanSelfConsent> {
+  // Only registered Human fixtures use this helper. Pin the holder and
+  // original PCR before the read, independently of the returned generation.
+  const expectedRealm = principalControlRealmForId(holderId);
+  expect(await currentActorIdApi(request, token, opts)).toBe(holderId);
   const input: ConsentCurrentReadRequestBody = {
     holder_account_id: accountActorId(holderId, opts.server).account_id,
     peer,
@@ -40,10 +46,13 @@ export async function readConsentCurrentApi(
     nonce: randomBytes(32).toString("base64url"),
   };
   const url = `${colandBaseUrl(opts.server)}/_arkret/self/consents/current`;
-  const current = await expectJsonOk<ConsentCurrentReadResponseBody>(await request.post(url, {
+  const response = await request.post(url, {
     headers: { ...authHeaders(token, "POST", url), "content-type": "application/json" },
     data: canonicalJson(input),
-  }), "complete exact-peer Consent current");
+    maxRedirects: 0,
+  });
+  expect(response.url()).toBe(url);
+  const current = await expectJsonOk<HumanSelfConsent>(response, "complete exact-peer Consent current");
   expect(current.request_digest).toBe(`sha256:${sha256CanonicalJson(input)}`);
   expect(current.realm_id).toBe(principalControlRealmForId(holderId));
   expect(current.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: current.realm_id });
@@ -55,21 +64,10 @@ export async function readConsentCurrentApi(
     expect(current.current.current_state).not.toHaveProperty("source_stream_ref");
     expect(current.current.current_state.revision.stream_position).toBeLessThanOrEqual(current.effective_stream_head.stream_position);
   }
-  // These fixture accounts are initial Human PCRs and never change governance.
-  // Generation zero and the hosting Station key are independent of the reply.
-  const resolution = await expectJsonOk<Record<string, unknown>>(
-    await request.get(colandServiceResolution(opts.server).resolution_url),
-    "independent holder Station authenticated method history",
-  );
-  expect(cotestWire<{ verified: boolean }>("verify-consent-current", {
-    request: input, outcome: current,
-    expected_realm_id: principalControlRealmForId(holderId), expected_generation: 0,
-    expected_verification_method: `${colandServiceDid(opts.server)}#federation-fanout-key`,
-    authority: {
-      kind: "service_resolution", trusted_service_id: colandServiceId(opts.server),
-      service_resolution: resolution,
-    },
-  }).verified, "SDK must verify the complete read and independent native authority history").toBe(true);
+  expect(current).not.toHaveProperty("proof");
+  expect(cotestWire<{ verified: boolean }>("verify-human-self-consent-current", {
+    request: input, outcome: current, expected_realm_id: expectedRealm,
+  }).verified, "SDK must validate the Human self Consent cut").toBe(true);
   return current;
 }
 

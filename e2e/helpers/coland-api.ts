@@ -3139,8 +3139,8 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
     if (row.commit.producer_signer_fact_digest !== undefined) {
       const entry = facts[next++] as Record<string, unknown> | undefined;
       if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
-          (entry.event_id ?? entry.event_ref) !== row.event.event_id ||
-          row.commit.event_ref !== row.event.event_id) {
+          entry.event_id !== row.event.event_id ||
+          row.commit.event_id !== row.event.event_id) {
         throw new Error("peer Full row lacks its exact ordered original signer fact");
       }
       fact = structuredClone(entry);

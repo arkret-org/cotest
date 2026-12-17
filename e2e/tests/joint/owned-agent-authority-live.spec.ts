@@ -345,7 +345,11 @@ async function exactPolicy(request: APIRequestContext, user: JointUserPage, real
   expect(result.effective_stream_head.stream_ref).toEqual({ kind: "realm", realm_id: realm });
   expect(result.status).toBe("present");
   expect(result.current_state.selector).toEqual({ kind: "policy", policy_id: id });
-  return result;
+  // current_policy projects the ID into the selector and omits the schema.
+  expect(result.current_state.value).not.toHaveProperty("id");
+  expect(result.current_state.value).not.toHaveProperty("schema");
+  const document = { schema: "ak.schema.policy.v1", id: result.current_state.selector.policy_id, ...result.current_state.value };
+  return Object.assign(result, { document });
 }
 
 async function savePolicyEditor(user: JointUserPage, editor: Locator, realm: string) {
@@ -373,10 +377,10 @@ async function savePolicyEditor(user: JointUserPage, editor: Locator, realm: str
 async function assertPolicyCurrent(request: APIRequestContext, user: JointUserPage, realm: string,
   write: Awaited<ReturnType<typeof savePolicyEditor>>) {
   const current = await exactPolicy(request, user, realm, String(write.event.payload!.policy_id));
-  expect(canonicalJson(current.current_state.value) === canonicalJson(write.event.payload!.value), "whole accepted Policy value").toBe(true);
+  expect(canonicalJson(current.document) === canonicalJson(write.event.payload!.value), "whole accepted Policy value").toBe(true);
   expect(current.current_state.revision.commit_id).toBe(write.outcome.commit.commit_id);
   expect(current.current_state.revision.stream_position).toBe(write.outcome.commit.stream_position);
-  expect(canonicalJson(current.current_state.source_stream_ref) === canonicalJson(write.event.scope_ref)).toBe(true);
+  expect(canonicalJson(current.effective_stream_head.stream_ref) === canonicalJson(write.event.scope_ref)).toBe(true);
   return current;
 }
 
@@ -488,7 +492,7 @@ test("administrator Policy stale CAS and ordinary member edits refuse without ef
   await expect(memberEditor.locator(".agent-policy-save")).toBeDisabled();
   const accepted = await exactPolicy(request, jointRealm.alicePage, realm, id);
   const event = signedEventEnvelope({ actorId: jointRealm.bob.id, realmId: realm, kind: "ak.policy.set",
-    payload: { policy_id: id, expected_commit_id: accepted.current_state.revision.commit_id, value: accepted.current_state.value } });
+    payload: { policy_id: id, expected_commit_id: accepted.current_state.revision.commit_id, value: accepted.document } });
   const before = await footprint(realm, jointRealm.bobSession.accountId.station_id, String(event.event_id));
   const refusal = await rawSubmitSignedEventApi(request, await jointRealm.bobPage.currentSessionGrant(), event);
   const body = await refusal.json();
