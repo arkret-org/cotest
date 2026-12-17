@@ -565,8 +565,8 @@ test.describe("chat advanced", () => {
       const typingResponseText = await typing.text();
       expect(typing.status(), typingResponseText).toBe(200);
       const submit = JSON.parse(typingResponseText) as Record<string, unknown>;
-      expect(submit.results).toEqual([expect.objectContaining({ accepted: true, scope_ref: { kind: "realm", realm_id: realmId } })]);
-      const [outcome] = submit.results as Array<Record<string, unknown>>;
+      expect(submit.outcomes).toEqual([expect.objectContaining({ accepted: true, scope_ref: { kind: "realm", realm_id: realmId } })]);
+      const [outcome] = submit.outcomes as Array<Record<string, unknown>>;
       expect(outcome).not.toHaveProperty("kind");
       expect(outcome).not.toHaveProperty("strand_id");
 

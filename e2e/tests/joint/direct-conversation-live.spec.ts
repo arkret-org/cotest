@@ -60,10 +60,12 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   for (const page of interruptPreparation ? [alice, bob] : []) {
     await page.route(preparationPath, async (route) => {
       const body = route.request().postDataJSON() as {
-        intended_realm_id?: string;
-        recipient_durable_receipt?: { realm_id: string; mls_epoch: string };
+        intended_scope?: { kind: string; realm_id: string };
+        recipient_durable_receipt?: { effective_scope: { kind: string; realm_id: string }; mls_epoch: string };
       };
-      const realm = mode === "offline" ? body.intended_realm_id : body.recipient_durable_receipt?.realm_id;
+      const scope = mode === "offline" ? body.intended_scope : body.recipient_durable_receipt?.effective_scope;
+      expect(scope?.kind).toBe("realm");
+      const realm = scope?.realm_id;
       expect(typeof realm, "interrupted request must identify its exact Realm").toBe("string");
       interruptedPreparationRequests.set(realm!, (interruptedPreparationRequests.get(realm!) ?? 0) + 1);
       if (body.recipient_durable_receipt) {

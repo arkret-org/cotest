@@ -914,12 +914,12 @@ mod scope_tests {
             "signal_class": "session", "sent_at": "2026-10-05T00:00:00.000Z",
             "expires_at": "2026-10-05T00:00:25.000Z",
             "encrypted_payload": {
-                "scheme": "ak.signal_exporter_aead.v1", "key_ref": {"group_state_ref": state_ref},
+                "encryption_profile": "ak.signal_exporter_aead.v1", "key_ref": {"group_state_ref": state_ref},
                 "purpose": "ak.signal.v1", "aead_profile": genesis["cipher_suite"],
                 "epoch": "0", "nonce": encode_b64(&[0; 12]), "ciphertext": encode_b64(&[0; 16]),
             },
             "proof": {"verification_method": format!("did:web:alice.example#{}", endpoint["device_id"].as_str().unwrap()),
-                "jws": "a..b"},
+                "signature": encode_b64(&[0; 64])},
         })).unwrap();
         let plaintext = json!({"kind": "ak.receipt.read", "payload_sequence": "1",
             "actor_id": endpoint["actor_id"], "event_id": state_ref, "read_scope": {"kind": "realm"}});
@@ -933,13 +933,9 @@ mod scope_tests {
             arkret_canonical::canonical_json_bytes(&plaintext).unwrap()
         );
         let sign = |envelope: &mut arkret_wire::SignalEnvelope| {
-            let header = encode_b64(br#"{"alg":"Ed25519"}"#);
-            let input = format!(
-                "{header}.{}",
-                encode_b64(&envelope.proof_binding_bytes().unwrap())
-            );
-            let signature = SigningKey::from_bytes(&[7; 32]).sign(input.as_bytes());
-            envelope.proof.jws = Some(format!("{header}..{}", encode_b64(&signature.to_bytes())));
+            let input = envelope.proof_binding_bytes().unwrap();
+            let signature = SigningKey::from_bytes(&[7; 32]).sign(&input);
+            envelope.proof.signature = Some(encode_b64(&signature.to_bytes()));
         };
         sign(&mut envelope);
         let recipient: AccountId =

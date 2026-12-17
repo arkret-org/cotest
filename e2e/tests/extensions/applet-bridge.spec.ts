@@ -1823,12 +1823,10 @@ test.describe("applet inbound transaction push — per-delivery source signature
     expect(replay.envelopes).toHaveLength(0);
     expect(await queryRealmEventsApi(request, token, realm)).toEqual(before);
     const forged = JSON.parse(canonicalJson(body));
-    const forgedParts = String(forged.signals[0].proof.jws).split(".");
-    const forgedSignature = Buffer.from(forgedParts[2]!, "base64url");
+    const forgedSignature = Buffer.from(forged.signals[0].proof.signature, "base64url");
     expect(forgedSignature).toHaveLength(64);
     forgedSignature[0] = forgedSignature[0]! ^ 1;
-    forgedParts[2] = forgedSignature.toString("base64url");
-    forged.signals[0].proof.jws = forgedParts.join(".");
+    forged.signals[0].proof.signature = forgedSignature.toString("base64url");
     const denied = await delivery(forged, `ac-signal-forged-${stamp}`);
     expect(denied.status(), await denied.text()).toBe(200);
     expect(await denied.json()).toMatchObject({ status: "rejected", rejections: [{ reason_code: "proof_invalid" }] });

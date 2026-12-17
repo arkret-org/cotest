@@ -2920,10 +2920,9 @@ export async function rawSubmitPeerInviteDeliveryApi(
   const url = `${colandBaseUrl(opts.server)}/_arkret/peer/invites`;
   return await request.post(url, {
     data: canonicalJson(body),
-    headers: {
-      ...signedFederationPushHeaders(opts.origin, destination, url, body),
-      "Idempotency-Key": body.invite_event.event_id,
-    },
+    headers: signedFederationPushHeaders(opts.origin, destination, url, body, {
+      idempotencyKey: body.invite_event.event_id,
+    }),
   });
 }
 
@@ -3138,17 +3137,13 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
   for (const row of rows) {
     let fact: Record<string, unknown> | undefined;
     if (row.commit.producer_signer_fact_digest !== undefined) {
-      const entry = facts[next++] as { target?: unknown; producer_signer_fact?: unknown } | undefined;
-      const target = {
-        event_id: row.event.event_id, commit_id: row.commit.commit_id,
-        stream_ref: row.commit.stream_ref, stream_position: row.commit.stream_position,
-      };
-      if (!entry || canonicalJson(entry.target) !== canonicalJson(target) ||
-          !entry.producer_signer_fact || typeof entry.producer_signer_fact !== "object" ||
-          Array.isArray(entry.producer_signer_fact)) {
+      const entry = facts[next++] as Record<string, unknown> | undefined;
+      if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+          (entry.event_id ?? entry.event_ref) !== row.event.event_id ||
+          row.commit.event_ref !== row.event.event_id) {
         throw new Error("peer Full row lacks its exact ordered original signer fact");
       }
-      fact = structuredClone(entry.producer_signer_fact as Record<string, unknown>);
+      fact = structuredClone(entry);
       const id = fact.endpoint_auth_bundle_id;
       if (id !== undefined) {
         const original = typeof id === "string" ? dictionary.get(id) : undefined;
@@ -3323,7 +3318,7 @@ function signedFederationPushHeaders(
   destinationServiceId: string,
   targetUri: string,
   body: unknown,
-  opts: { expireSignature?: boolean } = {},
+  opts: { expireSignature?: boolean; idempotencyKey?: string } = {},
 ): Record<string, string> {
   const method = "POST";
   const selector = operationSelector(method, targetUri);
@@ -3350,6 +3345,7 @@ function signedFederationPushHeaders(
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" "source-service-id" ` +
     `"destination-service-id" "source-trust-domain" "destination-trust-domain"` +
+    (opts.idempotencyKey ? ' "idempotency-key"' : "") +
     `);created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
     `"@method": ${method}`,
@@ -3360,6 +3356,7 @@ function signedFederationPushHeaders(
     `"destination-service-id": ${destinationServiceId}`,
     `"source-trust-domain": ${sourceTrustDomain}`,
     `"destination-trust-domain": ${destinationTrustDomain}`,
+    ...(opts.idempotencyKey ? [`"idempotency-key": ${opts.idempotencyKey}`] : []),
     `"@signature-params": ${signatureParams}`,
   ].join("\n");
   const signature = sign(
@@ -3374,6 +3371,7 @@ function signedFederationPushHeaders(
     "destination-service-id": destinationServiceId,
     "source-trust-domain": sourceTrustDomain,
     "destination-trust-domain": destinationTrustDomain,
+    ...(opts.idempotencyKey ? { "idempotency-key": opts.idempotencyKey } : {}),
     "signature-input": `sig1=${signatureParams}`,
     signature: `sig1=:${signature.toString("base64")}:`,
   };

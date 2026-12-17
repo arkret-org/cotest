@@ -280,7 +280,7 @@ test.describe("describes coland surface @fully-implemented", () => {
     expect(body.authentication_metadata, "authentication_metadata present").toBeTruthy();
     expect(body.limits, "limits present").toBeTruthy();
     expect(body.plaintext_visibility, "plaintext_visibility present").toBeTruthy();
-    expect(typeof body.development_mode, "development_mode boolean").toBe("boolean");
+    expect(typeof body.development_only, "development_only boolean").toBe("boolean");
 
     // §3.0 — supported profiles and verification evidence
     expect(body).not.toHaveProperty("claimed_profiles");
@@ -288,8 +288,8 @@ test.describe("describes coland surface @fully-implemented", () => {
     expect(Array.isArray(body.verified_profiles), "verified_profiles array").toBe(true);
     expect(Array.isArray(body.interop_surfaces), "interop_surfaces array").toBe(true);
 
-    // §3.0 — when development_mode=true, verified_profiles MUST be empty.
-    if (body.development_mode === true) {
+    // §3.0 — when development_only=true, verified_profiles MUST be empty.
+    if (body.development_only === true) {
       expect(body.verified_profiles, "dev-mode verified_profiles is empty").toEqual([]);
     }
 
@@ -434,7 +434,7 @@ test.describe("service surface contract — error envelope, pagination, idempote
         ).toBe(true);
       }
 
-      if (body.development_mode === true) {
+      if (body.development_only === true) {
         expect(verified, "dev-mode verified_profiles is empty").toEqual([]);
       }
 

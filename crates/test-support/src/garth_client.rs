@@ -512,7 +512,7 @@ impl GarthClientHandle {
     ) -> Result<Value> {
         let item = self.submit_event(self.signed::<event_spec::CapabilityGrant>(ScopeRef::Realm { realm_id: realm_id.clone() },
             json!({"grant":{
-                "schema":"ak.schema.capability.v1","realm_id":realm_id,"issuer_id":self.actor_id,
+                "schema":"ak.schema.capability.v1","realm_id":realm_id,"issuer_actor_id":self.actor_id,
                 "subject":ActorId::account(subject),"actions":["ak.message.create"],
                 "resources":[{"kind":"realm","realm_id":realm_id}],
                 "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_id":genesis,"authority_generation":"0"}],

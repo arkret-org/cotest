@@ -333,7 +333,6 @@ export async function activateRealmMlsApi(
       ratchet_tree_ref: publicGroupBlobRef(genesis.ratchet_tree_b64url),
       governance_binding: genesis.governance_binding,
       creator_leaf_authority: genesis.creator_leaf_authority,
-      created_at: createdAt,
     },
   });
   await submitSignedEventApi(request, owner.token, event, {

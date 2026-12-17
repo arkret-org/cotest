@@ -1203,7 +1203,13 @@ async function writeAndExpectContentRootBackup(
   assertAuthoritySubmitOutcome(await response.json(), event, "recoverable encrypted write");
   await expect.poll(() => {
     const backups = keyBackupPuts.filter(hit => hit.status === 200)
-      .map(hit => JSON.parse(hit.postData));
+      .map(hit => {
+        const upload = JSON.parse(hit.postData);
+        expect(upload).not.toHaveProperty("backup_id");
+        const path = new URL(hit.url).pathname;
+        const backupId = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
+        return { ...upload, backup_id: backupId };
+      });
     const coverage = cotestWire<{ registered_slots: number; covered_slots: number }>(
       "content-backup-coverage", { event, backups });
     // A root can already be durable before this write, including earlier

@@ -1784,18 +1784,21 @@ async fn run(
     }
     if let Some(founding_authority_evidence) = founding_evidence {
         let mut original_facts = Vec::with_capacity(4);
+        let mut bundles = std::collections::BTreeMap::new();
         for (submission, commit) in unit.events.iter().zip(&founded.commits) {
-            original_facts.push(
-                crate::scenarios::human_device_producer_live::original_human_signer_fact(
+            let (fact, entry) =
+                crate::scenarios::human_device_producer_live::original_human_signer_source(
                     &alice.client,
                     &submission.event,
                     commit,
                 )
-                .await?,
-            );
+                .await?;
+            bundles.insert(entry.endpoint_auth_bundle_id.clone(), entry);
+            original_facts.push(fact);
         }
         let request = PeerAuthoritySubmitRequestBody::RegisteredAtomicUnit(
             PeerRegisteredAtomicUnitRequestBody {
+                endpoint_auth_bundles: bundles.into_values().collect(),
                 branch: RegisteredAtomicUnitBranch::RegisteredAtomicUnit,
                 unit: PeerRegisteredAtomicUnit::DirectConversationFounding(
                     DirectConversationFoundingFederationSubmission {

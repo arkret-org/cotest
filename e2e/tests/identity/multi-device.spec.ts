@@ -26,7 +26,7 @@ import {
   type JointUserPage,
   uniqueUser,
 } from "../../helpers/users";
-import { canonicalJson, typedId } from "../../helpers/coland-api";
+import { canonicalJson } from "../../helpers/coland-api";
 import { stepShot } from "../../helpers/screenshots";
 import { enterSecretText } from "../../helpers/secret-input";
 
@@ -367,7 +367,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       // Re-anchor changes the durable device generation. A non-GET request
       // forces fresh grant introspection, so the superseded founding device
       // cannot survive through a resource-server cache window.
-      const oldGenerationProbeUrl = `${colandBaseUrl()}/_arkret/self/account/current-principal`;
+      const oldGenerationProbeUrl = `${colandBaseUrl()}/_arkret/self/identity/resolution-audits/list`;
       const checkSupersededDevice = async () => {
         const oldGenerationProbe = await request.post(oldGenerationProbeUrl, {
           headers: {
@@ -379,7 +379,6 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
             "content-type": "application/json",
           },
           data: canonicalJson({
-            request_id: typedId("request"),
             account_id: foundingSession!.accountId,
           }),
         });

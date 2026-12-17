@@ -2178,6 +2178,7 @@ export async function pairSiblingDeviceSession(
         data: canonicalJson(createBody),
         headers: {
           "content-type": "application/json",
+          "Idempotency-Key": randomUUID(),
           ...accountHandoffHeaders({
             deviceKey: holderKey,
             accountHandoffGrant: pendingHandoff.accountHandoffGrant,
@@ -2239,7 +2240,7 @@ export async function pairSiblingDeviceSession(
     }),"return sibling candidate signature");
     const signed=await readCandidate();
     expect(signed).toEqual(returned);
-    const pairRequest=cotestWire<{authorize_event:{event:{event_id:string}}}>("device-pairing-approval",{approval,proposal,signed});
+    const pairRequest=cotestWire<{authorize_event:{event:{event_id:string;payload:{pairing_challenge_transcript_digest:string}}}}>("device-pairing-approval",{approval,proposal,signed});
     const authorizeEventId = pairRequest.authorize_event.event.event_id;
     const pairUrl = `${coauth}/_arkret/gate/account/device-pairings/approve`;
     const paired = await expectJsonOk<{
@@ -2334,6 +2335,7 @@ export async function pairSiblingDeviceSession(
       principalDid: founding.did,
       principalControlRealmId: foundingSession.principalControlRealmId,
       targetProof,
+      challengeDigest: pairRequest.authorize_event.event.payload.pairing_challenge_transcript_digest,
     });
 
     const user = { ...founding, deviceId };
@@ -2442,6 +2444,7 @@ async function verifyAcceptedSiblingAuthorization(
     principalDid: string;
     principalControlRealmId: string;
     targetProof: Record<string, unknown>;
+    challengeDigest: string;
   },
 ): Promise<void> {
   const url = `${args.station}/_arkret/self/committed-events/${args.eventId}`;
@@ -2472,13 +2475,20 @@ async function verifyAcceptedSiblingAuthorization(
     "hpke_key",
     "algorithms",
     "device_signature",
-    "pairing_challenge_transcript_digest",
   ]) {
     expect(
       canonicalJson(payload[member] ?? null),
       `accepted authorize payload ${member} must equal the candidate attestation`,
     ).toBe(canonicalJson(proof[member] ?? null));
   }
+  // The server challenge exists only after the target signed its proof (§5.2.2).
+  expect(args.challengeDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+  expect(payload.pairing_challenge_transcript_digest).toBe(args.challengeDigest);
+  expect(payload.pairing_proof_context).toEqual({
+    gate_audience_uri: proof.gate_audience_uri,
+    client_nonce: proof.client_nonce,
+    issued_at: proof.issued_at,
+  });
   expect(payload.authorization_binding_kind).toBe("accepted_device");
   expect(event?.producer_proof?.verification_method).toBe(
     `${args.principalDid}#${String(payload.authorized_by)}`,

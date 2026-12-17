@@ -1,6 +1,6 @@
 import { importAtIssuingStation } from "./private-membership-custody";
 import { readFile } from "node:fs/promises";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Page, type Response } from "@playwright/test";
 import { selectProductOptionByLabel } from "./product-select";
 import { assertAuthoritySubmitOutcome } from "./coland-api";
 import type { JointUserPage } from "./users";
@@ -23,12 +23,28 @@ async function step(page: Page, key: string, action: string, inputs: string[], f
     await expect.poll(async () => await field.getByRole("textbox").inputValue() === json,
       { message: "The device loaded the original private JSON" }).toBe(true);
   }
-  await panel.getByRole("button", { name: action, exact: true }).click();
-  const success = key === "publish" ? "Membership accepted" : "Saved to private device storage";
-  const saved = panel.getByText(success, { exact: true });
-  const refused = panel.getByText(/^Request failed\. Check the Realm/);
-  await expect(saved.or(refused), action).toBeVisible({ timeout: 90_000 });
-  await expect(saved, action).toBeVisible();
+  // Only report the step and HTTP status. Private handoff material must
+  // never be copied into assertion diagnostics.
+  const statuses: string[] = [];
+  const observe = (response: Response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.startsWith("/_arkret/")) {
+      const operation = path === "/_arkret/self/mls/join-receipts/issue" ? "issue" :
+        path.startsWith("/_arkret/open/") ? "open" : "other";
+      statuses.push(`${operation} ${response.status()}`);
+    }
+  };
+  page.on("response", observe);
+  try {
+    await panel.getByRole("button", { name: action, exact: true }).click();
+    const success = key === "publish" ? "Membership accepted" : "Saved to private device storage";
+    const saved = panel.getByText(success, { exact: true });
+    const refused = panel.getByText(/^Request failed\. Check the Realm/);
+    await expect(saved.or(refused), action).toBeVisible({ timeout: 90_000 });
+    await expect(saved, `${action} (${statuses.join(", ")})`).toBeVisible();
+  } finally {
+    page.off("response", observe);
+  }
   if (!filename) return "";
   const [download] = await Promise.all([
     page.waitForEvent("download"), panel.getByRole("button", { name: "Export signed JSON" }).click(),

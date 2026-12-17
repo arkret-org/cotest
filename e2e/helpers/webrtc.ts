@@ -10,7 +10,6 @@ import {
   eventPrincipalId,
   authHeaders,
   base64url,
-  base64urlJsonCanonical,
   canonicalJson,
   canonicalTimestamp,
   currentActorIdApi,
@@ -85,7 +84,7 @@ export function buildSignalEnvelope(args: {
     sent_at: canonicalTimestamp(sentAt),
     expires_at: canonicalTimestamp(expiresAt),
     encrypted_payload: {
-      scheme: "ak.signal_exporter_aead.v1",
+      encryption_profile: "ak.signal_exporter_aead.v1",
       key_ref: {
         // Frozen accepted MLS group-state Event fixture. Event references use
         // DID tokens, never UUID placeholders.
@@ -100,13 +99,11 @@ export function buildSignalEnvelope(args: {
       ciphertext: base64url(Buffer.alloc(16)),
     },
     proof: {
-      kind: "detached_jws",
       verification_method: requiredEventVerificationMethod(
         args.actorId,
         args.deviceId,
       ),
-      envelope_digest: `sha256:${"0".repeat(64)}`,
-      jws: "",
+      signature: base64url(Buffer.alloc(64)),
     },
   };
   signalRecipes.set(envelope, args.plaintext);
@@ -127,7 +124,6 @@ export function finalizeSignalEnvelopeProof(envelope: Record<string, unknown>): 
   const envelopeDigest = `sha256:${createHash("sha256")
     .update(canonicalJson(unsigned), "utf8")
     .digest("hex")}`;
-  proof.envelope_digest = envelopeDigest;
   const bindingObject = {
     context: "ak.signal_proof.v1",
     envelope_digest: envelopeDigest,
@@ -136,9 +132,7 @@ export function finalizeSignalEnvelopeProof(envelope: Record<string, unknown>): 
     verification_method: proof.verification_method,
     created_at: envelope.sent_at,
   };
-  const protectedHeader = base64urlJsonCanonical({ alg: "Ed25519" });
-  const bindingPayload = base64urlJsonCanonical(bindingObject);
-  const signingInput = `${protectedHeader}.${bindingPayload}`;
+  const signingInput = canonicalJson(bindingObject);
   const actorId = eventPrincipalId({ actor_id: envelope.sender_actor_id });
   const deviceId = String(envelope.sender_device_id);
   const signature = signWithRegisteredEventSigner(
@@ -151,7 +145,7 @@ export function finalizeSignalEnvelopeProof(envelope: Record<string, unknown>): 
       `canonical provisioning omitted the accepted device signer for ${actorId}/${deviceId}`,
     );
   }
-  proof.jws = `${protectedHeader}..${signature}`;
+  proof.signature = signature;
 }
 
 export function signalPlaintext(
