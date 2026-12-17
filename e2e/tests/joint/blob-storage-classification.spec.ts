@@ -1,5 +1,5 @@
 // media-and-blob.md §§2, 2.1, 5: classification, authorized bytes and durable refusal.
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
@@ -137,6 +137,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const whole = JSON.stringify({ scheme: "ak.blob.whole_file_aead.v1" });
   const stream = JSON.stringify({ scheme: "ak.blob.stream_aead.v1" });
   const headers = (method: string, url: string) => selfPathHeadersForDpopSession(owner, method, url);
+  const uploadHeaders = () => ({ ...headers("POST", uploadUrl), "Idempotency-Key": randomUUID() });
   const refFor = (bytes: Buffer) => `ak:blob:sha256:${createHash("sha256").update(bytes).digest("hex")}`;
   const scope = canonicalJson({ kind: "realm", realm_id: realmId });
   const metadata = (encryption: string) => `encryption ${Buffer.from(encryption).toString("base64")},scope_ref ${Buffer.from(scope).toString("base64")}`;
@@ -154,7 +155,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     if (variant !== "missing") form.encryption = variant === "private_descriptor"
       ? JSON.stringify({ scheme: "ak.blob.stream_aead.v1", key_ref: "private" }) : stream;
     if (variant === "conflicting_mime") form.media_type = "image/png";
-    const rejected = await request.post(uploadUrl, { headers: headers("POST", uploadUrl), multipart: form });
+    const rejected = await request.post(uploadUrl, { headers: uploadHeaders(), multipart: form });
     expect(rejected.status(), variant).toBe(422);
     const problem = await rejected.json();
     expect(problem.type, variant).toBe("https://arkret.org/problems/schema_violation");
@@ -168,7 +169,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
     const bytes = Buffer.from(`classification bytes ${randomBytes(32).toString("hex")}`);
     const mediaType = encryption === "null" ? "text/plain" : "application/octet-stream";
     const response = await request.post(uploadUrl, {
-      headers: headers("POST", uploadUrl), multipart: {
+      headers: uploadHeaders(), multipart: {
         content: { name: "blob", mimeType: mediaType, buffer: bytes },
         size_bytes: String(bytes.length), encryption, scope_ref: scope,
       },
@@ -270,7 +271,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
       const problem = await denied.json();
       expect(problem.type).toBe("https://arkret.org/problems/capability_denied");
       expect(problem.status).toBe(denied.status());
-      const changed = await request.post(uploadUrl, { headers: headers("POST", uploadUrl), multipart: {
+      const changed = await request.post(uploadUrl, { headers: uploadHeaders(), multipart: {
         content: { name: "blob", mimeType: "application/octet-stream", buffer: await restored.body() },
         size_bytes: String(row.size_bytes), scope_ref: scope, encryption: "null",
       } });

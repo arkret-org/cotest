@@ -61,15 +61,16 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
     await page.route(preparationPath, async (route) => {
       const body = route.request().postDataJSON() as {
         intended_scope?: { kind: string; realm_id: string };
-        recipient_durable_receipt?: { effective_scope: { kind: string; realm_id: string }; mls_epoch: string };
+        effective_scope?: { kind: string; realm_id: string };
+        mls_epoch?: string;
       };
-      const scope = mode === "offline" ? body.intended_scope : body.recipient_durable_receipt?.effective_scope;
+      const scope = mode === "offline" ? body.intended_scope : body.effective_scope;
       expect(scope?.kind).toBe("realm");
       const realm = scope?.realm_id;
       expect(typeof realm, "interrupted request must identify its exact Realm").toBe("string");
       interruptedPreparationRequests.set(realm!, (interruptedPreparationRequests.get(realm!) ?? 0) + 1);
-      if (body.recipient_durable_receipt) {
-        interruptedWelcomeEpochs.set(realm!, uint64Decimal(body.recipient_durable_receipt.mls_epoch));
+      if (mode !== "offline") {
+        interruptedWelcomeEpochs.set(realm!, uint64Decimal(body.mls_epoch));
       }
       await route.abort("failed");
     });

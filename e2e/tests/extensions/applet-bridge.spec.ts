@@ -345,7 +345,7 @@ async function grantManagedActorActions(request: APIRequestContext, token: strin
     if(!parent) throw new Error(`Missing Service parent grant for ${action}`);
     return retypeEventDerivedId(String(parent.event_id), "grant");
   }))];
-  const materialUrl = `${colandBaseUrl()}/_arkret/self/applets/${encodeURIComponent(signed.applet_package.applet_id)}/authority/material`;
+  const materialUrl = `${colandBaseUrl()}/_arkret/edge/applets/${encodeURIComponent(signed.applet_package.applet_id)}/authority-material/resolve`;
   // This live scenario exercises one real parent; multi-parent admission is guarded.
   expect(parentIds).toHaveLength(1);
   const materialRequest: AppletAuthorityMaterialRequestBody = {effective_scope:effectiveScope, grant_ids:parentIds};

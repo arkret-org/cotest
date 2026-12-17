@@ -329,7 +329,7 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
 
     // Lose the first accepted upload response. The restarted sender must reuse
     // the exact already accepted object rather than encrypt another nonce.
-    const uploadPattern = /\/_arkret\/self\/blob\/upload(?:\?.*)?$/;
+    const uploadPattern = /\/_arkret\/self\/blobs\/upload(?:\?.*)?$/;
     await alice.page.route(uploadPattern, async route => {
       const response = await route.fetch();
       expect(response.status()).toBe(200);
@@ -721,8 +721,8 @@ test("encrypted attachment two-device upload/send/history/render and exact resta
 
     // A corrupt authenticated HTTP response must not create a usable preview.
     let tampered = 0;
-    await bob.page.route(/\/_arkret\/self\/blob\/get\?/, async route => {
-      if (new URL(route.request().url()).searchParams.get("blob_ref") !== before.blobRef) { await route.continue(); return; }
+    await bob.page.route(/\/_arkret\/self\/blobs\/[^/?]+(?:\?.*)?$/, async route => {
+      if (decodeURIComponent(new URL(route.request().url()).pathname) !== "/_arkret/self/blobs/" + before.blobRef) { await route.continue(); return; }
       const response = await route.fetch();
       const bytes = await response.body(); bytes[0] ^= 1; tampered += 1;
       await route.fulfill({response, body: bytes});

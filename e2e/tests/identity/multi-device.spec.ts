@@ -128,7 +128,7 @@ test.describe("fresh-browser device entry paths @fully-implemented", () => {
       expectSuccessfulOperation(
         secondDeviceResponses,
         "POST",
-        "/_arkret/open/device-pairing/requests",
+        "/_arkret/gate/account/device-pairings",
       );
       expectSuccessfulOperation(
         firstDeviceResponses,

@@ -2,6 +2,7 @@
 // Contract: e2e/scenarios/governance/personal-blocklist.md
 // Spec: governance/content-moderation.md §4-§6, discovery/client-preferences.md §2
 
+import { generateKeyPairSync } from "node:crypto";
 import { expect, test, type APIRequestContext } from "../../helpers/arkret-test";
 import { colandBaseUrl } from "../../helpers/env";
 import { stepShot } from "../../helpers/screenshots";
@@ -13,6 +14,9 @@ import {
   authHeaders,
   canonicalJson,
   typedId,
+  principalControlRealmForId,
+  principalControlRootAuthorizationRefForId,
+  sha256CanonicalJson,
   createRealmApi,
   grantCapabilityEventApi,
   replaceAccountDataApi,
@@ -426,21 +430,41 @@ test.describe("personal blocklist", () => {
       eventsText(await queryRealmEventsApi(request, aliceToken, realmId)),
     ).toContain(mutedVisible);
 
-    const registerDevice = await request.post(
-      `${colandBaseUrl()}/_arkret/edge/push/device-registrations/register`,
-      {
-        headers: { ...authHeaders(aliceToken, "POST", `${colandBaseUrl()}/_arkret/edge/push/device-registrations/register`), "content-type": "application/json" },
-        data: canonicalJson({
-          request_id: typedId("request"),
-          device_id: alice.deviceId,
-          push_gateway_url: "https://push.example",
-          push_key: `s31e112-${stamp}`,
-          platform: "desktop",
-          app_id: "inkson",
-          visible_notification_opted_in: false,
-        }),
+    const intent = {
+      request_id: typedId("request"),
+      device_id: alice.deviceId,
+      push_gateway_url: "https://push.example",
+      push_key: `s31e112-${stamp}`,
+      platform: "desktop",
+      app_id: "inkson",
+      visible_notification_opted_in: false,
+    };
+    const gateway = "ak:did_core:web:push.example";
+    const event = signedEventEnvelope({
+      actorId: alice.id,
+      realmId: principalControlRealmForId(alice.id),
+      authorizationRef: principalControlRootAuthorizationRefForId(alice.id),
+      kind: "ak.device.push_route",
+      payload: {
+        account_id: accountActorId(alice.id).account_id,
+        device_id: alice.deviceId,
+        push_gateway_id: gateway,
+        push_route: `gateway:${sha256CanonicalJson({
+          destination_gateway_id: gateway, platform: intent.platform, app_id: intent.app_id,
+        })}`,
+        expected_server_revision: 0,
+        encryption_key: generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x!,
+        capabilities: ["blind_wakeup"],
+        registration_intent_digest: `sha256:${sha256CanonicalJson({
+          operation_id: "ak.edge.push.device_registration.command.register.v1", body: intent,
+        })}`,
       },
-    );
+    });
+    const url = `${colandBaseUrl()}/_arkret/edge/push/device-registrations/register`;
+    const registerDevice = await request.post(url, {
+      headers: { ...authHeaders(aliceToken, "POST", url), "content-type": "application/json" },
+      data: canonicalJson({ ...intent, event }),
+    });
     // push-notifications.md section 3.3: a bare push_gateway_url establishes
     // no trust. An origin that is not a pre-onboarded canonical Gateway fails
     // closed with the operation's registered push_gateway_unreachable

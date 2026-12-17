@@ -4,7 +4,7 @@ import { expect, test } from "../../helpers/arkret-test";
 import type { PlaywrightTestArgs, PlaywrightWorkerArgs, TestInfo, Page } from "@playwright/test";
 import { enterSecretText } from "../../helpers/secret-input";
 import { createRealmViaApi, sendPlaintextMessageViaApi } from "../../helpers/api";
-import { authHeaders, resolveDefaultStrandId } from "../../helpers/coland-api";
+import { authHeaders, resolveDefaultStrandId, typedId } from "../../helpers/coland-api";
 import { coauthBaseUrl, colandBaseUrl } from "../../helpers/env";
 import { observeNativeSearch } from "../../helpers/native-search";
 import { nativeSearchEvidence } from "../../helpers/native-search-evidence";
@@ -230,7 +230,10 @@ async function runHolderRevocation(
 
     } else {
       const url = `${coauthBaseUrl()}/_arkret/gate/account/session-grants/revoke`;
-      const revoked = await request.post(url, { headers: authHeaders(owner.grantJwt, "POST", url) });
+      const revoked = await request.post(url, {
+        headers: authHeaders(owner.grantJwt, "POST", url),
+        data: { request_id: typedId("request") },
+      });
       expect(revoked.status(), await revoked.text()).toBe(200);
       const outcome = await revoked.json();
       expect(outcome.revoked_count).toBe(1);

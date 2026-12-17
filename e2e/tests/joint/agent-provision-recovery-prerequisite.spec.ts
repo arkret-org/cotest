@@ -17,7 +17,7 @@ test("Agent creation checks recovery before generating or publishing its DID @ag
     accountId: session.accountId,
     principalControlRealmId: session.principalControlRealmId,
     grantAudience: session.grantAudience,
-    recoveryMaterialEvidence: session.recoveryMaterialEvidence,
+    recoveryMaterialEvidence: session.recoveryMaterialEvidence, recoveryKey: session.recoveryKey,
     autoCompleteRecoveryKeySetup: false,
   });
   const page = user.page;
@@ -108,7 +108,7 @@ test("Agent creation continues in one command with an active recovery policy @ag
     accountId: session.accountId,
     principalControlRealmId: session.principalControlRealmId,
     grantAudience: session.grantAudience,
-    recoveryMaterialEvidence: session.recoveryMaterialEvidence,
+    recoveryMaterialEvidence: session.recoveryMaterialEvidence, recoveryKey: session.recoveryKey,
     autoCompleteRecoveryKeySetup: false,
   });
   const page = user.page;
@@ -154,7 +154,7 @@ for (const cut of ["before-send", "after-acceptance", "repeated-loss"] as const)
       grantJwt: session.grantJwt, dpopSeedB64url: session.dpopSeedB64url,
       eventSigningSeedB64url: session.eventSigningSeedB64url, grantId: session.grantId,
       accountId: session.accountId, principalControlRealmId: session.principalControlRealmId,
-      grantAudience: session.grantAudience, recoveryMaterialEvidence: session.recoveryMaterialEvidence,
+      grantAudience: session.grantAudience, recoveryMaterialEvidence: session.recoveryMaterialEvidence, recoveryKey: session.recoveryKey,
       autoCompleteRecoveryKeySetup: false,
     });
     const page = user.page;

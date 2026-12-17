@@ -268,7 +268,7 @@ test("three browser-owned members deliver a community event through encrypted di
     const file = testInfo.outputPath(filename);
     writeFileSync(file, png);
     const announcement = `Final approved community event poster ${stamp}`;
-    const uploadPattern = /\/_arkret\/self\/blob\/upload(?:\?.*)?$/;
+    const uploadPattern = /\/_arkret\/self\/blobs\/upload(?:\?.*)?$/;
     let releaseUpload!: () => void;
     const captionEntered = new Promise<void>(resolve => { releaseUpload = resolve; });
     let uploadStarted = false;
