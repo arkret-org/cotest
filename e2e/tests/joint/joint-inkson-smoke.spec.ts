@@ -501,7 +501,7 @@ async function listInvitesForDpop(
 // COT-06-004: discover the default Strand via projection rather than deriving it
 // from the Realm identity token. This joint harness submits against an explicit serverUrl
 // (true coland process), so it cannot reuse the shared colandBaseUrl-bound
-// helper. Use the Strand projection's `is_default` marker.
+// helper. Use the Strand projection's `default_strand` marker.
 async function resolveDefaultStrandId(
   request: APIRequestContext,
   session: DpopUserSession,
@@ -517,10 +517,10 @@ async function resolveDefaultStrandId(
     `resolveDefaultStrandId: strand projection for ${realmId} returned ${flowsResp.status()}`,
   ).toBeTruthy();
   const body = (await flowsResp.json()) as {
-    strands?: Array<{ strand_id?: string; is_default?: boolean }>;
+    strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
   };
   const strands = body.strands ?? [];
-  const def = strands.find((strand) => strand.is_default === true);
+  const def = strands.find((strand) => strand.default_strand === true);
   if (def?.strand_id) {
     return def.strand_id;
   }

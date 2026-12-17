@@ -193,7 +193,7 @@ test.describe("workflow: incident response", () => {
             schema: "ak.schema.strand.v1",
             realm_id: realmId,
             metadata: { title: "SEV-2 checkout outage" },
-            tracks: { discussion: { enabled: true, is_primary: true } },
+            tracks: { discussion: { enabled: true, primary: true } },
             created_by: accountActorId(oncall.id),
             created_at: createdAt,
           },

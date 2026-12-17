@@ -958,7 +958,10 @@ export async function rejectDirectStructureEvent(proof: DirectStructureProof, te
     }
   }
   const outcomeDiagnostic = structureOutcomeDiagnostic(body);
-  if (isDirectAdmissionOutcomeReason(reason)) {
+  if (reason === "schema_violation") {
+    expect(response.status(), outcomeDiagnostic).toBe(422);
+    expect(wireErrCode(body)).toBe(reason);
+  } else if (isDirectAdmissionOutcomeReason(reason)) {
     expect(response.status(), outcomeDiagnostic).toBe(200);
     expect(body.status, outcomeDiagnostic).toBe("rejected");
     expect(Object.keys(body).sort()).toEqual(["reason_code", "status"]);
@@ -1008,7 +1011,7 @@ export async function directStructureLifecycleGate(alice: Page, bob: Page, proof
   await rejectDirectStructureEvent(proof, topicAuthor, `${name}-topic`, "ak.space.archive", { space_id: topicId },
     "direct_conversation_participant_authority_denied", name === "leave" ? proof.peer : undefined);
   await rejectDirectStructureEvent(proof, chat, `${name}-watch`, "ak.strand.watch.set", {
-    strand_id: chatId, watcher_actor_id: chat.actor_id, level: "muted",
+    strand_id: chatId, level: "muted",
   }, "direct_conversation_participant_authority_denied", proof.peer);
   if (name === "leave") {
     const accepted = await structureWrite(alice, "archive_topic_target", "ak.space.archive", undefined, topicId);
@@ -1053,7 +1056,7 @@ async function ownWatchTransitions(page: Page, otherPages: Page[], strandId: str
     last = event;
     const payload = event.payload!;
     expect(payload.strand_id).toBe(strandId);
-    expect(payload.watcher_actor_id).toEqual(event.actor_id);
+    expect(payload).not.toHaveProperty("watcher_actor_id");
     expect(payload.level).toBe(level === "default" ? null : level);
     if (writes.length) expect(payload.expected_value, "CAS is the entire previous cell, including a written null").toEqual(previous);
     const label = { all: "All", muted: "Muted", mentions_only: "Mentions", participating: "Participating", default: "Default" }[level]!;
@@ -1726,11 +1729,11 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     rejectDirectStructureEvent(proof!, template, name, kind, payload, reason);
   await rejectSigned("stale-full-chat-cas", classified, "ak.strand.update", classified.payload!);
   await rejectSigned("own-watch-stale-whole-value", classified, "ak.strand.watch.set", {
-    strand_id: chatId, watcher_actor_id: classified.actor_id, level: "muted", expected_value: { level: "all" },
+    strand_id: chatId, level: "muted", expected_value: { level: "all" },
   });
   await rejectSigned("other-participant-watch", classified, "ak.strand.watch.set", {
     strand_id: chatId, watcher_actor_id: bobWatch.actor_id, level: "muted", expected_value: { level: "all" },
-  }, "direct_conversation_participant_authority_denied");
+  }, "schema_violation");
   await rejectSigned("main-archive", classified, "ak.strand.archive", { target_ref: mainId }, "direct_conversation_participant_authority_denied");
   // Redaction is the registered cross-object command, not an invented Strand kind.
   const acceptedHistory = await scanRealmStreamApi(proof!.request, proof!.token, realmId, { limit: 1000 });
@@ -1761,7 +1764,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
   for (const secret of [chatId, topicId, chatName, topicName]) expect(JSON.stringify(hiddenBody)).not.toContain(secret);
   await rejectSigned("cross-realm-chat-write", classified, "ak.strand.archive", { target_ref: boundary.realmStrand }, "direct_conversation_participant_authority_denied");
   await rejectSigned("cross-realm-watch", classified, "ak.strand.watch.set", {
-    strand_id: boundary.realmStrand, watcher_actor_id: classified.actor_id, level: "muted",
+    strand_id: boundary.realmStrand, level: "muted",
   }, "direct_conversation_participant_authority_denied");
   await rejectSigned("chat-track-overflow", classified, "ak.strand.update", {
     strand_id: chatId, patch: { tracks: { $op: "set", value: (chat.payload!.object as Record<string, unknown>).tracks } },

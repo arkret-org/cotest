@@ -2294,9 +2294,12 @@ function signedAppletTransactionHeaders(args: {
   if (!selector) {
     throw new Error(`applet transaction has no registered operation: ${args.targetUri}`);
   }
+  // Ordinary self Events deduplicate by EventId. The HTTP key is reserved
+  // for atomic units, so it must also be absent from the signed components.
+  const keyed = new URL(args.targetUri).pathname !== "/_arkret/self/events";
   const signatureParams =
     `("@method" "@target-uri" "@authority" "content-digest" ` +
-    `"source-service-id" "destination-service-id" "idempotency-key");` +
+    `"source-service-id" "destination-service-id"${keyed ? ' "idempotency-key"' : ""});` +
     `created=${created};expires=${expires};nonce="${randomBytes(16).toString("base64url")}";keyid="${keyid}";alg="ed25519"`;
   const signatureBase = [
     `"@method": POST`,
@@ -2305,7 +2308,7 @@ function signedAppletTransactionHeaders(args: {
     `"content-digest": ${contentDigest}`,
     `"source-service-id": ${args.sourceServiceId}`,
     `"destination-service-id": ${args.destinationServiceId}`,
-    `"idempotency-key": ${args.idempotencyKey}`,
+    ...(keyed ? [`"idempotency-key": ${args.idempotencyKey}`] : []),
     `"@signature-params": ${signatureParams}`,
   ].join("\n");
   const signature = sign(
@@ -2318,7 +2321,7 @@ function signedAppletTransactionHeaders(args: {
     "content-digest": contentDigest,
     "source-service-id": args.sourceServiceId,
     "destination-service-id": args.destinationServiceId,
-    "idempotency-key": args.idempotencyKey,
+    ...(keyed ? { "idempotency-key": args.idempotencyKey } : {}),
     "signature-input": `sig1=${signatureParams}`,
     signature: `sig1=:${signature.toString("base64")}:`,
   };
@@ -2360,7 +2363,7 @@ async function signPackage(
     x: serviceSigningKey.publicKey.toString("base64url"),
   };
   const built = buildWebvhGenesisEntry({
-    baseUrl: registryBase,
+    baseUrl: colandBaseUrl(),
     localId: `applet-${typedId("operation").split(":").at(-1)}`,
     rootKey: generateWebvhKey(),
     nextRootKey: generateWebvhKey(),

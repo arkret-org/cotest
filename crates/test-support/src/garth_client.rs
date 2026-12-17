@@ -483,7 +483,7 @@ impl GarthClientHandle {
                         ScopeRef::Realm {
                             realm_id: realm_id.clone(),
                         },
-                        json!({"realm_id":realm_id,"strand_id":strand_id}),
+                        json!({"strand_id":strand_id}),
                     )?,
                 ),
             ),

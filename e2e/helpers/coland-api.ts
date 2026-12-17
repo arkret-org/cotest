@@ -1533,9 +1533,9 @@ export async function setStrandWatchLevelApi(
   opts: { server?: ColandKey; levelPublic?: boolean; context?: string } = {},
 ) {
   const actorId = await currentActorIdApi(request, token, opts);
+  expect(accountActorId(actorId, opts.server)).toEqual(accountActorId(watcherActorId, opts.server));
   const payload: Record<string, unknown> = {
     strand_id: strandId,
-    watcher_actor_id: accountActorId(watcherActorId, opts.server),
     level,
   };
   if (level !== null) {
@@ -2492,7 +2492,7 @@ export async function createDiscussionStrandApi(
         tracks: {
           discussion: {
             enabled: true,
-            is_primary: true,
+            primary: true,
             profile: "discussion",
           },
         },
@@ -2534,7 +2534,7 @@ export async function createDiscussionStrandApi(
 // Realm and Strand identities are independent Event-derived tokens; neither can
 // be retyped from the other's token. The spec-faithful source of truth
 // is the accepted default Strand, exposed by the navigation projection's
-// `is_default` marker.
+// `default_strand` marker.
 export async function resolveDefaultStrandId(
   request: APIRequestContext,
   token: string,
@@ -2565,9 +2565,9 @@ export async function resolveDefaultStrandId(
       }
       if (responseStrands.ok()) {
         const projection = await responseStrands.json() as {
-          strands?: Array<{ strand_id?: string; is_default?: boolean }>;
+          strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
         };
-        observed = projection.strands?.find((strand) => strand.is_default)?.strand_id;
+        observed = projection.strands?.find((strand) => strand.default_strand)?.strand_id;
       }
       return observed !== undefined;
     }, { timeout: 45_000, intervals: [100, 250, 500, 1_000],
@@ -2583,10 +2583,10 @@ export async function resolveDefaultStrandId(
     `resolveDefaultStrandId: strand projection for ${realmId} returned ${flowsResp.status()}`,
   ).toBeTruthy();
   const body = (await flowsResp.json()) as {
-    strands?: Array<{ strand_id?: string; is_default?: boolean }>;
+    strands?: Array<{ strand_id?: string; default_strand?: boolean }>;
   };
   const strands = body.strands ?? [];
-  const def = strands.find((strand) => strand.is_default === true);
+  const def = strands.find((strand) => strand.default_strand === true);
   if (def?.strand_id) {
     return def.strand_id;
   }
@@ -2596,7 +2596,7 @@ export async function resolveDefaultStrandId(
     realmId,
     kind: "ak.realm.set_default_strand",
     server: opts.server,
-    payload: { realm_id: realmId, strand_id: strandId },
+    payload: { strand_id: strandId },
   });
   await submitSignedEventApi(request, token, setDefault, {
     server: opts.server,
@@ -2612,12 +2612,12 @@ export async function resolveDefaultStrandId(
         const body = (await response.json()) as {
           strands?: Array<{
             strand_id?: string;
-            is_default?: boolean;
+            default_strand?: boolean;
           }>;
         };
         return (body.strands ?? []).some(
           (strand) =>
-            strand.strand_id === strandId && strand.is_default === true,
+            strand.strand_id === strandId && strand.default_strand === true,
         );
       },
       {

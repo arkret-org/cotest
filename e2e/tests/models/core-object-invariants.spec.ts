@@ -73,7 +73,7 @@ async function createStrandApi(
         schema: "ak.schema.strand.v1",
         realm_id: realmId,
         metadata: { title },
-        tracks: { discussion: { enabled: true, is_primary: true } },
+        tracks: { discussion: { enabled: true, primary: true } },
         created_by: accountActorId(actorId),
         created_at: createdAt,
       },

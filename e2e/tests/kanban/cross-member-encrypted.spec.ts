@@ -781,6 +781,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
     const submittedCreateIds = new Set<string>();
     const submittedGenesisIds = new Set<string>();
     let frozenCreateBytes: string | undefined;
+    let frozenCreateKey: string | undefined;
     let cutRealmId: string | undefined;
     let intentAtCut: Record<string, any> | undefined;
     let cutActive = loseCreateResponse;
@@ -848,7 +849,8 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         const unsigned = { ...payload.event };
         delete unsigned.producer_proof;
         expect(record!.epoch_zero.unsigned_genesis.event).toEqual(unsigned);
-        expect(record!.epoch_zero.unsigned_genesis.event.created_at).toBe(payload.event.payload.created_at);
+        expect(record!.epoch_zero.unsigned_genesis.event.created_at).toBe(payload.event.created_at);
+        expect(payload.event.payload).not.toHaveProperty("created_at");
         expect(record!.queued_genesis.signed_genesis.event).toEqual(payload.event);
         expect(record!.queued_genesis.canonical_signed_bytes).toEqual(Array.from(new TextEncoder().encode(canonicalJson(payload.event))));
         expect(record!.queued_genesis.outbound_queue_item_id).toBe(payload.event.event_id);
@@ -940,7 +942,12 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
         expect(intent!.owner_actor_id).toEqual(create.actor_id);
         expect(intent!.effective_scope).toEqual({ kind: "realm", realm_id: create.event_id.replace("ak:event:", "ak:realm:") });
         expect(intent!.creator_signer_method).toBe(create.producer_proof.verification_method);
-        expect(intent!.signed_scope_create_unit).toEqual(payload);
+        const key = await route.request().headerValue("idempotency-key");
+        expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        frozenCreateKey ??= key!;
+        expect(key).toBe(frozenCreateKey);
+        expect(payload).not.toHaveProperty("idempotency_key");
+        expect(intent!.signed_scope_create_unit).toEqual({ ...payload, idempotency_key: key });
         submittedCreateIds.add(create.event_id);
         frozenCreateBytes ??= route.request().postData()!;
         expect(route.request().postData(), "create recovery must retain the original signed request bytes").toBe(frozenCreateBytes);
@@ -1938,7 +1945,7 @@ test.describe("cross-member encrypted kanban @fully-implemented", () => {
           const deniedCreate = signedEventEnvelope({ actorId: bob.id, realmId,
             kind: "ak.strand.create", createdAt: deniedCreatedAt,
             payload: { object: { schema: "ak.schema.strand.v1", realm_id: realmId,
-              tracks: { discussion: { enabled: true, is_primary: true, profile: "discussion" } },
+              tracks: { discussion: { enabled: true, primary: true, profile: "discussion" } },
               created_by: accountActorId(bob.id), created_at: deniedCreatedAt } },
           });
           const submitUrl = `${colandBaseUrl()}/_arkret/self/events`;
