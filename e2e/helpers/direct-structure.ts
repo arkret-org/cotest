@@ -414,7 +414,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
       .map(row => row.receive_stage);
     const applied = evidence.some(row => isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
       && row.sender_endpoint?.device_id === positive.sender_device_id
-      && row.typing === true && row.strand_id === chat
+      && row.typing === true && row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat
       && row.admitted_and_decrypted === true && row.target_scope_matches === true
       && typeof row.target_scope_error !== "string"
       && row.live_applied === true && row.visible_count > 0);
@@ -466,7 +466,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
     "positive and negative use the same genuine MLS group/epoch").toBe(true);
   let rows: Array<Record<string, any>> = [];
   await expect.poll(async () => {
-    rows = (await realSignalReceiver(bob)).filter(row => row.strand_id === target
+    rows = (await realSignalReceiver(bob)).filter(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === target
       && isDeepStrictEqual(row.sender_actor_id, negative.sender_actor_id)
       && row.sender_endpoint?.device_id === negative.sender_device_id);
     return rows.some(row => row.admitted_and_decrypted === true && row.target_scope_matches === false);
@@ -478,7 +478,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
     throw error;
   });
   expect(rows.every(row => row.scope_ref?.kind === "realm" && row.scope_ref.realm_id === realm
-    && row.strand_id === target && row.live_applied === false && row.visible_count === 0),
+    && row.target_ref?.kind === "strand" && row.target_ref.strand_id === target && row.live_applied === false && row.visible_count === 0),
     "actual decrypted wrong-Strand Typing produces no live AppSink state").toBe(true);
   // Stop the same actual positive indicator; no fabricated final Message is involved.
   const stopped = await realTyping(alice, realm, chat, false);
@@ -486,7 +486,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
   let stoppedRows: Array<Record<string, any>> = [];
   await expect.poll(async () => {
     stoppedRows = await realSignalReceiver(bob);
-    return stoppedRows.some(row => row.strand_id === chat
+    return stoppedRows.some(row => row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat
       && row.typing === false && row.target_scope_matches === true && row.live_applied === true
       && row.visible_count === 0 && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
       && row.sender_endpoint?.device_id === positive.sender_device_id);
@@ -494,7 +494,7 @@ async function assertWrongPlaintextStrand(alice: Page, bob: Page, realm: string,
     const file = test.info().outputPath("direct-typing-stop-receiver.json");
     await writeFile(file, JSON.stringify({ envelope_digest: stopped.envelope_digest,
       receipts: stoppedRows.filter(row => row.envelope_digest === stopped.envelope_digest
-        || (row.strand_id === chat && row.typing === false
+        || (row.target_ref?.kind === "strand" && row.target_ref.strand_id === chat && row.typing === false
           && isDeepStrictEqual(row.sender_actor_id, positive.sender_actor_id)
           && row.sender_endpoint?.device_id === positive.sender_device_id)) }));
     await test.info().attach("direct-typing-stop-receiver", { path: file, contentType: "application/json" });

@@ -1026,10 +1026,8 @@ function collectA1ProtocolFailures(
       return;
     }
     if (
-      request.method() === "GET" &&
-      /\/(?:api\/v1|_arkret\/self)\/(account\/subscribe|subscribe|events\/subscribe|events\/describe|describe)(?:\?|$)/.test(
-        url,
-      ) &&
+      ((request.method() === "POST" && new URL(url).pathname === "/_arkret/self/account/subscribe") ||
+        (request.method() === "GET" && /\/(?:api\/v1|_arkret\/self)\/(subscribe|events\/describe|describe)(?:\?|$)/.test(url))) &&
       /ERR_ABORTED|NS_BINDING_ABORTED|aborted|cancel/i.test(errorText)
     ) {
       return;

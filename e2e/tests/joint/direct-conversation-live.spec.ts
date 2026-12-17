@@ -138,7 +138,7 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
         expect(route.request().postDataJSON()).not.toHaveProperty("idempotency_key");
         const events = ingressEvents(decodeEventIngressBody(route.request().postDataJSON()));
         if (originalUnit !== undefined) {
-          expect(raw, "lost acceptance must replay the exact signed four-Event unit").toBe(originalUnit);
+          expect(raw === originalUnit, "lost acceptance must replay the exact signed four-Event unit").toBe(true);
           expect(key).toBe(originalKey);
           const replay = await route.fetch();
           expect(replay.ok()).toBe(true);
@@ -293,7 +293,15 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
   phase("participant_reload_start");
   await Promise.all([...(remoteBob ? [] : [alice.reload()]), bob.reload()]);
   phase("participant_reload_finished");
-  for (const [page, peer] of [[alice, bobSession.user.id], [bob, aliceSession.user.id]] as const) {
+  // Either Human can found the conversation. These fault cases need Bob
+  // to author the original before Alice starts her independent resolution.
+  const bobFirst = interruptPreparation || mode === "lost";
+  const participants = [[alice, bobSession.user.id], [bob, aliceSession.user.id]] as const;
+  for (const [page, peer] of bobFirst ? [...participants].reverse() : participants) {
+    if (bobFirst && page === alice) {
+      if (mode === "lost") await lostAcceptance;
+      else await expect(bob).toHaveURL(/\/direct\/ak:realm:.*\/ak:strand:/, { timeout: 120_000 });
+    }
     phase(page === alice ? "alice_direct_open_start" : "bob_direct_open_start");
     if (!remoteBob || page !== alice) {
       await page.getByRole("link", { name: "Contacts", exact: true }).click();

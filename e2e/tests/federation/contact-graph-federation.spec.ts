@@ -190,7 +190,7 @@ test.describe("contact graph federation (server1/server2)", () => {
 
   // S3-fed: a normal Contact round selects its responder as founder. Resolving
   // either side is read-only and cannot allocate a Realm or replace that founder.
-  test("S3-fed cross-PS resolver gives only the responder founding authority", async ({
+  test("S3-fed cross-PS resolver gives both Humans authority over the same founding round", async ({
     request,
   }) => {
     const stamp = Date.now();
