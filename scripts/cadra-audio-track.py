@@ -9,6 +9,7 @@ import hmac
 import json
 import math
 import os
+import runpy
 import socket
 import struct
 import subprocess
@@ -113,12 +114,20 @@ async def capture(worker, binding):
                 raise RuntimeError("changed capture binding")
             print("CHECK", sequence, count, flush=True)
             response = await asyncio.to_thread(sys.stdin.readline)
+            if response.strip() == "deny":
+                # Keep the RTC worker blocked on a sample until the SFU has evicted it.
+                disconnect = runpy.run_path(sys.argv[4])["disconnect"]
+                origin = f"http://127.0.0.1:{config['port']}"
+                if not await asyncio.to_thread(disconnect, origin, key, secret, lease):
+                    raise RuntimeError("old participant was not connected")
+                if await asyncio.to_thread(disconnect, origin, key, secret, lease):
+                    raise RuntimeError("non-idempotent eviction")
             worker.stdin.write(response.encode())
             await worker.stdin.drain()
             if response.strip() == "deny":
                 if await worker.stdout.read() or await worker.wait() == 0:
                     raise RuntimeError("revoked release")
-                return "DENIED"
+                return "EVICTED_DENIED"
     finally:
         if task:
             task.cancel()

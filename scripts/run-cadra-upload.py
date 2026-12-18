@@ -85,7 +85,26 @@ def main() -> int:
                sys.executable, "-B", "scripts/run-native-rust-tests.py", "--native-child",
                str(binaries["COTEST_DRIVER"]),
                "--exact", "independent_cadra_station", "--ignored", "--nocapture"]
-    recorder = (root / "cadra/recorder/livekit_audio.py").resolve(strict=True)
+    deployment = run / "service"
+    subprocess.run([sys.executable, "-I", "-B", root / "cadra/deploy/install.py",
+                    "--worker", binaries["CADRA_WORKER"], "--destination", deployment], check=True)
+    recorder = deployment / "livekit_audio.py"
+    control = root / "coland/scripts/recording_disconnect.py"
+    env["COLAND_LEASE_CONTROL"] = str(control)
+    print("COLAND_LEASE_CONTROL", hashlib.sha256(control.read_bytes()).hexdigest(), flush=True)
+    if os.name == "nt":
+        window = root / "inkson/src/views/call/history/window.py"
+        print("INKSON_WINDOW", hashlib.sha256(window.read_bytes()).hexdigest(), flush=True)
+        env.update(CADRA_DEPLOYED=str(deployment / "supervisor.py"),
+                   CADRA_PYTHON=sys.executable, INKSON_RECORDING_WINDOW=str(window),
+                   INKSON_RECORDING_DECODER=str(Path(shutil.which("ffmpeg")).resolve(strict=True)))
+        remote = "/mnt/" + control.drive[0].lower() + control.as_posix()[2:]
+        digest = subprocess.check_output(
+            ["wsl.exe", "-d", env["COTEST_MEDIA_DISTRO"], "--exec", "sha256sum", remote],
+            text=True).split()[0]
+        if digest != hashlib.sha256(control.read_bytes()).hexdigest():
+            raise RuntimeError("SFU control source mismatch")
+        env["COLAND_LEASE_CONTROL"] = remote
     print("CADRA_RECORDER", hashlib.sha256(recorder.read_bytes()).hexdigest(), flush=True)
     if os.name == "nt":
         default = "/mnt/" + recorder.drive[0].lower() + recorder.as_posix()[2:]
@@ -98,7 +117,7 @@ def main() -> int:
         env["CADRA_RECORDER"] = runtime
     else:
         env["CADRA_RECORDER"] = str(recorder)
-    for phase in ("publish", "rekey", "lease", "after", "during", "late"):
+    for phase in ("rekey", "lease", "publish", "after", "during", "late"):
         folder = run / phase
         folder.mkdir()
         (folder / "services").mkdir()
@@ -122,6 +141,11 @@ def main() -> int:
                             b"Terminal history and decoded 12000", b"Terminal session loss denied",
                             b"Killed before Ready signing", b"Coauth revoked active session",
                             b"Exact Ready recovered after deadline"])
+        if phase == "publish" and os.name == "nt":
+            markers.extend([b"Supervisor killed before signing", b"Supervisor recovered identical",
+                            b"Inkson window visible", b"Inkson waveOut reset"])
+        if phase in ("rekey", "lease"):
+            markers.append(b"SFU evicted old subscriber")
         if any(expected not in evidence for expected in markers):
             raise RuntimeError(f"{phase} live Station test did not execute")
         print(phase, hashlib.sha256(evidence).hexdigest(), flush=True)
