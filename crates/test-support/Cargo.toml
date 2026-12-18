@@ -25,7 +25,7 @@ anyhow = { workspace = true }
 # `signer` is explicit here. The root package gets it through Cargo feature
 # unification — some other dependency turns it on — so its own manifest never
 # had to say so. An isolated build edge has nothing to unify with.
-arkret = { workspace = true, features = ["signer"] }
+arkret = { workspace = true, features = ["signer", "extension-realm-actor"] }
 arkret-canonical = { workspace = true }
 arkret-event-draft = { workspace = true, features = ["test-support"] }
 arkret-identifiers = { workspace = true }
