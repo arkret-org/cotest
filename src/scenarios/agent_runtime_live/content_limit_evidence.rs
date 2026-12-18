@@ -156,7 +156,7 @@ async fn quota_exhaustion(scene: &GrantFixture) -> Result<()> {
 }
 
 async fn temporal_condition(scene: &GrantFixture) -> Result<()> {
-    use arkret_models_collaboration::governance::grant_constraint::{
+    use arkret_models_kernel::governance::grant_constraint::{
         GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
     };
     let until =

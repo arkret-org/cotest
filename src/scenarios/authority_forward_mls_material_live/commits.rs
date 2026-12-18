@@ -2,8 +2,8 @@
 use arkret_models_collaboration::authority_commit::{
     AuthorityForwardBranch, MlsGroupStateMaterial, PeerAuthorityForwardMlsRequestBody,
 };
-use arkret_models_collaboration::content_history::PeerMlsCommitSubmission;
 use arkret_models_crypto::MlsCommitPayload;
+use arkret_models_kernel::content_history::PeerMlsCommitSubmission;
 use arkret_wire::{ErrorCode, UuidV7};
 
 use super::*;

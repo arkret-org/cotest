@@ -190,7 +190,7 @@ async fn realm_mls_genesis() -> Result<RealmMlsGenesis> {
     let (read, claims) = scene
         .issue_for(
             &operations,
-            arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+            arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
                 realm_ids: vec![scene.realm.clone()],
                 strand_ids: vec![],
                 track_names: vec![],

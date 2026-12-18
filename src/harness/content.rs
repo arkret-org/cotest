@@ -119,9 +119,12 @@ pub async fn prepare_device(
             timeout_ms: None,
         })
         .await?;
-    let anchor = arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor(
-        &keys, &account, &principal.device_id,
-    )?;
+    let anchor =
+        arkret_models_kernel::events_payloads::key_backup::resolve_controller_backup_trust_anchor(
+            &keys,
+            &account,
+            &principal.device_id,
+        )?;
     ensure!(
         anchor.authorize_event_id == principal.founding_authorize_event_id,
         "backup Device authorization changed"

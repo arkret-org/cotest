@@ -72,7 +72,7 @@ fn queue_request(
     recipient: &Member,
     id: &str,
     expires_at: chrono::DateTime<chrono::Utc>,
-) -> Result<arkret_models_collaboration::device_messages::DeviceMessagesSendRequestBody> {
+) -> Result<arkret_models_kernel::device_messages::DeviceMessagesSendRequestBody> {
     cotest::harness::device_message_send_request(
         recipient
             .client
@@ -513,7 +513,7 @@ impl Probe {
         host: &NativeAccountHost,
         database_url: &str,
     ) -> Result<()> {
-        use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
+        use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
         let http = controller.client.sdk();
         ensure!(
             http.receive_device_messages(None, None)
@@ -736,12 +736,12 @@ impl Probe {
         &self,
         controller: &Member,
         host: &NativeAccountHost,
-        deliveries: &[arkret_models_collaboration::device_messages::RecipientDelivery],
+        deliveries: &[arkret_models_kernel::device_messages::RecipientDelivery],
         token: &str,
         database_url: &str,
         case_id: &str,
     ) -> Result<()> {
-        use arkret_models_collaboration::device_messages::{
+        use arkret_models_kernel::device_messages::{
             DeviceMessagesAcknowledgementRequestBody, RecipientDelivery,
         };
         ensure!(
@@ -1037,7 +1037,7 @@ impl Probe {
                 .receive_device_messages(None, None)
                 .await?;
             ensure!(queued.deliveries.iter().any(|delivery| matches!(delivery,
-                arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage { device_message }
+                arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage { device_message }
                     if device_message.device_message_id.as_str() == "ak:device_message:01964137-2000-7000-8000-000000000071")),
                 "cursor recovery silently removed an unprocessed recipient delivery");
             if index == 0 {
@@ -1505,7 +1505,7 @@ impl Probe {
         let join = member.client.author_event(
             realm.as_str(), arkret_wire::EventKind::MemberState.as_str(),
             membership_payload(realm.as_str(), member.account.clone(),
-                arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
                 "Incremental must survive the held old baseline")?,
         ).await?;
         let commit = submit_and_expect_commit(
@@ -2052,7 +2052,7 @@ impl Probe {
         // delivery. Reuse it rather than weakening the endpoint's quota.
         let delivery = http.receive_device_messages(None, None).await?;
         ensure!(delivery.deliveries.iter().any(|row| matches!(row,
-            arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage { device_message }
+            arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage { device_message }
             if device_message.device_message_id.as_str() == "ak:device_message:01964137-2000-7000-8000-000000000028")),
             "row gap lacks its real nonempty delivery");
         let acknowledgement_token = delivery
@@ -2537,7 +2537,7 @@ impl Probe {
                 .deliveries
                 .iter()
                 .filter(|row| matches!(row,
-                    arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage { device_message }
+                    arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage { device_message }
                     if device_message.device_message_id.as_str() == "ak:device_message:01964137-2000-7000-8000-000000000028"))
                 .count()
                 == 1,

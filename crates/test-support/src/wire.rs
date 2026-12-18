@@ -1931,14 +1931,14 @@ struct DevicePairingTargetProofInput {
     account_id: AccountId,
     device_id: DeviceId,
     gate_audience_uri: String,
-    client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
+    client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     device_signing_seed_b64url: String,
     hpke_public_key_b64url: String,
 }
 
 /// Build the complete candidate request before contacting the authenticated gate.
 pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
-    use arkret_models_collaboration::device_pairing::UnsignedDevicePairingTargetProof;
+    use arkret_models_kernel::device_pairing::UnsignedDevicePairingTargetProof;
     use arkret_signatures::device_pairing as pairing;
 
     let input: DevicePairingTargetProofInput =
@@ -1947,7 +1947,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         .context("parse candidate device signing seed")?;
     let public_key = signing_key.verifying_key().to_bytes();
     let device_id = input.device_id;
-    let context = arkret_models_collaboration::device_pairing::PairingProofContext {
+    let context = arkret_models_kernel::device_pairing::PairingProofContext {
         gate_audience_uri: input.gate_audience_uri.clone(),
         client_nonce: input.client_nonce.clone(),
         issued_at: canonical::normalize_timestamp_canonical(Utc::now()),
@@ -1974,7 +1974,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         context,
     )?;
     let proof = pairing::sign_device_pairing_target_proof(unsigned, &signing_key)?;
-    let request: arkret_models_collaboration::device_pairing::DevicePairingCreateRequestBody =
+    let request: arkret_models_kernel::device_pairing::DevicePairingCreateRequestBody =
         serde_json::from_value(json!({
             "device_id":proof.device_id,"hpke_key":proof.hpke_key,"algorithms":proof.algorithms,
             "target_proof":proof,"client_nonce":input.client_nonce,
@@ -1992,8 +1992,8 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DevicePairingApprovalInput {
-    bootstrap: arkret_models_collaboration::device_pairing::DevicePairingBootstrap,
-    target_proof: arkret_models_collaboration::device_pairing::DevicePairingTargetProof,
+    bootstrap: arkret_models_kernel::device_pairing::DevicePairingBootstrap,
+    target_proof: arkret_models_kernel::device_pairing::DevicePairingTargetProof,
     approving_account_id: AccountId,
     approving_did: Did,
     approving_device_id: DeviceId,
@@ -2089,7 +2089,7 @@ pub async fn exchange_pairing_candidate(
     approval: Value,
     seed: &str,
 ) -> Result<Value> {
-    use arkret_models_collaboration::device_pairing::{
+    use arkret_models_kernel::device_pairing::{
         DevicePairingProposeRequestBody, DevicePairingStatusRequestBody,
     };
     let proposal: DevicePairingProposeRequestBody =
@@ -2132,11 +2132,11 @@ pub async fn exchange_pairing_candidate(
 pub fn device_pairing_approval(input: Value) -> Result<Value> {
     let proposal = input["proposal"].clone();
     let signed = input["signed"].clone();
-    use arkret_models_collaboration::device_pairing::AccountDevicePairRequestBody;
     use arkret_models_collaboration::events_payloads::{
         DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
         SignatureMaterial,
     };
+    use arkret_models_kernel::device_pairing::AccountDevicePairRequestBody;
     use arkret_signatures::device_pairing as pairing;
 
     let input: DevicePairingApprovalInput = serde_json::from_value(input["approval"].clone())

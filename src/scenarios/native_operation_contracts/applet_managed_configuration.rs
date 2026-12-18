@@ -128,10 +128,22 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
         realm.as_str(),
         &governor.station,
         &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
-        arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+        arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
     )
     .await?;
-    let join=administrator.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),administrator.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"native configuration administrator")?).await?;
+    let join = administrator
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            crate::scenarios::human_device_producer_live::membership_payload(
+                realm.as_str(),
+                administrator.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "native configuration administrator",
+            )?,
+        )
+        .await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &administrator.client,
         &administrator.account,
@@ -180,7 +192,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
                 .contains(&arkret_wire::GrantId::from_event_id(&grant.event.event_id))
             && matches!(
                 &original_grant.grant.subject,
-                arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
+                arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
                     ActorId::Service { service_id }
                 ) if service_id == &installed.service_id
             )

@@ -406,9 +406,9 @@ async fn grant_calendar_actions(client: &TestActorClient, realm_id: &str) -> Res
     wait_for_projected_grant(client, realm_id, &subject, &plain_grant_id).await?;
 
     let mut calendar_field_constraint =
-        arkret_models_collaboration::governance::grant_constraint::GrantConstraint::new(
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraintKind::FieldAccess,
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraintEffect::Allow,
+        arkret_models_kernel::governance::grant_constraint::GrantConstraint::new(
+            arkret_models_kernel::governance::grant_constraint::GrantConstraintKind::FieldAccess,
+            arkret_models_kernel::governance::grant_constraint::GrantConstraintEffect::Allow,
         );
     calendar_field_constraint.allowed_write_fields = vec!["metadata.fields.calendar".to_owned()];
     let (field_grant_id, _response) = client

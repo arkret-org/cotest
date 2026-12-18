@@ -11,10 +11,10 @@ use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPa
 use arkret_models_collaboration::events_payloads::{
     CapabilityRevokePayload, RealmSetDefaultStrandPayload, StrandCreatePayload,
 };
-use arkret_models_collaboration::governance::agent_participation::AgentParticipationResponseBody;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::objects::profiles::StrandTrack;
 use arkret_models_collaboration::objects::strand::Strand;
+use arkret_models_kernel::governance::agent_participation::AgentParticipationResponseBody;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{AccountId, ActorId, AuthorizationRef, Event, SemanticRef};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -838,7 +838,7 @@ impl TestActorClient {
             .context("commit the directed invite")?;
         let invite_id = arkret_wire::InviteId::from_event_id(&super::submitted_event_id(&created)?);
         if self.service_id() != member.service_id() {
-            use arkret_models_collaboration::governance::realm_join_intake::{
+            use arkret_models_kernel::governance::realm_join_intake::{
                 AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind,
                 RealmJoinIntent, RealmJoinTarget, SelfRealmJoinPrepareRequestBody,
             };
@@ -865,9 +865,9 @@ impl TestActorClient {
                 .await?;
         }
         let accept = serde_json::to_value(
-            arkret_models_collaboration::governance::membership_invite::InviteAcceptPayload::directed(
+            arkret_models_kernel::governance::membership_invite::InviteAcceptPayload::directed(
                 invite_id,
-                arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
+                arkret_models_kernel::governance::membership_invite::InviteExpectedState::Pending,
             ),
         )?;
         member
@@ -973,9 +973,7 @@ impl TestActorClient {
         realm_id: &str,
         subject: &str,
         actions: &[&str],
-        constraints: Vec<
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraint,
-        >,
+        constraints: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<(String, Value)> {
         let subject = AccountId::new(
             project_did_to_core_id(&Did::new(subject.to_owned())?)?,
@@ -995,9 +993,7 @@ impl TestActorClient {
         realm_id: &str,
         subject: &AccountId,
         actions: &[&str],
-        constraints: Vec<
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraint,
-        >,
+        constraints: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<(String, Value)> {
         let issued_at = chrono::Utc::now();
         let grant = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
@@ -1007,10 +1003,9 @@ impl TestActorClient {
                 project_did_to_core_id(&Did::new(self.actor.clone())?)?,
                 DidCoreId::new(self.service_id.clone())?,
             )),
-            subject:
-                arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                    ActorId::account(subject.clone()),
-                ),
+            subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                ActorId::account(subject.clone()),
+            ),
             actions: actions.iter().map(|action| (*action).to_owned()).collect(),
             resources: vec![serde_json::from_value(json!({
                 "kind": "realm",

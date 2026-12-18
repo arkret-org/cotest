@@ -1,6 +1,6 @@
 //! Read only the real H/G Org source and private effect footprints.
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_collaboration::governance::holder_quarantine::HolderQuarantine;
+use arkret_models_kernel::governance::holder_quarantine::HolderQuarantine;
 use arkret_wire::{AccountId, ActorId, RealmId};
 use serde_json::{Value, json};
 

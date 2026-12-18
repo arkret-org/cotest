@@ -1,6 +1,6 @@
 //! A real accepted invitation must reach a native holder's nonempty quarantine.
-use arkret_models_collaboration::governance::invite_addressing::*;
-use arkret_models_collaboration::governance::realm_join_intake::{
+use arkret_models_kernel::governance::invite_addressing::*;
+use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind,
 };
 

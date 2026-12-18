@@ -1,5 +1,5 @@
 //! Actual Direct participant content ceilings through Coauth and Station.
-use arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope;
+use arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope;
 
 use super::*;
 use crate::harness::CanonicalJsonBody;
@@ -318,15 +318,16 @@ pub async fn run_agent_content_direct_production()
     ))
     .await?;
     let (unrelated, unrelated_original) = ordinary(&deployment, &agent).await?;
-    let policy: arkret_models_collaboration::governance::operation_wire::Policy =
-        serde_json::from_value(json!({
+    let policy: arkret_models_kernel::governance::operation_wire::Policy = serde_json::from_value(
+        json!({
         "schema":"ak.schema.policy.v1","id":arkret_wire::PolicyId::new_v7_at(Utc::now().timestamp_millis() as u64),
         "realm_id":unrelated,"policy_kind":"agent","default_effect":"allow",
         "created_by":ActorId::account(deployment.account.clone()),"created_at":arkret_canonical::format_timestamp_canonical(Utc::now()),
         "rules":[{"rule_id":"unrelated_agent_read_deny","kind":"agent","effect":"deny",
-            "agent_target":{"kind":"agent","agent_account_id":agent.agent_account},"agent_operations":["read"]}]}))?;
+            "agent_target":{"kind":"agent","agent_account_id":agent.agent_account},"agent_operations":["read"]}]}),
+    )?;
     policy.validate()?;
-    let set: arkret_models_collaboration::governance::operation_wire::PolicySetStatePayload =
+    let set: arkret_models_kernel::governance::operation_wire::PolicySetStatePayload =
         serde_json::from_value(json!({
         "policy_id":policy.id,"expected_commit_id":null,"value":policy}))?;
     set.validate()?;

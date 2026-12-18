@@ -333,7 +333,7 @@ async fn other_controller_content(
         )?)?;
     ensure!(payload.grant.actions == vec!["ak.event.read"]);
     ensure!(matches!(payload.grant.subject,
-        arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(ref actor)
+        arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(ref actor)
         if actor==&ActorId::account(agent.agent_account.clone())));
     ensure!(
         read.sdk()
@@ -360,7 +360,7 @@ async fn other_controller_content(
             == Some(&target)
     );
     let leave = MembershipPayload::transition(
-        arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Leave,
+        arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Leave,
         controller.actor.clone(),
         "Recheck ordinary controller qualification after departure",
     );
@@ -970,7 +970,7 @@ impl JoinObserver for PendingPayload<'_> {
                 .capability_grant_refs
                 .is_empty()
         );
-        let material = arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody {
+        let material = arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody {
              effective_scope:accepted.event.scope_ref.clone(),
              epoch:Default::default(),
             group_state_event_id:self.genesis.event_id.clone(), caller_actor_id:ActorId::account(agent.agent_account.clone()),
@@ -1435,10 +1435,15 @@ async fn verify_queued_history_loss(
     ensure!(joined.commit_id != expected_membership);
     let after_rejoin = read_checkpoint().await??;
     ensure!(after_rejoin.0 == original.0);
-    let bootstrap=arkret_models_collaboration::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
-        request_id:RequestId::new_v7_at(Utc::now().timestamp_millis().max(0) as u64),
-        realm_id:realm.clone(), member_account_id:agent.clone(),membership_commit_id:joined.commit_id.clone(),content_intent:None,history_stream_ref:Some(query.stream_ref.clone()),
-    };
+    let bootstrap =
+        arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
+            request_id: RequestId::new_v7_at(Utc::now().timestamp_millis().max(0) as u64),
+            realm_id: realm.clone(),
+            member_account_id: agent.clone(),
+            membership_commit_id: joined.commit_id.clone(),
+            content_intent: None,
+            history_stream_ref: Some(query.stream_ref.clone()),
+        };
     ensure!(
         bootstrap.validate_history_snapshot(&original.0).is_err(),
         "old signed history accepted for new join"

@@ -40,7 +40,7 @@ async fn native_session(
     realm: &RealmId,
 ) -> Result<(
     TestActorClient,
-    arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 )> {
     let (credential, request) = coauth_session_evidence::issue_runtime_session_with_scope(
         &deployment.station,
@@ -51,7 +51,7 @@ async fn native_session(
         &agent.verification_method,
         &agent.runtime_key,
         operations,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: vec![realm.clone()],
             strand_ids: Vec::new(),
             track_names: Vec::new(),

@@ -1,7 +1,7 @@
 //! Production SDK possession proofs and private fragment codec KATs.
 
 use anyhow::{Result, ensure};
-use arkret_models_collaboration::governance::realm_invite_link::*;
+use arkret_models_kernel::governance::realm_invite_link::*;
 use arkret_signatures::realm_invite_link::{
     sign_realm_invite_link_proof, verify_realm_invite_link_proof,
 };

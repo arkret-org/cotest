@@ -1,6 +1,6 @@
 //! Actual Station process receipt acceptance stays independent of Realm lifetime.
 use arkret_models_collaboration::events_payloads::event_wire::ErasureTrigger;
-use arkret_models_collaboration::governance::erasure::*;
+use arkret_models_kernel::governance::erasure::*;
 
 use super::frozen_authority_live::settled;
 use super::terminal_restart_live::{fanout, tombstone};

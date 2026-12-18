@@ -25,16 +25,16 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_models_collaboration::governance::membership_invite::{
-    MembershipPayload, MembershipPayloadState,
-};
-use arkret_models_collaboration::governance::realm_join_intake::{
-    AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinIntent,
-    RealmJoinTarget, SelfRealmJoinPrepareRequestBody, SelfRealmJoinPrepareResponseBody,
-};
 use arkret_models_crypto::{
     EncryptedEnvelope, EncryptedEnvelopeEncryptionContext, SecurityRotationRevokeCommandDecision,
     SecurityRotationTransaction, SecurityTransaction,
+};
+use arkret_models_kernel::governance::membership_invite::{
+    MembershipPayload, MembershipPayloadState,
+};
+use arkret_models_kernel::governance::realm_join_intake::{
+    AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinIntent,
+    RealmJoinTarget, SelfRealmJoinPrepareRequestBody, SelfRealmJoinPrepareResponseBody,
 };
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventView,
@@ -380,11 +380,11 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         let client_b = account_station
             .bind_native_host_session(client_b.clone(), &coauth)
             .await?;
-        use arkret_wire::StrandWatchLevel;
-        use arkret_models_collaboration::events_payloads::strand::{StrandWatchSetPayload};
+        use arkret_models_collaboration::events_payloads::strand::StrandWatchSetPayload;
         use arkret_models_collaboration::exact_current_state::{
             ExactCurrentState, ExactCurrentStateReadResponseBody,
         };
+        use arkret_wire::StrandWatchLevel;
 
         use crate::scenarios::strand_watch_live::WatchTarget;
         grant_realm_actions(
@@ -711,10 +711,9 @@ pub async fn grant_realm_actions(
         schema: "ak.schema.capability.v1".to_owned(),
         realm_id: Some(realm.clone()),
         issuer_id: issuer,
-        subject:
-            arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                ActorId::account(member.clone()),
-            ),
+        subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+            ActorId::account(member.clone()),
+        ),
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
         resources: vec![serde_json::from_value(json!({
             "kind": "realm",

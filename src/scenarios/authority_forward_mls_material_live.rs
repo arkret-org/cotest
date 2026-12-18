@@ -3,9 +3,9 @@
 use anyhow::{Context, Result, ensure};
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
-use arkret_models_collaboration::mls_group_state_material::{
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::mls_group_state_material::{
     MlsGroupStateMaterialRequestBody, MlsGroupStateMaterialResponseBody,
 };
 use arkret_wire::{

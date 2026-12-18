@@ -227,11 +227,9 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     let notify_exchange = push::record_forwarded(&gateway, &mut cursor)?;
     ensure!(
         delivered.outcomes
-            == vec![
-                arkret_push::PushGatewaySubmissionOutcome::accepted(
-                    request.device_id.clone()
-                )
-            ],
+            == vec![arkret_push::PushGatewaySubmissionOutcome::accepted(
+                request.device_id.clone()
+            )],
         "real active route did not accept the Device"
     );
     let received = gateway.observations()?["provider"]["provider_received"].clone();
@@ -380,7 +378,7 @@ impl NativeErasurePushFixture {
     pub(super) async fn completed(
         mut self,
         source: &Deployment,
-        package: &arkret_models_collaboration::governance::erasure::ErasureReceiptPackage,
+        package: &arkret_models_kernel::governance::erasure::ErasureReceiptPackage,
     ) -> Result<Value> {
         ensure!(
             self.hold.is_none(),
@@ -424,12 +422,11 @@ impl NativeErasurePushFixture {
             "no real worker exchange returned the durable original revoke receipt"
         );
         let gateway = &after["gateway_registrations"][0];
-        let stored: arkret_push::PushRegistrationInstallationReceipt =
-            serde_json::from_str(
-                gateway["revocation_receipt_json"]
-                    .as_str()
-                    .context("Gateway original receipt")?,
-            )?;
+        let stored: arkret_push::PushRegistrationInstallationReceipt = serde_json::from_str(
+            gateway["revocation_receipt_json"]
+                .as_str()
+                .context("Gateway original receipt")?,
+        )?;
         ensure!(
             stored == receipt.receipt
                 && gateway["state"] == "revoked"
@@ -467,13 +464,11 @@ impl NativeErasurePushFixture {
         let stopped_exchange = push::record_forwarded(&self.gateway, &mut self.cursor)?;
         ensure!(
             stopped.outcomes
-                == vec![
-                    arkret_push::PushGatewaySubmissionOutcome::rejected(
-                        self.active.device_id().clone(),
-                        arkret_push::PushNotifyReasonCode::PushTargetUnknown,
-                        None
-                    )
-                ]
+                == vec![arkret_push::PushGatewaySubmissionOutcome::rejected(
+                    self.active.device_id().clone(),
+                    arkret_push::PushNotifyReasonCode::PushTargetUnknown,
+                    None
+                )]
                 && self.gateway.observations()?["provider"]["provider_received"]
                     == self.evidence["provider_before"],
             "erased target was dispatched to the real provider"

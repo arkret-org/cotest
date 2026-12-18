@@ -232,8 +232,8 @@ async fn transition(
     realm: &RealmId,
     boundary: Boundary,
 ) -> Result<arkret_wire::StreamCommit> {
-    use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-    use arkret_models_collaboration::governance::realm_lifecycle::RealmTombstonePayload;
+    use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+    use arkret_models_kernel::governance::realm_lifecycle::RealmTombstonePayload;
     let (author, kind, payload) = match boundary {
         Boundary::Leave | Boundary::LeaveWithRemainingMember => (
             bob,

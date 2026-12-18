@@ -18,9 +18,9 @@ pub(crate) async fn verify_consent_delivery_race(
     )?;
     policy.consent_profile = arkret_wire::ConsentProfile::RequireExplicitConsent;
     policy.disclosure = Some(
-        arkret_models_collaboration::governance::invite_addressing::DisclosurePolicy {
+        arkret_models_kernel::governance::invite_addressing::DisclosurePolicy {
             high_trust: Some(
-                arkret_models_collaboration::governance::invite_addressing::DisclosureLevel::Opaque,
+                arkret_models_kernel::governance::invite_addressing::DisclosureLevel::Opaque,
             ),
             discovery_trust: None,
             low_trust: None,
@@ -91,7 +91,7 @@ pub(crate) async fn verify_consent_delivery_race(
             );
             super::revoke_invite_consent(&holder.client, grant).await?;
         }
-        use arkret_models_collaboration::governance::membership_invite::{
+        use arkret_models_kernel::governance::membership_invite::{
             InviteCancelPayload, InviteCancelTargetState, InviteExpectedState,
         };
         let cancelled = inviter
@@ -139,12 +139,11 @@ pub(super) async fn holder_independent_invite(
     realm: &arkret_wire::RealmId,
     evidence: IntroductionEvidence,
 ) -> Result<PreparedInvite> {
-    let payload =
-        arkret_models_collaboration::governance::membership_invite::InviteCreatePayload::new(
-            holder.account.clone(),
-            arkret_wire::Hash::new(evidence.delivery_digest()?.to_string())?,
-            Utc::now() + ChronoDuration::days(1),
-        );
+    let payload = arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
+        holder.account.clone(),
+        arkret_wire::Hash::new(evidence.delivery_digest()?.to_string())?,
+        Utc::now() + ChronoDuration::days(1),
+    );
     let event = inviter
         .client
         .author_event(

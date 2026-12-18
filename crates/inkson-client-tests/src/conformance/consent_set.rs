@@ -1,7 +1,7 @@
 //! Real full-value Consent fixture writes; no display summary supplies a CAS basis.
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::consent_operations::ConsentView;
-use arkret_models_collaboration::events_payloads::consent::{
+use arkret_models_kernel::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
 use arkret_wire::{ActorId, ConsentScope, Event, EventAdmissionSubmission, EventKind};

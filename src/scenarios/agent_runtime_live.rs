@@ -25,11 +25,11 @@ use arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure;
 use arkret_models_collaboration::events_payloads::agent::{
     AgentKeyAuthorizePayload, AgentKeyScope, AgentParticipationSetPayload,
 };
-use arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
 use arkret_models_crypto::{
     KeyPackagesClaimRequestBody, KeyPackagesUploadResponseBody, MlsEndpointIdentity,
 };
+use arkret_models_kernel::governance::agent_membership_cascade::AgentControllerMembershipBinding;
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, Did, DidCoreId, DidUrl,
     Event, EventId, IdempotencyKey, NonEmptyString, OpaqueLocalId, RealmId, RequestId, SchemaId,
@@ -266,8 +266,7 @@ pub struct AgentRuntimeSession {
     pub history_custody: cotest_test_support::native_content::AgentHistoryCustody,
     pub custody_authorization: EventId,
     pub history_recipient_public: [u8; 32],
-    issuer_request:
-        Option<arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody>,
+    issuer_request: Option<arkret_models_kernel::session_grants::AgentSessionGrantRequestBody>,
 }
 
 /// A real provision, PCR genesis and controller-approved runtime key. No
@@ -780,32 +779,31 @@ impl AgentRuntimeSession {
             .map(String::as_str)
             .collect();
         // 10. The Account Authority binds the runtime's SessionGrant.
-        let (runtime, issuer_request) =
-            match issuer {
-                AgentSessionIssuer::Fixture(coauth) => {
-                    let grant =
-                        crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-                            agent_id.as_str(),
-                            station.as_str(),
-                        );
-                    coauth.bind_agent_runtime_grant(
-                        &grant,
-                        &key_authorization,
-                        &authorization,
-                        &runtime_key.verifying_key(),
-                    )?;
-                    (
-                        server.client_with_agent_runtime_grant(
-                            agent_did.as_str(),
-                            RUNTIME_FRAGMENT,
-                            grant,
-                            runtime_key.clone(),
-                        )?,
-                        None,
-                    )
-                }
-                AgentSessionIssuer::Coauth { base, database_url } => {
-                    let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
+        let (runtime, issuer_request) = match issuer {
+            AgentSessionIssuer::Fixture(coauth) => {
+                let grant =
+                    crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
+                        agent_id.as_str(),
+                        station.as_str(),
+                    );
+                coauth.bind_agent_runtime_grant(
+                    &grant,
+                    &key_authorization,
+                    &authorization,
+                    &runtime_key.verifying_key(),
+                )?;
+                (
+                    server.client_with_agent_runtime_grant(
+                        agent_did.as_str(),
+                        RUNTIME_FRAGMENT,
+                        grant,
+                        runtime_key.clone(),
+                    )?,
+                    None,
+                )
+            }
+            AgentSessionIssuer::Coauth { base, database_url } => {
+                let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
                     server,
                     base,
                     database_url,
@@ -814,23 +812,26 @@ impl AgentRuntimeSession {
                     &verification_method,
                     &runtime_key,
                     &operations,
-                    arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
-                        realm_ids: Vec::new(), strand_ids: Vec::new(), track_names: Vec::new()
+                    arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+                        realm_ids: Vec::new(),
+                        strand_ids: Vec::new(),
+                        track_names: Vec::new(),
                     },
-                ).await?;
-                    let client = server
-                        .client_with_issued_agent_session(
-                            agent_did.as_str(),
-                            RUNTIME_FRAGMENT,
-                            runtime_key.clone(),
-                            base,
-                            request.clone(),
-                            outcome,
-                        )
-                        .await?;
-                    (client, Some(request))
-                }
-            };
+                )
+                .await?;
+                let client = server
+                    .client_with_issued_agent_session(
+                        agent_did.as_str(),
+                        RUNTIME_FRAGMENT,
+                        runtime_key.clone(),
+                        base,
+                        request.clone(),
+                        outcome,
+                    )
+                    .await?;
+                (client, Some(request))
+            }
+        };
         Ok(Self {
             history_custody,
             custody_authorization,
@@ -1249,7 +1250,10 @@ pub async fn run_agent_capability_longevity_live() -> Result<()> {
                 schema: SchemaId::CAPABILITY_V1.to_owned(),
                 realm_id: Some(realm.clone()),
                 issuer_id: ActorId::account(controller_account.clone()),
-                subject: arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(subject.clone()),
+                subject:
+                    arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                        subject.clone(),
+                    ),
                 actions: vec![action.to_owned()],
                 resources: vec![serde_json::from_value(json!({
                     "kind": "realm", "realm_id": realm
@@ -2508,7 +2512,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .runtime
         .post("/_arkret/self/device-messages/ack")
         .json(
-            &arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+            &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                 acknowledgement_token,
             },
         )

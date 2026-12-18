@@ -115,12 +115,18 @@ async fn run_matrix() -> Result<()> {
         let arkret_wire::CurrentState::Value { selector, revision, .. } = row;
         matches!(selector, arkret_wire::CurrentSelector::MemberState { actor_id } if actor_id == &actor).then(|| revision.commit_id.clone())
     }).context("original accepted opening membership")?;
-    let history_request = arkret_models_collaboration::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
-        request_id: arkret_wire::RequestId::new("ak:request:01904100-0000-7000-8000-0000000000b1").map_err(anyhow::Error::msg)?,
-        realm_id: realm.clone(), member_account_id: fixture.alice_account.clone(), membership_commit_id: opening_join,
-        content_intent: None,
-        history_stream_ref: Some(target.clone()),
-    };
+    let history_request =
+        arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
+            request_id: arkret_wire::RequestId::new(
+                "ak:request:01904100-0000-7000-8000-0000000000b1",
+            )
+            .map_err(anyhow::Error::msg)?,
+            realm_id: realm.clone(),
+            member_account_id: fixture.alice_account.clone(),
+            membership_commit_id: opening_join,
+            content_intent: None,
+            history_stream_ref: Some(target.clone()),
+        };
     let (history_status, history_body) = fixture
         .group
         .server(0)
@@ -136,7 +142,7 @@ async fn run_matrix() -> Result<()> {
         "source history issuance {history_status}: {}",
         String::from_utf8_lossy(&history_body)
     );
-    let history_outcome: arkret_models_collaboration::governance::realm_join_intake::PeerRealmJoinBootstrapResponseBody = serde_json::from_slice(&history_body)?;
+    let history_outcome: arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapResponseBody = serde_json::from_slice(&history_body)?;
     ensure!(history_outcome.request_id == history_request.request_id);
     let stream_history = history_outcome.snapshot;
     stream_history.validate_purpose()?;

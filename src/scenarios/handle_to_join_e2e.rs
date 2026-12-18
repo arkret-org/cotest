@@ -6,8 +6,8 @@
 //! object participates in either step.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
 use arkret_models_identity::HandleClaim;
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{AccountId, ActorId, DidCoreId, RealmId};
 use chrono::{DateTime, Duration, Utc};
 

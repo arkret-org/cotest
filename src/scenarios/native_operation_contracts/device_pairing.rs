@@ -1,5 +1,5 @@
 //! Pairing preparation is credited only with the subsequent accepted Device original.
-use arkret_models_collaboration::device_pairing::*;
+use arkret_models_kernel::device_pairing::*;
 use cotest_test_support::provisioning::{self, FoundingDeviceKey};
 
 use super::*;

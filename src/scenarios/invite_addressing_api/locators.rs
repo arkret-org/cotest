@@ -1,7 +1,7 @@
 //! Opaque locator lifecycle and the actual Station acceptance signature.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::invite_addressing::*;
+use arkret_models_kernel::governance::invite_addressing::*;
 use arkret_signatures::{Ed25519DetachedJwsVerifier, PublicKeyMaterial};
 use reqwest::{Response, StatusCode};
 use serde::Serialize;

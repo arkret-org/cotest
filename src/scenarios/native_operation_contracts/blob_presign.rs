@@ -1,9 +1,9 @@
 //! Real classified blob, accepted policy and usable read-only native bearer URL.
-use arkret_models_collaboration::governance::erasure::{ErasureReceipt, ErasureReceiptProof};
-use arkret_models_collaboration::governance::realm_lifecycle::RealmAssetPrivacyPolicyPayload;
 use arkret_models_collaboration::objects::blob::{
     BlobPresignRequestBody, BlobPresignResponseBody, BlobUploadResponseBody,
 };
+use arkret_models_kernel::governance::erasure::{ErasureReceipt, ErasureReceiptProof};
+use arkret_models_kernel::governance::realm_lifecycle::RealmAssetPrivacyPolicyPayload;
 use arkret_wire::{ErrorCode, EventKind, RealmId};
 
 use super::*;

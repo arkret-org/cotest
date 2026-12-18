@@ -1,5 +1,5 @@
 use anyhow::{Context as _, Result, bail};
-use arkret_models_collaboration::governance::grant_constraint::GrantConstraint;
+use arkret_models_kernel::governance::grant_constraint::GrantConstraint;
 use serde_json::{Value, json};
 
 use crate::transcripts::record_vector_event;

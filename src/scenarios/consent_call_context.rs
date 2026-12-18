@@ -8,7 +8,7 @@ use arkret_models_collaboration::consent_operations::{
     ConsentCurrentReadRequestBody, ConsentCurrentReadState,
     HumanSelfConsentCurrentReadResponseBody, SelfConsentCurrentReadResponseBody,
 };
-use arkret_models_collaboration::events_payloads::consent::{ConsentPeer, ConsentPermission};
+use arkret_models_kernel::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_wire::{
     AuthoritySubmitResponseBody, EventId, EventKind, MlsCommitSubmission, RealmId, ScopeRef,
 };
@@ -117,14 +117,14 @@ pub async fn read_peer_current(
 
 pub async fn replace_peer_permissions(
     holder: &crate::harness::TestActorClient,
-    peer: arkret_models_collaboration::events_payloads::consent::ConsentPeer,
+    peer: arkret_models_kernel::events_payloads::consent::ConsentPeer,
     current: &HumanConsentCut,
-    permissions: Vec<arkret_models_collaboration::events_payloads::consent::ConsentPermission>,
+    permissions: Vec<arkret_models_kernel::events_payloads::consent::ConsentPermission>,
 ) -> Result<(
     arkret_models_collaboration::consent_operations::ConsentView,
     arkret_wire::Event,
 )> {
-    use arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload;
+    use arkret_models_kernel::events_payloads::consent::ConsentReplacePayload;
     let principal = holder.principal.as_ref().context("accepted holder PCR")?;
     let client = holder
         .sdk()
@@ -176,7 +176,7 @@ pub async fn replace_peer_permissions(
 pub async fn submit_and_read_consent(
     holder: &crate::harness::TestActorClient,
     event: &arkret_wire::Event,
-    peer: &arkret_models_collaboration::events_payloads::consent::ConsentPeer,
+    peer: &arkret_models_kernel::events_payloads::consent::ConsentPeer,
 ) -> Result<arkret_models_collaboration::consent_operations::ConsentView> {
     use arkret_models_collaboration::consent_operations::ConsentView;
     let submission = arkret_wire::EventAdmissionSubmission::new(event.clone());

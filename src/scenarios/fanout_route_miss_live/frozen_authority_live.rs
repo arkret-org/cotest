@@ -514,7 +514,7 @@ pub async fn remaining_witness_and_rejoin() -> Result<()> {
 /// Revoke complete-byte policy and Circle membership through signed Events.
 /// No SQL fixture may manufacture a revoked authority verdict.
 pub async fn scope_and_policy_withdrawal() -> Result<()> {
-    use arkret_models_collaboration::governance::plaintext_visibility::PlaintextVisibleServicesPayload;
+    use arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload;
 
     let Some(mut fixture) = current_origin_fixture("frozen-scope-policy-withdrawal").await? else {
         return Ok(());

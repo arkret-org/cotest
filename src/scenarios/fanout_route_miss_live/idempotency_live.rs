@@ -230,7 +230,7 @@ pub(super) async fn snapshot(fixture: &CurrentOriginFixture) -> Result<Value> {
 }
 
 pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
-    use arkret_models_collaboration::governance::plaintext_visibility::{
+    use arkret_models_kernel::governance::plaintext_visibility::{
         PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
     };
     let fixture = manual_current_origin_fixture("federation-ordered-replay").await?;
@@ -535,7 +535,7 @@ pub(super) async fn first_stored_request(
 }
 
 pub async fn run_federation_changed_basis_replay_live() -> Result<()> {
-    use arkret_models_collaboration::governance::plaintext_visibility::{
+    use arkret_models_kernel::governance::plaintext_visibility::{
         PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
     };
     let fixture = manual_current_origin_fixture("federation-changed-basis-replay").await?;

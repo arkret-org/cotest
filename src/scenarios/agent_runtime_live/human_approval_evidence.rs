@@ -1,6 +1,6 @@
 //! Accepted controller grants remediate a real Agent issuer approval refusal.
 
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grants::{
     AgentSessionGrantRequestBody, SessionGrantResponseBody,
 };
 
@@ -264,10 +264,9 @@ pub async fn run_agent_human_approval_production()
         schema: SchemaId::CAPABILITY_V1.to_owned(),
         realm_id: Some(realm.clone()),
         issuer_id: ActorId::account(deployment.account.clone()),
-        subject:
-            arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                ActorId::account(agent.agent_account.clone()),
-            ),
+        subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+            ActorId::account(agent.agent_account.clone()),
+        ),
         actions: vec!["ak.message.create".to_owned()],
         resources: vec![arkret_wire::WireResourceSelector::strand(
             realm.clone(),

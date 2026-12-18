@@ -15,10 +15,10 @@ use arkret_identity::{
     RealmAuthorityKeyMap, VerifiedRealmAuthority, build_authenticated_did_web_service_resolution,
     converge_verified_realm_authorities, verify_realm_authority_bundle,
 };
-use arkret_models_collaboration::governance::realm_join_intake::{
+use arkret_models_identity::DidDocument;
+use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinTarget,
 };
-use arkret_models_identity::DidDocument;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
@@ -784,7 +784,10 @@ fn signed_chain() -> Result<SignedChain> {
             governance_generation: 0,
             final_stream_heads_digest: heads_digest.clone(),
             nonce: NONCE.to_owned(),
-            state_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[&genesis_event, &change_event])?)?,
+            state_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[
+                &genesis_event,
+                &change_event,
+            ])?)?,
         };
     let handoff = seal_handoff(
         RealmAuthorityHandoff {

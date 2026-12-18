@@ -304,12 +304,12 @@ impl Probe {
             realm.as_str(),
             servers.server(1),
             "ak:request:019b0000-0000-7000-8000-000000002879",
-            arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+            arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
         )
         .await?;
         let join = controller.client.author_event(realm.as_str(), arkret_wire::EventKind::MemberState.as_str(),
             membership_payload(realm.as_str(),controller.account.clone(),
-                arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
                 "history recovery member")?).await?;
         submit_and_expect_commit(
             &controller.client,

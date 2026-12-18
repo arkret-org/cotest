@@ -34,13 +34,13 @@ impl CanonicalApiFixture {
     pub(crate) async fn issue_for_device(
         &self,
         client: &TestActorClient,
-    ) -> Result<arkret_models_collaboration::session_grants::SessionGrantResponseBody> {
+    ) -> Result<arkret_models_kernel::session_grants::SessionGrantResponseBody> {
         pairing::issue_for_device(self, client).await
     }
     pub(crate) async fn refresh_for_device(
         &self,
         client: &TestActorClient,
-    ) -> Result<arkret_models_collaboration::session_grants::SessionGrantResponseBody> {
+    ) -> Result<arkret_models_kernel::session_grants::SessionGrantResponseBody> {
         pairing::refresh_for_device(self, client).await
     }
     pub(crate) async fn prepare_pairing_request(
@@ -48,7 +48,7 @@ impl CanonicalApiFixture {
     ) -> Result<(
         arkret_http_client::Client,
         arkret_identity::VerifiedSubmission<
-            arkret_models_collaboration::device_pairing::AccountDevicePairRequestBody,
+            arkret_models_kernel::device_pairing::AccountDevicePairRequestBody,
         >,
     )> {
         pairing::prepare_pairing_request(self).await

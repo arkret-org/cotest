@@ -1,5 +1,5 @@
 //! Active encrypted groups admit the original member Event before any one-use allocation.
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{RealmInviteLinkId, RequestId};
 
 use super::*;
@@ -199,7 +199,7 @@ impl<'a> EntryGate<'a> {
     }
 
     async fn sign_acceptance(&self, applicant: &Member, original: Event) -> Result<Event> {
-        use arkret_models_collaboration::governance::membership_invite::JoinGateProof;
+        use arkret_models_kernel::governance::membership_invite::JoinGateProof;
         let created_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
         let mut claim: JoinGateProof = serde_json::from_value(json!({
             "gate_id":"member-credential","kind":"claim_required","realm_id":original.require_realm_id().expect("Realm event"),
@@ -244,7 +244,7 @@ async fn create_replicated_link(
     realm: &RealmId,
     lifetime_seconds: i64,
 ) -> Result<(
-    arkret_models_collaboration::governance::realm_invite_link::RealmInviteLinkSecret,
+    arkret_models_kernel::governance::realm_invite_link::RealmInviteLinkSecret,
     Event,
 )> {
     let (secret, event) = links::create(owner, realm, 1, lifetime_seconds).await?;

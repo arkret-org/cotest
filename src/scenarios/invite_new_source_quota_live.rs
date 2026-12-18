@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::consent_operations::ConsentRequestRequestBody;
-use arkret_models_collaboration::governance::invite_addressing::InviteReceivePolicy;
+use arkret_models_kernel::governance::invite_addressing::InviteReceivePolicy;
 use arkret_wire::{
     AccountDataKey, AccountId, ConsentProfile, ConsentRequestScope, DidCoreId, InviteReceiveAction,
     NewSourceQuotaOverride,

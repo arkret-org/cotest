@@ -329,11 +329,11 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
         arkret_identifiers::InviteId::from_event_id(&crate::harness::submitted_event_id(&body)?);
 
     // A revoke of the re-invite releases the slot again.
-    let revoke = arkret_models_collaboration::governance::membership_invite::InviteRevokePayload::new(
+    let revoke = arkret_models_kernel::governance::membership_invite::InviteRevokePayload::new(
         reinvite_id,
-        arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
+        arkret_models_kernel::governance::membership_invite::InviteExpectedState::Pending,
         bob_account.clone(),
-        arkret_models_collaboration::governance::membership_invite::InviteRevokeTargetState::Revoked,
+        arkret_models_kernel::governance::membership_invite::InviteRevokeTargetState::Revoked,
     )
     .with_reason_code(arkret_wire::ReasonCode::from_wire("admin_revoke"))
     .to_value()?;

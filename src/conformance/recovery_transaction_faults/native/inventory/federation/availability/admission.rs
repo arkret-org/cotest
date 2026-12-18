@@ -1,6 +1,6 @@
 //! Ordinary Human join after Genesis. Use all participant signatures and both real C stages.
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_crypto::{KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody};
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     Base64UrlString, EndpointId, EventAdmissionSubmission, Hash, KeyOperationSignature,
     MembershipCompensationAction, MembershipCompensationDelegation,

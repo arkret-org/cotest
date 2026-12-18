@@ -25,7 +25,7 @@ use arkret_models_collaboration::authority_commit::{
     CommittedEventSubmission, CommittedReplicationBranch, PeerAuthoritySubmitRequestBody,
     PeerCommittedReplicationRequestBody,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::{sign_detached_object, verify_detached_object_signature};
 use arkret_wire::{

@@ -418,7 +418,7 @@ async fn check_recovery_proof(
         Ok((row.get(0), row.get(1), row.get(2)))
     })
     .await?;
-    let source: arkret_models_collaboration::content_history::ContentRecoverySource =
+    let source: arkret_models_kernel::content_history::ContentRecoverySource =
         serde_json::from_slice(&source)?;
     let fact: arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact =
         serde_json::from_slice(&fact)?;

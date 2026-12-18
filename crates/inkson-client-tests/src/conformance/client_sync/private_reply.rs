@@ -363,7 +363,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             completes_exchange: None,
             coordinator_assignment_event_id: None,
             request_context: Some(SidecarExchangeRequestContext {
-                source_track_ref: source.clone(),
+                source_track_ref: Some(source.clone()),
                 source_hlc: arkret_wire::hlc_generator::HlcGenerator::new(
                     arkret_wire::hlc_generator::HlcScope::Realm(realm.as_str()),
                     &[1; 32],
@@ -474,7 +474,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             readback_projection
                 .iter()
                 .any(|p| p.private_request_event_id == request.event_id
-                    && p.source_track_ref == source),
+                    && p.source_track_ref.as_ref() == Some(&source)),
             "accepted readback did not publish the authenticated source-card request"
         );
         let readback_mls = host
@@ -494,7 +494,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         )?;
         ensure!(
             prior_projection.len() == 1
-                && prior_projection[0].source_track_ref == source
+                && prior_projection[0].source_track_ref.as_ref() == Some(&source)
                 && prior_projection[0].private_request_event_id == request.event_id
                 && prior_projection[0].status == SidecarExchangeStatus::Delivered,
             "actual encrypted request did not install its original discussion projection"
@@ -763,7 +763,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         )?;
         ensure!(
             projection.len() == 1
-                && projection[0].source_track_ref == source
+                && projection[0].source_track_ref.as_ref() == Some(&source)
                 && projection[0].private_request_event_id == request.event_id
                 && projection[0].user_facing_response_event_ids == vec![reply.event_id.clone()]
                 && projection[0].participating_agent_ids

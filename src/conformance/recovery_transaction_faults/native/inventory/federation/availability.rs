@@ -13,7 +13,7 @@ mod retirement;
 
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{
     AuthoritySubmitResponseBody, Event, EventId, MlsCommitSubmission, MlsGroupValue,
 };

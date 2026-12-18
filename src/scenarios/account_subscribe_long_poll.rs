@@ -10,7 +10,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
-use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
+use arkret_models_kernel::governance::invite_addressing::IntroductionEvidence;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -329,13 +329,15 @@ pub async fn invited_members_exchange_post_join_messages_over_account_subscribe(
             let realm_id = realm_id.clone();
             async move {
                 let row = super::invite_service_fanout_live::account_data_row(
-                    bob_client, arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
-                ).await?;
-                let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+                    bob_client,
+                    arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
+                )
+                .await?;
+                let delivery: arkret_models_kernel::governance::invite_addressing::InviteDelivery =
                     serde_json::from_value(row.content)?;
-                if delivery.delivery_entries.iter().any(|entry|
-                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id)
-                {
+                if delivery.delivery_entries.iter().any(|entry| {
+                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id
+                }) {
                     Ok(())
                 } else {
                     Err(anyhow!("Bob pending invites missing {invite_id}"))
@@ -495,13 +497,15 @@ pub async fn cancelled_pending_invite_disappears_from_invite_views() -> Result<(
             let realm_id = realm_id.clone();
             async move {
                 let row = super::invite_service_fanout_live::account_data_row(
-                    bob_client, arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
-                ).await?;
-                let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+                    bob_client,
+                    arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
+                )
+                .await?;
+                let delivery: arkret_models_kernel::governance::invite_addressing::InviteDelivery =
                     serde_json::from_value(row.content)?;
-                if delivery.delivery_entries.iter().any(|entry|
-                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id)
-                {
+                if delivery.delivery_entries.iter().any(|entry| {
+                    entry.invite_id.as_str() == invite_id && entry.realm_id.as_str() == realm_id
+                }) {
                     Ok(())
                 } else {
                     Err(anyhow!("Bob pending invites missing {invite_id}"))
@@ -664,9 +668,9 @@ async fn accept_invite_join_now(
         realm_id,
         "ak.invite.accept",
         serde_json::to_value(
-            arkret_models_collaboration::governance::membership_invite::InviteAcceptPayload {
+            arkret_models_kernel::governance::membership_invite::InviteAcceptPayload {
                 invite_id: arkret_identifiers::InviteId::new(invite_id)?,
-                expected_state: arkret_models_collaboration::governance::membership_invite::InviteExpectedState::Pending,
+                expected_state: arkret_models_kernel::governance::membership_invite::InviteExpectedState::Pending,
                 // Directed accept: the stored account is the only signed source
                 // the ak.component.invite.live_target.v1 release write can
                 // derive its subject from (governance-objects.md section 5.3).
@@ -684,7 +688,7 @@ async fn cancel_invite_now(
     invite_id: &str,
     invitee: &crate::harness::TestActorClient,
 ) -> Result<Value> {
-    use arkret_models_collaboration::governance::membership_invite::{
+    use arkret_models_kernel::governance::membership_invite::{
         InviteCancelPayload, InviteCancelTargetState, InviteExpectedState,
     };
     let payload = InviteCancelPayload::new(

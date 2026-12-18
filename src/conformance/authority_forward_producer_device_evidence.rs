@@ -31,13 +31,13 @@ use arkret_models_collaboration::authority_commit::{
     PeerAuthorityForwardMlsRequestBody, PeerAuthoritySubmitHttpBody,
     PeerAuthoritySubmitRequestBody,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
 use arkret_models_crypto::{
     AccountDeviceEventAuthorization, DeviceAuthorizationWindow, DeviceStatus,
     ForwardDeviceProjectionAttestationCore,
 };
 use arkret_models_identity::service_identity::{CanonicalServiceUrl, ServiceRegistrationKey};
 use arkret_models_identity::{AuthenticatedServiceResolution, ForwardAccountDeviceSignerEvidence};
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_signatures::device_projection::sign_forward_device_projection_attestation;
 use arkret_signatures::webvh::{
     ServiceRegistrationInceptionInput, prepare_service_registration_inception,
@@ -691,7 +691,7 @@ impl<'a> AccountStation<'a> {
 
     fn forward_mls(
         &mut self,
-        submission: arkret_models_collaboration::content_history::PeerMlsCommitSubmission,
+        submission: arkret_models_kernel::content_history::PeerMlsCommitSubmission,
         material: arkret_models_collaboration::authority_commit::MlsGroupStateMaterial,
         attempt_at: DateTime<Utc>,
     ) -> Result<Value> {
@@ -1564,7 +1564,7 @@ fn mls_forward(world: &World) -> Result<Value> {
         DEVICE_SEED,
         world.setup.event_created_at,
     )?;
-    let submission = arkret_models_collaboration::content_history::PeerMlsCommitSubmission {
+    let submission = arkret_models_kernel::content_history::PeerMlsCommitSubmission {
         mls_group_state_material: None,
         commit_event,
         welcomes: vec![],

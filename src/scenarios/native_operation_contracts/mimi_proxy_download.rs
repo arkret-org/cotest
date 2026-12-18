@@ -49,7 +49,7 @@ async fn policy(
     mode: &str,
     direct: bool,
 ) -> Result<CommittedEventFullView> {
-    let payload: arkret_models_collaboration::governance::realm_lifecycle::RealmAssetPrivacyPolicyPayload =
+    let payload: arkret_models_kernel::governance::realm_lifecycle::RealmAssetPrivacyPolicyPayload =
         serde_json::from_value(json!({"value":{
             "download_mode":mode,"direct_download_allowed":direct,
             "client_digest_check_required":true

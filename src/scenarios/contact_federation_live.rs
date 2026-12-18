@@ -9,13 +9,13 @@ use arkret_models_collaboration::contact_operations::RequestAcceptanceReceipt;
 use arkret_models_collaboration::direct_conversation::{
     DirectConversationResolveRequestBody, DirectConversationResolveResponseBody,
 };
-use arkret_models_collaboration::governance::invite_addressing::{
-    InviteLocatorIssueRequestBody, InviteLocatorResolveRequestBody, PrincipalLocator,
-};
 use arkret_models_collaboration::governance::peer_contact::{
     ContactIntroductionEvidence, PeerContactAddress,
 };
 use arkret_models_collaboration::objects::direct_conversation::DirectConversationFoundingAuthorityEvidence;
+use arkret_models_kernel::governance::invite_addressing::{
+    InviteLocatorIssueRequestBody, InviteLocatorResolveRequestBody, PrincipalLocator,
+};
 use arkret_signatures::webvh::validate_webvh_history_at;
 use arkret_wire::{ActorId, Did, DidUrl};
 use reqwest::StatusCode;
@@ -509,7 +509,7 @@ async fn assert_cross_station_consent_request(
     holder_account: &arkret_wire::AccountId,
 ) -> Result<()> {
     use arkret_models_collaboration::consent_operations::ConsentRequestRequestBody;
-    use arkret_models_collaboration::governance::holder_quarantine::HolderQuarantine;
+    use arkret_models_kernel::governance::holder_quarantine::HolderQuarantine;
     use arkret_wire::{AccountDataKey, ConsentRequestScope};
 
     use crate::scenarios::invite_service_fanout_live::account_data_row;

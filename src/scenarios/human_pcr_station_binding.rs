@@ -143,7 +143,7 @@ pub async fn run_station_binding_live() -> Result<()> {
         .as_ref()
         .context("actual holder PCR")?
         .pcr_realm_id;
-    let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
+    let peer = arkret_models_kernel::events_payloads::consent::ConsentPeer::Actor {
         actor_id: context.caller.actor.clone(),
     };
     let event = holder
@@ -313,7 +313,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
     let frozen_submission = arkret_canonical::canonical_json_bytes(
         &crate::publication::initial_submission(attempted.clone(), "")?,
     )?;
-    let budget_operation = arkret_models_collaboration::session_grants::SessionBudgetOperation {
+    let budget_operation = arkret_models_kernel::session_grants::SessionBudgetOperation {
         grant: arkret_wire::SessionGrantRef::new(
             refreshed.issuer_id.clone(),
             refreshed.session_grant_id.clone(),
@@ -323,7 +323,7 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         event_id: attempted.event_id.clone(),
         event_kind: attempted.kind.clone(),
     };
-    use arkret_models_collaboration::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
+    use arkret_models_kernel::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
     let check_budget = || async {
         budget_http
             .post(format!(

@@ -1,6 +1,6 @@
 use anyhow::Result;
-use arkret_models_collaboration::governance::authorization::EffectiveGrantSnapshot;
 use arkret_models_collaboration::objects::media::{MediaIceConfigurationRequestBody, MediaIceMode};
+use arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot;
 use arkret_push::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
 use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;

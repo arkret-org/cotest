@@ -117,7 +117,7 @@ fn copy_public_material(
             "invalid native MLS blob address"
         );
         let source_path = source.join(&key);
-        let limit = arkret_models_collaboration::mls_group_state_material::MLS_GROUP_STATE_MATERIAL_MAX_RESPONSE_BYTES;
+        let limit = arkret_models_kernel::mls_group_state_material::MLS_GROUP_STATE_MATERIAL_MAX_RESPONSE_BYTES;
         ensure!(
             (0..=i64::from(limit)).contains(&size)
                 && source_path.metadata()?.len() == u64::try_from(size)?,
@@ -130,9 +130,7 @@ fn copy_public_material(
         );
         let reference = arkret_wire::BlobRef::new(id.clone()).map_err(anyhow::Error::msg)?;
         let address =
-            arkret_models_collaboration::mls_group_state_material::material_digest_from_ref(
-                &reference,
-            )?;
+            arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&reference)?;
         arkret_canonical::canonical::verify_digest(&bytes, address.as_str())?;
         ensure!(
             i64::try_from(bytes.len())? == size,

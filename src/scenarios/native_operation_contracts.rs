@@ -621,7 +621,7 @@ fn verify_native_pcr_commits(
         .accepted_identity_material
         .first()
         .context("verified PCR founding material absent")?;
-    let registration: arkret_models_collaboration::account_operations::AccountRegisterRequestBody =
+    let registration: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(material["register_request"].clone())?;
     let genesis = &registration
         .identity_creation
@@ -781,7 +781,7 @@ pub async fn account_identity_creation() -> Result<()> {
             && json!(onboarding.account_subject) == handoff.response_body["account_subject"],
         "onboarding changed the authenticated handoff binding"
     );
-    let accepted: arkret_models_collaboration::account_operations::AccountRegisterResponseBody =
+    let accepted: arkret_models_kernel::account_operations::AccountRegisterResponseBody =
         serde_json::from_value(registration.response_body.clone())?;
     ensure!(
         accepted.issued_session.account_id == deployment.account,
@@ -869,7 +869,7 @@ pub async fn account_identity_creation() -> Result<()> {
         .iter()
         .find(|proof| proof["register_response"] == registration.response_body)
         .context("independently verified registration original absent")?;
-    let request: arkret_models_collaboration::account_operations::AccountRegisterRequestBody =
+    let request: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(proof["register_request"].clone())?;
     let creation = request
         .identity_creation

@@ -1,6 +1,6 @@
 //! Actual retained Station process restarts, not storage-adapter reconstruction.
 
-use arkret_models_collaboration::governance::realm_lifecycle::RealmTombstonePayload;
+use arkret_models_kernel::governance::realm_lifecycle::RealmTombstonePayload;
 
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows;

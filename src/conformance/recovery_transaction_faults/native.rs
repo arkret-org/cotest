@@ -334,7 +334,7 @@ async fn ordinary_reissue(
         principal.core_id.clone(),
         fixture.server.service_id().clone(),
     );
-    let request: arkret_models_collaboration::session_grants::SessionGrantRequestBody =
+    let request: arkret_models_kernel::session_grants::SessionGrantRequestBody =
         serde_json::from_value(cotest_test_support::wire::human_session_grant_request(
             json!({
                 "principal_did":principal.did, "account_id":account, "device_id":principal.device_id,

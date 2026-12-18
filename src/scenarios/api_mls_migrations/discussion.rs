@@ -34,8 +34,19 @@ async fn plain_realm(ctx: &MlsApiContext<'_>) -> Result<(RealmId, String)> {
 }
 
 async fn join(member: &Member, realm: &RealmId) -> Result<()> {
-    let event = member.client.author_event(realm.as_str(),"ak.member.state",membership_payload(realm.as_str(),member.account.clone(),
-        arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"API discussion member")?).await?;
+    let event = member
+        .client
+        .author_event(
+            realm.as_str(),
+            "ak.member.state",
+            membership_payload(
+                realm.as_str(),
+                member.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "API discussion member",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(
         &member.client,
         &member.account,

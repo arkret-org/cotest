@@ -109,10 +109,9 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         schema: SchemaId::CAPABILITY_V1.to_owned(),
         realm_id: Some(realm.clone()),
         issuer_id: ActorId::account(deployment.account.clone()),
-        subject:
-            arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                ActorId::account(agent.agent_account.clone()),
-            ),
+        subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+            ActorId::account(agent.agent_account.clone()),
+        ),
         actions: vec!["ak.message.create".to_owned()],
         resources: vec![arkret_wire::WireResourceSelector::strand(
             realm.clone(),
@@ -188,7 +187,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         &agent.verification_method,
         &agent.runtime_key,
         &operations,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: Vec::new(),
             strand_ids: vec![strand.clone()],
             track_names: vec![NonEmptyString::new("discussion").map_err(anyhow::Error::msg)?],
@@ -648,7 +647,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         "completed issuance replay after source revocation failed: {status} {}",
         String::from_utf8_lossy(&body)
     );
-    let original: arkret_models_collaboration::session_grants::SessionGrantResponseBody =
+    let original: arkret_models_kernel::session_grants::SessionGrantResponseBody =
         serde_json::from_slice(&body)?;
     ensure!(
         original.session_grant.as_str() == credential,

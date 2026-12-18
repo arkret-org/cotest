@@ -1,6 +1,6 @@
 //! Exercise home target verification and independent governing membership admission.
 
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{ErrorCode, EventKind};
 
 use super::*;
@@ -509,7 +509,7 @@ async fn check_cross_station_messages(
     use arkret_models_collaboration::agent_interaction::{
         AgentInteractionMode, AgentInteractionSetPayload,
     };
-    use arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope;
+    use arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope;
     let home_db = home.station.owned_database_url().context("H database")?;
     let governor_db = governor
         .station

@@ -26,10 +26,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Result, anyhow, bail, ensure};
-use arkret_models_collaboration::account_status::{
+use arkret_models_kernel::account_status::{
     AccountStatusReceipt, AccountStatusRecord, UnsignedAccountStatusReceipt,
 };
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_wire::{
     AccountId, AccountStatusRecordId, DidCoreId, DidUrl, ErrorCode, Hash, PayloadProof, ReceiptId,
     SchemaId,

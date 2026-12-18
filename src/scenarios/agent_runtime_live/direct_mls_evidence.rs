@@ -573,7 +573,7 @@ pub(super) async fn join(
         .post("/_arkret/self/device-messages/ack")
         .header("Content-Type", "application/json")
         .body(arkret_canonical::canonical_json_bytes(
-            &arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+            &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                 acknowledgement_token,
             },
         )?)

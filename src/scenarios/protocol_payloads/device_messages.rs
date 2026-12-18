@@ -27,7 +27,7 @@ async fn send_application_message(
     token: &str,
     actor_id: &str,
 ) -> Result<()> {
-    let send: arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody =
+    let send: arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody =
         serde_json::from_value(
             expect_json(
                 server
@@ -61,7 +61,7 @@ async fn duplicate_send_is_idempotent(
     token: &str,
     actor_id: &str,
 ) -> Result<()> {
-    let duplicate_send: arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody =
+    let duplicate_send: arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody =
         serde_json::from_value(
             expect_json(
                 server
@@ -96,7 +96,7 @@ async fn list_delivered_keeps_ciphertext_only(
     actor_id: &str,
 ) -> Result<()> {
     use arkret_identifiers::{DeviceId, DeviceMessageId, Did, project_did_to_core_id};
-    use arkret_models_collaboration::device_messages::{
+    use arkret_models_kernel::device_messages::{
         DeviceMessageSender, DeviceMessagesAcknowledgementResponseBody,
         DeviceMessagesGetResponseBody, RecipientDelivery,
     };
@@ -162,7 +162,7 @@ async fn list_delivered_keeps_ciphertext_only(
                 .post(server.url("/_arkret/self/device-messages/ack"))
                 .bearer_auth(token)
                 .json(
-                    &arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                    &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                         acknowledgement_token,
                     },
                 ),
@@ -205,13 +205,13 @@ fn protocol_expiry() -> Result<chrono::DateTime<chrono::Utc>> {
 /// names the device it expects and reads the row's status back instead of
 /// comparing position 0 against a literal.
 fn assert_delivered_to(
-    outcome: &arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody,
+    outcome: &arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody,
     actor_id: &str,
     device_id: &str,
     device_message_id: &str,
 ) -> Result<()> {
     use arkret_identifiers::{DeviceId, DeviceMessageId, Did, project_did_to_core_id};
-    use arkret_models_collaboration::device_messages::DeviceMessageDeliveredStatus;
+    use arkret_models_kernel::device_messages::DeviceMessageDeliveredStatus;
 
     let core_id = project_did_to_core_id(&Did::new(actor_id.to_owned())?)?;
     let device_id = DeviceId::new(device_id.to_owned())?;
@@ -311,7 +311,7 @@ async fn unknown_device_row_carries_only_id_and_status(
         StatusCode::OK,
     )
     .await?;
-    let outcome: arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody =
+    let outcome: arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody =
         serde_json::from_value(raw.clone())?;
     anyhow::ensure!(
         outcome.delivered.is_empty(),
@@ -352,7 +352,7 @@ async fn exact_retry_after_expiry_returns_original_result(
             .json(&body)
     };
     let original = expect_json(send(), StatusCode::OK).await?;
-    let typed: arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody =
+    let typed: arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody =
         serde_json::from_value(original.clone())?;
     assert_delivered_to(&typed, actor_id, PROTOCOL_DEVICE_ID, device_message_id)?;
 
@@ -386,7 +386,7 @@ async fn exact_retry_after_expiry_returns_original_result(
             .post(server.url("/_arkret/self/device-messages/ack"))
             .bearer_auth(token)
             .json(
-                &arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                     acknowledgement_token,
                 },
             ),
@@ -399,7 +399,7 @@ async fn exact_retry_after_expiry_returns_original_result(
 async fn device_queue(
     server: &ArkretServer,
     token: &str,
-) -> Result<arkret_models_collaboration::device_messages::DeviceMessagesGetResponseBody> {
+) -> Result<arkret_models_kernel::device_messages::DeviceMessagesGetResponseBody> {
     Ok(serde_json::from_value(
         expect_json(
             server

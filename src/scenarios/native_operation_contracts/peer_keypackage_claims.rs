@@ -96,8 +96,8 @@ pub(super) async fn run() -> Result<()> {
         let stations=[&source.station,&destination.station];
         let realm:arkret_wire::RealmId=crate::scenarios::human_device_producer_live::create_realm_with_join_rule(&alice.client,"Native cross-Station KeyPackage claim","public",&stations).await?.parse()?;
         let genesis=crate::scenarios::mls_lifecycle_live::accepted_full_view(&alice.client,&realm.event_id()).await?;
-        crate::scenarios::human_device_producer_live::prepare_join(&bob.client,realm.as_str(),&source.station,&arkret_identifiers::new_prefixed_uuid7("ak:request:"),arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin).await?;
-        let join=bob.client.author_event(realm.as_str(),arkret_wire::EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"native remote KeyPackage participant")?).await?;
+        crate::scenarios::human_device_producer_live::prepare_join(&bob.client,realm.as_str(),&source.station,&arkret_identifiers::new_prefixed_uuid7("ak:request:"),arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin).await?;
+        let join=bob.client.author_event(realm.as_str(),arkret_wire::EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,"native remote KeyPackage participant")?).await?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(&bob.client,&bob.account,bob.device.as_str(),&join).await?;
         let membership=crate::scenarios::mls_lifecycle_live::accepted_full_view(&alice.client,&join.event_id).await?;
         let peer_event=crate::harness::heap_future(||super::peer_events::exercise(&destination.station,&source.station,&membership)).await?;

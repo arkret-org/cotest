@@ -1,9 +1,7 @@
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
 use arkret_event_draft::{EventPayloadExt, TypedEventDraft, ValidatedExtensionPayload};
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
-use arkret_models_collaboration::governance::realm_lifecycle::{
-    RealmJoinRulePayload, RealmJoinRuleValue,
-};
+use arkret_models_kernel::governance::realm_lifecycle::{RealmJoinRulePayload, RealmJoinRuleValue};
 use arkret_wire::{
     AccountId, ActorId, ConfidentialityClass, Did, DidCoreId, Event, EventKind, ExtensionManifest,
     Hash, ManifestResourceLimits, ProtocolLayerKind, RealmId, RegistryContentRef, ScopeRef,

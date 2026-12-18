@@ -3,10 +3,10 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::device_messages::RecipientDelivery;
 use arkret_models_collaboration::objects::read_receipts::{
     ReadCursorMarker, ReadCursorPage, ReadCursorPosition,
 };
+use arkret_models_kernel::device_messages::RecipientDelivery;
 use arkret_wire::{ActorId, EventId, ReadCursorScope, RealmId};
 use serde_json::json;
 

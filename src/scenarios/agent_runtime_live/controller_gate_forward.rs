@@ -10,12 +10,12 @@ use arkret_models_collaboration::authority_commit::{
 };
 use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::events_payloads::{ContentBlock, MessageCreatePayload};
-use arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope;
 use arkret_models_identity::AgentProducerEvidence;
 use arkret_models_identity::agent_signer_evidence::{
     ControllerAccountGateAttestation, ControllerAccountGateAttestationIssueResponseBody,
     ControllerAccountGateIssuanceInput,
 };
+use arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope;
 use arkret_wire::{
     ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, DidCoreId, ErrorCode, Event,
     EventAdmissionSubmission, EventKind, Problem, RealmId, RequestId, ScopeRef, SemanticRef,

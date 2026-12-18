@@ -1,6 +1,6 @@
 //! Holder consent through admitted identities, authenticated PCR state and real quarantine effects.
 use arkret_models_collaboration::consent_operations::*;
-use arkret_models_collaboration::events_payloads::consent::{ConsentPeer, ConsentPermission};
+use arkret_models_kernel::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_wire::{ActorId, ConsentRequestScope, ConsentScope, DeviceId};
 
 use super::*;
@@ -41,7 +41,7 @@ pub(super) async fn run() -> Result<()> {
         let accepted=expect_json(requester.post("/_arkret/self/consents/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;
         let pending=originals(database,&deployment.account).await?;
         ensure!(pending["quarantine"].as_array().is_some_and(|cells|cells.len()==1),"constant Consent response did not prove actual quarantine admission");
-        let cell:arkret_models_collaboration::governance::holder_quarantine::HolderQuarantine=serde_json::from_value(pending["quarantine"][0]["payload"].clone())?;
+        let cell:arkret_models_kernel::governance::holder_quarantine::HolderQuarantine=serde_json::from_value(pending["quarantine"][0]["payload"].clone())?;
         cell.validate_holder(&deployment.account)?;
         ensure!(cell.live_consent_request(peer.actor_id(),request.consent_scope).is_some(),"quarantine has no exact admitted requester and scope");
         let replay=expect_json(requester.post("/_arkret/self/consents/request").header("Idempotency-Key", &request_key).json(&request),reqwest::StatusCode::OK).await?;

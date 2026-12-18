@@ -36,15 +36,15 @@ use arkret::{
     MlsGovernanceBindingPayload, MlsKeyPackageRecord,
 };
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::device_messages::{
-    DeviceMessagesAcknowledgementRequestBody, DeviceMessagesGetResponseBody, RecipientDelivery,
-};
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_crypto::{
     KeyPackagesClaimQueryRequestBody, KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody,
     KeyPackagesUploadResponseBody, mls_key_package_record_upload_entry,
 };
+use arkret_models_kernel::device_messages::{
+    DeviceMessagesAcknowledgementRequestBody, DeviceMessagesGetResponseBody, RecipientDelivery,
+};
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventFullView,
     CommittedEventView, DeviceId, DidUrl, EndpointId, Event, EventId, EventKind,
@@ -537,12 +537,12 @@ async fn run_lifecycle(
         })
         .await?;
         let mut membership =
-            arkret_models_collaboration::governance::membership_invite::MembershipPayload::join(
+            arkret_models_kernel::governance::membership_invite::MembershipPayload::join(
                 realm_id.clone(),
                 ActorId::account(agent.agent_account.clone()),
                 "KeyPackage recovery recipient",
             );
-        membership.agent_controller_binding = Some(arkret_models_collaboration::governance::agent_membership_cascade::AgentControllerMembershipBinding {
+        membership.agent_controller_binding = Some(arkret_models_kernel::governance::agent_membership_cascade::AgentControllerMembershipBinding {
             controller_account_id: bob.account.clone(),
             controller_membership_generation_ref: bob_join.event_ref.clone(),
             controller_terminal_event_ref: None,

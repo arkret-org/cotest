@@ -33,10 +33,19 @@ async fn join_target(
         &arkret_identifiers::new_prefixed_uuid7("ak:device:"),
     )
     .await?;
-    let join = target.client.author_event(realm, EventKind::MemberState.as_str(),
-        crate::scenarios::human_device_producer_live::membership_payload(realm, target.account.clone(),
-            arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
-            "MIMI native claim target")?).await?;
+    let join = target
+        .client
+        .author_event(
+            realm,
+            EventKind::MemberState.as_str(),
+            crate::scenarios::human_device_producer_live::membership_payload(
+                realm,
+                target.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "MIMI native claim target",
+            )?,
+        )
+        .await?;
     let committed = submit_and_expect_commit(
         &target.client,
         &target.account,

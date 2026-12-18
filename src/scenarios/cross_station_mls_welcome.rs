@@ -26,21 +26,21 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, MlsEndpointIdentity, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
-use arkret_models_collaboration::governance::membership_invite::{
-    InviteAcceptPayload, InviteExpectedState,
-};
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
-use arkret_models_collaboration::mls_roster_authority::{
-    MlsMemberRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
-    MlsSelfRosterAuthorityReadResponseBody,
-};
 use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
 use arkret_models_crypto::{
     KeyPackagesClaimQueryRequestBody, KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody,
     KeyPackagesUploadResponseBody, PeerKeyPackagesClaimQueryRequestBody,
     PeerKeyPackagesClaimQueryResponseBody, PeerKeyPackagesClaimQueryState,
+};
+use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::governance::membership_invite::{
+    InviteAcceptPayload, InviteExpectedState,
+};
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::mls_roster_authority::{
+    MlsMemberRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
+    MlsSelfRosterAuthorityReadResponseBody,
 };
 use arkret_wire::{
     AuthorityCommitStatus, AuthoritySubmitResponseBody, EndpointId, Event, EventKind, InviteId,

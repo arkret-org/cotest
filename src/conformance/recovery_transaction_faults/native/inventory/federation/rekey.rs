@@ -232,7 +232,7 @@ pub(super) async fn run(
         else {
             anyhow::bail!("origin did not retain the submitted MLS unit")
         };
-        let source: arkret_models_collaboration::content_history::ContentRecoverySource =
+        let source: arkret_models_kernel::content_history::ContentRecoverySource =
             serde_json::from_value(frozen)?;
         let fact: HistoricalProducerSignerFact = serde_json::from_slice(&fact)?;
         ensure!(

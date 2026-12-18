@@ -434,11 +434,11 @@ async fn signal_recipient_profile_expiry_cannot_poison_high_water() {
 async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_refusal()
 -> anyhow::Result<()> {
     use arkret_models_collaboration::SignalProductAuthority;
-    use arkret_models_collaboration::governance::grant_constraint::{
-        CapabilityGrant, GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
-    };
     use arkret_models_collaboration::signal_message_stream::{
         MessageStreamFormat, MessageStreamFrame, MessageStreamKeyframe,
+    };
+    use arkret_models_kernel::governance::grant_constraint::{
+        CapabilityGrant, GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
     };
     use arkret_wire::{
         CapabilityActionId, CommitStreamHead, GrantId, MessageId, MessageStreamId, StrandId,
@@ -512,7 +512,10 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
             "same_principal_other_station" => {
                 let mut account = signal.sender_actor_id.as_account_id().unwrap().clone();
                 account.station_id = "ak:did_core:web:station-b.example".parse()?;
-                product.grants[0].subject=arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(ActorId::account(account));
+                product.grants[0].subject =
+                    arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                        ActorId::account(account),
+                    );
             }
             "wrong_basis" => {
                 // A Realm product inherits its historical basis from the signed

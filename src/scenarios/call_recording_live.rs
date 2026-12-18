@@ -7,11 +7,11 @@ use arkret_crypto::call_recording::RecordingStreamOutput;
 use arkret_identity::{ProducerVerificationContext, VerifiedProducerEvent, VerifiedStreamCommit};
 use arkret_mls::ArkretMlsGroup;
 use arkret_models_collaboration::events_payloads::call::*;
-use arkret_models_collaboration::mls_group_state_material::*;
 use arkret_models_collaboration::objects::blob::{
     BlobStorageEncryption, BlobStorageEncryptionScheme, BlobUploadResponseBody,
 };
 use arkret_models_crypto::{EncryptedAttachmentKeyRef, MlsGovernanceBindingPayload};
+use arkret_models_kernel::mls_group_state_material::*;
 use arkret_wire::{
     Base64UrlString, CallId, CommittedEventFullView, CurrentSelector, CurrentState, Event,
     EventKind, GrantId, MlsGroupValue, RealmId, ScopeRef,

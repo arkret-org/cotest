@@ -2,9 +2,9 @@
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_crypto::*;
+use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::{
     ActorId, Base64UrlString, DeviceId, DidUrl, EndpointId, EventKind, MlsCommitSubmission,
     NonEmptyString, ScopeRef,
@@ -118,7 +118,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
         phase.mark("realm_membership", line!());
         let realm:arkret_wire::RealmId=crate::harness::heap_future(|| crate::scenarios::human_device_producer_live::create_realm_with_join_rule(&alice.client,"Native KeyPackage lifecycle","public",&stations)).await?.parse()?;
         let realm_genesis=mls::accepted_full_view(&alice.client,&arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,realm.digest_bytes())).await?;
-        let join=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"native MLS recipient")?).await?;
+        let join=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,"native MLS recipient")?).await?;
         let joined=crate::scenarios::human_device_producer_live::submit_and_expect_commit(&bob.client,&bob.account,bob.device.as_str(),&join).await?;
         let bob_identity=bob.mls_identity().await?;
         phase.mark("keypackage_upload", line!());

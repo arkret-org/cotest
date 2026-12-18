@@ -2,7 +2,7 @@
 use arkret_models_collaboration::call_invitation::{
     CallInvitationEnvelope, CallInvitationJoinContext, CallInvitationJoinKind, CallInvitationMedia,
     CallInvitationProof, CallMediaJoinContext, CallVoluntaryJoinContext, CallVoluntaryJoinKind,
-    CallVoluntaryJoinProof, call_invitation_envelope_digest,
+    call_invitation_envelope_digest,
 };
 use arkret_models_collaboration::call_signal::*;
 use arkret_models_collaboration::objects::media::{
@@ -70,7 +70,7 @@ pub(super) async fn exercise(
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).context("native media voluntary intent entropy")?;
     let nonce = arkret_canonical::base64url_encode(entropy);
-    let mut request = CallMediaTokenExchangeRequestBody {
+    let request = CallMediaTokenExchangeRequestBody {
         scope_ref: arkret_wire::ScopeRef::realm(realm.clone()),
         call_id,
         actor_id: alice.actor.clone(),
@@ -85,13 +85,9 @@ pub(super) async fn exercise(
             created_at: now,
             expires_at: now + chrono::Duration::seconds(60),
             nonce: nonce.clone(),
-            proof: CallVoluntaryJoinProof {
-                verification_method: alice.method.to_string(),
-                signature: String::new(),
-            },
+            proof: None,
         }),
     };
-    arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &alice.key)?;
     let mut unknown_call = request.clone();
     unknown_call.call_id = arkret_wire::CallId::from_event_id(&descriptor.event.event_id);
     let mut unregistered_focus = request.clone();
@@ -214,12 +210,9 @@ pub(super) async fn exercise(
 
 async fn expect_media_refusal(
     member: &Member,
-    mut request: CallMediaTokenExchangeRequestBody,
+    request: CallMediaTokenExchangeRequestBody,
     code: arkret_wire::ErrorCode,
 ) -> Result<Value> {
-    if matches!(request.join_context, CallMediaJoinContext::Voluntary(_)) {
-        arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &member.key)?;
-    }
     let response = member
         .client
         .post("/_arkret/self/rtc/media-tokens/issue")

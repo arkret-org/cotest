@@ -1,7 +1,7 @@
 //! Accepted link originals and atomic effects against independently owned real services.
 
-use arkret_models_collaboration::governance::realm_invite_link::*;
-use arkret_models_collaboration::governance::realm_join_intake::*;
+use arkret_models_kernel::governance::realm_invite_link::*;
+use arkret_models_kernel::governance::realm_join_intake::*;
 use arkret_signatures::realm_invite_link::*;
 use arkret_wire::{
     AuthorityCommitStatus, AuthoritySubmitResponseBody, Event, EventKind, RealmId,
@@ -354,7 +354,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(carol_won != david_won,"last link allowance was not serialized across native Stations");
         ensure!(uses(&footprint(&source.station,&realm).await?,&link)==2,"last allowance has no exact two uses");
         let winner = if carol_won { &carol_event } else { &david_event };
-        let leave = bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),human::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Leave,"native link leave")?).await?;
+        let leave = bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),human::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Leave,"native link leave")?).await?;
         accepted(&bob.client,&leave,false).await?;
         let rejoin = accept_event(&bob,&realm,&link,&secret).await?;
         let exhausted_rejoin = rejected_without_shared_effect(&source.station,&bob,&rejoin).await?;
@@ -375,7 +375,7 @@ pub(super) async fn run() -> Result<()> {
         prepare(&bob,&source.station,&realm,&reuse_link,&reuse_secret).await?;
         let reuse_accept=accept_event(&bob,&realm,&reuse_link,&reuse_secret).await?;
         accepted(&bob.client,&reuse_accept,false).await?;
-        let reuse_leave=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),human::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Leave,"native same-account reuse")?).await?;
+        let reuse_leave=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),human::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Leave,"native same-account reuse")?).await?;
         accepted(&bob.client,&reuse_leave,false).await?;
         let reuse_attempt=accept_event(&bob,&realm,&reuse_link,&reuse_secret).await?;
         let account_reuse=rejected_without_shared_effect(&source.station,&bob,&reuse_attempt).await?;

@@ -4,16 +4,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use arkret_models_collaboration::device_pairing::{
-    DevicePairingCode, DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
-    DevicePairingStatusRequestBody, DevicePairingStatusResponseBody,
-};
-use arkret_models_collaboration::session_grants::{
-    SessionGrantValidationInput, SessionGrantValidationMetadata, SessionGrantValidationResponseBody,
-};
 use arkret_models_identity::{
     CanonicalSessionPublicJwk, SessionGrantAdminIntrospectionStatus, SessionGrantCredentialClass,
     SessionGrantDeviceBinding, SessionGrantHolderBinding, SessionGrantMetadata, SessionGrantScope,
+};
+use arkret_models_kernel::device_pairing::{
+    DevicePairingCode, DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
+    DevicePairingStatusRequestBody, DevicePairingStatusResponseBody,
+};
+use arkret_models_kernel::session_grants::{
+    SessionGrantValidationInput, SessionGrantValidationMetadata, SessionGrantValidationResponseBody,
 };
 #[cfg(test)]
 use arkret_wire::{AccountId, DidCoreId, SessionGrantId};
@@ -356,7 +356,7 @@ impl MockCoauthIntrospectionServer {
         );
         let mut allowed_labels: Option<std::collections::BTreeSet<String>> = None;
         for constraint in &authorization.agent_key_scope.constraints {
-            let supported: arkret_models_collaboration::governance::grant_constraint::GrantConstraint =
+            let supported: arkret_models_kernel::governance::grant_constraint::GrantConstraint =
                 serde_json::from_value(json!({
                     "constraint_kind": "scope_limitation",
                     "effect": "allow",
@@ -1173,9 +1173,8 @@ mod opaque_grant_tests {
         issuer: &MockCoauthIntrospectionServer,
         secret: &str,
         audience: &str,
-    ) -> Result<arkret_models_collaboration::session_grants::SessionGrantValidationResponseBody>
-    {
-        use arkret_models_collaboration::session_grants::{
+    ) -> Result<arkret_models_kernel::session_grants::SessionGrantValidationResponseBody> {
+        use arkret_models_kernel::session_grants::{
             SessionGrantValidationBySecret, SessionGrantValidationInput,
         };
         let request = SessionGrantValidationInput::BySecret(SessionGrantValidationBySecret {
@@ -1190,7 +1189,7 @@ mod opaque_grant_tests {
             .send()
             .await?
             .error_for_status()?
-            .json::<arkret_models_collaboration::session_grants::SessionGrantValidationResponseBody>()
+            .json::<arkret_models_kernel::session_grants::SessionGrantValidationResponseBody>()
             .await?;
         response.validate()?;
         Ok(response)

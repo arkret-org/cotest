@@ -1,10 +1,10 @@
 use anyhow::Result;
 use arkret::{AgentKeyScope, AgentKeyScopeResource, AgentKeyScopeResourceKind};
-use arkret_models_collaboration::device_pairing::{
+use arkret_models_discovery::ServiceDescribe;
+use arkret_models_kernel::device_pairing::{
     DevicePairingCode, DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
     DevicePairingStatusRequestBody, DevicePairingStatusResponseBody,
 };
-use arkret_models_discovery::ServiceDescribe;
 use arkret_wire::NonEmptyString;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

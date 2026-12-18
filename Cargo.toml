@@ -121,6 +121,7 @@ arkret-identity = { path = "../arkret-rust-sdk/crates/identity" }
 arkret-keystore = { path = "../arkret-rust-sdk/crates/keystore", features = ["keystore-encrypted-file"] }
 arkret-mls = { path = "../arkret-rust-sdk/crates/mls" }
 arkret-models-collaboration = { path = "../arkret-rust-sdk/crates/models-collaboration" }
+arkret-models-kernel = { path = "../arkret-rust-sdk/crates/models-kernel" }
 arkret-models-crypto = { path = "../arkret-rust-sdk/crates/models-crypto" }
 arkret-models-discovery = { path = "../arkret-rust-sdk/crates/models-discovery" }
 arkret-models-identity = { path = "../arkret-rust-sdk/crates/models-identity" }
@@ -192,6 +193,7 @@ zeroize = "1.9.0"
 test-with-containers = ["dep:testcontainers"]
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 # Cotest is a verification tool; the owned utility binary uses the real Bridge host.
 arkret-bridge-runtime = { path = "../bridges/crates/runtime", default-features = false, features = ["web", "managed-authoring"] }
 regex = "1.13"

@@ -1027,11 +1027,13 @@ async fn run_agent_provision_cases(
     let mut scope = requested_scope(&runtime_operations())?;
     if scope_matrix {
         scope.resources.push(serde_json::from_value(json!({"kind":"realm", "realm_id":RealmId::from_event_id(&EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[11;32]))}))?);
-        let mut required = arkret_models_collaboration::governance::grant_constraint::GrantConstraint::new(
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraintKind::ClaimBased,
-            arkret_models_collaboration::governance::grant_constraint::GrantConstraintEffect::Allow,
+        let mut required = arkret_models_kernel::governance::grant_constraint::GrantConstraint::new(
+            arkret_models_kernel::governance::grant_constraint::GrantConstraintKind::ClaimBased,
+            arkret_models_kernel::governance::grant_constraint::GrantConstraintEffect::Allow,
         );
-        required.constraint_subkind = Some(arkret_models_collaboration::governance::grant_constraint::GrantConstraintSubkind::Approval);
+        required.constraint_subkind = Some(
+            arkret_models_kernel::governance::grant_constraint::GrantConstraintSubkind::Approval,
+        );
         required.approval_required = Some(true);
         scope.constraints.push(required);
     }

@@ -1,6 +1,6 @@
 //! Native peer reads bind actual membership, current disclosure and device custody.
-use arkret_models_collaboration::governance::realm_join_intake::*;
 use arkret_models_crypto::*;
+use arkret_models_kernel::governance::realm_join_intake::*;
 use arkret_wire::{EventKind, RealmId};
 
 use super::*;

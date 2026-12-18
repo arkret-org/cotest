@@ -1,10 +1,8 @@
 //! A second Device admitted through the real Account Authority and Station.
 
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_collaboration::device_pairing::*;
-use arkret_models_collaboration::session_grants::{
-    SessionGrantRequestBody, SessionGrantResponseBody,
-};
+use arkret_models_kernel::device_pairing::*;
+use arkret_models_kernel::session_grants::{SessionGrantRequestBody, SessionGrantResponseBody};
 use cotest_test_support::provisioning::{self, FoundingDeviceKey};
 use serde::Serialize;
 use serde::de::DeserializeOwned;

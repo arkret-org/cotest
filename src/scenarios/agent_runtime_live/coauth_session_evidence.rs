@@ -245,8 +245,7 @@ pub(crate) async fn actual_agent_deployment_configured(
         "normal Station grant validation failed: {}",
         response.status()
     );
-    let viewer: arkret_models_collaboration::account_operations::AccountView =
-        response.json().await?;
+    let viewer: arkret_models_kernel::account_operations::AccountView = response.json().await?;
     ensure!(
         viewer.principal_id == principal.core_id,
         "viewer names another controller"
@@ -509,7 +508,7 @@ pub(super) async fn issue_runtime_session(
     operations: &[&str],
 ) -> Result<(
     String,
-    arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 )> {
     issue_runtime_session_with_scope(
         station,
@@ -520,7 +519,7 @@ pub(super) async fn issue_runtime_session(
         method,
         key,
         operations,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: Vec::new(),
             strand_ids: Vec::new(),
             track_names: Vec::new(),
@@ -538,9 +537,9 @@ pub(super) fn build_runtime_session_request(
     method: &arkret_wire::DidUrl,
     key: &ed25519_dalek::SigningKey,
     operations: &[&str],
-    scope_request: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
-) -> Result<arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody> {
-    use arkret_models_collaboration::session_grants::{
+    scope_request: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
+) -> Result<arkret_models_kernel::session_grants::AgentSessionGrantRequestBody> {
+    use arkret_models_kernel::session_grants::{
         AgentSessionGrantProofInput, AgentSessionGrantSigningInput, AgentSessionGrantTarget,
         SessionGrantRequestBody,
     };
@@ -588,7 +587,7 @@ pub(super) fn build_runtime_session_request(
 
 /// Validate the public receipt independently of test-only issuer database observations.
 fn validate_agent_issued_receipt(
-    outcome: &arkret_models_collaboration::session_grants::SessionGrantResponseBody,
+    outcome: &arkret_models_kernel::session_grants::SessionGrantResponseBody,
     account: &arkret_wire::AccountId,
     requested_scope: &[String],
     held_key: &ed25519_dalek::VerifyingKey,
@@ -631,10 +630,10 @@ pub(super) async fn issue_runtime_session_with_scope(
     method: &arkret_wire::DidUrl,
     key: &ed25519_dalek::SigningKey,
     operations: &[&str],
-    scope_request: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    scope_request: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
 ) -> Result<(
     String,
-    arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 )> {
     let (outcome, request) = issue_runtime_session_outcome(
         station,
@@ -664,14 +663,12 @@ pub(super) async fn issue_runtime_session_outcome(
     method: &arkret_wire::DidUrl,
     key: &ed25519_dalek::SigningKey,
     operations: &[&str],
-    scope_request: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    scope_request: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
 ) -> Result<(
-    arkret_models_collaboration::session_grants::SessionGrantResponseBody,
-    arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    arkret_models_kernel::session_grants::SessionGrantResponseBody,
+    arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 )> {
-    use arkret_models_collaboration::session_grants::{
-        SessionGrantRequestBody, SessionGrantResponseBody,
-    };
+    use arkret_models_kernel::session_grants::{SessionGrantRequestBody, SessionGrantResponseBody};
     use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
     use base64::Engine as _;
     use ed25519_dalek::Signer as _;
@@ -1040,10 +1037,10 @@ fn random_session_challenge() -> Result<String> {
 }
 
 pub(super) fn fresh_session_request(
-    original: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    original: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     url: &str,
     key: &ed25519_dalek::SigningKey,
-) -> Result<arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody> {
+) -> Result<arkret_models_kernel::session_grants::AgentSessionGrantRequestBody> {
     use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
     use base64::Engine as _;
     use ed25519_dalek::Signer as _;
@@ -1251,7 +1248,7 @@ pub(super) async fn expect_issue_refusal(
     station: &crate::harness::ArkretServer,
     database_url: &str,
     url: &str,
-    body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     key: &ed25519_dalek::SigningKey,
     retained_http_proof: Option<&str>,
     code: &str,
@@ -1328,7 +1325,7 @@ mod issued_receipt_tests {
 
     #[test]
     fn agent_receipt_uses_independent_station_account_holder_and_signed_scope() -> Result<()> {
-        use arkret_models_collaboration::session_grants::SessionGrantResponseBody;
+        use arkret_models_kernel::session_grants::SessionGrantResponseBody;
         let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
         let account = arkret_wire::AccountId::new(
             "ak:did_core:web:agent.example".parse()?,

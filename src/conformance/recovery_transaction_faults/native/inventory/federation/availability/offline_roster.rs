@@ -1,8 +1,8 @@
 //! G, C and H are distinct processes. H is stopped before G accepts the Add.
-use arkret_models_collaboration::mls_roster_authority::{
+use arkret_models_crypto::{KeyPackageClaimRecord, MlsEndpointIdentity};
+use arkret_models_kernel::mls_roster_authority::{
     MlsMemberRosterAuthorityReadRequestBody, MlsRosterRecord,
 };
-use arkret_models_crypto::{KeyPackageClaimRecord, MlsEndpointIdentity};
 
 use super::*;
 

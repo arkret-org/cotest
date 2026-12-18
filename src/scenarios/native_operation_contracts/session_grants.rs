@@ -1,8 +1,6 @@
 //! Native human SessionGrant issuance and rotation use a genuinely admitted Device.
-use arkret_models_collaboration::session_grants::{
-    SessionGrantRequestBody, SessionGrantResponseBody,
-};
 use arkret_models_identity::SessionGrantMetadata;
+use arkret_models_kernel::session_grants::{SessionGrantRequestBody, SessionGrantResponseBody};
 use cotest_test_support::provisioning::{self, FoundingDeviceKey};
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Serialize;
@@ -188,7 +186,7 @@ pub(super) async fn run() -> Result<()> {
             purpose: arkret_wire::AcceptedDeviceRefreshPossessionPurpose::SessionGrantRefresh,
             predecessor_session_grant_ref: claims.grant_ref(),account_id: claims.account_id.clone(),device_id: principal.device_id.clone(),
             audience_id: claims.audience_id.clone(),holder_jkt: jkt.clone(),
-            session_intent_digest: arkret_models_collaboration::session_grant_bodies::session_grant_refresh_request_digest(&issued.session_grant,
+            session_intent_digest: arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest(&issued.session_grant,
                 &claims.grant_ref(), &claims.account_id.principal_id, &principal.device_id, &claims.audience_id, &jkt)?,
             issued_at: now,expires_at: now + chrono::Duration::minutes(1),
             verification_method: arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id)).map_err(anyhow::Error::msg)?,

@@ -29,7 +29,7 @@
 //! acknowledgements, concurrent retry and logical message target conflicts.
 
 use anyhow::{Result, anyhow, bail};
-use arkret_models_collaboration::device_messages::{
+use arkret_models_kernel::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesSendRequestBody,
 };
 use reqwest::StatusCode;
@@ -247,14 +247,14 @@ async fn ack_to_device(
     recipient_token: &str,
     acknowledgement_token: &str,
 ) -> Result<()> {
-    let ack: arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementResponseBody =
+    let ack: arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementResponseBody =
         serde_json::from_value(expect_json(
         server
             .http()
             .post(server.url("/_arkret/self/device-messages/ack"))
             .bearer_auth(recipient_token)
             .json(
-                &arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
                     acknowledgement_token: acknowledgement_token.to_owned(),
                 },
             ),
@@ -899,7 +899,7 @@ async fn restart_send(
         StatusCode::OK,
     )
     .await?;
-    let typed: arkret_models_collaboration::device_messages::DeviceMessagesSendResponseBody =
+    let typed: arkret_models_kernel::device_messages::DeviceMessagesSendResponseBody =
         serde_json::from_value(outcome.clone())?;
     anyhow::ensure!(
         typed.unknown_devices.is_empty(),
@@ -924,13 +924,13 @@ async fn restart_send(
 async fn restart_application_messages(
     client: &crate::harness::TestActorClient,
 ) -> Result<Vec<Value>> {
-    let page: arkret_models_collaboration::device_messages::DeviceMessagesGetResponseBody =
+    let page: arkret_models_kernel::device_messages::DeviceMessagesGetResponseBody =
         serde_json::from_value(
             expect_json(client.get("/_arkret/self/device-messages"), StatusCode::OK).await?,
         )?;
     let mut messages = Vec::new();
     for delivery in page.deliveries {
-        if let arkret_models_collaboration::device_messages::RecipientDelivery::DeviceMessage {
+        if let arkret_models_kernel::device_messages::RecipientDelivery::DeviceMessage {
             device_message,
         } = delivery
             && device_message.kind.as_str() == "ak.mls.application"

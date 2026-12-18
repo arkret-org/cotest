@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use arkret_canonical::canonical_sha256;
-use arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence;
+use arkret_models_kernel::governance::invite_addressing::IntroductionEvidence;
 use arkret_wire::{RealmId, StreamRef};
 use coland_storage::AuditStore as _;
 use coland_storage_postgres::{Db, PgAuditStore, PoolTuning};
@@ -81,7 +81,7 @@ pub async fn contacts_invites_listing_export_and_audit_work() -> Result<()> {
         arkret_wire::AccountDataKey::ACCOUNT_INVITE_DELIVERY,
     )
     .await?;
-    let delivery: arkret_models_collaboration::governance::invite_addressing::InviteDelivery =
+    let delivery: arkret_models_kernel::governance::invite_addressing::InviteDelivery =
         serde_json::from_value(row.content)?;
     assert!(
         delivery

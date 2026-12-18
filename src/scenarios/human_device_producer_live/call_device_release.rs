@@ -1,7 +1,7 @@
 //! A real accepted Device revoke between backend preparation and token release.
 
 use arkret_models_collaboration::call_invitation::{
-    CallMediaJoinContext, CallVoluntaryJoinContext, CallVoluntaryJoinKind, CallVoluntaryJoinProof,
+    CallMediaJoinContext, CallVoluntaryJoinContext, CallVoluntaryJoinKind,
 };
 use arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody;
 
@@ -60,10 +60,6 @@ pub(super) async fn run(
         .await?;
     submit_and_expect_commit(author, account, DEVICE_A, &focus).await?;
     let now = arkret_canonical::canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let principal = author
-        .principal
-        .as_ref()
-        .context("the actual founding PCR")?;
     let mut request = CallMediaTokenExchangeRequestBody {
         scope_ref: arkret_wire::ScopeRef::realm(realm.parse()?),
         call_id,
@@ -79,14 +75,9 @@ pub(super) async fn run(
             created_at: now,
             expires_at: now + chrono::Duration::seconds(60),
             nonce: nonce()?,
-            proof: CallVoluntaryJoinProof {
-                verification_method: format!("{}#{DEVICE_C}", principal.did),
-                signature: String::new(),
-            },
+            proof: None,
         }),
     };
-    let key = ed25519_dalek::SigningKey::from_bytes(&DEVICE_C_SEED);
-    arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &key)?;
     let positive = expect_json(
         device_client
             .post("/_arkret/self/rtc/media-tokens/issue")
@@ -98,7 +89,6 @@ pub(super) async fn run(
     if let CallMediaJoinContext::Voluntary(context) = &mut request.join_context {
         context.nonce = nonce()?;
     }
-    arkret_signatures::call_invitation::sign_call_voluntary_join(&mut request, &key)?;
     let digest: arkret_wire::Hash = arkret_canonical::canonical_sha256(&request)?.parse()?;
     std::fs::write(pause, serde_json::to_vec(&digest)?)?;
     let token = expect_json(

@@ -14,7 +14,7 @@
 //!    StreamCommit.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::invite_addressing::InviteDelivery;
+use arkret_models_kernel::governance::invite_addressing::InviteDelivery;
 use arkret_wire::{AccountDataKey, InviteReceiveAction};
 use reqwest::StatusCode;
 use serde_json::Value;

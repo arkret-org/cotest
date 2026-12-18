@@ -1,7 +1,7 @@
 //! Actual detached WIP approval, governance-only evidence audit and clean replication.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     ApprovalContext, ApprovalSignature, ApprovalSignatureInput, ApprovalSignatureProof,
     ApprovalTarget, CurrentRevision, Did, EventKind, Hash, RealmId, SpaceId, StrandId,

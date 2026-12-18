@@ -3,10 +3,10 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
 use arkret_models_collaboration::consent_operations::{ConsentCurrentReadState, ConsentView};
-use arkret_models_collaboration::events_payloads::consent::ConsentPermission;
 use arkret_models_collaboration::objects::media::{
     CallMediaDesiredMedia, CallMediaTokenExchangeRequestBody, CallMediaTokenExchangeResponseBody,
 };
+use arkret_models_kernel::events_payloads::consent::ConsentPermission;
 use arkret_wire::{CallId, ConsentScope, Event, EventAdmissionSubmission, EventKind, ScopeRef};
 use chrono::{Duration, Utc};
 use cotest::harness::expect_json;
@@ -546,7 +546,6 @@ fn refresh(
 }
 
 fn voluntary(
-    holder: &Member,
     request: &CallMediaTokenExchangeRequestBody,
     sequence: u8,
 ) -> Result<CallMediaTokenExchangeRequestBody> {
@@ -557,21 +556,8 @@ fn voluntary(
         created_at: now,
         expires_at: now + Duration::seconds(60),
         nonce: arkret_canonical::base64url_encode([sequence; 32]),
-        proof: CallVoluntaryJoinProof {
-            verification_method: holder.method.to_string(),
-            signature: String::new(),
-        },
+        proof: None,
     });
-    let input =
-        arkret_models_collaboration::call_invitation::voluntary_join_signing_input_from_value(
-            &serde_json::to_value(&request)?,
-        )?;
-    let CallMediaJoinContext::Voluntary(intent) = &mut request.join_context else {
-        unreachable!()
-    };
-    intent.proof.signature = arkret_canonical::base64url_encode(
-        ed25519_dalek::Signer::sign(&holder.key, &input).to_bytes(),
-    );
     Ok(request)
 }
 
@@ -799,7 +785,7 @@ async fn run_three_cuts_evidence() -> Result<Vec<super::CaseExecutionResult>> {
     reject_token(&context, &context.holder, &token).await?;
     let after_revoke = exchange(&context.holder, &refresh(&token, &outcome)).await?;
     verify_token(&context, &refresh(&token, &outcome), &after_revoke).await?;
-    let voluntary = voluntary(&context.holder, &token, 0x93)?;
+    let voluntary = voluntary(&token, 0x93)?;
     let voluntary_outcome = exchange(&context.holder, &voluntary).await?;
     verify_token(&context, &voluntary, &voluntary_outcome).await?;
     reject_token(&context, &context.holder, &voluntary).await?;

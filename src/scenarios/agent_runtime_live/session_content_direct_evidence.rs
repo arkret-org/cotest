@@ -69,7 +69,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
         &agent.verification_method,
         &agent.runtime_key,
         &actions,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: vec![realm],
             strand_ids: Vec::new(),
             track_names: Vec::new(),
@@ -129,7 +129,7 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
         .send()
         .await?;
     ensure!(refreshed.status().is_success());
-    let refreshed: arkret_models_collaboration::session_grants::SessionGrantResponseBody =
+    let refreshed: arkret_models_kernel::session_grants::SessionGrantResponseBody =
         refreshed.json().await?;
     let claims = content_session_evidence::observed_issued_metadata(
         &deployment.coauth.pg.connect_url,

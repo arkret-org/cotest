@@ -368,12 +368,21 @@ async fn run_matrix(chat_count: usize) -> Result<()> {
         &realm,
         governor,
         "ak:request:01904100-0000-7000-8000-000000003303",
-        arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+        arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
     )
     .await?;
-    let join = bob.author_event(&realm,EventKind::MemberState.as_str(),membership_payload(&realm,
-        bob_member.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
-        "native remote multistream member")?).await?;
+    let join = bob
+        .author_event(
+            &realm,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &realm,
+                bob_member.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "native remote multistream member",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(&bob, &bob_member.account, &bob.device_id, &join).await?;
     wait_for_committed(&bob, &join.event_id).await?;
     let mut last_reissue = tokio::time::Instant::now();

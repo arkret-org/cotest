@@ -992,13 +992,13 @@ pub async fn verify_consent_identifier_exclusions(
     peer: &arkret_wire::ActorId,
     server: &ArkretServer,
 ) -> Result<()> {
-    use arkret_models_collaboration::events_payloads::consent::{
-        ConsentPeer, ConsentPermission, ConsentReplacePayload,
-    };
     use arkret_models_collaboration::mimi_operations::{
         MimiIdentifierQueryRequestBody, MimiIdentifierQueryResponseBody,
     };
     use arkret_models_collaboration::objects::mimi::{MimiIdentifier, MimiIdentifierKind};
+    use arkret_models_kernel::events_payloads::consent::{
+        ConsentPeer, ConsentPermission, ConsentReplacePayload,
+    };
 
     use crate::scenarios::invite_service_fanout_live::{read_consent_set, submit_consent_set};
     let consent_peer = ConsentPeer::Actor {

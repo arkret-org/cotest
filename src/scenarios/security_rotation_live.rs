@@ -1947,15 +1947,13 @@ fn device_authorization(
             NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
         ),
         recovery_session_id: None,
-        pairing_proof_context: Some(
-            arkret_models_collaboration::device_pairing::PairingProofContext {
-                gate_audience_uri: "https://account.example".into(),
-                client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce::new(
-                    arkret_canonical::base64url_encode(&seed[..16]),
-                )?,
-                issued_at: at,
-            },
-        ),
+        pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
+            gate_audience_uri: "https://account.example".into(),
+            client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
+                arkret_canonical::base64url_encode(&seed[..16]),
+            )?,
+            issued_at: at,
+        }),
         pairing_challenge_transcript_digest: Some(hash("pairing")?),
         applet_id: None,
     };

@@ -1171,18 +1171,11 @@ fn run_call_cases<'a>(
                 created_at: now,
                 expires_at: now + chrono::Duration::seconds(60),
                 nonce: arkret_canonical::base64url_encode(intent_nonce),
-                proof: CallVoluntaryJoinProof {
-                    verification_method: holder.method.to_string(),
-                    signature: String::new(),
-                },
+                proof: None,
             });
-            arkret_signatures::call_invitation::sign_call_voluntary_join(
-                &mut voluntary,
-                &holder.key,
-            )?;
             token_status(holder, &voluntary, reqwest::StatusCode::OK)
                 .await
-                .context("actual affirmative signed voluntary join must remain legal")?;
+                .context("actual affirmative authenticated voluntary join must remain legal")?;
             if let (Some((other, _)), Some(other_host)) = (other_holder, &other_host) {
                 exercise_independent_holder(
                     sender,

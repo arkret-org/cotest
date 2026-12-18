@@ -196,16 +196,12 @@ pub struct RealmBootstrapDraft {
     pub profile: arkret_models_collaboration::events_payloads::RealmProfile,
     pub policy_bundle:
         arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload,
-    pub join_rule:
-        arkret_models_collaboration::governance::realm_lifecycle::RealmJoinRulePayload,
-    pub history_access:
-        arkret_models_collaboration::governance::realm_lifecycle::HistoryAccessPayload,
-    pub discovery:
-        arkret_models_collaboration::governance::realm_lifecycle::RealmDiscoveryPayload,
-    pub alias:
-        Option<arkret_models_collaboration::governance::realm_governance::RealmAliasPayload>,
+    pub join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload,
+    pub history_access: arkret_models_kernel::governance::realm_lifecycle::HistoryAccessPayload,
+    pub discovery: arkret_models_kernel::governance::realm_lifecycle::RealmDiscoveryPayload,
+    pub alias: Option<arkret_models_kernel::governance::realm_governance::RealmAliasPayload>,
     pub plaintext_visible_services: Option<
-        arkret_models_collaboration::governance::plaintext_visibility::PlaintextVisibleServicesPayload,
+        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload,
     >,
 }
 
@@ -279,12 +275,12 @@ pub fn realm_create_payload_for_station(
         .flatten()
         .map(|entry| {
             serde_json::from_value::<
-                arkret_models_collaboration::governance::plaintext_visibility::PlaintextVisibleService,
+                arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleService,
             >(normalize_plaintext_visible_service(entry))
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let plaintext_visible_services = (!services.is_empty()).then(|| {
-        arkret_models_collaboration::governance::plaintext_visibility::PlaintextVisibleServicesPayload::new(services)
+        arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload::new(services)
     });
 
     let genesis_salt = input
@@ -329,7 +325,7 @@ pub fn realm_create_payload_for_station(
 
     policy_bundle.validate()?;
     let history_access =
-        arkret_models_collaboration::governance::realm_lifecycle::HistoryAccessPayload::initialize(
+        arkret_models_kernel::governance::realm_lifecycle::HistoryAccessPayload::initialize(
             serde_json::from_value(json!(history_access_value))?,
         );
     history_access.validate()?;
@@ -346,10 +342,10 @@ pub fn realm_create_payload_for_station(
                             .to_owned(),
                     )
                 })?;
-            let authority = arkret_models_collaboration::objects::realm_alias::RealmAlias::authority_domain_for_service(authority_service_did)?;
-            let alias = arkret_models_collaboration::objects::realm_alias::RealmAlias::prepare_under_authority(value, &authority)?;
+            let authority = arkret_models_kernel::objects::realm_alias::RealmAlias::authority_domain_for_service(authority_service_did)?;
+            let alias = arkret_models_kernel::objects::realm_alias::RealmAlias::prepare_under_authority(value, &authority)?;
             Ok::<_, arkret_wire::WireError>(
-                arkret_models_collaboration::governance::realm_governance::RealmAliasPayload::declaration(alias),
+                arkret_models_kernel::governance::realm_governance::RealmAliasPayload::declaration(alias),
             )
         })
         .transpose()?;
@@ -357,15 +353,13 @@ pub fn realm_create_payload_for_station(
         create: arkret_models_collaboration::events_payloads::RealmCreatePayload::new(genesis),
         profile,
         policy_bundle,
-        join_rule:
-            arkret_models_collaboration::governance::realm_lifecycle::RealmJoinRulePayload::new(
-                serde_json::from_value(json!(join_rule))?,
-            ),
+        join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload::new(
+            serde_json::from_value(json!(join_rule))?,
+        ),
         history_access,
-        discovery:
-            arkret_models_collaboration::governance::realm_lifecycle::RealmDiscoveryPayload::new(
-                serde_json::from_value(json!(discoverability))?,
-            ),
+        discovery: arkret_models_kernel::governance::realm_lifecycle::RealmDiscoveryPayload::new(
+            serde_json::from_value(json!(discoverability))?,
+        ),
         alias,
         plaintext_visible_services,
     })

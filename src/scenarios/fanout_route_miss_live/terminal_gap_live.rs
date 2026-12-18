@@ -281,7 +281,7 @@ async fn closure_checks(
                 row["realm_id"] == fixture.realm && row["state_family"] == "realm_tombstone"
             })
             .context("verified terminal fence")?;
-        let payload: arkret_models_collaboration::governance::realm_lifecycle::RealmTombstonePayload =
+        let payload: arkret_models_kernel::governance::realm_lifecycle::RealmTombstonePayload =
             serde_json::from_value(serde_json::to_value(&target.payload)?)?;
         ensure!(
             lifecycle["current_commit_id"] == commit.commit_id.as_str()

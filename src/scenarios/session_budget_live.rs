@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
+use arkret_models_kernel::session_grants::{SessionBudgetCheck, SessionBudgetOperation};
 use serde_json::json;
 
 use super::_helpers::canonical_api::CanonicalApiFixture;

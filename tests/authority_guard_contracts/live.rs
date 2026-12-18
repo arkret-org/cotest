@@ -277,10 +277,18 @@ async fn warmed_native_allow_does_not_survive_an_accepted_member_ban() -> Result
             .await?;
         accepted(&bob, &realm, &event).await?;
     }
-    let ban = alice.author_event(&realm,"ak.member.state",
-        cotest::scenarios::human_device_producer_live::membership_payload(
-            &realm,account(&bob)?,arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Ban,"native current refusal",
-        )?).await?;
+    let ban = alice
+        .author_event(
+            &realm,
+            "ak.member.state",
+            cotest::scenarios::human_device_producer_live::membership_payload(
+                &realm,
+                account(&bob)?,
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Ban,
+                "native current refusal",
+            )?,
+        )
+        .await?;
     accepted(alice, &realm, &ban).await?;
     ensure!(
         grant_value(database, &realm, &grant).await?["status"] == "active",

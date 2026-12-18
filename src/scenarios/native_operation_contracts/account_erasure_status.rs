@@ -280,11 +280,11 @@ async fn exercise() -> Result<Value> {
         );
     }
     let completion = completed(&source).await?;
-    let package: arkret_models_collaboration::governance::erasure::ErasureReceiptPackage =
+    let package: arkret_models_kernel::governance::erasure::ErasureReceiptPackage =
         serde_json::from_value(completion["completions"][0]["package"].clone())?;
     ensure!(
         package.receipt.outcome
-            == arkret_models_collaboration::governance::erasure::ErasureAttemptOutcome::Completed,
+            == arkret_models_kernel::governance::erasure::ErasureAttemptOutcome::Completed,
         "worker did not actually complete physical erasure"
     );
     let active_gateway = live_gateway.completed(&source, &package).await?;
@@ -311,7 +311,7 @@ async fn exercise() -> Result<Value> {
         .as_array()
         .context("actual issuer records")?
     {
-        let record: arkret_models_collaboration::account_status::AccountStatusRecord =
+        let record: arkret_models_kernel::account_status::AccountStatusRecord =
             serde_json::from_value(row["record"].clone())?;
         let document = arkret_identity::authenticated_service_document_at(
             &source_resolution,
@@ -335,7 +335,8 @@ async fn exercise() -> Result<Value> {
             .iter()
             .find(|job| job["payload"]["body"]["publication"]["record"] == row["record"])
             .context("original immutable publication job")?;
-        let body:arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody=serde_json::from_value(job["payload"]["body"].clone())?;
+        let body: arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody =
+            serde_json::from_value(job["payload"]["body"].clone())?;
         let key = job["payload"]["idempotency_key"]
             .as_str()
             .context("original publication identity")?;
@@ -369,7 +370,7 @@ async fn exercise() -> Result<Value> {
             published["receipt"] == actual["receipt"],
             "HTTP publication substituted the original durable receiver receipt"
         );
-        let receipt: arkret_models_collaboration::account_status::AccountStatusReceipt =
+        let receipt: arkret_models_kernel::account_status::AccountStatusReceipt =
             serde_json::from_value(actual["receipt"].clone())?;
         receipt.validate_for_record(&record)?;
         let document = arkret_identity::authenticated_service_document_at(
@@ -391,7 +392,7 @@ async fn exercise() -> Result<Value> {
         publications.push(json!({"body":body,"key":key,"accepted":published,"replay":replay}));
     }
     let resolve_request =
-        arkret_models_collaboration::account_lifecycle::AccountStatusResolveRequestBody {
+        arkret_models_kernel::account_lifecycle::AccountStatusResolveRequestBody {
             account_authority_id: source.station.service_id().clone(),
             account_id: source.account.clone(),
             from_status_sequence: 1,
@@ -405,7 +406,8 @@ async fn exercise() -> Result<Value> {
         &arkret_identifiers::new_prefixed_uuid7("ak:request:"),
     )
     .await?;
-    let resolved_typed:arkret_models_collaboration::account_lifecycle::AccountStatusResolveResponseBody=serde_json::from_value(resolved.clone())?;
+    let resolved_typed: arkret_models_kernel::account_lifecycle::AccountStatusResolveResponseBody =
+        serde_json::from_value(resolved.clone())?;
     resolved_typed.validate_for_request(&resolve_request)?;
     ensure!(
         !resolved_typed.has_more

@@ -6,8 +6,8 @@ use arkret_models_collaboration::consent_operations::{
     ConsentRequestRequestBody, ConsentRequestResponseBody, PeerConsentRequestBody,
 };
 use arkret_models_collaboration::consent_private::*;
-use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
 use arkret_models_identity::AuthenticatedServiceResolution;
+use arkret_models_kernel::events_payloads::consent::ConsentPeer;
 use arkret_wire::{ActorId, ConsentRequestScope, DidUrl};
 
 use super::*;

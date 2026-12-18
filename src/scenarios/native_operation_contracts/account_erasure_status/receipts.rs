@@ -1,6 +1,6 @@
 //! A package comes only from the actual native physical worker completion.
 
-use arkret_models_collaboration::governance::erasure::{
+use arkret_models_kernel::governance::erasure::{
     ErasureReceiptAcceptanceStatus, ErasureReceiptPackage,
 };
 

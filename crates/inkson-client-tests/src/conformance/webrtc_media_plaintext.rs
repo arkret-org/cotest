@@ -9,10 +9,10 @@ use std::cell::Cell;
 
 use anyhow::{Result, anyhow, ensure};
 use arkret_crypto::sframe::MlsExporterSource;
-use arkret_models_collaboration::governance::plaintext_visibility::{
+use arkret_models_crypto::MlsGovernanceBindingPayload;
+use arkret_models_kernel::governance::plaintext_visibility::{
     PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
 };
-use arkret_models_crypto::MlsGovernanceBindingPayload;
 use arkret_wire::PlaintextDataClassKind;
 use inkson::media::rtc::{
     DesiredMedia, MediaGovernanceEvidence, MediaJoinRequest, RtcClientError, authorize_media_join,
@@ -249,10 +249,10 @@ fn media_join_request(
                     chrono::Utc::now() + chrono::Duration::seconds(30),
                 ),
                 nonce: arkret_canonical::base64url_encode([71u8; 32]),
-                proof: arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
+                proof: Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
                     verification_method: "did:web:alice.example#device".to_owned(),
                     signature: "unused_by_plaintext_policy_gate".to_owned(),
-                },
+                }),
             },
         )),
         realm_id: REALM_ID.to_owned(),

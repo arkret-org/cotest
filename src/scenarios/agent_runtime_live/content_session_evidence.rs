@@ -34,8 +34,8 @@ pub(super) fn content_refresh_request(
     station: &crate::harness::ArkretServer,
     agent: &AgentRuntimeSession,
     credential: &str,
-) -> Result<arkret_models_collaboration::session_grants::SessionGrantRefreshRequestBody> {
-    use arkret_models_collaboration::session_grant_bodies::{
+) -> Result<arkret_models_kernel::session_grants::SessionGrantRefreshRequestBody> {
+    use arkret_models_kernel::session_grant_bodies::{
         AgentSessionGrantRefreshRequestBody, AgentSessionRefreshProofContext,
         UnsignedAgentSessionRefreshProof,
     };
@@ -45,7 +45,7 @@ pub(super) fn content_refresh_request(
     let unsigned = UnsignedAgentSessionRefreshProof {
         context: AgentSessionRefreshProofContext::V1,
         request_canonical_digest:
-            arkret_models_collaboration::session_grant_bodies::agent_session_refresh_request_digest(
+            arkret_models_kernel::session_grant_bodies::agent_session_refresh_request_digest(
                 &session_grant,
                 &agent.agent_account.principal_id,
                 &agent.key_authorization,
@@ -59,7 +59,7 @@ pub(super) fn content_refresh_request(
     };
     let signature = agent.runtime_key.sign(&unsigned.canonical_signing_bytes()?);
     Ok(
-        arkret_models_collaboration::session_grants::SessionGrantRefreshRequestBody::Agent(
+        arkret_models_kernel::session_grants::SessionGrantRefreshRequestBody::Agent(
             AgentSessionGrantRefreshRequestBody {
                 audience_id: Some(station.service_id().clone()),
                 principal_id: agent.agent_account.principal_id.clone(),
@@ -281,12 +281,11 @@ pub async fn run_agent_session_content_production()
         "{}/_arkret/gate/account/session-grants",
         deployment.coauth.base_url()
     );
-    let content_scope =
-        || arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
-            realm_ids: Vec::new(),
-            strand_ids: vec![strand.clone()],
-            track_names: Vec::new(),
-        };
+    let content_scope = || arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+        realm_ids: Vec::new(),
+        strand_ids: vec![strand.clone()],
+        track_names: Vec::new(),
+    };
     let accountability_source = coauth_session_evidence::set_accountability_with_source(
         controller,
         &agent.agent_account.principal_id,
@@ -427,7 +426,7 @@ pub async fn run_agent_session_content_production()
         &agent.verification_method,
         &agent.runtime_key,
         &actions,
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: Vec::new(),
             strand_ids: vec![strand.clone()],
             track_names: Vec::new(),
@@ -507,7 +506,7 @@ pub async fn run_agent_session_content_production()
         (
             "content_selector_missing",
             actions.as_slice(),
-            arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+            arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
                 realm_ids: Vec::new(),
                 strand_ids: Vec::new(),
                 track_names: Vec::new(),
@@ -595,7 +594,7 @@ pub async fn run_agent_session_content_production()
         status == StatusCode::OK,
         "active issue replay was refused before source withdrawal"
     );
-    let original_outcome: arkret_models_collaboration::session_grants::SessionGrantResponseBody =
+    let original_outcome: arkret_models_kernel::session_grants::SessionGrantResponseBody =
         serde_json::from_slice(&original_parallel)?;
     ensure!(original_outcome.session_grant.as_str() == parallel_credential);
     let refresh_url = format!(
@@ -648,7 +647,7 @@ pub async fn run_agent_session_content_production()
         "current content refresh refused: {status} {}",
         String::from_utf8_lossy(&bytes)
     );
-    let rotated: arkret_models_collaboration::session_grants::SessionGrantResponseBody =
+    let rotated: arkret_models_kernel::session_grants::SessionGrantResponseBody =
         serde_json::from_slice(&bytes)?;
     let next = observed_issued_metadata(
         &deployment.coauth.pg.connect_url,
@@ -786,7 +785,7 @@ pub async fn run_agent_session_content_production()
 }
 
 fn resign_issue(
-    request: &mut arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    request: &mut arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     key: &ed25519_dalek::SigningKey,
 ) -> Result<()> {
     use ed25519_dalek::Signer as _;
@@ -802,7 +801,7 @@ fn resign_issue(
 async fn send_issue(
     station: &ArkretServer,
     url: &str,
-    request: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    request: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     key: &ed25519_dalek::SigningKey,
 ) -> Result<(StatusCode, Vec<u8>)> {
     let proof = arkret_signatures::dpop::build_dpop_proof(

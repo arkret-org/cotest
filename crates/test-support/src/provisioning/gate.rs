@@ -11,10 +11,10 @@
 //! cannot drift on what a registration looks like.
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_models_collaboration::account_operations::{
+use arkret_models_kernel::account_operations::{
     AccountRegisterRequestBody, AccountRegisterResponseBody,
 };
-use arkret_models_collaboration::session_grants::SessionGrantResponseBody;
+use arkret_models_kernel::session_grants::SessionGrantResponseBody;
 use base64::Engine as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use arkret_identifiers::{DeviceId, DidCoreId, RealmId};
-use arkret_models_collaboration::device_messages::RecipientDelivery;
 use arkret_models_crypto::{
     KeyPackagesClaimResponseBody, KeyPackagesUploadResponseBody, MlsKeyPackageState,
 };
+use arkret_models_kernel::device_messages::RecipientDelivery;
 use arkret_wire::{DidUrl, MlsWelcomeDelivery};
 use base64::Engine as _;
 use chrono::{DateTime, Duration, Utc};

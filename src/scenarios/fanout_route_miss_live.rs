@@ -10,12 +10,12 @@ use arkret_models_collaboration::authority_commit::{
     PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
     PeerCommittedReplicationRequestBody,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_identity::{
     CurrentSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
     SignerKeysQueryRequestBody,
 };
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     AccountId, ActorId, CommittedEventView, DidUrl, Event, EventAdmissionSubmission, EventId,
     EventKind, ReadableFloorReason, RealmId, RequestId, StreamCommit,

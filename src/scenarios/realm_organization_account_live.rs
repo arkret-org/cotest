@@ -2,11 +2,11 @@
 //! The organization is an external did:key controller; this does not invent a
 //! native Principal root-key purpose or pretend a human Account is an organization.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::realm_governance::{
-    RealmOrganizationLifecyclePhase, RealmOrganizationRelationshipList,
-};
 use arkret_models_collaboration::{
     RealmOrganizationPayload, realm_organization_statement_signing_bytes,
+};
+use arkret_models_kernel::governance::realm_governance::{
+    RealmOrganizationLifecyclePhase, RealmOrganizationRelationshipList,
 };
 use arkret_wire::{ActorId, EventAdmissionSubmission, EventKind};
 use reqwest::StatusCode;
@@ -58,8 +58,18 @@ pub async fn run() -> Result<()> {
         &[group.server(0)],
     )
     .await?;
-    let join=member.author_event(&realm,EventKind::MemberState.as_str(),membership_payload(&realm,member_account.clone(),
-        arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"organization read only member")?).await?;
+    let join = member
+        .author_event(
+            &realm,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &realm,
+                member_account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "organization read only member",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(&member, &member_account, MEMBER, &join).await?;
     // Genuine, independently controlled external organization DID; SDK derives
     // its complete method and the production receiver resolves its DID document.

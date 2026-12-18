@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 use arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload;
-use arkret_models_collaboration::governance::plaintext_visibility::{
+use arkret_models_kernel::governance::plaintext_visibility::{
     PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
 };
 use salvo::conn::rustls::{Keycert, RustlsConfig};

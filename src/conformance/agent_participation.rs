@@ -8,17 +8,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Result, anyhow, bail, ensure};
 use arkret_identifiers::{DidCoreId, RealmId};
 use arkret_models_collaboration::events_payloads::mention::{Mention, MentionNode, MentionTarget};
-use arkret_models_collaboration::governance::agent_participation::{
-    AgentParticipationError, AgentParticipationResponseBody, AgentParticipationView,
-    ParticipationBits, ParticipationScope, effective_participation, fold_ceiling_chain,
-    validate_agent_participation_tightens,
-};
 use arkret_models_collaboration::mention_composer::{
     AgentMentionComposerScope, AgentMentionLabels, AgentMentionRoute, MentionDraftBinding,
     agent_mention_route_with_modes,
 };
 use arkret_models_identity::claim_presentation::AgentSelectorClaimValue;
 use arkret_models_identity::handle::HandleVisibility;
+use arkret_models_kernel::governance::agent_participation::{
+    AgentParticipationError, AgentParticipationResponseBody, AgentParticipationView,
+    ParticipationBits, ParticipationScope, effective_participation, fold_ceiling_chain,
+    validate_agent_participation_tightens,
+};
 use arkret_wire::{AccountId, ActorId};
 use serde::Deserialize;
 use serde_json::Value;

@@ -4,8 +4,8 @@ use anyhow::{Context as _, Result, ensure};
 use arkret_models_collaboration::events_payloads::strand::{
     StrandPatchPayload, StrandStageSetPayload,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::governance::realm_lifecycle::ObjectLifecyclePayload;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_lifecycle::ObjectLifecyclePayload;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CurrentSelector,
     CurrentState, Event, EventKind, RealmId, StrandId, StreamCommit,

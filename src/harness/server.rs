@@ -1875,8 +1875,8 @@ impl ArkretServer {
         fragment: &str,
         runtime_key: ed25519_dalek::SigningKey,
         issuer_origin: &str,
-        request: arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
-        outcome: arkret_models_collaboration::session_grants::SessionGrantResponseBody,
+        request: arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
+        outcome: arkret_models_kernel::session_grants::SessionGrantResponseBody,
     ) -> Result<TestActorClient> {
         let mut client = self.client_with_agent_runtime_grant(
             agent_did,

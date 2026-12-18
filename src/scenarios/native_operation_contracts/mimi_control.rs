@@ -1,10 +1,10 @@
 //! MIMI facade control uses actual accounts, native commits and exact originals.
-use arkret_models_collaboration::events_payloads::consent::{
-    ConsentPeer, ConsentPermission, ConsentReplacePayload,
-};
 use arkret_models_collaboration::mimi_operations::*;
 use arkret_models_collaboration::objects::mimi::{
     MimiConsentPurpose, MimiIdentifier, MimiIdentifierKind,
+};
+use arkret_models_kernel::events_payloads::consent::{
+    ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
 use arkret_wire::{EventAdmissionSubmission, EventKind, Hash, UnsignedPayloadProof};
 

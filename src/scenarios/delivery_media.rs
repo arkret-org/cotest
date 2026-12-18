@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow};
-use arkret_models_collaboration::device_messages::{
+use arkret_models_crypto::KeysQueryRequestBody;
+use arkret_models_kernel::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesSendRequestBody,
 };
-use arkret_models_crypto::KeysQueryRequestBody;
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -142,7 +142,7 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
 
     assert_eq!(delivered["deliveries"].as_array().unwrap().len(), 1);
 
-    let ack: arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementResponseBody =
+    let ack: arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementResponseBody =
         serde_json::from_value(
             expect_json(
                 server
@@ -150,7 +150,10 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
                     .post(server.url("/_arkret/self/device-messages/ack"))
                     .bearer_auth(&token)
                     .json(&DeviceMessagesAcknowledgementRequestBody {
-                        acknowledgement_token: delivered["acknowledgement_token"].as_str().unwrap().to_owned(),
+                        acknowledgement_token: delivered["acknowledgement_token"]
+                            .as_str()
+                            .unwrap()
+                            .to_owned(),
                     }),
                 StatusCode::OK,
             )

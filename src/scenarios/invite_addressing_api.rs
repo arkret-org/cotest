@@ -1,8 +1,8 @@
 //! Typed invite addressing against two isolated real Stations.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::invite_addressing::*;
-use arkret_models_collaboration::governance::realm_join_intake::{
+use arkret_models_kernel::governance::invite_addressing::*;
+use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind,
 };
 use reqwest::StatusCode;

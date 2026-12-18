@@ -153,7 +153,7 @@ pub(super) async fn run(
         .as_ref()
         .context("actual holder PCR")?
         .pcr_realm_id;
-    let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
+    let peer = arkret_models_kernel::events_payloads::consent::ConsentPeer::Actor {
         actor_id: requester.actor.clone(),
     };
     let (expected_commit_id, mut permissions) =
@@ -165,7 +165,7 @@ pub(super) async fn run(
     .await?;
     permissions.retain(|p| p.consent_scope != arkret_wire::ConsentScope::VoiceCall);
     permissions.push(
-        arkret_models_collaboration::events_payloads::consent::ConsentPermission {
+        arkret_models_kernel::events_payloads::consent::ConsentPermission {
             consent_scope: arkret_wire::ConsentScope::VoiceCall,
             not_before: None,
             expires_at: None,
@@ -181,7 +181,7 @@ pub(super) async fn run(
             pcr.as_str(),
             EventKind::ConsentReplace.as_str(),
             serde_json::to_value(
-                arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload {
+                arkret_models_kernel::events_payloads::consent::ConsentReplacePayload {
                     peer,
                     expected_commit_id,
                     permissions,
@@ -326,7 +326,7 @@ pub(super) async fn run(
         "SC MIMI: durable original recovery; later other-scope edit preserved; cross-correlation Event reuse refused; repeated exact native replay"
     );
 
-    let peer = arkret_models_collaboration::events_payloads::consent::ConsentPeer::Actor {
+    let peer = arkret_models_kernel::events_payloads::consent::ConsentPeer::Actor {
         actor_id: requester.actor.clone(),
     };
     let (expected_commit_id, mut permissions) =
@@ -335,7 +335,7 @@ pub(super) async fn run(
     permissions.retain(|p| p.consent_scope != arkret_wire::ConsentScope::VoiceCall);
     let (cleared, _) = crate::scenarios::invite_service_fanout_live::submit_consent_set(
         &holder.client,
-        arkret_models_collaboration::events_payloads::consent::ConsentReplacePayload {
+        arkret_models_kernel::events_payloads::consent::ConsentReplacePayload {
             peer: peer.clone(),
             expected_commit_id,
             permissions,
@@ -383,7 +383,7 @@ pub(super) async fn run(
             .any(|item| item.consent_scope == arkret_wire::ConsentScope::Presence)
     );
     permissions.push(
-        arkret_models_collaboration::events_payloads::consent::ConsentPermission {
+        arkret_models_kernel::events_payloads::consent::ConsentPermission {
             consent_scope: arkret_wire::ConsentScope::VoiceCall,
             not_before: None,
             expires_at: Some(
@@ -572,7 +572,7 @@ async fn reject_nonholder_current_reads(
     present: bool,
 ) -> Result<Vec<Value>> {
     use arkret_models_collaboration::call_invitation::ConsentCurrentReadRequestBody;
-    use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
+    use arkret_models_kernel::events_payloads::consent::ConsentPeer;
 
     use crate::scenarios::invite_service_fanout_live::read_consent_set;
 
@@ -722,7 +722,7 @@ async fn revoke_expired_voice(
     sdk: &arkret_http_client::Client,
     original_request: &MimiRequestConsentRequestBody,
 ) -> Result<()> {
-    use arkret_models_collaboration::events_payloads::consent::{
+    use arkret_models_kernel::events_payloads::consent::{
         ConsentPeer, ConsentPermission, ConsentReplacePayload,
     };
 

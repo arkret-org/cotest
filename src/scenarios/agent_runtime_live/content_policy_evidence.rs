@@ -1,8 +1,8 @@
 //! Accepted management Policies, global refusals and safe resource correlation.
-use arkret_models_collaboration::governance::grant_constraint::{
+use arkret_models_kernel::governance::grant_constraint::{
     GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
 };
-use arkret_models_collaboration::governance::operation_wire::{Policy, PolicySetStatePayload};
+use arkret_models_kernel::governance::operation_wire::{Policy, PolicySetStatePayload};
 use arkret_wire::EventKind;
 
 use super::content_grant_evidence::GrantFixture;
@@ -284,7 +284,7 @@ fn read_policy(scene: &GrantFixture, effect: arkret_wire::PolicyEffect) -> Resul
 async fn refused_issue(
     scene: &GrantFixture,
     operations: &[&str],
-    selectors: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    selectors: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     code: &str,
 ) -> Result<()> {
     let request = coauth_session_evidence::build_runtime_session_request(

@@ -3,8 +3,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use cotest::scenarios::human_device_producer_live as human;
 use cotest::scenarios::mls_lifecycle_live::{Member, PrivateJoinClient, PrivateJoinFixture};
 use inkson::conformance::private_join as client;

@@ -2,8 +2,8 @@
 use arkret::ArkretMlsGroup;
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::call_signal::*;
-use arkret_models_collaboration::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_models_collaboration::{SignalDeliveryAuthority, SignalStreamFrame};
+use arkret_models_kernel::events_payloads::consent::{ConsentPeer, ConsentPermission};
 use arkret_wire::{ActorId, CommittedEventFullView, EventKind, ScopeRef, SignalClass};
 
 use super::*;
@@ -132,11 +132,14 @@ impl MlsPairOriginals {
             queued == std::slice::from_ref(&self.welcome),
             "fresh holder queue must contain exactly the accepted Welcome"
         );
-        holder.client
+        holder
+            .client
             .post("/_arkret/self/device-messages/ack")
-            .json(&arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody {
-                acknowledgement_token,
-            })
+            .json(
+                &arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody {
+                    acknowledgement_token,
+                },
+            )
             .send()
             .await?
             .error_for_status()?;
@@ -558,8 +561,8 @@ pub(super) async fn run() -> Result<()> {
         let alice = super::mls_interop::member(source.controller.clone(), source.station.service_id())?;
         let bob = super::mls_interop::member(holder.controller.clone(), holder.station.service_id())?;
         let realm:arkret_wire::RealmId = crate::scenarios::human_device_producer_live::create_realm_with_join_rule(&alice.client,"Native invitation recipient proof","public",&[&source.station,&holder.station]).await?.parse()?;
-        crate::scenarios::human_device_producer_live::prepare_join(&bob.client,realm.as_str(),&source.station,&arkret_identifiers::new_prefixed_uuid7("ak:request:"),arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin).await?;
-        let join=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,"native invitation recipient")?).await?;
+        crate::scenarios::human_device_producer_live::prepare_join(&bob.client,realm.as_str(),&source.station,&arkret_identifiers::new_prefixed_uuid7("ak:request:"),arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin).await?;
+        let join=bob.client.author_event(realm.as_str(),EventKind::MemberState.as_str(),crate::scenarios::human_device_producer_live::membership_payload(realm.as_str(),bob.account.clone(),arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,"native invitation recipient")?).await?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(&bob.client,&bob.account,bob.device.as_str(),&join).await?;
         let realm_genesis=mls::accepted_full_view(&alice.client,&realm.event_id()).await?;
         let membership=mls::accepted_full_view(&alice.client,&join.event_id).await?;

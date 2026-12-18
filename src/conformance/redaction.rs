@@ -598,7 +598,7 @@ fn assert_hard_erasure_receipt() -> Result<()> {
             .unwrap_or_else(|| "<no error reported>".to_string());
         bail!("hard_erasure_receipt: completed receipt rejected by schema: {detail}");
     }
-    use arkret_models_collaboration::governance::erasure::ErasureReceiptPackage;
+    use arkret_models_kernel::governance::erasure::ErasureReceiptPackage;
     let carrier: ErasureReceiptPackage = serde_json::from_value(receipt.clone())?;
     carrier.validate_bindings()?;
     anyhow::ensure!(

@@ -11,11 +11,11 @@
 //! reads the credential back from its own account-data list.
 
 use anyhow::{Context, Result, bail};
-use arkret_models_collaboration::governance::invite_addressing::{
+use arkret_models_identity::account::AccountDataPage;
+use arkret_models_kernel::governance::invite_addressing::{
     IntroductionEvidence, InviteAddress, InviteDelivery, InviteReceivePolicy,
     SelfInviteDispatchRequestBody,
 };
-use arkret_models_identity::account::AccountDataPage;
 use arkret_wire::{AccountDataKey, InviteReceiveAction};
 use reqwest::StatusCode;
 

@@ -1,16 +1,17 @@
 //! Real authority-cut watch CAS and exact private current reads.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use arkret_wire::StrandWatchLevel;
-use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
+use arkret_models_collaboration::events_payloads::strand::{
+    StrandWatchExpectedValue, StrandWatchSetPayload,
+};
 use arkret_models_collaboration::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{
     ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventView, Event,
-    EventKind, RealmId, StrandId, StreamCommit, StreamRef,
+    EventKind, RealmId, StrandId, StrandWatchLevel, StreamCommit, StreamRef,
 };
 use reqwest::StatusCode;
 
@@ -794,9 +795,13 @@ async fn run_native_handoff(owner_transfer: bool, handoff: bool) -> Result<()> {
     for (index, (joining, joining_account, joining_device)) in joining.into_iter().enumerate() {
         if cross_station {
             crate::scenarios::human_device_producer_live::prepare_join(
-                joining,&realm,governor,&format!("ak:request:019b0000-0000-7000-8000-{:012}",2368+index),
-                arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
-            ).await?;
+                joining,
+                &realm,
+                governor,
+                &format!("ak:request:019b0000-0000-7000-8000-{:012}", 2368 + index),
+                arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+            )
+            .await?;
         }
         let joined = joining
             .author_event(

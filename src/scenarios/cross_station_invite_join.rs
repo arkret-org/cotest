@@ -26,14 +26,14 @@ use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::events_payloads::preview::{
     PreviewPolicyPayload, PreviewPolicyPayloadValue,
 };
-use arkret_models_collaboration::governance::membership_invite::{
+use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
+use arkret_models_kernel::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };
-use arkret_models_collaboration::governance::realm_join_intake::{
+use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinIntent,
     RealmJoinTarget, SelfRealmJoinPreviewRequestBody,
 };
-use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
 use arkret_wire::{
     ActorId, EventKind, InviteId, ReadableFloorReason, RealmId, StreamRef, StreamScanDirection,
     StreamScanRequestBody, StreamScanResponseBody,

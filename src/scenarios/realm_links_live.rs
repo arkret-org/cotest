@@ -1,6 +1,6 @@
 //! Realm links remain explicit local relationships across real HTTP and PostgreSQL.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::realm_governance::{
+use arkret_models_kernel::governance::realm_governance::{
     RealmLinkKind, RealmLinkList, RealmLinkStatus,
 };
 use arkret_wire::{AccountId, EventAdmissionSubmission, EventKind};
@@ -167,8 +167,18 @@ pub async fn run() -> Result<()> {
         "source policy cascaded across a link"
     );
     let source_cut = realm_business_footprint(&database_url, &source).await?;
-    let denied_join = carol.author_event(&source, EventKind::MemberState.as_str(), membership_payload(
-        &source, carol_account.clone(), arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join, "same applicant source admission")?).await?;
+    let denied_join = carol
+        .author_event(
+            &source,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &source,
+                carol_account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "same applicant source admission",
+            )?,
+        )
+        .await?;
     let response = carol
         .post("/_arkret/self/events")
         .header("content-type", "application/json")
@@ -189,8 +199,18 @@ pub async fn run() -> Result<()> {
         realm_business_footprint(&database_url, &source).await? == source_cut,
         "source denied admission left durable effects"
     );
-    let allowed_join = carol.author_event(&target, EventKind::MemberState.as_str(), membership_payload(
-        &target, carol_account.clone(), arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join, "same applicant target admission")?).await?;
+    let allowed_join = carol
+        .author_event(
+            &target,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &target,
+                carol_account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "same applicant target admission",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(&carol, &carol_account, carol_device, &allowed_join).await?;
     target_before = realm_business_footprint(&database_url, &target).await?;
     // C: source ownership does not authorize an otherwise well-formed target update.
@@ -223,8 +243,18 @@ pub async fn run() -> Result<()> {
     );
     // An explicit target-local join and grant authorizes the target update;
     // the source root grant never substitutes for either accepted target fact.
-    let alice_join = alice.author_event(&target, EventKind::MemberState.as_str(), membership_payload(
-        &target, alice_account.clone(), arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join, "target local member")?).await?;
+    let alice_join = alice
+        .author_event(
+            &target,
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                &target,
+                alice_account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "target local member",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &alice_join).await?;
     grant_realm_actions(&bob, station, &target, &alice_account, &["ak.realm.admin"]).await?;
     let local_update = alice

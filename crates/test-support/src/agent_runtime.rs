@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_http_client::{Auth, Client as SdkClient, DpopAuth};
 use arkret_models_collaboration::agent_scope::AgentRuntimePublicKey as AgentArtifactPublicKey;
 use arkret_models_collaboration::events_payloads::agent::*;
-use arkret_models_collaboration::session_grants::*;
+use arkret_models_kernel::session_grants::*;
 use arkret_signatures::{Ed25519DetachedJwsSigner, SignEventOptions, sign_event};
 use arkret_wire::{
     AccountId, ActorId, AuthoritySubmitResponseBody, Base64UrlString, DidCoreId, DidUrl,

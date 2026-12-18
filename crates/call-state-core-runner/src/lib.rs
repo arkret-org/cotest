@@ -305,10 +305,12 @@ fn token_request() -> CallMediaTokenExchangeRequestBody {
                 created_at: fixture_now(),
                 expires_at: fixture_now() + Duration::seconds(60),
                 nonce: base64url_encode([18u8; 32]),
-                proof: arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
-                    verification_method: "did:web:alice.example#device".to_owned(),
-                    signature: base64url_encode([1_u8; 64]),
-                },
+                proof: Some(
+                    arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
+                        verification_method: "did:web:alice.example#device".to_owned(),
+                        signature: base64url_encode([1_u8; 64]),
+                    },
+                ),
             },
         ),
     )

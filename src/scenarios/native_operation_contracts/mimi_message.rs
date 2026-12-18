@@ -465,8 +465,8 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     let signing_key = home.federation_signing_key()?;
     let wrong_digest = if let Some(producer) = backup_producer {
         use arkret_event_draft::EventContentEnvelopesExt as _;
-        use arkret_models_collaboration::content_history::ContentBackupSource;
         use arkret_models_crypto::{ContentBackupSourceDraft, KeyOperationSignature};
+        use arkret_models_kernel::content_history::ContentBackupSource;
         use arkret_wire::{Base64UrlString, NonEmptyString};
         use ed25519_dalek::Signer as _;
 

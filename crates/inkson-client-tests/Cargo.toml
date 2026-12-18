@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 cotest = { path = "../.." }
 anyhow = { workspace = true }
 arkret = { workspace = true }

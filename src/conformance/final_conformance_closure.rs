@@ -13,9 +13,9 @@ use arkret_models_collaboration::contact_trust::{
 };
 use arkret_models_collaboration::events_payloads::message::{ContentBlock, validate_content_block};
 use arkret_models_collaboration::exact_current_state::ExactCurrentStateReadResponseBody;
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
-use arkret_models_collaboration::objects::account_status::AccountStatus;
 use arkret_models_crypto::MlsGovernanceBindingPayload;
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_signatures::contact_trust::{verify_contact_comparison, verify_contact_introduction};
 use arkret_signatures::{
     Ed25519PayloadSigner, PublicKeyMaterial, SignEventOptions, sign_event,

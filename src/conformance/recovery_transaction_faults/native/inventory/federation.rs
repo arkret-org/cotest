@@ -10,7 +10,7 @@ mod successor;
 
 use std::time::Duration;
 
-use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::{CommittedEventFullView, RealmId};
 
 use super::*;

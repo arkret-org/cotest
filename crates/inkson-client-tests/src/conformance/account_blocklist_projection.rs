@@ -671,7 +671,7 @@ pub async fn run_account_blocklist_case6_production() -> Result<super::CaseExecu
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NativeAccountSessionCapsule {
-    pub(crate) outcome: arkret_models_collaboration::session_grants::SessionGrantResponseBody,
+    pub(crate) outcome: arkret_models_kernel::session_grants::SessionGrantResponseBody,
     station_url: String,
     holder_seed_b64url: String,
     principal: arkret_wire::Did,
@@ -711,7 +711,7 @@ pub(crate) async fn native_account_session(
 pub(crate) async fn native_account_session_capsule(
     client: &TestActorClient,
 ) -> Result<NativeAccountSessionCapsule> {
-    use arkret_models_collaboration::session_grants::{
+    use arkret_models_kernel::session_grants::{
         SessionGrantValidationBySecret, SessionGrantValidationInput,
         SessionGrantValidationResponseBody,
     };
@@ -768,7 +768,7 @@ pub(crate) async fn native_account_session_capsule(
         metadata.cnf_jkt == arkret_signatures::dpop::dpop_jwk_thumbprint(&jwk)?,
         "issuer grant is bound to another DPoP holder"
     );
-    let outcome = arkret_models_collaboration::session_grants::SessionGrantResponseBody {
+    let outcome = arkret_models_kernel::session_grants::SessionGrantResponseBody {
         issuer_id: metadata.issuer_id.clone(),
         session_grant: arkret_wire::SessionGrantSecret::new(grant.clone())?,
         session_grant_id: metadata.id.clone(),
@@ -1569,10 +1569,10 @@ pub async fn contact_first_dm_cross_station_private_boundary_live() -> Result<()
         ContactAcceptedResponseBody, ContactOperationResponseBody, ContactPeer, ContactScope,
         ContactState,
     };
-    use arkret_models_collaboration::governance::invite_addressing::{
+    use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
+    use arkret_models_kernel::governance::invite_addressing::{
         InviteLocatorIssueRequestBody, InviteLocatorResolveRequestBody, PrincipalLocator,
     };
-    use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
 
     use crate::harness::TestServerGroup;
     use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;

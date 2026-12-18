@@ -2,8 +2,8 @@
 mod publications;
 mod refusals;
 use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
-use arkret_models_collaboration::content_history::ContentRecoverySource;
-use arkret_models_collaboration::mls_group_state_material::MlsGroupStateMaterialResponseBody;
+use arkret_models_kernel::content_history::ContentRecoverySource;
+use arkret_models_kernel::mls_group_state_material::MlsGroupStateMaterialResponseBody;
 use arkret_wire::{Event, MlsCommitSubmission, MlsGroupValue};
 pub use publications::{forwarded_member_post_state, forwarded_recovery_post_state};
 

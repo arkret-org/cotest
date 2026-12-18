@@ -67,7 +67,7 @@ pub(super) fn verify_object_signature(
 }
 
 pub(super) fn verify_package(
-    package: &arkret_models_collaboration::governance::erasure::ErasureReceiptPackage,
+    package: &arkret_models_kernel::governance::erasure::ErasureReceiptPackage,
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
 ) -> Result<()> {
     package.validate_bindings()?;
@@ -91,11 +91,11 @@ pub(super) fn verify_package(
 }
 
 pub(super) fn verify_acceptance(
-    package: &arkret_models_collaboration::governance::erasure::ErasureReceiptPackage,
+    package: &arkret_models_kernel::governance::erasure::ErasureReceiptPackage,
     value: &Value,
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
-) -> Result<arkret_models_collaboration::governance::erasure::ErasureReceiptAcceptance> {
-    use arkret_models_collaboration::governance::erasure::ErasureReceiptSubmitResponseBody;
+) -> Result<arkret_models_kernel::governance::erasure::ErasureReceiptAcceptance> {
+    use arkret_models_kernel::governance::erasure::ErasureReceiptSubmitResponseBody;
     let ErasureReceiptSubmitResponseBody::Accepted(acceptance) =
         serde_json::from_value(value.clone())?
     else {

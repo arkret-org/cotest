@@ -61,8 +61,8 @@ pub fn bind_registered_host_source(
 
 pub fn bind_issued_agent_host_source(
     http: arkret_http_client::Client,
-    request: arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
-    outcome: arkret_models_collaboration::session_grants::SessionGrantResponseBody,
+    request: arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
+    outcome: arkret_models_kernel::session_grants::SessionGrantResponseBody,
     binding: arkret::StationConnectionBinding,
 ) -> Result<(
     arkret_http_client::Client,

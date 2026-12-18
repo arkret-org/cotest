@@ -17,7 +17,7 @@ use arkret_identifiers::{
 use arkret_models_collaboration::events_payloads::{
     RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
-use arkret_models_collaboration::governance::mls_activation::{
+use arkret_models_kernel::governance::mls_activation::{
     MlsActivationError, validate_mls_activation_is_irreversible, validate_scope_mls_activation,
 };
 use arkret_test_kit::commit_log::{
@@ -797,13 +797,18 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?)?,
     ));
 
-    let private_state = arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
-        realm_id: realm_id.clone(),
-        governance_generation: 0,
-        final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(&final_stream_heads)?)?,
-        nonce: arkret_canonical::base64url_encode([0x5a; 32]),
-        state_digest: Hash::new(arkret_canonical::canonical_sha256(&snapshot.current_state_entries)?)?,
-    };
+    let private_state =
+        arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
+            realm_id: realm_id.clone(),
+            governance_generation: 0,
+            final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(
+                &final_stream_heads,
+            )?)?,
+            nonce: arkret_canonical::base64url_encode([0x5a; 32]),
+            state_digest: Hash::new(arkret_canonical::canonical_sha256(
+                &snapshot.current_state_entries,
+            )?)?,
+        };
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: private_state.digest()?.to_string(),
         mls_admission_floor_at: None,

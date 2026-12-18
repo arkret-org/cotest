@@ -16,7 +16,7 @@
 //! 6. a revise of the retracted Message is refused and appends no StreamCommit.
 
 use anyhow::{Context, Result, anyhow, ensure};
-use arkret_models_collaboration::governance::membership_invite::{
+use arkret_models_kernel::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_wire::InviteId;

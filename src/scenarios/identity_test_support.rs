@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::{Context, Result};
+use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;
+use arkret_canonical::{canonical_json_bytes, canonical_sha256};
 use arkret_event_draft::bootstrap::{
     SelfPrincipalPcrCreateInput, build_pcr_genesis_unit, build_self_principal_pcr_create,
 };
-use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;
-use arkret_canonical::{canonical_json_bytes, canonical_sha256};
 use arkret_identifiers::{DeviceId, Did, RealmId, WebOrigin, project_did_to_core_id};
 use arkret_models_collaboration::events_payloads::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
@@ -549,15 +549,13 @@ async fn authorize_additional_principal_device(
         endpoint_capability_cert: Some(cert),
         expected_control_commit_id: None,
         expected_device_commit_id: None,
-        pairing_proof_context: Some(
-            arkret_models_collaboration::device_pairing::PairingProofContext {
-                gate_audience_uri: server.url("").trim_end_matches('/').to_owned(),
-                client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce::new(
-                    arkret_canonical::base64url_encode(uuid::Uuid::now_v7().as_bytes()),
-                )?,
-                issued_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-            },
-        ),
+        pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
+            gate_audience_uri: server.url("").trim_end_matches('/').to_owned(),
+            client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
+                arkret_canonical::base64url_encode(uuid::Uuid::now_v7().as_bytes()),
+            )?,
+            issued_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        }),
         pairing_challenge_transcript_digest: Some(Hash::new(arkret_canonical::sha256_digest(
             format!("cotest:device-pairing:{actor}:{device_id}").as_bytes(),
         ))?),
@@ -906,7 +904,7 @@ async fn bootstrap_test_device_authorization(
     let control_proof = sign_identity_creation_control_proof(control_proof, &root_seed)?;
     let idempotency_key = IdempotencyKey::new(format!("cotest-pcr-genesis-{local_id}"))
         .map_err(anyhow::Error::msg)?;
-    let request = arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput {
+    let request = arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput {
         account_authority_id: server.service_id().clone(),
         principal_id: principal_core_id,
         did: principal,
@@ -938,8 +936,8 @@ async fn bootstrap_test_device_authorization(
 
 async fn submit_harness_pcr_genesis(
     server: &ArkretServer,
-    request: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput,
-) -> Result<arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody> {
+    request: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput,
+) -> Result<arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody> {
     request.validate()?;
     let value = expect_json(
         server

@@ -1,7 +1,7 @@
 //! Bulk fixture edits share the independently verified full peer current read.
 use anyhow::{Context, Result};
 use arkret_models_collaboration::consent_operations::ConsentView;
-use arkret_models_collaboration::events_payloads::consent::{
+use arkret_models_kernel::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
 use arkret_wire::{ActorId, ConsentScope, Event, EventKind};

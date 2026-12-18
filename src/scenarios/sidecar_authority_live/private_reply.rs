@@ -1,7 +1,7 @@
 //! A real runtime leaf admitted into an accepted Realm or native Sidecar group.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
 use arkret_wire::ScopeRef;
 use base64::Engine as _;
 use ed25519_dalek::Signer as _;

@@ -846,7 +846,7 @@ pub(crate) async fn exercise_two_station_signal(
         )
         .await?;
         let policy_id = arkret_wire::PolicyId::new_v7_at(Utc::now().timestamp_millis() as u64);
-        let mut policy: arkret_models_collaboration::governance::operation_wire::Policy =
+        let mut policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":policy_id, "schema":"ak.schema.policy.v1", "realm_id":realm,
                 "policy_kind":"access", "rules":[{"rule_id":"typing","kind":"action","effect":"deny","actions":[arkret_wire::CapabilityActionId::TYPING_BROADCAST]}],
@@ -854,8 +854,8 @@ pub(crate) async fn exercise_two_station_signal(
                 "created_at":arkret_canonical::format_timestamp_canonical(Utc::now())
             }))?;
         policy.validate()?;
-        let set_policy = |policy: &arkret_models_collaboration::governance::operation_wire::Policy| -> Result<
-            arkret_models_collaboration::governance::operation_wire::PolicySetStatePayload,
+        let set_policy = |policy: &arkret_models_kernel::governance::operation_wire::Policy| -> Result<
+            arkret_models_kernel::governance::operation_wire::PolicySetStatePayload,
         > {
             Ok(serde_json::from_value(
                 json!({"policy_id":policy_id,"value":policy}),

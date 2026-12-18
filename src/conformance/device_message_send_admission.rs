@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
-use arkret_models_collaboration::device_messages::{
+use arkret_models_kernel::device_messages::{
     DeviceMessageDeliveredEntry, DeviceMessageDeliveredStatus, DeviceMessageTarget,
     DeviceMessageUnknownEntry, DeviceMessageUnknownStatus, DeviceMessagesSendResponseBody,
 };

@@ -186,12 +186,19 @@ async fn run_with_options(
             .and_then(|v| v["event_id"].as_str())
             .context("controller join")?,
     )?;
-    let join = outsider.client.author_event(
-        realm.as_str(), EventKind::MemberState.as_str(),
-        membership_payload(realm.as_str(), outsider.account.clone(),
-            arkret_models_collaboration::governance::membership_invite::MembershipPayloadState::Join,
-            "Sidecar privacy must exclude another current Realm member")?,
-    ).await?;
+    let join = outsider
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            membership_payload(
+                realm.as_str(),
+                outsider.account.clone(),
+                arkret_models_kernel::governance::membership_invite::MembershipPayloadState::Join,
+                "Sidecar privacy must exclude another current Realm member",
+            )?,
+        )
+        .await?;
     submit_and_expect_commit(
         &outsider.client,
         &outsider.account,
@@ -519,7 +526,7 @@ async fn run_with_options(
             && ready.effective_endpoints.is_empty(),
         "native Genesis creator is not ready at its accepted participant cut"
     );
-    let material=arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody{
+    let material=arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody{
         effective_scope:scope.clone(),epoch:Default::default(),
         group_state_event_id:genesis.event_id.clone(),caller_actor_id:controller.actor.clone(),target_commit_event_ref:genesis.event_id.clone(),target_epoch:0,
         group_info_ref:arkret_wire::BlobRef::new(group_info_ref)?,ratchet_tree_ref:arkret_wire::BlobRef::new(tree_ref)?,max_response_bytes:None,
@@ -545,14 +552,16 @@ async fn run_with_options(
         reqwest::StatusCode::OK,
     )
     .await?;
-    let response:arkret_models_collaboration::mls_group_state_material::MlsGroupStateMaterialResponseBody=serde_json::from_value(response)?;
+    let response:arkret_models_kernel::mls_group_state_material::MlsGroupStateMaterialResponseBody=serde_json::from_value(response)?;
     let validated = response.validate_for_request(&material.as_peer_request())?;
     ensure!(
         validated.group_info_bytes == group_info && validated.ratchet_tree_bytes == tree,
         "native Sidecar material changed accepted bytes"
     );
     let roster =
-        arkret_models_collaboration::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {installation_nonce:None,full_manifest_digest:None,
+        arkret_models_kernel::mls_roster_authority::MlsMemberRosterAuthorityReadRequestBody {
+            installation_nonce: None,
+            full_manifest_digest: None,
             effective_scope: scope.clone(),
             target_commit_event_ref: genesis.event_id.clone(),
             target_epoch: 0,
@@ -665,7 +674,7 @@ async fn verify_desired_agent_without_add(
 struct PendingAgentDisclosure<'a> {
     create: &'a arkret_wire::Event,
     attach: &'a arkret_wire::Event,
-    material: &'a arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
+    material: &'a arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -758,7 +767,7 @@ async fn verify_pending_agent_reads(
     realm: &RealmId,
     stream: &StreamRef,
     events: PendingAgentDisclosureEvents<'_>,
-    material: &arkret_models_collaboration::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
+    material: &arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
 ) -> Result<()> {
     let PendingAgentDisclosureEvents { attach, handshake } = events;
     let http = agent.runtime.sdk();

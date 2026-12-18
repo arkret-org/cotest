@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret_http_client::{Auth, Client, DpopAuth};
-use arkret_models_collaboration::device_pairing::*;
+use arkret_models_kernel::device_pairing::*;
 use cotest_test_support::provisioning::{self, FoundingDeviceKey};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
@@ -256,7 +256,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
     let jkt = arkret_canonical::base64url_encode(Sha256::digest(
         holder_key.canonical_public_jwk()?.as_bytes(),
     ));
-    let request: arkret_models_collaboration::session_grants::SessionGrantRequestBody =
+    let request: arkret_models_kernel::session_grants::SessionGrantRequestBody =
         serde_json::from_value(cotest_test_support::wire::human_session_grant_request(
             json!({
                 "principal_did":original.did,"account_id":account,"device_id":device_id,"holder_jkt":jkt,
@@ -329,7 +329,7 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
 pub(super) async fn issue_for_device(
     fixture: &CanonicalApiFixture,
     client: &TestActorClient,
-) -> Result<arkret_models_collaboration::session_grants::SessionGrantResponseBody> {
+) -> Result<arkret_models_kernel::session_grants::SessionGrantResponseBody> {
     let original = client
         .principal
         .as_ref()
@@ -352,7 +352,7 @@ pub(super) async fn issue_for_device(
 pub(super) async fn refresh_for_device(
     fixture: &CanonicalApiFixture,
     client: &TestActorClient,
-) -> Result<arkret_models_collaboration::session_grants::SessionGrantResponseBody> {
+) -> Result<arkret_models_kernel::session_grants::SessionGrantResponseBody> {
     use ed25519_dalek::Signer as _;
     let original = client
         .principal
@@ -387,7 +387,7 @@ pub(super) async fn refresh_for_device(
         audience_id: audience_id.clone(),
         holder_jkt: jkt.clone(),
         session_intent_digest:
-            arkret_models_collaboration::session_grant_bodies::session_grant_refresh_request_digest(
+            arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest(
                 &secret,
                 &predecessor,
                 &account_id.principal_id,
@@ -455,8 +455,8 @@ pub(super) async fn recovery_candidate(
         .principal
         .as_ref()
         .context("account custody")?;
-    let request = arkret_models_collaboration::session_grants::SessionGrantRequestBody::Recovery(
-        arkret_models_collaboration::session_grant_bodies::RecoverySessionGrantRequestBody {
+    let request = arkret_models_kernel::session_grants::SessionGrantRequestBody::Recovery(
+        arkret_models_kernel::session_grant_bodies::RecoverySessionGrantRequestBody {
             credential_class: arkret_models_identity::SessionGrantCredentialClass::RecoverySession,
             request_id: arkret_identifiers::new_prefixed_uuid7("ak:request:").parse()?,
             principal_id: original.core_id.clone(),

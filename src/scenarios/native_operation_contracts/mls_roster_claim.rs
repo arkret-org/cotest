@@ -2,10 +2,10 @@
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
-use arkret_models_collaboration::mls_roster_authority::{
+use arkret_models_crypto::KeyPackagesClaimResponseBody;
+use arkret_models_kernel::mls_roster_authority::{
     MlsRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
 };
-use arkret_models_crypto::KeyPackagesClaimResponseBody;
 use arkret_wire::{EndpointId, EventKind, MlsCommitSubmission, ScopeRef};
 
 use super::*;

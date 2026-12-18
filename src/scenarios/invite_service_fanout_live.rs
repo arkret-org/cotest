@@ -22,17 +22,17 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use arkret_identifiers::{DidCoreId, InviteId};
 use arkret_models_collaboration::consent_operations::ConsentView;
-use arkret_models_collaboration::device_messages::{
+use arkret_models_identity::account::{AccountDataEntry, AccountDataPage};
+use arkret_models_kernel::device_messages::{
     DeviceMessageEnvelope, DeviceMessageSender, DeviceMessagesAcknowledgementRequestBody,
     DeviceMessagesGetResponseBody, RecipientDelivery,
 };
-use arkret_models_collaboration::events_payloads::consent::{
+use arkret_models_kernel::events_payloads::consent::{
     ConsentPeer, ConsentPermission, ConsentReplacePayload,
 };
-use arkret_models_collaboration::governance::invite_addressing::{
+use arkret_models_kernel::governance::invite_addressing::{
     IntroductionEvidence, InviteAddress, InviteReceivePolicy, SelfInviteDispatchRequestBody,
 };
-use arkret_models_identity::account::{AccountDataEntry, AccountDataPage};
 use arkret_wire::{
     AccountDataKey, AccountId, ActorId, ConsentScope, EventAdmissionSubmission, InviteReceiveAction,
 };
@@ -335,13 +335,13 @@ async fn receive_verified_fanout_batch(
         StatusCode::OK,
     )
     .await?;
-    let ack: arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementResponseBody =
+    let ack: arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementResponseBody =
         serde_json::from_value(ack_raw)?;
     ensure!(
         ack.pruned_count == messages.len() as u64,
         "to-device ACK did not prune exactly the fully verified batch"
     );
-    let repeated: arkret_models_collaboration::device_messages::DeviceMessagesAcknowledgementResponseBody =
+    let repeated: arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementResponseBody =
         serde_json::from_value(
             expect_json(
                 holder
@@ -1303,7 +1303,7 @@ async fn generic_consent_opaque_timings(
     holder: &TestActorClient,
     evidence: IntroductionEvidence,
 ) -> Result<()> {
-    use arkret_models_collaboration::governance::invite_addressing::InviteDeliveryResponseBody;
+    use arkret_models_kernel::governance::invite_addressing::InviteDeliveryResponseBody;
 
     let never = server
         .standard_client(
@@ -1344,7 +1344,7 @@ async fn generic_consent_opaque_timings(
             let response = crate::harness::expect_response(request, StatusCode::OK).await?;
             let elapsed = response.http_elapsed().as_secs_f64();
             let response: InviteDeliveryResponseBody = serde_json::from_value(response.json()?)?;
-            ensure!(response.status==arkret_models_collaboration::governance::invite_addressing::InviteDeliveryOutcomeStatus::Deferred && response.disclosed_outcome.is_none() && response.retry_after_ms.is_none(),"generic Invite disclosed Consent history");
+            ensure!(response.status==arkret_models_kernel::governance::invite_addressing::InviteDeliveryOutcomeStatus::Deferred && response.disclosed_outcome.is_none() && response.retry_after_ms.is_none(),"generic Invite disclosed Consent history");
             if sample >= 2 {
                 samples[class].push(elapsed);
             }

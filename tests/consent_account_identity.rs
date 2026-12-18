@@ -1,7 +1,7 @@
 //! Consent peers identify an Account by its principal and Station.
 
 use anyhow::{Result, ensure};
-use arkret_models_collaboration::events_payloads::consent::ConsentPeer;
+use arkret_models_kernel::events_payloads::consent::ConsentPeer;
 use arkret_wire::{AccountId, ActorId, DidCoreId};
 use ed25519_dalek::SigningKey;
 const STATION_ID: &str = "ak:did_core:web:station.example";

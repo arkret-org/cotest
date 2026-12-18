@@ -374,11 +374,12 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-discovery",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
  "async-trait",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "ed25519-dalek 3.0.0",
  "futures",
@@ -411,6 +412,8 @@ dependencies = [
  "bs58",
  "chrono",
  "hex",
+ "jiff",
+ "jiff-tzdb",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -430,7 +433,7 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "bip39",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
@@ -509,6 +512,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-push",
  "arkret-retry",
  "arkret-signatures",
@@ -540,7 +544,6 @@ dependencies = [
  "arkret-canonical",
  "base64 0.23.1",
  "diesel",
- "getrandom 0.2.17",
  "getrandom 0.4.3",
  "serde",
  "thiserror 2.0.21",
@@ -583,7 +586,7 @@ name = "arkret-keystore"
 version = "0.3.0"
 dependencies = [
  "atomic-write-file",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "futures-util",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
@@ -648,7 +651,6 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "chrono",
- "chrono-tz",
  "hmac 0.13.0",
  "regex",
  "serde",
@@ -714,6 +716,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-wire",
  "chrono",
  "serde",
@@ -754,7 +757,6 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "chrono",
- "chrono-tz",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -826,6 +828,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
@@ -1680,17 +1683,6 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chacha20"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3613f74bd2eac03dad61bd53dbe620703d4371614fe0bc3b9f04dd36fe4e818"
-dependencies = [
- "cfg-if",
- "cipher 0.4.4",
- "cpufeatures 0.2.17",
-]
-
-[[package]]
-name = "chacha20"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
@@ -1704,27 +1696,14 @@ dependencies = [
 
 [[package]]
 name = "chacha20poly1305"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10cd79432192d1c0f4e1a0fef9527696cc039165d729fb41b3f4f4f354c2dc35"
-dependencies = [
- "aead 0.5.2",
- "chacha20 0.9.1",
- "cipher 0.4.4",
- "poly1305 0.8.0",
- "zeroize",
-]
-
-[[package]]
-name = "chacha20poly1305"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b89e1c441e926b9c82a8d023f6e1b7ae0adcfaa7d621814e4d60789bac751cb"
 dependencies = [
  "aead 0.6.1",
- "chacha20 0.10.2",
+ "chacha20",
  "cipher 0.5.2",
- "poly1305 0.9.1",
+ "poly1305",
  "zeroize",
 ]
 
@@ -1747,7 +1726,6 @@ dependencies = [
  "arkret-push",
  "arkret-wire",
  "chrono",
- "chrono-tz",
  "futures-util",
  "httpdate",
  "reqwest",
@@ -1774,16 +1752,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf 0.12.1",
-]
-
-[[package]]
 name = "cipher"
 version = "0.4.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1791,7 +1759,6 @@ checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
 dependencies = [
  "crypto-common 0.1.6",
  "inout 0.1.4",
- "zeroize",
 ]
 
 [[package]]
@@ -2136,7 +2103,7 @@ version = "0.3.0"
 dependencies = [
  "aead 0.6.1",
  "base64ct",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "coauth-iana",
  "coauth-jose",
  "const-oid 0.9.6",
@@ -2336,6 +2303,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-schema",
  "arkret-wire",
@@ -2360,6 +2328,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-schema",
@@ -2397,6 +2366,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-schema",
@@ -2429,6 +2399,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-schema",
@@ -2438,7 +2409,7 @@ dependencies = [
  "arkret-wire",
  "async-trait",
  "base64 0.23.1",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "coland-domain",
  "coland-storage",
@@ -2654,6 +2625,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-schema",
@@ -2664,7 +2636,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "bip39",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "coauth-backend",
  "coauth-data",
@@ -2811,6 +2783,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-wire",
  "serde",
  "serde_json",
@@ -2895,6 +2868,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-signatures",
  "arkret-wire",
  "async-trait",
@@ -2929,7 +2903,7 @@ dependencies = [
  "arkret-identity",
  "arkret-models-crypto",
  "base64 0.23.1",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "ed25519-dalek 3.0.0",
  "hex",
  "serde_json",
@@ -3039,6 +3013,7 @@ dependencies = [
  "arkret-identity",
  "arkret-models-collaboration",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-signatures",
  "arkret-wire",
  "chrono",
@@ -3153,6 +3128,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-push",
  "arkret-schema",
  "arkret-schema-conformance",
@@ -4335,7 +4311,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "blake2 0.11.0",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
@@ -4625,7 +4601,7 @@ dependencies = [
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chrono",
  "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
@@ -5225,7 +5201,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f512e325a1a71bf3273fb9b7fc9e5d96dac136fb4a95d0e6637001b12ea3e09"
 dependencies = [
  "aead 0.6.1",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "curve25519-dalek 5.1.0",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
@@ -5289,7 +5265,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2ed2ce2a3de9b4b7f4d829d3e45e40c19daea7ff0246e7f22b9c7d6b00d1b517"
 dependencies = [
  "aes-gcm 0.11.1",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "elliptic-curve",
  "hkdf 0.13.0",
  "hpke-rs-crypto",
@@ -5981,6 +5957,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-push",
  "arkret-retry",
@@ -5990,14 +5967,13 @@ dependencies = [
  "arkret-test-kit",
  "arkret-wire",
  "base64 0.23.1",
- "chacha20poly1305 0.11.0",
+ "chacha20poly1305",
  "chime",
  "chrono",
  "ed25519-dalek 3.0.0",
  "fs2",
  "futures-util",
  "garth",
- "getrandom 0.2.17",
  "getrandom 0.4.3",
  "gloo-timers 0.4.0",
  "glory",
@@ -6171,9 +6147,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-tzdb"
-version = "0.1.8"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "142bd39932ad231f10513df9ab62661fead8719872150b7ad02a2df79f4e141e"
+checksum = "c1283705eb0a21404d2bfd6eef2a7593d240bc42a0bdb39db0ad6fa2ec026524"
 
 [[package]]
 name = "jiff-tzdb-platform"
@@ -7072,22 +7048,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ml-dsa"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "add6b9d92e496f16f4526d68ff29da1483aba4b119baeab8bed3b9e3544a6f3d"
-dependencies = [
- "const-oid 0.10.2",
- "crypto-common 0.2.2",
- "ctutils",
- "hybrid-array",
- "module-lattice",
- "pkcs8 0.11.0",
- "shake",
- "signature 3.0.0",
-]
-
-[[package]]
 name = "ml-kem"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7718,7 +7678,7 @@ dependencies = [
 [[package]]
 name = "openmls"
 version = "0.9.1"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
  "getrandom 0.4.3",
  "log",
@@ -7736,15 +7696,14 @@ dependencies = [
 [[package]]
 name = "openmls_basic_credential"
 version = "0.6.0"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
- "ed25519-dalek 2.2.0",
+ "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
- "ml-dsa",
  "openmls_traits",
  "p256",
  "p384",
- "rand_core 0.6.4",
+ "rand_core 0.10.1",
  "serde",
  "tls_codec 0.5.0",
  "zeroize",
@@ -7753,7 +7712,7 @@ dependencies = [
 [[package]]
 name = "openmls_memory_storage"
 version = "0.6.0"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
  "log",
  "openmls_traits",
@@ -7765,24 +7724,23 @@ dependencies = [
 [[package]]
 name = "openmls_rust_crypto"
 version = "0.6.0"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
- "aes-gcm 0.10.3",
- "chacha20poly1305 0.10.1",
- "ed25519-dalek 2.2.0",
+ "aes-gcm 0.11.1",
+ "chacha20poly1305",
+ "ed25519-dalek 3.0.0",
+ "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "hpke-rs",
  "hpke-rs-crypto",
  "hpke-rs-rust-crypto",
- "ml-dsa",
  "openmls_memory_storage",
  "openmls_traits",
  "p256",
  "p384",
- "rand_chacha 0.3.1",
+ "rand_chacha 0.10.0",
  "rand_core 0.10.1",
- "rand_core 0.6.4",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "tls_codec 0.5.0",
@@ -7791,7 +7749,7 @@ dependencies = [
 [[package]]
 name = "openmls_serialization_helpers"
 version = "0.1.0"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7802,7 +7760,7 @@ dependencies = [
 [[package]]
 name = "openmls_traits"
 version = "0.6.0"
-source = "git+https://github.com/arkret-org/openmls?rev=abd9a2f4bc371d76a0656b00fb253d66b6097350#abd9a2f4bc371d76a0656b00fb253d66b6097350"
+source = "git+https://github.com/arkret-org/openmls?rev=a5640e0239fc8d8ee2f6856f7d2590c77d176e72#a5640e0239fc8d8ee2f6856f7d2590c77d176e72"
 dependencies = [
  "serde",
  "tls_codec 0.5.0",
@@ -8375,15 +8333,6 @@ dependencies = [
 
 [[package]]
 name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared 0.12.1",
-]
-
-[[package]]
-name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
@@ -8464,15 +8413,6 @@ name = "phf_shared"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
 dependencies = [
  "siphasher",
 ]
@@ -8593,17 +8533,6 @@ name = "pollster"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f3a9f18d041e6d0e102a0a46750538147e5e8992d3b4873aaafee2520b00ce3"
-
-[[package]]
-name = "poly1305"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8159bd90725d2df49889a078b54f4f79e87f1f8a8444194cdca81d38f5393abf"
-dependencies = [
- "cpufeatures 0.2.17",
- "opaque-debug",
- "universal-hash 0.5.1",
-]
 
 [[package]]
 name = "poly1305"
@@ -9201,7 +9130,7 @@ version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7f5fa3a058cd35567ef9bfa5e75732bee0f9e4c55fa90477bef2dfcdbc4be80"
 dependencies = [
- "chacha20 0.10.2",
+ "chacha20",
  "getrandom 0.4.3",
  "rand_core 0.10.1",
 ]

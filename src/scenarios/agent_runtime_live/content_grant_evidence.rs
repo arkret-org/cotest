@@ -190,8 +190,8 @@ impl GrantFixture {
 
     pub(super) fn selectors(
         &self,
-    ) -> arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
-        arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+    ) -> arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
             realm_ids: Vec::new(),
             strand_ids: vec![self.a.clone()],
             track_names: vec![arkret_wire::NonEmptyString::new("discussion").expect("fixed track")],
@@ -215,7 +215,7 @@ impl GrantFixture {
     pub(super) async fn issue_for(
         &self,
         operations: &[&str],
-        selectors: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+        selectors: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     ) -> Result<(
         TestActorClient,
         arkret_models_identity::SessionGrantMetadata,
@@ -227,7 +227,7 @@ impl GrantFixture {
     async fn issue_for_refresh(
         &self,
         operations: &[&str],
-        selectors: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+        selectors: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     ) -> Result<(
         TestActorClient,
         arkret_models_identity::SessionGrantMetadata,
@@ -288,16 +288,15 @@ impl GrantFixture {
         &self,
         strand: &arkret_wire::StrandId,
         actions: &[&str],
-        extra: Vec<arkret_models_collaboration::governance::grant_constraint::GrantConstraint>,
+        extra: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<arkret_wire::GrantId> {
         let mut body = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
             schema: SchemaId::CAPABILITY_V1.to_owned(),
             realm_id: Some(self.realm.clone()),
             issuer_id: ActorId::account(self.deployment.account.clone()),
-            subject:
-                arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                    ActorId::account(self.agent.agent_account.clone()),
-                ),
+            subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                ActorId::account(self.agent.agent_account.clone()),
+            ),
             actions: actions.iter().map(|action| (*action).to_owned()).collect(),
             resources: vec![arkret_wire::WireResourceSelector::strand(
                 self.realm.clone(),
@@ -665,7 +664,7 @@ pub async fn run_agent_content_grant_production() -> Result<crate::conformance::
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires independent Coland and Coauth processes and a paired Agent"]
 async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()> {
-    use arkret_models_collaboration::session_grants::SessionBudgetOperation;
+    use arkret_models_kernel::session_grants::SessionBudgetOperation;
 
     use crate::scenarios::session_budget_live::observation;
     let scene = GrantFixture::establish().await?;
@@ -823,7 +822,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         &credential,
     )?;
     let url = format!("{issuer}/_arkret/gate/account/session-grants/refresh");
-    let rotated: arkret_models_collaboration::session_grants::SessionGrantResponseBody = runtime
+    let rotated: arkret_models_kernel::session_grants::SessionGrantResponseBody = runtime
         .authorize(station.http().post(url))
         .canonical_json(&refresh)?
         .send()

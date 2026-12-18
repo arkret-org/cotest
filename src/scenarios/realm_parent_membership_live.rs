@@ -2,7 +2,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{AccountId, EventAdmissionSubmission, EventKind, RealmId};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -311,7 +311,7 @@ pub async fn run() -> Result<()> {
         &foreign_source,
         group.server(1),
         "ak:request:01904100-0000-7000-8000-000000003423",
-        arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
+        arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent::MemberJoin,
     )
     .await?;
     let foreign_join = state(

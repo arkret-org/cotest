@@ -5,13 +5,13 @@ use std::path::PathBuf;
 
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
 use arkret_models_collaboration::events_payloads::preview::PreviewPolicyPayloadValueToken;
-use arkret_models_collaboration::governance::agent_participation::AgentParticipationResponseBody;
-use arkret_models_collaboration::governance::grant_constraint::GrantConstraint;
-use arkret_models_collaboration::governance::realm_invite_link::{
-    RealmInviteLinkCreatePayload, RealmInviteLinkLimits, RealmInviteLinkView,
-};
 use arkret_models_identity::handle_claim::HandleClaimVariant;
 use arkret_models_integration::FieldDefinition;
+use arkret_models_kernel::governance::agent_participation::AgentParticipationResponseBody;
+use arkret_models_kernel::governance::grant_constraint::GrantConstraint;
+use arkret_models_kernel::governance::realm_invite_link::{
+    RealmInviteLinkCreatePayload, RealmInviteLinkLimits, RealmInviteLinkView,
+};
 use arkret_schema_conformance::{
     ProtocolSchemaRegistry, event_payload_validator_catalog_from_spec_artifacts,
     schema_registry_from_spec_artifacts,

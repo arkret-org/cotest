@@ -7,8 +7,8 @@ use arkret::{
     MlsSelfRosterAuthorityReadResponseBody,
 };
 use arkret_event_draft::EventPayloadExt as _;
-use arkret_models_collaboration::content_history::ContentRecoverySource;
-use arkret_models_collaboration::mls_group_state_material::MlsGroupStateMaterialResponseBody;
+use arkret_models_kernel::content_history::ContentRecoverySource;
+use arkret_models_kernel::mls_group_state_material::MlsGroupStateMaterialResponseBody;
 use arkret_wire::EventId;
 
 use super::*;

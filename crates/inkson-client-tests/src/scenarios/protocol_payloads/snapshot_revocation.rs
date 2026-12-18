@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::governance::membership_invite::MembershipPayloadState;
-use arkret_models_collaboration::governance::realm_join_intake::RealmJoinIntent;
+use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
     ActorId, CurrentSelector, CurrentState, Event, EventKind, RealmId, RealmSnapshotPurpose,
     RealmStateSnapshot, StreamRef,

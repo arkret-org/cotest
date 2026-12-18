@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, bail};
-use arkret_models_collaboration::governance::agent_membership_cascade::{
+use arkret_models_kernel::governance::agent_membership_cascade::{
     AgentCleanupRecord, AgentCleanupStatus, AgentControllerMembershipBinding,
     AgentMembershipCascadeSchema,
 };
-use arkret_models_collaboration::governance::membership_invite::MembershipPayload;
+use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{AccountId, DidCoreId, EventId, Hash, RealmId};
 use chrono::{Duration, TimeZone as _, Utc};
 
@@ -78,7 +78,7 @@ fn validate_membership_payload(
     binding.validate()?;
     if payload.membership_cause
         != Some(
-            arkret_models_collaboration::governance::agent_membership_cascade::MembershipLifecycleCause::ControllerMembershipEnded,
+            arkret_models_kernel::governance::agent_membership_cascade::MembershipLifecycleCause::ControllerMembershipEnded,
         )
         || binding.controller_terminal_event_ref.is_none()
     {

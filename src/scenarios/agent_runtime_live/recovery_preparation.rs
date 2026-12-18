@@ -148,7 +148,7 @@ async fn exercise(
             &payload.verification_method,
             &material.key,
             operations,
-            arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+            arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
                 realm_ids,
                 strand_ids: Vec::new(),
                 track_names: Vec::new(),

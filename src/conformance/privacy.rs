@@ -777,7 +777,7 @@ pub fn run_privacy_security_suite() -> Result<SuiteExecutionResult> {
                     .get("same_string_realm_alias_namespace")
                     .and_then(Value::as_str)
                     .ok_or_else(|| anyhow!("privacy fixture {} missing realm alias", case.name))?;
-                arkret_models_collaboration::objects::realm_alias::RealmAlias::parse(alias_value)?;
+                arkret_models_kernel::objects::realm_alias::RealmAlias::parse(alias_value)?;
 
                 let registered_skeleton = registered.registration_skeleton()?;
                 if registered_skeleton != candidate.registration_skeleton()?

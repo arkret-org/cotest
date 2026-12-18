@@ -217,9 +217,10 @@ pub async fn seal_device_message(
         })
         .await?;
     source.check_session()?;
-    let anchor = arkret_models_collaboration::events_payloads::key_backup::resolve_controller_backup_trust_anchor(
-        &keys, account, &device,
-    )?;
+    let anchor =
+        arkret_models_kernel::events_payloads::key_backup::resolve_controller_backup_trust_anchor(
+            &keys, account, &device,
+        )?;
     ensure!(
         anchor.authorize_event_id == creation.pcr_genesis_unit.founding_authorize().event_id,
         "content Device authorization changed from its original registered custody"

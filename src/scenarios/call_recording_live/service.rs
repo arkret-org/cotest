@@ -487,12 +487,12 @@ pub(crate) async fn installation_request_for_package(
     station: &ArkretServer,
     member: &crate::scenarios::mls_lifecycle_live::Member,
     realm: &RealmId,
-    extra_constraints: &[arkret_models_collaboration::governance::grant_constraint::GrantConstraint],
+    extra_constraints: &[arkret_models_kernel::governance::grant_constraint::GrantConstraint],
 ) -> Result<(AppletInstallRequestBody, Event, Event)> {
     use arkret_models_collaboration::events_payloads::{
         CapabilityGrantCreateBody, CapabilityGrantPayload,
     };
-    use arkret_models_collaboration::governance::grant_constraint::{
+    use arkret_models_kernel::governance::grant_constraint::{
         CapabilitySubject, GrantConstraint, IssuerAuthorityRef,
     };
     let registration = member

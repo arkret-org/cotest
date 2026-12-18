@@ -20,6 +20,7 @@ publish.workspace = true
 # the joint runner builds `--test provisioning_live` on every run with a live
 # Coauth, so a dev edge to Inkson costs exactly what a normal one does.
 [dependencies]
+arkret-models-kernel = { workspace = true }
 anyhow = { workspace = true }
 # `signer` is explicit here. The root package gets it through Cargo feature
 # unification — some other dependency turns it on — so its own manifest never

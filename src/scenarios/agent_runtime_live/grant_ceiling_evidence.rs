@@ -52,7 +52,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
     scope.resources.push(serde_json::from_value(
         json!({"kind":"realm", "realm_id":realm}),
     )?);
-    use arkret_models_collaboration::governance::grant_constraint::{
+    use arkret_models_kernel::governance::grant_constraint::{
         GrantConstraint, GrantConstraintEffect, GrantConstraintKind, GrantConstraintSubkind,
     };
     let mut mandatory = GrantConstraint::new(
@@ -106,18 +106,25 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 schema: SchemaId::CAPABILITY_V1.to_owned(),
                 realm_id: Some(grant_realm.clone()),
                 issuer_id: ActorId::account(account.clone()),
-                subject: arkret_models_collaboration::governance::grant_constraint::CapabilitySubject::Actor(
-                    ActorId::account(agent.agent_account.clone()),
-                ),
+                subject:
+                    arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                        ActorId::account(agent.agent_account.clone()),
+                    ),
                 actions: vec![action.to_owned()],
                 resources: vec![if wildcard {
                     serde_json::from_value(json!({"kind":"*"}))?
                 } else {
                     arkret_wire::WireResourceSelector::realm(grant_realm.clone())
                 }],
-                constraints: if preserve_constraint { vec![mandatory.clone()] } else { Vec::new() },
+                constraints: if preserve_constraint {
+                    vec![mandatory.clone()]
+                } else {
+                    Vec::new()
+                },
                 issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
-                    realm_id: grant_realm.clone(), authority_event_ref: grant_realm.event_id(), authority_generation: 0,
+                    realm_id: grant_realm.clone(),
+                    authority_event_ref: grant_realm.event_id(),
+                    authority_generation: 0,
                 }],
                 issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
             },
