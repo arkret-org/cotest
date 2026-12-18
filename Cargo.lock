@@ -2928,9 +2928,7 @@ name = "cotest-mls-governance-binding-runner"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-canonical",
  "arkret-mls",
- "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-kernel",
  "arkret-wire",
@@ -2997,7 +2995,6 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-push",
- "arkret-wire",
  "serde",
  "serde_json",
 ]
@@ -3009,7 +3006,6 @@ dependencies = [
  "anyhow",
  "arkret-canonical",
  "arkret-identity",
- "arkret-models-collaboration",
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-signatures",
