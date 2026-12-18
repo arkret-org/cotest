@@ -372,7 +372,7 @@ pub async fn run_agent_content_direct_production()
         )
         .await
     {
-        Err(arkret_http_client::Error::Api { status, error }) => ensure!(
+        Err(arkret_http_client::Error::Api { status, error, .. }) => ensure!(
             status == StatusCode::FORBIDDEN.as_u16()
                 && error.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED,
             "controller lost current stream at the wrong boundary: {status} {error:?}"

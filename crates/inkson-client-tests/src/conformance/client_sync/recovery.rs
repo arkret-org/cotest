@@ -218,6 +218,7 @@ impl AccountSubscribeTransport for RecoveryRail<'_> {
             if let arkret_http_client::Error::Api {
                 status,
                 error: problem,
+                ..
             } = error
             {
                 let after = request

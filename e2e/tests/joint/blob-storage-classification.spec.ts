@@ -229,6 +229,21 @@ test("Blob storage classification survives multipart, tus and a real Station res
     ...tusHeaders("PATCH", location), "upload-offset": "0", "content-type": "application/offset+octet-stream",
   }, data: tusBytes });
   expect(patched.status()).toBe(204);
+  expect(await patched.body()).toHaveLength(0);
+  const receipt = patched.headers()["arkret-blob-result"];
+  expect(receipt).toMatch(/^[A-Za-z0-9_-]{1,4096}$/);
+  const receiptBytes = Buffer.from(receipt, "base64url");
+  const outcome = JSON.parse(receiptBytes.toString("utf8"));
+  expect(receiptBytes.toString("base64url")).toBe(receipt);
+  expect(receiptBytes.toString("utf8")).toBe(canonicalJson(outcome));
+  expect(outcome).toEqual({
+    blob_ref: refFor(tusBytes), media_type: "application/octet-stream", size_bytes: tusBytes.length,
+  });
+  const stale = await request.patch(location, { headers: {
+    ...tusHeaders("PATCH", location), "upload-offset": "0", "content-type": "application/offset+octet-stream",
+  }, data: tusBytes });
+  expect(stale.status()).toBe(409);
+  expect(stale.headers()["arkret-blob-result"]).toBeUndefined();
   const override = await request.patch(location, { headers: {
     ...tusHeaders("PATCH", location), "upload-offset": String(tusBytes.length),
     "content-type": "application/offset+octet-stream", "upload-metadata": metadata("null"),
@@ -237,10 +252,7 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const unchangedOffset = await request.head(location, { headers: tusHeaders("HEAD", location) });
   expect(unchangedOffset.status()).toBe(200);
   expect(unchangedOffset.headers()["upload-offset"]).toBe(String(tusBytes.length));
-  const finalizeUrl = `${location}/finalize`;
-  const finalized = await request.post(finalizeUrl, { headers: tusHeaders("POST", finalizeUrl) });
-  expect(finalized.status()).toBe(200);
-  expect((await finalized.json()).blob_ref).toBe(refFor(tusBytes));
+  expect(unchangedOffset.headers()["arkret-blob-result"]).toBe(receipt);
   evidence.push({ blob_ref: refFor(tusBytes), encryption: JSON.parse(stream), size_bytes: tusBytes.length });
 
   const topologyPath = process.env.COTEST_TOPOLOGY_PATH;
@@ -257,6 +269,10 @@ test("Blob storage classification survives multipart, tus and a real Station res
   await expect.poll(async () => {
     try { return (await request.get(`${base}/health`, { timeout: 5_000 })).ok(); } catch { return false; }
   }, { timeout: 60_000 }).toBe(true);
+  const recoveredAfterRestart = await request.head(location, { headers: tusHeaders("HEAD", location) });
+  expect(recoveredAfterRestart.status()).toBe(200);
+  expect(recoveredAfterRestart.headers()["upload-offset"]).toBe(String(tusBytes.length));
+  expect(recoveredAfterRestart.headers()["arkret-blob-result"]).toBe(receipt);
   for (const row of evidence) {
     const url = getUrl(row.blob_ref);
     const restored = await request.get(url, { headers: headers("GET", url) });

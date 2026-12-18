@@ -2505,11 +2505,12 @@ async fn native_endpoint(
     loop {
         match Box::pin(host.catch_up_selected_realm_until_complete(realm)).await {
             Ok(()) => break,
-            Err(garth::Error::Api { status: 503, error })
-                if !audit_retained_history
-                    && error.error_code()
-                        == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
-                    && tokio::time::Instant::now() < deadline =>
+            Err(garth::Error::Api {
+                status: 503, error, ..
+            }) if !audit_retained_history
+                && error.error_code()
+                    == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                && tokio::time::Instant::now() < deadline =>
             {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             }

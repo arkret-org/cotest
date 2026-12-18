@@ -112,7 +112,9 @@ async fn require_old_original_refused(client: &TestActorClient, event: &EventId)
         .await
         .expect_err("below-floor original became readable through current metadata");
     match error {
-        arkret_http_client::Error::Api { status: 404, error } => {
+        arkret_http_client::Error::Api {
+            status: 404, error, ..
+        } => {
             ensure!(
                 error.error_code() == Some(arkret_wire::ErrorCode::NotFound),
                 "old original refusal did not use the non-enumerating history boundary"

@@ -447,7 +447,7 @@ impl World {
         )?;
         let handoff = seal_handoff(
             RealmAuthorityHandoff {
-                private_state_digest: None,
+                private_state_digest: hash('b')?.to_string(),
                 mls_admission_floor_at: None,
                 handoff_id: RealmAuthorityHandoffId::from_digest([0x21; 32]),
                 realm_id: realm_id.clone(),

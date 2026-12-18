@@ -80,7 +80,7 @@ pub fn runtime_pair_error_summary(error: &anyhow::Error) -> String {
     let api =
         error.chain().find_map(
             |cause| match cause.downcast_ref::<arkret_http_client::Error>() {
-                Some(arkret_http_client::Error::Api { status, error }) => Some((
+                Some(arkret_http_client::Error::Api { status, error, .. }) => Some((
                     *status,
                     error
                         .error_code()
@@ -89,7 +89,7 @@ pub fn runtime_pair_error_summary(error: &anyhow::Error) -> String {
                     boundary(error),
                 )),
                 _ => match cause.downcast_ref::<garth::Error>() {
-                    Some(garth::Error::Api { status, error }) => Some((
+                    Some(garth::Error::Api { status, error, .. }) => Some((
                         *status,
                         error
                             .error_code()

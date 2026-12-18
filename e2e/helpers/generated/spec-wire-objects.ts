@@ -1397,7 +1397,7 @@ export type AppletAuthorityMaterialResponseBody = {
             "reason_code"?: string;
             "reason"?: string;
             "effective_at"?: string;
-            "expires_at"?: string | null;
+            "expires_at"?: string;
           } | {
             "target_ref": string;
             "decision_event_id": string;
@@ -1412,7 +1412,7 @@ export type AppletAuthorityMaterialResponseBody = {
             "action"?: "deny_join" | "deny_restricted_join" | "deny_invite" | "deny_write" | "deny_federation" | "quarantine_message" | "require_review" | "redact_on_accept" | "shadow_collapse";
             "reason_code"?: string;
             "reason"?: string;
-            "expires_at"?: string | null;
+            "expires_at"?: string;
             "expected_commit_id": string;
             "decision_event_ids": string[];
             "resolution": "allow" | "quarantine" | "hard_deny";
@@ -2896,7 +2896,7 @@ export type MessageAuthoringIntent = {
           "client_order_key": string;
           "addressed_agent_ids": string[];
           "coordinator_agent_id"?: string;
-          "source_checkpoint_anchor_id"?: string;
+          "source_event_id"?: string;
         };
       };
       "sidecar_exchange_ref"?: {
@@ -3027,7 +3027,7 @@ export type MessageAuthoringIntent = {
       "client_order_key": string;
       "addressed_agent_ids": string[];
       "coordinator_agent_id"?: string;
-      "source_checkpoint_anchor_id"?: string;
+      "source_event_id"?: string;
     };
   };
   "participant_authority_digest"?: string;
@@ -5926,7 +5926,7 @@ export type InviteDeliveryRequestBody = {
       "signature": string;
     };
   };
-  "producer_signer_fact"?: {
+  "producer_signer_fact": {
     "event_id": string;
     "actor": {
       "kind": "account";

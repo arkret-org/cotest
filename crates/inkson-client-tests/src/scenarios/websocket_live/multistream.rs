@@ -288,10 +288,11 @@ async fn wait_member_snapshot(
                 );
                 return Ok(snapshot);
             }
-            Err(arkret_http_client::Error::Api { status: 503, error })
-                if error.error_code()
-                    == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
-                    && tokio::time::Instant::now() < deadline =>
+            Err(arkret_http_client::Error::Api {
+                status: 503, error, ..
+            }) if error.error_code()
+                == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                && tokio::time::Instant::now() < deadline =>
             {
                 // Native replica convergence can lag a replicated grant. Wait
                 // for the complete cut used by the parent-membership lookup.

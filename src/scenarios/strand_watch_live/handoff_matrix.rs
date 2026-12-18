@@ -179,7 +179,7 @@ pub(super) async fn run(
         management.clone(),
     );
     let mut handoff = RealmAuthorityHandoff {
-        private_state_digest: Some(arkret_canonical::canonical_sha256(&private_state)?),
+        private_state_digest: arkret_canonical::canonical_sha256(&private_state)?,
         mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(arkret_canonical::sha256_bytes(
             change.event_id.as_str().as_bytes(),
@@ -249,9 +249,9 @@ pub(super) async fn run(
         final_stream_heads: heads,
         snapshot,
         authority_bundle: bundle,
-        private_state: Some(private_state),
+        private_state: private_state,
     };
-    activation.validate_new_handoff()?;
+    activation.validate_shape()?;
     activation.validate_imported_signer_facts(&facts, &originals)?;
     drop(store);
     drop(originals);

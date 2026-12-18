@@ -772,9 +772,23 @@ fn signed_chain() -> Result<SignedChain> {
         STATION_A,
         &key_a,
     )?;
+    let head = CommitStreamHead {
+        stream_ref: realm_stream(),
+        stream_position: 1,
+        commit_id: change_commit.commit_id.clone(),
+    };
+    let heads_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[&head])?)?;
+    let private_state =
+        arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
+            realm_id: realm_id(),
+            governance_generation: 0,
+            final_stream_heads_digest: heads_digest.clone(),
+            nonce: NONCE.to_owned(),
+            state_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[&genesis_event, &change_event])?)?,
+        };
     let handoff = seal_handoff(
         RealmAuthorityHandoff {
-            private_state_digest: None,
+            private_state_digest: private_state.digest()?.to_string(),
             mls_admission_floor_at: None,
             handoff_id: RealmAuthorityHandoffId::from_digest([0x21; 32]),
             realm_id: realm_id(),
@@ -782,7 +796,7 @@ fn signed_chain() -> Result<SignedChain> {
             to_generation: 1,
             from_service_id: core_id(STATION_A)?,
             to_service_id: core_id(STATION_B)?,
-            final_stream_heads_digest: hash('a')?,
+            final_stream_heads_digest: heads_digest,
             snapshot_ref: RealmSnapshotId::from_digest([0x44; 32]),
             change_event_ref: change_event.event_id.clone(),
             change_commit_id: change_commit.commit_id.clone(),
@@ -796,11 +810,6 @@ fn signed_chain() -> Result<SignedChain> {
         &key_a,
         &key_b,
     )?;
-    let head = CommitStreamHead {
-        stream_ref: realm_stream(),
-        stream_position: 1,
-        commit_id: change_commit.commit_id.clone(),
-    };
     let assertion = RealmAuthorityCurrentAssertion {
         realm_id: realm_id(),
         current_generation: 1,

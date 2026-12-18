@@ -108,7 +108,7 @@ pub(super) async fn exercise(
     let request = InviteDeliveryRequestBody::new(
         source.event.clone(),
         source.commit.clone(),
-        Some(fact),
+        fact,
         vec![RealmJoinCandidate {
             service_kind: RealmJoinCandidateServiceKind::Station,
             service_id: station.service_id().clone(),

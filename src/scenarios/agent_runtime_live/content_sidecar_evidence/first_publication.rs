@@ -453,7 +453,7 @@ async fn run(
         heap_future(|| own.put_own_key_backup(&contender)),
     );
     ensure!(
-        matches!(conflict, Err(arkret_http_client::Error::Api { status: 409, error })
+        matches!(conflict, Err(arkret_http_client::Error::Api { status: 409, error, .. })
         if error.extensions.get("reason_code").and_then(|v| v.as_str()) == Some(arkret_wire::ReasonCode::SERIES_SEQ_NOT_MONOTONIC)),
         "a different first packet must lose the series race"
     );

@@ -312,7 +312,7 @@ async fn run() -> Result<()> {
         "real Account frame was never issued: {refused:?}"
     );
     ensure!(
-        matches!(&refused,Err(garth::Error::Api { status:403, error })
+        matches!(&refused,Err(garth::Error::Api { status:403, error, .. })
         if error.error_code() == Some(arkret_wire::ErrorCode::CapabilityDenied)),
         "held frame did not fail at the Realm membership disclosure gate: {refused:?}"
     );
@@ -349,7 +349,7 @@ async fn run() -> Result<()> {
         .map_err(garth::Error::from);
     ensure!(
         [&revoked_read, &full_read].iter().all(|read| matches!(read,
-            Err(garth::Error::Api { status:403, error })
+            Err(garth::Error::Api { status:403, error, .. })
                 if error.error_code() == Some(arkret_wire::ErrorCode::CapabilityDenied))),
         "the revoked history original and its covered full recovery original must both be wholly unavailable"
     );

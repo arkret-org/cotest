@@ -242,7 +242,7 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
         .contacts_request(&alice.verify_publication(self_request)?)
         .await
     {
-        Err(arkret_http_client::Error::Api { status, error }) => {
+        Err(arkret_http_client::Error::Api { status, error, .. }) => {
             assert_eq!(status, StatusCode::BAD_REQUEST.as_u16());
             assert_eq!(error.code(), "param_invalid");
         }

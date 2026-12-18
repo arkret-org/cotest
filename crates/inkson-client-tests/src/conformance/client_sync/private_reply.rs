@@ -365,15 +365,14 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             request_context: Some(SidecarExchangeRequestContext {
                 source_track_ref: source.clone(),
                 source_hlc: arkret_hlc::HlcGenerator::new(
-                    realm.as_str(),
-                    controller.device.as_str(),
-                    b"private-source-order",
-                )
-                .generate(),
+                    arkret_hlc::HlcScope::Realm(realm.as_str()),
+                    &[1; 32],
+                )?
+                .generate()?,
                 client_order_key: "private-source-order-1".into(),
                 addressed_agent_ids: vec![agent.agent_account.principal_id.clone()],
                 coordinator_agent_id: None,
-                source_checkpoint_anchor_id: None,
+                source_event_id: None,
             }),
         };
         let request_plain = arkret_canonical::canonical_json_bytes(&arkret::ContentBlock::text(

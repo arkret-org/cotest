@@ -501,7 +501,8 @@ async fn admit_and_consume(
             .self_mls_roster_authority(&request)
             .await
             .inspect_err(|failure| {
-                if track_recovery && let arkret_http_client::Error::Api { status, error } = failure
+                if track_recovery
+                    && let arkret_http_client::Error::Api { status, error, .. } = failure
                 {
                     let code = error
                         .error_code()

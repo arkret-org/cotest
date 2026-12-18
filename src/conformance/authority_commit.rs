@@ -668,6 +668,7 @@ fn signed_event(mut event: Event) -> Result<Event> {
 // ── Verdict 6: join bootstrap authenticates the current authority ───────────
 
 struct AuthorityFixture {
+    private_state: arkret_models_collaboration::authority_commit::PrivateHandoffManifest,
     bundle: RealmAuthorityBundle,
     handoff: RealmAuthorityHandoff,
     snapshot: RealmStateSnapshot,
@@ -796,8 +797,15 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?)?,
     ));
 
+    let private_state = arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
+        realm_id: realm_id.clone(),
+        governance_generation: 0,
+        final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(&final_stream_heads)?)?,
+        nonce: arkret_canonical::base64url_encode([0x5a; 32]),
+        state_digest: Hash::new(arkret_canonical::canonical_sha256(&snapshot.current_state_entries)?)?,
+    };
     let mut handoff = RealmAuthorityHandoff {
-        private_state_digest: None,
+        private_state_digest: private_state.digest()?.to_string(),
         mls_admission_floor_at: None,
         handoff_id: RealmAuthorityHandoffId::from_digest(Sha256::digest(b"cotest-handoff").into()),
         realm_id: realm_id.clone(),
@@ -867,6 +875,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
     };
 
     Ok(AuthorityFixture {
+        private_state: private_state.into(),
         bundle,
         handoff,
         snapshot,
@@ -1065,7 +1074,7 @@ fn verify_handoff(fixture: &Value) -> Result<()> {
             final_stream_heads: authority.final_stream_heads.clone(),
             snapshot: authority.snapshot.clone(),
             authority_bundle: authority.bundle.clone(),
-            private_state: None,
+            private_state: authority.private_state.clone(),
         };
     request
         .validate_shape()

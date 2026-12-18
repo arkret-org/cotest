@@ -1083,10 +1083,11 @@ pub(crate) async fn wait_for_member_snapshot(
             .await
         {
             Ok(snapshot) => return Ok(snapshot),
-            Err(arkret_http_client::Error::Api { status: 503, error })
-                if error.error_code()
-                    == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
-                    && tokio::time::Instant::now() < deadline =>
+            Err(arkret_http_client::Error::Api {
+                status: 503, error, ..
+            }) if error.error_code()
+                == Some(arkret_wire::ErrorCode::RealmStateSnapshotUnavailable)
+                && tokio::time::Instant::now() < deadline =>
             {
                 // A member read schedules native convergence when its durable
                 // cut trails the governor. Retry only this registered current
@@ -1944,6 +1945,7 @@ mod committed_event_read_diagnostic_tests {
                         503,
                         PRIVATE,
                     )),
+                    retry_after: None,
                 },
                 Some(503_u16),
                 Some("temporarily_unavailable"),
@@ -1952,6 +1954,7 @@ mod committed_event_read_diagnostic_tests {
                 arkret_http_client::Error::Api {
                     status: 409,
                     error: Box::new(arkret_wire::Problem::new(PRIVATE, 409, PRIVATE)),
+                    retry_after: None,
                 },
                 Some(409_u16),
                 None,

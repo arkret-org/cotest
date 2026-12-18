@@ -18,6 +18,7 @@ struct EncodingArtifactFixture {
     applies_to_vectors: Vec<String>,
     vectors: Vec<Value>,
     rank_between_cases: Vec<RankInterval>,
+    hlc_node_id_cases: Vec<HlcNodeIdCase>,
     flat_chat_order: Value,
     relation_rank_update: Value,
     rank_order: Vec<Value>,
@@ -30,6 +31,16 @@ struct RankInterval {
     left: String,
     right: String,
     has_interior: bool,
+    expected: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HlcNodeIdCase {
+    scope: String,
+    id: String,
+    secret_hex: String,
+    expected: String,
 }
 
 pub fn run_encoding_fixture_suite() -> Result<()> {
@@ -70,6 +81,21 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
     if carried != covered || !fixture.applies_to_vectors.is_empty() {
         bail!("encoding fixture covers_vectors drifted from its carried vectors");
     }
+    for case in &fixture.hlc_node_id_cases {
+        let scope = match case.scope.as_str() {
+            "realm" => arkret_hlc::HlcScope::Realm(&case.id),
+            "deployment" => arkret_hlc::HlcScope::Deployment(&case.id),
+            _ => bail!("unknown HLC scope"),
+        };
+        let clock = arkret_hlc::HlcGenerator::new(scope, &hex::decode(&case.secret_hex)?)?;
+        if !clock
+            .current()
+            .as_str()
+            .ends_with(&format!("-{}", case.expected))
+        {
+            bail!("HLC node derivation does not match fixture");
+        }
+    }
     for case in &fixture.rank_between_cases {
         let left = Some(case.left.as_str()).filter(|s| !s.is_empty());
         let right = Some(case.right.as_str()).filter(|s| !s.is_empty());
@@ -82,6 +108,13 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
                 || right.is_some_and(|bound| rank.as_str() >= bound)
             {
                 bail!("allocated rank is outside its declared interval");
+            }
+            if case
+                .expected
+                .as_ref()
+                .is_some_and(|expected| expected != &rank)
+            {
+                bail!("allocated rank differs from deterministic vector");
             }
         } else if !arkret_event_draft::rank_exhausted(left, right)? {
             bail!("allocated a rank in an exhausted interval");
