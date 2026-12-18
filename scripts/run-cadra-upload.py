@@ -40,7 +40,12 @@ def build(workspace: Path, args: list[str], name: str) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
-    root = parser.parse_args().workspace.resolve(strict=True)
+    parser.add_argument("--local-systemd", type=Path, metavar="LINUX_WORKER",
+                        help="run publish as a temporary WSL dynamic user with a locally built Linux Cadra")
+    parser.add_argument("--publish-only", action="store_true",
+                        help="only check signed publication, recovery and playback revocation")
+    args = parser.parse_args()
+    root = args.workspace.resolve(strict=True)
     cotest = root / "cotest"
     if Path(__file__).resolve().parent.parent != cotest:
         parser.error("workspace must contain this Cotest checkout")
@@ -48,6 +53,10 @@ def main() -> int:
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
     env = os.environ.copy()
+    for key in ("COTEST_CADRA_UNIT", "COTEST_CADRA_JOB", "COTEST_CADRA_LINUX"):
+        env.pop(key, None)
+    if args.local_systemd and os.name != "nt":
+        parser.error("--local-systemd requires WSL")
     if not env.get("COTEST_MEDIA_SERVER") or (os.name == "nt" and not env.get("COTEST_MEDIA_DISTRO")):
         parser.error("set COTEST_MEDIA_SERVER and, on Windows, COTEST_MEDIA_DISTRO for the Linux RTC runtime")
     for service in ("COLAND", "COAUTH"):
@@ -76,6 +85,20 @@ def main() -> int:
     binaries["COTEST_DRIVER"] = build(
         cotest, ["test", "--test", "cadra_station", "--no-run"], "cadra_station"
     )
+    if os.name == "nt":
+        binaries["INKSON_MAIN_WINDOW"] = build(
+            root / "inkson", ["build", "--features", "desktop,spec-conformance", "--bin", "inkson"], "inkson"
+        )
+        env["INKSON_ASSET_DIR"] = str((root / "inkson/assets").resolve(strict=True))
+    if args.local_systemd:
+        worker = args.local_systemd.resolve(strict=True)
+        unit = (root / "cadra/deploy/local_unit.py").resolve(strict=True)
+        def mounted(path):
+            return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
+        env.update(COTEST_CADRA_JOB=uuid.uuid4().hex[:20],
+                   COTEST_CADRA_UNIT=mounted(unit), COTEST_CADRA_LINUX=mounted(worker))
+        with worker.open("rb") as handle:
+            print("CADRA_LINUX", hashlib.file_digest(handle, "sha256").hexdigest(), flush=True)
     for key, path in binaries.items():
         with path.open("rb") as handle:
             print(key, hashlib.file_digest(handle, "sha256").hexdigest(), flush=True)
@@ -117,7 +140,8 @@ def main() -> int:
         env["CADRA_RECORDER"] = runtime
     else:
         env["CADRA_RECORDER"] = str(recorder)
-    for phase in ("rekey", "lease", "publish", "after", "during", "late"):
+    phases = ("publish",) if args.publish_only else ("publish", "rekey", "lease", "after", "during", "late")
+    for phase in phases:
         folder = run / phase
         folder.mkdir()
         (folder / "services").mkdir()
@@ -125,9 +149,20 @@ def main() -> int:
                    COTEST_SERVICE_LOG_DIR=str(folder / "services"),
                    COTEST_ARTIFACT_DIR=str(folder))
         logfile = folder / "station.log"
-        with logfile.open("xb") as log:
-            result = subprocess.run(command, cwd=cotest, env=env, stdout=log,
-                                    stderr=subprocess.STDOUT, check=False)
+        try:
+            # Give all descendants one pipe. WSL can otherwise reopen the shared
+            # file at a stale offset and overwrite earlier phase diagnostics.
+            with logfile.open("xb") as log, subprocess.Popen(
+                command, cwd=cotest, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            ) as result:
+                while chunk := result.stdout.read1(65536):
+                    log.write(chunk)
+                    log.flush()
+        finally:
+            if phase == "publish" and args.local_systemd:
+                subprocess.run(["wsl.exe", "-d", env["COTEST_MEDIA_DISTRO"], "-u", "root",
+                                "--exec", "/usr/bin/python3", "-I", "-B", env["COTEST_CADRA_UNIT"],
+                                "clear", env["COTEST_CADRA_JOB"]], check=True)
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
@@ -142,6 +177,9 @@ def main() -> int:
                             b"Killed before Ready signing", b"Coauth revoked active session",
                             b"Exact Ready recovered after deadline"])
         if phase == "publish" and os.name == "nt":
+            if args.local_systemd:
+                markers.append(b"Cadra isolated service UID")
+            markers.append(b"Inkson native main window visible")
             markers.extend([b"Supervisor killed before signing", b"Supervisor recovered identical",
                             b"Inkson window visible", b"Inkson waveOut reset"])
         if phase in ("rekey", "lease"):
@@ -149,7 +187,7 @@ def main() -> int:
         if any(expected not in evidence for expected in markers):
             raise RuntimeError(f"{phase} live Station test did not execute")
         print(phase, hashlib.sha256(evidence).hexdigest(), flush=True)
-    print("Signed test audio, retry, revocations and Ready proof passed. Loopback SFU audio verified.")
+    print("Verified phases", ", ".join(phases), flush=True)
     return 0
 
 

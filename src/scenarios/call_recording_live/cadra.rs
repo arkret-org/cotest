@@ -134,7 +134,41 @@ async fn run_owned() -> Result<()> {
     let outbox = job.join("outbox");
     std::fs::create_dir(&outbox)?;
     let product = matches!(phase.as_str(), "publish" | "late" | "lease" | "rekey");
-    let mut command = if product {
+    let systemd = desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
+    let unit = |action: &str| -> Result<Command> {
+        let mut cmd = Command::new("wsl.exe");
+        cmd.arg("-d")
+            .arg(std::env::var_os("COTEST_MEDIA_DISTRO").context("distro")?)
+            .args(["-u", "root", "--exec", "/usr/bin/python3", "-I", "-B"])
+            .arg(std::env::var_os("COTEST_CADRA_UNIT").context("unit")?)
+            .arg(action)
+            .arg(std::env::var_os("COTEST_CADRA_JOB").context("unit job")?);
+        if matches!(action, "start" | "restore") {
+            cmd.arg(station.base_url().as_str())
+                .arg(station.service_id().as_str())
+                .arg(station.trust_domain().as_str())
+                .arg(did.as_str())
+                .arg("recording-focus");
+        }
+        Ok(cmd)
+    };
+    let mut command = if systemd {
+        let ca = station.tls_ca_path().context("worker CA")?.canonicalize()?;
+        let ca = ca
+            .to_str()
+            .context("CA path")?
+            .trim_start_matches(r"\\?\")
+            .replace('\\', "/");
+        ensure!(ca.as_bytes().get(1..3) == Some(&b":/"[..]));
+        ensure!(
+            unit("stage")?
+                .arg(std::env::var_os("COTEST_CADRA_LINUX").context("Linux worker")?)
+                .arg(format!("/mnt/{}{}", ca[..1].to_ascii_lowercase(), &ca[2..]))
+                .status()?
+                .success()
+        );
+        unit("start")?
+    } else if product {
         let mut cmd = if desktop {
             let mut runner = Command::new(std::env::var_os("CADRA_PYTHON").context("Python")?);
             runner
@@ -216,6 +250,11 @@ async fn run_owned() -> Result<()> {
             .as_mut()
             .context("key pipe")?
             .write_all(&*seed)?;
+    }
+    if systemd {
+        let uid = receive(&mut output, "CADRA_SERVICE_UID=")?.parse::<u32>()?;
+        ensure!(uid != 0);
+        eprintln!("Cadra isolated service UID {uid}");
     }
     let public = loop {
         let mut line = String::new();
@@ -776,17 +815,24 @@ async fn run_owned() -> Result<()> {
         };
         let blob = receive(&mut output, "CADRA_RECEIPT=")?;
         if let Some(intent) = intent {
-            child.kill()?;
-            ensure!(!child.wait()?.success());
-            ensure!(outbox.join(format!("{intent}.intent")).is_file());
-            ensure!(std::fs::read_dir(&outbox)?.count() == 1);
-            if desktop {
-                ensure!(std::fs::read_to_string(job.join("intent"))? == intent);
-                eprintln!(
-                    "Supervisor killed before signing; only persistent job state and protected service credential retained"
-                );
+            if systemd {
+                ensure!(unit("crash")?.arg(&intent).status()?.success());
+                drop(pipe);
+                ensure!(!child.wait()?.success());
+                eprintln!("Supervisor killed before signing under systemd");
             } else {
-                command.env("CADRA_RESUME_INTENT", &intent);
+                child.kill()?;
+                ensure!(!child.wait()?.success());
+                ensure!(outbox.join(format!("{intent}.intent")).is_file());
+                ensure!(std::fs::read_dir(&outbox)?.count() == 1);
+                if desktop {
+                    ensure!(std::fs::read_to_string(job.join("intent"))? == intent);
+                    eprintln!(
+                        "Supervisor killed before signing; only persistent job state and protected service credential retained"
+                    );
+                } else {
+                    command.env("CADRA_RESUME_INTENT", &intent);
+                }
             }
             child = command.spawn()?;
             pipe = child.stdin.take().context("resume stdin")?;
@@ -1091,16 +1137,28 @@ async fn run_owned() -> Result<()> {
                 use garth::own_station_results::require_playback_current;
                 require_playback_current(&own, &stream, selected).await?;
                 let window = if desktop {
+                    let profile = job.join("inkson");
+                    std::fs::create_dir_all(&profile)?;
                     let mut player =
-                        Command::new(std::env::var_os("CADRA_PYTHON").context("Python")?)
-                            .args(["-I", "-B"])
-                            .arg(
-                                std::env::var_os("INKSON_RECORDING_WINDOW")
-                                    .context("desktop window")?,
-                            )
-                            .arg(std::env::var_os("INKSON_RECORDING_DECODER").context("decoder")?)
-                            .arg("--probe")
+                        Command::new(std::env::var_os("INKSON_MAIN_WINDOW").context("Inkson")?)
+                            .arg("--cotest-playback")
                             .env_clear()
+                            .env(
+                                "INKSON_RECORDING_PYTHON",
+                                std::env::var_os("CADRA_PYTHON").context("python")?,
+                            )
+                            .env(
+                                "INKSON_RECORDING_DECODER",
+                                std::env::var_os("INKSON_RECORDING_DECODER").context("decoder")?,
+                            )
+                            .env(
+                                "INKSON_ASSET_DIR",
+                                std::env::var_os("INKSON_ASSET_DIR").context("assets")?,
+                            )
+                            .env("INKSON_CONFIG_PATH", profile.join("config.json"))
+                            .env("APPDATA", &profile)
+                            .env("LOCALAPPDATA", &profile)
+                            .env("USERPROFILE", &profile)
                             .env(
                                 "SystemRoot",
                                 std::env::var_os("SystemRoot").context("Windows")?,
@@ -1112,9 +1170,17 @@ async fn run_owned() -> Result<()> {
                     input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
                     input.write_all(&played)?;
                     let mut events = BufReader::new(player.stdout.take().context("window output")?);
+                    ensure!(
+                        receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
+                            == player.id()
+                    );
+                    eprintln!("Inkson native main window visible for player parent");
                     let position = receive(&mut events, "WINDOW_PLAYING ")?.parse::<u32>()?;
                     ensure!(position > 0);
                     eprintln!("Inkson window visible and waveOut position advanced to {position}");
+                    receive(&mut events, "INKSON_REFRESH_CURRENT")?;
+                    require_playback_current(&own, &stream, selected).await?;
+                    player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
                     Some((player, events))
                 } else {
                     None
@@ -1138,6 +1204,7 @@ async fn run_owned() -> Result<()> {
                     .send()
                     .await?
                     .error_for_status()?;
+                let revoked_at = std::time::Instant::now();
                 let rejected = member
                     .client
                     .get(private_path.as_ref().unwrap())
@@ -1148,6 +1215,10 @@ async fn run_owned() -> Result<()> {
                     "revoked blob status {}",
                     rejected.status()
                 );
+                let mut window = window;
+                if let Some((_, events)) = window.as_mut() {
+                    receive(events, "INKSON_REFRESH_CURRENT")?;
+                }
                 ensure!(
                     require_playback_current(&own, &stream, selected)
                         .await
@@ -1156,9 +1227,15 @@ async fn run_owned() -> Result<()> {
                 );
                 if let Some((mut player, mut events)) = window {
                     let stop = std::time::Instant::now();
+                    player.stdin.as_mut().context("refresh")?.write_all(&[0])?;
                     drop(player.stdin.take());
                     receive(&mut events, "WINDOW_STOPPED_RESET_CLOSED")?;
+                    let device_stopped = revoked_at.elapsed();
                     ensure!(player.wait()?.success());
+                    eprintln!(
+                        "Coauth revoke response to Inkson device close {} ms",
+                        device_stopped.as_millis()
+                    );
                     ensure!(stop.elapsed() < std::time::Duration::from_secs(2));
                     eprintln!(
                         "Inkson waveOut reset, buffer released and window closed in {} ms",
@@ -1194,7 +1271,11 @@ async fn run_owned() -> Result<()> {
                 };
                 let missing = restore(&"0".repeat(64))?;
                 ensure!(!missing.status.success() && missing.stdout.is_empty());
-                let restarted = restore(&handle)?;
+                let restarted = if systemd {
+                    unit("restore")?.output()?
+                } else {
+                    restore(&handle)?
+                };
                 ensure!(restarted.status.success());
                 let replayed: Event = serde_json::from_str(
                     std::str::from_utf8(&restarted.stdout)?
@@ -1204,10 +1285,14 @@ async fn run_owned() -> Result<()> {
                 )?;
                 ensure!(replayed == event);
                 if desktop {
-                    let restored = command
-                        .env_remove("CADRA_PROTECTED_KEY")
-                        .stdin(Stdio::null())
-                        .output()?;
+                    let restored = if systemd {
+                        unit("restore")?.output()?
+                    } else {
+                        command
+                            .env_remove("CADRA_PROTECTED_KEY")
+                            .stdin(Stdio::null())
+                            .output()?
+                    };
                     ensure!(restored.status.success() && restored.stdout == restarted.stdout);
                     eprintln!(
                         "Supervisor recovered identical signed Ready from disk without the service key"
