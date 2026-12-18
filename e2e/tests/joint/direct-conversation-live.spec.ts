@@ -189,8 +189,9 @@ return async ({ jointUsers, request, browser }: { jointUsers: JointUsersFixture;
       page.on("request", request => {
         if (request.method() !== "POST" || new URL(request.url()).pathname !== "/_arkret/self/events") return;
         if (request.postDataJSON()?.unit_kind === "direct_conversation_founding") {
+          // Both participants may submit. Only the accepted unit establishes
+          // which page must navigate while its next resolve is held.
           foundingRequestCount += 1;
-          founder = page;
         }
       });
       page.on("response", async response => {

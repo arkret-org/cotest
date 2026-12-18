@@ -1339,12 +1339,18 @@ test.describe("applet bridge", () => {
       `idem-other-${stamp}`,
       firstResult.prepared,
     );
-    // `(applet_id, effective_scope)` is the durable install key
-    // (applet-integration.md §4b); reusing it under another Idempotency-Key is
-    // the registry's `duplicate_conflict`. `applet_already_registered` is a
-    // `reserved` row that no producer may emit (conformance/schema-registry.md).
+    // A fresh key requires a fresh plan. The original preview asserted an
+    // absent registration, which no longer holds after the first commit.
     expect(conflict.status()).toBe(409);
-    expect(wireErrCode(await conflict.json())).toBe("duplicate_conflict");
+    expect(wireErrCode(await conflict.json())).toBe("applet_install_plan_mismatch");
+
+    // In contrast, the original key is bound to the exact canonical body.
+    const altered = structuredClone(firstResult.prepared!);
+    const digest = String(altered.commitBody.plan_digest);
+    altered.commitBody.plan_digest = digest.slice(0, -1) + (digest.endsWith("0") ? "1" : "0");
+    const changed = await rawInstallApplet(request, aliceToken, signed, realmId, `idem-${stamp}`, altered);
+    expect(changed.response.status()).toBe(409);
+    expect(wireErrCode(await changed.response.json())).toBe("duplicate_conflict");
   });
 
   // COTEST-SEC-02: production-mode controller-signed package signature negative
@@ -1936,7 +1942,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // Station signature joins the Event proof model.
     const producerProof = accepted?.producer_proof as Record<string, unknown>;
     expect(producerProof).toEqual(body.events[0].producer_proof);
-    expect(producerProof.kind).toBe("detached_jws");
+    expect(producerProof.jws).toMatch(/^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]{86}$/);
+    expect(producerProof).not.toHaveProperty("signature");
+    expect(producerProof).not.toHaveProperty("kind");
     expect(producerProof).not.toHaveProperty("signer_resolution_evidence_ref");
     expect(accepted).not.toHaveProperty("proofs");
 
@@ -1959,6 +1967,9 @@ test.describe("applet inbound transaction push — per-delivery source signature
     // The accepted Event ID is bound to its original bytes, including the
     // producer proof. A changed envelope conflicts during delivery preflight.
     const { producer_proof: originalProducer, ...previousUnsigned } = body.events[0];
+    const [protectedHeader, signature] = String(originalProducer.jws).split("..");
+    const replaced = Buffer.from(signature!, "base64url");
+    replaced[0] ^= 1;
     for (const [label, submittedProof] of [
       [
         "foreign-key-producer",
@@ -1970,7 +1981,7 @@ test.describe("applet inbound transaction push — per-delivery source signature
       ],
       [
         "replaced-producer",
-        { ...originalProducer, jws: `${String(originalProducer.jws).slice(0, -8)}AAAAAAAA` },
+        { ...originalProducer, jws: `${protectedHeader}..${replaced.toString("base64url")}` },
       ],
     ] as const) {
       const forbidden = { ...body, events: [{ ...previousUnsigned, producer_proof: submittedProof }] };

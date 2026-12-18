@@ -1749,7 +1749,7 @@ async function runFlatTopicChats(alice: Page, bob: Page, mainMessages: DirectMai
     "direct_conversation_root_mask_violation", founderSender);
   const boundary = proof!.boundaryTargets!;
   expect(boundary, "full DM-P1 requires real registered third-party and outside targets").toBeDefined();
-  await rejectSigned("third-party-join", classified, "ak.member.state", { member_actor_id: boundary.thirdActor, membership: "join" },
+  await rejectSigned("third-party-join", classified, "ak.member.state", { realm_id: realmId, member_actor_id: boundary.thirdActor, membership: "join" },
     "direct_conversation_third_party_member_forbidden");
   await rejectDirectStructureEvent(proof!, classified, "third-party-chat-write", "ak.strand.archive", { target_ref: chatId },
     "direct_conversation_participant_authority_denied", { token: boundary.thirdToken, actor: boundary.thirdActor });
