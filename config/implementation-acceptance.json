@@ -1,297 +1,13 @@
 {
   "tasks": [
     {
-      "task": "2026-09-06-1725-joint-e2e-inkson-decoupling-and-provisioning-convergence.md",
-      "criteria_count": 13,
-      "criteria_sha256": "85aaabba8e22a18936f0113afeb4a49c3f18604584f4c8a5a2ca67c34915d42c",
-      "spec_refs": [
-        "arkret/spec/v1/zh/sync/websocket-binding.md",
-        "arkret/spec/v1/zh/sync/client-sync.md"
-      ],
-      "source_refs": [
-        "inkson/src/transport/websocket_rail.rs",
-        "inkson/src/realm_events_engine/own_live.rs",
-        "inkson/src/websocket_rail_engine.rs",
-        "coland/crates/http/src/routing/session_budget.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/budget.rs",
-        "inkson/src/app/shell_effects.rs",
-        "inkson/src/station_connection.rs",
-        "inkson/src/presentation/realm_navigation.rs",
-        "inkson/src/views/chat/effects.rs"
-      ],
-      "tests": [
-        {
-          "path": "cotest/e2e/tests/messaging/timeline-history.spec.ts",
-          "symbol": "AV-UI-BOUND real WASM cold history keeps 256 variable-height messages reachable",
-          "kind": "product",
-          "covers": "256 条可变高度普通消息冷启动、可达性、DOM 峰值与 60 秒静默订阅成本"
-        },
-        {
-          "path": "cotest/e2e/tests/kanban/cross-member-encrypted.spec.ts",
-          "symbol": "bob joins an MLS-encrypted realm and decrypts alice's encrypted card content; survives reload; bob's own card projects back to alice",
-          "kind": "product",
-          "covers": "真实成员加入与跨成员解密；具名变体覆盖 501 条前后历史及两种订阅传输的读取成本"
-        },
-        {
-          "path": "cotest/e2e/tests/joint/direct-conversation-live.spec.ts",
-          "symbol": "cross-station Direct Conversation preserves encrypted Chat and Topic state across participants and reload",
-          "kind": "product",
-          "covers": "真实跨站 Direct 创建、双向加密 Chat、Topic 与重载"
-        },
-        {
-          "path": "cotest/e2e/tests/messaging/mls-admission-cost.spec.ts",
-          "symbol": "NET-04 ten stable encrypted Realms share device reads after an ordinary message and Account Data update",
-          "kind": "product",
-          "covers": "十个加密 Realm 的普通消息、无关偏好更新和后续读取次数"
-        },
-        {
-          "path": "cotest/e2e/tests/discovery/contact-request-ui.spec.ts",
-          "symbol": "Contacts page and sidebar share the shell's in-flight list and fresh result @fully-implemented",
-          "kind": "product",
-          "covers": "首次并发、重开与显式刷新联系人列表"
-        },
-        {
-          "path": "cotest/e2e/tests/discovery/contact-request-ui.spec.ts",
-          "symbol": "NET-05 Contacts backs off after transport failures and resumes its foreground interval",
-          "kind": "product",
-          "covers": "三次受控传输失败后的退避、真实读取恢复和下一次正常前台轮询"
-        },
-        {
-          "path": "inkson/src/realm_events_engine/own_live/sidecar_tests.rs",
-          "symbol": "same_host_discovery_catches_busy_sixty_fifth_and_new_private_streams",
-          "kind": "live",
-          "covers": "真实回环传输上持续活跃、第 65 条以及随后新增流的共享快照与定向扫描"
-        },
-        {
-          "path": "inkson/src/realm_events_engine.rs",
-          "symbol": "five_agent_mode_reads_retry_only_the_failed_target_after_a_snapshot_outage",
-          "kind": "live",
-          "covers": "五个 Agent 中一个目标失败，随后共享快照不可用；恢复时只重读失败目标"
-        }
-      ],
-      "engineering_checks": [
-        "Measure user-visible updates, concurrent subscription ownership, backfill, retries and cancellation on the same browser and native builds."
-      ],
-      "remaining_scenarios": [
-        "AV-UI-BOUND：冻结构建、设备和普通/Sidecar混合大历史规模；实际WASM消息DOM保持实现上限（当前窗口最多120条），输入、滚动、取消、定位旧消息/回最新持续响应；覆盖可变正文、图片晚到与生成预览增长的阅读锚点，留主线程长任务/交互延迟证据。独立浏览器presentation夹具与native测试不能代替真实账号完整历史验收。",
-        "AV-UI-INVALIDATION：UI重绘、opaque cursor/presence等bookkeeping不得重复fold/decrypt/merge或唤醒creator；accepted完整Event无需改变cursor即可更新，revision/redaction/Poll与exact current变化自动安装；账号、scope、head、历史签名、MLS及权限变化仍重验和撤权拒显。含大历史首次重建的分批响应预算，不能只以DOM窗口证明验证/持久化有界。",
-        "AV-UI-LIVE：原卡片普通消息无需刷新自动可见，分别留accepted、执行完成、客户端安装/验证和可见证据，并验双用户无私密披露；`encryption_policy_pending`或不完整current cut保持失败关闭，独立恢复，不能默认策略或用历史合成current。",
-        "AV-MODE/ROSTER/ROUTE/EXEC/OBS：补齐跨站 Realm 的受权 interaction mode current、远端 PCR 和第三方运行时观察。对于 controller 的私有 participation selection，本站以当前选择与目标治理状态共同约束动作；独立治理站缺少可验证的 selection 时应拒绝并验证零写入。v1 未登记跨站获取该 selection 的操作，见[规范约束](../../../arkret/spec/v1/zh/conformance/conformance-profiles.md)；保持 controller-only exact CAS、群路由、Sidecar 自动派生成员和失败关闭，验转换在途、附件/编辑 scope、private 强提及无触发和 owner Direct/Sidecar 私有。",
-        "保留上游逐CommitStream后台维护、Sidecar草稿current路由与task生命周期恢复；和本地Bound current发布、持久会话fence共同验证，大历史预算与完整跨站矩阵仍未验收。",
-        "**NET-01 WebSocket优先与单owner。** 合法完整descriptor+bundle且健康ready时，三类订阅均选WebSocket，稳定阶段同selector的HTTP订阅请求为0；慢握手可有界临时HTTP保活，ready后先释放HTTP consumer再打开对应socket channel。缺广告/不合法descriptor、代理或Upgrade失败、channel拒绝/配额耗尽时在其合法范围降级；连接错误按§8.1精确执行1002/1009立即HTTP并等descriptor变化或显式重试、1008至多一次fresh grant+fresh socket、1001/1012遵守drain及三次无welcome预算。HTTP恢复与WebSocket恢复都不产生双consumer、不重置其它channel cursor、不补发离线Signal；native和浏览器均证明实际路径。",
-        "**NET-02 失效与发现公平性剩余矩阵。** 跨批次20提示只追赶1轮已闭合；仍须在当前实际传输中验证相同position冲突、治理/披露/成员变化、resync/unauthorized/quarantine/control不被内容去重跳过。超过64条可见stream的第65条及后续新增流，在既有30秒发现周期加必要网络/处理时间内可被发现和追赶；健康WebSocket仍保唯一发现兜底，busy流不得饿死其它流。周期发现、控制处理与按需取材分开计数。",
-        "**NET-04 MLS依赖调度与设备复用。** 10个已稳定候选Realm在普通消息/无关cursor重铸时不重复发起10套准入取材；真正设备授权/撤销、成员变化、runtime key替换、KeyPackage暂不可用及pending Welcome/Commit能独立唤醒。一次合法同会话协调轮次内账户设备viewer只取1份，授权/代数变化立即废弃该轮复用。把超过500条、加入/授权事件在501条之后的场景接入实际协调，获取确切所需原件/当前依赖并成功恢复，不再反复取旧第一页，也不每次全历史重放；未知结果不重复Add或重签原意图。看板锁定私有字段的恢复也复用同一账户/Device/会话恢复owner：同卡20次开关或无关Realm epoch不重复并发key-backup列表/解锁，实际新backup/密钥/私有sidecar可独立唤醒；保留受界定的必要发现、Retry-After、失败退避及显式重试，禁止把旧解锁证明当跨会话授权票。定向计数区分初始恢复、真实新材料和重复交互，不能仅证明Space/Strand为0就宣称恢复取材为0。",
-        "**NET-05 联系人共享读取。** 在受控同一新鲜度窗口内同时挂载首页、侧栏、Contacts，只有1个进行中的contacts list读取；后台已成功加载后开侧栏/页面不再无条件重读。联系人写后统一失效并合并回读，显式刷新可强制取新；凭证轮换不单凭token字符串变化重拉展示数据，真实身份/权限变化仍失效。没有已登记且覆盖全部变化的Contact订阅时保留一个有界轮询owner，WebSocket本身不等于有Contact通知；离线/隐藏/持续失败降频，恢复可见后在已声明活性预算内补读。",
-        "**NET-06 viewer/describe复用。** 同一次启动的身份、展示标签、管理员标记共享已获取viewer，展示不阻塞Chat必要历史；安全设备/撤销探测在需要新证据时仍请求，不复用旧grant授权票。连接describe共用合法信任校验结果/进行中任务，创建Realm获取service id/trust_domain不重复describe，WebSocket引擎复用同连接描述。并发首取、失败后重试、服务/账户切换、同DID不同Station、连接信任变化及ABA均无串用；缓存的是有界数据，不是永久权限结论。",
-        "**NET-07 Agent批量/失败局部化。** 固定Realm head且5个Agent仅1个暂失败时，成功4项不会被后续每轮重复读取，最多只重试失败目标；同轮多Agent共享必要bound snapshot，缺行的exact-read仍保留前后cut验证，不把absence当never-written。无相关变化的participation、Contact Profile不重复拉取，同目标并发首次请求合并；HTTP失败也有退避，不能只有成功结果才抑制重复。审批通知先占用exact approval request的in-flight键，store无关写入不重复agent_get；未广告通知能力才运行单个N+1兜底，正常无待审结果逐步降频，仍有明确恢复/发现预算。",
-        "**NET-08 取消与探测。** 默认Strand已被同步补齐、Realm/route切换、会话替换时下一次重试前不再发旧请求，晚到结果不得覆盖新目标；401/403/不可恢复schema/能力错误不走统一20轮重试。身份健康区分临时故障与长期不兼容，退避遵守Retry-After和取消，显式重连/描述变化可恢复；不把本地取消轮询计为网络请求，也不因隐藏页面停掉必要耐久处理。",
-        "**NET-09 真实成本与安全回归。** 固定源/SUT，在native与真实浏览器分别记录三订阅的WS open/HTTP订阅、snapshot、scan及行数/字节、contacts/viewer/describe、Agent读取、重试/取消的前后数量与延迟；首屏、60秒静默、20提示突发、>64流、10Realm、501+历史、换账号/撤权/断线均非空执行。按正常/故障/发现/安全回读分别计数，不能把必要HTTP回读或WebSocket帧数记成重复订阅；实际外部模型/工具调用次数不增加。原五项产品验收仍开放，定向效率成功不能替代它们或0900 full。"
-      ]
-    },
-    {
-      "task": "2026-09-14-0600-trusted-public-push-gateway-registration-handoff.md",
-      "criteria_count": 2,
-      "criteria_sha256": "c5b594d252a1c1464f28d4d84cf1326cd26c0930188384d2795cc79eeffc4c94",
-      "spec_refs": [
-        "arkret/spec/v1/zh/discovery/push-notifications.md"
-      ],
-      "source_refs": [
-        "coland/crates/http/src/routing/interop/push.rs",
-        "floria/src/service/tests/basics.rs",
-        "cotest/crates/push-registration-handoff-runner/src/lib.rs"
-      ],
-      "tests": [
-        {
-          "path": "cotest/crates/push-registration-handoff-runner/src/lib.rs",
-          "symbol": "executes_real_lifecycle",
-          "kind": "live",
-          "covers": "Opt-in PostgreSQL handoff lifecycle; exercise route separation on the production registration path and verify TLS separately."
-        }
-      ],
-      "engineering_checks": [
-        "Compare the private target for the same registered route and separate real gateways on one authenticated device within an epoch."
-      ],
-      "remaining_scenarios": [
-        "按 §2.2 将完整认证 AccountId、真实设备、实际 Gateway／通道及内部 epoch 绑定到既有私有派生过程。保留同元组与窗口的确定性，分别验证换 Gateway、换通道、换账号／设备或 epoch 的对照。Describe 及扩展保持既定披露边界。",
-        "使注册、替换、终局撤销与冷恢复使用同一登记路由。核 active token、high-water、原签 receipt 精确重放及按窗口清理旧映射。实施后把真实 TLS、部分 fanout 与进程重启交给[第三阶段](../impl-tailin/03-federation-and-recovery.md#authority)。"
-      ]
-    },
-    {
-      "task": "2026-09-18-2345c-security-evidence-suites-must-actually-run.md",
-      "criteria_count": 2,
-      "criteria_sha256": "364f6de18e3b38eca3ebb2c276e165042e73fc6864050967a74dcbc6bfa42cac",
-      "spec_refs": [
-        "arkret/spec/v1/zh/conformance/conformance-suite.md"
-      ],
-      "source_refs": [
-        "cotest/src/conformance/named_suite_audit.rs",
-        "coland/crates/http/src/routing/events/sync/websocket.rs"
-      ],
-      "tests": [
-        {
-          "path": "cotest/tests/agent_vectors_production.rs",
-          "symbol": "agent_genesis_cases_cross_real_http_admission_and_preserve_rejected_state",
-          "kind": "live",
-          "covers": "当前20项/10项缺口显式拒绝complete；四pairing reason与合法Event的未登记batch载体零写拒绝"
-        },
-        {
-          "path": "cotest/tests/federation_current_origin_replay_live.rs",
-          "symbol": "held_commit_replay_requires_current_origin_after_peer_auth",
-          "kind": "live",
-          "covers": "当前origin的独立生产重放切片"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "unchanged_peer_basis_replays_the_original_stored_outcome",
-          "kind": "live",
-          "covers": "真实first Stored／重启及完整业务快照"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "canonical_full_body_replays_without_an_optional_http_key",
-          "kind": "live",
-          "covers": "无可选HTTP key的canonical-hash重放"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "changed_basis_reauthorizes_under_current_transport",
-          "kind": "live",
-          "covers": "真实policy变更后capability_denied"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "revoked_key_rejects_before_accessing_a_locked_real_cache",
-          "kind": "live",
-          "covers": "真实PG缓存表锁证明撤钥先于receipt访问"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "concurrent_identical_requests_share_one_durable_first_stored_receipt",
-          "kind": "live",
-          "covers": "并发共享原24小时receipt"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "failed_receipt_insert_rolls_back_the_entire_accepted_replica",
-          "kind": "live",
-          "covers": "真实receipt INSERT故障原子回滚"
-        },
-        {
-          "path": "cotest/tests/federation_first_stored_replay_live.rs",
-          "symbol": "ordered_items_keep_original_outcomes_after_their_final_policy_cut",
-          "kind": "live",
-          "covers": "两项post-policy cut原逐项结果"
-        },
-        {
-          "path": "cotest/tests/federation_idempotency_production.rs",
-          "symbol": "canonical_federation_cases_use_real_ingress_and_current_origin_binding",
-          "kind": "live",
-          "covers": "正式生产子集4/5；binding移除仍缺，complete显式拒绝"
-        },
-        {
-          "path": "cotest/tests/agent_pairing_expiry_live.rs",
-          "symbol": "canonical_pairing_failure_reasons_cross_the_real_gate_without_business_writes",
-          "kind": "live",
-          "covers": "规范短TTL真实续配/到期、controller proof及DID mismatch、真实deactivation；四登记reason和完整状态零副作用"
-        },
-        {
-          "path": "cotest/tests/agent_coauth_session_live.rs",
-          "symbol": "agent_session_proofs_replay_and_lifecycle_use_real_coauth_and_station",
-          "kind": "live",
-          "covers": "真实Coauth注册/OIDC/founding/配对自动同步；签发精确重放、九类真实拒绝及完整grant ledger零变化"
-        },
-        {
-          "path": "cotest/tests/agent_repairing_live.rs",
-          "symbol": "exact_supersedes_and_replacement_handles_cross_real_station_admission",
-          "kind": "live",
-          "covers": "真实 Station/PG 重新配对八项合取；启动 AA 为显式 mock，独立于真实 Coauth 签发证明"
-        },
-        {
-          "path": "cotest/tests/agent_scope_privacy_live.rs",
-          "symbol": "private_scope_disclosure_and_public_history_cross_real_station",
-          "kind": "live",
-          "covers": "实际公开 WebVH history、SDK controller 披露验签/单次 intent 消费与全量拒绝零写；显式不保存披露 producer 的实际数据库无原始披露"
-        },
-        {
-          "path": "cotest/tests/agent_pcr_profile_live.rs",
-          "symbol": "controller_signed_agent_profile_uses_its_own_pcr",
-          "kind": "live",
-          "covers": "真实 Station/PG 独立 Agent PCR 八项合取；controller 原签 Profile 创建/更新、精确重试、资源/purpose/delegation 拒绝与完整业务状态零变化；显式 mock AA 启动"
-        },
-        {
-          "path": "cotest/tests/agent_runtime_binding_live.rs",
-          "symbol": "pending_runtime_binding_uses_actual_native_keys_and_station_admission",
-          "kind": "live",
-          "covers": "真实 Savfox 平台密钥与独立进程/channel 持久化、实际通知和控制者投影；SDK PoP、持久完整批准摘要、丢钥停机/续配、十三项合取与拒绝零写；显式 mock AA 启动"
-        },
-        {
-          "path": "cotest/src/conformance/named_suite_audit.rs",
-          "symbol": "named_preflight_inventory_rejects_unacknowledged_additions_and_removals",
-          "kind": "engineering",
-          "covers": "Preflight consistency between canonical registered suites, runners and the recorded gap set."
-        }
-      ],
-      "engineering_checks": [],
-      "remaining_scenarios": [
-        "按当前 fixture、正式登记和实际 runner 重算未接线集合，处理 30／32 漂移。检查原草稿五组 57 分支的现行适用性，补真实执行、判定点与 required_case_refs，涵盖 Agent／Account 响应及 bootstrap 的实际消费。",
-        "分别结算内部具名审计和每份声明的适用范围。使用 SDK 的正式签发／验证工具，将逐条用例和可接受证据、来源版本、产物摘要、issuer、签名密钥和签名原像绑定；保留缺项、重复项、错误绑定和不适用理由的拒绝验证。"
-      ]
-    },
-    {
-      "task": "2026-10-15-2312-content-delivery-phase-boundaries.md",
-      "criteria_count": 5,
-      "criteria_sha256": "a5f8516d8d0f7e055d9c1515fea846b055f022c2dd0ca81ccea19db451e5d152",
-      "spec_refs": [],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/2026-10-15-2312-content-delivery-phase-boundaries.md",
-        "coland/Cargo.toml",
-        "coland/crates/storage-postgres/src/account_content_delivery/hosted_project.rs",
-        "coland/crates/http/src/result.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Measure the queries and held guards on one delivery path and preserve the final authorization check through actual byte delivery."
-      ],
-      "remaining_scenarios": [
-        "**CD-S1 行为清单。** 列出实际入口、调用链、事实来源、锁序、事务边界、响应/拒绝分类及当前默认栈首红；分清已有功能缺陷和本次等价结构变更。",
-        "**CD-S2 唯一编排。** 若盘点证明有独立重复，将已确认重复的同cut取材合并至一个真实caller使用的有类型组件；未知/缺材料失败关闭，未引入万能JSON上下文、跨请求授权cache或第二writer；迁移的旧函数、导出及专属无用测试一并删除。",
-        "**CD-S3 交付等价。** 合法Human/Agent读取以及controller撤权、membership变化、过期、会话替换、输出替换、取消、连接错误均保持现行合同；撤权与交付竞态、空输出和异常退出无泄漏、无guard/连接遗留。",
-        "**CD-S4 成本与默认栈。** 对同一输入记录重构前后查询次数、future尺寸、锁持有与默认栈运行结果；本任务新增嵌套无栈溢出，不以增大测试栈或省略门禁验收。已存在的业务首红交原唯一owner，未闭合前不能声称对应路径通过。",
-        "**CD-S5 统一收尾。** 受影响库/HTTP与真实PG回归在最终源码运行；复核差异仅为内部编排，wire/签名原像/错误码/授权时效不变，旧副本零真实caller后清理归档。"
-      ]
-    },
-    {
-      "task": "2026-10-22-2129-local-ci-repair.md",
-      "criteria_count": 3,
-      "criteria_sha256": "549d9a9687ba435feba3e82a11eb1370b2a2d1d3c6b20d6fdd535d766f35f0a0",
-      "spec_refs": [],
-      "source_refs": [
-        "coland/Cargo.toml",
-        "coland/deny.toml",
-        "arkret-work/reports/acceptance/2026-11-27-circle-removal-and-protocol-simplification.md",
-        "inkson/tests/contract/actor-profile-unavailable.spec.ts",
-        "inkson/tests/contract/backup-unlock-unavailable.spec.ts",
-        "inkson/justfile"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Separate current build and browser failures from provider review and platform restrictions, retaining the original run identity and scope."
-      ],
-      "remaining_scenarios": [
-        "在当前源复验备份解锁与资料页的具名失败并归因；修正有问题的产品或夹具。用正式 just test-wasm 入口验证两个目标、渲染特性、runner 与浏览器结果。",
-        "逐仓以当前 main 的首个有效失败诊断 CI、Coland 的 Docker／HTTP 及 Cotest 原生、文档与集成分片。保留现行工作流的分片、真实 10000 历史、MLS、SLO 与来源要求；逐项对照旧 235／31／8 分片记录。0328 的历史 CI 对账在此复用。第十四轮单站 60 个业务失败中，45 个停在已修看板定位器；针对其余失败逐个对照首个错误（勿扰、联系人侧栏、加密附件、跨站会话、Agent 授权等），复现后修正或交回对应生产任务。[运行记录](../../reports/acceptance/2026-11-27-circle-removal-and-protocol-simplification.md)",
-        "账单／支出限制修复后复验受影响的协调仓工作流。Coauth 的真实 OIDC/FAPI 证据继续区分 PAR、授权响应 iss、OAuth DPoP 和五项人工 REVIEW。已明确延期的 mTLS、31 项原生证明及保留的 admin／RFD 红项按原裁决记录。"
-      ]
-    },
-    {
       "task": "2026-11-08-1156-recoverable-content-production.md",
-      "criteria_count": 12,
-      "criteria_sha256": "895da78204bef5097bfb488daaf02a60485929e34d02b48d9d2096462dbbc0ba",
+      "criteria_count": 10,
+      "criteria_sha256": "515f2051a1a0a80317e388e7d5d0e7ab1a3b7d687ccfe84d9527d776edf178dd",
       "spec_refs": [
         "arkret/spec/v1/zh/crypto-media/content-history.md"
       ],
       "source_refs": [
-        "arkret-work/tasks/impl-active/2026-11-08-1156-recoverable-content-production.md",
         "cotest/src/scenarios/human_device_producer_live.rs",
         "arkret-rust-sdk/crates/models-crypto/src/content_history.rs",
         "inkson/src/mls/account_recovery/content_roots.rs",
@@ -317,168 +33,271 @@
         "Exercise the transition from a pending recovery with an unresolved claim to one complete private prepared inventory, then verify recovery and old-device fencing."
       ],
       "remaining_scenarios": [
-        "先交付 0759 的准备结果。以 generation CAS、替换设备授权和会话消费的同一原子事务隔离旧设备、会话、队列与 KeyPackage。对账未决领取并阻止并发新增成员遗漏，从完整 join／Add／consume／claim／outgoing intent 账本冻结含空群、PCR、Realm、Sidecar、Direct 的全序库存。私密库存 Blob 在准备时受访问控制；能从原生记录读回 prepared 及准确引用。跨站中断可续，逐 scope 收尾与原库存一致。",
-        "正文／blob分别消费正式root／KDF／原作者端点域／key commitment／AAD KAT，32-byte fresh salt意图先耐久；exact retry原件不变，epoch／正文变化另取salt，同派生域不能绑定不同内容。真实原Event ID／producer proof／accepted Commit逐项验证，历史不重签成替代归档。",
-        "root作为现有secret_storage typed item、公开root索引与原签protection精确匹配；原件、blob、根包、coverage原子耐久，失败零接纳；PCR从genesis无损保管全部原件与证明。分页完整性独立核最新可信cut，拒绝缺条、重复、错scope／basis、少根、旧前缀及回滚。 固定256条coverage页且仅末页可短，根块仅default backup-HPKE、单独aead.enc；最后充分根包不可普通删除，recipient轮换先完整重封装并保存原根替代映射。",
-        "`ak.mls.history_grant`经现有Event提交／读取交付，准确选择原正文或附件；发送与领取均核current权限。部分／开放epoch仅DEK，完整封闭且全获权epoch才可整根。撤销、过期、错recipient／HPKE key、跨scope拒绝；新成员真实解开全部获权原件才history-ready。 先由exact recipient自签accepted history_request；grant逐字绑定request、HPKE enc||ct||tag及header，拒绝任意公钥／非canonical／低阶DH。 按正式2222从原Event／已认证解密视图定位正文、metadata及附件；单项附件DEK直接验commitment及原AAD，不要求R、不再次根KDF，父正文key独立获权，缺descriptor／父key保持未完成。",
-        "首次启用校验同一24词派生recovery-proof与backup HPKE公钥，空BIP39附加passphrase、accepted充分policy，不要求另一文件、旧端secret或在线批准者；空本地状态恢复个人原PCR全历史。恢复旧视图不安装旧授权为current，不借first-device unsupported active-series分支。 换代后按current-device content_history原签意图及fresh≤300秒challenge逐对象读旧根；identity session完成／过期后可续传，不受普通64对象桶截断，旧端不复活。",
-        "仍有参与资格的scope，External Commit仅原joined Actor的已接纳replacement沿exact base进入，验证recovery_binding与库存；每个winning Commit保存external_pub GroupInfo及同epoch tree。真实Remove全部旧leaf、保留其他Actor，期间全部发送者受业务屏障；同base只一winner。 origin先签exact端点／method／授权／Event／base／库存及完整native service来源，governor后定committed_at及fact摘要；self禁止自报source，peer与本地治理均缺来源零接纳。",
-        "recovery roster保留原Commit／covering StreamCommit／native历史producer fact，独立own Station验证后投影digest-bound公钥，客户端再核原签和RFC path／replacement key；Agent不伪装Device/Service，不伪造Add claim，不公开controller私有scope或PCR历史，不以current DID／治理manifest替代原来源。 Genesis/Add/recovery唯一全序，Add保留原双签；own Station独立核origin原签／native历史及最终fact字段衔接，客户端核真实NewMemberCommit path、无MemberMAC分支及两种wrapper共同2MiB／8条最长前缀预算。",
-        "Agent历史保管有controller明确原签history_custody批准，备份主体Agent，cross-subject custodian policy及recipient引用准确；可信controller客户端解封后只向批准的新runtime密封Agent材料，24词／backup私钥／Human其它scope永不进入runtime。按原生supersedes授权集合替换，不套Human generation，不另provision身份。 custody required在immutable provision，Agent PCR首个依赖加密profile前完成首根耐久；runtime原生上传、不伪造Device，controller独享active pointer。既有list/challenge/unlock及scan/get/Blob必须按专用current_agent_history_custodian逐主体反枚举，另一controller／Human PCR／foreign scope均拒绝。",
-        "含任何新根的新备份块取fresh block key；所有recipient／压实／active-series分支对旧端隔离，不能用旧account secret／旧SSK解新块。旧端缓存旧历史不可抹除，但旧MLS私态、旧根、旧日常key均不能读收尾后新内容／新备份。",
-        "产品分别显示身份恢复、历史恢复及全scope安全收尾；服务receipt中的ready不是客户端解密证据。客户端逐件核全部原历史、全库存winning结果并持久化；重启／硬刷新／重登仍可读写，全部成立才最终完成。缺材料或不可达保持pending／明确故障，不静默新Account／PCR。 预签RecoveryReceipt不追加动态状态；新端在原PCR自签独立pending／ready检查点，不能由controller冒签runtime，pending禁止假cleanup；完整解密及scope结果已在客户端验证且重启可续才ready。",
-        "Cotest清空全部旧本地私态，用真实24词＋服务器备份、原生DID／registration／accepted authority完成Human及Agent端到端；覆盖授权新成员、since_join负例、同Actor多端、错来源／key／head、缺块／回滚、旧端晚到／撤销／并发、空群库存、中间epoch写入、跨站断连、压实块旁路、每步崩溃及WASM。保留旧端离线快照分别验证新消息和新备份负例。 新增当前custodian跨主体原件正例、wrong subject／custody／撤权反例、first-root失败零依赖写入、source过期／错原origin／错fact／晚到旧端，以及identity completed后逐对象断点续传和超过256条coverage。",
-        "各仓定向／完整门禁、nightly fmt、严格Clippy、SDK schema同步与真实业务回归通过；明确记录实际源码与SUT，提交推送归档，不以旧62项PoC替代新验收。"
+        "`1924` 两阶段群名册恢复与本人 PCR 断点续验：实现并验证两阶段名册加载、大原件分页（字节分页与精确游标）及中断后续验不丢包、不重复。",
+        "`0953` Welcome 队列故障隔离与 `0712` 跨站交付门：补齐 Human/Agent 本地交付门、暂缓恢复、精确累计 ACK，并验证单条故障不阻塞后续队列投递。",
+        "`0759` / `0449` / `0500` 失权群与纯排除收尾：用仍有资格的清单项验证拒绝路径，并以真实失权群验证本站收尾、纯排除与新旧成员边界。",
+        "Agent 换端恢复与缺材料 UI 提示：验证 Agent 重配对后的原件与根包读取，以及客户端在恢复材料缺失或部分附件不可解时的明确降级与 UI 提示。",
+        "`1022` 老群名册冷启动成本核对：对比优化前后冷启动拉取开销，确认符合预期后收口。",
+        "[2216](../spec-done/2026-12-14-2216-protocol-sync-cleanup-decisions.md)　按第 2、9 项验证本人恢复、Sidecar 寄存原签、跨账号普通附件拒绝和缺原件／根／附件分流。收窄库存参数前核对当前树及历史授权，篡改原件不得通过。",
+        "[0605](../spec-done/2026-12-15-0605-reaction-routing-target-and-plaintext.md)、[0606](../spec-done/2026-12-15-0606-encrypted-envelope-encoding-evidence.md)、[0608](../spec-done/2026-12-15-0608-persistent-content-vs-mls-application.md)、[0613](../spec-done/2026-12-15-0613-reaction-self-remove-across-routing-windows.md)（`arkret@fbc7f8f23`）　统一加密 Reaction 的 `MessageId` 路由目标与闭合解密明文对象、五字段加密信封元数据摘要与历史 AAD、持久内容与 Space 元数据的 `ak.encryption.epoch_content_aead.v1`（`purpose=\"event_body\"`），以及 `ak.reaction.remove` 跨窗口／换周期精确本人撤回三分支合同。",
+        "以独立挂载的真实账号站和 gate 完成批准、新端装配与恢复签发。复测换会话、撤权、丢包重试，以及缺独立方法历史时仍能凭冻结 R 请求完成签发。",
+        "跨站联测 G1 领取、G2 首核、G3 离线重放和同名换钥。普通端与受管端均核原签，覆盖交接边界与缺件拒绝。重启后核混批拒绝、库存、投影及历史一致。",
+        "按[复审终裁](../../reports/engineering/2026-12-15-1436-protocol-security-simplification-decisions.md)第 2 节验证 Human 与 Agent 续读链精确 ACK。覆盖暂缓空洞、恢复重排、并发分支、上限退出和中途落盘失败。仅确认同一授权的耐久前缀，区分已耐久重复与冲突，保留独立核销重试。"
       ]
     },
     {
-      "task": "2026-11-14-2133-protocol-rationality-production-sync.md",
-      "criteria_count": 5,
-      "criteria_sha256": "80aba6eb263df70809c84bea999c384ac88d40ee01a7eb0f25880b4ea63e7e47",
-      "spec_refs": [],
+      "task": "2026-12-13-2215-protocol-downstream-calls-and-media.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/crypto-media/call-state.md"
+      ],
       "source_refs": [
-        "arkret-work/tasks/impl-active/2026-11-14-2133-protocol-rationality-production-sync.md",
-        "cotest/src/scenarios/native_operation_contracts.rs",
-        "cotest/src/scenarios/reaction_mls_http_live.rs",
-        "cotest/src/scenarios/call_recording_live.rs",
-        "arkret-rust-sdk/crates/models-identity/src/session_credential.rs",
-        "cotest/e2e/tests/joint/agent-savfox-split-live.spec.ts",
-        "arkret-rust-sdk/crates/http-client/src/own_station_results.rs",
-        "coland/crates/http/src/routing/identity/key_backup/listing.rs",
-        "arkret-rust-sdk/crates/http-client/src/endpoints/mls.rs",
-        "coland/crates/storage-postgres/src/agent_management_admission.rs",
-        "cotest/tests/call_recording_live.rs",
-        "coland/crates/http/src/routing/identity/key_backup/unlock.rs",
-        "coland/crates/http/src/routing/identity/key_backup/delete.rs",
-        "cotest/crates/inkson-client-tests/tests/snapshot_busy_cut_live.rs",
-        "coland/crates/storage-postgres/src/capability_grant_current_states.rs",
-        "arkret-rust-sdk/crates/policy/src/grant_authority/admission/tests.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/issue.rs",
-        "coauth/crates/backend/src/handlers/arkret/session_grant/refresh.rs",
-        "coland/crates/server/tests/recovery_atomic_unit.rs",
-        "cotest/tests/recovery_transaction_faults.rs",
-        "cotest/tests/reaction_mls_http_live.rs",
-        "coland/crates/storage-postgres/src/agent_root_backup.rs",
-        "coland/crates/storage-postgres/src/agent_root_backup/controller.rs"
+        "cadra/src/delivery/worker.rs"
       ],
       "tests": [
         {
-          "path": "cotest/tests/native_operation_contracts.rs",
-          "symbol": "account_device_sessions_preserve_issuer_originals_and_real_consumer",
-          "kind": "live",
-          "covers": "2042 opaque issuer/holder/refresh evidence entry; actual execution is separately required."
-        },
-        {
-          "path": "cotest/tests/native_operation_contracts.rs",
-          "symbol": "account_private_storage_retains_encryption_and_durable_effects",
-          "kind": "live",
-          "covers": "2034 exact challenge/private storage and C03 composition entry; no executed credit here."
-        },
-        {
-          "path": "cotest/tests/recovery_transaction_faults.rs",
-          "symbol": "recovery_native_kill_after_commit_before_observation_restores_exact_c_and_two_commits",
-          "kind": "live",
-          "covers": "2043 true native lost-response/crash recovery entry; ignored execution remains mandatory."
-        },
-        {
-          "path": "cotest/tests/call_recording_live.rs",
-          "symbol": "account_call_recording_native_stream_cipher_and_receiver_integrity",
-          "kind": "live",
-          "covers": "2032/C02 native recording source/codec/receiver path, not a pure artifact model."
-        },
-        {
-          "path": "cotest/tests/reaction_mls_http_live.rs",
-          "symbol": "large_active_reaction_shape_obeys_whole_snapshot_http_budget",
-          "kind": "live",
-          "covers": "2045/M10 active shape at real whole HTTP capacity; explicit ignored case remains unexecuted."
-        },
-        {
-          "path": "cotest/crates/inkson-client-tests/tests/snapshot_busy_cut_live.rs",
-          "symbol": "actual_frozen_account_pages_resume_after_owned_client_kill",
-          "kind": "live",
-          "covers": "2036 real client frozen continuation/durable checkpoint entry, no compile-to-runtime inference."
-        },
-        {
-          "path": "cotest/tests/agent_pcr_profile_live.rs",
-          "symbol": "issued_agent_can_upload_only_its_own_pcr_roots_until_key_revocation",
-          "kind": "live",
-          "covers": "1017 Agent PCR root upload using an issued native session, retained running-key proof and unchanged backup tables after refused writes."
-        },
-        {
-          "path": "cotest/tests/agent_content_sidecar_live.rs",
-          "symbol": "effective_agent_first_sidecar_message_survives_restart_loss_and_revocation",
-          "kind": "live",
-          "covers": "First Agent-authored message of a vacant Sidecar epoch, lost backup and message acknowledgements, exact concurrent retries, cold Station and crypto worker recovery, refusal after withdrawal and independent owner-device decryption."
-        },
-        {
-          "path": "cotest/tests/agent_content_sidecar_live.rs",
-          "symbol": "offline_project_home_sidecar_creation_and_recovery",
-          "kind": "live",
-          "covers": "Controller-first private question, Agent reply and new-device recovery while the project Station is offline."
-        },
-        {
-          "path": "cotest/tests/agent_content_sidecar_live.rs",
-          "symbol": "cross_station_project_history_withdrawal_and_rejoin",
-          "kind": "live",
-          "covers": "Project history delivery is blocked after revocation and a prior snapshot is rejected after rejoin."
+          "path": "cadra/tests/recording_spool.rs",
+          "symbol": "writer_stops_on_revocation_rotation_expiry_or_wrong_track",
+          "kind": "contract",
+          "covers": "Recording lease, MLS rotation and track isolation"
         }
       ],
       "engineering_checks": [
-        "Verify Agent PCR §8.2 root publication using the bound Agent session. Verify self and peer recovery cleanup with the real prepared inventory from 1156."
+        "Run cotest/scripts/run-cadra-upload.py with isolated stations, LiveKit and supervisor."
       ],
+      "criteria_count": 8,
+      "criteria_sha256": "1158701185ffe55017e7367ed1cceee9e72cf91b9e088737ef17870c528080d4",
       "remaining_scenarios": [
-        "0759 收尾。以 1156 的真实准备结果分别走 self 与 peer，验证独立 H/G 身份、正确来源成功、错误来源拒绝、超时后重试不重复使旧端失效；服务对外广告与可执行入口一致。",
-        "G03／2032 用真实产品录制入口验证媒体字节进入已登记 STREAM 编码、获准方可读以及停止／撤权后的写入限制。G04 在主时间线验证已证身份提及和缺来源的降级展示，绑定账号保持准确。",
-        "按下方八组具名验收条件对照实际消费者、已有运行和缺失证据。覆盖并发、拒绝、崩溃恢复与权限变化；2045-M09 已有本次规模实测。逐组结算当前组合的剩项。",
-        "核对独立 Coland／Coauth 及数据库部署，完成作者、读取端、SDK、浏览器／WASM 的受影响验证。按原范围分别核对实际恢复、擦除、组织与合资格交接及原生组合；冻结或须另行安排的范围保持原裁决。",
-        "最终版本固定各仓提交、兼容组合与正式构建。复用[第五阶段](../impl-tailin/05-release-and-deployment.md)的无筛选联合结果及相应发布验收，记录未执行项与来源。"
+        "非 Applet 媒体 Service 原签 fact 写入：按 [1444 媒体执行合同](../spec-done/2026-12-11-1444-media-backend-execution-contract.md) 完成真实媒体后端原签 fact 提交、权限边界与错误拒绝联验。",
+        "通话录制与转写加密 Blob 闭环：生产接线未完成：Garth 片段加密函数无录制生产调用；当前未找到从真实捕获到加密上传再到原生产者签发 ready 的链路。用户选定独立实现 `Cadra`：[长期职责与首个验收切面](../../reports/engineering/2026-12-18-0905-cadra-service-ownership.md)。当前第一失败边界是经真实授权的同一服务执行边界不能交付可证明的 Egress 音轨；禁止让任何普通 SFU、Coland 或 Inkson 播放适配器自行转授。Cadra 独立于 Coland 并承担原签生产者职责。段密钥认证交付合同见 [0825](../spec-done/2026-12-18-0825-independent-media-service-recording-key-handoff.md)，严格门禁已通过。真实上传须按 [0907 独立生产者上传身份缺口](../spec-done/2026-12-18-0907-cadra-recording-blob-producer-auth.md) 方案 A 接线，禁止借用用户或 Applet 会话。随后验证真实密文、撤权及按 1036 §3 / 1307 §9 的授权恢复。",
+        "多人通话精确移除目标与录制 UI：按 `0332` 验证多人通话精确移除单目标不误伤同账号其他设备，并在 Inkson 补齐并验证 `G03/2032` 录制状态与控制 UI。",
+        "Inkson 通话面板换钥恢复：验证客户端面板在成员变动或重连后经正式同步完成换钥恢复，无本地陈旧密钥残留。",
+        "[2248](../spec-done/2026-12-14-2248-media-decryption-call-mls-bootstrap-and-scope.md)　验证首腿主动意图、同主体错端、并发入册与未创世禁发媒体。父域和通话换钥屏障分别核验，覆盖刷新、失权和跨通话采集零写入。",
+        "[0046](../spec-done/2026-12-15-0046-rtc-frame-key-context-schema-and-fixture-drift.md)（`arkret@d36f07cf8`）　同步 `arkret-rust-sdk/crates/crypto/src/sframe.rs`（`uint64_decimal` `epoch_id`、强类型 `RtcParticipantId` 与封闭反序列化）、`inkson/src/media/rtc.rs` 与 `cotest/src/conformance/media_binding.rs` 双分支 RFC 9420 `MLS-Exporter` KAT 及三字段载体／九字段签名核验。",
+        "[0553](../spec-done/2026-12-15-0553-conformance-profile-recording-exporter-context-drift.md)（`arkret@fbc7f8f23`）　同步媒体服务绑定 Profile 录制密钥导出双分支上下文（服务 6 项／端侧 7 项，`scope_ref` + `uint64_decimal` `epoch_id`）及生产者资格核验。",
+        "[0031 Human 固定原站 Consent](../spec-done/2026-12-16-0031-human-self-consent-current-proof.md)：正式协议和 SDK 已闭合；Coland、Garth、Inkson 和 Cotest 已同步，相关组件检查及编译通过，仍待真实 Human/Organization/peer 同链验收。先用已接纳的 Human 创世及原站、注册 PCR 和当前授权把分支定死，验最小无签选择、组织零代仍验签、所有 peer 仍验签、会话/端点切换以及撤权后的读取拒绝。不得按回包形状或请求用途猜分支，不得减弱请求绑定、head 或时窗。参见 [现场阶段记录](../../reports/engineering/2026-12-17-1454-windows-uaa-acceptance-checkpoint.md)。"
       ]
     },
     {
-      "task": "applet-installation-audit.md",
-      "criteria_count": 4,
-      "criteria_sha256": "2be2477bf337d23172cda962452621831dbda025b8f371923927c99af90765ec",
-      "spec_refs": [],
-      "source_refs": [
-        "arkret-work/tasks/impl-active/applet-installation-audit.md",
-        "coland/Cargo.toml",
-        "inkson/Cargo.toml",
-        "inkson/src/views/applets.rs"
-      ],
-      "tests": [],
-      "engineering_checks": [
-        "Trace installation scope, accepted grants and revoke outcomes through the Inkson Applet UI."
-      ],
-      "remaining_scenarios": [
-        "AC-C1：按精确 applet_id／service_id／effective_scope 展示安装记录、请求 scopes 与实际 accepted grants 的差异，跨 Realm 不串用范围、身份或结果。",
-        "AC-C2：revoke preview／outcome 显示真实范围、capability refs、受影响主体及部分完成／失败／待恢复；重试和刷新后从 accepted 结果恢复，不能统一显示成功。",
-        "AC-C3：审计展示可追溯的原 Event 与 grant／revoke 明细、仅由正式来源可证明的 Bot／Ghost 管理及注册状态；材料缺失明确不可确认；widget 只显示允许公开的 ref、scope 与失效状态，不展示 secret token，不强制无 policy 安装制造 widget_policy_ref。",
-        "AC-C4：实际安装／撤销／拒绝／恢复入口的浏览器验证覆盖跨 scope 隔离、原件来源与状态刷新，复用现有 SDK validator，未证材料明确不可确认。"
-      ]
-    },
-    {
-      "task": "bridges-provider-live-verification.md",
-      "criteria_count": 4,
-      "criteria_sha256": "99050e86be599a644c3967f577c88b382ca96a58d64f524366bab9f711a77c7f",
+      "task": "2026-12-13-2216-protocol-downstream-agent-and-sidecar.md",
       "spec_refs": [
-        "arkret/spec/v1/zh/sync/signal.md"
+        "arkret/spec/v1/zh/authz/owned-agent-authority.md"
       ],
       "source_refs": [
-        "arkret-work/tasks/impl-active/bridges-provider-live-verification.md",
-        "bridges/Cargo.toml",
-        "bridges/crates/teams/src/teams.rs",
-        "bridges/crates/line/src/line.rs",
-        "bridges/crates/messaging/src/media.rs"
+        "arkret-rust-sdk/crates/schema/src/agent_runtime_scope.rs"
       ],
-      "tests": [],
+      "tests": [
+        {
+          "path": "cotest/src/conformance/agent_runtime_scope.rs",
+          "symbol": "accepted_key_floor_precedes_session_floor",
+          "kind": "contract",
+          "covers": "Authorization and session scope precedence"
+        }
+      ],
       "engineering_checks": [
-        "Follow signed provider inputs and actual adapter outputs; verify real Teams deletion, external media and authorized LINE typing separately."
+        "Verify fresh signatures, endpoint replacement and revoked sessions on the live Agent and Sidecar paths."
       ],
+      "criteria_count": 10,
+      "criteria_sha256": "9a73e03f40a2a376b83f754324078b13c85d69002c288ae60c2f318d5d1f7567",
       "remaining_scenarios": [
-        "逐个目标平台核对实际适配器、外部地点查询、受管安装身份、SDK 提交及不支持时的反馈，复用 0847 已交付的安装链。",
-        "provider contract 验证签名、分页、429/retry、媒体超限；至少一条真实 provider 媒体下载 smoke 留非 mock 证据（BR-001）。",
-        "Teams delete 双向 live 可观测：现有入站 messageDelete mapper 与出站 DELETE 逐项验认证、目标绑定、失败重试及用户结果（BR-002）。",
-        "LINE loading indicator 在合法 encrypted Signal 解密与 typed dispatch 边界内调用真实 chat/loading/start；记录当前 adapter 是否具备此链，encrypted-only 外层不得读旧明文 kind/payload。"
+        "`0940` 自有 Agent 公钥直签授权 UI：在 Inkson 补齐自有 Agent 公钥直签授权交互界面，并完成与 Coauth/Coland/Savfox 的端到端授权、撤销与拒绝联测。",
+        "`0941` 托管模型残留清理：核查并清除全仓残留的 `history_custody`、`current_agent_history_custodian` 与旧托管分支及测试。",
+        "Sidecar Realm 创世与本地发送联验：按 `1428`、`0751`、`1532` 验证真实 S/M 私人创世、本地发送意图确认、明文 Sidecar 在途绑定与独用恢复。",
+        "Sidecar 跨端/Savfox 权限与历史边界：按 `1307 §§3–8`、`0355`、`0408` 验证受众摘要、撤权后零字节交付及新设备读回一致。联验阶段运行 Cotest `agent_content_sidecar_live` 的主人和有效运行端场景，覆盖首次连接、重连、空窗更新及撤权。检查实际验签、流归属与序号连续性。",
+        "[2216](../spec-done/2026-12-14-2216-protocol-sync-cleanup-decisions.md)　按第 1、2、5 项核验三态回执、直签授权、消除配对句柄与普通历史代领。删除 Savfox 人类通知增量入口及专用测试，验证运行端队列授权与撤销。",
+        "[0049](../spec-done/2026-12-15-0049-did-ongoing-governance-retired-agent-role-residue.md)、[0453](../spec-done/2026-12-15-0453-contact-agent-producer-history.md)、[0454](../spec-done/2026-12-15-0454-agent-birth-scope-evidence.md)（`arkret@d36f07cf8`）　收敛 `ongoing_governance` 仅限已登记五项组织／服务操作；同步 SDK 与 Coland Contact 自有 Agent 历史验签（`did:key` 出生身份投影 + 源站确切 Event 签名确认，移除 `did:webvh` Agent DID 历史读取并禁止出生钥替代运行钥）；同步 `cotest` 出生范围隐私与当前运行钥上界验证。",
+        "[0552](../spec-done/2026-12-15-0552-agent-did-document-service-entry-registry-residue.md)、[0610](../spec-done/2026-12-15-0610-agent-provisioning-discovery-pairing.md)、[0611](../spec-done/2026-12-15-0611-agent-participation-revision-roundtrip.md)（`arkret@fbc7f8f23`）　清理退役的自有 Agent 公开 DID 服务项与 `did:webvh` 运行端锁点；同步启动声明检查与按角色查询要求；统一 `ak.agent.participation.set` 载荷、写入回执与读取视图的十进制字符串 CAS 修订及 `i64::MAX` 耗尽边界。",
+        "以 Inkson 与 Savfox 联测零缓存导入至首次签名、KeyPackage 发布、刷新与核销。覆盖换站、换授权、暂停恢复和中途撤权，复核三个角色各自允许的证据。",
+        "正式规范同步后，统一 SDK、key-pair、首次验签、配对完成、加密留存及 Cotest 构造。覆盖多项、镜像、错绑定、旧控制者、到期及并发单次消费。见[终裁全文](../../reports/engineering/2026-12-17-0806-security-simplification-adjudication.md)。",
+        "按 [1243](../spec-done/2026-12-18-1243-schema-unsatisfiable-key-state-and-cross-artifact-drift.md) 完成本领域缺失的下游门禁。KeyState、Sidecar 锚点与共用 Schema；通用 DTO 由 2219 协同。 见 [1411](../../reports/engineering/2026-12-18-1411-spec-open-1241-1245-implementation.md)。"
+      ]
+    },
+    {
+      "task": "2026-12-13-2217-protocol-downstream-ghost-and-bot.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/extensions/applet-integration.md"
+      ],
+      "source_refs": [
+        "bridges/crates/messaging/src/ghost.rs"
+      ],
+      "tests": [
+        {
+          "path": "bridges/crates/messaging/src/ghost.rs",
+          "symbol": "missing_authoring_provider_fails_closed",
+          "kind": "contract",
+          "covers": "Ghost authoring without a provider"
+        }
+      ],
+      "engineering_checks": [
+        "Exercise Ghost and Bot authorization on a real gateway with the provider present and revoked."
+      ],
+      "criteria_count": 5,
+      "criteria_sha256": "5baad96d09ffbbc2011c623b0e6f8b4c3816ffa8ef7fb9cb72355b298efc42a6",
+      "remaining_scenarios": [
+        "Ghost 无密钥主体与共用网关叶：按 `0957`、`0959`、`0752`、`0755` 验证 Ghost 主体加入、发言、权限撤回及共用网关叶在双站与客户端的表现。",
+        "Bridge 显式授权反查：按 `0931`、`1533`、`1556` 验证 Bridges 在显式授权下的反查路径、越权拒绝与撤销生效。",
+        "Bot 预览错误优先级与重试：按 `0307`、`0958` 验证 Bot 预览接口的规范错误码优先级、退避重试与客户端展示。",
+        "共享入口签名证据：按 `1853` 验证共享入口签名证据的生成、校验与伪造拒绝路径。",
+        "[2249](../spec-done/2026-12-14-2249-bot-schema-external-ref-and-ghost-bundle-misclassification.md)、[2209](../spec-done/2026-12-14-2209-media-membership-and-conformance-decisions.md)　分离 Bot 签名和 Ghost 原签创建，核验包声明与路由一致。按 2209 D1-7 补齐 SDK 成员载荷、作用域和 cleanup 校验，验证 Bridges 保留摘要绑定目标及坏草稿拒绝。"
+      ]
+    },
+    {
+      "task": "2026-12-13-2218-coland-coauth-deployment-and-security-hardening.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/sync/federation.md"
+      ],
+      "source_refs": [
+        "coland/crates/http/src/routing/federation/outbox.rs"
+      ],
+      "tests": [
+        {
+          "path": "coland/crates/http/src/routing/federation/outbox.rs",
+          "symbol": "peer_retry_after_header_and_body_are_honoured",
+          "kind": "engineering",
+          "covers": "Station lease and backoff boundaries"
+        }
+      ],
+      "engineering_checks": [
+        "Run Coland environment documentation check and validate both server deployments with real secrets mounted privately."
+      ],
+      "criteria_count": 7,
+      "criteria_sha256": "09b804d4def204bffc81d3887614ab813ec38948a520677794bdf9aae2c5a3b9",
+      "remaining_scenarios": [
+        "Coland 镜像构建与 Kubernetes 清单修复：补齐 Gitea ARM64 构建缺失上下文；修正 Helm/K8s 清单中的错误镜像名、补齐 `COLAND_TRUST_DOMAIN` 与 NetworkPolicy DNS 出站规则，并在真实集群验证 Pod 启动与重启。",
+        "Coauth Helm 与镜像运行时对齐：修正 Chart 注入 `DATABASE_URL` 与 CLI 读取 `COAUTH_DATABASE__URI` 的环境变量失配；统一镜像 UID `65532` 与 Chart 安全上下文、只读根文件系统及持久卷挂载，并在真实集群验证重启。",
+        "Coland 环境变量门禁与联测探针隔离：清零 `coland_env_read_inventory.py --check` 报出的 12 条违规，将 `COLAND_CONFORMANCE_*_PAUSE_FILE` 隔离至联测 feature，收口 `SSL_CERT_FILE/DIR` 解析并补齐 `--no-env-overrides` 回归及 CI 门禁。",
+        "DPoP `jti` 持久化防重放：将 Coland 进程内 DPoP `jti` ledger 改为 PostgreSQL 持久化原子登记，验证进程重启后重放仍被拒绝，并明确文档化当前单副本限流边界。",
+        "以独立部署的代理、Station 和账号权威联测非空挂载前缀下的配对和两类刷新。核前端代理未合并歧义头，异前驱及异 JWT 同 JTI 拒绝后核数据库零轮换。",
+        "对初签、刷新及精确重放复核原 outcome、前驱、预留、凭据与意图的静态保护和日志，失败后不得出现新后继。",
+        "正式规范同步后，同步 SDK、发送端、Coland 与持久层。验证解析胜者首投、两码替换、撤销、跨站补派、代理失回执和隐私边界。见[终裁全文](../../reports/engineering/2026-12-17-0806-security-simplification-adjudication.md)。"
+      ]
+    },
+    {
+      "task": "2026-12-13-2219-cross-repo-fixes-and-tooling-cleanup.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/sync/api-conventions.md"
+      ],
+      "source_refs": [
+        "cotest/scripts/check_operation_test_coverage.py"
+      ],
+      "tests": [
+        {
+          "path": "cotest/scripts/tests/test_operation_test_coverage.py",
+          "symbol": "test_only_real_rust_test_attributes_qualify",
+          "kind": "engineering",
+          "covers": "Distinguish test attributes from helpers"
+        }
+      ],
+      "engineering_checks": [
+        "Run the operation and acceptance inventories against the frozen workspace, then verify release tooling."
+      ],
+      "criteria_count": 9,
+      "criteria_sha256": "e87a88e3783ef189785c08526ccab00371499607d61631b4128b1d0306feef65",
+      "remaining_scenarios": [
+        "待 [1156](2026-11-08-1156-recoverable-content-production.md) 补齐 `coland-http/src/routing/mls/recovery_scope_cleanup.rs:207,227` 缺失的 `superseded_endpoints` 编译阻断后，运行 Coland 全目标编译与 `coland-storage-postgres --test realm_membership_fanout` 复验上述 2 项 MLS 原生用例，并跑 Codmin `glory-layout.spec.ts` 390px 复验。",
+        "同步 Arkret `e56ef8eab`（[0954 归档报告](../spec-done/2026-12-14-0954-strand-event-conformance-vectors.md)）新增的 `ak.vector.realm.set_default_strand_behavior.v1` 与 `ak.vector.strand.stage.set_behavior.v1` 至下游执行接线并跑通 `cotest` `ak.suite.event.release_blocking_behavior.v1` 与真实服务断言。",
+        "[2216](../spec-done/2026-12-14-2216-protocol-sync-cleanup-decisions.md)、[2209](../spec-done/2026-12-14-2209-media-membership-and-conformance-decisions.md)、[2250](../spec-done/2026-12-14-2250-retired-dag-winner-and-agent-delegation-prose-residue.md)　按第 4、6–9 项验收投票全流截止、模拟清单只读检查、独立 KAT、并行 Schema 隔离与无效分支清理。按 2209 D5-6 逐用例接入真实生产消费者，按 2250 验证日历提交顺序、Strand 主动清空、ABA 与精确重放。",
+        "[0047](../spec-done/2026-12-15-0047-calendar-rsvp-fixture-multi-digest-basis-conflict.md)、[0048](../spec-done/2026-12-15-0048-calendar-rsvp-retired-encryption-floor-residue.md)、[0452](../spec-done/2026-12-15-0452-calendar-rsvp-before-mls-genesis.md)（`arkret@d36f07cf8`）　同步 Coland `ak.rsvp.set` 创世前 `encrypted_response` 零写入 `failed_precondition` 拒绝（不复用 `mls_activation_required`）与激活后本域周期信封绑定校验，并在 `cotest` 接入日历 RSVP 单 `EventId` basis 与创世双向隐私分支核验。",
+        "[0603](../spec-done/2026-12-15-0603-schema-value-authority-pointers.md)、[0604](../spec-done/2026-12-15-0604-cursor-negative-contract-reference.md)、[0607](../spec-done/2026-12-15-0607-realm-profile-role-carrier.md)、[0609](../spec-done/2026-12-15-0609-blind-index-mls-epoch-encoding.md)、[0612](../spec-done/2026-12-15-0612-stream-position-safe-integer-bounds.md)（`arkret@fbc7f8f23`）　同步盲索引查询 `epoch` 的 `uint64_decimal` 编码、`stream_position` 安全整数上界与连续区间原子分配前检、Realm 创世 `purpose` 唯一角色判定及游标解码边界引用。",
+        "联测邀请和链接入群两种入口，终端不直连候选站。跨页扫描核行与事实的关联、失败零安装和可独立复核的交接。",
+        "按 [1242](../spec-done/2026-12-18-1242-clean-break-legacy-commit-handoff-and-invite-signer-facts.md) 完成本领域缺失的下游门禁。权威交接摘要与 Human Account Device 邀请原签事实。 见 [1411](../../reports/engineering/2026-12-18-1411-spec-open-1241-1245-implementation.md)。",
+        "按 [1244](../spec-done/2026-12-18-1244-tus-completion-carrier-egress-ipv6-and-retry-bounds.md) 完成本领域缺失的下游门禁。TUS 完成载体、出站地址与重试预算。 Coland 断点续传／multipart 共享配额及原回执已在隔离 PostgreSQL 实跑通过；其余下游独立验收保持开放。 见 [1411](../../reports/engineering/2026-12-18-1411-spec-open-1241-1245-implementation.md)。",
+        "按 [1245](../spec-done/2026-12-18-1245-lexorank-midpoint-bug-and-hlc-node-id-kdf.md) 完成本领域缺失的下游门禁。LexoRank 有界中点与 HLC 作用域持久化。 Coland 冷启动 HLC 已实跑通过；Inkson 原生／WASM 的持久化仍待验证。 见 [1411](../../reports/engineering/2026-12-18-1411-spec-open-1241-1245-implementation.md)。"
+      ]
+    },
+    {
+      "task": "2026-12-16-2159-uaa-downstream-implementation.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/identity/did-usage-and-verification.md"
+      ],
+      "source_refs": [
+        "arkret-rust-sdk/crates/identity/src/resolvers/did_webvh.rs"
+      ],
+      "tests": [
+        {
+          "path": "arkret-rust-sdk/crates/identity/src/resolvers/did_webvh.rs",
+          "symbol": "native_webvh_deactivation_contract_cases",
+          "kind": "contract",
+          "covers": "WebVH deactivation at the resolver"
+        }
+      ],
+      "engineering_checks": [
+        "Verify complete UAA history and authority delegation with external resolvers, revocation and restart."
+      ],
+      "criteria_count": 15,
+      "criteria_sha256": "e97097259944f129ff44f2db05c3ced6702383da604dffa2e63d4e569cc56fbe",
+      "remaining_scenarios": [
+        "从 [同步入口](../../../arkret-rust-sdk/tools/sync-spec.ps1) 更新生成清单、类型绑定、ID、错误、五个签名转录与四组向量。覆盖 Event、目录、KeyPackage、名册、单取、扫描、跨站提交、历史与补偿签名事实。类型只定义在 SDK，禁止手改生成文件或在消费仓另造并行模型。",
+        "统一签发与验链。从预期完整 AccountId 验 SCID、DID 日志、注册根、连续世代和策略、两跳委托、PoP、权限及实际原签。覆盖重算 JCS 摘要、去重字典、漏件、错绑、重复、跨账号替换、过期和越权。仅缓存静态验证结果，动态检查不得被缓存绕过。",
+        "SDK、Garth、Inkson 在原确认流程中绑定候选公钥和签发者。密码、Passkey 或 OIDC 登录不得独立获得发言证书。二级设备可发起配对，须由合格人类设备批准。普通子证书最长 90 天、临时会话最长 24 小时，父级过期或吊销须级联；续签重查两端状态。",
+        "Coland、Coauth 和客户端按既定职责实现旧策略批准、门限去重、撤权、托管模式变更与独立持久化高水位。覆盖连续三次恢复缺中间代、未启用冷根、锚点单签降门限、同版本异摘要、跨重启回滚。新锚点批量确认时，离线端只登记待办，上线后新世代双签方可生效，旧 PoP 和撤销钥不得复活。",
+        "Coland 按原事务边界持久化授权原件、摘要与历史事实。H 的当前证明绑定精确包 ID，G 及复制站各自验用户链和消息原签；身份、授权或摘要不符时零业务写入、零游标推进。验证提交重试、幂等、订阅、邀请、补偿、联邦转发与重放。Coauth 仅承担既定认证和批准职责，禁止共享数据库或私钥。",
+        "精确绑定当前查询与历史读取权限，批次只返回所需原件。缓存未命中、超页或缺证时显式暂停或拒绝，不得退回裸钥。验证旧消息不会因后续正常退役而失效，已知围栏后的旧授权、同流时间倒退必须拒绝。",
+        "SDK、Coland、Garth 和 Inkson 在 Genesis、Add、Update、成员 Commit 的 UpdatePath、恢复 External Commit 校验 0xF1C2、签名钥、主体、端点种类和世代。拒发幽灵设备 Welcome，拒装异常名册，用户恢复时精确移除旧叶。续签换 ID 通过已验换叶完成。",
+        "[Garth 接收入口](../../../garth/src/own_station_results.rs)及所有实际消费端从证书导出用户钥，逐条核 Event.producer_proof 和 SignalEnvelope.proof。覆盖旧证书缓存、伪造投影、跨流位置误用、吊销后的群换钥和新秘密分发阻断。",
+        "SDK、Coland、Garth、Inkson 与 Savfox 验 owner、Agent PCR、运行钥、方法、scope 摘要、受众与动作。验证受限 Agent 无法冒充人类、继续转签、越权取历史或换代后沿用失效证书。锚点换机后长期运行 Agent 通过新持钥确认重新取得对应能力。",
+        "按依赖和调用点核对 Floria、Flagon、Bridges、Codmin 等仓。仅修改实际受影响的消费者，记录未受影响依据。Realm、Service、Ghost 与用户分支严格隔离。",
+        "Inkson 展示配对主体、可批准设备、托管与换代提示、证明缺失、冲突冻结和恢复路径。正常配对不增加一次重复审批。无在线签发者时提示恢复，不能伪装成已授权。告知用户首次接触可能看不到隐藏撤权、锚点无 90 天上限、已泄露内容不可追回。",
+        "将 [协议专项测试](../../../arkret/tools/tests/contracts/test_endpoint_auth.py) 的正反例映射到实际生产入口，记录各仓提交、命令、目标平台、结果和日志路径。以真实验证器拒绝错误输入为准，不能仅检查 JSON 形状。检查原生与 WASM 消费、跨版本字段漂移和真实证明包大小。",
+        "实现阶段完成定向与受影响仓库门禁，列出尚未实测的场景。将跨站恶意 H/G、断网换机、Agent 续航和界面旅程交给[联邦与恢复](../impl-tailin/03-federation-and-recovery.md)及[客户端旅程](../impl-tailin/04-client-journeys.md)。按路线图进入联验后再运行 Cotest。实现验收通过后归档本单，同步关联入口。",
+        "正式规范同步后，验证实际会话及冻结请求绑定和逐槽授权。同请求按完整 bundle ID 复用已验原件，重复成功项读库与内容寻址校验各一次。覆盖 known ID、失权、同钥换代、存储失败与失配不污染其它槽。见[终裁全文](../../reports/engineering/2026-12-17-0806-security-simplification-adjudication.md)。",
+        "按 [1241](../spec-done/2026-12-18-1241-uaa-empty-policy-republication-and-webvh-deactivation.md) 完成本领域缺失的下游门禁。UAA 重发布设备共同批准与 WebVH 停用。 见 [1411](../../reports/engineering/2026-12-18-1411-spec-open-1241-1245-implementation.md)。"
+      ]
+    },
+    {
+      "task": "2026-12-18-1404-sdk-security-spec-fidelity-and-gate-hardening.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/sync/api-conventions.md"
+      ],
+      "source_refs": [
+        "arkret-rust-sdk/crates/signatures/src/protocol_api/dpop.rs"
+      ],
+      "tests": [
+        {
+          "path": "arkret-rust-sdk/crates/signatures/src/protocol_api/dpop.rs",
+          "symbol": "verifier_checks_full_target_and_access_token",
+          "kind": "contract",
+          "covers": "DPoP target and token binding"
+        }
+      ],
+      "engineering_checks": [
+        "Run SDK all-feature tests, egress rejection tests and code generation drift checks."
+      ],
+      "criteria_count": 5,
+      "criteria_sha256": "179d016c2ecb86ea434b6f8d7069592fba03509717f035abde8d2171fcee5df5",
+      "remaining_scenarios": [
+        "**Wave 1 · 密码学验签、全栈密钥零化与身份/MLS 边界闭合（P0）**：`dpop.rs`、`agent.rs`、`websocket_auth.rs`、`keypackages.rs` 全部切换 `VerifyingKey::verify_strict` 并增补小阶扭点公钥/签名拒绝回归单测；DPoP/JWT 使用有界重复键拒绝解析及规范 JSON 值校验，保留 JWS 原字节验签并拒绝任何不受支持的 `\"crit\"` 头；根 `Cargo.toml` 为 `aes-gcm`、`bip39`、`chacha20poly1305`、`curve25519-dalek`、`ed25519-dalek` 显式开启 `zeroize`（`Cargo.lock` 可验证），MLS 私态导出/恢复、PBKDF2 迭代块、BIP-39 助记词/种子、导出器中间块及 Keystore/WebVH 种子入参全部封装 `Zeroizing`，秘密派生摘要比较统一使用 `subtle::ConstantTimeEq` 并拒绝带 `=` 填充的 Base64URL；修复 `did:webvh` `versionTime` 单调不减校验、无日志/缺必选 witness 拒绝（无日志归 `PinState::NotSurfaced`）、`verify_endpoint_control_history` principal profile、`did_webvh_parts` 严格无 userinfo 主机校验、最小 multicodec varint、`uuid_id_type!::from_uuid` UUIDv7 校验、`RealmAuthorityCurrentAssertion` `AssertionMethod`/controller/`created_at` 校验（并按 [1241](../spec-done/2026-12-18-1241-uaa-empty-policy-republication-and-webvh-deactivation.md) 终裁接入 `\"deactivated\"`）；`ArkretMlsGroup::join_from_verified_welcome_delivery` 与 `local_signal_sender_matches` 强制匹配完整 `ActorId`（跨 Station 同 principal 异 Station 必拒）。",
+        "**Wave 2 · 出站 SSRF 防护闭环与 HTTP 客户端/RFC 9421 传输正确性（P0）**：`EgressGuard` 与 `LockedEgressUrl` 强制禁用重定向与环境代理，并在每次请求发送前执行 URL/IP 字面量校验（阻断 `https://169.254.169.254/`、`https://127.0.0.1/`、`https://[::1]/` 及 `302` 跳转绕过）；按 [1244](../spec-done/2026-12-18-1244-tus-completion-carrier-egress-ipv6-and-retry-bounds.md) 终裁实现 IPv6 最长前缀分类、Teredo 双内嵌 IPv4 独立必检及 `64:ff9b:1::/48` 等特殊网段封锁；`arkret-http-client`（含 `fetch_station_description`）接入 `EgressGuard`、配置 `http_message_signer` 时禁重定向、修复 `http://[::1]` 本地环回判定与子路径挂载（`/deploy/_arkret/...`）下的 RFC 9421 签名触发；按 RFC 8941 重写 `http_signature.rs` 解析器（拒绝重复组件/重复参数/未知 `@*`/CR-LF 换行注入/无 `content-digest` 非空请求体）；修复 4 条 Blob 上传的 `encryption` JCS 编码、必填 `Idempotency-Key`、加密上传明文 `filename` 拒绝、TUS 受管设备签名头保留及切换 `Arkret-Blob-Result` 完成头（联动 `coland` 移除私造 `/finalize`）；统一 RFC 3986 单路径段编码并在匹配 `ServiceOperationId` 前拒绝 `.`/`..` 段。",
+        "**Wave 3 · 运行时有界资源、并发安全与基础算法修复（P1）**：`subscribe_body` 改为流式限长读取并在 `\\n` 切分前拦截 >8 MiB 超大 NDJSON 帧，`HttpDidResolver` 禁用 `gzip`，列表自动翻页施加有界页数/条目预算，按 [1244](../spec-done/2026-12-18-1244-tus-completion-carrier-egress-ipv6-and-retry-bounds.md) 终裁在 `Retry-After` 超出本次剩余重试预算时立即终止等待并原样返回错误；`IdempotencyWindow` 增加 `max_entries`、过期清扫与安全的任务取消处理（副作用未开始时可释放；副作用结果未知时须保留并可恢复）；`MemoryFixedWindowRateLimiter` 重置过期窗口时更新淘汰顺序并优先回收已过期桶（防刷伪造键重置活跃限流桶）；`blind_payload_sanitizer` 对所有 `*push_target_id` 强制执行 `PushTargetId::new` 并按闭合的 `PushCounts` 复用实际反序列化约束（布尔/封闭 bucket 与 0–99 增量；拒绝任意嵌套键、绝对计数）；`UiLocale::from_tag_list` 修复带空格 `\"zh-CN; q=0\"` 拒绝权重解析；`durable_platform_keystore` 透传防篡改/损坏错误（不再伪装为 `Unsupported`），Linux Secret Service 改用 `\"application/octet-stream\"` 并传播 `list()` 错误；按 [1245](../spec-done/2026-12-18-1245-lexorank-midpoint-bug-and-hlc-node-id-kdf.md) 终裁修复 `rank_between` 与 `HlcGenerator`（物理上限防重复发号、32 字节非全零 `HMAC-SHA256` 派生、`wasm32` 回拨饱和返回错误而非死循环，消除 `identifiers` 公开构造器 `assert!` panic）。",
+        "**Wave 4 · 协议模型强类型、枚举值空间、`required × nullable` 与双向时间戳保真（P0/P1）**：按 [1243](../spec-done/2026-12-18-1243-schema-unsatisfiable-key-state-and-cross-artifact-drift.md) 补充的规范冲突裁决同步 `DidFreshnessRiskTier`，并修正 `AppletBridgeErrorClass::Authentication`；恢复 `SidecarExchange*.source_track_ref` 的条件可选 `Option` 绑定，并按 1243 增补的首腿引导与同服务 proof 省略规则正式裁决迁移 `CallVoluntaryJoinContext.proof` 以及相应 admission，恢复 `AppletEndpointPolicy.endpoints`、`MessageCreatePayload.{strand_id, track_name}`、`RealmStateSnapshot.realm_id`（保留 `stream_history` 所必需的签名 `history_basis`）、`MlsCommitHttpBody.mls_group_state_material` 及按 [1242](../spec-done/2026-12-18-1242-clean-break-legacy-commit-handoff-and-invite-signer-facts.md)/[1243](../spec-done/2026-12-18-1243-schema-unsatisfiable-key-state-and-cross-artifact-drift.md) 终裁收紧的 `private_state_digest`/`private_state`/`producer_signer_fact`/`KeyState` 约束；将四处确认的可反序列化单向时间戳升级为双向 `canonical_timestamp` 校验（签名前像及已有独立反序列化载体的类型不重复修改），为非空可选 `Option<T>` 挂载 `deserialize_non_null_optional`（拒绝显式 `null`）；清退 `wire_value_allowlist.json` 中伪 `open_json`（`KeyBackupActiveSeries.extra` 改 `XExtensionMap`、`Agent*View.grants` 改 `Vec<AgentGrantView>`、`RealmAuthorityBundle` 闭合子对象强类型化），在 `SignalDeliveryAuthority` 补齐 `call_invitation` 分支并移除 `schema_struct_registry.json:4541` 豁免，为 `MlsCommitPayload` 等 20 个闭合结构体补 `#[serde(deny_unknown_fields)]`，按 `valid_in` 收窄上下文 `ServiceKind`，补齐 `ConsentRequestScope`/`IdentityCreationLeaseState`/`PlaintextDataClassKind` 等手写枚举分支，接线 `ModerationAction` 与强类型 ID，并校准全部 25 个结构体的字段顺序与 Schema `properties` 一致。",
+        "**Wave 5 · Schema 运行时陷阱清除、CI 真锁文件门禁与静态扫描器/Fuzz 消盲（P0/P1）**：移除 `arkret` 根导出的误导性 `EventSchemaExt::validate_for_submit`，彻底删除 `ProtocolSchemaRegistry::default()` 中 pre-v1 腐化手写桩与 `conformance.rs` 快照分块残留（直接消费权威规范 Schema），注册 `\"canonical-public-jwk-jcs\"` 格式校验并递归拦截全层级不可信 `x-authz`/`x-policy`/`x-security` 键；删除 `.github/workflows/ci.yml` 各 Job 在 `--locked` 前的 `cargo generate-lockfile` 步骤、移除 `cargo-deny` 的 `continue-on-error: true`，并将 `test_kit_production_gate.py`、`wire_type_ownership_audit.py`、`dep_matrix.py`、`optional_timestamp_audit.py --check` 接入 `ci.yml`；重写 `lint-time-representations.py` 消除 12 行回看假绿（严格校验当前字段自身双向属性）、将 `deny_unknown_audit.py` 正向闭合检查扩展至全部数据 crate 并清零 638 项 `needs_review`、为共享词法器补齐 `r#\"...\"#` 原始字符串与 `enum` 变体/多行调用扫描（同步启用 `schema_struct_gate.py` 字段顺序断言）；刷新 `fuzz/Cargo.lock`、修复 `fuzz/fuzz_targets/proof_verify.rs` 使输入真正覆盖 JWS/Ed25519 验签路径，并在 CI 增加 `fuzz` 编译检查。"
+      ]
+    },
+    {
+      "task": "2026-12-18-1405-sdk-legacy-purge-and-crate-topology-convergence.md",
+      "spec_refs": [
+        "arkret/spec/v1/zh/identity/identity-did.md"
+      ],
+      "source_refs": [
+        "arkret-rust-sdk/crates/models-identity/src/did_document.rs"
+      ],
+      "tests": [
+        {
+          "path": "arkret-rust-sdk/crates/models-identity/src/did_webvh.rs",
+          "symbol": "witness_parameter_is_closed_and_canonical",
+          "kind": "engineering",
+          "covers": "Closed WebVH witness contract"
+        }
+      ],
+      "engineering_checks": [
+        "Check crate dependencies and generated identity models against v1, then compile every downstream consumer."
+      ],
+      "criteria_count": 4,
+      "criteria_sha256": "10dc28eaac110b362b9b2e24a5a1b24ee7801cc2cbe3890f0d8704cf3f8d3bb9",
+      "remaining_scenarios": [
+        "**Wave 1 · 历史兼容垫片与退役协议概念彻底清零**：将 `DidDocument` 拆分为外部解析边界专用的 `W3cDidDocument` 与闭合协议投影 `NormalizedDidDocument`（移除 `.or_else` 混收、原型 JSON Object Map / `null` 兼容及 `basics.rs:385` 无 `#` 裸键名回退）；收紧 `Problem` 构造与反序列化校验（强制 `https://arkret.org/problems/` URI、状态码区间与长度边界，删除 `Problem::code()` 裸码回退）；将备份解锁合并回唯一 4 分支 `KeyBackupUnlockProof` / `KeysBackupsUnlockRequestBody` 并删除 `KeysBackupsUnlockOperationRequestBody`（协同 [1156](2026-11-08-1156-recoverable-content-production.md)）；删除 `\"ak:circle:\"`（`productivity.rs:2496`）、`CriticalExtension`、`EventsQueryPostRequestBody`、退役 SAS `DeviceVerificationState`、`MessageSubmitRequestBody` + `Client::self_message_submit`、`ReasonCode::MINIMAL_METADATA_AUTHOR_CREDENTIAL_INVALID` 与 `verify_commit_id_matches_content` 别名；将 `batch3_wire_contracts.rs` 按领域拆散归位，清理 `closed-model-bindings.json` 与手写结构体中掩盖旧字段名的非关键字 `#[serde(rename)]`（如 `authority_refs` -> `authority_event_ids`、`model_generation_ref` -> `device_generation`），升级 `arkret-org/openmls` fork 子包至 `getrandom 0.4` 栈并彻底删除 `getrandom_02` 别名。",
+        "**Wave 2 · 零消费孤儿代码、腐化工具路径、残留构建目录与失真文档全面清理**：删除跨 12 仓 0 消费的孤儿模块与死特性（`wire/src/platform.rs` `WasmHttpRequest`/`WasmHttpResponse` 及 `lint-type-names.py` 豁免、`policy/src/profile_feature_guard.rs`、`signatures/src/federation.rs`、`sdk/src/call_recording/sidecar.rs`（先确认 Sidecar 私流验链归属及替代实现）、`server/src/registry.rs`、复核 `identity/src/records.rs` 的现行 IdentityReceipt 签发/验证（正式 Schema 与密码学能力仍在，必须确认能力迁移后才可删除旧入口）、`state/openapi` 仅转发 OpenAPI 依赖特性且未发现包内 ToSchema 使用（Coland 当前显式启用，需同步清除并验收），核实 `policy/src/{applet_admission,realm_bootstrap}.rs` 复用或清除，收紧零外部调用内部辅助项为 `pub(crate)`）；删除 `arkret-rust-sdk/target-sdk-migration/` 孤儿构建目录并在 `cowork/tools/governance/check-root-artifacts.py` 增加对非法根目录（如 `target-*`、`.tmp*`）的拦截；将工具链与根规则全部 15 处 `arkret-work` 修正为 `cowork` 并把 `cadra` 补入扫描列表，清除 `wire_value_allowlist.json` 10 条退役 `starid` 记录、`optional_timestamp_inventory.json` 6 条已删文件记录与 `dep_matrix_exemptions.json` 4 条失效豁免，清理 `check-layering.py` 幽灵包（`arkret-models`、`arkret-lattice-registry`）与多余特权边并增加未使用特权边反向告警，将 `arkret-rust-sdk` 等全部实现仓纳入 `compatibility/manifest.json` 反垫片 `source_guards`（仅在结构化 schema 负变异门禁已替代现有 `negative-mutation` 并保留 CI 证明后移除正则 `public_model_probes`），收紧 `.deny.toml` `wildcards = \"deny\"`，更新 `.githooks/pre-commit` 覆盖现行全部包；删除 3 份过期 `1.0.0`/历史设计评审文档并按现行代码树校准 `ARCHITECTURE.md`、`README.md`、`RELEASING.md`（并接入 `check-publish-order.py` 对账）、`CONTRIBUTING.md`、`CHANGELOG.md` 与 `docs/*.md`。",
+        "**Wave 3 · 模型层彻底解耦（移除 45 个纯内核垫片并迁移混合模块 + 拆分轻量 `arkret-push` 与 `arkret-models-applet`）**：删除 `crates/models-collaboration/src/` 下 45 个纯 `pub use arkret_models_kernel::*` 垫片文件，并逐符号迁移混合模块，在根 `Cargo.toml` `[workspace.dependencies]` 补登记 `arkret-deployment-contracts`，将 `coauth`、`flagon`、`codmin`、`arkret-deployment-contracts` 直接切换依赖 `arkret-models-kernel`（以 `cargo tree` 核实内核使用者不经由垫片依赖协作层；各服务真正的协作、Agent 与媒体功能仍按其实际类型保留必要依赖）；将 Push 纯数据模型与 `arkret-push-policy` 合一为不依赖协作层与 `jsonschema` 的轻量 `arkret-push`，并将 `crates/models-collaboration/src/applet/**` 真正迁入 `arkret-models-applet`（原 `models-integration`），验证 `cargo tree -e normal` 下盲推送网关 `floria` 与 `chime` 脱离 `arkret-models-collaboration`、`arkret-models-kernel`、`jsonschema`；Floria 脱离 `chrono-tz`，Chime DND 的直接时区依赖仍按自身功能保留。",
+        "**Wave 4 · 顶层 `arkret` 门面归零、5 个微包收敛（33 → 26 Crates）与跨仓死依赖/测试包解耦**：将 `crates/sdk/src/` 滞留的协议验证实现全部下沉归位（名册/联系人/回执/备份源验签归 `arkret-identity`，MLS 名册安装与通话录制归 `arkret-mls`，推送回执验签归 `arkret-push`/`arkret-signatures`），使 `crates/sdk` 成为零自持业务逻辑的纯按需 `optional = true` 特性门面（修复 3 个假 `extension-*` 开关，补齐真实的 `arkret::models` 模块及默认无运行时依赖树门禁），并移除服务端 `coland` 与 `flagon` 对顶层 `arkret` umbrella 的依赖；裁撤 5 个空壳微包（`arkret-auth` 并入 `arkret-models-kernel::session_grants`，`arkret-state` 的 `MemoryAuthorityCommitStore` 迁入 `arkret-test-kit`，`arkret-bootstrap` 并入 `arkret-event-draft`，`arkret-rate-limit` 并入 `arkret-server`，`arkret-hlc` 的 `HlcGenerator` 并入 `arkret-wire`/`arkret-identifiers`，并可选合并 `arkret-egress-policy` + `arkret-egress-reqwest` 为 `arkret-egress`）；将 4,050 行的 `crates/wire/src/authority_commit.rs` 按子域拆分为子模块，将 `PinScope` 与使用它的 wire `CurrentSelector` 共同归入 current-state 子域，解耦 `diesel-postgres` 特性命名；清理外部仓 43 处未使用的 `arkret-*` 死依赖，将 `coland-storage-postgres` 与 `inkson` 对 `publish = false` 的 `arkret-test-kit` / `arkret-schema-conformance` 剥离至独立内部测试包以打通 `cargo package`，输出重构前后 `cargo tree` 依赖规模与 `cargo build --timings` 实测对比记录。"
       ]
     }
   ]

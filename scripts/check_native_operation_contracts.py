@@ -44,7 +44,7 @@ def source_fence():
     if (savfox / ".git").exists():
         repositories.append(("savfox", savfox))
     for name, root in repositories:
-        if name == "arkret-work":
+        if name in {"cowork", "arkret-work"}:
             continue
         paths = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                cwd=root, check=True, capture_output=True).stdout.decode("utf-8").split("\0")

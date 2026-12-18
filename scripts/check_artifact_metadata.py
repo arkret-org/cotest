@@ -27,8 +27,8 @@ def check(root: Path = ROOT, *, include_coordination: bool = False) -> list[str]
     paths += sorted((root / "cotest/tests/fixtures").glob("*.json"))
     paths += sorted((root / "cotest/scripts/tests/fixtures").rglob("*.json"))
     if include_coordination:
-        paths += sorted((root / "arkret-work/evidence").glob("*/index.json"))
-        paths += [root / "arkret-work/tools" / relative for relative in (
+        paths += sorted((root / "cowork/evidence").glob("*/index.json"))
+        paths += [root / "cowork/tools" / relative for relative in (
             "contracts/semantic-residue-rules.json",
             "governance/review_reference_history.json",
         )]

@@ -29,7 +29,7 @@ fn complete_runtime_scope() -> Vec<String> {
 
 #[test]
 fn initial_floor_and_each_new_key_are_independent() {
-    let restricted = ["ak.self.authz.read.check.v1"];
+    let restricted = [arkret_wire::ServiceOperationId::SELF_AUTHZ_EFFECTIVE_GRANT_READ_RESOLVE_V1];
     assert!(
         assess_agent_runtime_provision_scope(restricted)
             .unwrap()
@@ -115,8 +115,8 @@ fn assessment_never_mutates_or_widens_accepted_key_or_session() {
 fn a_restricted_key_does_not_select_interactive_or_e2ee_floors() {
     assert!(
         assess_agent_runtime_scopes(
-            ["ak.self.authz.read.check.v1"],
-            ["ak.self.authz.read.check.v1"]
+            [arkret_wire::ServiceOperationId::SELF_AUTHZ_EFFECTIVE_GRANT_READ_RESOLVE_V1],
+            [arkret_wire::ServiceOperationId::SELF_AUTHZ_EFFECTIVE_GRANT_READ_RESOLVE_V1]
         )
         .unwrap()
         .is_none()

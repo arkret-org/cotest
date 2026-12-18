@@ -17,6 +17,7 @@ import os
 import re
 import stat
 import sys
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -68,9 +69,11 @@ RUST_OPERATION_CONSTANT_DEFINITION = re.compile(
 RUST_OPERATION_CONSTANT_REFERENCE = re.compile(
     r"\bServiceOperationId::([A-Z][A-Za-z0-9_]*)\b"
 )
-RUST_TEST_ATTRIBUTE = re.compile(r"#\[[^\]]*test[^\]]*\]", re.MULTILINE)
+RUST_TEST_ATTRIBUTE = re.compile(
+    r"#\[\s*(?:test|(?:tokio|async_std|actix_rt|sqlx)::test(?:\s*\([^]]*\))?|wasm_bindgen_test)\s*\]"
+)
 RUST_TEST_FUNCTION = re.compile(
-    r"(?P<attrs>(?:\s*#\[[^\]]+\]\s*)+)"
+    r"^[ \t]*(?P<attrs>(?:\s*#\[[^\]]+\]\s*)+)"
     r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(?P<name>[A-Za-z0-9_]+)"
     r"[^\{;]*\{",
     re.MULTILINE,
@@ -149,11 +152,14 @@ def sha256_text(value: str) -> str:
     return sha256_bytes(value.encode("utf-8"))
 
 
+_active_root: ContextVar[Path | None] = ContextVar("coverage_workspace", default=None)
+
+
 def relative_path(path: Path) -> str:
     # Inventory identities use checkout-relative paths. Resolving a repository
     # junction here moves its sources outside this workspace and also replaces
     # file-symlink identities; source fingerprints still read the actual bytes.
-    relative = path.absolute().relative_to(WORKSPACE_ROOT)
+    relative = path.absolute().relative_to(_active_root.get() or WORKSPACE_ROOT)
     if ".." in relative.parts:
         raise ValueError(f"source identity contains parent traversal: {path}")
     return relative.as_posix()
@@ -175,7 +181,7 @@ def read_source_text(path: Path) -> str:
 
 def ignored_source_path(path: Path) -> bool:
     try:
-        parts = path.absolute().relative_to(WORKSPACE_ROOT).parts
+        parts = path.absolute().relative_to(_active_root.get() or WORKSPACE_ROOT).parts
     except ValueError:
         # Standalone walker callers retain their original lexical filtering.
         parts = path.parts
@@ -451,14 +457,42 @@ def responsibility_for(layer: str, path: str, scope_name: str, scope_text: str) 
     return DEFAULT_RESPONSIBILITY[layer]
 
 
-def classify_non_registry_literal(path: str, scope: TestScope, context: str) -> str | None:
-    lowered = f"{path} {scope.name} {context}".lower()
-    if re.search(r"[\"']domain[\"']\s*:", context):
+def classify_non_registry_literal(
+    path: str, scope: TestScope, token: str, prefix: str,
+) -> str | None:
+    """Exclude only reviewed non-operation uses. Nearby prose is not evidence."""
+    if re.search(r"""["']domain["']\s*:\s*["']$""", prefix):
         return "non_operation_domain"
-    if path.endswith("/tests/operation_registry_gate.rs"):
-        return "synthetic_registry_fixture"
-    if any(token in lowered for token in SECURITY_KEYWORDS):
+    if path == "coland/crates/http/src/routing/identity/agents/pairing.rs" and (
+        scope.name == "a_controller_authorized_key_has_an_independent_runtime_floor"
+        and token == "ak.self.unregistered.v1"
+        and prefix.endswith('unknown["agent_key_scope"]["actions"] = json!(["')
+    ):
         return "security_negative_selector"
+    if (path, scope.name, token) in {
+        ("coland/crates/http/src/routing/identity/agents/common.rs", "unknown_scope_action_fails_closed_before_admission", "ak.self.events.read.future_unregistered.v1"),
+        ("cotest/tests/operation_registry_gate.rs", "operation_selector_is_exact_versioned_and_route_bound", "ak.server.read.unknown.v1"),
+    }:
+        return "security_negative_selector"
+    if (path, scope.name, token) == (
+        "cotest/tests/operation_registry_gate.rs",
+        "rust_cfg_test_items_are_not_treated_as_production_operations",
+        "ak.server.read.health.v1",
+    ):
+        return "synthetic_registry_fixture"
+    if token == "ak.gate.account.command.pair_agent_key.v1" and path in {
+        "coland/crates/http/src/routing/identity/agents/tests.rs",
+        "coland/crates/http/src/routing/identity/agents/pairing.rs",
+        "coland/crates/storage-postgres/tests/support/agent_scope_custody.rs",
+        "coland/crates/storage-postgres/src/account_content_delivery.rs",
+        "cotest/src/scenarios/agent_runtime_live.rs",
+    }:
+        if re.search(r'(?:audience:\s*(?:arkret_wire::)?NonEmptyString::new\(\s*|disclosure\.audience\.as_str\(\)\s*!=\s*)"$', prefix):
+            return "disclosure_audience"
+        if path.endswith("/pairing.rs") and re.search(r'agent_key_pairing_request_binding_digest\(\s*"$', prefix):
+            return "pairing_digest_domain"
+        if scope.name == "account_authority_agent_service_claims_are_exactly_bound":
+            return "security_negative_selector"
     return None
 
 
@@ -550,6 +584,8 @@ def evidence_from_file(
 
     for token, start, end in operation_references(text, path.suffix, constants):
         line = text.count("\n", 0, start) + 1
+        if text[text.rfind("\n", 0, start) + 1 : start].lstrip().startswith("//"):
+            continue
         scope = scope_for_position(scopes, start, line)
         if scope.kind == "module_helper":
             line_start = text.rfind("\n", 0, start) + 1
@@ -561,9 +597,7 @@ def evidence_from_file(
 
         if token not in operation_ids:
             context_start = max(0, start - 160)
-            context_end = min(len(text), end + 160)
-            context = text[context_start:context_end]
-            classification = classify_non_registry_literal(path_text, scope, context)
+            classification = classify_non_registry_literal(path_text, scope, token, text[context_start:start])
             item = {
                 "literal": token,
                 "file": path_text,
@@ -683,15 +717,11 @@ def duplicate_candidates(evidence: list[dict[str, Any]]) -> list[dict[str, Any]]
 
 
 def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
-    global WORKSPACE_ROOT, SPEC_ARTIFACTS, REGISTRY_PATH
-    original_root = WORKSPACE_ROOT
-    original_artifacts = SPEC_ARTIFACTS
-    original_registry = REGISTRY_PATH
-    WORKSPACE_ROOT = workspace_root.resolve()
-    SPEC_ARTIFACTS = WORKSPACE_ROOT / "arkret" / "spec" / "v1" / "artifacts"
-    REGISTRY_PATH = SPEC_ARTIFACTS / "registry" / "operation-registry.json"
+    root = workspace_root.resolve()
+    registry_path = root / "arkret/spec/v1/artifacts/registry/operation-registry.json"
+    active = _active_root.set(root)
     try:
-        registry_bytes = REGISTRY_PATH.read_bytes()
+        registry_bytes = registry_path.read_bytes()
         registry = json.loads(registry_bytes)
         operation_rows = registry.get("operations", [])
         if not operation_rows:
@@ -703,11 +733,11 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         }
         if len(operations) != len(operation_rows):
             raise ValueError("operation registry contains invalid or duplicate rows")
-        constants_path = WORKSPACE_ROOT / "arkret-rust-sdk/crates/wire/src/generated/operation_ids.rs"
+        constants_path = root / "arkret-rust-sdk/crates/wire/src/generated/operation_ids.rs"
         constants_bytes = read_source_bytes(constants_path)
         constants = sdk_operation_symbols(constants_bytes.decode("utf-8"), set(operations))
 
-        layer_sources = discover_layer_sources(WORKSPACE_ROOT)
+        layer_sources = discover_layer_sources(root)
         assigned_files = {
             path.resolve(): layer.name
             for layer in layer_sources
@@ -736,7 +766,7 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
             }
 
         unknown_test_files: list[str] = []
-        for path in broader_test_sources(WORKSPACE_ROOT):
+        for path in broader_test_sources(root):
             if path.resolve() in assigned_files:
                 continue
             text = read_source_text(path)
@@ -798,7 +828,7 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
         candidates = duplicate_candidates(all_evidence)
         return {
             "generated_from": {
-                "operation_registry": relative_path(REGISTRY_PATH),
+                "operation_registry": relative_path(registry_path),
                 "operation_constants": relative_path(constants_path),
                 "test_layers": layer_metadata,
             },
@@ -834,9 +864,7 @@ def generate(workspace_root: Path = WORKSPACE_ROOT) -> dict[str, Any]:
             "matrix": matrix,
         }
     finally:
-        WORKSPACE_ROOT = original_root
-        SPEC_ARTIFACTS = original_artifacts
-        REGISTRY_PATH = original_registry
+        _active_root.reset(active)
 
 
 def serialized(value: Any) -> str:
@@ -882,7 +910,7 @@ def validate_acceptance_manifest(workspace_root: Path, manifest: dict[str, Any])
     root = workspace_root.resolve()
     if set(manifest) != {"tasks"}:
         raise ValueError("acceptance manifest has unknown or missing fields")
-    active = root / "arkret-work/tasks/impl-active"
+    active = root / "cowork/tasks/impl-active"
     if not active.is_dir():
         raise ValueError("acceptance inventory requires the coordination checkout")
     expected = {path.name for path in active.glob("*.md") if path.name != "00-roadmap.md"}

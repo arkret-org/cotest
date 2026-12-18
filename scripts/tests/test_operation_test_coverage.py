@@ -101,6 +101,28 @@ class OperationTestCoverageTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content.encode("utf-8"))
 
+    def test_concurrent_workspaces_have_isolated_paths_and_registries(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as other:
+            root = Path(other).resolve()
+            shutil.copytree(self.root, root, dirs_exist_ok=True)
+            marker = root / "cotest/tests/oracle_b.rs"
+            marker.unlink()
+            expected = [inventory.generate(path) for path in (self.root, root)]
+            self.assertNotEqual(expected[0], expected[1])
+            barrier = Barrier(2)
+            discover = inventory.discover_layer_sources
+
+            def synchronized(path):
+                barrier.wait(timeout=10)
+                return discover(path)
+
+            with mock.patch.object(inventory, "discover_layer_sources", synchronized):
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    self.assertEqual(list(workers.map(inventory.generate, (self.root, root))), expected)
+
     def test_ignored_workspace_ancestors_preserve_all_five_source_layers(self) -> None:
         expected = inventory.generate(self.root)
         layers = expected["generated_from"]["test_layers"]
@@ -471,6 +493,22 @@ fn typed_operation() {
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     inventory.relative_path(path)
 
+    def test_registry_negative_fixture_is_bound_to_the_literal_and_scope(self) -> None:
+        scope = inventory.rust_test_scopes("#[test] fn operation_selector_is_exact_versioned_and_route_bound() {}")[0]
+        path = "cotest/tests/operation_registry_gate.rs"
+        classify = inventory.classify_non_registry_literal
+        self.assertEqual(classify(path, scope, "ak.server.read.unknown.v1", ""), "security_negative_selector")
+        self.assertIsNone(classify(path, scope, "ak.server.read.unknowm.v1", ""))
+        self.assertIsNone(classify("cotest/tests/other.rs", scope, "ak.server.read.unknown.v1", ""))
+
+    def test_negative_words_do_not_hide_misspelled_operation(self) -> None:
+        self.write(
+            "cotest/e2e/tests/negative.spec.ts",
+            ts_test("rejects invalid selector", "ak.self.unregistered.command.execute.v1"),
+        )
+        with self.assertRaisesRegex(ValueError, "unknown_operation_literals"):
+            inventory.generate(self.root)
+
     def test_unclassified_operation_shaped_literal_fails_closed(self) -> None:
         self.write(
             "cotest/e2e/tests/unknown.spec.ts",
@@ -484,7 +522,7 @@ class AcceptanceTraceabilityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name).resolve()
-        self.active = self.root / "arkret-work/tasks/impl-active"
+        self.active = self.root / "cowork/tasks/impl-active"
         self.active.mkdir(parents=True)
         self.task = self.active / "owner.md"
         self.task.write_text("# Owner\n- [ ] Exact retry after expiry.\n  Retain until ACK.\n", encoding="utf-8")
@@ -532,6 +570,13 @@ class AcceptanceTraceabilityTests(unittest.TestCase):
         (self.root / "cotest/tests/probe.rs").write_text('fn expiry_probe() { let label = "expiry_probe"; }\n', encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "helper/string is not a test"):
             inventory.validate_acceptance_manifest(self.root, self.manifest)
+
+    def test_only_real_rust_test_attributes_qualify(self) -> None:
+        for attr in ("cfg(test)", "cfg_attr(test, allow(dead_code))", "not_a_test", 'doc = "test"'):
+            self.assertEqual(inventory.rust_test_scopes(f"#[{attr}]\nfn helper() {{}}"), [])
+        self.assertEqual(inventory.rust_test_scopes("// #[test]\nfn helper() {}"), [])
+        for attr in ("test", 'tokio::test(flavor = "current_thread")'):
+            self.assertEqual(inventory.rust_test_scopes(f"#[{attr}]\nasync fn probe() {{}}")[0].name, "probe")
 
     def test_non_spec_authority_and_workspace_escape_are_rejected(self) -> None:
         record = self.manifest["tasks"][0]
