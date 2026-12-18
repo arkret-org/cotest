@@ -14,7 +14,7 @@
 //! single-Station payload walk.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_integration::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
+use arkret_push::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
 use arkret_wire::DeviceId;
 use reqwest::StatusCode;
 
@@ -79,7 +79,7 @@ async fn unregister_is_idempotent_without_installation(client: &TestActorClient)
                 &client
                     .signed_push_revocation(
                         PushUnregisterDeviceIntent {
-                            registration_id: arkret_models_integration::PushRegistrationId::new(
+                            registration_id: arkret_push::PushRegistrationId::new(
                                 "registration-never-installed",
                             )
                             .map_err(anyhow::Error::msg)?,

@@ -163,14 +163,14 @@ pub async fn session_grant_presentation_uses_configured_coauth_introspection() -
     let push_url = server.url("/_arkret/edge/push/device-registrations/register");
     let push_body = client
         .signed_push_registration(
-            arkret_models_integration::PushRegisterDeviceIntent {
+            arkret_push::PushRegisterDeviceIntent {
                 request_id: arkret_wire::RequestId::new(format!(
                     "ak:request:{}",
                     uuid::Uuid::now_v7()
                 ))?,
                 device_id: arkret_wire::DeviceId::new(device_id.clone())?,
                 push_gateway_url: "https://floria.example/_arkret/edge/push/notify".to_owned(),
-                push_key: arkret_models_integration::PushKey::new("webpush:opaque-token")
+                push_key: arkret_push::PushKey::new("webpush:opaque-token")
                     .map_err(anyhow::Error::msg)?,
                 platform: Some("web".to_owned()),
                 app_id: Some("inkson".to_owned()),

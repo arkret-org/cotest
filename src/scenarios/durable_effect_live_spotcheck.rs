@@ -184,14 +184,14 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
         .canonical_json(
             &alice
                 .signed_push_registration(
-                    arkret_models_integration::PushRegisterDeviceIntent {
+                    arkret_push::PushRegisterDeviceIntent {
                         request_id: arkret_wire::RequestId::new(format!(
                             "ak:request:{}",
                             uuid::Uuid::now_v7()
                         ))?,
                         device_id: arkret_wire::DeviceId::new(alice.device_id.clone())?,
                         push_gateway_url: "https://push.example/spotcheck".to_owned(),
-                        push_key: arkret_models_integration::PushKey::new("cotest-spotcheck-key")
+                        push_key: arkret_push::PushKey::new("cotest-spotcheck-key")
                             .map_err(anyhow::Error::msg)?,
                         platform: Some("web".to_owned()),
                         app_id: None,

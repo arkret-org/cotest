@@ -8,7 +8,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_models_collaboration::events_payloads::{StrandWatchExpectedValue, StrandWatchLevel};
+use arkret_wire::StrandWatchLevel;
+use arkret_models_collaboration::events_payloads::{StrandWatchExpectedValue};
 use arkret_models_collaboration::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
 };

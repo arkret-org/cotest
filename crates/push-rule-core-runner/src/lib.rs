@@ -7,8 +7,8 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_integration::PushRule;
-use arkret_push_policy::push_rule_core::{
+use arkret_push::PushRule;
+use arkret_push::push_rule_core::{
     EventContext, ShouldNotify, WatchLevel, evaluate_watch_level,
 };
 use serde::Deserialize;

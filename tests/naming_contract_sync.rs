@@ -178,7 +178,7 @@ fn pr21_fields_match_canonical_schemas_and_reject_legacy_or_dual_names() {
     use arkret_models_collaboration::events_payloads::preview::PreviewPolicyPayloadValueHistory;
     use arkret_models_collaboration::objects::queries::FieldFilter;
     use arkret_models_collaboration::sync_frames::account_subscribe::AccountFilter;
-    use arkret_models_integration::PushCounts;
+    use arkret_push::PushCounts;
 
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
     renamed::<PushCounts>(

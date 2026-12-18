@@ -1,6 +1,6 @@
 //! Active public Gateway revocation is performed only by the erasure worker.
 
-use arkret_models_integration::{
+use arkret_push::{
     PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceIntent,
     PushRegisterDeviceResponseBody, PushRegistrationHandoffRequestBody,
     PushRegistrationHandoffResponseBody, PushRegistrationHandoffState,
@@ -180,7 +180,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
                 ))?,
                 device_id: arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
                 push_gateway_url: format!("{}/_arkret/edge/push/notify", gateway.server.base_url),
-                push_key: arkret_models_integration::PushKey::new(push_key.clone())
+                push_key: arkret_push::PushKey::new(push_key.clone())
                     .map_err(anyhow::Error::msg)?,
                 platform: None,
                 app_id: Some("org.arkret.native-push".to_owned()),
@@ -228,7 +228,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     ensure!(
         delivered.outcomes
             == vec![
-                arkret_models_integration::PushGatewaySubmissionOutcome::accepted(
+                arkret_push::PushGatewaySubmissionOutcome::accepted(
                     request.device_id.clone()
                 )
             ],
@@ -424,7 +424,7 @@ impl NativeErasurePushFixture {
             "no real worker exchange returned the durable original revoke receipt"
         );
         let gateway = &after["gateway_registrations"][0];
-        let stored: arkret_models_integration::PushRegistrationInstallationReceipt =
+        let stored: arkret_push::PushRegistrationInstallationReceipt =
             serde_json::from_str(
                 gateway["revocation_receipt_json"]
                     .as_str()
@@ -468,9 +468,9 @@ impl NativeErasurePushFixture {
         ensure!(
             stopped.outcomes
                 == vec![
-                    arkret_models_integration::PushGatewaySubmissionOutcome::rejected(
+                    arkret_push::PushGatewaySubmissionOutcome::rejected(
                         self.active.device_id().clone(),
-                        arkret_models_integration::PushNotifyReasonCode::PushTargetUnknown,
+                        arkret_push::PushNotifyReasonCode::PushTargetUnknown,
                         None
                     )
                 ]

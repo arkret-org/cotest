@@ -1,7 +1,7 @@
 use anyhow::Result;
 use arkret_models_collaboration::governance::authorization::EffectiveGrantSnapshot;
 use arkret_models_collaboration::objects::media::{MediaIceConfigurationRequestBody, MediaIceMode};
-use arkret_models_integration::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
+use arkret_push::{PushKey, PushRegisterDeviceIntent, PushUnregisterDeviceIntent};
 use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId};
 use reqwest::StatusCode;
 
@@ -275,7 +275,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
                 &alice
                     .signed_push_revocation(
                         PushUnregisterDeviceIntent {
-                            registration_id: arkret_models_integration::PushRegistrationId::new(
+                            registration_id: arkret_push::PushRegistrationId::new(
                                 "registration-never-installed",
                             )
                             .map_err(anyhow::Error::msg)?,

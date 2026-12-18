@@ -380,9 +380,8 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         let client_b = account_station
             .bind_native_host_session(client_b.clone(), &coauth)
             .await?;
-        use arkret_models_collaboration::events_payloads::strand::{
-            StrandWatchLevel, StrandWatchSetPayload,
-        };
+        use arkret_wire::StrandWatchLevel;
+        use arkret_models_collaboration::events_payloads::strand::{StrandWatchSetPayload};
         use arkret_models_collaboration::exact_current_state::{
             ExactCurrentState, ExactCurrentStateReadResponseBody,
         };

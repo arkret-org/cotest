@@ -1074,10 +1074,10 @@ impl TestActorClient {
     /// Sign the exact operation intent with the current PCR device.
     pub async fn signed_push_registration(
         &self,
-        intent: arkret_models_integration::PushRegisterDeviceIntent,
+        intent: arkret_push::PushRegisterDeviceIntent,
         gateway: &arkret_wire::DidCoreId,
         revision: u64,
-    ) -> Result<arkret_models_integration::PushRegisterDeviceRequestBody> {
+    ) -> Result<arkret_push::PushRegisterDeviceRequestBody> {
         let principal = self
             .principal
             .as_ref()
@@ -1102,10 +1102,10 @@ impl TestActorClient {
 
     pub async fn signed_push_revocation(
         &self,
-        intent: arkret_models_integration::PushUnregisterDeviceIntent,
+        intent: arkret_push::PushUnregisterDeviceIntent,
         route: &str,
         revision: u64,
-    ) -> Result<arkret_models_integration::PushUnregisterDeviceRequestBody> {
+    ) -> Result<arkret_push::PushUnregisterDeviceRequestBody> {
         let principal = self
             .principal
             .as_ref()

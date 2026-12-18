@@ -1,7 +1,6 @@
 //! Registered Watch commands with an actually provisioned and paired Agent.
-use arkret_models_collaboration::events_payloads::strand::{
-    StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
-};
+use arkret_wire::StrandWatchLevel;
+use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
 use arkret_models_collaboration::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };

@@ -1,9 +1,8 @@
 //! Real authority-cut watch CAS and exact private current reads.
 
 use anyhow::{Context as _, Result, bail, ensure};
-use arkret_models_collaboration::events_payloads::strand::{
-    StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
-};
+use arkret_wire::StrandWatchLevel;
+use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
 use arkret_models_collaboration::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };

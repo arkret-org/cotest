@@ -1,5 +1,5 @@
 //! Actual Station handoff, Gateway persistence and provider receipt are all required.
-use arkret_models_integration::{
+use arkret_push::{
     PushNotifyRequestBody, PushNotifyResponseBody, PushRegisterDeviceIntent,
     PushRegistrationHandoffRequestBody, PushRegistrationHandoffResponseBody,
 };
@@ -262,7 +262,7 @@ pub(super) async fn run() -> Result<()> {
             request_id: arkret_wire::RequestId::new(format!("ak:request:{}", uuid::Uuid::now_v7()))?,
             device_id:arkret_wire::DeviceId::new(source.controller.device_id.clone())?,
             push_gateway_url:format!("{}/_arkret/edge/push/notify",gateway.server.base_url),
-            push_key:arkret_models_integration::PushKey::new(push_key.clone()).map_err(anyhow::Error::msg)?,
+            push_key:arkret_push::PushKey::new(push_key.clone()).map_err(anyhow::Error::msg)?,
             platform:None,app_id:Some("org.arkret.native-push".into()),display_name:None,visible_notification_opt_in:Some(false),
         };
         let registration=source.controller.signed_push_registration(registration,&gateway.identity.service_id,0).await?;
@@ -290,7 +290,7 @@ pub(super) async fn run() -> Result<()> {
         let after_replay = footprint(&source.station,&gateway).await?;
         ensure!(replay==accepted && installed==after_replay,"exact Gateway replay changed its original receipt or durable footprint");
         let mut changed = request.clone();
-        if let PushRegistrationHandoffRequestBody::Active {push_key,..} = &mut changed { *push_key=arkret_models_integration::PushKey::new("changed-provider-token").map_err(anyhow::Error::msg)?; } else { anyhow::bail!("Station registration must be active"); }
+        if let PushRegistrationHandoffRequestBody::Active {push_key,..} = &mut changed { *push_key=arkret_push::PushKey::new("changed-provider-token").map_err(anyhow::Error::msg)?; } else { anyhow::bail!("Station registration must be active"); }
         let changed_error = source_client.push_apply_registration(&changed,source.station.service_id(),&gateway.identity.service_id).await.err().context("changed registration body was accepted")?;
         let changed_exchange = record_forwarded(&gateway,&mut cursor)?;
         let after_changed = footprint(&source.station,&gateway).await?;
@@ -299,7 +299,7 @@ pub(super) async fn run() -> Result<()> {
         let notify_key = format!("native-notify-{}",uuid::Uuid::new_v4().simple());
         let notified:PushNotifyResponseBody = source_client.push_notify(&notify,&notify_key,source.station.service_id(),&gateway.identity.service_id).await?;
         let notify_exchange = record_forwarded(&gateway,&mut cursor)?;
-        ensure!(notified.push_target_id==registered.push_target_id && notified.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::accepted(registration.device_id.clone())],"native notify did not accept the actual installed Device");
+        ensure!(notified.push_target_id==registered.push_target_id && notified.outcomes==vec![arkret_push::PushGatewaySubmissionOutcome::accepted(registration.device_id.clone())],"native notify did not accept the actual installed Device");
         let after_notify = footprint(&source.station,&gateway).await?;
         let provider_after_notify = gateway.observations()?["provider"].clone();
         let received = provider_after_notify["provider_received"].as_array().context("actual provider boundary")?;
@@ -326,7 +326,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(revive_exchange.len()==1 && revive_exchange[0]["status"]==200 && historical==accepted && after_revoke==after_revive,"active replay must recover only the immutable receipt after terminal revoke");
         let revoked_notify = source_client.push_notify(&notify,&format!("revoked-{notify_key}"),source.station.service_id(),&gateway.identity.service_id).await?;
         let revoked_notify_exchange = record_forwarded(&gateway,&mut cursor)?;
-        ensure!(revoked_notify.outcomes==vec![arkret_models_integration::PushGatewaySubmissionOutcome::rejected(registration.device_id.clone(),arkret_models_integration::PushNotifyReasonCode::PushTargetUnknown,None)] && gateway.observations()?["provider"]["provider_received"]==provider_after_notify["provider_received"] && after_revoke==footprint(&source.station,&gateway).await?,"revoked target was dispatched or mutated durable facts");
+        ensure!(revoked_notify.outcomes==vec![arkret_push::PushGatewaySubmissionOutcome::rejected(registration.device_id.clone(),arkret_push::PushNotifyReasonCode::PushTargetUnknown,None)] && gateway.observations()?["provider"]["provider_received"]==provider_after_notify["provider_received"] && after_revoke==footprint(&source.station,&gateway).await?,"revoked target was dispatched or mutated durable facts");
         ensure!(initial["canonical_events"]==after_revive["canonical_events"] && initial["stream_commits"]==after_revive["stream_commits"],"service-local push effects changed canonical governance originals");
         Ok::<_,anyhow::Error>(json!({"source_station":source.station.service_id(),"other_station":wrong.station.service_id(),"device":registration.device_id,"registration":registration,"registered":registered,"initial":initial,"apply":apply,"accepted_request":request,"accepted":accepted,"installed":installed,"replay":replay,"replay_exchange":replay_exchange,"after_replay":after_replay,"changed_error":changed_error.to_string(),"changed_exchange":changed_exchange,"after_changed":after_changed,"notify":notify,"notify_key":notify_key,"notified":notified,"notify_exchange":notify_exchange,"after_notify":after_notify,"provider_after_notify":provider_after_notify,"duplicate":duplicate,"duplicate_exchange":duplicate_exchange,"provider_after_duplicate":provider_after_duplicate,"wrong_error":wrong_error.to_string(),"wrong_exchange":wrong_exchange,"wrong_before":wrong_before,"wrong_after":wrong_after,"revoked":revoked,"revoked_response":revoked_response,"revoke_exchange":revoke_exchange,"after_revoke":after_revoke,"historical_receipt":historical,"revive_exchange":revive_exchange,"after_revive":after_revive,"revoked_notify":revoked_notify,"revoked_notify_exchange":revoked_notify_exchange,"gateway":gateway.observations()?,"processes":[source.coauth.server.native_process_identity()?,source.station.native_process_identity()?,wrong.coauth.server.native_process_identity()?,wrong.station.native_process_identity()?,gateway.server.native_process_identity()?]}))
     }).await;

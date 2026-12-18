@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::events_payloads::{
     CONTENT_KIND_TEXT, ContentBlock, MessageCreatePayload,
 };
-use arkret_push_policy::blind_payload_sanitizer::{
+use arkret_push::blind_payload_sanitizer::{
     sanitize_blind_payload, sanitize_blind_payload_strict,
 };
 use arkret_wire::StrandId;

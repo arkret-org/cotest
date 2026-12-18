@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use arkret_models_integration::{
+use arkret_push::{
     PushRegistrationHandoffRequestBody, PushRegistrationHandoffResponseBody,
 };
 use arkret_signatures::generated::http_signature_contract::HttpSignatureScenario;
@@ -355,7 +355,7 @@ async fn resolve(
     h: &Harness,
     source: &DidCoreId,
     request: &PushRegistrationHandoffRequestBody,
-) -> Result<Option<arkret_models_integration::PushRegistrationRecord>> {
+) -> Result<Option<arkret_push::PushRegistrationRecord>> {
     h.store
         .resolve(
             source,
@@ -705,7 +705,7 @@ fn expected() -> Vec<Case> {
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_integration::{
+    use arkret_push::{
         PushNotifyGatewayStatus, PushNotifyReasonCode, PushNotifyRequestBody,
         PushNotifyResponseBody,
     };

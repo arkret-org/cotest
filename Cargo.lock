@@ -349,7 +349,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
- "arkret-push-policy",
+ "arkret-push",
  "arkret-retry",
  "arkret-schema",
  "arkret-server",
@@ -551,6 +551,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-push",
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
@@ -802,10 +803,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkret-push-policy"
+name = "arkret-push"
 version = "0.3.0"
 dependencies = [
- "arkret-models-integration",
+ "arkret-canonical",
+ "arkret-models-identity",
+ "arkret-wire",
+ "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1795,8 +1799,7 @@ name = "chime"
 version = "0.3.0"
 dependencies = [
  "arkret-canonical",
- "arkret-models-integration",
- "arkret-push-policy",
+ "arkret-push",
  "arkret-wire",
  "chrono",
  "chrono-tz",
@@ -2413,6 +2416,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
+ "arkret-push",
  "arkret-schema",
  "arkret-signatures",
  "arkret-state",
@@ -2450,6 +2454,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
+ "arkret-push",
  "arkret-schema",
  "arkret-signatures",
  "arkret-wire",
@@ -2482,6 +2487,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
+ "arkret-push",
  "arkret-schema",
  "arkret-server",
  "arkret-signatures",
@@ -2709,7 +2715,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
- "arkret-push-policy",
+ "arkret-push",
  "arkret-schema",
  "arkret-schema-conformance",
  "arkret-signatures",
@@ -3062,7 +3068,7 @@ dependencies = [
  "anyhow",
  "arkret-canonical",
  "arkret-models-identity",
- "arkret-models-integration",
+ "arkret-push",
  "arkret-signatures",
  "arkret-wire",
  "ed25519-dalek 3.0.0",
@@ -3081,8 +3087,7 @@ name = "cotest-push-rule-core-runner"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-models-integration",
- "arkret-push-policy",
+ "arkret-push",
  "arkret-wire",
  "serde",
  "serde_json",
@@ -3149,6 +3154,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-models-collaboration",
+ "arkret-wire",
  "serde",
  "serde_json",
 ]
@@ -3212,6 +3218,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-push",
  "arkret-schema",
  "arkret-schema-conformance",
  "arkret-signatures",
@@ -4385,11 +4392,9 @@ dependencies = [
  "arkret-egress-reqwest",
  "arkret-models-discovery",
  "arkret-models-identity",
- "arkret-models-integration",
- "arkret-push-policy",
+ "arkret-push",
  "arkret-rate-limit",
  "arkret-retry",
- "arkret-server",
  "arkret-signatures",
  "arkret-wire",
  "async-trait",
@@ -6044,6 +6049,7 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-integration",
  "arkret-policy",
+ "arkret-push",
  "arkret-retry",
  "arkret-schema",
  "arkret-schema-conformance",

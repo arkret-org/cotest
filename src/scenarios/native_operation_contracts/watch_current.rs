@@ -1,7 +1,6 @@
 //! Exact private Watch reads by their own full Actor, without audit elevation.
-use arkret_models_collaboration::events_payloads::strand::{
-    StrandWatchExpectedValue, StrandWatchLevel, StrandWatchSetPayload,
-};
+use arkret_wire::StrandWatchLevel;
+use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
 use arkret_models_collaboration::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };

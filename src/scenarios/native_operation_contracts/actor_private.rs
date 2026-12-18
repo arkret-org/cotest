@@ -24,7 +24,7 @@ pub(super) async fn exercise(
         .as_ref()
         .context("actual admitted device custody")?;
     let route = arkret_identifiers::new_prefixed_uuid7("native-disabled-route:");
-    let intent: arkret_models_integration::models_push::PushUnregisterDeviceIntent =
+    let intent: arkret_push::models_push::PushUnregisterDeviceIntent =
         serde_json::from_value(json!({"registration_id":route}))?;
     let payload = arkret_models_identity::device_push_route::DevicePushRoutePayload::Revoked(
         arkret_models_identity::device_push_route::DevicePushRouteRevokedPayload {
