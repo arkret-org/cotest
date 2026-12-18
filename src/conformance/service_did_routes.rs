@@ -1,19 +1,23 @@
 //! Route consumers share the production evaluator and method verification.
 use anyhow::{Result, ensure};
-use chrono::{Duration, Utc};
 use garth::service_route_material::test_fixture::current_web_route_fixture;
 use garth::{
     MemoryServiceRouteStateStore, PrefetchedRouteSource, ServiceRouteEvaluator,
     authenticate_fetched_resolution, describe_route_binding,
 };
+use jiff::SignedDuration;
 pub fn run_service_did_routes_suite() -> Result<()> {
     let fixture = current_web_route_fixture("routes.example", "station", 31);
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut evaluator = ServiceRouteEvaluator::new(
         MemoryServiceRouteStateStore::default(),
-        Duration::minutes(1),
+        SignedDuration::from_mins(1),
     )?;
-    for at in [now, now + Duration::hours(1), now + Duration::days(3)] {
+    for at in [
+        now,
+        now + SignedDuration::from_hours(1),
+        now + jiff::SignedDuration::from_hours((3) * 24),
+    ] {
         let candidate = authenticate_fetched_resolution(
             fixture.resolution.clone(),
             arkret_identity::ResolvedDid::proofless(fixture.document.clone()),
@@ -27,7 +31,8 @@ pub fn run_service_did_routes_suite() -> Result<()> {
         )?);
         let route = evaluator.resolve(&fixture.service_id, "station", at, &mut source)?;
         ensure!(route.route().base_url() == "https://routes.example/");
-        evaluator = ServiceRouteEvaluator::new(evaluator.store().clone(), Duration::minutes(1))?;
+        evaluator =
+            ServiceRouteEvaluator::new(evaluator.store().clone(), SignedDuration::from_mins(1))?;
     }
     ensure!(
         arkret_identity::verify_authenticated_service_resolution_history(

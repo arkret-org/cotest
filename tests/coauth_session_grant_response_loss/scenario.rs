@@ -143,7 +143,7 @@ pub async fn coauth_session_grant_response_loss_run() -> Result<()> {
         &expected_ref,
         &expected_account,
         station.service_id(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(
         arkret_canonical::canonical_json_bytes(&metadata)? == metadata_bytes

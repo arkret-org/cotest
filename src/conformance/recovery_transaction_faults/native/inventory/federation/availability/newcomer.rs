@@ -441,9 +441,10 @@ async fn run_case(
         unique_winner(db, &winner).await?;
         eprintln!("same signed claim in distinct Add: duplicate_conflict, zero events and commits");
         let reservation = &admitted.receipt.reservation;
-        let until_expiry = (reservation.expires_at - chrono::Utc::now())
-            .to_std()
-            .unwrap_or_default();
+        let until_expiry = std::time::Duration::try_from(
+            reservation.expires_at - arkret_canonical::Timestamp::now(),
+        )
+        .unwrap_or_default();
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
         ensure!(
             third

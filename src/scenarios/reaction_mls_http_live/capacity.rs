@@ -178,8 +178,8 @@ struct Seed<'a> {
     reference: EventId,
     template: arkret_models_crypto::EventContentMaterial,
     root: arkret_models_crypto::ContentRootSecret,
-    not_before: DateTime<Utc>,
-    expires_at: Option<DateTime<Utc>>,
+    not_before: Timestamp,
+    expires_at: Option<Timestamp>,
     first_window: u64,
     window_count: usize,
     max_keys: usize,
@@ -187,7 +187,7 @@ struct Seed<'a> {
 }
 
 impl Seed<'_> {
-    fn coordinates(&self, index: usize) -> Result<(DateTime<Utc>, &'static str)> {
+    fn coordinates(&self, index: usize) -> Result<(Timestamp, &'static str)> {
         let offset = index / EMOJIS.len();
         ensure!(
             offset < self.window_count,
@@ -201,9 +201,13 @@ impl Seed<'_> {
             .checked_mul(HOUR_MS)
             .and_then(|v| v.checked_add(1))
             .context("timestamp overflow")?;
-        let at = DateTime::from_timestamp_millis(millis).context("hour timestamp unavailable")?;
+        let at = arkret_canonical::Timestamp::from_millisecond(millis)
+            .ok()
+            .context("hour timestamp unavailable")?;
         ensure!(
-            at >= self.not_before && at < Utc::now() && self.expires_at.is_none_or(|end| at < end),
+            at >= self.not_before
+                && at < arkret_canonical::Timestamp::now()
+                && self.expires_at.is_none_or(|end| at < end),
             "Reaction display time left its actual Device window"
         );
         Ok((at, EMOJIS[index % EMOJIS.len()]))
@@ -280,7 +284,7 @@ impl Seed<'_> {
                 self.station.service_id(),
                 method,
                 &signing,
-                Utc::now(),
+                arkret_canonical::Timestamp::now(),
                 &facts,
             )
         })
@@ -300,7 +304,7 @@ pub(super) async fn run() -> Result<()> {
         lifecycle::accepted_full_view(&member.client, &member.authorize_event_id).await?;
     let authorization: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(json!(authorization.event.payload))?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let expiry = authorization.expires_at.flatten();
     ensure!(
         authorization.device_id == member.device
@@ -308,9 +312,9 @@ pub(super) async fn run() -> Result<()> {
             && expiry.is_none_or(|end| now < end),
         "actual Device is not eligible for this capacity supply"
     );
-    let lower = authorization.not_before.timestamp_millis();
+    let lower = authorization.not_before.as_millisecond();
     let first_hour = lower.div_euclid(HOUR_MS) + i64::from(lower.rem_euclid(HOUR_MS) != 0);
-    let last_hour = now.timestamp_millis().div_euclid(HOUR_MS) - 1;
+    let last_hour = now.as_millisecond().div_euclid(HOUR_MS) - 1;
     ensure!(
         last_hour >= first_hour,
         "no complete past Device-authorized Reaction hour"
@@ -320,12 +324,13 @@ pub(super) async fn run() -> Result<()> {
     let domain_count = window_count
         .checked_mul(EMOJIS.len())
         .context("domain count overflow")?;
-    let first_at = DateTime::from_timestamp_millis(
+    let first_at = arkret_canonical::Timestamp::from_millisecond(
         first_hour
             .checked_mul(HOUR_MS)
             .and_then(|v| v.checked_add(1))
             .context("first hour overflow")?,
     )
+    .ok()
     .context("first hour timestamp")?;
     let (mut group, genesis) = heap_future(|| genesis(&member, &realm)).await?;
     let current = current_group(&snapshot(&member, &realm).await?, group.scope())?;

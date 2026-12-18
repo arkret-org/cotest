@@ -7,7 +7,6 @@ use arkret_models_kernel::events_payloads::device_identity::{
 };
 use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::*;
-use chrono::Utc;
 use ed25519_dalek::Signer as _;
 
 use crate::harness::{
@@ -101,7 +100,7 @@ pub(crate) async fn prepare_native(
         session.state == RecoverySessionState::Verified,
         "real recovery factor did not verify"
     );
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let next = session
         .current_device_generation_ref
         .checked_add(1)
@@ -231,7 +230,9 @@ pub(crate) async fn prepare_native(
         outcome: RecoveryReceiptOutcome::Completed,
         outcome_reason_code: None,
         started_at: session.created_at,
-        completed_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        completed_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         signature_proof: RecoveryReceiptSignatureProof {
             verification_method: method.clone(),
             signature_algorithm: "Ed25519".into(),
@@ -336,9 +337,9 @@ impl PreparedCandidate {
         let method = verification_method(format!("{}#{}", custody.did, custody.device_id))?;
         // The ordinary client sends only frozen R to AA. C is carried from the
         // original Station to AA by the existing authenticated server channel.
-        let proof_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-        let handoff_expires =
-            chrono::DateTime::parse_from_rfc3339(&handoff.expires_at)?.with_timezone(&Utc);
+        let proof_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        let handoff_expires = handoff.expires_at.parse::<arkret_canonical::Timestamp>()?;
         let mut possession = AcceptedDeviceIssuePossessionProof {
             context: AcceptedDevicePossessionProofContext::V1,
             purpose: AcceptedDeviceIssuePossessionPurpose::RecoveryCompletionGrantIssue,
@@ -358,7 +359,7 @@ impl PreparedCandidate {
                     &initial,
                 )?,
             issued_at: proof_at,
-            expires_at: (proof_at + chrono::Duration::seconds(300)).min(handoff_expires),
+            expires_at: (proof_at + jiff::SignedDuration::from_secs(300)).min(handoff_expires),
             verification_method: method,
             signature: base64url("A".repeat(86))?,
         };
@@ -578,7 +579,7 @@ pub(super) async fn verify_recovery_generation_boundary(
         &current_receipt.account_id,
         &current.request.initial_session.audience_id,
         &current.request.initial_session.session_public_key,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(
         grant.account_id == current_receipt.account_id

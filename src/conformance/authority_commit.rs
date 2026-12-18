@@ -9,7 +9,7 @@
 //! Fixture stream linkage retains the exact normative typed Commit IDs.
 
 use anyhow::{Result, anyhow, bail, ensure};
-use arkret_canonical::DigestSuite;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_identifiers::{
     DidCoreId, EventId, KeypackageClaimId, MlsWelcomeDeliveryId, RealmAuthorityHandoffId, RealmId,
     RealmSnapshotId, StreamCommitId,
@@ -32,7 +32,6 @@ use arkret_wire::{
     RealmStateSnapshot, ReasonCode, RetentionAndHistoryFloor, ScopeRef, StreamCommit,
     StreamCommitAuthorityRef, StreamRef, StreamScanRequestBody, UuidV7, project_did_to_core_id,
 };
-use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -250,10 +249,9 @@ fn authority_signature(
     })
 }
 
-fn fixed_time(offset_seconds: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_000 + offset_seconds, 0)
-        .single()
-        .unwrap_or_else(Utc::now)
+fn fixed_time(offset_seconds: i64) -> Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_000 + offset_seconds, 0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now)
 }
 
 fn producer_actor() -> Result<ActorId> {

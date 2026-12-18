@@ -27,7 +27,7 @@ fn floor(value: &AuthenticatedServiceResolution) -> Result<ServiceMethodState> {
     Ok(ServiceMethodState {
         service_id: p.service_id,
         service_kind: p.service_kind,
-        verified_at: chrono::Utc::now(),
+        verified_at: arkret_canonical::Timestamp::now(),
         did: p.did,
         method_history_head: p.method_history_head,
         version_id: p.version_id,
@@ -192,7 +192,7 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
         &after.service_id,
         "station",
         &current_native(station).await?,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(route.base_url == target.as_str());
     ensure!(verify_service_resolution_floor(&before, &floor(&after)?).is_err());
@@ -382,7 +382,7 @@ pub async fn service_migration_preserves_business_and_refreshes_peer_route() -> 
             &after.service_id,
             "station",
             &current_native(peer).await?,
-            chrono::Utc::now()
+            arkret_canonical::Timestamp::now()
         )
         .is_err(),
         "different core inherited service route"

@@ -143,7 +143,7 @@ async fn reached(path: &Path, signal: &SignalEnvelope) -> Result<()> {
         "the actual pending frame is the complete original ciphertext"
     );
     ensure!(
-        Utc::now() + chrono::Duration::seconds(8) < signal.expires_at,
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(8) < signal.expires_at,
         "queued frame has enough original TTL for the authority change"
     );
     Ok(())
@@ -156,14 +156,14 @@ async fn outcome(path: &Path, signal: &SignalEnvelope, admitted: bool) -> Result
         observed["admitted"] == admitted,
         "actual final gate decision: {observed}"
     );
-    let decided_at = chrono::DateTime::parse_from_rfc3339(
-        observed["observed_at"]
-            .as_str()
-            .context("gate observation time")?,
-    )?;
+    let decided_at = observed["observed_at"]
+        .as_str()
+        .context("gate observation time")?
+        .parse::<arkret_canonical::Timestamp>()?;
     ensure!(
         decided_at < signal.expires_at
-            && Utc::now() + chrono::Duration::seconds(3) < signal.expires_at,
+            && arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(3)
+                < signal.expires_at,
         "the denial is before TTL expiry"
     );
     if !admitted {
@@ -415,10 +415,13 @@ pub(super) async fn exercise(
     outcome(observed_path, &queued, false).await?;
     retain_observation(observed_path, boundary, "closed")?;
     rail.quiet().await?;
-    ensure!(Utc::now() + chrono::Duration::seconds(3) < delayed.expires_at);
+    ensure!(
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(3)
+            < delayed.expires_at
+    );
     deny_peer(&delayed, x, y, urls).await?;
     ensure!(
-        Utc::now() < delayed.expires_at,
+        arkret_canonical::Timestamp::now() < delayed.expires_at,
         "delayed peer refusal completed before the original TTL expired"
     );
     rail.quiet().await?;

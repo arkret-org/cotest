@@ -88,7 +88,7 @@ pub(super) async fn run(
                 revoke(holder, &grant).await?;
             }
             ensure!(
-                chrono::Utc::now() + chrono::Duration::seconds(3) < expiry,
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(3) < expiry,
                 "race must precede original Invitation expiry"
             );
             std::fs::remove_file(&path)?;

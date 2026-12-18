@@ -24,7 +24,6 @@ use arkret_wire::{
     PayloadProof, ProducerEventProof, proof_kind,
 };
 use base64::Engine as _;
-use chrono::{Timelike as _, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,7 +39,7 @@ struct RealmActorInceptionFixture {
     next_root_public_key_multibase: String,
     control_seed_b64url: String,
     content_backup_private_key_b64url: arkret_models_crypto::SecretBytes,
-    version_created_at: chrono::DateTime<Utc>,
+    version_created_at: arkret_canonical::Timestamp,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +122,7 @@ fn validate_applet_authoring_preview(
             Ok(value) => value,
             Err(_) => return Ok(Err(failure(400, "authoring_request_coordinate_mismatch"))),
         };
-    let now = canonical::normalize_timestamp_canonical(Utc::now());
+    let now = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     if request.issued_at >= request.expires_at || (require_fresh && now >= request.expires_at) {
         return Ok(Err(failure(410, "authoring_request_expired")));
     }
@@ -206,7 +205,7 @@ pub fn applet_configuration_delivery(input: Value) -> Result<Value> {
         HttpSignatureScenario::ServiceToServiceV1,
         &["content-digest", "idempotency-key"],
     )?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     verify_signed_canonical_json_message(
         "POST",
         target.as_str(),
@@ -217,7 +216,7 @@ pub fn applet_configuration_delivery(input: Value) -> Result<Value> {
         &raw,
         &ed25519_dalek::VerifyingKey::from_bytes(&key)?,
         &policy,
-        now.timestamp(),
+        now.as_second(),
     )?;
     let execution: arkret_models_applet::AppletConfigurationExecutionRequestBody =
         serde_json::from_slice(&raw)?;
@@ -243,7 +242,7 @@ pub fn applet_configuration_candidate(input: Value) -> Result<Value> {
     };
     let execution: AppletConfigurationExecutionRequestBody =
         serde_json::from_value(input["execution"].clone())?;
-    let now = canonical::normalize_timestamp_canonical(Utc::now());
+    let now = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     execution.validate_at(now)?;
     let method: DidUrl = serde_json::from_value(input["method"].clone())?;
     let signer = arkret_signatures::Ed25519PayloadSigner::new(
@@ -288,7 +287,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
         Err(error) => return Ok(error),
     };
     let basis = &preview.authoring_request["basis"];
-    let now = canonical::normalize_timestamp_canonical(Utc::now());
+    let now = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(input.inception["didDocument"].clone())?;
     let entry = input.inception["entry"].clone();
@@ -421,7 +420,7 @@ mod realm_actor_fixture_tests {
                 SigningKey::from_bytes(&[seed+1;32]).verifying_key().as_bytes()),
             "control_seed_b64url":canonical::base64url_encode([control;32]),
             "content_backup_private_key_b64url":canonical::base64url_encode([archive;32]),
-            "version_created_at":canonical::format_timestamp_canonical(Utc::now()),
+            "version_created_at":canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         })
     }
 
@@ -500,13 +499,13 @@ mod realm_actor_fixture_tests {
             "authorization_ref":arkret_wire::GrantId::from_event_id(&arkret_wire::EventId::from_digest(canonical::DigestSuite::Sha256,[43;32])),
             "registration_epoch_evidence":evidence,"package_digest":package.package_digest,
             "request_id":request_id});
-        let now = canonical::normalize_timestamp_canonical(Utc::now());
+        let now = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut request = json!(
             arkret::AppletManagedActorAuthoringRequest::sign_bot(
                 serde_json::from_value(basis).unwrap(),
                 station_id.clone(),
                 now,
-                now + chrono::Duration::minutes(5),
+                now + jiff::SignedDuration::from_mins(5),
                 &signer,
             )
             .unwrap()
@@ -762,7 +761,9 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
     );
     let query = arkret_models_identity::SignerKeysQueryRequestBody {
         known_endpoint_bundle_ids: Vec::new(),
-        request_id: arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64),
+        request_id: arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64,
+        ),
         stream_ref: input.event.stream_ref()?,
         recipient_account_id: Some(input.recipient_account_id),
         recipient_actor_id: None,
@@ -857,7 +858,7 @@ pub fn verify_realm_state_snapshot(input: Value) -> Result<Value> {
     let input: SnapshotVerificationInput = serde_json::from_value(input)?;
     let mut failure_stage = "service_history";
     let verified = (|| -> Result<()> {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         ensure!(
             input.authority_bundle.current_assertion.current_service_id == input.trusted_service_id
         );
@@ -980,7 +981,7 @@ pub fn verify_consent_current_read_material(
     expected_generation: u64,
     expected_verification_method: &DidUrl,
     key: &arkret_signatures::PublicKeyMaterial,
-    now: chrono::DateTime<Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<()> {
     ensure!(
         &outcome.realm_id == expected_realm_id,
@@ -1021,7 +1022,7 @@ pub fn verify_human_self_consent_current(input: Value) -> Result<Value> {
         "wrong holder PCR"
     );
     read.outcome
-        .validate_for_request(&read.request, Utc::now())?;
+        .validate_for_request(&read.request, arkret_canonical::Timestamp::now())?;
     Ok(json!({"verified": true}))
 }
 
@@ -1029,7 +1030,7 @@ pub fn verify_human_self_consent_current(input: Value) -> Result<Value> {
 /// authenticated method history; a bare advertised DID document is insufficient.
 pub fn verify_consent_current(input: Value) -> Result<Value> {
     let input: ConsentCurrentVerificationInput = serde_json::from_value(input)?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut failure_stage = "authority";
     let checked = (|| -> Result<()> {
         let key = match &input.authority {
@@ -1205,7 +1206,7 @@ pub fn verify_directory_device(input: Value) -> Result<Value> {
             &input.account_id,
             &input.device_id,
             &input.directory,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         ))?;
     Ok(serde_json::to_value(entry)?)
 }
@@ -1321,7 +1322,9 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
     };
     initial_session.validate()?;
     let endpoint = url::Url::parse(&input.station_url).context("parse Station URL")?;
-    let created_at = Utc::now().with_nanosecond(0).unwrap_or_else(Utc::now);
+    let created_at = arkret_canonical::Timestamp::now()
+        .replace_nanosecond(0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
 
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).context("obtain native principal recovery entropy")?;
@@ -1508,7 +1511,7 @@ fn build_pcr_genesis_unit(
     keys: &arkret::identity_root::IdentityRecoveryKeyMaterial,
     device_id: &str,
     hpke_key: NonEmptyString,
-    created_at: chrono::DateTime<Utc>,
+    created_at: arkret_canonical::Timestamp,
 ) -> Result<(arkret_wire::PcrGenesisUnit, String)> {
     let root_seed = &keys.root_seed;
     let principal_id = project_did_to_core_id(principal)?;
@@ -1764,7 +1767,7 @@ pub fn webvh_genesis(input: Value) -> Result<Value> {
     }
     let version_created_at = match input.version_created_at {
         Some(version_created_at) => version_created_at,
-        None => arkret_canonical::format_timestamp_canonical(Utc::now()),
+        None => arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
     };
     let next_root_key_hash = webvh_next_key_hash_value(&input.next_root_public_key_multibase);
     let skeleton = build_webvh_inception_skeleton(&WebvhInceptionSkeletonInput {
@@ -1854,7 +1857,9 @@ pub fn identity_creation_register_request(input: Value) -> Result<Value> {
     )
     .context("derive identity root for control proof")?;
     let context = garth::IdentityCreationBindingContext {
-        evidence_created_at: canonical::normalize_timestamp_canonical(Utc::now()),
+        evidence_created_at: canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         account_subject: input.account_subject,
         dpop_jkt: input
             .initial_session
@@ -1954,7 +1959,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
     let context = arkret_models_kernel::device_pairing::PairingProofContext {
         gate_audience_uri: input.gate_audience_uri.clone(),
         client_nonce: input.client_nonce.clone(),
-        issued_at: canonical::normalize_timestamp_canonical(Utc::now()),
+        issued_at: canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     };
     let hpke_public_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&input.hpke_public_key_b64url)
@@ -1988,7 +1993,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         &request,
         &input.account_id,
         &input.gate_audience_uri,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     serde_json::to_value(request).context("serialize device pairing create request")
 }
@@ -2009,7 +2014,7 @@ struct DevicePairingApprovalInput {
 
 fn pairing_proposal(
     input: &DevicePairingApprovalInput,
-    at: chrono::DateTime<Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal> {
     use arkret_signatures::device_pairing as pairing;
     pairing::verify_server_device_pairing_target_proof(
@@ -2017,7 +2022,7 @@ fn pairing_proposal(
         &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
         &input.approving_account_id,
         &input.target_proof,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let hpke = canonical::decode_multibase_base58btc(input.target_proof.hpke_key.as_str())?;
     ensure!(
@@ -2045,15 +2050,21 @@ fn pairing_proposal(
                     .collect(),
             },
             not_before: at,
-            expires_at: at + chrono::Duration::days(30),
+            expires_at: at + jiff::SignedDuration::from_hours((30) * 24),
         },
     )
 }
 
 pub fn device_pairing_propose(input: Value) -> Result<Value> {
     let input: DevicePairingApprovalInput = serde_json::from_value(input)?;
-    let candidate = pairing_proposal(&input, canonical::normalize_timestamp_canonical(Utc::now()))?;
-    candidate.validate_exchange(Utc::now(), input.authorized_generation_ref)?;
+    let candidate = pairing_proposal(
+        &input,
+        canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
+    )?;
+    candidate.validate_exchange(
+        arkret_canonical::Timestamp::now(),
+        input.authorized_generation_ref,
+    )?;
     Ok(
         json!({"device_pairing_request_id":input.bootstrap.device_pairing_request_id,
        "pairing_code":input.bootstrap.pairing_code,"candidate":candidate}),
@@ -2069,7 +2080,7 @@ pub fn device_pairing_confirm(input: Value) -> Result<Value> {
     let generation = input["generation"]
         .as_u64()
         .context("missing known generation")?;
-    candidate.validate_exchange(Utc::now(), generation)?;
+    candidate.validate_exchange(arkret_canonical::Timestamp::now(), generation)?;
     ensure!(
         input["status"]["state"] == "candidate_pending"
             && input["status"]["candidate"] == input["proposal"]["candidate"]
@@ -2150,7 +2161,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
         &input.approving_account_id,
         &input.target_proof,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(
         project_did_to_core_id(&input.approving_did)? == input.approving_account_id.principal_id,
@@ -2167,7 +2178,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         ),
         "accepted-device target proof must carry a base64url signature string"
     );
-    let created_at = canonical::normalize_timestamp_canonical(Utc::now());
+    let created_at = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let frozen: arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal =
         serde_json::from_value(proposal["candidate"].clone())?;
     ensure!(
@@ -2182,12 +2193,12 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
     )?)?;
     let issuer = signing_key_from_seed(&input.approving_signing_seed_b64url)?;
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
-        &proof.issuer_signing_input(&frozen, Utc::now())?,
+        &proof.issuer_signing_input(&frozen, arkret_canonical::Timestamp::now())?,
         &issuer.to_bytes(),
     )?;
     let cert = proof.finish(
         &frozen,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         &arkret_wire::Base64UrlString::new(canonical::base64url_encode(
             issuer.verifying_key().to_bytes(),
         ))
@@ -2297,15 +2308,18 @@ pub fn human_session_grant_request(input: Value) -> Result<Value> {
         project_did_to_core_id(&input.principal_did)? == input.account_id.principal_id,
         "principal DID does not project to the account principal"
     );
-    let now = Utc::now().with_nanosecond(0).unwrap_or_else(Utc::now);
+    let now = arkret_canonical::Timestamp::now()
+        .replace_nanosecond(0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
     let handoff_expires_at = canonical::parse_timestamp_canonical(&input.handoff_expires_at)
         .context("parse account handoff expires_at")?;
-    let expires_at = std::cmp::min(now + chrono::Duration::minutes(5), handoff_expires_at);
+    let expires_at = std::cmp::min(now + jiff::SignedDuration::from_mins(5), handoff_expires_at);
     ensure!(
         expires_at > now,
         "account handoff expired before the session grant request"
     );
-    let unix_ms = u64::try_from(Utc::now().timestamp_millis()).context("clock before epoch")?;
+    let unix_ms = u64::try_from(arkret_canonical::Timestamp::now().as_millisecond())
+        .context("clock before epoch")?;
     let request_id = arkret_wire::RequestId::new_v7_at(unix_ms);
     let audience = input.account_id.station_id.clone();
     let session_intent_digest = arkret::human_session_grant_intent_digest(
@@ -2399,7 +2413,7 @@ pub fn applet_service_resolution(input: Value) -> Result<Value> {
         document,
         vec![input["entry"].clone()],
         Vec::new(),
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     Ok(serde_json::to_value(resolution)?)
 }
@@ -2764,7 +2778,7 @@ mod tests {
 
     fn stream_projection_fixture(second_position: u64) -> Result<Value> {
         use arkret_wire::{EventId, RealmId, ScopeRef, StreamRef};
-        let at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")?.with_timezone(&Utc);
+        let at = "2026-01-01T00:00:00Z".parse::<arkret_canonical::Timestamp>()?;
         let genesis = EventId::from_digest(canonical::DigestSuite::Sha256, [61; 32]);
         let realm = RealmId::from_event_id(&genesis);
         let scope = ScopeRef::Realm {
@@ -2786,7 +2800,7 @@ mod tests {
             actor,
             station,
             json!({}),
-            at + chrono::Duration::seconds(1),
+            at + jiff::SignedDuration::from_secs(1),
         )?;
         let key = SigningKey::from_bytes(&[62; 32]);
         let method =
@@ -2864,7 +2878,7 @@ mod tests {
     fn webvh_service_log_exposes_core_only_after_verified_history() -> Result<()> {
         use arkret_test_kit::service_identity::ServiceIdentityFixture;
 
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let fixture = ServiceIdentityFixture::webvh(
             &url::Url::parse("https://flagon-wire.example/")?,
             781,
@@ -2957,7 +2971,9 @@ mod tests {
             [43; 32],
         ));
         let method = DidUrl::new("did:web:station.example#federation-fanout-key").unwrap();
-        let now = Utc::now().with_nanosecond(0).unwrap();
+        let now = arkret_canonical::Timestamp::now()
+            .replace_nanosecond(0)
+            .unwrap();
         let signer = SigningKey::from_bytes(&[41; 32]);
         let mut outcome: ConsentCurrentReadResponseBody = serde_json::from_value(json!({
             "request_digest":arkret_models_collaboration::call_invitation::canonical_request_digest(&request).unwrap(),
@@ -2967,7 +2983,7 @@ mod tests {
                 "stream_position":2,"commit_id":arkret_wire::StreamCommitId::from_digest([47;32])},
             "current":{"state":"never_written"},
             "evaluated_at":canonical::format_timestamp_canonical(now),
-            "expires_at":canonical::format_timestamp_canonical(now+chrono::Duration::seconds(30)),
+            "expires_at":canonical::format_timestamp_canonical(now+jiff::SignedDuration::from_secs(30)),
             "proof":{"verification_method":method,"jws":"pending"},
         })).unwrap();
         arkret_signatures::call_invitation::sign_consent_current_read(&mut outcome, &signer)

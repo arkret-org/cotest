@@ -114,7 +114,7 @@ pub(super) async fn run() -> Result<()> {
         let base=crate::scenarios::agent_runtime_live::current_group(&alice.client,&scope).await?;
         ensure!(base.genesis_event_ref==roster.1.event.event_id && base.epoch==0,"peer first-leaf claim does not reference the accepted MLS Genesis");
         let mut entropy=[0u8;16];getrandom::fill(&mut entropy).context("native cross-Station claim entropy")?;
-        let mut request=crate::scenarios::mls_lifecycle_live::claim_request_between(&alice,&source.station,&destination.station,&bob,&realm,group.as_str(),entropy,chrono::Duration::minutes(4))?;
+        let mut request=crate::scenarios::mls_lifecycle_live::claim_request_between(&alice,&source.station,&destination.station,&bob,&realm,group.as_str(),entropy,jiff::SignedDuration::from_mins(4))?;
         request.target_keypackage_ref=Some(arkret_wire::KeyPackageRef::new(material.keypackage_ref.as_str()).map_err(anyhow::Error::msg)?);
         crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(&mut request,&alice,&bob,&base,&membership.commit,None)?;
         // The real source Station first checks its current requester and performs

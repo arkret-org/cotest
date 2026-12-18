@@ -3,7 +3,7 @@
 use arkret_identifiers::DidCoreId;
 use arkret_models_identity::{Handle, HandleClaim};
 use arkret_wire::AccountId;
-use chrono::{Duration, Utc};
+use jiff::SignedDuration;
 use proptest::prelude::*;
 
 const PROPTEST_CASES: u32 = 64;
@@ -28,14 +28,14 @@ fn account(station: &str) -> AccountId {
 }
 
 fn base_claim(handle: &str, station: &str) -> HandleClaim {
-    let issued_at = Utc::now() - Duration::minutes(1);
+    let issued_at = arkret_canonical::Timestamp::now() - SignedDuration::from_mins(1);
     cotest::fixture_verified_handle_claim(
         handle,
         account(station),
         DidCoreId::new("ak:did_core:web:issuer.example").unwrap(),
         None,
         issued_at,
-        Some(issued_at + Duration::minutes(10)),
+        Some(issued_at + SignedDuration::from_mins(10)),
     )
     .unwrap()
 }

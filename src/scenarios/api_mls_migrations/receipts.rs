@@ -10,7 +10,7 @@ use arkret_models_collaboration::signal_operations::{
     SignalBatchItemOutcome, SignalBatchSubmitRequestBody, SignalBatchSubmitResponseBody,
 };
 use arkret_models_collaboration::signal_plaintext::{ReadReceipt, SignalPlaintext};
-use chrono::{Duration, Utc};
+use jiff::SignedDuration;
 use serde_json::json;
 
 use super::{MlsApiContext, scan};
@@ -369,7 +369,7 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         2,
     )?;
     too_long.expires_at =
-        too_long.sent_at + too_long.signal_class.max_ttl() + Duration::milliseconds(1);
+        too_long.sent_at + too_long.signal_class.max_ttl() + SignedDuration::from_millis(1);
     crate::harness::attach_signal_proof(&mut too_long, &ctx.source.key);
     refused(&ctx.source.client, &too_long, "signal_ttl_out_of_range").await?;
     let mut expired = envelope(
@@ -383,9 +383,10 @@ pub(super) async fn run(ctx: &mut MlsApiContext<'_>) -> Result<()> {
         &message.event_ref,
         3,
     )?;
-    expired.sent_at =
-        arkret_canonical::normalize_timestamp_canonical(Utc::now() - Duration::seconds(10));
-    expired.expires_at = expired.sent_at + Duration::seconds(5);
+    expired.sent_at = arkret_canonical::normalize_timestamp_canonical(
+        arkret_canonical::Timestamp::now() - SignedDuration::from_secs(10),
+    );
+    expired.expires_at = expired.sent_at + SignedDuration::from_secs(5);
     crate::harness::attach_signal_proof(&mut expired, &ctx.source.key);
     refused(&ctx.source.client, &expired, "param_invalid").await?;
     let mismatched = envelope(

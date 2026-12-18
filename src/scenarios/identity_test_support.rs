@@ -512,7 +512,8 @@ async fn authorize_additional_principal_device(
     let generation = keys
         .generation_for(&account)
         .context("keys/query omitted the current PCR device generation")?;
-    let candidate_time = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let candidate_time =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
     use arkret_signatures::endpoint_auth::sign_endpoint_input;
     let frozen = EndpointCapabilityProposal {
@@ -533,7 +534,7 @@ async fn authorize_additional_principal_device(
             algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
         },
         not_before: candidate_time,
-        expires_at: candidate_time + chrono::Duration::days(30),
+        expires_at: candidate_time + jiff::SignedDuration::from_hours((30) * 24),
     };
     let proof = frozen.clone().with_candidate_pop(sign_endpoint_input(
         &frozen.signing_input()?,
@@ -558,7 +559,9 @@ async fn authorize_additional_principal_device(
             client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
                 arkret_canonical::base64url_encode(uuid::Uuid::now_v7().as_bytes()),
             )?,
-            issued_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            issued_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
         }),
         pairing_challenge_transcript_digest: Some(Hash::new(arkret_canonical::sha256_digest(
             format!("cotest:device-pairing:{actor}:{device_id}").as_bytes(),
@@ -697,8 +700,7 @@ async fn bootstrap_test_device_authorization(
     let principal = Did::new(actor.to_owned()).context("invalid test principal DID")?;
     let principal_core_id = project_did_to_core_id(&principal)?;
     let principal_actor_id = principal_core_id.clone();
-    let created_at = chrono::DateTime::parse_from_rfc3339("2026-05-02T00:00:00.000Z")?
-        .with_timezone(&chrono::Utc);
+    let created_at = "2026-05-02T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?;
 
     let device_id = DeviceId::new(device_id.to_owned())?;
     let device_multibase =
@@ -878,7 +880,7 @@ async fn bootstrap_test_device_authorization(
     let account_subject = Hash::new(arkret_canonical::canonical::sha256_digest(
         &account_subject_preimage,
     ))?;
-    let issued_at = chrono::Utc::now();
+    let issued_at = arkret_canonical::Timestamp::now();
     let registration_did_evidence =
         sign_registration_did_evidence_draft(&prepared.submit_body, issued_at, &root_seed)?
             .accept(issued_at)?;
@@ -1004,8 +1006,8 @@ fn test_principal_inception(host: &str, local_id: &str) -> Result<PreparedPrinci
         principal_endpoint: &endpoint,
         local_id,
         also_known_as: &[],
-        version_created_at: chrono::DateTime::parse_from_rfc3339("2026-05-01T00:00:00.000Z")?
-            .with_timezone(&chrono::Utc),
+        version_created_at: "2026-05-01T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?
+            ,
         root_seed: &root_seed,
         next_root_public_key_multibase: &next_root_multibase,
         witness_policy: None,

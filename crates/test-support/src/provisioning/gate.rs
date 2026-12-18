@@ -458,7 +458,7 @@ impl FoundedPrincipal {
                 && self.event_verification_method == format!("{}#{}", self.did, self.device_id)
                 && serde_json::to_value(&grant.session_public_key)?
                     == json!(session_key.canonical_public_jwk()?)
-                && grant.expires_at > chrono::Utc::now(),
+                && grant.expires_at > arkret_canonical::Timestamp::now(),
             "stored Account, Device, signer or session holder binding differs from accepted material"
         );
         let registration = self
@@ -793,7 +793,7 @@ pub async fn submit_prepared_principal_registration(
             && grant.device_id.as_ref().map(|id| id.as_str()) == Some(device_id)
             && serde_json::to_value(&grant.session_public_key)?
                 == json!(handoff.device_key.canonical_public_jwk()?)
-            && grant.expires_at > chrono::Utc::now(),
+            && grant.expires_at > arkret_canonical::Timestamp::now(),
         "initial grant does not match the accepted Account, Station, Device and session key"
     );
 

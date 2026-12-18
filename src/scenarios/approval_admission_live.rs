@@ -133,7 +133,7 @@ pub async fn approval_admission_run() -> Result<()> {
     submit_and_expect_commit(&bob, &bob_account, &bob.device_id, &joined).await?;
     let actor = arkret_wire::ActorId::account(alice_account.clone());
     let object = |kind: &str, title: &str, parent: Option<&SpaceId>, fields: Value| {
-        let mut value = json!({"schema":"ak.schema.space.v1","realm_id":realm_id,"kind":kind,"title":title,"fields":fields,"created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())});
+        let mut value = json!({"schema":"ak.schema.space.v1","realm_id":realm_id,"kind":kind,"title":title,"fields":fields,"created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())});
         if let Some(id) = parent {
             value["parent_space_id"] = json!(id);
         }
@@ -165,13 +165,13 @@ pub async fn approval_admission_run() -> Result<()> {
     let list_id = SpaceId::from_event_id(&list.event_id);
     let mut cards = Vec::new();
     for title in ["First", "Second"] {
-        let card=create_object(&alice,realm,EventKind::StrandCreate,json!({"object":{"schema":"ak.schema.strand.v1","realm_id":realm_id,"tracks":{"discussion":{"primary":true,"profile":"discussion"}},"metadata":{"title":title},"state":"active","created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await?;
+        let card=create_object(&alice,realm,EventKind::StrandCreate,json!({"object":{"schema":"ak.schema.strand.v1","realm_id":realm_id,"tracks":{"discussion":{"primary":true,"profile":"discussion"}},"metadata":{"title":title},"state":"active","created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await?;
         submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &card).await?;
         cards.push(StrandId::from_event_id(&card.event_id));
     }
     let first=alice.author_event(realm,EventKind::StrandMove.as_str(),json!({"board_space_id":board_id,"strand_id":cards[0],"target_space_id":list_id,"rank":"a"})).await?;
     submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &first).await?;
-    let grant=alice.author_event(realm,EventKind::CapabilityGrant.as_str(),json!({"grant":{"schema":"ak.schema.capability.v1","realm_id":realm_id,"issuer_actor_id":actor,"subject":arkret_wire::ActorId::account(bob_account.clone()),"actions":["ak.space.update"],"resources":[arkret_wire::WireResourceSelector::space(realm_id.clone(),list_id.clone())],"constraints":[{"constraint_kind":"kind_restriction","effect":"allow","allowed_space_kinds":["list"]}],"issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_id":realm_id.event_id(),"authority_generation":"0"}],"issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await?;
+    let grant=alice.author_event(realm,EventKind::CapabilityGrant.as_str(),json!({"grant":{"schema":"ak.schema.capability.v1","realm_id":realm_id,"issuer_actor_id":actor,"subject":arkret_wire::ActorId::account(bob_account.clone()),"actions":["ak.space.update"],"resources":[arkret_wire::WireResourceSelector::space(realm_id.clone(),list_id.clone())],"constraints":[{"constraint_kind":"kind_restriction","effect":"allow","allowed_space_kinds":["list"]}],"issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_id":realm_id.event_id(),"authority_generation":"0"}],"issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await?;
     submit_and_expect_commit(&alice, &alice_account, &alice.device_id, &grant).await?;
     let target=alice.author_event(realm,EventKind::StrandMove.as_str(),json!({"board_space_id":board_id,"strand_id":cards[1],"target_space_id":list_id,"rank":"b"})).await?;
     let bare = arkret_wire::EventAdmissionSubmission::new(target.clone());
@@ -201,7 +201,9 @@ pub async fn approval_admission_run() -> Result<()> {
             realm_id: realm_id.clone(),
             initiating_actor_id: target.actor_id.clone(),
             approver_did: did,
-            approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            approved_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             nonce: "cotest-approval-private-nonce-0228-1121".to_owned(),
         },
         proof: ApprovalSignatureProof {

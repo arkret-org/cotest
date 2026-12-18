@@ -20,7 +20,7 @@ use arkret_models_kernel::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };
 use arkret_wire::InviteId;
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::Value;
 
@@ -127,7 +127,7 @@ pub async fn message_edit_and_retract_run() -> Result<()> {
                 &member.actor,
                 member.service_id(),
                 format!("sha256:{}", "e".repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await

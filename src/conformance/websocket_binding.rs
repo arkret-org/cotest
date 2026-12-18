@@ -15,6 +15,7 @@
 //! before advertising the profile.
 
 use anyhow::{Result, anyhow, bail};
+use arkret_canonical::Timestamp;
 use arkret_models_collaboration::sync_frames::websocket::{
     WebSocketClientFrame, WebSocketConnectionLimits, WebSocketConnectionPhase,
     WebSocketConnectionState, WebSocketConsumerOwner, WebSocketConsumerTransition,
@@ -35,7 +36,6 @@ use arkret_wire::websocket_binding::{
     WEBSOCKET_HARD_MAX_FRAME_BYTES, WEBSOCKET_REPLAY_LEDGER_RETENTION_SECONDS,
     WebSocketChallengeRecord, WebSocketCloseCode, WebSocketDpopProof, WebSocketOperationId,
 };
-use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -406,8 +406,8 @@ struct DpopKat {
     origin: String,
     connection_id: String,
     nonce: String,
-    issued_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
     session_grant: String,
     private_seed_hex: String,
     public_jwk: PublicJwk,
@@ -437,8 +437,8 @@ struct ChallengeState {
     key: Vec<String>,
     canonical_origin: String,
     canonical_base_url: String,
-    issued_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
     consumed: bool,
 }
 
@@ -612,7 +612,7 @@ struct DpopNegativeCase {
     #[serde(default)]
     socket_origin: Option<String>,
     #[serde(default)]
-    verification_time: Option<DateTime<Utc>>,
+    verification_time: Option<Timestamp>,
     #[serde(default)]
     challenge_consumed: bool,
     #[serde(default)]
@@ -641,8 +641,8 @@ fn run_dpop_negative_cases(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> 
                     htu: &kat.base_url,
                     access_token: Some(&kat.session_grant),
                     now: kat.issued_at,
-                    max_age: chrono::Duration::seconds(300),
-                    max_future_skew: chrono::Duration::seconds(30),
+                    max_age: jiff::SignedDuration::from_secs(300),
+                    max_future_skew: jiff::SignedDuration::from_secs(30),
                     expected_nonce: None,
                 },
             )
@@ -1139,7 +1139,7 @@ fn authenticated_state(limits: &FixtureLimits) -> Result<WebSocketConnectionStat
     state.observe_server(&WebSocketServerFrame::Challenge {
         connection_id: connection_id.to_owned(),
         nonce: "bm9uY2UtMDEyMzQ1Njc4OWFiY2RlZg".to_owned(),
-        expires_at: Utc::now() + chrono::Duration::seconds(5),
+        expires_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5),
     })?;
     state.observe_client(&WebSocketClientFrame::Authenticate {
         connection_id: connection_id.to_owned(),
@@ -1148,7 +1148,8 @@ fn authenticated_state(limits: &FixtureLimits) -> Result<WebSocketConnectionStat
     })?;
     state.observe_server(&WebSocketServerFrame::Welcome {
         limits: fixture_limits(limits),
-        authentication_expires_at: Utc::now() + chrono::Duration::minutes(5),
+        authentication_expires_at: arkret_canonical::Timestamp::now()
+            + jiff::SignedDuration::from_mins(5),
     })?;
     Ok(state)
 }
@@ -1365,7 +1366,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
             canonical_base_url: kat.challenge_state.canonical_base_url.clone(),
             issued_at,
             expires_at: issued_at
-                + chrono::Duration::milliseconds(WEBSOCKET_AUTHENTICATION_DEADLINE_MS as i64),
+                + jiff::SignedDuration::from_millis(WEBSOCKET_AUTHENTICATION_DEADLINE_MS as i64),
             consumed: false,
         };
 
@@ -1405,7 +1406,7 @@ fn run_reauth_trace(fixture: &WebSocketBindingFixture, kat: &DpopKat) -> Result<
                 case.name
             );
         }
-        let now = issued_at + chrono::Duration::milliseconds(within_ms as i64);
+        let now = issued_at + jiff::SignedDuration::from_millis(within_ms as i64);
         let proof = build_websocket_auth_proof(
             &WebSocketAuthProofRequest {
                 base_url: &kat.base_url,
@@ -1522,7 +1523,7 @@ fn run_drain_and_close_traces(
                     payload: arkret_models_collaboration::sync_frames::websocket::WebSocketConnectionDrainPayload {
                         kind: arkret_models_collaboration::sync_frames::websocket::WebSocketDrainMarker::Drain,
                         reconnect_after_ms,
-                        close_at: Utc::now() + chrono::Duration::seconds(30),
+                        close_at: arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(30),
                         reason: Some("service_restart".to_owned()),
                     },
                 };

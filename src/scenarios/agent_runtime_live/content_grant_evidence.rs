@@ -313,7 +313,7 @@ impl GrantFixture {
                     authority_event_ref: self.realm.event_id(),
                     authority_generation: 0,
                 }],
-                issued_at: Utc::now(),
+                issued_at: arkret_canonical::Timestamp::now(),
             };
         body.constraints.extend(extra);
         let controller = &self.deployment.controller;
@@ -365,7 +365,10 @@ impl GrantFixture {
                 grant.to_string(),
                 arkret_wire::SEMANTIC_REF_ROLE_AUTHORIZED_BY,
             ))
-            .author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?;
+            .author_with_digest_suite(
+                arkret_canonical::Timestamp::now(),
+                arkret_canonical::DigestSuite::Sha256,
+            )?;
         sign(
             message,
             &self.agent.verification_method,
@@ -762,7 +765,7 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
     let (runtime, claims, credential) = issued?;
     ensure!(
         reserved_id == claims.id.uuid().to_string()
-            && reserved_start == claims.not_before.timestamp_millis(),
+            && reserved_start == claims.not_before.as_millisecond(),
         "issuance changed the durable reservation's identity or start"
     );
     ensure!(
@@ -852,8 +855,10 @@ async fn agent_first_issuance_preserves_original_session_deadline() -> Result<()
         rotated.session_grant.as_str().to_owned(),
         scene.agent.runtime_key.clone(),
     )?;
-    let deadline = before + chrono::Duration::seconds(60);
-    if let Ok(remaining) = (deadline - chrono::Utc::now()).to_std() {
+    let deadline = before + jiff::SignedDuration::from_secs(60);
+    if let Ok(remaining) =
+        std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now())
+    {
         tokio::time::sleep(remaining).await;
     }
     let late = scene.message(

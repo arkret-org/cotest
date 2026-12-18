@@ -87,7 +87,9 @@ fn device_mutations(
         device_hpke_private_key: [51; 32],
         device_id: "ak:device:01904100-0000-7000-8000-000000000001".parse()?,
         genesis_salt: GenesisSalt::generate()?,
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
     })?;
     let mut changed = original.clone();
     changed["endpoint_auth_bundles"] = json!([foreign.endpoint_auth_bundle]);

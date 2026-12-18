@@ -71,7 +71,7 @@ const QUEUE_WRITE_EVIDENCE: &str = "SELECT jsonb_build_object(\
 fn queue_request(
     recipient: &Member,
     id: &str,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: arkret_canonical::Timestamp,
 ) -> Result<arkret_models_kernel::device_messages::DeviceMessagesSendRequestBody> {
     cotest::harness::device_message_send_request(
         recipient
@@ -522,7 +522,7 @@ impl Probe {
                 .is_empty(),
             "queue cases require a clean acknowledged prefix"
         );
-        let expires_at = chrono::Utc::now() + chrono::Duration::seconds(5);
+        let expires_at = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5);
         http.send_device_messages(
             "sync-content-expiry",
             &queue_request(
@@ -534,16 +534,16 @@ impl Probe {
         .await?;
         let before = http.receive_device_messages(None, None).await?;
         ensure!(
-            before.deliveries.len() == 1 && chrono::Utc::now() < expires_at,
+            before.deliveries.len() == 1 && arkret_canonical::Timestamp::now() < expires_at,
             "expiry probe did not observe the original live queued delivery"
         );
         let write_before = read_database_evidence(database_url, QUEUE_WRITE_EVIDENCE, &[])?;
-        let remaining = (expires_at - chrono::Utc::now())
-            .to_std()
-            .unwrap_or_default();
+        let remaining =
+            std::time::Duration::try_from(expires_at - arkret_canonical::Timestamp::now())
+                .unwrap_or_default();
         tokio::time::sleep(remaining + std::time::Duration::from_millis(10)).await;
         ensure!(
-            chrono::Utc::now() > expires_at,
+            arkret_canonical::Timestamp::now() > expires_at,
             "content expiry was not crossed"
         );
         let expired = http.receive_device_messages(None, None).await?;
@@ -561,7 +561,7 @@ impl Probe {
             assertions: 5,
         });
 
-        let fresh_expiry = chrono::Utc::now() + chrono::Duration::minutes(10);
+        let fresh_expiry = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10);
         http.send_device_messages(
             "sync-backfill-prefix",
             &queue_request(
@@ -916,7 +916,7 @@ impl Probe {
             "ak:device_message:01964137-2000-7000-8000-000000000071",
             "ak.mls.application",
             cotest::harness::encrypted_envelope("ak.mls.application", "b3BhcXVl"),
-            chrono::Utc::now() + chrono::Duration::minutes(10),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         )?;
         controller
             .client
@@ -951,11 +951,15 @@ impl Probe {
                 0 => (cursor, None),
                 1 => {
                     let mut expired = arkret::Cursor::decode(&cursor)?;
-                    let now = chrono::Utc::now().timestamp_millis();
-                    expired.issued_at = chrono::DateTime::from_timestamp_millis(now - 7_200_000)
-                        .context("expired issue time")?;
-                    expired.expires_at = chrono::DateTime::from_timestamp_millis(now - 3_600_000)
-                        .context("expired deadline")?;
+                    let now = arkret_canonical::Timestamp::now().as_millisecond();
+                    expired.issued_at =
+                        arkret_canonical::Timestamp::from_millisecond(now - 7_200_000)
+                            .ok()
+                            .context("expired issue time")?;
+                    expired.expires_at =
+                        arkret_canonical::Timestamp::from_millisecond(now - 3_600_000)
+                            .ok()
+                            .context("expired deadline")?;
                     (expired.encode()?, Some("cursor_expired"))
                 }
                 2 => {
@@ -1114,7 +1118,7 @@ impl Probe {
             "ak:device_message:01964137-2000-7000-8000-000000000021",
             "ak.mls.application",
             cotest::harness::encrypted_envelope("ak.mls.application", "b3BhcXVl"),
-            chrono::Utc::now() + chrono::Duration::minutes(10),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         )?;
         controller
             .client
@@ -2527,7 +2531,7 @@ impl Probe {
             &queue_request(
                 controller,
                 "ak:device_message:01964137-2000-7000-8000-000000000028",
-                chrono::Utc::now() + chrono::Duration::hours(1),
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             )?,
         )
         .await?;

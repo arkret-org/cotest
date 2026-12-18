@@ -115,7 +115,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
         display_name_hint: Some("Cotest locator".into()),
         avatar_blob_ref: None,
     };
-    let started = chrono::Utc::now();
+    let started = arkret_canonical::Timestamp::now();
     let issued: InviteLocatorIssueResponseBody = private_json(
         command(
             holder,
@@ -139,7 +139,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
             .is_err(),
         "locator token is not an opaque 192-bit secret"
     );
-    let ttl = (issued.expires_at - started).num_seconds();
+    let ttl = (issued.expires_at - started).as_secs();
     ensure!(
         (55..=65).contains(&ttl),
         "locator expiry did not use requested TTL"
@@ -202,7 +202,7 @@ pub(super) async fn exercise(station: &ArkretServer, holder: &TestActorClient) -
     ensure!(
         rotated.locator_token != issued.locator_token
             && !rotated.one_time_use
-            && (rotated.expires_at - locator.issued_at).num_milliseconds() >= 60_000,
+            && (rotated.expires_at - locator.issued_at).as_millis() >= 60_000,
         "rotation did not preserve TTL or replace the secret"
     );
     let unknown = arkret_canonical::base64url_encode([0x5b; 24]);

@@ -3,12 +3,12 @@ use arkret::signatures::{
     Ed25519DetachedJwsSigner, PublicKeyMaterial, SignEventOptions, sign_event,
 };
 use arkret::*;
-use chrono::{TimeZone, Utc};
+
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 
-fn now() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 9, 19, 0, 0, 0).unwrap()
+fn now() -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 9, 19, 0, 0, 0).unwrap()
 }
 fn key() -> SigningKey {
     SigningKey::from_bytes(&[137; 32])
@@ -186,7 +186,7 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
         last_handoff_ref: None,
         realm_stream_head: head.clone(),
         nonce: nonce.clone(),
-        expires_at: now() + chrono::Duration::seconds(60),
+        expires_at: now() + jiff::SignedDuration::from_secs(60),
         signature: placeholder(DetachedSignatureContext::RealmAuthorityCurrentAssertion),
     };
     assertion.signature = seal(

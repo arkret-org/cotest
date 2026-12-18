@@ -290,9 +290,9 @@ pub(super) async fn run() -> Result<()> {
         let binding = accept(actor,&realm,EventKind::MimiRoomBinding,binding_payload.clone()).await?;
         let database = station.owned_database_url().context("owned MIMI asset database")?;
         let before = effects::snapshot(database,&realm,&refs).await?;
-        let issued_before = chrono::Utc::now();
+        let issued_before = arkret_canonical::Timestamp::now();
         let (status, response) = proxy(station,provider,&room,path,&request).await?;
-        let issued_after = chrono::Utc::now();
+        let issued_after = arkret_canonical::Timestamp::now();
         ensure!(status == reqwest::StatusCode::OK,"native MIMI proxy refused its actual public asset: {status} {response}");
         let issued: MimiProxyDownloadResponseBody = serde_json::from_value(response.clone())?;
         let downloaded = download(station,&issued,&content).await?;
@@ -355,7 +355,7 @@ pub(super) async fn run() -> Result<()> {
         let cold_originals = effects::snapshot(station.owned_database_url().context("cold native asset database")?,&realm,&refs).await?;
         ensure!(cold_originals == final_originals,"configuration restart rewrote accepted asset originals");
         refusals.push(refuse(station,&realm,&refs,provider,&room,path,"withdrawn_configuration",&request,501,arkret_wire::ErrorCode::UnsupportedFeature).await?);
-        let withdrawn_at = chrono::Utc::now();
+        let withdrawn_at = arkret_canonical::Timestamp::now();
         ensure!(issued.expires_at.is_some_and(|expires|withdrawn_at < expires),
             "withdrawal check must precede the original presign expiry");
         let denied = anonymous_client(station)?.get(issued.download_ref.as_str()).send().await?;
@@ -457,9 +457,9 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
     );
     let payload: coland_storage::BlobPresignGrant =
         serde_json::from_value(evidence["download"]["authorization_record"].clone())?;
-    let before: chrono::DateTime<chrono::Utc> =
+    let before: arkret_canonical::Timestamp =
         serde_json::from_value(evidence["issued_before"].clone())?;
-    let after: chrono::DateTime<chrono::Utc> =
+    let after: arkret_canonical::Timestamp =
         serde_json::from_value(evidence["issued_after"].clone())?;
     let issued: MimiProxyDownloadResponseBody =
         serde_json::from_value(evidence["response"].clone())?;
@@ -473,9 +473,9 @@ fn verify(observations: &NativeOperationObservations, evidence: &Value) -> Resul
             && payload.purpose == "download"
             && payload.access_scope.method == ["GET", "HEAD"]
             && payload.access_scope.byte_range.is_none()
-            && payload.issued_at >= before - chrono::Duration::seconds(1)
+            && payload.issued_at >= before - jiff::SignedDuration::from_secs(1)
             && payload.issued_at <= after
-            && payload.expires_at - payload.issued_at == chrono::Duration::seconds(300)
+            && payload.expires_at - payload.issued_at == jiff::SignedDuration::from_secs(300)
             && issued.expires_at == Some(payload.expires_at)
             && arkret_canonical::base64url_decode(&payload.nonce)?.len() >= 16,
         "public capability changed its actual object, issuer, read scope or finite lifetime"

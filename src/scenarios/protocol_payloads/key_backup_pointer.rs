@@ -66,7 +66,7 @@ impl PointerSigner {
             version,
             Vec::new(),
             source.clone(),
-            arkret::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             self.method.clone(),
             ControllerBackupTrustAnchor {
                 authorize_event_id: self.authorize_event_id.clone(),

@@ -42,7 +42,7 @@ async fn inspect(
     };
     let cli = hosting.inspect_organization_consent(&request).await?;
     let response: ConsentCurrentReadResponseBody = serde_json::from_value(cli["report"].clone())?;
-    response.validate_for_request(&request, 0, chrono::Utc::now())?;
+    response.validate_for_request(&request, 0, arkret_canonical::Timestamp::now())?;
     ensure!(
         response.realm_id == *org.realm()
             && response.effective_stream_head == org.bundle.current_assertion.realm_stream_head
@@ -206,7 +206,7 @@ fn verify_transports(
                 .context("actual signed peer header")
         };
         let input = parse_signature_input(header("signature-input")?)?;
-        let created = chrono::DateTime::from_timestamp(input.created, 0)
+        let created = arkret_canonical::Timestamp::from_parts(input.created, 0)
             .context("actual peer signature time")?;
         let method = DidUrl::new(input.key_id.clone()).map_err(anyhow::Error::msg)?;
         let document = arkret_identity::authenticated_service_document_at(
@@ -264,10 +264,14 @@ fn verify_transports(
             &raw,
             &ed25519_dalek::VerifyingKey::from_bytes(&key)?,
             &policy,
-            chrono::DateTime::parse_from_rfc3339(&exchange.observed_at)?.timestamp(),
+            exchange
+                .observed_at
+                .parse::<arkret_canonical::Timestamp>()?
+                .as_second(),
         )?;
-        let at = chrono::DateTime::parse_from_rfc3339(&exchange.observed_at)?
-            .with_timezone(&chrono::Utc);
+        let at = exchange
+            .observed_at
+            .parse::<arkret_canonical::Timestamp>()?;
         match exchange.operation_id.as_str() {
             op if op == SCOPE[0] => {
                 let request: ConsentCurrentReadRequestBody =

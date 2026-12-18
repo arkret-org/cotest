@@ -24,6 +24,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::events_payloads::{
     RealmOrganizationControlScope, RealmOrganizationPayload, RealmOrganizationRelationship,
 };
@@ -35,7 +36,6 @@ use arkret_schema_conformance::{
     EventPayloadValidatorCatalog, event_payload_validator_catalog_from_configured_spec_artifacts,
 };
 use arkret_wire::{DidCoreId, ObjectRef, RealmId};
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 fn fixtures_dir() -> PathBuf {
@@ -188,7 +188,7 @@ fn delegation(
 fn run_verifier(
     payload: &RealmOrganizationPayload,
     expected_realm_id: &RealmId,
-    now: DateTime<Utc>,
+    now: Timestamp,
     resolver_name: &str,
 ) -> RealmOrganizationVerificationResult<()> {
     use RealmOrganizationControlScope::*;
@@ -302,7 +302,7 @@ fn realm_organization_statement_negative_vectors_match_spec_codes() -> Result<()
             .ok_or_else(|| anyhow!("fixture missing expected_realm_id"))?,
     )
     .map_err(|err| anyhow!("expected_realm_id invalid: {err}"))?;
-    let now: DateTime<Utc> = fixture
+    let now: Timestamp = fixture
         .get("now")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("fixture missing now"))?

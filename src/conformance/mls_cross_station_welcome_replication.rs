@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_canonical::DigestSuite;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
 use arkret_models_kernel::authority_commit::{
     CommittedEventSubmission, CommittedReplicationBranch, PeerCommittedReplicationRequestBody,
@@ -34,7 +34,6 @@ use arkret_wire::{
     MlsCommitSubmission, MlsWelcomeDelivery, MlsWelcomeDeliveryId, RealmId, ScopeRef, StreamCommit,
     UuidV7,
 };
-use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use serde_json::{Map, Value, json};
 
@@ -348,8 +347,8 @@ impl World {
             .with_context(|| format!("unknown Station {id}"))
     }
 
-    fn created_at(&self) -> Result<DateTime<Utc>> {
-        Ok(DateTime::parse_from_rfc3339(COMMITTED_AT)?.to_utc())
+    fn created_at(&self) -> Result<Timestamp> {
+        Ok(COMMITTED_AT.parse::<arkret_canonical::Timestamp>()?)
     }
 
     fn genesis_event_ref(&self) -> EventId {
@@ -593,7 +592,7 @@ impl Queues {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Claim {
     state: ClaimState,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
     endpoint: DeviceId,
     /// The Welcome the claim is bound to, if its Welcome was queued.
     bound_welcome: Option<String>,
@@ -847,10 +846,10 @@ impl MemberStation {
     fn new(world: &World, variant: &Value) -> Result<Self> {
         let expires_at = variant
             .get("claim_expires_at")
-            .map(|at| serde_json::from_value::<DateTime<Utc>>(at.clone()))
+            .map(|at| serde_json::from_value::<Timestamp>(at.clone()))
             .transpose()?;
         if let Some(received) = variant.get("received_at") {
-            let received: DateTime<Utc> = serde_json::from_value(received.clone())?;
+            let received: Timestamp = serde_json::from_value(received.clone())?;
             ensure!(received > expires_at.context("missing claim expiry for late replication")?);
             ensure!(variant["active_session"] == false);
         }
@@ -1166,7 +1165,7 @@ impl MemberStation {
         world: &World,
         name: &str,
         welcome: &MlsWelcomeDelivery,
-        committed_at: DateTime<Utc>,
+        committed_at: Timestamp,
     ) -> bool {
         let member = &world.members[name];
         if welcome.recipient_actor_id.fixed_route_service_id() != Some(&self.station_id)

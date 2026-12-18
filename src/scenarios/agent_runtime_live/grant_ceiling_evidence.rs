@@ -126,7 +126,9 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                     authority_event_ref: grant_realm.event_id(),
                     authority_generation: 0,
                 }],
-                issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+                issued_at: arkret_canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
             },
         };
         let event = controller

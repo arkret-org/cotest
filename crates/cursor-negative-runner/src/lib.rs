@@ -69,7 +69,7 @@ struct CursorAdmissionConsumer {
 impl CursorAdmissionConsumer {
     fn fixed_receiver_clock() -> Result<Self> {
         Ok(Self {
-            now_ms: arkret_canonical::parse_timestamp_canonical(RECEIVER_NOW)?.timestamp_millis(),
+            now_ms: arkret_canonical::parse_timestamp_canonical(RECEIVER_NOW)?.as_millisecond(),
         })
     }
 

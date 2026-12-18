@@ -181,8 +181,8 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
         let (expiry, tag) = username.split_once(':').unwrap();
         assert_eq!(
             expiry.parse::<i64>()?,
-            (outcome.issued_at + chrono::Duration::milliseconds(i64::try_from(outcome.ttl_ms)?))
-                .timestamp()
+            (outcome.issued_at + jiff::SignedDuration::from_millis(i64::try_from(outcome.ttl_ms)?))
+                .as_second()
         );
         let tag = tag.strip_prefix("ak_pseudonym_call_").unwrap();
         assert_eq!(
@@ -196,7 +196,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
             "fresh issuance reused a TURN tag"
         );
         *buckets
-            .entry(outcome.issued_at.timestamp().div_euclid(300))
+            .entry(outcome.issued_at.as_second().div_euclid(300))
             .or_insert(0usize) += 1;
     }
     assert!(

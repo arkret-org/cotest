@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DeviceId, DidCoreId, RealmId};
 use arkret_models_crypto::{
     KeyPackagesClaimResponseBody, KeyPackagesUploadResponseBody, MlsKeyPackageState,
@@ -13,8 +14,8 @@ use arkret_models_crypto::{
 use arkret_models_kernel::device_messages::RecipientDelivery;
 use arkret_wire::{DidUrl, MlsWelcomeDelivery};
 use base64::Engine as _;
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
+use jiff::SignedDuration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::Digest as _;
@@ -223,7 +224,7 @@ fn required_account_principal<'a>(value: &'a Value, field: &str) -> Result<&'a s
         .ok_or_else(|| anyhow!("case missing {field}.principal_id"))
 }
 
-fn parse_time(value: &str) -> Result<DateTime<Utc>> {
+fn parse_time(value: &str) -> Result<Timestamp> {
     Ok(arkret_canonical::parse_timestamp_canonical(value)?)
 }
 
@@ -258,7 +259,7 @@ struct ClaimRecordInput<'a> {
     device_id: &'a DeviceId,
     device_authorize_event_id: &'a str,
     last_resort: bool,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 fn claim_record_value(input: ClaimRecordInput<'_>) -> Value {
@@ -340,7 +341,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let signature = json!({ "verification_method": method, "signature": "AA" });
     let request_digest = arkret_canonical::canonical_sha256(request)?;
     let expires_at = parse_time(required_str(request, "expires_at")?)?;
-    let claimed_at = expires_at - Duration::minutes(5);
+    let claimed_at = expires_at - SignedDuration::from_mins(5);
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(json!({
         "endpoint_auth_bundle_id": bundle.endpoint_auth_bundle_id,
         "issuer_station_id": station,
@@ -462,7 +463,7 @@ struct MiniKeypackage {
     intended_realm_id: RealmId,
     last_resort: bool,
     state: MiniKeypackageState,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     claim_ids: Vec<String>,
     audit_records: Vec<LastResortAuditRecord>,
     joined_groups: Vec<String>,
@@ -476,7 +477,7 @@ impl MiniKeypackage {
         verification_method: DidUrl,
         device_id: DeviceId,
         intended_realm_id: RealmId,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Self {
         Self {
             keypackage_ref: keypackage_ref.into(),
@@ -501,7 +502,7 @@ impl MiniKeypackage {
         verification_method: DidUrl,
         device_id: DeviceId,
         intended_realm_id: RealmId,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Self {
         let mut package = Self::new_normal(
             keypackage_ref,
@@ -588,7 +589,7 @@ impl MiniKeypackage {
     /// reach backwards into a Welcome an attacker already captured, which is
     /// why the returned reason is a claim-side reason code and the transition
     /// touches no audit record.
-    fn expire(&mut self, now: DateTime<Utc>) -> Option<&'static str> {
+    fn expire(&mut self, now: Timestamp) -> Option<&'static str> {
         if now < self.expires_at || self.state != MiniKeypackageState::Published {
             return None;
         }
@@ -1123,8 +1124,9 @@ fn last_resort_expiry_security_case(
     // The half cotest owns: at `compromise_day` the package is past its own
     // `expires_day`, so it leaves the distributable pool with the registered
     // expiry reason and a new claim cannot return it.
-    let day = |offset: u64| -> Result<DateTime<Utc>> {
-        Ok(parse_time("2026-01-01T00:00:00.000Z")? + Duration::days(i64::try_from(offset)?))
+    let day = |offset: u64| -> Result<Timestamp> {
+        Ok(parse_time("2026-01-01T00:00:00.000Z")?
+            + jiff::SignedDuration::from_hours((i64::try_from(offset)?) * 24))
     };
     let realm = realm("ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1")?;
     let mut pool = vec![MiniKeypackage::new_last_resort(

@@ -77,7 +77,7 @@ async fn consent(holder: &Member, sender: &Member, grant: bool) -> Result<Value>
             consent_scope: arkret_wire::ConsentScope::VoiceCall,
             not_before: None,
             expires_at: Some(arkret_canonical::normalize_timestamp_canonical(
-                chrono::Utc::now() + chrono::Duration::minutes(10),
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
             )),
             constraints: None,
             evidence_ref: None,
@@ -212,7 +212,7 @@ pub(crate) async fn mls_pair(
         realm,
         scope.canonical_mls_group_id()?.as_str(),
         entropy,
-        chrono::Duration::minutes(4),
+        jiff::SignedDuration::from_mins(4),
     )?;
     crate::scenarios::cross_station_mls_welcome::authorize_leaf_request(
         &mut request,
@@ -405,7 +405,7 @@ fn verify_decision(
     observations: &NativeOperationObservations,
     request: &CallInvitationAdmissionRequestBody,
     decision: &CallInvitationAdmissionDecision,
-    received_at: chrono::DateTime<chrono::Utc>,
+    received_at: arkret_canonical::Timestamp,
 ) -> Result<bool> {
     let holder_station = &request.invitation.holder_account_id.station_id;
     let method = arkret_wire::DidUrl::new(decision.proof.verification_method.as_str())
@@ -504,7 +504,7 @@ async fn receive(
     })
     .await
     .context("actual invitation did not reach the authorized recipient")??;
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     ensure!(
         envelope == request.envelope
             && authority.key.actor == alice.actor
@@ -593,7 +593,7 @@ pub(super) async fn run() -> Result<()> {
         let (status,decision)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitations/admission/resolve",&request).await?;
         ensure!(status==200,"actual hosting consumer admission failed: {decision}");
         let admission_request=request.clone();
-        let received_at=arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let received_at=arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let after=json!([footprint(&source.station,false).await?,footprint(&holder.station,false).await?]);
         ensure!(before==after,"invitation send/relay/admission wrote canonical history or Consent");
         let wrong_before=footprint(&holder.station,true).await?;
@@ -608,7 +608,7 @@ pub(super) async fn run() -> Result<()> {
         request.nonce=nonce()?;
         let (status,denied)=peer(&holder.station,&holder.station,"/_arkret/peer/rtc/invitations/admission/resolve",&request).await?;
         ensure!(status==200,"fresh denial did not return an actual authority verdict");
-        let denied_at=arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let denied_at=arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let (third,plain,third_basis,snapshot_third)=invitation(&source.station,&alice,&bob,&mut sender,&call,&state,3).await?;
         let denied_sent=expect_json(alice.client.post("/_arkret/self/rtc/invitations").json(&third),reqwest::StatusCode::OK).await?;
         ensure!(denied_sent==sent,"inviter observed holder Consent revocation");
@@ -709,7 +709,7 @@ pub(super) async fn run() -> Result<()> {
         let delivery = authority
             .call_invitation
             .context("actual invitation product verdict absent")?;
-        let received: chrono::DateTime<chrono::Utc> =
+        let received: arkret_canonical::Timestamp =
             serde_json::from_value(artifact[name]["received_at"].clone())?;
         ensure!(
             delivery.expires_at > received,

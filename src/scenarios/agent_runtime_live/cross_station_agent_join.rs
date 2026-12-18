@@ -19,7 +19,8 @@ pub(crate) async fn controller_join(
         &home.controller,
         realm.as_str(),
         &governor.station,
-        RequestId::new_v7_at(Utc::now().timestamp_millis().max(0) as u64).as_str(),
+        RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64)
+            .as_str(),
         RealmJoinIntent::MemberJoin,
     )
     .await?;
@@ -563,7 +564,7 @@ async fn check_cross_station_messages(
                     "authority_regrant_allowed": false
                 }],
                 "issuer_authority_refs": [issuer_authority],
-                "issued_at": arkret_canonical::format_timestamp_canonical(Utc::now())
+                "issued_at": arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
             }
         })
     };
@@ -749,7 +750,7 @@ async fn check_cross_station_messages(
         .send()
         .await?;
     ensure!(
-        rejected.status() == StatusCode::FORBIDDEN && Utc::now() < until,
+        rejected.status() == StatusCode::FORBIDDEN && arkret_canonical::Timestamp::now() < until,
         "expected refusal with a live home session"
     );
     let problem: arkret_wire::Problem = rejected.json().await?;
@@ -779,16 +780,24 @@ async fn check_cross_station_messages(
 
 async fn check_expired_session(
     runtime: &TestActorClient,
-    expires_at: chrono::DateTime<Utc>,
+    expires_at: arkret_canonical::Timestamp,
     home_db: &str,
     governor_db: &str,
     sign_message: impl FnOnce() -> Result<Event>,
 ) -> Result<()> {
-    let before_expiry = expires_at - chrono::Duration::seconds(15);
-    tokio::time::sleep((before_expiry - Utc::now()).to_std().unwrap_or_default()).await;
+    let before_expiry = expires_at - jiff::SignedDuration::from_secs(15);
+    tokio::time::sleep(
+        std::time::Duration::try_from(before_expiry - arkret_canonical::Timestamp::now())
+            .unwrap_or_default(),
+    )
+    .await;
     expect_json(runtime.get("/_arkret/self/device-messages"), StatusCode::OK).await?;
-    ensure!(Utc::now() < expires_at, "live control must precede expiry");
-    let delay = (expires_at - Utc::now()).to_std().unwrap_or_default()
+    ensure!(
+        arkret_canonical::Timestamp::now() < expires_at,
+        "live control must precede expiry"
+    );
+    let delay = std::time::Duration::try_from(expires_at - arkret_canonical::Timestamp::now())
+        .unwrap_or_default()
         + std::time::Duration::from_millis(100);
     tokio::time::sleep(delay).await;
     let expired = sign_message()?;
@@ -802,7 +811,7 @@ async fn check_expired_session(
     // The issuer may report its grant inactive on a fresh lookup. An already
     // authenticated cached grant exposes its exact expiry to the Station.
     ensure!(
-        Utc::now() >= expires_at
+        arkret_canonical::Timestamp::now() >= expires_at
             && (problem.error_code() == Some(ErrorCode::AuthExpired)
                 || (problem.error_code() == Some(ErrorCode::Unauthenticated)
                     && problem.detail == "session grant is not active")),

@@ -202,14 +202,14 @@ impl GarthClientHandle {
         scope: ScopeRef,
         payload: Value,
     ) -> Result<arkret_wire::AuthoredEvent> {
-        self.draft_at::<K>(scope, payload, chrono::Utc::now())
+        self.draft_at::<K>(scope, payload, arkret_canonical::Timestamp::now())
     }
 
     fn draft_at<K: EventSpec>(
         &self,
         scope: ScopeRef,
         payload: Value,
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> Result<arkret_wire::AuthoredEvent> {
         let payload = serde_json::from_value::<K::Payload>(payload)?;
         Ok(
@@ -315,7 +315,7 @@ impl GarthClientHandle {
                     TypedEventDraft::<$spec>::new(scope, self.actor_id.clone(), payload)?
                         .with_semantic_refs(semantic_refs)
                         .author_with_digest_suite(
-                            chrono::Utc::now(),
+                            arkret_canonical::Timestamp::now(),
                             arkret_canonical::DigestSuite::Sha256,
                         )?;
                 sign_event(&mut event, &self.signer, SignEventOptions::default())?;
@@ -398,7 +398,7 @@ impl GarthClientHandle {
                     )?
                     .with_authorization_ref(genesis_id.clone().into())
                     .author_with_digest_suite(
-                        chrono::Utc::now(),
+                        arkret_canonical::Timestamp::now(),
                         arkret_canonical::DigestSuite::Sha256,
                     )?;
                     sign_event(&mut event, &self.signer, SignEventOptions::default())?;
@@ -434,8 +434,9 @@ impl GarthClientHandle {
             event_spec::MemberState,
             json!({"realm_id":realm_id,"member_actor_id":self.actor_id,"membership":"join"})
         );
-        let request_id =
-            arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
+        let request_id = arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64,
+        );
         let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
             unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: arkret_wire::UuidV7::new(request_id.uuid())?,
@@ -453,7 +454,7 @@ impl GarthClientHandle {
         let scope = ScopeRef::Realm {
             realm_id: realm_id.clone(),
         };
-        let strand_created_at = chrono::Utc::now();
+        let strand_created_at = arkret_canonical::Timestamp::now();
         let mut strand = self.draft_at::<event_spec::StrandCreate>(scope.clone(), json!({"object":{
             "schema":"ak.schema.strand.v1","realm_id":realm_id,
             "tracks":{"discussion":{"enabled":true,"primary":true,"profile":"discussion"}},
@@ -516,7 +517,7 @@ impl GarthClientHandle {
                 "subject":ActorId::account(subject),"actions":["ak.message.create"],
                 "resources":[{"kind":"realm","realm_id":realm_id}],
                 "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm_id,"authority_event_id":genesis,"authority_generation":"0"}],
-                "issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())
+                "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
             }}))?).await?;
         Ok(serde_json::to_value(item.commit())?)
     }
@@ -549,9 +550,7 @@ impl GarthClientHandle {
             sha2::Sha256::digest(format!(
                 "{}:{}",
                 realm_id,
-                chrono::Utc::now()
-                    .timestamp_nanos_opt()
-                    .context("clock out of range")?
+                arkret_canonical::Timestamp::now().as_nanosecond()
             )),
         ))
         .map_err(anyhow::Error::msg)?;
@@ -562,7 +561,10 @@ impl GarthClientHandle {
         let authority = self.runtime.authority();
         let http = authority.transport();
         let bundle = authority.resolve_authority(&request).await?;
-        let freshness = arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce);
+        let freshness = arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            nonce,
+        );
         let keys = garth::fetch_historical_station_key_directory(http, &bundle, None, None).await?;
         let mut replica = garth::RealmReplica::new(realm_id.clone());
         replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;

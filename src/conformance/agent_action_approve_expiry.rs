@@ -15,8 +15,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use arkret_canonical::Timestamp;
 use arkret_models_collaboration::events_payloads::agent::AgentActionApprovePayload;
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::load_fixture_value;
@@ -38,9 +38,9 @@ const REGISTERED_VARIANTS: [&str; 6] = [
 /// A durable write the model performed; rejected admissions must leave none.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Write {
-    Confirmation { committed_at: DateTime<Utc> },
+    Confirmation { committed_at: Timestamp },
     NonceAllocation,
-    ApprovedEvent { committed_at: DateTime<Utc> },
+    ApprovedEvent { committed_at: Timestamp },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ enum Outcome {
     ApprovedEventPublished,
     ApprovedEventWithoutValidConfirmation,
     OriginalCommit {
-        committed_at: DateTime<Utc>,
+        committed_at: Timestamp,
         additional_writes: usize,
     },
 }
@@ -60,7 +60,7 @@ enum Outcome {
 struct Station {
     writes: Vec<Write>,
     /// Exact confirmation intents already committed, keyed by approval nonce.
-    commits: BTreeMap<String, DateTime<Utc>>,
+    commits: BTreeMap<String, Timestamp>,
 }
 
 impl Station {
@@ -70,9 +70,9 @@ impl Station {
     fn admit_confirmation(
         &mut self,
         approval: &AgentActionApprovePayload,
-        covering_committed_at: DateTime<Utc>,
-        _envelope_created_at: Option<DateTime<Utc>>,
-        _station_clock: DateTime<Utc>,
+        covering_committed_at: Timestamp,
+        _envelope_created_at: Option<Timestamp>,
+        _station_clock: Timestamp,
     ) -> Outcome {
         if let Some(committed_at) = self.commits.get(&approval.approval_nonce) {
             return Outcome::OriginalCommit {
@@ -97,7 +97,7 @@ impl Station {
     fn publish_approved_event(
         &mut self,
         approval: &AgentActionApprovePayload,
-        covering_committed_at: DateTime<Utc>,
+        covering_committed_at: Timestamp,
     ) -> Outcome {
         let confirmed = self.commits.contains_key(&approval.approval_nonce);
         if !confirmed || !approval.admits_commit_at(covering_committed_at) {
@@ -284,7 +284,7 @@ fn render(outcome: &Outcome, station: &Station) -> Result<Value> {
 
 /// Build the confirmation through the SDK's closed payload type, so the model
 /// can only use members the current schema admits.
-fn approval_payload(expires_at: DateTime<Utc>) -> Result<AgentActionApprovePayload> {
+fn approval_payload(expires_at: Timestamp) -> Result<AgentActionApprovePayload> {
     let payload = json!({
         "approval_id": "approval-01999999-0000-7000-8000-00000000c104",
         "agent_id": "ak:did_core:web:agent.example",
@@ -295,7 +295,7 @@ fn approval_payload(expires_at: DateTime<Utc>) -> Result<AgentActionApprovePaylo
         },
         "approved_event_id": "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
         "approval_nonce": "agent-approval-expiry-nonce",
-        "expires_at": expires_at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
+        "expires_at": expires_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
     });
     let approval: AgentActionApprovePayload =
         serde_json::from_value(payload.clone()).context("decode typed action_approve payload")?;
@@ -324,9 +324,9 @@ fn registered_case(fixture: &Value) -> Result<Value> {
         })
 }
 
-fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
+fn timestamp(value: &Value) -> Result<Timestamp> {
     let text = value.as_str().context("timestamp must be a string")?;
-    Ok(DateTime::parse_from_rfc3339(text)
-        .with_context(|| format!("parse timestamp {text}"))?
-        .to_utc())
+    Ok(text
+        .parse::<arkret_canonical::Timestamp>()
+        .with_context(|| format!("parse timestamp {text}"))?)
 }

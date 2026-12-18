@@ -14,11 +14,11 @@ mod pcr_genesis;
 use anyhow::{Context, Result, ensure};
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
 use arkret_wire::{AccountId, ActorId, Did, DidCoreId, Event};
-use chrono::{Duration, Utc};
 use coland_storage::*;
 use coland_storage_postgres::test_database::TestDatabase;
 use coland_storage_postgres::{Db, PgPersistenceStore, PoolTuning};
 use device_authorization_history::DeviceHistoryFixtureOptions;
+use jiff::SignedDuration;
 use pcr_genesis::PcrGenesisFixture;
 use serde_json::json;
 
@@ -77,7 +77,7 @@ async fn seed(
         .await
         .context("Station accepts the PCR genesis")?;
     ensure!(device_authorization.device_id == DEVICE);
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let pk = store
         .accounts()
         .put(&AccountRecord {
@@ -119,7 +119,7 @@ async fn seed(
             audience: account.station_id.to_string(),
             session_public_key: None,
             agent_session: None,
-            expires_at: now + Duration::hours(1),
+            expires_at: now + SignedDuration::from_hours(1),
             created_at: now,
             revoked_at: None,
         })
@@ -137,8 +137,8 @@ async fn seed(
             purpose: "stream".into(),
             positions: Some(json!({"station": station})),
             target: None,
-            issued_at_ms: now.timestamp_millis(),
-            expires_at_ms: (now + Duration::hours(1)).timestamp_millis(),
+            issued_at_ms: now.as_millisecond(),
+            expires_at_ms: (now + SignedDuration::from_hours(1)).as_millisecond(),
         })
         .await?;
     store

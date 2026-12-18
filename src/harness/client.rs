@@ -117,7 +117,7 @@ impl TestActorClient {
             account,
             device,
             &directory,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .await?)
     }
@@ -832,7 +832,7 @@ impl TestActorClient {
                     &member.actor,
                     member.service_id(),
                     format!("sha256:{}", "c".repeat(64)),
-                    chrono::Utc::now() + chrono::Duration::days(7),
+                    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((7) * 24),
                 )?,
             )
             .await
@@ -996,7 +996,7 @@ impl TestActorClient {
         actions: &[&str],
         constraints: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<(String, Value)> {
-        let issued_at = chrono::Utc::now();
+        let issued_at = arkret_canonical::Timestamp::now();
         let grant = arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
             schema: "ak.schema.capability.v1".to_owned(),
             realm_id: Some(arkret_identifiers::RealmId::new(realm_id.to_owned())?),

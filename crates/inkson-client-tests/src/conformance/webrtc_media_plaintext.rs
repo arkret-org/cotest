@@ -244,9 +244,9 @@ fn media_join_request(
             arkret_models_collaboration::call_invitation::CallVoluntaryJoinContext {
                 kind:
                     arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
-                created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+                created_at: arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
                 expires_at: arkret_canonical::normalize_timestamp_canonical(
-                    chrono::Utc::now() + chrono::Duration::seconds(30),
+                    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(30),
                 ),
                 nonce: arkret_canonical::base64url_encode([71u8; 32]),
                 proof: Some(arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {

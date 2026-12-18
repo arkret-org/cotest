@@ -68,7 +68,7 @@ async fn rejected_locally(
         };
         ensure!(
             store
-                .mutate_outbound(|queue| queue.enqueue(forged, chrono::Utc::now()))
+                .mutate_outbound(|queue| queue.enqueue(forged, arkret_canonical::Timestamp::now()))
                 .await
                 .is_err(),
             "invalid Event reached the durable outbound queue"
@@ -203,7 +203,7 @@ pub async fn run_sdk_precheck_production() -> Result<SuiteExecutionResult> {
         arkret_wire::EventAdmissionSubmission::new(base.clone()),
     ))?;
     store
-        .mutate_outbound(|queue| queue.enqueue(queued, chrono::Utc::now()))
+        .mutate_outbound(|queue| queue.enqueue(queued, arkret_canonical::Timestamp::now()))
         .await?;
     store
         .commit(

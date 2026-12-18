@@ -16,7 +16,8 @@ fn policy_event(
     policy.supersedes_id = Some(prior.policy_id.clone());
     policy.policy_id = arkret_identifiers::new_prefixed_uuid7("ak:policy:").parse()?;
     policy.policy_revision += 1;
-    policy.issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    policy.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     policy.methods = vec![RecoveryMethod::RecoveryUnlock { keys }];
     policy.signature_proof.verification_method = member.method.clone();
     policy.signature_proof.signature =
@@ -140,7 +141,7 @@ pub(super) async fn select_series(
         version,
         previous,
         basis.authority_commit_id,
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         member.method.clone(),
         ControllerBackupTrustAnchor {
             authorize_event_id: member.authorize_event_id.clone(),
@@ -250,7 +251,9 @@ pub(in super::super) async fn run(
         let packet = ContentRootBackupDraft {
             backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
             actor_id: member.actor.clone(),
-            created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            created_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             expires_at: None,
             author: ContentRootBackupAuthor::Device {
                 binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {

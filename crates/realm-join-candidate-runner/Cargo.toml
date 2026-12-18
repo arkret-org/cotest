@@ -14,7 +14,7 @@ arkret-models-collaboration = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-signatures = { workspace = true }
 arkret-wire = { workspace = true, features = ["test-support"] }
-chrono = { workspace = true }
+jiff = { workspace = true }
 ed25519-dalek = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

@@ -70,8 +70,8 @@ pub fn fixture_verified_handle_claim(
     subject_account_id: arkret_wire::AccountId,
     issuer_id: arkret_wire::DidCoreId,
     audience: Option<String>,
-    issued_at: chrono::DateTime<chrono::Utc>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    issued_at: arkret_canonical::Timestamp,
+    expires_at: Option<arkret_canonical::Timestamp>,
 ) -> arkret_wire::Result<arkret_models_identity::HandleClaim> {
     fixture_verified_handle_claim_at(
         handle,
@@ -95,9 +95,9 @@ pub fn fixture_verified_handle_claim_at(
     subject_account_id: arkret_wire::AccountId,
     issuer_id: arkret_wire::DidCoreId,
     audience: Option<String>,
-    issued_at: chrono::DateTime<chrono::Utc>,
-    expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    status_as_of: chrono::DateTime<chrono::Utc>,
+    issued_at: arkret_canonical::Timestamp,
+    expires_at: Option<arkret_canonical::Timestamp>,
+    status_as_of: arkret_canonical::Timestamp,
 ) -> arkret_wire::Result<arkret_models_identity::HandleClaim> {
     use arkret_models_identity::{
         Handle, HandleClaim, HandleClaimCore, HandleClaimStatus, HandleClaimVariant,
@@ -157,7 +157,7 @@ pub fn fixture_verified_handle_claim_at(
     core.proofs[0].payload_digest = Some(claim_digest.clone());
     core.proofs[1].payload_digest = Some(claim_digest.clone());
 
-    let maximum_fresh_until = status_as_of + chrono::Duration::seconds(300);
+    let maximum_fresh_until = status_as_of + jiff::SignedDuration::from_secs(300);
     let cache_expires_at = expires_at
         .map(|expires| expires.min(maximum_fresh_until))
         .unwrap_or(maximum_fresh_until);

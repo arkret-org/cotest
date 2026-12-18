@@ -548,7 +548,8 @@ pub(super) fn build_runtime_session_request(
     use ed25519_dalek::Signer as _;
     let url = format!("{base}/_arkret/gate/account/session-grants");
     let binding = build_dpop_proof(&DpopProofRequest::new("POST", &url), key)?;
-    let issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let unsigned = AgentSessionGrantSigningInput::new(
         agent.clone(),
         operations
@@ -566,7 +567,7 @@ pub(super) fn build_runtime_session_request(
             challenge: random_session_challenge()?,
             audience_id: station.service_id().clone(),
             issued_at,
-            expires_at: issued_at + chrono::Duration::minutes(5),
+            expires_at: issued_at + jiff::SignedDuration::from_mins(5),
             verification_method: method.clone(),
         },
     )?;
@@ -591,7 +592,7 @@ fn validate_agent_issued_receipt(
     account: &arkret_wire::AccountId,
     requested_scope: &[String],
     held_key: &ed25519_dalek::VerifyingKey,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<()> {
     let holder = arkret_models_identity::CanonicalSessionPublicJwk::new(serde_json::to_string(
         &arkret_signatures::JsonWebKey::from_ed25519_verifying_key(held_key),
@@ -728,7 +729,7 @@ pub(super) async fn issue_runtime_session_outcome(
         &expected_account,
         &original.requested_scope,
         &key.verifying_key(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     expect_issue_refusal(
         station,
@@ -852,7 +853,7 @@ async fn lifecycle_refusals(
             },
             agent.delegation.clone(),
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -892,7 +893,7 @@ async fn lifecycle_refusals(
                 realm_id: agent.agent_pcr.clone(),
             },
             agent.delegation.clone(),
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -965,7 +966,7 @@ async fn lifecycle_refusals(
             agent.delegation.clone(),
             arkret_event_draft::AgentLifecycleState::Active,
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -1049,8 +1050,9 @@ pub(super) fn fresh_session_request(
     body.proof.holder_jkt = binding.jkt;
     body.proof.canonical_target_uri = url.to_owned();
     body.proof.challenge = random_session_challenge()?;
-    body.proof.issued_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    body.proof.expires_at = body.proof.issued_at + chrono::Duration::minutes(5);
+    body.proof.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    body.proof.expires_at = body.proof.issued_at + jiff::SignedDuration::from_mins(5);
     body.proof.request_canonical_digest = body.canonical_request_digest()?;
     body.proof.signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(key.sign(&body.proof.canonical_signing_bytes()?).to_bytes());
@@ -1098,12 +1100,13 @@ pub(super) async fn set_accountability_with_source(
         .context("accepted controller custody")?;
     let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let created_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let created_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut grant = AccountabilityGrantPayload::new(
         principal.core_id.clone(),
         agent_id.clone(),
         AccountabilityScope::Single(AccountabilityScopeKind::AgentOperator),
-        created_at - chrono::Duration::seconds(1),
+        created_at - jiff::SignedDuration::from_secs(1),
         None,
         arkret_wire::PayloadProof {
             verification_method: method.clone(),
@@ -1326,7 +1329,8 @@ mod issued_receipt_tests {
     #[test]
     fn agent_receipt_uses_independent_station_account_holder_and_signed_scope() -> Result<()> {
         use arkret_models_kernel::session_grants::SessionGrantResponseBody;
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let account = arkret_wire::AccountId::new(
             "ak:did_core:web:agent.example".parse()?,
             "ak:did_core:web:station.example".parse()?,
@@ -1342,9 +1346,9 @@ mod issued_receipt_tests {
             issuer_id: account.station_id.clone(),
             device_id: None,
             session_grant: arkret_wire::SessionGrantSecret::from_bytes([0x53; 32]),
-            expires_at: now + chrono::Duration::minutes(10),
+            expires_at: now + jiff::SignedDuration::from_mins(10),
             session_grant_id: arkret_wire::SessionGrantId::new_v7_at(
-                now.timestamp_millis().try_into()?,
+                now.as_millisecond().try_into()?,
             ),
             session_public_key: holder,
             audience_id: account.station_id.clone(),

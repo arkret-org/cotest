@@ -639,7 +639,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         let sentinel = queue_request(
             controller,
             &format!("ak:device_message:{}", fresh_uuid_v7()),
-            chrono::Utc::now() + chrono::Duration::minutes(10),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
         )?;
         controller
             .client

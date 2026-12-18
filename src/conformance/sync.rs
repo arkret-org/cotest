@@ -27,17 +27,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_wire::cursor::Cursor;
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{RealmId, StreamCommitId};
 use arkret_test_kit::commit_log::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
+use arkret_wire::cursor::Cursor;
 use arkret_wire::{
     ActorId, Base64UrlString, DetachedObjectSignature, DidUrl, ErrorCode, Event, EventKind,
     ReasonCode, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamRef,
     project_did_to_core_id,
 };
-use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 use super::{
@@ -604,10 +604,9 @@ fn fixture_realm_id() -> Result<RealmId> {
     )?)
 }
 
-fn fixed_time(offset_seconds: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_000 + offset_seconds, 0)
-        .single()
-        .unwrap_or_else(Utc::now)
+fn fixed_time(offset_seconds: i64) -> Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_000 + offset_seconds, 0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now)
 }
 
 fn producer_actor() -> Result<ActorId> {

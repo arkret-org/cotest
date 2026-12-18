@@ -81,9 +81,10 @@ pub async fn to_device_messages_are_idempotent_opaque_and_drained_once() -> Resu
     .await?;
 
     // Inside the default 24 hour enqueue TTL (`device-lifecycle.md` §7).
-    let expires_at = chrono::DateTime::from_timestamp_millis(
-        (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp_millis(),
+    let expires_at = arkret_canonical::Timestamp::from_millisecond(
+        (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1)).as_millisecond(),
     )
+    .ok()
     .ok_or_else(|| anyhow::anyhow!("expiry outside timestamp range"))?;
     let request = device_message_send_request(
         &alice_did,

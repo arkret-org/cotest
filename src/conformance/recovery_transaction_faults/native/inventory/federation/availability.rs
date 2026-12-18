@@ -121,8 +121,8 @@ pub(super) async fn add_with_join(
         "accepted Add {} claim {} H_claimed_at_ms={} G_committed_at_ms={} current_J={}",
         winner.commit_id,
         proof.claim_id,
-        proof.claimed_at.timestamp_millis(),
-        winner.committed_at.timestamp_millis(),
+        proof.claimed_at.as_millisecond(),
+        winner.committed_at.as_millisecond(),
         proof
             .target_membership_commit_id
             .as_ref()

@@ -10,8 +10,9 @@
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::governance::invite_addressing::IntroductionEvidence;
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -624,7 +625,7 @@ async fn create_invite_now(
     realm_id: &str,
     invitee: &crate::harness::TestActorClient,
 ) -> Result<String> {
-    let expires_at = chrono::Utc::now() + ChronoDuration::days(7);
+    let expires_at = arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7);
     let (payload, introduction_evidence) =
         same_service_invite_payload(invitee.actor.as_str(), invitee.service_id(), expires_at)?;
     let accepted =
@@ -648,7 +649,7 @@ async fn create_invite_now(
 fn same_service_invite_payload(
     invitee: &str,
     account_station_id: &str,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<(Value, IntroductionEvidence)> {
     let evidence = IntroductionEvidence::ExplicitAddress;
     let evidence_digest = arkret_canonical::canonical_sha256(&evidence)?;
@@ -735,9 +736,9 @@ mod tests {
 
     #[test]
     fn same_service_invite_commits_to_the_evidence_used_by_formal_dispatch() {
-        let expires_at = DateTime::parse_from_rfc3339("2026-09-01T00:00:00.000Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let expires_at = "2026-09-01T00:00:00.000Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
         let (payload, evidence) = same_service_invite_payload(
             "did:webvh:z6mkinvitee:invitee.example",
             "ak:did_core:webvh:z6mkservice",

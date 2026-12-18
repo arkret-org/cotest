@@ -148,7 +148,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
     let initial = audit(&member, &account, 0, None).await?;
     ensure!(initial.current_resolution_event == initial.principal_genesis_event);
     let mut entries = vec![inception.log_entry.clone()];
-    let at = chrono::Utc::now() - chrono::Duration::seconds(10);
+    let at = arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(10);
     let enabled = prepare_principal_portability_update(
         &PrincipalRotationInput {
             did: &member_did,
@@ -222,7 +222,7 @@ pub async fn account_business_survives_did_host_outage_and_signed_resolution_upd
         current_did: &member_did,
         target_did: &target,
         previous_entries: &entries,
-        version_created_at: at + chrono::Duration::seconds(1),
+        version_created_at: at + jiff::SignedDuration::from_secs(1),
         current_update_seed: &[171; 32],
         next_update_public_key_multibase: &public(&[172; 32]),
         state: &state,

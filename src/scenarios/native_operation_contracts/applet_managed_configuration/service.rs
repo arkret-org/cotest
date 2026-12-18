@@ -41,7 +41,8 @@ impl ManagedService {
         let mut port = reserve_port()?;
         let origin: url::Url = format!("https://127.0.0.1:{}/", port.port()).parse()?;
         let signing_seed = random_key()?;
-        let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let entropy = random_key()?;
         let identity = ServiceIdentityFixture::webvh_applet_service(
             &origin,
@@ -129,7 +130,7 @@ impl ManagedService {
         arkret_identity::verify_authenticated_service_resolution_history(
             &resolution,
             governor.service_id(),
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?;
         let arkret_models_identity::ResolutionMethodHistoryEvidence::WebvhLog {
             log_entries, ..
@@ -356,7 +357,7 @@ impl ManagedService {
             &required,
             "sig1",
             self.governor_method.as_str(),
-            chrono::Utc::now().timestamp(),
+            arkret_canonical::Timestamp::now().as_second(),
             &governor.federation_signing_key()?,
         )?;
         let raw: &reqwest::Client = &governor.http();
@@ -408,7 +409,7 @@ impl ManagedService {
         AppletConfigurationExecutionResponseBody,
     )> {
         let request = prior.clone();
-        request.validate_at(chrono::Utc::now())?;
+        request.validate_at(arkret_canonical::Timestamp::now())?;
         let response = serde_json::from_value(
             crate::harness::expect_json(
                 self.governor_request(

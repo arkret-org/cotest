@@ -86,7 +86,8 @@ impl RecorderService {
         let mut rng = rand_chacha::ChaCha20Rng::from_seed(entropy);
         let mut service_seed = [0; 32];
         getrandom::fill(&mut service_seed)?;
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let inception =
             arkret_signatures::webvh::prepare_applet_service_inception_with_did_key_seed(
                 &mut rng,
@@ -261,7 +262,9 @@ impl RecorderService {
             ),
             applet_id: Some(self.package.applet_id.clone()),
             external_ref: None,
-            created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            created_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             semantic_refs: Vec::new(),
             payload: serde_json::from_value(serde_json::to_value(payload)?)?,
             producer_proof: None,
@@ -341,7 +344,7 @@ impl RecorderService {
             Component::Header("destination-trust-domain".into()),
             Component::Header("idempotency-key".into()),
         ];
-        let now = chrono::Utc::now().timestamp();
+        let now = arkret_canonical::Timestamp::now().as_second();
         let nonce = arkret_signatures::http_signature::fresh_transport_nonce()
             .expect("transport randomness");
         let input = format!(
@@ -426,7 +429,7 @@ impl RecorderService {
             &["content-digest"],
             "sig1",
             self.method.as_str(),
-            chrono::Utc::now().timestamp(),
+            arkret_canonical::Timestamp::now().as_second(),
             &self.signing_key,
         )?;
         let raw: &reqwest::Client = &station.http();
@@ -473,7 +476,7 @@ impl RecorderService {
                 serde_json::from_value(document)?,
                 entries,
                 Vec::new(),
-                arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+                arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             )?,
         )
     }
@@ -528,7 +531,7 @@ pub(crate) async fn installation_request_for_package(
                         authority_event_ref: realm.event_id(),
                         authority_generation: 0,
                     }],
-                    issued_at: chrono::Utc::now(),
+                    issued_at: arkret_canonical::Timestamp::now(),
                 },
             })?,
         )

@@ -6,7 +6,6 @@ use std::time::Duration;
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_wire::websocket_binding::WebSocketOperationId;
-use chrono::Utc;
 use cotest::scenarios::websocket_live::*;
 
 use crate::harness::{ArkretServer, TestActorClient};
@@ -104,9 +103,12 @@ async fn follower_socket_pump(
                             "disconnect keeps the actual durable subscription cursor"
                         );
                         parameters.after = Some(
-                            arkret_wire::cursor::Cursor::new_at(Utc::now(), 3_600_000)?
-                                .with_stateful_handle("A".repeat(22))
-                                .encode()?,
+                            arkret_wire::cursor::Cursor::new_at(
+                                arkret_canonical::Timestamp::now(),
+                                3_600_000,
+                            )?
+                            .with_stateful_handle("A".repeat(22))
+                            .encode()?,
                         );
                         recovery.store(3, Ordering::SeqCst);
                     }
@@ -333,18 +335,18 @@ async fn observe_follower(
             baseline.has_metric(SCAN_BYTES),
             "frozen server exports actual scan bytes"
         );
-        let start = Utc::now();
+        let start = arkret_canonical::Timestamp::now();
         let started = tokio::time::Instant::now();
         let baseline_epoch = epoch.get();
         eprintln!(
             "[follower-live] baseline complete mode={mode} reload={} start={}",
             before_head.is_some(),
-            start.to_rfc3339()
+            start.format_rfc3339(false)
         );
         if idle {
             tokio::time::sleep(Duration::from_secs(120)).await;
         }
-        let end = Utc::now();
+        let end = arkret_canonical::Timestamp::now();
         let stable = metrics.snapshot().await?;
         let scan_count = requests(&stable, SCAN_OP) - requests(&baseline, SCAN_OP);
         let bundle_count = requests(&stable, BUNDLE_OP) - requests(&baseline, BUNDLE_OP);
@@ -382,8 +384,8 @@ async fn observe_follower(
             "[follower-live] mode={mode} reload={} base_url={} idle_start={} idle_end={} idle_seconds={} scan_method=POST scan_path=/_arkret/self/streams/scan bundle_method=POST bundle_path=/_arkret/open/realm-authority-bundles/resolve subscribe_method=GET subscribe_path=/_arkret/self/committed-events/subscribe physical_connections={} baseline_scan_bytes={} idle_scans={scan_count} idle_bundles={bundle_count} idle_scan_bytes={scan_bytes} idle_http_subscribes={subscribe_count} cursor_advanced=false",
             before_head.is_some(),
             server.base_url(),
-            start.to_rfc3339(),
-            end.to_rfc3339(),
+            start.format_rfc3339(false),
+            end.format_rfc3339(false),
             started.elapsed().as_secs(),
             u8::from(websocket),
             baseline_bytes
@@ -584,8 +586,9 @@ pub async fn run_bounded_drain() -> Result<()> {
     };
     ensure!(
         payload.reconnect_after_ms > 0
-            && payload.close_at > Utc::now()
-            && payload.close_at - Utc::now() <= chrono::Duration::seconds(2)
+            && payload.close_at > arkret_canonical::Timestamp::now()
+            && payload.close_at - arkret_canonical::Timestamp::now()
+                <= jiff::SignedDuration::from_secs(2)
     );
     send(
         &mut socket,

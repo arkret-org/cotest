@@ -142,7 +142,7 @@ async fn list_delivered_keeps_ciphertext_only(
         "queued envelope does not carry the authenticated human-device sender"
     );
     anyhow::ensure!(
-        device_message.sent_at <= chrono::Utc::now()
+        device_message.sent_at <= arkret_canonical::Timestamp::now()
             && device_message.sent_at <= device_message.expires_at,
         "queue-materialized sent_at is not an enqueue time"
     );
@@ -193,11 +193,14 @@ async fn list_delivered_keeps_ciphertext_only(
 
 /// An expiry inside the default 24 hour enqueue TTL (`device-lifecycle.md`
 /// §7), fixed per process so the duplicate send repeats the exact intent.
-fn protocol_expiry() -> Result<chrono::DateTime<chrono::Utc>> {
+fn protocol_expiry() -> Result<arkret_canonical::Timestamp> {
     static EXPIRY: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    let millis = *EXPIRY
-        .get_or_init(|| (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp_millis());
-    chrono::DateTime::from_timestamp_millis(millis).context("expiry outside timestamp range")
+    let millis = *EXPIRY.get_or_init(|| {
+        (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1)).as_millisecond()
+    });
+    arkret_canonical::Timestamp::from_millisecond(millis)
+        .ok()
+        .context("expiry outside timestamp range")
 }
 
 /// `DeviceMessagesSendResponseBody.delivered` is now keyed by `DeviceId` and carries a
@@ -259,7 +262,7 @@ async fn one_invalid_expiry_rejects_the_whole_batch(
         "ak:device_message:0196419b-0000-7000-8000-00000000f212",
         "ak.mls.application",
         encrypted_envelope("ak.mls.application", "base64url-opaque-ciphertext"),
-        canonical_millis(chrono::Utc::now() - chrono::Duration::hours(1))?,
+        canonical_millis(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(1))?,
     )?;
     for (principal, targets) in expired.messages {
         body.messages.entry(principal).or_default().extend(targets);
@@ -334,7 +337,8 @@ async fn exact_retry_after_expiry_returns_original_result(
     actor_id: &str,
 ) -> Result<()> {
     let device_message_id = "ak:device_message:0196419b-0000-7000-8000-00000000f231";
-    let expires_at = canonical_millis(chrono::Utc::now() + chrono::Duration::seconds(2))?;
+    let expires_at =
+        canonical_millis(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(2))?;
     let body = device_message_send_request(
         actor_id,
         PROTOCOL_DEVICE_ID,
@@ -356,13 +360,12 @@ async fn exact_retry_after_expiry_returns_original_result(
         serde_json::from_value(original.clone())?;
     assert_delivered_to(&typed, actor_id, PROTOCOL_DEVICE_ID, device_message_id)?;
 
-    let wait = (expires_at - chrono::Utc::now())
-        .to_std()
+    let wait = std::time::Duration::try_from(expires_at - arkret_canonical::Timestamp::now())
         .unwrap_or_default()
         + std::time::Duration::from_millis(500);
     tokio::time::sleep(wait).await;
     anyhow::ensure!(
-        chrono::Utc::now() > expires_at,
+        arkret_canonical::Timestamp::now() > expires_at,
         "retry is not after expires_at"
     );
 
@@ -412,7 +415,8 @@ async fn device_queue(
     )?)
 }
 
-fn canonical_millis(at: chrono::DateTime<chrono::Utc>) -> Result<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::from_timestamp_millis(at.timestamp_millis())
+fn canonical_millis(at: arkret_canonical::Timestamp) -> Result<arkret_canonical::Timestamp> {
+    arkret_canonical::Timestamp::from_millisecond(at.as_millisecond())
+        .ok()
         .context("timestamp outside range")
 }

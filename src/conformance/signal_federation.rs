@@ -5,8 +5,8 @@ use arkret_wire::{
     MAX_SIGNAL_RELAY_ITEMS, RealmId, ScopeRef, SignalClass, SignalEncryptedPayload, SignalEnvelope,
     SignalKeyRef, SignalProof, SignalRelayRequestBody, StreamCommitId, project_did_to_core_id,
 };
-use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use serde_json::Value;
 
 use super::{load_fixture_value, required_str};
@@ -18,9 +18,7 @@ pub const VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN: &str =
 
 pub(super) fn envelope() -> Result<SignalEnvelope> {
     let realm_id = RealmId::new("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_")?;
-    let sent_at = Utc
-        .with_ymd_and_hms(2026, 7, 28, 12, 0, 0)
-        .single()
+    let sent_at = arkret_canonical::Timestamp::from_utc_calendar(2026, 7, 28, 12, 0, 0)
         .ok_or_else(|| anyhow!("invalid fixture time"))?;
     let mut envelope = SignalEnvelope {
         scope_ref: ScopeRef::Realm {
@@ -39,7 +37,7 @@ pub(super) fn envelope() -> Result<SignalEnvelope> {
 
         signal_class: SignalClass::Session,
         sent_at,
-        expires_at: sent_at + Duration::seconds(30),
+        expires_at: sent_at + SignedDuration::from_secs(30),
         encrypted_payload: SignalEncryptedPayload {
             scheme: arkret_wire::SIGNAL_AEAD_SCHEME.to_owned(),
             key_ref: SignalKeyRef {
@@ -205,10 +203,10 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
     if device_authorization_gate(&signal, &foreign_account, true, true, true, true, true) {
         bail!("a directory assertion for another Station account was accepted");
     }
-    if signal.expires_at >= signal.expires_at + Duration::milliseconds(1) {
+    if signal.expires_at >= signal.expires_at + SignedDuration::from_millis(1) {
         bail!("internal expiry-vector instant construction failed");
     }
-    let local_ingress_now = signal.expires_at + Duration::milliseconds(1);
+    let local_ingress_now = signal.expires_at + SignedDuration::from_millis(1);
     if local_ingress_now < signal.expires_at {
         bail!("an expired local-ingress signal was treated as live");
     }
@@ -397,7 +395,7 @@ pub fn run_signal_federation_fixture_suite() -> Result<()> {
             }
             "signal_peer_relay_mutations" => {
                 let mut altered = signal.clone();
-                altered.expires_at -= Duration::seconds(1);
+                altered.expires_at -= SignedDuration::from_secs(1);
                 if verify_ed25519_signal_proof(&altered, &signing_public_key()).is_ok() {
                     bail!("rewritten expiry retained a valid producer proof");
                 }

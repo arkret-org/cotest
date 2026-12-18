@@ -20,7 +20,6 @@ use arkret::{Did, DidCoreId, TrustDomainId};
 use arkret_http_client::{Auth, Client as SdkClient};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64_STANDARD, URL_SAFE_NO_PAD};
-use chrono::Utc;
 pub use public_base::HistoricalOriginHost;
 use reqwest::{Client as HttpClient, StatusCode};
 pub use scan_gap_relay::{ScanGapControl, ScanGapRelay};
@@ -1274,7 +1273,7 @@ impl ArkretServer {
             headers.push(("idempotency-key".to_owned(), key.to_owned()));
             covered.push(Component::Header("idempotency-key".to_owned()));
         }
-        let created = Utc::now().timestamp();
+        let created = arkret_canonical::Timestamp::now().as_second();
         let keyid = format!("{}#federation-fanout-key", source.service_did());
         let nonce = arkret_signatures::http_signature::fresh_transport_nonce()
             .expect("transport randomness");
@@ -2093,7 +2092,7 @@ impl ArkretServer {
         let native_session = garth::SessionGrantState::from_initial_registration_outcome(
             &creation.initial_session,
             founded.session_grant().clone(),
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?;
         let client = self.actor_client(&founded.did, &device_id, session, Some(principal))?;
         client.track_controlled_realm(&control_realm);
@@ -2433,7 +2432,7 @@ impl TestServerGroup {
                 "cotest-{}-{}-{}",
                 sanitize_runtime_name(name),
                 std::process::id(),
-                Utc::now().timestamp_millis()
+                arkret_canonical::Timestamp::now().as_millisecond()
             );
             docker_create_network(&network_name)?;
             Some(network_name)

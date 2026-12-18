@@ -7,7 +7,8 @@ impl ArkretServer {
         resolution: &arkret_models_identity::AuthenticatedServiceResolution,
         receipt_method: &arkret_wire::DidUrl,
     ) -> Result<()> {
-        let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+        let at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         anyhow::ensure!(
             resolution.service_kind == arkret_wire::ServiceKind::PushGateway.as_str(),
             "Push Gateway onboarding has another role"

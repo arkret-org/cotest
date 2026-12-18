@@ -345,13 +345,14 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
     let histories = observations.accepted_identity_material.iter().map(|material|serde_json::from_value(material["account_authority_history"].clone())).collect::<std::result::Result<Vec<arkret_models_identity::IdentityLogListResponseBody>,_>>()?;
     for history in &histories {
         let service = arkret_identifiers::project_did_to_core_id(&history.did)?;
-        let _ = native_station_resolution(observations, &service, chrono::Utc::now())?;
+        let _ =
+            native_station_resolution(observations, &service, arkret_canonical::Timestamp::now())?;
     }
     arkret::contact_authorization::verify_contact_current_refresh_response(
         &request,
         &response,
         arkret_canonical::DigestSuite::Sha256,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
         &NativeContactHistory(histories),
     )?;
     let PeerContactSubmitResponseBody::Control(

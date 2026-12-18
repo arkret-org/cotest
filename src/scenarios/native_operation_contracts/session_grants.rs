@@ -65,7 +65,7 @@ async fn verify_issued(
         arkret_canonical::canonical_json_bytes(&metadata)? == bytes,
         "issuer metadata differs from its canonical original"
     );
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let holder_jwk =
         arkret_models_identity::CanonicalSessionPublicJwk::new(serde_json::to_string(&json!({
             "crv": "Ed25519",
@@ -180,7 +180,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(issued.granted_scope == arkret_models_identity::standard_initial_session_grant_scope(), "human issuance changed the registered standard scope");
         let issued_proof = verify_issued(&deployment, &issued, &holder_key).await?;
         let claims: SessionGrantMetadata = serde_json::from_value(issued_proof["metadata"].clone())?;
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let unsigned = arkret_wire::UnsignedAcceptedDeviceRefreshPossessionProof {
             context: arkret_wire::AcceptedDevicePossessionProofContext::V1,
             purpose: arkret_wire::AcceptedDeviceRefreshPossessionPurpose::SessionGrantRefresh,
@@ -188,7 +188,7 @@ pub(super) async fn run() -> Result<()> {
             audience_id: claims.audience_id.clone(),holder_jkt: jkt.clone(),
             session_intent_digest: arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest(&issued.session_grant,
                 &claims.grant_ref(), &claims.account_id.principal_id, &principal.device_id, &claims.audience_id, &jkt)?,
-            issued_at: now,expires_at: now + chrono::Duration::minutes(1),
+            issued_at: now,expires_at: now + jiff::SignedDuration::from_mins(1),
             verification_method: arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id)).map_err(anyhow::Error::msg)?,
         };
         let signature = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
@@ -200,7 +200,7 @@ pub(super) async fn run() -> Result<()> {
         let retry = post(&deployment, "/_arkret/gate/account/session-grants/refresh", SCOPE[1], issued.session_grant.as_str(), &holder_key, &request).await?;
         ensure!(refreshed == retry, "native refresh retry changed its accepted original");
         let refreshed: SessionGrantResponseBody = serde_json::from_value(refreshed)?;
-        refreshed.validate_refresh_binding(&issued, chrono::Utc::now())?;
+        refreshed.validate_refresh_binding(&issued, arkret_canonical::Timestamp::now())?;
         ensure!(refreshed.previous_session_grant_id.as_ref() == Some(&issued.session_grant_id), "native refresh lost its exact predecessor");
         let refreshed_proof = verify_issued(&deployment, &refreshed, &holder_key).await?;
         let refreshed_metadata: SessionGrantMetadata = serde_json::from_value(refreshed_proof["metadata"].clone())?;
@@ -224,7 +224,7 @@ pub(super) async fn run() -> Result<()> {
         std::fs::write(
             directory.join(format!(
                 "attempt-account-device-sessions-{}.json",
-                chrono::Utc::now().timestamp_millis()
+                arkret_canonical::Timestamp::now().as_millisecond()
             )),
             serde_json::to_vec_pretty(&json!({
                 "status":"observed_not_verified", "observations":observations,

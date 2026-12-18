@@ -68,7 +68,7 @@ fn cursor_token_with_handle(handle: &str) -> Result<String> {
 pub fn run_cursor_handle_reject_vector() -> Result<()> {
     // Receiver clock inside the vector's validity window.
     let now_ms =
-        arkret_canonical::parse_timestamp_canonical("2026-05-28T00:00:00.000Z")?.timestamp_millis();
+        arkret_canonical::parse_timestamp_canonical("2026-05-28T00:00:00.000Z")?.as_millisecond();
 
     // Positive control: exactly CURSOR_HANDLE_MIN_LEN base64url chars decode.
     let minimum = cursor_token_with_handle(&"a".repeat(CURSOR_HANDLE_MIN_LEN))?;

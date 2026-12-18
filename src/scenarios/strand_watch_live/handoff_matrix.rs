@@ -42,7 +42,7 @@ pub(super) async fn run(
     ));
     let mut empty=owner.author_event(realm,EventKind::StrandCreate.as_str(),json!({"object":{"schema":"ak.schema.strand.v1","realm_id":realm,
         "tracks":{"discussion":{"primary":true,"profile":"discussion"}},"metadata":{"title":"Never watched before handoff"},
-        "state":"active","created_by":owner_actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await?;
+        "state":"active","created_by":owner_actor,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await?;
     empty
         .payload
         .get_mut("object")
@@ -124,7 +124,7 @@ pub(super) async fn run(
     material
         .visible_stream_heads
         .sort_by(|a, b| a.stream_ref.cmp(&b.stream_ref));
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let old_key = old.federation_signing_key()?;
     let new_key = new.federation_signing_key()?;
     let old_method = DidUrl::new(format!("{}#station-signing", old.service_did()))
@@ -235,7 +235,7 @@ pub(super) async fn run(
     bundle.current_assertion.current_generation = 1;
     bundle.current_assertion.current_service_id = new.service_id().clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());
-    bundle.current_assertion.expires_at = at + chrono::Duration::seconds(60);
+    bundle.current_assertion.expires_at = at + jiff::SignedDuration::from_secs(60);
     bundle.current_assertion.signature = sign(
         &arkret_canonical::unsigned_value(&bundle.current_assertion, &["signature"])?,
         DetachedSignatureContext::RealmAuthorityCurrentAssertion,

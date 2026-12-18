@@ -147,7 +147,7 @@ fn author(
             ActorId::account(agent_account.clone()),
             ActorId::account(account.clone()),
             delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -210,7 +210,8 @@ async fn build_claim_submission(
         key: claim.public_key.key.clone(),
     };
     payload.audience = vec![station.service_id().to_string()];
-    payload.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    payload.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     payload.expected_control_commit_id = ctrl_view.key_state.control_commit_id;
     certify_runtime(controller, account, &mut payload, |exchange| {
         native.candidate_proof(exchange)
@@ -312,18 +313,8 @@ pub async fn run_agent_runtime_binding_admission()
         "native retry did not refresh the claim possession proof"
     );
     ensure!(
-        first
-            .proof_of_possession
-            .created_at
-            .timestamp_subsec_nanos()
-            % 1_000_000
-            == 0
-            && first
-                .proof_of_possession
-                .expires_at
-                .timestamp_subsec_nanos()
-                % 1_000_000
-                == 0,
+        first.proof_of_possession.created_at.subsec_nanosecond() % 1_000_000 == 0
+            && first.proof_of_possession.expires_at.subsec_nanosecond() % 1_000_000 == 0,
         "producer did not floor actual proof instants"
     );
     let frozen = build_claim_submission(

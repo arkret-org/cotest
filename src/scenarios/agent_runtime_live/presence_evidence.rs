@@ -229,13 +229,23 @@ pub(super) async fn run_native() -> Result<()> {
         );
         ensure!(matches!(
             receiver
-                .receive(&received, &authority, &decryptor, Utc::now())
+                .receive(
+                    &received,
+                    &authority,
+                    &decryptor,
+                    arkret_canonical::Timestamp::now()
+                )
                 .await?,
             garth::signal::SignalReceiveOutcome::Accepted { .. }
         ));
         ensure!(
             receiver
-                .receive(&received, &authority, &decryptor, Utc::now())
+                .receive(
+                    &received,
+                    &authority,
+                    &decryptor,
+                    arkret_canonical::Timestamp::now()
+                )
                 .await
                 .is_err()
         );
@@ -257,7 +267,7 @@ pub(super) async fn run_native() -> Result<()> {
             agent.delegation.clone(),
             arkret_event_draft::AgentLifecycleState::Active,
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -357,20 +367,25 @@ pub(super) async fn positive_direct(
     };
     let mut receiver = garth::signal::SignalReceiver::new();
     let verified = receiver
-        .receive(&received, &authority, &decryptor, Utc::now())
+        .receive(
+            &received,
+            &authority,
+            &decryptor,
+            arkret_canonical::Timestamp::now(),
+        )
         .await?;
     let mut projection = garth::presence::PresenceProjection::new();
     ensure!(projection.apply_verified(&verified, received.sent_at)?);
     ensure!(
-        projection.aggregated(&signal.sender_actor_id, Utc::now())
+        projection.aggregated(&signal.sender_actor_id, arkret_canonical::Timestamp::now())
             == arkret_models_discovery::PresenceStatus::Online
     );
     reader.finish().await?;
-    while Utc::now() <= received.expires_at {
+    while arkret_canonical::Timestamp::now() <= received.expires_at {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     ensure!(
-        projection.aggregated(&signal.sender_actor_id, Utc::now())
+        projection.aggregated(&signal.sender_actor_id, arkret_canonical::Timestamp::now())
             == arkret_models_discovery::PresenceStatus::Offline
     );
     let view = material
@@ -423,8 +438,9 @@ fn envelope(
     let key_ref = SignalKeyRef {
         group_state_ref: state_ref.to_string(),
     };
-    let sent_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let expires_at = sent_at + chrono::Duration::seconds(30);
+    let sent_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let expires_at = sent_at + jiff::SignedDuration::from_secs(30);
     let binding = SignalAeadBinding {
         scope_ref: &scope,
         sender_actor_id: &actor,

@@ -50,7 +50,7 @@ pub(super) async fn run() -> Result<()> {
         let first=read_peer_current(&deployment.controller,&peer).await?;
         let first_observation=json!({"request":first.request(),"response":first.value()?});
         ensure!(matches!(&first.value()?.current,ConsentCurrentReadState::NeverWritten),"fresh peer unexpectedly has an existing consent");
-        let permissions=vec![ConsentPermission {consent_scope:ConsentScope::VoiceCall,not_before:None,expires_at:Some(arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()+chrono::Duration::minutes(10))),constraints:None,evidence_ref:None,reason:None}];
+        let permissions=vec![ConsentPermission {consent_scope:ConsentScope::VoiceCall,not_before:None,expires_at:Some(arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_mins(10))),constraints:None,evidence_ref:None,reason:None}];
         let (granted,grant)=crate::scenarios::consent_call_context::replace_peer_permissions(&deployment.controller,peer.clone(),&first,permissions.clone()).await?;
         let grant_commit=crate::scenarios::mls_lifecycle_live::accepted_full_view(&deployment.controller,&grant.event_id).await?;
         let second=read_peer_current(&deployment.controller,&peer).await?;

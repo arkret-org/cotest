@@ -184,8 +184,10 @@ async fn shared_root_context(
         .await
         .context("read the public Realm creation proof")?;
     let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
-    let freshness =
-        arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce);
+    let freshness = arkret_identity::RealmAuthorityFreshness::new(
+        arkret_canonical::Timestamp::now(),
+        request.nonce,
+    );
     let authority = arkret_identity::verify_realm_authority_bundle(&bundle, &freshness, &keys)?;
     ensure!(
         authority.realm_id() == realm
@@ -316,24 +318,28 @@ pub async fn prepare(
                 root_ref: root_ref.clone(),
                 root_base64url: root.clone(),
             };
-            Some(arkret::crypto::content_history::ContentRootBackupDraft {
-            backup_id: garth::mls::backup_series::fresh_backup_id()?,
-            actor_id: event.actor_id.clone(),
-            created_at: arkret::canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-            expires_at: None,
-            author,
-            recipient_key_ref: recipient,
-            recovery_policy_ref: policy,
-            domain_separation: KeyBackupDomainSeparation::default(),
-            series_id: arkret::BackupSeriesId::new(arkret::new_prefixed_uuid7(
-                "ak:backup_series:",
-            ))?,
-            series_sequence: 0,
-            supersedes: None,
-        }
-        .seal(vec![entry], public, |bytes| {
-            Ok(signer.sign(bytes).to_bytes().to_vec())
-        })?)
+            Some(
+                arkret::crypto::content_history::ContentRootBackupDraft {
+                    backup_id: garth::mls::backup_series::fresh_backup_id()?,
+                    actor_id: event.actor_id.clone(),
+                    created_at: arkret::canonical::normalize_timestamp_canonical(
+                        arkret_canonical::Timestamp::now(),
+                    ),
+                    expires_at: None,
+                    author,
+                    recipient_key_ref: recipient,
+                    recovery_policy_ref: policy,
+                    domain_separation: KeyBackupDomainSeparation::default(),
+                    series_id: arkret::BackupSeriesId::new(arkret::new_prefixed_uuid7(
+                        "ak:backup_series:",
+                    ))?,
+                    series_sequence: 0,
+                    supersedes: None,
+                }
+                .seal(vec![entry], public, |bytes| {
+                    Ok(signer.sign(bytes).to_bytes().to_vec())
+                })?,
+            )
         };
         let content_context = arkret_models_crypto::ContentKdfContext {
             root_ref: root_ref.clone(),

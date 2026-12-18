@@ -74,7 +74,7 @@ pub(super) async fn found_for_accounts(
         Did::new(controller.actor.clone())?,
         method,
     );
-    let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let author = |kind: &str,
                   scope: ScopeRef,
                   payload: serde_json::Value,
@@ -205,8 +205,10 @@ pub(super) async fn found_for_accounts(
     );
     let presence = garth::presence::PresenceProjection::new();
     ensure!(
-        presence.aggregated(&ActorId::account(agent_account.clone()), Utc::now())
-            == arkret_models_discovery::PresenceStatus::Offline
+        presence.aggregated(
+            &ActorId::account(agent_account.clone()),
+            arkret_canonical::Timestamp::now()
+        ) == arkret_models_discovery::PresenceStatus::Offline
     );
     let view = controller
         .sdk()

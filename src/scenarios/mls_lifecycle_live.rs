@@ -846,7 +846,7 @@ async fn run_lifecycle(
     }
 
     let mut conflicting = first_request.clone();
-    conflicting.expires_at -= chrono::Duration::seconds(1);
+    conflicting.expires_at -= jiff::SignedDuration::from_secs(1);
     sign_device_claim(&alice, &mut conflicting)?;
     let (status, conflict_bytes) = post_claim(&alice.client, &conflicting).await?;
     ensure!(
@@ -998,7 +998,7 @@ async fn run_lifecycle(
             mls_epoch,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest,
-            durable_at: chrono::Utc::now(),
+            durable_at: arkret_canonical::Timestamp::now(),
             signature: arkret_models_crypto::KeyOperationSignature {
                 kid: arkret_wire::NonEmptyString::new(bob.method.to_string())
                     .map_err(anyhow::Error::msg)?,
@@ -1358,7 +1358,7 @@ async fn expired_claim_recovery_matrix(
         target,
         target_join,
         [0x71; 16],
-        chrono::Duration::seconds(3),
+        jiff::SignedDuration::from_secs(3),
         Some(arkret_wire::MlsReplacedLeaf {
             commit_event_ref: accepted_add.clone(),
             consumed_proposal_ordinal: Some(0),
@@ -1368,7 +1368,7 @@ async fn expired_claim_recovery_matrix(
         revoked_member,
         revoked_join,
         [0x72; 16],
-        chrono::Duration::minutes(4),
+        jiff::SignedDuration::from_mins(4),
         None,
     )?;
     let (status, expired_bytes) = post_claim(&requester.client, &expired_request).await?;
@@ -1439,7 +1439,7 @@ async fn expired_claim_recovery_matrix(
         realm,
         mls_group,
         [0x74; 16],
-        chrono::Duration::seconds(3),
+        jiff::SignedDuration::from_secs(3),
     )?;
     last_resort_request.target_account_id = None;
     last_resort_request.target_device_ids.clear();
@@ -1468,9 +1468,9 @@ async fn expired_claim_recovery_matrix(
     // Wait for real signed deadlines; no mutation of signed bytes, ledger TTL,
     // database clocks or authorization expiry is used to simulate recovery.
     let deadline = consumed_request.expires_at.max(revoked_request.expires_at)
-        + chrono::Duration::milliseconds(100);
+        + jiff::SignedDuration::from_millis(100);
     eprintln!("[keypackage-recovery] phase=await_original_expiry deadline={deadline}");
-    while chrono::Utc::now() < deadline {
+    while arkret_canonical::Timestamp::now() < deadline {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let cases = [
@@ -1518,7 +1518,8 @@ async fn expired_claim_recovery_matrix(
             );
             if label == "expired_single_use_without_finality" {
                 ensure!(
-                    row["terminal_receipt"].is_null() && request.expires_at <= chrono::Utc::now()
+                    row["terminal_receipt"].is_null()
+                        && request.expires_at <= arkret_canonical::Timestamp::now()
                 );
             }
             ensure!(
@@ -1547,7 +1548,7 @@ async fn expired_claim_recovery_matrix(
             realm,
             mls_group,
             [0x7a; 16],
-            chrono::Duration::minutes(6),
+            jiff::SignedDuration::from_mins(6),
         )?;
         negatives.push(("over_five_minute_window", request, "schema_violation"));
         let unknown_realm = RealmId::from_event_id(&EventId::from_digest(
@@ -1565,7 +1566,7 @@ async fn expired_claim_recovery_matrix(
             &unknown_realm,
             unknown_group.as_str(),
             [0x7c; 16],
-            chrono::Duration::minutes(4),
+            jiff::SignedDuration::from_mins(4),
         )?;
         negatives.push((
             "new_request_without_current_membership",
@@ -1580,7 +1581,7 @@ async fn expired_claim_recovery_matrix(
         resign_claim(requester, &mut request)?;
         negatives.push(("unknown_expired", request, "schema_violation"));
         let mut request = consumed_request.clone();
-        request.expires_at -= chrono::Duration::seconds(1);
+        request.expires_at -= jiff::SignedDuration::from_secs(1);
         resign_claim(requester, &mut request)?;
         negatives.push(("different_digest", request, "duplicate_conflict"));
         let mut request = consumed_request.clone();
@@ -1725,7 +1726,7 @@ fn claim_request(
     realm_id: &RealmId,
     mls_group_id: &str,
     claim_request_id: [u8; 16],
-    lifetime: chrono::Duration,
+    lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_between(
         requester,
@@ -1750,7 +1751,7 @@ pub fn claim_request_between(
     realm_id: &RealmId,
     mls_group_id: &str,
     claim_request_id: [u8; 16],
-    lifetime: chrono::Duration,
+    lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to(
         requester,
@@ -1775,7 +1776,7 @@ pub fn claim_request_to(
     realm_id: &RealmId,
     mls_group_id: &str,
     claim_request_id: [u8; 16],
-    lifetime: chrono::Duration,
+    lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to_in_scope(
         requester,
@@ -1799,7 +1800,7 @@ pub fn claim_request_between_scoped(
     target: &Member,
     scope: &ScopeRef,
     claim_request_id: [u8; 16],
-    lifetime: chrono::Duration,
+    lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     claim_request_to_in_scope(
         requester,
@@ -1822,9 +1823,10 @@ fn claim_request_to_in_scope(
     scope: &ScopeRef,
     mls_group_id: &str,
     claim_request_id: [u8; 16],
-    lifetime: chrono::Duration,
+    lifetime: jiff::SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
-    let signed_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let signed_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut body: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_id": base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(claim_request_id),
@@ -2132,7 +2134,7 @@ pub fn signed_welcome(
         ciphertext_base64url: draft.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
             verification_method: method.clone(),
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned())
                 .map_err(anyhow::Error::msg)?,
         },
@@ -2146,7 +2148,7 @@ pub fn signed_welcome(
         &unsigned,
         arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
         method,
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         &producer.key,
     )?;
     delivery.validate_shape()?;
@@ -2201,7 +2203,7 @@ pub async fn recipient_welcomes(
 }
 
 fn now_ms() -> u64 {
-    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
+    u64::try_from(arkret_canonical::Timestamp::now().as_millisecond()).unwrap_or_default()
 }
 
 /// A fresh RFC 9562 UUIDv7 in its hyphenated text form.

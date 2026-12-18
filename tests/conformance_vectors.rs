@@ -870,9 +870,9 @@ fn agent_approval_requires_exact_approved_event_id() {
                 arkret_wire::DidCoreId::new("ak:did_core:web:controller.example").unwrap(),
             ),
             payload,
-            chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-                .unwrap()
-                .to_utc(),
+            "2026-01-01T00:00:00Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .unwrap(),
         )
         .unwrap()
         .typed_payload::<arkret_wire::event_spec::AgentActionApprove>()
@@ -984,9 +984,9 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
             },
             // Fixed RFC3339 constant — conformance vectors must be
             // deterministic and reproducible across runs (not wall-clock).
-            asserted_at: chrono::DateTime::parse_from_rfc3339("2026-05-27T00:00:00.000Z")
-                .expect("static rfc3339")
-                .with_timezone(&chrono::Utc),
+            asserted_at: "2026-05-27T00:00:00.000Z"
+                .parse::<arkret_canonical::Timestamp>()
+                .expect("static rfc3339"),
             expires_at: None,
             proof: MemberIdentityProof {
                 verification_method: cotest::fixture_did_url("did:web:alice.acme.example#key-1"),
@@ -1075,12 +1075,8 @@ fn test_8_handle_rename_round_trip_sdk_shape() -> Result<()> {
         account_id.clone(),
         DidCoreId::new("ak:did_core:web:directory.acme.example")?,
         Some("ak:realm:Aepgr15HbtERKfqPAh9SrfWBdihSvX_c94JvujvBS2f-".to_owned()),
-        chrono::DateTime::parse_from_rfc3339("2026-05-27T00:00:00.000Z")?
-            .with_timezone(&chrono::Utc),
-        Some(
-            chrono::DateTime::parse_from_rfc3339("2026-05-27T00:05:00.000Z")?
-                .with_timezone(&chrono::Utc),
-        ),
+        "2026-05-27T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?,
+        Some("2026-05-27T00:05:00.000Z".parse::<arkret_canonical::Timestamp>()?),
     )?;
 
     let wire = serde_json::to_value(&claim).map_err(|e| anyhow!("serialise: {e}"))?;

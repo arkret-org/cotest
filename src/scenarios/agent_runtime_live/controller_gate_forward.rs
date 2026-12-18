@@ -22,7 +22,6 @@ use arkret_wire::{
     EventAdmissionSubmission, EventKind, Problem, RealmId, RequestId, ScopeRef, SemanticRef,
     ServiceOperationId, StrandId,
 };
-use chrono::Utc;
 use reqwest::StatusCode;
 use salvo::affix_state;
 use salvo::prelude::{Depot, Request, Response, Router, StatusCode as SalvoStatusCode, handler};
@@ -184,7 +183,7 @@ impl CrossStationAgentFixture {
                             "authority_regrant_allowed": false
                         }],
                         "issuer_authority_refs": [issuer_authority],
-                        "issued_at": arkret_canonical::format_timestamp_canonical(Utc::now())
+                        "issued_at": arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
                     }
                 }),
             )
@@ -413,7 +412,9 @@ async fn request_gate_directly(
     agent_authority_id: &DidCoreId,
 ) -> Result<(StatusCode, Vec<u8>)> {
     let input = ControllerAccountGateIssuanceInput {
-        request_id: RequestId::new_v7_at(Utc::now().timestamp_millis().max(0) as u64),
+        request_id: RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
+        ),
         principal_id: principal_id.clone(),
         agent_authority_id: agent_authority_id.clone(),
     };

@@ -1081,7 +1081,7 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         hpke_key: generation.anchor_hpke_key.clone(),
         algorithms: generation.anchor_algorithms.clone(),
     };
-    let at = chrono::Utc::now();
+    let at = arkret_canonical::Timestamp::now();
     let pins = arkret_wire::EndpointAuthPins::default();
     let verifier = arkret_identity::WebvhEndpointVerifier::new(entry, &alice_account, at, &pins)?;
     arkret_signatures::endpoint_auth::verify_endpoint_auth_bundle(

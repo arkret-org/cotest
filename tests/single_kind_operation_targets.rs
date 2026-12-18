@@ -10,7 +10,6 @@ use arkret_signatures::Ed25519PayloadSigner;
 use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_detached_jws_proof};
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
 use arkret_wire::{AccountId, ActorId, Did, DidCoreId, DidUrl, RealmId, SchemaId, ScopeRef};
-use chrono::{TimeZone as _, Utc};
 use serde_json::{Value, json};
 
 const REALM: &str = "ak:realm:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir";
@@ -69,7 +68,9 @@ fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations()
             actor.clone(),
             payload.clone(),
         )
-        .with_created_at(Utc.with_ymd_and_hms(2026, 11, 11, 1, 0, 0).unwrap())
+        .with_created_at(
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 11, 11, 1, 0, 0).unwrap(),
+        )
         .sign_verifiable(&signer)
         .unwrap()
         .expect_verifiable();

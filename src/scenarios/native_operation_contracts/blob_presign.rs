@@ -327,7 +327,7 @@ async fn seed_verified_receipt(
     storage_boundary: &str,
 ) -> Result<()> {
     let id = arkret_identifiers::new_prefixed_uuid7("ak:receipt:");
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let subject = json!({"kind":"blob","subject_ref":reference});
     let scope = json!({"storage_boundary":storage_boundary,"realm_id":realm});
     let trigger = json!({"kind":"event","event_id":trigger});
@@ -408,16 +408,16 @@ pub(super) async fn run() -> Result<()> {
         let uploaded:BlobUploadResponseBody=serde_json::from_value(upload_value.clone())?;
         ensure!(uploaded.size_bytes==content.len() as u64 && uploaded.blob_ref.as_str().ends_with(arkret_canonical::sha256_digest(&content).trim_start_matches("sha256:")),"blob receipt does not bind the actual uploaded bytes");
         let request=BlobPresignRequestBody {blob_ref:uploaded.blob_ref.clone(),scope_ref:Some(arkret_wire::ScopeRef::realm(realm.clone())),max_age_ms:Some(90_000),purpose:Some("download".into())};
-        let before=chrono::Utc::now();
+        let before=arkret_canonical::Timestamp::now();
         let value=expect_json(deployment.controller.post("/_arkret/self/blobs/presign").json(&request),reqwest::StatusCode::OK).await?;
         let issued:BlobPresignResponseBody=serde_json::from_value(value.clone())?;
-        let after=chrono::Utc::now();
+        let after=arkret_canonical::Timestamp::now();
         let url:reqwest::Url=issued.url.parse()?;ensure!(url.origin()==deployment.station.base_url().origin(),"presign handed off to an unowned origin or wrong operation");
         let pairs=url.query_pairs().into_owned().collect::<std::collections::BTreeMap<_,_>>();
         let database=deployment.station.owned_database_url().context("native blob storage absent")?;
         let (grant,digest)=observed_grant(database,&url,&uploaded.blob_ref).await?;
         let payload=&grant;
-        ensure!(payload.blob_ref==uploaded.blob_ref && payload.scope_ref==request.scope_ref && payload.issuer_id==*deployment.station.service_id() && payload.purpose=="download" && payload.access_scope.method==["GET","HEAD"] && payload.access_scope.byte_range.is_none() && payload.issued_at>=before-chrono::Duration::seconds(1) && payload.issued_at<=after && payload.expires_at==issued.expires_at && payload.expires_at-payload.issued_at==chrono::Duration::seconds(90) && arkret_canonical::base64url_decode(&payload.nonce)?.len()>=16,"native envelope lost its actual object, authority, freshness or read-only scope");
+        ensure!(payload.blob_ref==uploaded.blob_ref && payload.scope_ref==request.scope_ref && payload.issuer_id==*deployment.station.service_id() && payload.purpose=="download" && payload.access_scope.method==["GET","HEAD"] && payload.access_scope.byte_range.is_none() && payload.issued_at>=before-jiff::SignedDuration::from_secs(1) && payload.issued_at<=after && payload.expires_at==issued.expires_at && payload.expires_at-payload.issued_at==jiff::SignedDuration::from_secs(90) && arkret_canonical::base64url_decode(&payload.nonce)?.len()>=16,"native envelope lost its actual object, authority, freshness or read-only scope");
         let get=deployment.station.http().get(issued.url.clone()).send().await?;ensure!(get.status()==reqwest::StatusCode::OK,"native bearer URL was unusable: {}",get.status());let fetched=get.bytes().await?;ensure!(fetched.as_ref()==content,"native URL did not return the actual accepted blob");
         let repeated=deployment.station.http().get(issued.url.clone()).send().await?.error_for_status()?.bytes().await?;ensure!(repeated.as_ref()==content,"ordinary media URL was consumed as a single-use nonce");
         let head=deployment.station.http().head(issued.url.clone()).send().await?.error_for_status()?;let head_length=head.headers().get("content-length").context("HEAD length absent")?.to_str()?.parse::<usize>()?;ensure!(head_length==content.len() && head.bytes().await?.is_empty(),"HEAD did not preserve the exact object metadata");

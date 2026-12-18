@@ -13,8 +13,8 @@ use arkret_wire::{
     AccountId, ActorId, DeviceId, DidCoreId, DidUrl, EventId, RealmId, ScopeRef, SignalClass,
     SignalEncryptedPayload, SignalEnvelope, SignalKeyRef, SignalProof, StreamCommitId,
 };
-use chrono::{Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 
 const ALICE_SEED: [u8; 32] = [0x37; 32];
 const BOB_SEED: [u8; 32] = [0x38; 32];
@@ -137,9 +137,7 @@ fn event_id(label: &str) -> Result<EventId> {
 fn template() -> Result<SignalEnvelope> {
     let realm_id =
         RealmId::new("ak:realm:AYcmQBZ6x7FCwln_vbdWIyV2tJ4pOJ4rmbd6v_0Y7N9_".to_owned())?;
-    let sent_at = Utc
-        .with_ymd_and_hms(2026, 7, 28, 12, 0, 0)
-        .single()
+    let sent_at = arkret_canonical::Timestamp::from_utc_calendar(2026, 7, 28, 12, 0, 0)
         .context("fixed Signal time")?;
     let device = DeviceId::new("ak:device:01904100-0000-7000-8000-bbbbbbbbbbbb".to_owned())?;
     Ok(SignalEnvelope {
@@ -156,7 +154,7 @@ fn template() -> Result<SignalEnvelope> {
         )?,
         signal_class: SignalClass::Session,
         sent_at,
-        expires_at: sent_at + Duration::seconds(30),
+        expires_at: sent_at + SignedDuration::from_secs(30),
         encrypted_payload: SignalEncryptedPayload {
             scheme: arkret_wire::SIGNAL_AEAD_SCHEME.to_owned(),
             key_ref: SignalKeyRef {

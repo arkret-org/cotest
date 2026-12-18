@@ -20,7 +20,7 @@
 //! re-invite releases the slot again for a third invite.
 
 use anyhow::{Result, anyhow, ensure};
-use chrono::Duration as ChronoDuration;
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -191,7 +191,7 @@ pub async fn invite_frozen_prestate_is_enforced_before_acceptance() -> Result<()
         arkret_wire::DidCoreId::new(bob.service_id().to_owned())?,
     );
     let realm_id = alice.create_realm("Invite Frozen Pre-State").await?;
-    let expires_at = chrono::Utc::now() + ChronoDuration::days(7);
+    let expires_at = arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7);
     let create_payload = |digest: char| {
         crate::harness::invite_create_payload(
             bob.actor.as_str(),

@@ -280,7 +280,7 @@ pub async fn run_agent_human_approval_production()
             authority_event_ref: realm.event_id(),
             authority_generation: 0,
         }],
-        issued_at: Utc::now(),
+        issued_at: arkret_canonical::Timestamp::now(),
     };
     let grant = controller
         .author_event(
@@ -353,7 +353,10 @@ pub async fn run_agent_human_approval_production()
             grant_id.to_string(),
             arkret_wire::SEMANTIC_REF_ROLE_AUTHORIZED_BY,
         ))
-        .author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?;
+        .author_with_digest_suite(
+            arkret_canonical::Timestamp::now(),
+            arkret_canonical::DigestSuite::Sha256,
+        )?;
     let message = sign(
         message,
         &agent.verification_method,

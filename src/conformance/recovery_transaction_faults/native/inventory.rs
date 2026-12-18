@@ -269,7 +269,9 @@ pub(super) async fn provision(
     let packet = ContentRootBackupDraft {
         backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
         actor_id: ActorId::account(account.clone()),
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         expires_at: None,
         author: ContentRootBackupAuthor::Device {
             binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {
@@ -537,7 +539,7 @@ pub(super) async fn verify(
             &material.packet.backup_id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
                 request_id: arkret_wire::RequestId::new_v7_at(
-                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                    arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
                 ),
                 content_history: Some(ContentHistoryBackupAccess {
                     source: arkret_wire::CommittedEventRef {
@@ -554,13 +556,14 @@ pub(super) async fn verify(
         .context("replacement requests the root of the accepted original")?;
     let method = arkret_wire::DidUrl::new(format!("{}#{}", replacement.did, replacement.device_id))
         .map_err(anyhow::Error::msg)?;
-    let proof = challenge.sign_unlock_proof_at(method, chrono::Utc::now(), |bytes| {
-        Ok(replacement
-            .device_signing_key
-            .sign(bytes)
-            .to_bytes()
-            .to_vec())
-    })?;
+    let proof =
+        challenge.sign_unlock_proof_at(method, arkret_canonical::Timestamp::now(), |bytes| {
+            Ok(replacement
+                .device_signing_key
+                .sign(bytes)
+                .to_bytes()
+                .to_vec())
+        })?;
     let packet = client
         .sdk()
         .unlock_key_backup(

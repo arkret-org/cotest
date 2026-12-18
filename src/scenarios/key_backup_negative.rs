@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result, anyhow};
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{BackupId, BackupSeriesId, DeviceId, Did, project_did_to_core_id};
 use arkret_models_crypto::{
     BackupActiveSeriesPointer, BackupKind, KeyBackup, KeyBackupAead, KeyBackupAeadName,
@@ -7,7 +8,6 @@ use arkret_models_crypto::{
     SecretStorageContentIndex, SecretStorageItemKind,
 };
 use arkret_wire::{Base64UrlString, Hash};
-use chrono::{DateTime, Utc};
 use reqwest::StatusCode;
 use serde_json::Value;
 
@@ -319,7 +319,7 @@ fn backup_body(
     Ok(backup)
 }
 
-fn ts(value: &str) -> Result<DateTime<Utc>> {
+fn ts(value: &str) -> Result<Timestamp> {
     arkret_canonical::parse_timestamp_canonical(value)
         .with_context(|| format!("invalid timestamp {value}"))
 }

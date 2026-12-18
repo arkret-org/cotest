@@ -18,7 +18,7 @@ fn resign(
     wrong_key: bool,
 ) -> Result<()> {
     let parsed = parse_signature_input(request.headers()["signature-input"].to_str()?)?;
-    let created = chrono::Utc::now().timestamp() - if expired { 600 } else { 0 };
+    let created = arkret_canonical::Timestamp::now().as_second() - if expired { 600 } else { 0 };
     let nonce =
         arkret_signatures::http_signature::fresh_transport_nonce().expect("transport randomness");
     let input = format!(

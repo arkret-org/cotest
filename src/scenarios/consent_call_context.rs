@@ -108,7 +108,7 @@ pub async fn read_peer_current(
     ensure!(
         outcome
             .value()?
-            .validate_for_request(&other_request, chrono::Utc::now())
+            .validate_for_request(&other_request, arkret_canonical::Timestamp::now())
             .is_err(),
         "the own-Station Consent result rebound to a different request nonce"
     );

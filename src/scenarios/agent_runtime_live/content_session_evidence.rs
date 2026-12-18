@@ -40,7 +40,7 @@ pub(super) fn content_refresh_request(
         UnsignedAgentSessionRefreshProof,
     };
     use ed25519_dalek::Signer as _;
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let session_grant = arkret_wire::SessionGrantSecret::new(credential.to_owned())?;
     let unsigned = UnsignedAgentSessionRefreshProof {
         context: AgentSessionRefreshProofContext::V1,
@@ -54,7 +54,7 @@ pub(super) fn content_refresh_request(
             )?,
         audience_id: station.service_id().clone(),
         issued_at: now,
-        expires_at: now + chrono::Duration::minutes(1),
+        expires_at: now + jiff::SignedDuration::from_mins(1),
         verification_method: agent.verification_method.clone(),
     };
     let signature = agent.runtime_key.sign(&unsigned.canonical_signing_bytes()?);
@@ -302,8 +302,8 @@ pub async fn run_agent_session_content_production()
     ensure!(accountability.issuer_id == deployment.account.principal_id
         && accountability.subject_id == agent.agent_account.principal_id
         && accountability.grant_status == arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active
-        && accountability.not_before <= Utc::now()
-        && accountability.expires_at.is_none_or(|expiry|expiry>Utc::now()));
+        && accountability.not_before <= arkret_canonical::Timestamp::now()
+        && accountability.expires_at.is_none_or(|expiry|expiry>arkret_canonical::Timestamp::now()));
     let prejoin = coauth_session_evidence::build_runtime_session_request(
         station,
         deployment.coauth.base_url(),
@@ -760,7 +760,8 @@ pub async fn run_agent_session_content_production()
         ledger == coauth_session_evidence::issuer_state(&deployment.coauth.pg.connect_url).await?
     );
     ensure!(
-        Utc::now() < fresh.expires_at && Utc::now() < next.expires_at,
+        arkret_canonical::Timestamp::now() < fresh.expires_at
+            && arkret_canonical::Timestamp::now() < next.expires_at,
         "current withdrawal must refuse before either content credential naturally expires"
     );
     println!(

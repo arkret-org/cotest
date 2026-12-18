@@ -38,7 +38,8 @@ fn control(
         challenge.organization_did
     ))
     .map_err(anyhow::Error::msg)?;
-    let created = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let created =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let transcript = json!({"context":ProofContextId::ORGANIZATION_REGISTRATION_CONTROL_PROOF_V1,
         "challenge_id":challenge.challenge_id,"organization_id":challenge.organization_id,
         "organization_did":challenge.organization_did,"local_admin_subject_id":challenge.local_admin_subject_id,
@@ -72,7 +73,7 @@ async fn prepare(
     )
     .await?;
     let challenge: OrganizationRegistrationChallenge = serde_json::from_value(response)?;
-    challenge.validate_for_at(request, chrono::Utc::now())?;
+    challenge.validate_for_at(request, arkret_canonical::Timestamp::now())?;
     Ok(challenge)
 }
 async fn get(
@@ -142,20 +143,20 @@ pub(super) async fn run() -> Result<()> {
         let root=secret()?;let next=secret()?;let future=secret()?;let control_seed=secret()?;
         let control_key=SigningKey::from_bytes(&control_seed);let next_key=multikey(&next);
         let local_id=format!("org-{}",arkret_identifiers::new_prefixed_uuid7(""));
-        let inception=arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {provider_endpoint:&provider.base_url(),local_id:&local_id,version_created_at:chrono::Utc::now()-chrono::Duration::seconds(2),root_seed:&root,next_root_public_key_multibase:&next_key,control_public_key:&public(&control_seed)})?;
+        let inception=arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {provider_endpoint:&provider.base_url(),local_id:&local_id,version_created_at:arkret_canonical::Timestamp::now()-jiff::SignedDuration::from_secs(2),root_seed:&root,next_root_public_key_multibase:&next_key,control_public_key:&public(&control_seed)})?;
         let accepted_inception=publish(provider,operator,&inception.submit_body).await?;
         let did=Did::new(&inception.did)?;let organization=arkret_wire::project_did_to_core_id(&did)?;
         let database=deployment.station.owned_database_url().context("registry native database")?;
         let provider_database=provider.owned_database_url().context("provider native database")?;
         let external_before=method_entries(provider_database,&did).await?;
         ensure!(external_before==vec![inception.log_entry.clone()] && method_entries(database,&did).await?.is_empty(),"organization was not independently published before registration");
-        arkret_signatures::webvh::validate_webvh_history_at(&did,&external_before,chrono::Utc::now())?;
+        arkret_signatures::webvh::validate_webvh_history_at(&did,&external_before,arkret_canonical::Timestamp::now())?;
         let request=OrganizationRegistrationChallengeRequestBody {organization_id:organization.clone(),organization_did:did.clone(),local_admin_subject_id:administrator.clone(),requested_scopes:vec![OrganizationRegistrationScope::OrganizationProfileManage,OrganizationRegistrationScope::OrganizationRealmEndorse,OrganizationRegistrationScope::OrganizationServiceDelegate]};
         let challenge=prepare(&deployment.controller,&request).await?;
         ensure!(challenge.audience_id==*deployment.station.service_id() && challenge.origin.as_str().trim_end_matches('/')==deployment.station.base_url().as_str().trim_end_matches('/'),"challenge issuer or origin differs from registry");
         let head=Hash::new(arkret_canonical::canonical_sha256(&inception.log_entry)?)?;
         let ensure_request=OrganizationRegistrationEnsureRequestBody {organization_id:organization.clone(),organization_did:did.clone(),challenge_id:challenge.challenge_id.clone(),version_id:inception.version_id.clone(),log_head_digest:head.clone(),control_proof:control(&challenge,&inception.version_id,&head,&control_key)?,local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None};
-        ensure_request.validate_for_challenge_at(&challenge,chrono::Utc::now())?;
+        ensure_request.validate_for_challenge_at(&challenge,arkret_canonical::Timestamp::now())?;
         let issued:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
         issued.validate()?;ensure!(issued.created && issued.registration_generation()==1 && issued.registration_receipt.status==OrganizationRegistrationStatus::Active,"first organization generation was not created");
         let replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&ensure_request),reqwest::StatusCode::OK).await?)?;
@@ -163,12 +164,12 @@ pub(super) async fn run() -> Result<()> {
         let first_get=get(&deployment.controller,&organization).await?;ensure!(first_get==replay,"get differs from accepted generation");
         let after_ensure=ledger(database,&organization).await?;
         let future_key=multikey(&future);
-        let rotation=arkret_signatures::webvh::prepare_organization_rotation(&PrincipalRotationInput {did:did.as_str(),local_id:&local_id,previous_entries:&external_before,version_created_at:chrono::Utc::now(),current_root_seed:&next,next_root_public_key_multibase:&future_key,state:&inception.log_entry["state"]})?;
+        let rotation=arkret_signatures::webvh::prepare_organization_rotation(&PrincipalRotationInput {did:did.as_str(),local_id:&local_id,previous_entries:&external_before,version_created_at:arkret_canonical::Timestamp::now(),current_root_seed:&next,next_root_public_key_multibase:&future_key,state:&inception.log_entry["state"]})?;
         let accepted_rotation=publish(provider,operator,&rotation.submit_body).await?;
         let refresh_challenge=prepare(&deployment.controller,&request).await?;
         let refresh_head=Hash::new(arkret_canonical::canonical_sha256(&rotation.log_entry)?)?;
         let refresh_request=OrganizationRegistrationEnsureRequestBody {local_admin_subject_id:administrator.clone(),requested_scopes:request.requested_scopes.clone(),handle_attestation:None,organization_id:organization.clone(),organization_did:did.clone(),challenge_id:refresh_challenge.challenge_id.clone(),version_id:rotation.version_id.clone(),log_head_digest:refresh_head.clone(),control_proof:control(&refresh_challenge,&rotation.version_id,&refresh_head,&control_key)?};
-        refresh_request.validate_for_challenge_at(&refresh_challenge,chrono::Utc::now())?;
+        refresh_request.validate_for_challenge_at(&refresh_challenge,arkret_canonical::Timestamp::now())?;
         let refreshed:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
         refreshed.validate()?;ensure!(!refreshed.created && refreshed.registration_generation()==1 && refreshed.version_id()==rotation.version_id && refreshed.registration_receipt.log_head_digest==refresh_head,"refresh changed generation or ignored the actual rotation");
         let refresh_replay:OrganizationRegistrationResponseBody=serde_json::from_value(expect_json(deployment.controller.post(&format!("{ROOT}/ensure")).json(&refresh_request),reqwest::StatusCode::OK).await?)?;
@@ -185,7 +186,7 @@ pub(super) async fn run() -> Result<()> {
         ensure!(external_after==vec![inception.log_entry.clone(),rotation.log_entry.clone()] && method_entries(database,&did).await?.is_empty(),"local registration changed or hosted external method history");
         let public_history:IdentityLogListResponseBody=serde_json::from_value(expect_json(provider.http().get(provider.url("/_arkret/root/identity/logs")).query(&[("did",did.as_str())]),reqwest::StatusCode::OK).await?)?;
         ensure!(public_history.entries==external_after && public_history.did==did,"public organization history differs from accepted provider originals");
-        arkret_signatures::webvh::validate_webvh_history_at(&did,&public_history.entries,chrono::Utc::now())?;
+        arkret_signatures::webvh::validate_webvh_history_at(&did,&public_history.entries,arkret_canonical::Timestamp::now())?;
         Ok::<_,anyhow::Error>(json!({"organization_id":organization,"administrator":administrator,"challenge_request":request,"challenge":challenge,"ensure_request":ensure_request,"issued":issued,"ensure_replay":replay,"first_get":first_get,"after_ensure":after_ensure,"refresh_challenge":refresh_challenge,"refresh_request":refresh_request,"refreshed":refreshed,"refresh_replay":refresh_replay,"after_refresh":after_refresh,"revoke_request":revoke_request,"revoked":revoked,"revoke_replay":revoke_replay,"final_get":final_get,"after_revoke":after_revoke,"external_before":external_before,"external_after":external_after,"public_history":public_history,"accepted_inception":accepted_inception,"accepted_rotation":accepted_rotation,"registry_native_history":[],"processes":[deployment.coauth.server.native_process_identity()?,deployment.station.native_process_identity()?,provider.native_process_identity()?,external.coauth.server.native_process_identity()?]}))
     }).await;
     retain_attempt("organization-registrations", &observations)?;

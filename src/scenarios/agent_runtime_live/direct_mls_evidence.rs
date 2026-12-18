@@ -22,7 +22,7 @@ fn authored(
     kind: &str,
     scope: ScopeRef,
     payload: serde_json::Value,
-    created_at: chrono::DateTime<Utc>,
+    created_at: arkret_canonical::Timestamp,
     bootstrap: Option<&EventId>,
 ) -> Result<Event> {
     let principal = controller
@@ -205,7 +205,8 @@ pub(super) async fn send_controller_add(
     let (info, tree) = controller.public_group_state_bytes()?;
     let info_ref = arkret_wire::BlobRef::from_bytes(&info);
     let tree_ref = arkret_wire::BlobRef::from_bytes(&tree);
-    let created_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let created_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let genesis = authored(
         controller_client,
         recipient.controller,
@@ -236,12 +237,12 @@ pub(super) async fn send_controller_add(
         "intended_scope":scope,"mls_group_id":scope.canonical_mls_group_id()?,
         "claim_kind":"realm_membership","required_capabilities":["ak.content.v1"],
         "target_keypackage_ref":package_ref,
-        "expires_at":arkret_canonical::format_timestamp_canonical(Utc::now()+chrono::Duration::minutes(4)),
+        "expires_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_mins(4)),
         "requester_account_id":recipient.controller,
         "service_binding":{"source_id":station.service_id(),"destination_id":station.service_id()},
         "requester_authorization":{"kind":"device","verification_method":method,
             "requester_device_id":principal.device_id,"device_authorize_event_id":principal.founding_authorize_event_id,
-            "signed_at":arkret_canonical::format_timestamp_canonical(Utc::now()),
+            "signed_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
             "signature":{"verification_method":method,"signature":"AA"}}
     }))?;
     let signed = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
@@ -308,12 +309,12 @@ pub(super) async fn send_controller_add(
         "ak.mls.commit",
         scope.clone(),
         serde_json::to_value(commit_payload)?,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         Some(&founded.create_ref),
     )?;
     let mut welcome = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(u64::try_from(
-            Utc::now().timestamp_millis(),
+            arkret_canonical::Timestamp::now().as_millisecond(),
         )?),
 
         effective_scope: scope.clone(),
@@ -326,7 +327,7 @@ pub(super) async fn send_controller_add(
         ciphertext_base64url: add.welcome.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
             verification_method: method.clone(),
-            created_at: Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned())
                 .map_err(anyhow::Error::msg)?,
         },
@@ -340,7 +341,7 @@ pub(super) async fn send_controller_add(
         &unsigned,
         arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
         method.clone(),
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         &principal.device_signing_key,
     )?;
     let submission: arkret_wire::MlsCommitSubmission = arkret_wire::MlsCommitSubmission {
@@ -553,7 +554,7 @@ pub(super) async fn join(
             mls_epoch: 1,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest: welcome.durable_receipt_digest()?,
-            durable_at: Utc::now(),
+            durable_at: arkret_canonical::Timestamp::now(),
             signature: arkret_models_crypto::KeyOperationSignature {
                 kid: NonEmptyString::new(agent_session.verification_method.to_string())
                     .map_err(anyhow::Error::msg)?,
@@ -589,7 +590,7 @@ pub(super) async fn join(
         "ak.direct_conversation.bound",
         scope.clone(),
         serde_json::to_value(&payload)?,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         Some(&founded.create_ref),
     )?;
     let binding_commit = submit(controller_client, &controller_bound, None).await?;

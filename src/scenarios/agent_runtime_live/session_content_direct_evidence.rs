@@ -191,7 +191,8 @@ pub async fn run_agent_direct_content_session_boundary() -> Result<()> {
         ledger == coauth_session_evidence::grant_ledger(&deployment.coauth.pg.connect_url).await?
     );
     ensure!(
-        prior.expires_at > Utc::now() && claims.expires_at > Utc::now(),
+        prior.expires_at > arkret_canonical::Timestamp::now()
+            && claims.expires_at > arkret_canonical::Timestamp::now(),
         "Direct lifecycle test reached natural credential expiry"
     );
     println!(

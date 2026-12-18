@@ -10,7 +10,6 @@ use arkret_wire::{
     AccountId, ActorId, BackupId, BackupSeriesId, Base64UrlString, DeviceId, Did, DidCoreId,
     DidUrl, Event, EventId, Hash, ScopeRef,
 };
-use chrono::Utc;
 use ed25519_dalek::{Signer, SigningKey};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -74,7 +73,7 @@ pub async fn security_transaction_create_is_durable_on_live_coland() -> Result<(
     let SecurityTransactionCreateRequestBody::SecurityRotation(rotation) = &mut conflicting else {
         unreachable!("rotation request")
     };
-    rotation.expires_at += chrono::Duration::seconds(1);
+    rotation.expires_at += jiff::SignedDuration::from_secs(1);
     let error = expect_api_error(
         client
             .post("/_arkret/self/security-transactions")
@@ -139,7 +138,7 @@ fn rotation_create_request(
             transaction_id,
             arkret_wire::AccountId::new(principal_id, DidCoreId::new(station_id.to_owned())?),
             arkret_wire::DeviceId::new(device_id.to_owned())?,
-            Utc::now() + chrono::Duration::hours(1),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
             revoke_unit,
             hash('e')?,
             rotations,
@@ -207,7 +206,9 @@ fn rotation_plan(
         backup_kind: BackupKind::SecretStorage,
         mixed_secret_storage: None,
         backup_version: "kb_1".to_owned(),
-        created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+        created_at: arkret::canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         updated_at: None,
         expires_at: None,
         encryption: KeyBackupEncryption {
@@ -289,7 +290,7 @@ fn event_submission(
     device_id: &str,
 ) -> Result<Event> {
     let realm_id = arkret_wire::RealmId::new(pcr_realm.to_owned())?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let event = arkret_wire::test_support::raw_event_at(
         kind,
         ScopeRef::Realm { realm_id },

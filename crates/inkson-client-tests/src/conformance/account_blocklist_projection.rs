@@ -917,9 +917,7 @@ async fn retained_shared_history(
             format!(
                 "{}:{}",
                 realm_id,
-                chrono::Utc::now()
-                    .timestamp_nanos_opt()
-                    .context("nonce clock")?
+                arkret_canonical::Timestamp::now().as_nanosecond()
             )
             .as_bytes(),
         )),
@@ -942,7 +940,7 @@ async fn retained_shared_history(
         None,
         Vec::new(),
         None,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .map_err(anyhow::Error::msg)?;
     let prior = read_row(holder).await?;
@@ -974,7 +972,8 @@ async fn retained_shared_history(
     // Resolve the head after the peer's accepted Message, so the verifier's
     // authenticated target cut includes the exact material being inspected.
     let bundle = authority.resolve_authority(&request).await?;
-    let freshness = arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce);
+    let freshness =
+        arkret_identity::RealmAuthorityFreshness::new(arkret_canonical::Timestamp::now(), nonce);
     let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
     replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;
     let mut after = None;
@@ -1199,7 +1198,7 @@ pub(crate) async fn block_direct_peer(
         None,
         Vec::new(),
         None,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .map_err(anyhow::Error::msg)?;
     let response = holder.client.get(PATH).send().await?;
@@ -2065,9 +2064,7 @@ async fn ingest_retained_realm(
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(
                 format!(
                     "{realm}:{}",
-                    chrono::Utc::now()
-                        .timestamp_nanos_opt()
-                        .context("nonce clock")?
+                    arkret_canonical::Timestamp::now().as_nanosecond()
                 )
                 .as_bytes(),
             )),
@@ -2088,7 +2085,10 @@ async fn ingest_retained_realm(
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         }
-        let freshness = arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce);
+        let freshness = arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            nonce,
+        );
         let keys =
             garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
         let mut replica = garth::RealmReplica::new(realm.clone());
@@ -2609,7 +2609,7 @@ pub(crate) async fn next_admitted_signal(
                             &envelope,
                             &delivery_authority,
                             &decryptor,
-                            chrono::Utc::now(),
+                            arkret_canonical::Timestamp::now(),
                         )
                         .await?);
                 }

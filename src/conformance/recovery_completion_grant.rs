@@ -9,8 +9,8 @@ use arkret_models_identity::{
 };
 use arkret_signatures::PublicKeyMaterial;
 use arkret_wire::{Base64UrlString, DidUrl, Hash, StreamCommit};
-use chrono::Duration;
 use ed25519_dalek::{Signer as _, SigningKey};
+use jiff::SignedDuration;
 use serde_json::json;
 
 #[derive(Clone)]
@@ -84,7 +84,7 @@ fn completion_vector() -> Result<CompletionVector> {
             .clone(),
         preferred_locale: None,
         account_handoff_grant: "g".repeat(43),
-        expires_at: at + Duration::minutes(5),
+        expires_at: at + SignedDuration::from_mins(5),
         allowed_operations: ACCOUNT_HANDOFF_ALLOWED_OPERATIONS,
         binding: AccountHandoffBinding::Bound {
             principal_id: request
@@ -277,7 +277,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
     next.completed.recovery_receipt.welcome_count += 1;
     cases.push(("receipt signature", next));
     let mut next = vector.clone();
-    next.completed.completion_attestation.completed_at += Duration::seconds(1);
+    next.completed.completion_attestation.completed_at += SignedDuration::from_secs(1);
     cases.push(("Station C signature", next));
     let mut next = vector.clone();
     next.completed

@@ -185,8 +185,8 @@ async fn accepted_grant_replay_after_real_authority_reset_preserves_original_exp
         .create_realm("Accepted Grant immutable result")
         .await?;
     alice.add_member(&realm, &bob).await?;
-    let issued = chrono::Utc::now();
-    let expiry = issued + chrono::Duration::hours(1);
+    let issued = arkret_canonical::Timestamp::now();
+    let expiry = issued + jiff::SignedDuration::from_hours(1);
     let event = alice.author_event(&realm, "ak.capability.grant", json!({"grant":{
         "schema":"ak.schema.capability.v1","realm_id":realm,
         "issuer_actor_id":ActorId::account(account(alice)?),"subject":ActorId::account(account(&bob)?),

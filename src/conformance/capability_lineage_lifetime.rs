@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail, ensure};
-use arkret_canonical::{DigestSuite, canonical_json_bytes, sha256_bytes};
+use arkret_canonical::{DigestSuite, Timestamp, canonical_json_bytes, sha256_bytes};
 use arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody;
 use arkret_models_kernel::governance::grant_constraint::{
     AuthorityRootRef, CapabilityGrant, CapabilityGrantStatus, CapabilitySubject, GrantConstraint,
@@ -18,7 +18,7 @@ use arkret_wire::{
     AccountId, ActorId, CapabilityActionId, EventId, GrantId, RealmId, StreamCommit,
     StreamCommitId, WireResourceSelector,
 };
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::SignedDuration;
 use serde_json::{Map, Value, json};
 
 use super::{CaseExecutionResult, SuiteExecutionResult, load_fixture_value, required_str};
@@ -75,7 +75,7 @@ fn parse_window_pair(pair: &Value) -> Result<GrantWindow> {
         .as_array()
         .ok_or_else(|| anyhow!("window must be a 2-element array"))?;
     ensure!(arr.len() == 2, "window must have exactly 2 bounds");
-    let to_dt = |v: &Value| -> Result<Option<DateTime<Utc>>> {
+    let to_dt = |v: &Value| -> Result<Option<Timestamp>> {
         if v.is_null() {
             Ok(None)
         } else {
@@ -83,7 +83,8 @@ fn parse_window_pair(pair: &Value) -> Result<GrantWindow> {
                 .as_i64()
                 .ok_or_else(|| anyhow!("window bound must be integer ms or null"))?;
             Ok(Some(
-                DateTime::from_timestamp_millis(ms)
+                arkret_canonical::Timestamp::from_millisecond(ms)
+                    .ok()
                     .ok_or_else(|| anyhow!("invalid timestamp millis {ms}"))?,
             ))
         }
@@ -108,7 +109,8 @@ fn run_window_case(name: &str, case: &Value) -> Result<()> {
     let committed_ms = input["committed_at"]
         .as_i64()
         .ok_or_else(|| anyhow!("{name} missing committed_at"))?;
-    let committed_at = DateTime::from_timestamp_millis(committed_ms)
+    let committed_at = arkret_canonical::Timestamp::from_millisecond(committed_ms)
+        .ok()
         .ok_or_else(|| anyhow!("{name} invalid committed_at millis"))?;
     let max_lifetime_ms = input["max_lifetime_ms"]
         .as_u64()
@@ -142,12 +144,12 @@ fn run_window_case(name: &str, case: &Value) -> Result<()> {
             if gw.expires_at.is_none() && finite_required {
                 let Some(delta) = i64::try_from(max_lifetime_ms)
                     .ok()
-                    .and_then(TimeDelta::try_milliseconds)
+                    .map(SignedDuration::from_millis)
                 else {
                     deadline_overflow = true;
                     continue;
                 };
-                match committed_at.checked_add_signed(delta) {
+                match committed_at.checked_add(delta) {
                     Some(deadline) => gw.expires_at = Some(deadline),
                     None => {
                         deadline_overflow = true;
@@ -173,11 +175,11 @@ fn run_window_case(name: &str, case: &Value) -> Result<()> {
     Ok(())
 }
 
-fn lineage_at(hour: i64) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-11-01T00:00:00.000Z")
+fn lineage_at(hour: i64) -> Timestamp {
+    "2026-11-01T00:00:00.000Z"
+        .parse::<arkret_canonical::Timestamp>()
         .unwrap()
-        .with_timezone(&Utc)
-        + TimeDelta::hours(hour)
+        + SignedDuration::from_hours(hour)
 }
 
 fn lineage_realm() -> RealmId {
@@ -199,7 +201,7 @@ fn lineage_root() -> AuthorityRootRef {
     }
 }
 
-fn lineage_commit(seed: u8, position: u64, time: DateTime<Utc>) -> StreamCommit {
+fn lineage_commit(seed: u8, position: u64, time: Timestamp) -> StreamCommit {
     let event = EventId::from_digest(DigestSuite::Sha256, [seed; 32]);
     let timestamp = arkret_canonical::format_timestamp_canonical(time);
     let mut value = json!({
@@ -456,7 +458,7 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
     let now = lineage_at(0);
     let mut global_window =
         GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
-    global_window.expires_at = Some(now + TimeDelta::minutes(120));
+    global_window.expires_at = Some(now + SignedDuration::from_mins(120));
 
     let input = &case["input"];
     let mut paths = BTreeMap::new();
@@ -523,7 +525,7 @@ fn run_authority_path_case(name: &str, case: &Value, basis: &Value) -> Result<()
         CapabilityActionId::CALL_RECORD,
         &target,
         &rows,
-        now + TimeDelta::minutes(10),
+        now + SignedDuration::from_mins(10),
         |source| source == &root_source,
         &paths,
     );

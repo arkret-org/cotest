@@ -46,7 +46,7 @@ use arkret_wire::{
     AuthorityCommitStatus, AuthoritySubmitResponseBody, EndpointId, Event, EventKind, InviteId,
     MlsCommitSubmission, MlsWelcomeDelivery, RealmId, ScopeRef,
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -154,7 +154,7 @@ pub(crate) async fn prepare_directed_accept(
                 &member.client.actor,
                 member.client.service_id(),
                 format!("sha256:{}", invite_digest.to_string().repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await
@@ -282,7 +282,7 @@ pub async fn claim_for(
             target,
             scope,
             [seed.wrapping_add(attempt); 16],
-            ChronoDuration::minutes(5),
+            ChronoDuration::from_mins(5),
         )?;
         loop {
             let (status, bytes) = post_claim(&requester.client, &request).await?;
@@ -355,7 +355,7 @@ async fn claim_allocated_leaf(
         target,
         &base.effective_scope,
         request_id,
-        ChronoDuration::minutes(5),
+        ChronoDuration::from_mins(5),
     )?;
     authorize_leaf_request(&mut request, requester, target, base, join, replaced_leaf)?;
     let deadline = Instant::now() + Duration::from_secs(240);
@@ -426,7 +426,9 @@ pub(crate) fn authorize_leaf_request(
         effective_scope: base.effective_scope.clone(),
         target: participant(target),
         committer: participant(requester),
-        issued_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        issued_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         expires_at: request.expires_at,
         replaced_leaf,
         maintenance_authority_event_ref: None,
@@ -624,7 +626,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
         &alice,
         &bob,
         &base,
-        ChronoDuration::seconds(30),
+        ChronoDuration::from_secs(30),
     )
     .await?;
     let request = reservation.request;
@@ -634,7 +636,8 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             break bytes;
         }
         ensure!(
-            Utc::now() < request.expires_at && problem_type(&bytes)? == "failed_precondition",
+            arkret_canonical::Timestamp::now() < request.expires_at
+                && problem_type(&bytes)? == "failed_precondition",
             "same-identity remote command did not finish: {status} {}",
             String::from_utf8_lossy(&bytes)
         );
@@ -650,7 +653,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             && original.claims.len() == 1
             && original.claims[0].actor_id == bob.actor
     );
-    while Utc::now() <= request.expires_at {
+    while arkret_canonical::Timestamp::now() <= request.expires_at {
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
     let mut original_view = None;
@@ -760,7 +763,7 @@ pub async fn cross_station_expired_claim_recovery_run() -> Result<()> {
             );
         }
         let mut conflict = request.clone();
-        conflict.expires_at -= ChronoDuration::seconds(1);
+        conflict.expires_at -= ChronoDuration::from_secs(1);
         super::mls_lifecycle_live::resign_claim(&alice, &mut conflict)?;
         for peer in [false, true] {
             let source_before =
@@ -1024,7 +1027,7 @@ async fn cross_station_mls_welcome_original_run() -> Result<()> {
         mls_epoch: 1,
         welcome_ref: carol_welcome.welcome_id.clone(),
         welcome_digest: carol_welcome.durable_receipt_digest()?,
-        durable_at: Utc::now(),
+        durable_at: arkret_canonical::Timestamp::now(),
         signature: arkret_models_crypto::KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(carol.method.to_string())
                 .map_err(anyhow::Error::msg)?,
@@ -1671,7 +1674,7 @@ async fn peer_claim_at_destination(
     // The same identity under another digest is duplicate_conflict at X and
     // at Y, and changes nothing.
     let mut altered = request.clone();
-    altered.expires_at -= ChronoDuration::seconds(1);
+    altered.expires_at -= ChronoDuration::from_secs(1);
     super::mls_lifecycle_live::sign_device_claim(requester, &mut altered)?;
     ensure!(
         altered.claim_request_id == request.claim_request_id
@@ -1730,7 +1733,7 @@ async fn peer_claim_at_destination(
             realm,
             &scope.canonical_mls_group_id()?,
             [id; 16],
-            ChronoDuration::minutes(5),
+            ChronoDuration::from_mins(5),
         )?;
         let (status, body) = peer_post(
             y,
@@ -1758,7 +1761,7 @@ async fn peer_claim_at_destination(
         realm_id,
         group_id,
         [0x75; 16],
-        ChronoDuration::minutes(5),
+        ChronoDuration::from_mins(5),
     )?;
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {

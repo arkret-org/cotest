@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, anyhow};
+use arkret_canonical::Timestamp;
 use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;
 use arkret_identifiers::{
     BackupId, BackupSeriesId, DeviceId, Did, DidCoreId, project_did_to_core_id,
@@ -31,7 +32,6 @@ use arkret_models_crypto::{
 use arkret_wire::{AccountId, Base64UrlString, DidUrl, Hash};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::StatusCode;
 
@@ -80,7 +80,7 @@ pub(super) async fn put_backup(
         actor_id,
         server.service_id(),
         principal,
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     let backup_put = expect_json(
         server
@@ -133,7 +133,7 @@ fn signed_backup_envelope(
     actor_id: &str,
     station_id: &DidCoreId,
     principal: &ProvisionedTestPrincipal,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 ) -> Result<KeyBackup> {
     let signing_key = &principal.device_signing_key;
     let verification_method = format!(
@@ -454,7 +454,7 @@ async fn unlock_proof(
     Ok(proof)
 }
 
-fn ts(value: &str) -> Result<DateTime<Utc>> {
+fn ts(value: &str) -> Result<Timestamp> {
     arkret_canonical::parse_timestamp_canonical(value)
         .with_context(|| format!("invalid timestamp {value}"))
 }

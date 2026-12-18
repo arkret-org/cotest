@@ -34,8 +34,9 @@ fn claim_request(
     else {
         bail!("terminal claim requires the actual controller device");
     };
-    *signed_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    request.expires_at = *signed_at + chrono::Duration::minutes(4);
+    *signed_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    request.expires_at = *signed_at + jiff::SignedDuration::from_mins(4);
     let bytes = arkret_models_crypto::keypackage_claim_authorization_signing_bytes(
         &request.unsigned_request(),
         &request.service_binding,
@@ -265,7 +266,8 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     )
     .await?;
     ensure!(
-        pending.claim.proof_of_possession.expires_at > Utc::now() + chrono::Duration::seconds(90)
+        pending.claim.proof_of_possession.expires_at
+            > arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(90)
     );
     let terminal_started = Instant::now();
     repairing_evidence::lifecycle(material.controller, material.agent, "deactivate").await?;
@@ -284,13 +286,14 @@ pub(super) async fn exercise(mut material: Materials<'_>) -> Result<()> {
     let before = acceptance_rows_with_agent_stores(material.database_url, true).await?;
     let relay_before = relay_positions(material.database_url).await?;
     ensure!(
-        Utc::now() < presence.expires_at && Utc::now() < direct_presence.expires_at,
+        arkret_canonical::Timestamp::now() < presence.expires_at
+            && arkret_canonical::Timestamp::now() < direct_presence.expires_at,
         "terminal Signal controls expired before the authorization gate was exercised"
     );
     refusal(&runtime, "/_arkret/self/signals", &presence).await?;
     refusal(&runtime, "/_arkret/self/signals", &direct_presence).await?;
     ensure!(
-        Utc::now() < pending.claim.proof_of_possession.expires_at,
+        arkret_canonical::Timestamp::now() < pending.claim.proof_of_possession.expires_at,
         "the test waited for claim TTL expiry instead of exercising deactivation"
     );
     let response = material

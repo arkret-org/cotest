@@ -50,7 +50,9 @@ fn unsigned(
         kind: "detached_jws".into(),
         verification_method: member.method.clone(),
         payload_digest: digest,
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         domain: Some(domain.into()),
         audience: Some(arkret_wire::Audience::Single(
             station.service_id().to_string(),

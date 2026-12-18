@@ -246,7 +246,7 @@ fn retain_attempt(name: &str, observations: &NativeOperationObservations) -> Res
         std::fs::create_dir_all(&directory)?;
         let name = format!(
             "attempt-{name}-{}.json",
-            chrono::Utc::now().timestamp_millis()
+            arkret_canonical::Timestamp::now().as_millisecond()
         );
         std::fs::write(
             std::path::PathBuf::from(directory).join(name),

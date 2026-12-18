@@ -100,7 +100,7 @@ fn runtime_event(
         agent.agent_account.principal_id.clone(),
         agent.agent_account.station_id.clone(),
         serde_json::to_value(checkpoint)?,
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     let signer = arkret_test_kit::seeded_signer_for_seed(
         agent.runtime_key.to_bytes(),
@@ -134,7 +134,9 @@ pub(super) async fn rejected_progress(
             arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
                 .map_err(anyhow::Error::msg)?,
         )
-        .into_intent(arkret_canonical::normalize_timestamp_canonical(Utc::now()))?
+        .into_intent(arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ))?
         .author_with_digest_suite(agent.agent_pcr.digest_suite_code().digest_suite())?,
         &DidUrl::new(format!("{}#{}", device.did, device.device_id)).map_err(anyhow::Error::msg)?,
         device.device_signing_key.to_bytes(),

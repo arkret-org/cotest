@@ -24,6 +24,7 @@
 //! error enum grows them.
 
 use anyhow::{Result, bail};
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{
     BlobRef, CallId, DidCoreId, EventId, GrantId, Hash, PolicyId, RealmId, StreamCommitId,
 };
@@ -38,7 +39,6 @@ use arkret_models_crypto::{
     EncryptedAttachmentGroupStateRef, EncryptedAttachmentKeyAlgorithm, EncryptedAttachmentKeyRef,
 };
 use arkret_wire::{Base64UrlString, ExporterLabelId};
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 // ── Canonical vector ids (registered in vector-registry.json) ───────────────
@@ -198,7 +198,7 @@ pub fn run_recording_retention_lock_vector() -> Result<()> {
 
 // ─── §12.16.1 — recording_result_artifact_shape ────────────────────────────
 
-fn ts(value: &str) -> DateTime<Utc> {
+fn ts(value: &str) -> Timestamp {
     arkret_canonical::parse_timestamp_canonical(value).unwrap()
 }
 

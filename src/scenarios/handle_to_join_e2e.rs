@@ -6,10 +6,11 @@
 //! object participates in either step.
 
 use anyhow::{Context, Result, ensure};
+use arkret_canonical::Timestamp;
 use arkret_models_identity::HandleClaim;
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{AccountId, ActorId, DidCoreId, RealmId};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 
 const PRINCIPAL_ID: &str = "ak:did_core:web:alice.acme.example";
 const STATION_A: &str = "ak:did_core:web:station-a.acme.example";
@@ -78,17 +79,17 @@ fn account(station_id: &str) -> Result<AccountId> {
     ))
 }
 
-fn verified_claim(subject_account_id: AccountId, now: DateTime<Utc>) -> Result<HandleClaim> {
+fn verified_claim(subject_account_id: AccountId, now: Timestamp) -> Result<HandleClaim> {
     Ok(crate::fixture_verified_handle_claim(
         HANDLE,
         subject_account_id,
         DidCoreId::new(ISSUER_ID)?,
         Some(TARGET_REALM_ID.to_owned()),
-        now - Duration::minutes(1),
-        Some(now + Duration::hours(1)),
+        now - SignedDuration::from_mins(1),
+        Some(now + SignedDuration::from_hours(1)),
     )?)
 }
 
-fn timestamp(value: &str) -> Result<DateTime<Utc>> {
-    Ok(DateTime::parse_from_rfc3339(value)?.with_timezone(&Utc))
+fn timestamp(value: &str) -> Result<Timestamp> {
+    Ok(value.parse::<arkret_canonical::Timestamp>()?)
 }

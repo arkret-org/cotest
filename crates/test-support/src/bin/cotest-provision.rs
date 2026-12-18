@@ -216,7 +216,9 @@ impl Session {
         let reopened_id = std::env::var("COTEST_PROVISION_SESSION_ID").ok();
         let run_id = match &reopened_id {
             Some(id) => arkret_wire::RequestId::new(id.clone()).map_err(anyhow::Error::msg)?,
-            None => arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64),
+            None => arkret_wire::RequestId::new_v7_at(
+                arkret_canonical::Timestamp::now().as_millisecond() as u64,
+            ),
         };
         let custody_root =
             std::path::PathBuf::from(std::env::var_os("COTEST_PROVISION_CUSTODY_ROOT").context(
@@ -355,8 +357,9 @@ impl Session {
             body.controller_grant,
             key(&body.controller_holder_seed)?,
         )?;
-        let runtime_id =
-            arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
+        let runtime_id = arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64,
+        );
         let store = self
             .store_root
             .join("agent-runtime")

@@ -36,7 +36,7 @@ use arkret_models_kernel::governance::invite_addressing::{
 use arkret_wire::{
     AccountDataKey, AccountId, ActorId, ConsentScope, EventAdmissionSubmission, InviteReceiveAction,
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -149,7 +149,7 @@ pub(crate) async fn prepare_invite_with_evidence(
         &holder.actor,
         holder.service_id(),
         evidence.delivery_digest()?.to_string(),
-        Utc::now() + ChronoDuration::days(7),
+        arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
     )?;
     let accepted = inviter
         .submit_event(&realm_id, "ak.invite.create", payload)
@@ -470,7 +470,7 @@ pub(super) async fn grant_scoped_consent(
         consent_scope: scope,
         not_before: None,
         expires_at: Some(arkret_canonical::normalize_timestamp_canonical(
-            Utc::now() + ChronoDuration::days(1),
+            arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 1),
         )),
         constraints: None,
         evidence_ref: None,

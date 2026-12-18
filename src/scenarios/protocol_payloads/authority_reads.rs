@@ -67,7 +67,7 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
         .json()
         .await
         .context("open bundle must decode as the closed SDK bundle")?;
-    raw_bundle.validate_for_request(&request, chrono::Utc::now())?;
+    raw_bundle.validate_for_request(&request, arkret_canonical::Timestamp::now())?;
 
     let http = author.sdk();
     let authority = garth::AuthorityClient::new(http.clone());
@@ -80,14 +80,16 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
             && bundle.current_assertion.realm_stream_head.stream_position == 8,
         "bundle must bind genesis to the current nine-Commit head"
     );
-    let freshness =
-        arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce.clone());
+    let freshness = arkret_identity::RealmAuthorityFreshness::new(
+        arkret_canonical::Timestamp::now(),
+        nonce.clone(),
+    );
     let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
     let mut replica = garth::RealmReplica::new(realm_id.clone());
     replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;
 
     let stale = arkret_identity::RealmAuthorityFreshness::new(
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
         fresh_nonce("another request")?,
     );
     ensure!(
@@ -224,9 +226,7 @@ fn fresh_nonce(seed: &str) -> Result<arkret_wire::Base64UrlString> {
     let digest: [u8; 32] = Sha256::digest(
         format!(
             "{seed}:{}",
-            chrono::Utc::now()
-                .timestamp_nanos_opt()
-                .context("nonce clock")?
+            arkret_canonical::Timestamp::now().as_nanosecond()
         )
         .as_bytes(),
     )

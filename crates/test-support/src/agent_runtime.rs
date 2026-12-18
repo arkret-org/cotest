@@ -262,7 +262,8 @@ impl AgentRuntimeHandle {
             algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
             key: key_b64.clone(),
         };
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         use arkret_signatures::endpoint_auth::candidate::{
             EndpointAgentCandidate, EndpointCapabilityProposal,
         };
@@ -301,7 +302,7 @@ impl AgentRuntimeHandle {
                 )?,
             },
             not_before: now,
-            expires_at: now + chrono::Duration::days(30),
+            expires_at: now + jiff::SignedDuration::from_hours((30) * 24),
         };
         EndpointAgentCandidate {
             candidate: frozen.clone(),
@@ -366,7 +367,7 @@ impl AgentRuntimeHandle {
             state.principal_control_realm_id.clone(),
             None,
             now,
-            now + chrono::Duration::minutes(5),
+            now + jiff::SignedDuration::from_mins(5),
         )?;
         let admission =
             EventAdmissionSubmission::with_agent_runtime_key_claim(authorize.into_event(), claim);
@@ -489,7 +490,8 @@ impl AgentRuntimeHandle {
             .is_none(),
             "accepted runtime scope is incomplete"
         );
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let request = AgentSessionGrantSigningInput::new(
             agent_id,
             scopes.clone(),
@@ -508,7 +510,7 @@ impl AgentRuntimeHandle {
                 challenge: arkret_canonical::base64url_encode(random_key()?.to_bytes()),
                 audience_id: controller_account.station_id.clone(),
                 issued_at: now,
-                expires_at: now + chrono::Duration::minutes(5),
+                expires_at: now + jiff::SignedDuration::from_mins(5),
                 verification_method: verification_method.clone(),
             },
         )?;
@@ -637,10 +639,11 @@ impl AgentRuntimeHandle {
             .current_state()
             .context("runtime session missing")?;
         let mut request = self.session_request.clone();
-        let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         request.proof.challenge = arkret_canonical::base64url_encode(random_key()?.to_bytes());
         request.proof.issued_at = now;
-        request.proof.expires_at = now + chrono::Duration::minutes(5);
+        request.proof.expires_at = now + jiff::SignedDuration::from_mins(5);
         let binding = arkret::dpop::build_dpop_proof(
             &arkret_http_client::DpopProofRequest::new("POST", &self.grant_url),
             &self.holder,
@@ -734,7 +737,10 @@ impl AgentRuntimeHandle {
                 ActorId::account(self.account.clone()),
                 payload,
             )?
-            .author_with_digest_suite(chrono::Utc::now(), arkret_canonical::DigestSuite::Sha256)?;
+            .author_with_digest_suite(
+                arkret_canonical::Timestamp::now(),
+                arkret_canonical::DigestSuite::Sha256,
+            )?;
         let frozen = garth::MessageAuthoringSession::from_authored_event(authored)?
             .sign(&self.signer, SignEventOptions::default())?;
         let submission = frozen.into_queued_submission();

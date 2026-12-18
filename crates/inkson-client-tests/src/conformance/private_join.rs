@@ -235,7 +235,10 @@ async fn admit_member(
         &target.client,
         room,
         station,
-        arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64).as_str(),
+        arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64
+        )
+        .as_str(),
         RealmJoinIntent::MemberJoin,
     )
     .await?;

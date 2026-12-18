@@ -20,7 +20,6 @@ use arkret_signatures::Ed25519PayloadSigner;
 use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_detached_jws_proof};
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
 use arkret_wire::{AccountId, ActorId, AgentKeyId, Did, DidCoreId, DidUrl, RealmId, ScopeRef};
-use chrono::{TimeZone as _, Utc};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -511,7 +510,9 @@ fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() 
             actor.clone(),
             payload,
         )
-        .with_created_at(Utc.with_ymd_and_hms(2026, 11, 12, 0, 0, 0).unwrap())
+        .with_created_at(
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 11, 12, 0, 0, 0).unwrap(),
+        )
         .sign_verifiable(&signer)
         .unwrap()
         .expect_verifiable();

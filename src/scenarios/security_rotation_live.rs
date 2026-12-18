@@ -15,6 +15,7 @@
 //! `ak.self.security_transaction.command.create.v1`.
 
 use anyhow::{Context, Result, ensure};
+use arkret_canonical::Timestamp;
 use arkret_models_crypto::{
     BackupActiveSeriesPointer, BackupKind, BackupObjectRef, BackupRotationBinding,
     BackupRotationKind, BackupRotationPlan, KeyBackup, KeyBackupAead, KeyBackupAeadName,
@@ -37,7 +38,6 @@ use arkret_wire::{
     BackupSeriesId, Base64UrlString, DeviceId, DidCoreId, DidUrl, Event, EventId, Hash,
     NonEmptyString, StreamCommit, StreamCommitId, TransactionId,
 };
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer, SigningKey};
 use reqwest::StatusCode;
 use serde::Serialize;
@@ -157,7 +157,7 @@ impl RotationAuthor {
         let target = current.approval_request(
             1,
             arkret_canonical::normalize_timestamp_canonical(
-                Utc::now() + chrono::Duration::minutes(10),
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
             ),
         )?;
         let aa_rotation_approval = self
@@ -189,7 +189,9 @@ impl RotationAuthor {
             backup_kind: BackupKind::SecretStorage,
             mixed_secret_storage: None,
             backup_version: "kb_1".to_owned(),
-            created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+            created_at: arkret::canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             updated_at: None,
             expires_at: None,
             encryption: KeyBackupEncryption {
@@ -294,7 +296,7 @@ impl RotationAuthor {
             version,
             previous,
             source.clone(),
-            arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             self.method.clone(),
             ControllerBackupTrustAnchor {
                 authorize_event_id: self.principal.founding_authorize_event_id.clone(),
@@ -341,7 +343,7 @@ impl RotationAuthor {
                 "supersedes_id": supersedes,
                 "trust_domain": "ak:trust_domain:cotest.example",
                 "issued_at": arkret_canonical::format_timestamp_canonical(
-                    arkret::canonical::normalize_timestamp_canonical(Utc::now())
+                    arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
                 ),
                 "signature_proof": {
                     "verification_method": method,
@@ -374,7 +376,8 @@ impl RotationAuthor {
         recovery_method: &DidUrl,
         recovery_seed: [u8; 32],
     ) -> Result<Event> {
-        let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+        let now =
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let recovery_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
             SigningKey::from_bytes(&recovery_seed)
                 .verifying_key()
@@ -401,10 +404,10 @@ impl RotationAuthor {
                         "public_key_multibase": recovery_multibase,
                         "signature_algorithm": "Ed25519",
                         "not_before": arkret_canonical::format_timestamp_canonical(
-                            now - chrono::Duration::hours(1)
+                            now - jiff::SignedDuration::from_hours(1)
                         ),
                         "expires_at": arkret_canonical::format_timestamp_canonical(
-                            now + chrono::Duration::hours(1)
+                            now + jiff::SignedDuration::from_hours(1)
                         ),
                         "backup_hpke": {
                             "key_agreement_ref": format!("{}#recovery-backup-hpke", self.actor),
@@ -413,10 +416,10 @@ impl RotationAuthor {
                             "hpke_suites": ["ak.hpke_x25519_aead_chacha20poly1305.v1"],
                             "use": "backup_hpke",
                             "not_before": arkret_canonical::format_timestamp_canonical(
-                                now - chrono::Duration::hours(1)
+                                now - jiff::SignedDuration::from_hours(1)
                             ),
                             "expires_at": arkret_canonical::format_timestamp_canonical(
-                                now + chrono::Duration::hours(1)
+                                now + jiff::SignedDuration::from_hours(1)
                             )
                         }
                     }]
@@ -459,7 +462,7 @@ impl RotationAuthor {
             backup_seed,
             std::slice::from_ref(old),
             source,
-            chrono::Duration::hours(1),
+            jiff::SignedDuration::from_hours(1),
         )
         .await
     }
@@ -475,9 +478,10 @@ impl RotationAuthor {
         backup_seed: [u8; 32],
         old: &[KeyBackup],
         source: &StreamCommitId,
-        lifetime: chrono::Duration,
+        lifetime: jiff::SignedDuration,
     ) -> Result<(SecurityTransactionCreateRequestBody, BackupRotationBinding)> {
-        let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+        let now =
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let revoke = crate::harness::event_envelope_with_signing_identity(
             &self.actor,
             self.principal.pcr_realm_id.as_str(),
@@ -1150,7 +1154,7 @@ pub async fn security_rotation_rejected_revoke_restores_the_target_device() -> R
             signer.seed,
             std::slice::from_ref(&old),
             &selected.active_series.authority_commit_id,
-            chrono::Duration::seconds(3),
+            jiff::SignedDuration::from_secs(3),
         )
         .await?;
     let pending = create(&client_a, &request).await?;
@@ -1272,7 +1276,7 @@ pub async fn security_rotation_erase_resumes_after_a_partial_failure() -> Result
             seed_a,
             &olds,
             &selected.active_series.authority_commit_id,
-            chrono::Duration::hours(1),
+            jiff::SignedDuration::from_hours(1),
         )
         .await?;
     let partial = create(&client_a, &request).await?;
@@ -1392,7 +1396,7 @@ async fn erase_resume_across(between: BetweenAttempts, name: &str) -> Result<()>
             seed_a,
             &olds,
             &selected.active_series.authority_commit_id,
-            chrono::Duration::hours(1),
+            jiff::SignedDuration::from_hours(1),
         )
         .await?;
     let partial = create(&client_a, &request).await?;
@@ -1580,7 +1584,7 @@ async fn unlock(
         )
         .await?,
     )?;
-    challenge.validate_at(Utc::now())?;
+    challenge.validate_at(arkret_canonical::Timestamp::now())?;
     let mut proof = AccountKeyBackupUnlockProof {
         content_history: None,
 
@@ -1748,7 +1752,9 @@ pub async fn security_rotation_refuses_ineligible_approval_sidecars_before_write
                 realm_id: event.require_realm_id()?.clone(),
                 initiating_actor_id: event.actor_id.clone(),
                 approver_did: arkret_wire::Did::new(fixture.signer.actor.clone())?,
-                approved_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+                approved_at: arkret_canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
                 nonce: format!("ineligible-native-approval-{active_series}-f371fe654ea14285"),
             },
             proof: arkret::ApprovalSignatureProof {
@@ -1882,7 +1888,7 @@ fn device_authorization(
     issuer_seed: [u8; 32],
     device: &str,
     seed: [u8; 32],
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<DeviceAuthorizePayload> {
     let key = SigningKey::from_bytes(&seed);
     let public =
@@ -1910,7 +1916,7 @@ fn device_authorization(
             algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
         },
         not_before: at,
-        expires_at: at + chrono::Duration::days(30),
+        expires_at: at + jiff::SignedDuration::from_hours((30) * 24),
     };
     let proof = proposal
         .clone()
@@ -1990,7 +1996,7 @@ async fn admit_accepted_device(
         event_signing_identity_for_device(actor, DEVICE_A).0,
         device,
         seed,
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     let event = event_envelope_for_device(
         actor,
@@ -2599,7 +2605,7 @@ async fn assert_recovery_delete_rows(
 async fn set_recovery_session_expiry(
     database_url: &str,
     session_id: &arkret_wire::RecoverySessionId,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<()> {
     let database_url = database_url.to_owned();
     let session_uuid = session_id
@@ -2611,8 +2617,8 @@ async fn set_recovery_session_expiry(
         let mut database = postgres::Client::connect(&database_url, postgres::NoTls)?;
         ensure!(
             database.execute(
-                "UPDATE recovery_sessions SET expires_at=$2, updated_at=LEAST(updated_at,$2) WHERE id::text=$1",
-                &[&session_uuid, &expires_at],
+                "UPDATE recovery_sessions SET expires_at=$2::text::timestamptz, updated_at=LEAST(updated_at,$2::text::timestamptz) WHERE id::text=$1",
+                &[&session_uuid, &expires_at.format_rfc3339(true)],
             )? == 1,
             "recovery session expiry update missed its row"
         );
@@ -2834,7 +2840,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     set_recovery_session_expiry(
         &database.connect_url,
         &session.recovery_session_id,
-        Utc::now() - chrono::Duration::seconds(1),
+        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
     )
     .await?;
     let (expired, expired_challenge) = recovery_unlock_delete(

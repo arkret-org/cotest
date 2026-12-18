@@ -39,7 +39,7 @@ pub async fn run_cross_station_three_cut_calls() -> Result<()> {
 
 type CallTokenRefresh = (
     arkret_models_collaboration::objects::media::CallMediaTokenExchangeRequestBody,
-    chrono::DateTime<chrono::Utc>,
+    arkret_canonical::Timestamp,
 );
 type CallCaseFuture<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<CallTokenRefresh>>> + 'a>>;
@@ -127,8 +127,10 @@ impl CallAdmissionObserver {
             "both accepted media legs must reach restart recovery"
         );
         for (request, accepted_expiry) in refreshes {
-            if accepted_expiry >= chrono::Utc::now() {
-                let delay = (accepted_expiry - chrono::Utc::now()).to_std()?;
+            if accepted_expiry >= arkret_canonical::Timestamp::now() {
+                let delay = std::time::Duration::try_from(
+                    accepted_expiry - arkret_canonical::Timestamp::now(),
+                )?;
                 ensure!(
                     delay <= std::time::Duration::from_secs(35),
                     "live expiry evidence requires the configured short binding TTL"
@@ -136,7 +138,7 @@ impl CallAdmissionObserver {
                 tokio::time::sleep(delay + std::time::Duration::from_millis(10)).await;
             }
             ensure!(
-                chrono::Utc::now() > accepted_expiry,
+                arkret_canonical::Timestamp::now() > accepted_expiry,
                 "original accepted binding must actually be expired"
             );
             let original = match &request.join_context {
@@ -1020,7 +1022,7 @@ fn run_call_cases<'a>(
                 .permits(
                     Some(generation),
                     std::slice::from_ref(&revoked_head),
-                    chrono::Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                 )
                 .expect_err("older actual full read authorized after a known revoke");
             ensure!(
@@ -1074,11 +1076,11 @@ fn run_call_cases<'a>(
                 .into_iter()
                 .enumerate()
             {
-                let now = chrono::Utc::now();
+                let now = arkret_canonical::Timestamp::now();
                 let consent_payload = ConsentPermission {
                     consent_scope: if video { ConsentScope::VideoCall } else { ConsentScope::VoiceCall },
-                    not_before: (window == "future").then_some(now + chrono::Duration::hours(1)),
-                    expires_at: (window == "expired").then_some(now - chrono::Duration::hours(1)),
+                    not_before: (window == "future").then_some(now + jiff::SignedDuration::from_hours(1)),
+                    expires_at: (window == "expired").then_some(now - jiff::SignedDuration::from_hours(1)),
                     constraints: (window == "unknown_constraint").then(|| {
                         vec![
                             [("unrecognized".into(), serde_json::json!(true))]
@@ -1149,7 +1151,7 @@ fn run_call_cases<'a>(
                 anyhow::bail!("fresh replacement control omitted its product verdict");
             };
             ensure!(
-                product.invitation.expires_at > chrono::Utc::now(),
+                product.invitation.expires_at > arkret_canonical::Timestamp::now(),
                 "revocation control crossed its original product window"
             );
             ensure!(
@@ -1163,14 +1165,14 @@ fn run_call_cases<'a>(
             );
             Ok::<(), anyhow::Error>(())
             }).await?;
-            let now = chrono::Utc::now();
+            let now = arkret_canonical::Timestamp::now();
             let mut intent_nonce = [0u8; 32];
             getrandom::fill(&mut intent_nonce)?;
             let mut voluntary = request.clone();
             voluntary.join_context = CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
                 kind: CallVoluntaryJoinKind::Voluntary,
                 created_at: now,
-                expires_at: now + chrono::Duration::seconds(60),
+                expires_at: now + jiff::SignedDuration::from_secs(60),
                 nonce: arkret_canonical::base64url_encode(intent_nonce),
                 proof: None,
             });
@@ -1454,7 +1456,8 @@ async fn exercise_inflight_product_revoke(
                 "probe did not pause the original production ciphertext"
             );
             ensure!(
-                chrono::Utc::now() + chrono::Duration::seconds(8) < request.envelope.expires_at,
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(8)
+                    < request.envelope.expires_at,
                 "paused original frame must remain live through revocation"
             );
             if deny {
@@ -1467,14 +1470,13 @@ async fn exercise_inflight_product_revoke(
                     && decision["call_invitation"] == serde_json::json!(!deny),
                 "actual final emission gate disagreed with current Consent"
             );
-            let decided_at = chrono::DateTime::parse_from_rfc3339(
-                decision["observed_at"]
-                    .as_str()
-                    .context("actual gate decision time")?,
-            )?;
+            let decided_at = decision["observed_at"]
+                .as_str()
+                .context("actual gate decision time")?
+                .parse::<arkret_canonical::Timestamp>()?;
             ensure!(
                 decided_at < request.envelope.expires_at
-                    && chrono::Utc::now() + chrono::Duration::seconds(3)
+                    && arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(3)
                         < request.envelope.expires_at,
                 "actual emission decision must precede original TTL expiry"
             );
@@ -1489,7 +1491,12 @@ async fn exercise_inflight_product_revoke(
                 holder.device.clone(),
             );
             let received = garth::signal::SignalReceiver::new()
-                .receive(&envelope, &authority, &decryptor, chrono::Utc::now())
+                .receive(
+                    &envelope,
+                    &authority,
+                    &decryptor,
+                    arkret_canonical::Timestamp::now(),
+                )
                 .await?;
             ensure!(
                 inkson::conformance::observe_native_call_projection(consumer, received).await?
@@ -1606,7 +1613,7 @@ async fn exercise_decrypted_relation_mismatches(
                 &envelope,
                 &delivery_authority,
                 &decryptor,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             )
             .await
             .expect_err("decrypted relation mismatch reached the accepted product");
@@ -1734,7 +1741,7 @@ async fn exercise_independent_holder(
     let fresh =
         inkson::conformance::read_native_call_consent(consumer, &request.invitation).await?;
     ensure!(
-        !fresh.permits(None, &[], chrono::Utc::now())?,
+        !fresh.permits(None, &[], arkret_canonical::Timestamp::now())?,
         "second holder unexpectedly had matching Consent"
     );
     let mut rail = ready_signal_rail(denied).await?;
@@ -1773,7 +1780,7 @@ async fn exercise_independent_holder(
                             &envelope,
                             &delivery_authority,
                             &decryptor,
-                            chrono::Utc::now(),
+                            arkret_canonical::Timestamp::now(),
                         )
                         .await?;
                     ensure!(
@@ -1838,7 +1845,12 @@ async fn exercise_independent_holder(
         denied.device.clone(),
     );
     let received = garth::signal::SignalReceiver::new()
-        .receive(&envelope, &authority, &decryptor, chrono::Utc::now())
+        .receive(
+            &envelope,
+            &authority,
+            &decryptor,
+            arkret_canonical::Timestamp::now(),
+        )
         .await?;
     ensure!(
         inkson::conformance::observe_native_call_projection(consumer, received).await? == 0,

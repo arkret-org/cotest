@@ -243,9 +243,9 @@ fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
 
     let kat = &websocket["dpop_kat"];
     let stored = &kat["challenge_state"];
-    let issued_at: chrono::DateTime<chrono::Utc> =
+    let issued_at: arkret_canonical::Timestamp =
         serde_json::from_value(stored["issued_at"].clone())?;
-    let expires_at: chrono::DateTime<chrono::Utc> =
+    let expires_at: arkret_canonical::Timestamp =
         serde_json::from_value(stored["expires_at"].clone())?;
     let challenge = WebSocketChallengeRecord {
         connection_id: kat["connection_id"]
@@ -409,7 +409,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
         async fn get(
             &mut self,
             key: &VerifiedDidBindingKeyColumns,
-            _now: chrono::DateTime<chrono::Utc>,
+            _now: arkret_canonical::Timestamp,
         ) -> Result<Option<VerifiedDidBindingRow>, Self::Error> {
             self.get_calls += 1;
             Ok(self.row.clone().filter(|row| &row.key == key))
@@ -418,7 +418,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
         async fn upsert(
             &mut self,
             row: VerifiedDidBindingRow,
-            _now: chrono::DateTime<chrono::Utc>,
+            _now: arkret_canonical::Timestamp,
         ) -> Result<(), Self::Error> {
             self.row = Some(row);
             Ok(())
@@ -445,7 +445,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
 
         async fn prune_expired(
             &mut self,
-            _now: chrono::DateTime<chrono::Utc>,
+            _now: arkret_canonical::Timestamp,
         ) -> Result<usize, Self::Error> {
             Ok(0)
         }
@@ -454,7 +454,7 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
     let did = "did:web:cotest-production.example.net";
     let trust_domain = TrustDomainId::new("ak:trust_domain:cotest.production".to_owned())?;
     let policy_digest = Hash::new(format!("sha256:{}", "b".repeat(64)))?;
-    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).context("fixed instant")?;
+    let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
         document: runtime_did_document(did, "runtime-1", public_key)?,
         source: DidResolutionSource::DelegatedResolver,
@@ -508,8 +508,8 @@ fn coauth_rejects_before_binding_state(public_key: &[u8]) -> Result<()> {
             evidence_dependencies: receipt.evidence_dependencies()?,
             policy_digest: key.policy_digest.clone(),
             verified_at: now,
-            refresh_at: Some(now + chrono::Duration::minutes(5)),
-            expires_at: Some(now + chrono::Duration::hours(1)),
+            refresh_at: Some(now + jiff::SignedDuration::from_mins(5)),
+            expires_at: Some(now + jiff::SignedDuration::from_hours(1)),
             status: DidBindingStatus::Active,
         },
     )?;
@@ -568,7 +568,7 @@ fn coauth_identifier_admission(
 
     let domain = TrustDomainId::new(trust_domain.to_owned())?;
     let policy_digest = Hash::new(format!("sha256:{}", "b".repeat(64)))?;
-    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).context("fixed instant")?;
+    let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).context("fixed instant")?;
     let resolution = DidResolution {
         document: runtime_did_document(did, fragment, public_key)?,
         source: DidResolutionSource::DelegatedResolver,

@@ -3,7 +3,6 @@
 use anyhow::{Context as _, Result, ensure};
 use arkret_models_crypto::*;
 use arkret_wire::{AccountId, DidUrl, ScopeRef};
-use chrono::Utc;
 use serde_json::json;
 
 pub async fn approved_recovery_policy_submission(
@@ -46,7 +45,7 @@ pub fn controller_history_custody(
         .as_ref()
         .context("controller policy original absent")?;
     policy.validate_shape()?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     ensure!(
         summary.account_id == *account
             && policy.account_id == *account
@@ -137,7 +136,8 @@ pub async fn ensure_controller_recovery_policy(
             && &policy.signature_proof.verification_method == device_method,
         "wrong founding policy"
     );
-    let issued = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+    let issued =
+        arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let policy_id = policy.policy_id.to_string();
     let revision = policy.policy_revision;
     let mut event = arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::PolicySet>::new(

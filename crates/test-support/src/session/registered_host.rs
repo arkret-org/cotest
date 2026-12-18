@@ -68,7 +68,11 @@ pub fn bind_issued_agent_host_source(
     arkret_http_client::Client,
     SessionEngine<arkret_http_client::Client>,
 )> {
-    let state = SessionGrantState::from_agent_issue_outcome(request, outcome, chrono::Utc::now())?;
+    let state = SessionGrantState::from_agent_issue_outcome(
+        request,
+        outcome,
+        arkret_canonical::Timestamp::now(),
+    )?;
     ensure!(
         state.device_id.is_none()
             && state.account_id.station_id == binding.service_id

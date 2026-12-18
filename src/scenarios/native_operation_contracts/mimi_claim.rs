@@ -49,7 +49,7 @@ pub(super) async fn exercise(
         &accepted_add.event.require_realm_id()?,
         group.as_str(),
         entropy,
-        chrono::Duration::minutes(4),
+        jiff::SignedDuration::from_mins(4),
     )?;
     request.required_capabilities = vec![
         arkret_wire::NonEmptyString::new("ak.content.v1").map_err(anyhow::Error::msg)?,

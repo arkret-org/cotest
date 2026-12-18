@@ -41,7 +41,7 @@ fn scope() -> ScopeRef {
 fn signature(_context: DetachedSignatureContext) -> DetachedObjectSignature {
     DetachedObjectSignature {
         verification_method: DidUrl::new("did:web:station.example#authority").unwrap(),
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
         signature: arkret_wire::Base64UrlString::new("c2lnbmF0dXJl".to_owned()).unwrap(),
     }
 }
@@ -83,7 +83,7 @@ fn accepted(
         authorization_ref: None,
         applet_id: None,
         external_ref: None,
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
         semantic_refs: Vec::new(),
         payload: payload.into_iter().collect(),
         producer_proof: None,
@@ -99,7 +99,7 @@ fn accepted(
             arkret_canonical::DigestSuite::Sha256,
             [0x71; 32],
         )),
-        committed_at: chrono::Utc::now(),
+        committed_at: arkret_canonical::Timestamp::now(),
         producer_signer_fact_digest: None,
         signature: signature(DetachedSignatureContext::StreamCommit),
     };

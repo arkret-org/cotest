@@ -102,7 +102,7 @@ pub(super) async fn run() -> Result<()> {
         std::fs::write(
             directory.join(format!(
                 "attempt-account-device-pairing-{}.json",
-                chrono::Utc::now().timestamp_millis()
+                arkret_canonical::Timestamp::now().as_millisecond()
             )),
             serde_json::to_vec_pretty(
                 &json!({"status":"observed_not_verified","observations":observations}),

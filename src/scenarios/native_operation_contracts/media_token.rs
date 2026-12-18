@@ -66,7 +66,7 @@ pub(super) async fn exercise(
             json!({"call_id":call_id,"focus":{"mode":"sfu","session_focus":focus_id}}),
         )
         .await?;
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).context("native media voluntary intent entropy")?;
     let nonce = arkret_canonical::base64url_encode(entropy);
@@ -83,7 +83,7 @@ pub(super) async fn exercise(
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
             kind: CallVoluntaryJoinKind::Voluntary,
             created_at: now,
-            expires_at: now + chrono::Duration::seconds(60),
+            expires_at: now + jiff::SignedDuration::from_secs(60),
             nonce: nonce.clone(),
             proof: None,
         }),
@@ -171,11 +171,11 @@ pub(super) async fn exercise(
     let screen_refusal =
         expect_media_refusal(alice, screen, arkret_wire::ErrorCode::MediaPermissionDenied).await?;
 
-    invitation.expires_at = envelope.sent_at + chrono::Duration::milliseconds(250);
+    invitation.expires_at = envelope.sent_at + jiff::SignedDuration::from_millis(250);
     arkret_signatures::call_invitation::sign_call_invitation(&mut invitation, &inviter.key)?;
-    let remaining = (invitation.expires_at - chrono::Utc::now())
-        .to_std()
-        .unwrap_or_default();
+    let remaining =
+        std::time::Duration::try_from(invitation.expires_at - arkret_canonical::Timestamp::now())
+            .unwrap_or_default();
     tokio::time::sleep(remaining + std::time::Duration::from_millis(10)).await;
     let mut expired = request.clone();
     expired.join_context = CallMediaJoinContext::Invitation(CallInvitationJoinContext {
@@ -195,7 +195,8 @@ pub(super) async fn exercise(
         )
         .await?,
     )?;
-    let verified_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let verified_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let database = station
         .owned_database_url()
         .context("native media nonce ledger")?

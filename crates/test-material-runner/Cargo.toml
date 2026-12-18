@@ -15,7 +15,7 @@ arkret-signatures = { workspace = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-backend = { workspace = true }
 coauth-data = { workspace = true }
 ed25519-dalek = { workspace = true, default-features = false, features = ["alloc"] }

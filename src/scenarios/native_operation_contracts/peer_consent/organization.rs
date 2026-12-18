@@ -62,7 +62,7 @@ pub(super) async fn service_resolution(
     arkret_identity::verify_authenticated_service_resolution_history(
         &source,
         station.service_id(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     Ok(source)
 }
@@ -70,7 +70,7 @@ pub(super) async fn service_resolution(
 fn assertion_method(
     source: &AuthenticatedServiceResolution,
     key: &SigningKey,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<DidUrl> {
     let document =
         arkret_identity::authenticated_service_document_at(source, &source.service_id, at)?;
@@ -132,7 +132,10 @@ pub(super) fn verify_bundle(
     }
     let verified = arkret_identity::verify_realm_authority_bundle(
         bundle,
-        &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce.clone()),
+        &arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            nonce.clone(),
+        ),
         &keys,
     )?;
     ensure!(
@@ -183,7 +186,7 @@ pub(super) async fn create(
             version_id: inception.version_id.clone(),
         }),
     )?;
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let service = service_resolution(&governor.station).await?;
     let service_key = governor.station.federation_signing_key()?;
     let (executor, method, key) = if let Some(device) = device {
@@ -235,7 +238,9 @@ pub(super) async fn create(
             realm_id: event.require_realm_id()?.clone(),
             initiating_actor_id: event.actor_id.clone(),
             approver_did: did,
-            approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            approved_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             nonce: arkret_canonical::base64url_encode(entropy()?),
         },
         proof: ApprovalSignatureProof {
@@ -261,7 +266,7 @@ pub(super) async fn create(
         &original,
         &[inception.log_entry],
         &[],
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let request = PeerAuthorityForwardEventRequestBody {
         endpoint_auth_bundles: vec![],

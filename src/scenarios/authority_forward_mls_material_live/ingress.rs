@@ -64,8 +64,9 @@ impl Scene {
         core.event_authorization.destination_service_id =
             self.governor.station.service_id().clone();
         core.event_authorization.forward_body_digest = authority_forward_body_digest(&request)?;
-        core.attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-        core.expires_at = core.attested_at + chrono::Duration::minutes(5);
+        core.attested_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        core.expires_at = core.attested_at + jiff::SignedDuration::from_mins(5);
         evidence.device_projection_attestation =
             arkret_signatures::device_projection::sign_forward_device_projection_attestation(
                 core.clone(),

@@ -20,7 +20,7 @@ pub async fn run() -> Result<()> {
     for kind in ["board", "list"] {
         let mut event = fixture.alice.author_event(&fixture.realm, EventKind::SpaceCreate.as_str(),
             json!({"object":{"schema":"ak.schema.space.v1","realm_id":fixture.realm,
-                "kind":kind,"title":kind,"created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await?;
+                "kind":kind,"title":kind,"created_by":actor,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await?;
         event.payload.get_mut("object").context("Space object")?["created_at"] = json!(
             arkret_canonical::format_timestamp_canonical(event.created_at)
         );

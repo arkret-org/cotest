@@ -25,7 +25,7 @@ fn renewal(
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(agent.controller_account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -125,7 +125,8 @@ pub(super) async fn renew_with_real_issuer(
         key_id: payload.key_id.clone(),
         authorized_event_ref: agent.key_authorization.clone(),
     }];
-    payload.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    payload.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let event = renewal(controller, agent, &payload)?;
     let replacement_started = Instant::now();
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
@@ -302,7 +303,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         key_id: dot.key_id.clone(),
         authorized_event_ref: dot.authorized_event_ref.clone(),
     }];
-    next.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    next.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut empty_basis = next.clone();
     empty_basis.supersedes.clear();
     refuse_without_effects(
@@ -352,7 +354,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let winner = renewal(&controller, &agent, &next)?;
     let mut competing = next.clone();
     competing.expires_at = Some(arkret_canonical::normalize_timestamp_canonical(
-        Utc::now() + chrono::Duration::days(1),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((1) * 24),
     ));
     let loser = renewal(&controller, &agent, &competing)?;
     ensure!(winner.event_id != loser.event_id);
@@ -504,7 +506,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
                 arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
                     .map_err(anyhow::Error::msg)?,
             )
-            .into_intent(Utc::now())?;
+            .into_intent(arkret_canonical::Timestamp::now())?;
         sign(
             intent.author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
             &DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
@@ -567,7 +569,9 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
                 agent_id: agent.agent_account.principal_id.clone(),
                 key_id: payload.key_id.clone(),
                 revoked_by: agent.controller_account.principal_id.clone(),
-                revoked_at: arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+                revoked_at: arkret_canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
                 reason: None,
             },
             ScopeRef::Realm {
@@ -576,7 +580,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(agent.controller_account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
@@ -613,7 +617,8 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     state.validate_signer_evidence_delivery()?;
     ensure!(revoke_started.elapsed() <= Duration::from_secs(60));
     let mut resurrect = payload.clone();
-    resurrect.issued_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    resurrect.issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     resurrect.supersedes.clear();
     refuse_without_effects(
         &controller,

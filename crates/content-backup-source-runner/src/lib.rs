@@ -2,7 +2,8 @@
 
 use anyhow::{Context as _, Result, ensure};
 use arkret_canonical::{
-    DigestSuite, base64url_decode, base64url_encode, canonical_json_bytes, canonical_sha256,
+    DigestSuite, Timestamp, base64url_decode, base64url_encode, canonical_json_bytes,
+    canonical_sha256,
 };
 use arkret_event_draft::EventContentEnvelopesExt as _;
 use arkret_models_crypto::{
@@ -11,8 +12,8 @@ use arkret_models_crypto::{
     EventContentPreEncryptionHeader, EventContentRoutingContext,
 };
 use arkret_wire::Event;
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 pub const CONTENT_BACKUP_SOURCE_ENTRYPOINT: &str = "ak.suite.crypto.content_backup_source.v1";
@@ -70,7 +71,7 @@ fn verify_source(
     event: &Event,
     producer: &ContentEndpoint,
     origin: &Value,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<()> {
     producer.validate()?;
     let account = producer
@@ -127,15 +128,17 @@ fn verify_source(
         source["protections_digest"] == canonical_sha256(&original_protections(event)?)?,
         "missing or changed registered protections"
     );
-    let issued =
-        DateTime::parse_from_rfc3339(source["attested_at"].as_str().context("attested time")?)?
-            .with_timezone(&Utc);
-    let expires =
-        DateTime::parse_from_rfc3339(source["expires_at"].as_str().context("expiry time")?)?
-            .with_timezone(&Utc);
+    let issued = source["attested_at"]
+        .as_str()
+        .context("attested time")?
+        .parse::<arkret_canonical::Timestamp>()?;
+    let expires = source["expires_at"]
+        .as_str()
+        .context("expiry time")?
+        .parse::<arkret_canonical::Timestamp>()?;
     ensure!(
         expires > issued
-            && expires - issued <= Duration::seconds(300)
+            && expires - issued <= SignedDuration::from_secs(300)
             && issued <= now
             && now < expires,
         "source observation window"
@@ -173,7 +176,7 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
         hex::encode(transcript(source)?) == case["signing_hex"],
         "independent service transcript"
     );
-    let now = DateTime::parse_from_rfc3339("2026-11-08T00:00:02.000Z")?.with_timezone(&Utc);
+    let now = "2026-11-08T00:00:02.000Z".parse::<arkret_canonical::Timestamp>()?;
     verify_source(source, &event, &producer, &case["origin_key"], now)?;
 
     let root_context: ContentRootContext = serde_json::from_value(fixture["root_context"].clone())?;
@@ -295,8 +298,10 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
         .is_err(),
         "metadata omission"
     );
-    let expired = DateTime::parse_from_rfc3339(source["expires_at"].as_str().context("expiry")?)?
-        .with_timezone(&Utc);
+    let expired = source["expires_at"]
+        .as_str()
+        .context("expiry")?
+        .parse::<arkret_canonical::Timestamp>()?;
     ensure!(
         verify_source(source, &event, &producer, &case["origin_key"], expired).is_err(),
         "expired source"

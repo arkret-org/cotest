@@ -3,7 +3,7 @@ use arkret::{
     MessageStreamDelta, MessageStreamFormat, MessageStreamFrame, MessageStreamId,
     MessageStreamKeyframe, MessageStreamProducer, RealmId, ScopeRef, StrandId,
 };
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use garth::{MessageStreamApplyOutcome, MessageStreamProjection, SignalSequenceDomain};
 use serde_json::{Value, json};
 
@@ -51,11 +51,11 @@ fn stream_id() -> MessageStreamId {
     MessageStreamId::new("ak:message_stream:01904100-0000-7000-8000-000000000005").unwrap()
 }
 
-fn at(seconds: i64) -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-07-28T00:00:00Z")
+fn at(seconds: i64) -> Timestamp {
+    "2026-07-28T00:00:00Z"
+        .parse::<arkret_canonical::Timestamp>()
         .unwrap()
-        .with_timezone(&Utc)
-        + chrono::Duration::seconds(seconds)
+        + jiff::SignedDuration::from_secs(seconds)
 }
 
 fn domain() -> SignalSequenceDomain {

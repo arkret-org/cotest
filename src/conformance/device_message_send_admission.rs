@@ -16,12 +16,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::device_messages::{
     DeviceMessageDeliveredEntry, DeviceMessageDeliveredStatus, DeviceMessageTarget,
     DeviceMessageUnknownEntry, DeviceMessageUnknownStatus, DeviceMessagesSendResponseBody,
 };
 use arkret_wire::{DeviceId, DeviceMessageId, DidCoreId};
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 use serde_json::{Map, Value, json};
 
 use super::load_fixture_value;
@@ -52,7 +53,7 @@ struct RawTarget {
     principal_id: String,
     device_id: String,
     device_message_id: String,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
 }
 
 impl RawTarget {
@@ -75,7 +76,7 @@ enum SendResult {
 }
 
 struct Station {
-    max_ttl: Duration,
+    max_ttl: SignedDuration,
     recipients: BTreeMap<(String, String), Recipient>,
     /// Exact idempotency records: device_message_id -> (canonical intent,
     /// original outcome).
@@ -84,7 +85,7 @@ struct Station {
 }
 
 impl Station {
-    fn new(max_ttl: Duration) -> Self {
+    fn new(max_ttl: SignedDuration) -> Self {
         Self {
             max_ttl,
             recipients: BTreeMap::new(),
@@ -93,7 +94,7 @@ impl Station {
         }
     }
 
-    fn send(&mut self, targets: &[RawTarget], clock: DateTime<Utc>) -> Result<SendResult> {
+    fn send(&mut self, targets: &[RawTarget], clock: Timestamp) -> Result<SendResult> {
         // Exact retries are recognised first, before any expiry check.
         let mut exact = Vec::new();
         let mut fresh = Vec::new();
@@ -209,7 +210,7 @@ pub fn run_device_message_send_admission_vector() -> Result<()> {
         .find(|case| case["vector_id"] == VECTOR_ID_DEVICE_MESSAGE_SEND_ADMISSION)
         .cloned()
         .context("protocol edge-case fixture publishes no send-admission case")?;
-    let max_ttl = Duration::milliseconds(
+    let max_ttl = SignedDuration::from_millis(
         case["station_max_ttl_ms"]
             .as_i64()
             .context("station_max_ttl_ms")?,
@@ -273,7 +274,7 @@ pub fn run_device_message_send_admission_vector() -> Result<()> {
     Ok(())
 }
 
-fn mixed_batch(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Result<Value> {
+fn mixed_batch(variant: &Value, max_ttl: SignedDuration, sent_at: Timestamp) -> Result<Value> {
     let targets = variant["targets"]
         .as_array()
         .context("mixed batch targets")?;
@@ -310,9 +311,9 @@ fn mixed_batch(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Re
     for defect in &defects {
         let expires_at = match defect.as_str() {
             "missing" => None,
-            "expired" => Some(sent_at - Duration::hours(1)),
-            "before_sent_at" => Some(sent_at - Duration::milliseconds(1)),
-            "over_limit" => Some(sent_at + max_ttl + Duration::milliseconds(1)),
+            "expired" => Some(sent_at - SignedDuration::from_hours(1)),
+            "before_sent_at" => Some(sent_at - SignedDuration::from_millis(1)),
+            "over_limit" => Some(sent_at + max_ttl + SignedDuration::from_millis(1)),
             other => bail!("unknown expires_at defect {other}"),
         };
         let defective = raw_target(&targets[1], expires_at)?;
@@ -333,7 +334,7 @@ fn mixed_batch(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Re
     }))
 }
 
-fn exact_retry(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Result<Value> {
+fn exact_retry(variant: &Value, max_ttl: SignedDuration, sent_at: Timestamp) -> Result<Value> {
     ensure!(
         variant["retry"]
             == json!({
@@ -350,7 +351,7 @@ fn exact_retry(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Re
         delivered.len() == 1,
         "the vector retries one delivered target"
     );
-    let expires_at = sent_at + Duration::minutes(10);
+    let expires_at = sent_at + SignedDuration::from_mins(10);
     let target = raw_target(&delivered[0], Some(expires_at))?;
     let mut station = station_with(&[&target], max_ttl);
     let SendResult::Outcome(original) = station.send(std::slice::from_ref(&target), sent_at)?
@@ -370,7 +371,7 @@ fn exact_retry(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Re
     );
     let queued = station.queue.len();
 
-    let retry_clock = expires_at + Duration::minutes(1);
+    let retry_clock = expires_at + SignedDuration::from_mins(1);
     let retry = station.send(std::slice::from_ref(&target), retry_clock)?;
     // The same target without an idempotency record would fail at this clock,
     // so returning the original result proves the check order.
@@ -387,8 +388,8 @@ fn exact_retry(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Re
     }))
 }
 
-fn unknown_rows(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> Result<Value> {
-    let expires_at = sent_at + Duration::minutes(10);
+fn unknown_rows(variant: &Value, max_ttl: SignedDuration, sent_at: Timestamp) -> Result<Value> {
+    let expires_at = sent_at + SignedDuration::from_mins(10);
     let mut station = Station::new(max_ttl);
     let mut targets = Vec::new();
     for target in variant["targets"].as_array().context("unknown targets")? {
@@ -438,7 +439,7 @@ fn unknown_rows(variant: &Value, max_ttl: Duration, sent_at: DateTime<Utc>) -> R
     }))
 }
 
-fn station_with(deliverable: &[&RawTarget], max_ttl: Duration) -> Station {
+fn station_with(deliverable: &[&RawTarget], max_ttl: SignedDuration) -> Station {
     let mut station = Station::new(max_ttl);
     for target in deliverable {
         station.recipients.insert(
@@ -449,7 +450,7 @@ fn station_with(deliverable: &[&RawTarget], max_ttl: Duration) -> Station {
     station
 }
 
-fn raw_target(value: &Value, expires_at: Option<DateTime<Utc>>) -> Result<RawTarget> {
+fn raw_target(value: &Value, expires_at: Option<Timestamp>) -> Result<RawTarget> {
     let text = |key: &str| {
         value[key]
             .as_str()
@@ -464,13 +465,16 @@ fn raw_target(value: &Value, expires_at: Option<DateTime<Utc>>) -> Result<RawTar
     })
 }
 
-fn canonical(value: DateTime<Utc>) -> String {
-    value.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+fn canonical(value: Timestamp) -> String {
+    value
+        .utc_datetime()
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
-fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
+fn timestamp(value: &Value) -> Result<Timestamp> {
     let text = value.as_str().context("timestamp must be a string")?;
-    Ok(DateTime::parse_from_rfc3339(text)
-        .with_context(|| format!("parse timestamp {text}"))?
-        .to_utc())
+    Ok(text
+        .parse::<arkret_canonical::Timestamp>()
+        .with_context(|| format!("parse timestamp {text}"))?)
 }

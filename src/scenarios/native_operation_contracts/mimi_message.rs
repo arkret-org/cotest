@@ -85,7 +85,7 @@ pub(super) async fn exercise(
             "created_at" => {
                 changed["event_submission"]["event"]["created_at"] =
                     json!(arkret_canonical::format_timestamp_canonical(
-                        original.created_at - chrono::Duration::seconds(1)
+                        original.created_at - jiff::SignedDuration::from_secs(1)
                     ))
             }
             "room" => target_room.push_str("-substituted"),
@@ -472,7 +472,8 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
 
         // The fixture acts as the submitting provider. The originating Device
         // already used its real Station to accept the referenced root backups.
-        let attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let attested_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let proof = event
             .producer_proof
             .as_ref()
@@ -490,7 +491,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             protections_digest: event.event_content_protections_digest()?,
             verification_method: method.clone(),
             attested_at,
-            expires_at: attested_at + chrono::Duration::minutes(5),
+            expires_at: attested_at + jiff::SignedDuration::from_mins(5),
         };
         let signature = KeyOperationSignature {
             kid: NonEmptyString::new(method.as_str()).map_err(anyhow::Error::msg)?,
@@ -525,8 +526,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             .verification_method
             .clone();
         core.event_authorization.forward_body_digest = digest;
-        core.attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-        core.expires_at = core.attested_at + chrono::Duration::minutes(5);
+        core.attested_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        core.expires_at = core.attested_at + jiff::SignedDuration::from_mins(5);
         evidence.device_projection_attestation =
             arkret_signatures::device_projection::sign_forward_device_projection_attestation(
                 core,

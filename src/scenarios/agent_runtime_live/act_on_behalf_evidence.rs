@@ -126,7 +126,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             authority_event_ref: realm.event_id(),
             authority_generation: 0,
         }],
-        issued_at: Utc::now(),
+        issued_at: arkret_canonical::Timestamp::now(),
     };
     let grant = controller
         .author_event(
@@ -216,7 +216,10 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         .with_authorization_ref(
             arkret_wire::AuthorizationRef::new(grant_id.as_str()).map_err(anyhow::Error::msg)?,
         )
-        .author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?,
+        .author_with_digest_suite(
+            arkret_canonical::Timestamp::now(),
+            arkret_canonical::DigestSuite::Sha256,
+        )?,
         &agent.verification_method,
         agent.runtime_key.to_bytes(),
     )?;
@@ -245,13 +248,14 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         "unselected attributed publication without fresh approval: {unselected_status} {unselected_problem:?}"
     );
     ensure!(unselected_before == acceptance_rows_with_agent_stores(database, true).await?);
-    let requested_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let requested_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let request: AgentActionRequestPayload = serde_json::from_value(json!({
         "request_id":unique_uuid7(), "agent_id":agent.agent_account.principal_id,
         "controller_account_id":deployment.account, "proposed_action":"ak.message.create",
         "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
         "request_canonical_digest":arkret_canonical::canonical_sha256(&target)?,
-        "expires_at":arkret_canonical::format_timestamp_canonical(requested_at+chrono::Duration::minutes(5)),
+        "expires_at":arkret_canonical::format_timestamp_canonical(requested_at+jiff::SignedDuration::from_mins(5)),
     }))?;
     let selected_request = request.clone();
     let private_created_at = requested_at;
@@ -313,8 +317,9 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
         target: selected_request.target.clone(),
         approved_event_id: target.event_id.clone(),
         approval_nonce: URL_SAFE_NO_PAD.encode(nonce),
-        expires_at: arkret_canonical::normalize_timestamp_canonical(Utc::now())
-            + chrono::Duration::minutes(2),
+        expires_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ) + jiff::SignedDuration::from_mins(2),
     };
     let approved = controller
         .author_event(
@@ -693,7 +698,10 @@ fn attributed_message(
         );
     }
     sign(
-        draft.author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?,
+        draft.author_with_digest_suite(
+            arkret_canonical::Timestamp::now(),
+            arkret_canonical::DigestSuite::Sha256,
+        )?,
         &agent.verification_method,
         agent.runtime_key.to_bytes(),
     )
@@ -707,14 +715,14 @@ async fn confirm_target(
     strand: &arkret_wire::StrandId,
     target: &Event,
 ) -> Result<()> {
-    let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let request: arkret_models_collaboration::events_payloads::agent::AgentActionRequestPayload =
         serde_json::from_value(json!({
             "request_id":unique_uuid7(),"agent_id":agent.agent_account.principal_id,
             "controller_account_id":deployment.account,"proposed_action":"ak.message.create",
             "target":{"kind":"strand","realm_id":realm,"object_ref":strand},
             "request_canonical_digest":arkret_canonical::canonical_sha256(target)?,
-            "expires_at":arkret_canonical::format_timestamp_canonical(at+chrono::Duration::minutes(5)),
+            "expires_at":arkret_canonical::format_timestamp_canonical(at+jiff::SignedDuration::from_mins(5)),
             "created_at":arkret_canonical::format_timestamp_canonical(at),
         }))?;
     let original = request.clone();
@@ -748,7 +756,7 @@ async fn confirm_target(
         target: original.target,
         approved_event_id: target.event_id.clone(),
         approval_nonce: URL_SAFE_NO_PAD.encode(nonce),
-        expires_at: at + chrono::Duration::minutes(2),
+        expires_at: at + jiff::SignedDuration::from_mins(2),
     };
     let event = deployment
         .controller

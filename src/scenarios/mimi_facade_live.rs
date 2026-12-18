@@ -285,7 +285,7 @@ pub(crate) async fn signed_post_from(
             covered.push(Component::Header(name.into()));
         }
     }
-    let now = chrono::Utc::now().timestamp()
+    let now = arkret_canonical::Timestamp::now().as_second()
         + match tamper {
             Some("expired_window") => -601,
             Some("future_window") => 61,

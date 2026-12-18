@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsGovernanceBindingPayload};
-use arkret_canonical::DigestSuite;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_models_crypto::{
     KeyOperationSignature, KeyPackageClaimRecord, KeyPackagesClaimRequestBody,
     KeyPackagesClaimResponseBody, MlsCommitPayload, MlsKeyPackageRecord,
@@ -30,7 +30,6 @@ use arkret_wire::{
     DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind, Hash, KeypackageClaimId,
     MlsWelcomeDelivery, MlsWelcomeDeliveryId, NonEmptyString, RealmId, ScopeRef, StreamCommit,
 };
-use chrono::{DateTime, Utc};
 use ed25519_dalek::{Signer as _, SigningKey, Verifier as _};
 use garth::mls::{LocalMlsEndpoint, verify_welcome_claim};
 use serde_json::{Value, json};
@@ -164,9 +163,9 @@ fn event_id(seed: [u8; 32]) -> EventId {
     EventId::from_digest(DigestSuite::Sha256, seed)
 }
 
-fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
+fn timestamp(value: &Value) -> Result<Timestamp> {
     let text = value.as_str().context("timestamp must be a string")?;
-    Ok(DateTime::parse_from_rfc3339(text)?.to_utc())
+    Ok(text.parse::<arkret_canonical::Timestamp>()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -201,10 +200,10 @@ struct World {
     agent_method: DidUrl,
     readers: BTreeMap<String, Reader>,
     claim_ids: BTreeMap<String, String>,
-    claimed_at: DateTime<Utc>,
-    claim_expires_at: DateTime<Utc>,
-    retention_ends_at: DateTime<Utc>,
-    clocks: BTreeMap<String, DateTime<Utc>>,
+    claimed_at: Timestamp,
+    claim_expires_at: Timestamp,
+    retention_ends_at: Timestamp,
+    clocks: BTreeMap<String, Timestamp>,
 }
 
 impl World {
@@ -284,10 +283,10 @@ impl World {
             );
         }
         // Preserve every vector interval relative to issuance of the real test package.
-        let offset = arkret_canonical::normalize_timestamp_canonical(Utc::now())
-            - timestamp(&world["claimed_at"])?;
-        let vector_time =
-            |value: &Value| -> Result<DateTime<Utc>> { Ok(timestamp(value)? + offset) };
+        let offset =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
+                - timestamp(&world["claimed_at"])?;
+        let vector_time = |value: &Value| -> Result<Timestamp> { Ok(timestamp(value)? + offset) };
         let clocks = required_field(world, "clocks")?
             .as_object()
             .context("clocks")?
@@ -316,7 +315,7 @@ impl World {
         })
     }
 
-    fn clock(&self, variant: &Value) -> Result<DateTime<Utc>> {
+    fn clock(&self, variant: &Value) -> Result<Timestamp> {
         let name = variant["clock"].as_str().unwrap_or("inside_retention");
         self.clocks
             .get(name)
@@ -1054,7 +1053,7 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<StreamCommit> {
         )
     };
     let committed_at = arkret_canonical::format_timestamp_canonical(
-        event.created_at + chrono::Duration::minutes(1),
+        event.created_at + jiff::SignedDuration::from_mins(1),
     );
     Ok(serde_json::from_value(json!({
         "commit_id": commit_id(seed),

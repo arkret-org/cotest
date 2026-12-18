@@ -10,7 +10,7 @@ use super::*;
 pub(super) fn resolution_key(
     resolution: &AuthenticatedServiceResolution,
     method: &DidUrl,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<arkret_signatures::PublicKeyMaterial> {
     arkret_identity::verify_authenticated_service_resolution_history(
         resolution,

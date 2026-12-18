@@ -8,10 +8,10 @@ use arkret_models_collaboration::objects::media::{
 };
 use arkret_models_kernel::events_payloads::consent::ConsentPermission;
 use arkret_wire::{CallId, ConsentScope, Event, EventAdmissionSubmission, EventKind, ScopeRef};
-use chrono::{Duration, Utc};
 use cotest::harness::expect_json;
 use cotest::scenarios::consent_call_context::ConsentCallContext;
 use cotest::scenarios::mls_lifecycle_live::Member;
+use jiff::SignedDuration;
 use reqwest::StatusCode;
 
 use super::consent_call_admission::member_endpoint;
@@ -25,8 +25,8 @@ async fn grant(
     context: &ConsentCallContext,
     holder: &Member,
     scope: ConsentScope,
-    not_before: Option<chrono::DateTime<Utc>>,
-    expires_at: Option<chrono::DateTime<Utc>>,
+    not_before: Option<arkret_canonical::Timestamp>,
+    expires_at: Option<arkret_canonical::Timestamp>,
     constraints: Option<Vec<std::collections::BTreeMap<String, serde_json::Value>>>,
 ) -> Result<(PermissionWrite, Event)> {
     super::consent_set::grant(
@@ -353,7 +353,7 @@ async fn verify_token(
         request,
         outcome,
         &anchors,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(outcome.actor_id == request.actor_id && outcome.endpoint == request.endpoint);
     Ok(())
@@ -501,7 +501,7 @@ async fn accept_roster(
     let event=holder.client.author_event(context.realm.as_str(),EventKind::CallState.as_str(),serde_json::json!({
         "call_id":outcome.call_id,"roster_delta":{"operation":"join","participant":{
             "actor_id":outcome.actor_id,"endpoint":outcome.endpoint,
-            "joined_at":arkret_canonical::format_timestamp_canonical(chrono::DateTime::<Utc>::from_timestamp(Utc::now().timestamp().div_euclid(300)*300,0).unwrap()),
+            "joined_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::from_parts(arkret_canonical::Timestamp::now().as_second().div_euclid(300)*300,0).unwrap()),
             "media":outcome.media,"focus_id":outcome.focus_id,
             "participant_id":outcome.participant_id,"participant_binding":outcome.participant_binding
         }}
@@ -550,11 +550,11 @@ fn voluntary(
     sequence: u8,
 ) -> Result<CallMediaTokenExchangeRequestBody> {
     let mut request = request.clone();
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     request.join_context = CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
         kind: CallVoluntaryJoinKind::Voluntary,
         created_at: now,
-        expires_at: now + Duration::seconds(60),
+        expires_at: now + SignedDuration::from_secs(60),
         nonce: arkret_canonical::base64url_encode([sequence; 32]),
         proof: None,
     });
@@ -941,9 +941,9 @@ fn product_attempt_on_ready_stream<'a>(
         {
             let call_matches = matches!(plaintext.as_ref(), arkret::SignalPlaintext::CallSignal(call)
             if call.call_id == request.invitation.call_id);
-            let product_live = call_invitation
-                .as_ref()
-                .is_some_and(|view| view.invitation.expires_at > Utc::now());
+            let product_live = call_invitation.as_ref().is_some_and(|view| {
+                view.invitation.expires_at > arkret_canonical::Timestamp::now()
+            });
             let current = inkson::conformance::retained_realm_current(
                 &native.state_store(),
                 &member.account,
@@ -958,14 +958,14 @@ fn product_attempt_on_ready_stream<'a>(
             eprintln!(
                 "[2141-product] received=true dedicated={dedicated} exact_call={call_matches} product={} product_live={product_live} signal_live={} call_current_installed={installed} elapsed_ms={}",
                 call_invitation.is_some(),
-                effective_expires_at > &Utc::now(),
+                effective_expires_at > &arkret_canonical::Timestamp::now(),
                 started.elapsed().as_millis()
             );
         }
         // These are caller-side bounds around the real consumer, not its
         // internal fresh-Consent cut. Retain only scalar facts for failure.
         let consumer_started = std::time::Instant::now();
-        let pre_consumer_now = Utc::now();
+        let pre_consumer_now = arkret_canonical::Timestamp::now();
         let pre_consumer_capture = match &received {
             garth::signal::SignalReceiveOutcome::Accepted {
                 call_invitation: Some(delivery),
@@ -976,9 +976,9 @@ fn product_attempt_on_ready_stream<'a>(
                     "invitation_live": delivery.invitation.expires_at > pre_consumer_now,
                     "signal_live": *effective_expires_at > pre_consumer_now,
                     "invitation_remaining_ms": delivery.invitation.expires_at
-                        .signed_duration_since(pre_consumer_now).num_milliseconds(),
+                        .duration_since(pre_consumer_now).as_millis(),
                     "signal_remaining_ms": effective_expires_at
-                        .signed_duration_since(pre_consumer_now).num_milliseconds(),
+                        .duration_since(pre_consumer_now).as_millis(),
                     "generation_matches_consumer_fresh_cut": null,
                 }),
                 delivery.invitation.expires_at,
@@ -989,18 +989,18 @@ fn product_attempt_on_ready_stream<'a>(
         };
         let projected =
             inkson::conformance::observe_native_call_projection(native, received).await?;
-        let post_consumer_now = Utc::now();
+        let post_consumer_now = arkret_canonical::Timestamp::now();
         if dedicated && projected == 0 {
             let (pre_consumer_capture, post_consumer_capture) = match pre_consumer_capture {
                 Some((pre, decision_expires_at, invitation_expires_at, signal_expires_at)) => (
                     Some(pre),
                     Some(serde_json::json!({
                         "decision_remaining_ms": decision_expires_at
-                            .signed_duration_since(post_consumer_now).num_milliseconds(),
+                            .duration_since(post_consumer_now).as_millis(),
                         "invitation_remaining_ms": invitation_expires_at
-                            .signed_duration_since(post_consumer_now).num_milliseconds(),
+                            .duration_since(post_consumer_now).as_millis(),
                         "signal_remaining_ms": signal_expires_at
-                            .signed_duration_since(post_consumer_now).num_milliseconds(),
+                            .duration_since(post_consumer_now).as_millis(),
                     })),
                 ),
                 None => (None, None),
@@ -1018,8 +1018,11 @@ fn product_attempt_on_ready_stream<'a>(
             let read =
                 inkson::conformance::read_native_call_consent(native, &request.invitation).await;
             let read_ok = read.is_ok();
-            let permitted =
-                read.and_then(|value| value.permits(None, &[], Utc::now()).map_err(Into::into));
+            let permitted = read.and_then(|value| {
+                value
+                    .permits(None, &[], arkret_canonical::Timestamp::now())
+                    .map_err(Into::into)
+            });
             eprintln!(
                 "[2141-product] projected=0 fresh_current_read={read_ok} fresh_current_allowed={}",
                 permitted.is_ok_and(|value| value)
@@ -1478,13 +1481,13 @@ async fn independent_windows(
     native: &inkson::sync_engine::NativeAccountHost,
     sequence: &mut u64,
 ) -> Result<()> {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     grant(
         context,
         &context.holder,
         ConsentScope::VoiceCall,
         None,
-        Some(now + Duration::seconds(5)),
+        Some(now + SignedDuration::from_secs(5)),
         None,
     )
     .await?;
@@ -1511,7 +1514,7 @@ async fn independent_windows(
     );
 
     for (begin, end, constraints) in [
-        (Some(now + Duration::minutes(5)), None, None),
+        (Some(now + SignedDuration::from_mins(5)), None, None),
         (
             None,
             None,
@@ -1619,7 +1622,7 @@ async fn independent_windows(
         &context.holder,
         ConsentScope::VoiceCall,
         None,
-        Some(Utc::now() + Duration::minutes(5)),
+        Some(arkret_canonical::Timestamp::now() + SignedDuration::from_mins(5)),
         None,
     )
     .await?;
@@ -1946,7 +1949,10 @@ async fn call_projection_failure(
     .await;
     let fresh_consent = inkson::conformance::read_native_call_consent(native, &request.invitation)
         .await
-        .and_then(|read| read.permits(None, &[], Utc::now()).map_err(Into::into));
+        .and_then(|read| {
+            read.permits(None, &[], arkret_canonical::Timestamp::now())
+                .map_err(Into::into)
+        });
     anyhow::anyhow!(
         "{phase}: admitted={admitted}, current={current:?}, fresh_consent={fresh_consent:?}"
     )
@@ -2019,7 +2025,7 @@ async fn queued_revoke(
                 revoke(&context.holder, &permission).await?;
             }
             ensure!(
-                request.invitation.expires_at > Utc::now(),
+                request.invitation.expires_at > arkret_canonical::Timestamp::now(),
                 "queued revoke test crossed the invitation window"
             );
             std::fs::remove_file(&pause)?;
@@ -2607,7 +2613,12 @@ impl PhysicalSignalRail {
                     } => {
                         return Ok::<_, anyhow::Error>(
                             garth::signal::SignalReceiver::new()
-                                .receive(&envelope, &delivery_authority, &decryptor, Utc::now())
+                                .receive(
+                                    &envelope,
+                                    &delivery_authority,
+                                    &decryptor,
+                                    arkret_canonical::Timestamp::now(),
+                                )
                                 .await?,
                         );
                     }

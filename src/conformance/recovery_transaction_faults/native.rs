@@ -159,7 +159,7 @@ async fn read_issuance(
         &receipt.account_id,
         &completed.request.initial_session.audience_id,
         &completed.request.initial_session.session_public_key,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     garth::SessionGrantState::from_initial_registration_outcome(
         &completed.request.initial_session,
@@ -364,7 +364,7 @@ async fn ordinary_reissue(
         &account,
         fixture.server.service_id(),
         &public,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     ensure!(
         grant.account_id == account,
@@ -378,7 +378,7 @@ async fn ordinary_reissue(
     garth::SessionGrantState::from_initial_registration_outcome(
         &initial,
         grant.clone(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let client = fixture.server.actor_client(
         principal.did.as_str(),
@@ -1187,7 +1187,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 &grant.account_id,
                 fixture.server.service_id(),
                 &fresh_public,
-                chrono::Utc::now(),
+                arkret_canonical::Timestamp::now(),
             )?;
             ensure!(
                 fresh.grant_ref() != old_ref

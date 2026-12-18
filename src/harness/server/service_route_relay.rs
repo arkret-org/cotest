@@ -623,15 +623,18 @@ pub struct ServiceRouteSigner {
 impl ServiceRouteSigner {
     pub async fn successor(&self, state: Value) -> Result<Vec<Value>> {
         let head = self.entries.last().context("native predecessor")?;
-        let earliest = chrono::DateTime::parse_from_rfc3339(
-            head["versionTime"].as_str().context("native time")?,
-        )?
-        .with_timezone(&Utc)
-            + chrono::Duration::seconds(1);
-        let now =
-            chrono::DateTime::from_timestamp(Utc::now().timestamp(), 0).context("wall time")?;
+        let earliest = head["versionTime"]
+            .as_str()
+            .context("native time")?
+            .parse::<arkret_canonical::Timestamp>()?
+            + jiff::SignedDuration::from_secs(1);
+        let now = arkret_canonical::Timestamp::from_parts(
+            arkret_canonical::Timestamp::now().as_second(),
+            0,
+        )
+        .context("wall time")?;
         let at = earliest.max(now);
-        while Utc::now() < at {
+        while arkret_canonical::Timestamp::now() < at {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let following = arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase(
@@ -671,7 +674,7 @@ impl ServiceRouteSigner {
                 document,
                 entries,
                 vec![],
-                Utc::now(),
+                arkret_canonical::Timestamp::now(),
             )?,
         )
     }

@@ -124,7 +124,7 @@ async fn accept(
         },
         serde_json::to_value(&payload)?,
         Vec::new(),
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     let id = signed_event.event_id.clone();
     let request = verify_contact(ContactAcceptRequestBody { signed_event }, agent)?;
@@ -142,7 +142,7 @@ fn authored(
     scope: ScopeRef,
     payload: serde_json::Value,
     refs: Vec<arkret_wire::SemanticRef>,
-    at: chrono::DateTime<Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<Event> {
     let mut event = arkret_wire::test_support::raw_event_at(
         kind,
@@ -350,7 +350,7 @@ pub async fn run_agent_content_direct_interval_production()
     println!(
         "[agent-direct-interval] real_contact_both_directions=1 agent_is_normal_round_founder=1 accepted_four_commit_unit=1 initial_read_full=1 foreign_origin_stopped=1 waiting_for_actual_signed_lease_expiry=1"
     );
-    while Utc::now() <= expiry {
+    while arkret_canonical::Timestamp::now() <= expiry {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let (after, claims) = content_direct_evidence::issue(&local, &agent, &actions, &realm).await?;
@@ -395,7 +395,7 @@ fn agent_founding_unit(
     peer: &arkret_wire::AccountId,
     round: &arkret_wire::Hash,
 ) -> Result<(RealmId, DirectConversationFoundingUnitSubmission)> {
-    let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let create = authored(
         agent,
         "ak.realm.create",
@@ -528,7 +528,7 @@ pub async fn cross_station_agent_forwards_direct_founding() -> Result<()> {
         },
         serde_json::to_value(payload)?,
         vec![],
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     let request = verify_contact(
         ContactOperationRequestBody {

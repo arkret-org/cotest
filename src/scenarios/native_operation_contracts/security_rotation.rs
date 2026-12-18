@@ -30,7 +30,7 @@ pub(super) async fn run() -> Result<()> {
         let principal=fixture.client.principal.as_ref().context("accepted author custody")?;
         let (author,old_backup,source)=RotationAuthor::prepare_for_client(&fixture.client).await?;
         let before=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery { agent_id:None,series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
-        let (request,binding)=author.rotation_until("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),std::slice::from_ref(&old_backup),&source,chrono::Duration::seconds(20)).await?;
+        let (request,binding)=author.rotation_until("a191",target_device_id.as_str(),principal.device_signing_key.to_bytes(),principal.device_signing_key.to_bytes(),std::slice::from_ref(&old_backup),&source,jiff::SignedDuration::from_secs(20)).await?;
         let SecurityTransactionCreateRequestBody::SecurityRotation(rotation)=&request else { anyhow::bail!("native Rotation constructed Recovery"); };
         request.validate()?;
         let created:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
@@ -43,7 +43,7 @@ pub(super) async fn run() -> Result<()> {
             current=serde_json::from_value(expect_json(fixture.client.get(&resource_path), reqwest::StatusCode::OK).await?)?;
         }
         current.validate_structural()?;
-        ensure!(current.accepted_steps.len()==1 && current.expires_at<=chrono::Utc::now(),"renewal requires the expired revoke prefix");
+        ensure!(current.accepted_steps.len()==1 && current.expires_at<=arkret_canonical::Timestamp::now(),"renewal requires the expired revoke prefix");
         let renewal=author.continuation(&current).await?;
         let continue_path=format!("{resource_path}/continue");
         let mut forged=renewal.clone();

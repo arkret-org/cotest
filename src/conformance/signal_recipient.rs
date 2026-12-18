@@ -407,7 +407,7 @@ async fn signal_recipient_profile_expiry_cannot_poison_high_water() {
         )
         .unwrap(),
     };
-    let now = signal.sent_at + chrono::Duration::seconds(2);
+    let now = signal.sent_at + jiff::SignedDuration::from_secs(2);
     let mut receiver = SignalReceiver::new();
     assert_eq!(
         receiver

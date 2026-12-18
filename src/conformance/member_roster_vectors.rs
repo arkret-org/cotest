@@ -30,7 +30,6 @@ use arkret_models_identity::{
     RosterHandleClaimDigestEntry, member_display_state_digest,
 };
 use arkret_wire::{AccountId, ActorId};
-use chrono::{TimeZone, Utc};
 use serde_json::{Value, json};
 
 pub const VECTOR_ID_ROSTER_SHAPE: &str = "ak.cotest_vector.sync.member_roster_shape.v1";
@@ -104,12 +103,10 @@ fn verified_claim_for_subject(handle: &str, subject: &AccountId) -> Result<Handl
         subject.clone(),
         DidCoreId::new("ak:did_core:web:coauth.acme.example")?,
         None,
-        Utc.with_ymd_and_hms(2026, 5, 20, 0, 0, 0)
-            .single()
+        arkret_canonical::Timestamp::from_utc_calendar(2026, 5, 20, 0, 0, 0)
             .expect("pinned issued_at"),
         Some(
-            Utc.with_ymd_and_hms(2026, 6, 20, 0, 0, 0)
-                .single()
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 20, 0, 0, 0)
                 .expect("pinned expires_at"),
         ),
     )?)
@@ -453,9 +450,7 @@ pub fn run_member_roster_display_state_digest_stable_under_freshness_hints_vecto
         payload_digest: pinned_state_digest()?,
     }];
 
-    let expires = Utc
-        .with_ymd_and_hms(2026, 6, 20, 0, 0, 0)
-        .single()
+    let expires = arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 20, 0, 0, 0)
         .expect("pinned expires_at");
     let claim_a = RosterHandleClaimDigestEntry {
         claim_digest: pinned_claim_digest("33")?,

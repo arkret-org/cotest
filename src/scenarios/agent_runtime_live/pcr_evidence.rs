@@ -184,7 +184,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
                 .map_err(anyhow::Error::msg)?,
         )
-        .into_intent(Utc::now())?;
+        .into_intent(arkret_canonical::Timestamp::now())?;
     let event = sign(
         intent.author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -270,7 +270,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
                 arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
                     .map_err(anyhow::Error::msg)?,
             )
-            .into_intent(Utc::now())?
+            .into_intent(arkret_canonical::Timestamp::now())?
             .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
             &method,
             principal.device_signing_key.to_bytes(),
@@ -310,7 +310,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             arkret_wire::AuthorizationRef::new(agent.delegation.as_str())
                 .map_err(anyhow::Error::msg)?,
         )
-        .into_intent(Utc::now())?
+        .into_intent(arkret_canonical::Timestamp::now())?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
         principal.device_signing_key.to_bytes(),
@@ -399,12 +399,13 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
         };
         use arkret_wire::PayloadSigner as _;
-        let at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+        let at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut grant = AccountabilityGrantPayload::new(
             agent.agent_account.principal_id.clone(),
             account.principal_id.clone(),
             AccountabilityScope::Single(AccountabilityScopeKind::AgentOperator),
-            at - chrono::Duration::seconds(1),
+            at - jiff::SignedDuration::from_secs(1),
             None,
             arkret_wire::PayloadProof {
                 verification_method: agent.verification_method.clone(),
@@ -494,7 +495,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
                 arkret_wire::AuthorizationRef::new(delegation.as_str())
                     .map_err(anyhow::Error::msg)?,
             )
-            .into_intent(Utc::now())?
+            .into_intent(arkret_canonical::Timestamp::now())?
             .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
             &method,
             principal.device_signing_key.to_bytes(),
@@ -520,7 +521,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             ActorId::account(account.clone()),
             human,
         )?
-        .into_intent(Utc::now())?
+        .into_intent(arkret_canonical::Timestamp::now())?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
         principal.device_signing_key.to_bytes(),

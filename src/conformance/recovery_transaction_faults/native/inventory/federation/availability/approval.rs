@@ -39,7 +39,9 @@ async fn vote(
             realm_id: event.require_realm_id()?.clone(),
             initiating_actor_id: event.actor_id.clone(),
             approver_did: Did::new(&reviewer.controller.actor)?,
-            approved_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            approved_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             nonce,
         },
         proof: ApprovalSignatureProof {

@@ -87,7 +87,8 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
             "deployment" => arkret_wire::hlc_generator::HlcScope::Deployment(&case.id),
             _ => bail!("unknown HLC scope"),
         };
-        let clock = arkret_wire::hlc_generator::HlcGenerator::new(scope, &hex::decode(&case.secret_hex)?)?;
+        let clock =
+            arkret_wire::hlc_generator::HlcGenerator::new(scope, &hex::decode(&case.secret_hex)?)?;
         if !clock
             .current()
             .as_str()

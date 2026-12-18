@@ -31,7 +31,7 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
             &binding,
             None,
             &["notify".into()],
-            chrono::Duration::minutes(5),
+            jiff::SignedDuration::from_mins(5),
             arkret_http_client::mimi_directory::OutboundPolicy::local_development(),
         )
         .await?;
@@ -54,13 +54,13 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     arkret_identity::verify_authenticated_service_resolution_history(
         &current,
         server.service_id(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let authority = MimiDirectoryAuthority::new(
         server.service_id().clone(),
         current.normalized_did_document.to_w3c()?,
         server.url("/_arkret/open/mimi").parse()?,
-        chrono::Duration::minutes(5),
+        jiff::SignedDuration::from_mins(5),
     )?
     .with_egress_policy(arkret_http_client::mimi_directory::OutboundPolicy::local_development());
     let provider = verified.directory().mimi.provider_id.clone();
@@ -80,7 +80,12 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     let refuse = |value: ProviderDirectory| -> Result<()> {
         ensure!(
             authority
-                .verify(value, Some(&provider), &[], chrono::Utc::now())
+                .verify(
+                    value,
+                    Some(&provider),
+                    &[],
+                    arkret_canonical::Timestamp::now()
+                )
                 .is_err(),
             "invalid real provider directory accepted"
         );
@@ -98,11 +103,12 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     )?);
     refuse(value)?;
     let mut value = original.clone();
-    value.proof.0.created_at += chrono::Duration::seconds(1);
+    value.proof.0.created_at += jiff::SignedDuration::from_secs(1);
     refuse(value)?;
     for seconds in [-301, 60] {
         let mut value = original.clone();
-        value.proof.0.created_at = chrono::Utc::now() + chrono::Duration::seconds(seconds);
+        value.proof.0.created_at =
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(seconds);
         refuse(sign(value)?)?;
     }
     for field in [
@@ -144,7 +150,12 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
         "endpoint_override".into(),
         json!({"consent":"https://other.example"}),
     );
-    let inert = authority.verify(value, Some(&provider), &[], chrono::Utc::now())?;
+    let inert = authority.verify(
+        value,
+        Some(&provider),
+        &[],
+        arkret_canonical::Timestamp::now(),
+    )?;
     ensure!(
         inert.directory().mimi.extra.is_empty()
             && inert.endpoint("consent") == direct.endpoint("consent"),

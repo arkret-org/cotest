@@ -59,7 +59,9 @@ pub(super) async fn run(
         )
         .await?;
     submit_and_expect_commit(author, account, DEVICE_A, &focus).await?;
-    let now = arkret_canonical::canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::canonical::normalize_timestamp_canonical(
+        arkret_canonical::Timestamp::now(),
+    );
     let mut request = CallMediaTokenExchangeRequestBody {
         scope_ref: arkret_wire::ScopeRef::realm(realm.parse()?),
         call_id,
@@ -73,7 +75,7 @@ pub(super) async fn run(
         join_context: CallMediaJoinContext::Voluntary(CallVoluntaryJoinContext {
             kind: CallVoluntaryJoinKind::Voluntary,
             created_at: now,
-            expires_at: now + chrono::Duration::seconds(60),
+            expires_at: now + jiff::SignedDuration::from_secs(60),
             nonce: nonce()?,
             proof: None,
         }),

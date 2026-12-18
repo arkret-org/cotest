@@ -436,8 +436,7 @@ pub fn run_sidecar_context_locator_recovery_vector() -> Result<()> {
 pub fn run_sidecar_canonical_sibling_digest_vector() -> Result<()> {
     let actor = DidCoreId::new("ak:did_core:webvh:z6mkfixture:alice.example")?;
     let station = DidCoreId::new("ak:did_core:web:station.example")?;
-    let at = chrono::DateTime::parse_from_rfc3339("2026-08-01T00:00:00.000Z")?
-        .with_timezone(&chrono::Utc);
+    let at = "2026-08-01T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?;
     let events = ["one", "two"]
         .into_iter()
         .map(|body| {

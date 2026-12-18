@@ -28,6 +28,7 @@
 //! `tests/conformance_vectors.rs` under `#[ignore]` gates.
 
 use anyhow::{Result, anyhow, bail};
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
 use arkret_models_identity::{
     DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
@@ -35,7 +36,6 @@ use arkret_models_identity::{
     MemberIdentityUpdatePayload, effective_identity_events, member_identity_effective_set_digest,
 };
 use arkret_wire::{AccountId, ActorId};
-use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 
 pub const VECTOR_ID_MID_UPDATE_INITIAL: &str = "ak.cotest_vector.member_identity.update_initial.v1";
@@ -102,9 +102,8 @@ fn fake_event(suffix: u32) -> Result<EventId> {
 }
 
 /// Pinned `asserted_at` so vector digests are stable across runs.
-fn pinned_asserted_at() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 5, 27, 0, 0, 0)
-        .single()
+fn pinned_asserted_at() -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 5, 27, 0, 0, 0)
         .expect("pinned timestamp is valid")
 }
 

@@ -18,6 +18,7 @@
 //! produce an accepted statement. A different key (forgery) or any post-signing
 //! field tamper MUST fail verification.
 
+use arkret_canonical::Timestamp;
 use arkret_canonical::base64url::base64url_decode;
 use arkret_identifiers::{Did, DidCoreId, RealmId, project_did_to_core_id};
 use arkret_models_kernel::events_payloads::{
@@ -27,15 +28,14 @@ use arkret_models_kernel::events_payloads::{
 };
 use arkret_signatures::realm_organization_statement_sign;
 use arkret_wire::{DidUrl, NonEmptyString};
-use chrono::{DateTime, TimeZone, Utc};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 
 const ORG_DID: &str = "ak:did_core:webvh:z6mkfixtureorg";
 /// Verification method = the organization's own genesis key in its DID document.
 const ORG_VERIFICATION_METHOD: &str = "did:webvh:z6mkfixtureorg:org.example#did-key-1";
 
-fn now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 6, 25, 12, 0, 0).unwrap()
+fn now() -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 25, 12, 0, 0).unwrap()
 }
 
 fn org_control_key() -> SigningKey {

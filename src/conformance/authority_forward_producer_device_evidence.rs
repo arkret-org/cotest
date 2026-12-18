@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_canonical::DigestSuite;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_producer;
 use arkret_identity::build_authenticated_webvh_service_resolution;
 use arkret_models_collaboration::authority_commit::{
@@ -53,8 +53,8 @@ use arkret_wire::{
     EventAdmissionSubmission, EventId, EventKind, NonEmptyString, RealmId, ScopeRef, ServiceKind,
     SignerEvidenceRef,
 };
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use rand_chacha::ChaCha20Rng;
 use rand_chacha::rand_core::SeedableRng as _;
 use serde_json::{Value, json};
@@ -404,11 +404,11 @@ struct StationKeys {
     signing_key: SigningKey,
     signing_seed: [u8; 32],
     log_entry: Value,
-    registered_at: DateTime<Utc>,
+    registered_at: Timestamp,
 }
 
 impl StationKeys {
-    fn register(seed: u8, host: &str, registered_at: DateTime<Utc>) -> Result<Self> {
+    fn register(seed: u8, host: &str, registered_at: Timestamp) -> Result<Self> {
         let mut rng = ChaCha20Rng::from_seed([seed; 32]);
         let registration = ServiceRegistrationKey::new(
             ServiceKind::Station,
@@ -446,7 +446,7 @@ impl StationKeys {
             serde_json::from_value(self.log_entry["state"].clone())?,
             vec![self.log_entry.clone()],
             Vec::new(),
-            self.registered_at + Duration::seconds(10),
+            self.registered_at + SignedDuration::from_secs(10),
         )
         .map_err(|error| anyhow!("Station resolution: {error}"))
     }
@@ -502,7 +502,7 @@ impl LiveDeviceState {
 fn device_gate(
     record: Option<&DeviceRecord>,
     producer: &AccountDeviceProducer,
-    instants: &[DateTime<Utc>],
+    instants: &[Timestamp],
 ) -> std::result::Result<(), ErrorCode> {
     let decision = match record.filter(|record| record.is(producer)) {
         None => AccountDeviceRevocationAdmissionDecision::AuthorityMismatch,
@@ -535,7 +535,7 @@ struct DeviceRecord {
 }
 
 impl DeviceRecord {
-    fn covers(&self, at: DateTime<Utc>) -> bool {
+    fn covers(&self, at: Timestamp) -> bool {
         at >= self.window.not_before && self.window.expires_at.is_none_or(|end| at < end)
     }
 
@@ -556,7 +556,7 @@ struct AccountStation<'a> {
     keys: &'a StationKeys,
     destination: DidCoreId,
     device: DeviceRecord,
-    attestation_ttl: Duration,
+    attestation_ttl: SignedDuration,
     persisted: Vec<(
         SignerEvidenceRef,
         coland_storage::ForwardEvidenceArchive,
@@ -592,7 +592,7 @@ impl<'a> AccountStation<'a> {
     fn fresh_evidence(
         &mut self,
         event: &Event,
-        attempt_at: DateTime<Utc>,
+        attempt_at: Timestamp,
         body: &Value,
     ) -> Result<Option<ForwardAccountDeviceSignerEvidence>> {
         let producer = event.account_device_producer().map_err(|error| {
@@ -673,7 +673,7 @@ impl<'a> AccountStation<'a> {
         Ok(serde_json::to_value(request.http_body())?)
     }
 
-    fn forward_event(&mut self, event: Event, attempt_at: DateTime<Utc>) -> Result<Value> {
+    fn forward_event(&mut self, event: Event, attempt_at: Timestamp) -> Result<Value> {
         let unsigned = event_forward_body(&event, None, &self.device.endpoint)?;
         let evidence = self.fresh_evidence(&event, attempt_at, &unsigned)?;
         let mut request = PeerAuthorityForwardEventRequestBody::new(
@@ -695,7 +695,7 @@ impl<'a> AccountStation<'a> {
         &mut self,
         submission: arkret_models_kernel::content_history::PeerMlsCommitSubmission,
         material: arkret_models_kernel::authority_commit::MlsGroupStateMaterial,
-        attempt_at: DateTime<Utc>,
+        attempt_at: Timestamp,
     ) -> Result<Value> {
         let unsigned = json!({"endpoint_auth_bundles": [&self.device.endpoint],"submission_kind":"authority_forward", "mls_submission": &submission,
             "mls_group_state_material": &material});
@@ -786,7 +786,7 @@ impl GovernanceStation {
     fn admit_local(
         &mut self,
         submission: &EventAdmissionSubmission,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Admission> {
         submission.validate()?;
         let event = &submission.event;
@@ -819,7 +819,7 @@ impl GovernanceStation {
         &mut self,
         body: &Value,
         source: &DidCoreId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Admission> {
         let request: PeerAuthoritySubmitHttpBody = serde_json::from_value(body.clone())
             .map_err(|_| rejected(RejectedBy::Schema, ErrorCode::SchemaViolation))?;
@@ -926,10 +926,10 @@ pub(super) fn verify_producer_proof(event: &Event, key: &DidKey) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 struct Setup {
-    now: DateTime<Utc>,
-    event_created_at: DateTime<Utc>,
-    attested_at: DateTime<Utc>,
-    attestation_ttl: Duration,
+    now: Timestamp,
+    event_created_at: Timestamp,
+    attested_at: Timestamp,
+    attestation_ttl: SignedDuration,
     window: DeviceAuthorizationWindow,
 }
 
@@ -1038,7 +1038,7 @@ impl World {
                 "stream_ref": arkret_wire::StreamRef::Realm { realm_id: pcr.clone() },
                 "stream_position": position, "previous_commit_id": previous,
                 "event_id": event_id, "governance_generation": "0",
-                "authority_ref": genesis_ref, "committed_at": arkret_canonical::format_timestamp_canonical(at + Duration::seconds(1)),
+                "authority_ref": genesis_ref, "committed_at": arkret_canonical::format_timestamp_canonical(at + SignedDuration::from_secs(1)),
             });
             let commit_id = arkret_wire::StreamCommitId::from_digest(
                 arkret_canonical::sha256_bytes(&arkret_canonical::canonical_json_bytes(&body)?),
@@ -1049,7 +1049,7 @@ impl World {
                 &body,
                 arkret_wire::DetachedSignatureContext::StreamCommit,
                 self.station_a.method.clone(),
-                at + Duration::seconds(1),
+                at + SignedDuration::from_secs(1),
                 &self.station_a.signing_key,
             )?;
             arkret_signatures::detached_object::verify_detached_object_signature(
@@ -1168,7 +1168,7 @@ impl World {
         actor: ActorId,
         verification_method: &str,
         seed: [u8; 32],
-        created_at: DateTime<Utc>,
+        created_at: Timestamp,
     ) -> Result<Event> {
         let event = arkret_wire::test_support::raw_event_for_actor_at(
             kind,
@@ -1182,7 +1182,7 @@ impl World {
         sign(event, verification_method, seed, created_at)
     }
 
-    fn human_event(&self, kind: &str, created_at: DateTime<Utc>) -> Result<Event> {
+    fn human_event(&self, kind: &str, created_at: Timestamp) -> Result<Event> {
         self.signed_event(
             kind,
             ActorId::account(self.account.clone()),
@@ -1261,7 +1261,7 @@ pub(super) fn sign(
     event: Event,
     verification_method: &str,
     seed: [u8; 32],
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 ) -> Result<Event> {
     let mut authored = AuthoredEvent::finalize_with_digest_suite(event, DigestSuite::Sha256)?;
     sign_event(
@@ -1272,11 +1272,11 @@ pub(super) fn sign(
     Ok(authored.into_event())
 }
 
-fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
+fn timestamp(value: &Value) -> Result<Timestamp> {
     let text = value.as_str().context("timestamp must be a string")?;
-    Ok(DateTime::parse_from_rfc3339(text)
-        .with_context(|| format!("parse timestamp {text}"))?
-        .to_utc())
+    Ok(text
+        .parse::<arkret_canonical::Timestamp>()
+        .with_context(|| format!("parse timestamp {text}"))?)
 }
 
 fn event_forward_body(
@@ -1671,7 +1671,7 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     };
     let commits_before = governance.stream_commits();
 
-    let second_attempt_at = world.setup.now + Duration::seconds(30);
+    let second_attempt_at = world.setup.now + SignedDuration::from_secs(30);
     let second = account.forward_event(event, second_attempt_at)?;
     let first_evidence = body_evidence(&first)?;
     let second_evidence = body_evidence(&second)?;
@@ -1689,7 +1689,7 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     let admission = governance.admit_forward(
         &second,
         &world.station_a.service_id,
-        second_attempt_at + Duration::seconds(1),
+        second_attempt_at + SignedDuration::from_secs(1),
     )?;
     ensure!(
         admission == Admission::Original(original),
@@ -1722,14 +1722,14 @@ fn judge_honest_forward(
     world: &World,
     device: DeviceRecord,
     event: Event,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Value> {
     let mut account = AccountStation::new(world, device);
     let body = account.forward_event(event, world.setup.attested_at)?;
     judge(world, &body, &world.station_a.service_id, now)
 }
 
-fn judge(world: &World, body: &Value, source: &DidCoreId, now: DateTime<Utc>) -> Result<Value> {
+fn judge(world: &World, body: &Value, source: &DidCoreId, now: Timestamp) -> Result<Value> {
     let mut governance = world.remote_governance();
     let rejection = expect_rejection(governance.admit_forward(body, source, now))?;
     Ok(render_rejection(
@@ -1741,7 +1741,7 @@ fn judge(world: &World, body: &Value, source: &DidCoreId, now: DateTime<Utc>) ->
 
 fn window_not_yet_valid(world: &World) -> Result<Value> {
     let mut device = world.device_record(LiveDeviceState::Active)?;
-    device.window.not_before = world.setup.event_created_at + Duration::seconds(1);
+    device.window.not_before = world.setup.event_created_at + SignedDuration::from_secs(1);
     ensure!(device.window.not_before <= world.setup.attested_at);
     let event = world.human_event(
         EventKind::MemberState.as_str(),
@@ -1752,8 +1752,8 @@ fn window_not_yet_valid(world: &World) -> Result<Value> {
 
 fn window_expired_before_now(world: &World) -> Result<Value> {
     let mut device = world.device_record(LiveDeviceState::Active)?;
-    device.window.expires_at = Some(world.setup.now - Duration::milliseconds(1));
-    ensure!(world.setup.attested_at < world.setup.now - Duration::milliseconds(1));
+    device.window.expires_at = Some(world.setup.now - SignedDuration::from_millis(1));
+    ensure!(world.setup.attested_at < world.setup.now - SignedDuration::from_millis(1));
     let event = world.human_event(
         EventKind::MemberState.as_str(),
         world.setup.event_created_at,
@@ -1775,7 +1775,7 @@ fn evidence_expired(world: &World) -> Result<Value> {
         governance.admit_forward(
             &body,
             &world.station_a.service_id,
-            expires_at - Duration::milliseconds(1)
+            expires_at - SignedDuration::from_millis(1)
         )?,
         Admission::Committed(_)
     ));
@@ -1866,9 +1866,9 @@ fn foreign_attestation_signer(world: &World) -> Result<Value> {
 /// asserting method. Every other check is satisfied: the clock sits inside
 /// the attestation lifetime and the window covers the Event.
 fn history_lacks_method(world: &World) -> Result<Value> {
-    let judge_attested_at = |attested_at: DateTime<Utc>| -> Result<Value> {
-        let created_at = attested_at - Duration::seconds(30);
-        let now = attested_at + Duration::seconds(60);
+    let judge_attested_at = |attested_at: Timestamp| -> Result<Value> {
+        let created_at = attested_at - SignedDuration::from_secs(30);
+        let now = attested_at + SignedDuration::from_secs(60);
         let event = world.human_event(EventKind::MemberState.as_str(), created_at)?;
         let device = world.device_record(LiveDeviceState::Active)?;
         ensure!(device.covers(created_at) && device.covers(now));
@@ -1919,11 +1919,11 @@ fn history_lacks_method(world: &World) -> Result<Value> {
     };
     // Positive control: the same construction just after registration.
     ensure!(
-        judge_attested_at(world.station_a.registered_at + Duration::seconds(20))?
+        judge_attested_at(world.station_a.registered_at + SignedDuration::from_secs(20))?
             == json!({"decision": "accept"}),
         "evidence attested inside the Service history was not admitted"
     );
-    judge_attested_at(world.station_a.registered_at - Duration::seconds(1))
+    judge_attested_at(world.station_a.registered_at - SignedDuration::from_secs(1))
 }
 
 /// A non-human producer's Event forwarded with a human device's evidence.
@@ -2035,7 +2035,7 @@ fn evidence_on_other_branch(world: &World, baseline: Value) -> Result<Value> {
 fn verify_user_anchor(
     evidence: &ForwardAccountDeviceSignerEvidence,
     bundles: &[arkret_wire::EndpointAuthBundleEntry],
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<()> {
     let core = &evidence.device_projection_attestation.attestation;
     let [entry] = bundles else {

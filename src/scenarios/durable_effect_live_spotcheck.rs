@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Result, anyhow};
-use chrono::Duration as ChronoDuration;
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -296,7 +296,7 @@ pub async fn declared_durable_effects_match_live_producers() -> Result<()> {
     // operation `durable_effect`. Spot-check it the same way: the submitted
     // kind has to land in the shared log.
     let before = realm_event_kinds(&alice, &realm_id).await?;
-    let expires_at = chrono::Utc::now() + ChronoDuration::days(7);
+    let expires_at = arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7);
     let payload = crate::harness::invite_create_payload(
         bob.actor.as_str(),
         alice.service_id(),

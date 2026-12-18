@@ -26,8 +26,8 @@ async fn holder_originals(station: &ArkretServer, bob: &Member) -> Result<Value>
 
 fn verify_attempt(
     response: &InviteDeliveryResponseBody,
-    started: chrono::DateTime<chrono::Utc>,
-    completed: chrono::DateTime<chrono::Utc>,
+    started: arkret_canonical::Timestamp,
+    completed: arkret_canonical::Timestamp,
 ) -> Result<()> {
     ensure!(
         response.status == InviteDeliveryOutcomeStatus::Deferred
@@ -119,9 +119,11 @@ pub(super) async fn exercise(
         prepared.request.introduction_evidence.delivery_evidence()?,
     )?;
     let before_originals = holder_originals(station, bob).await?;
-    let started = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let started =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let accepted = peer(station, &request).await?;
-    let completed = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let completed =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     verify_attempt(&accepted, started, completed)?;
     let originals = holder_originals(station, bob).await?;
     retain_diagnostic(
@@ -154,9 +156,11 @@ pub(super) async fn exercise(
                 && entry.surface.invite_event_id() == Some(&source.event.event_id)),
         "native opaque acknowledgement had no exact actual holder quarantine admission"
     );
-    let replay_started = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let replay_started =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let replay = peer(station, &request).await?;
-    let replay_completed = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let replay_completed =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     verify_attempt(&replay, replay_started, replay_completed)?;
     let after = crate::scenarios::invite_service_fanout_live::account_data_row(
         &bob.client,

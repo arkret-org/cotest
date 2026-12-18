@@ -9,7 +9,7 @@ use arkret_wire::{
     EventId, RealmId, ScopeRef, SignalAeadBinding, SignalClass, SignalEnvelope, SignalKeyRef,
     SignalProof, StreamCommitId,
 };
-use chrono::{Duration, Utc};
+use jiff::SignedDuration;
 use serde_json::json;
 
 use crate::scenarios::mls_lifecycle_live::{ACTIVE_SUITE, Member};
@@ -133,8 +133,9 @@ pub fn scoped_envelope_with_payload(
     let key_ref = SignalKeyRef {
         group_state_ref: state.to_string(),
     };
-    let sent_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let expires_at = sent_at + Duration::seconds(30);
+    let sent_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let expires_at = sent_at + SignedDuration::from_secs(30);
     let binding = SignalAeadBinding {
         scope_ref: &scope,
         sender_actor_id: &sender.actor,
@@ -535,7 +536,7 @@ async fn deliver(
                     &domain.sender_actor_id,
                     &domain.scope_ref,
                     match &typing.target_ref{arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>anyhow::bail!("expected a Realm typing target")},
-                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:Utc::now()},
+                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:arkret_canonical::Timestamp::now()},
                 );
                 ensure!(
                     allowed == expected,
@@ -557,10 +558,10 @@ async fn deliver(
                     &domain.sender_actor_id,
                     &domain.scope_ref,
                     match frame.target_ref(){arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id}=>strand_id,_=>return false},
-                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:Utc::now()},
+                    arkret_policy::signal_authorization::SignalPolicyTimes{sent_at:received.0.sent_at,now:arkret_canonical::Timestamp::now()},
                 )
             },
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         );
                 ensure!(
                     result.is_ok() == expected,
@@ -655,7 +656,7 @@ pub(crate) async fn exercise_two_station_signal(
                 arkret_models_collaboration::signal_message_stream::SignalTargetRef::Strand{strand_id:strand.parse()?},
                 arkret::MessageId::from_event_id(state),
                 0,
-                arkret::MessageStreamId::new_v7_at(Utc::now().timestamp_millis() as u64),
+                arkret::MessageStreamId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64),
                 0,
                 arkret::MessageStreamFormat::Plain,
                 "authorized transient body",
@@ -845,13 +846,13 @@ pub(crate) async fn exercise_two_station_signal(
             Some((typing_frame(13)?, true)),
         )
         .await?;
-        let policy_id = arkret_wire::PolicyId::new_v7_at(Utc::now().timestamp_millis() as u64);
+        let policy_id = arkret_wire::PolicyId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
         let mut policy: arkret_models_kernel::governance::operation_wire::Policy =
             serde_json::from_value(json!({
                 "id":policy_id, "schema":"ak.schema.policy.v1", "realm_id":realm,
                 "policy_kind":"access", "rules":[{"rule_id":"typing","kind":"action","effect":"deny","actions":[arkret_wire::CapabilityActionId::TYPING_BROADCAST]}],
                 "default_effect":"allow", "created_by":alice.actor,
-                "created_at":arkret_canonical::format_timestamp_canonical(Utc::now())
+                "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
             }))?;
         policy.validate()?;
         let set_policy = |policy: &arkret_models_kernel::governance::operation_wire::Policy| -> Result<

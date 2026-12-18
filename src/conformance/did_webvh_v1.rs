@@ -4,6 +4,7 @@ use arkret::webvh::{
     PreparedPrincipalInception, PrincipalInceptionInput, PrincipalRotationInput,
     prepare_principal_inception, prepare_principal_rotation,
 };
+use arkret_canonical::Timestamp;
 use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;
 use arkret_models_identity::did_document::validate_did_webvh_v1_method;
 use arkret_signatures::webvh::skeleton::{
@@ -14,7 +15,6 @@ use arkret_signatures::webvh::{
     prepare_portable_principal_inception, prepare_webvh_relocation,
 };
 use arkret_wire::Did;
-use chrono::{DateTime, Utc};
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use url::Url;
@@ -369,8 +369,8 @@ fn public_multikey(seed: [u8; 32]) -> String {
     ed25519_pubkey_to_did_key_multibase(&signing.verifying_key().to_bytes())
 }
 
-fn timestamp(value: &str) -> Result<DateTime<Utc>> {
-    Ok(DateTime::parse_from_rfc3339(value)?.with_timezone(&Utc))
+fn timestamp(value: &str) -> Result<Timestamp> {
+    Ok(value.parse::<arkret_canonical::Timestamp>()?)
 }
 
 fn expect_rejected<T, E: std::fmt::Display>(

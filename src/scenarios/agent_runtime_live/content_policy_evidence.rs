@@ -143,7 +143,10 @@ async fn current_reply_selection(
                 grant.to_string(),
                 arkret_wire::SEMANTIC_REF_ROLE_AUTHORIZED_BY,
             ))
-            .author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?;
+            .author_with_digest_suite(
+                arkret_canonical::Timestamp::now(),
+                arkret_canonical::DigestSuite::Sha256,
+            )?;
         sign(
             message,
             &scene.agent.verification_method,
@@ -267,12 +270,14 @@ async fn publish_policy(
 }
 
 fn read_policy(scene: &GrantFixture, effect: arkret_wire::PolicyEffect) -> Result<Policy> {
-    let id = arkret_wire::PolicyId::new_v7_at(Utc::now().timestamp_millis() as u64);
+    let id = arkret_wire::PolicyId::new_v7_at(
+        arkret_canonical::Timestamp::now().as_millisecond() as u64
+    );
     let policy: Policy = serde_json::from_value(json!({
         "schema":"ak.schema.policy.v1", "id":id, "realm_id":scene.realm,
         "policy_kind":"agent", "default_effect":"allow",
         "created_by":ActorId::account(scene.deployment.account.clone()),
-        "created_at":arkret_canonical::format_timestamp_canonical(Utc::now()),
+        "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         "rules":[{"rule_id":"exact_agent_read", "kind":"agent", "effect":effect,
             "agent_target":{"kind":"agent","agent_account_id":scene.agent.agent_account},
             "agent_operations":["read"]}],
@@ -435,8 +440,10 @@ pub async fn run_agent_content_policy_production()
     // The independent membership source is complete before this accepted deny.
     let mut constraint =
         GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Deny);
-    constraint.not_before = Some(Utc::now() - chrono::Duration::hours(1));
-    constraint.expires_at = Some(Utc::now() + chrono::Duration::hours(1));
+    constraint.not_before =
+        Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(1));
+    constraint.expires_at =
+        Some(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1));
     let refusal = scene
         .grant_with_constraints(&scene.a, &["ak.event.read"], vec![constraint])
         .await?;

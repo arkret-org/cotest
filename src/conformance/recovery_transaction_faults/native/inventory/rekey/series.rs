@@ -53,7 +53,7 @@ pub(super) async fn next_root(
                 1,
                 vec![],
                 first.authority_commit_id,
-                arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+                arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
                 member.method.clone(),
                 ControllerBackupTrustAnchor {
                     authorize_event_id: member.authorize_event_id.clone(),
@@ -133,17 +133,18 @@ pub(in crate::conformance::recovery_transaction_faults::native::inventory) async
             id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
                 request_id: arkret_wire::RequestId::new_v7_at(
-                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                    arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
                 ),
                 content_history: None,
             },
         )
         .await
         .context("current replacement requests its own sealed backup")?;
-    let proof =
-        challenge.sign_unlock_proof_at(member.method.clone(), chrono::Utc::now(), |bytes| {
-            Ok(member.key.sign(bytes).to_bytes().to_vec())
-        })?;
+    let proof = challenge.sign_unlock_proof_at(
+        member.method.clone(),
+        arkret_canonical::Timestamp::now(),
+        |bytes| Ok(member.key.sign(bytes).to_bytes().to_vec()),
+    )?;
     let packet = http
         .unlock_key_backup(id, &KeysBackupsUnlockRequestBody::account(proof))
         .await?;

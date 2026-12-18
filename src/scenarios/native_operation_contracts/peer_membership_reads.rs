@@ -110,7 +110,7 @@ pub(super) async fn exercise(
         &bootstrap_request,
     )
     .await?;
-    let bootstrap_received_at = chrono::Utc::now();
+    let bootstrap_received_at = arkret_canonical::Timestamp::now();
     let answer: PeerRealmJoinBootstrapResponseBody = serde_json::from_value(bootstrap.clone())?;
     ensure!(
         answer.request_id == bootstrap_request.request_id

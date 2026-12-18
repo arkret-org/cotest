@@ -20,13 +20,14 @@ impl LocalSessionInvalidator {
     }
 
     pub(super) fn remaining(&self) -> Result<std::time::Duration> {
-        self.engine
-            .current_state()
-            .context("fixture native session source is inactive")?
-            .expires_at
-            .signed_duration_since(chrono::Utc::now())
-            .to_std()
-            .context("fixture native issuer record is expired")
+        std::time::Duration::try_from(
+            self.engine
+                .current_state()
+                .context("fixture native session source is inactive")?
+                .expires_at
+                .duration_since(arkret_canonical::Timestamp::now()),
+        )
+        .context("fixture native issuer record is expired")
     }
 
     pub(super) fn remaining_for(
@@ -342,11 +343,13 @@ mod tests {
                 state,
             ))
         };
-        let (old, old_source, old_record) =
-            bind(&first, chrono::Utc::now() + chrono::Duration::minutes(10))?;
+        let (old, old_source, old_record) = bind(
+            &first,
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10),
+        )?;
         let old_copy = old.clone();
         let fresh_expires_at = arkret_canonical::normalize_timestamp_canonical(
-            chrono::Utc::now() + chrono::Duration::seconds(5),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5),
         );
         let (fresh, fresh_source, fresh_record) = bind(&second, fresh_expires_at)?;
         ensure!(old_record.grant_ref != fresh_record.grant_ref);
@@ -380,10 +383,10 @@ mod tests {
             "local invalidation changed the old issuer record or expiry"
         );
         tokio::time::sleep(
-            fresh_expires_at
-                .signed_duration_since(chrono::Utc::now())
-                .to_std()
-                .unwrap_or_default()
+            std::time::Duration::try_from(
+                fresh_expires_at.duration_since(arkret_canonical::Timestamp::now()),
+            )
+            .unwrap_or_default()
                 + std::time::Duration::from_millis(10),
         )
         .await;

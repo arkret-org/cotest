@@ -22,7 +22,7 @@ arkret-signatures = { workspace = true }
 arkret-wire = { workspace = true, features = ["test-support"] }
 async-trait = { workspace = true }
 base64 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 ed25519-dalek = { workspace = true, default-features = false, features = ["alloc"] }
 futures-util = { version = "0.3.32", features = ["sink"] }
 garth = { workspace = true }

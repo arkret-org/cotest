@@ -36,7 +36,7 @@ use arkret_wire::{
     ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, EndpointId, EventId, EventKind,
     InviteId, RealmId, ScopeRef,
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -194,7 +194,7 @@ pub async fn cross_station_mls_genesis_run() -> Result<()> {
                 &bob.actor,
                 bob.service_id(),
                 format!("sha256:{}", "e".repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await
@@ -558,7 +558,7 @@ pub async fn cross_station_member_group_state_material_run() -> Result<()> {
                 &bob.actor,
                 bob.service_id(),
                 format!("sha256:{}", "e".repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await?;

@@ -210,7 +210,7 @@ fn accepted_commit(
         group, envelope, &binding,
     )?;
     let payload = arkret::MlsCommitPayload::new(base.clone(), 0, envelope, binding, info, tree)?;
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let event = arkret::TypedEventDraft::<arkret::event_spec::MlsCommit>::new(
         scope.clone(),
         author.clone(),

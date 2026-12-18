@@ -73,7 +73,7 @@ fn supersedes_request(
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(agent.controller_account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,
@@ -154,14 +154,14 @@ pub(super) async fn lifecycle(
             scope,
             agent.delegation.clone(),
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         "resume" => arkret_event_draft::build_agent_resume_intent(
             actor,
             executor,
             scope,
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         "deactivate" => arkret_event_draft::build_agent_deactivate_intent(
             actor,
@@ -170,7 +170,7 @@ pub(super) async fn lifecycle(
             agent.delegation.clone(),
             arkret_event_draft::AgentLifecycleState::Active,
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         _ => bail!("unsupported lifecycle action"),
     };
@@ -225,13 +225,14 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     let pending =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    let wait = pending
-        .claim
-        .proof_of_possession
-        .expires_at
-        .signed_duration_since(Utc::now())
-        .to_std()
-        .unwrap_or_default();
+    let wait = std::time::Duration::try_from(
+        pending
+            .claim
+            .proof_of_possession
+            .expires_at
+            .duration_since(arkret_canonical::Timestamp::now()),
+    )
+    .unwrap_or_default();
     ensure!(wait <= Duration::from_secs(9), "unexpected long claim TTL");
     tokio::time::sleep(wait + Duration::from_millis(50)).await;
     let after_expiry = view(&controller, &agent).await?;

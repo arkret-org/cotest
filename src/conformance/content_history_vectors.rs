@@ -271,7 +271,7 @@ fn verify_hpke_grants(f: &Value) -> Result<()> {
         );
 
         let mut wrong = grant.clone();
-        wrong.expires_at += chrono::Duration::seconds(1);
+        wrong.expires_at += jiff::SignedDuration::from_secs(1);
         ensure!(open_history_key(&wrong, &entry.selector, &private, &sealed).is_err());
         ensure!(open_history_key(&grant, &entry.selector, &[7; 32], &sealed).is_err());
         ensure!(

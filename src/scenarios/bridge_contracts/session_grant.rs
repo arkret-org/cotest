@@ -69,8 +69,8 @@ pub fn mock_session_grant(subject: &str, device_id: &str, audience: &str) -> Str
         grant_ref: arkret_wire::SessionGrantRef::new(
             issuer,
             arkret_wire::SessionGrantId::new_v7_at(
-                chrono::Utc::now()
-                    .timestamp_millis()
+                arkret_canonical::Timestamp::now()
+                    .as_millisecond()
                     .try_into()
                     .expect("fixture time"),
             ),
@@ -97,8 +97,8 @@ pub fn mock_agent_session_grant(subject: &str, audience: &str) -> String {
         grant_ref: arkret_wire::SessionGrantRef::new(
             station,
             arkret_wire::SessionGrantId::new_v7_at(
-                chrono::Utc::now()
-                    .timestamp_millis()
+                arkret_canonical::Timestamp::now()
+                    .as_millisecond()
                     .try_into()
                     .expect("fixture time"),
             ),

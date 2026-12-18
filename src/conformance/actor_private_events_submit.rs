@@ -20,7 +20,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_canonical::DigestSuite;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_models_collaboration::events_payloads::account_data::AccountDataSetPayload;
 use arkret_models_collaboration::events_payloads::agent::{
     AgentActionRejectPayload, AgentActionRequestPayload, AgentParticipationSetPayload,
@@ -35,7 +35,7 @@ use arkret_wire::{
     AccountId, ActorId, ActorPrivateEventSubmitRequestBody, ActorPrivateEventSubmitResponseBody,
     DidCoreId, ErrorCode, Event, EventKind, RealmId, ScopeRef,
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
@@ -387,7 +387,7 @@ struct Signer {
 struct World {
     local_station: DidCoreId,
     foreign_station: DidCoreId,
-    station_time: DateTime<Utc>,
+    station_time: Timestamp,
     scope_realm: RealmId,
     signers: BTreeMap<String, Signer>,
     owner_sources: BTreeMap<String, String>,
@@ -399,7 +399,7 @@ impl World {
     fn load(fixture: &Value, payloads: BTreeMap<String, Value>) -> Result<Self> {
         let world = required_field(fixture, "world")?;
         let station_time =
-            DateTime::parse_from_rfc3339(required_str(world, "station_protocol_time")?)?.to_utc();
+            required_str(world, "station_protocol_time")?.parse::<arkret_canonical::Timestamp>()?;
         let mut signers = BTreeMap::new();
         let declared = required_field(world, "signers")?
             .as_object()
@@ -490,7 +490,7 @@ impl World {
             None => self.local_station.clone(),
         };
         let account = AccountId::new(signer.principal_id.clone(), station);
-        let created_at = self.station_time - Duration::minutes(1);
+        let created_at = self.station_time - SignedDuration::from_mins(1);
         let unsigned = arkret_wire::test_support::raw_event_for_actor_at(
             kind,
             ScopeRef::Realm {
@@ -530,7 +530,7 @@ struct Authored {
     unsigned: Event,
     method: String,
     seed: [u8; 32],
-    proof_time: DateTime<Utc>,
+    proof_time: Timestamp,
     event: Event,
 }
 
@@ -538,7 +538,7 @@ impl Authored {
     /// The same content re-signed later: `event_id` is unchanged because it
     /// binds only the content, while the canonical Event bytes differ.
     fn resigned(&self) -> Result<Self> {
-        let proof_time = self.proof_time + Duration::seconds(1);
+        let proof_time = self.proof_time + SignedDuration::from_secs(1);
         let event = sign(self.unsigned.clone(), &self.method, self.seed, proof_time)?;
         ensure!(
             event.event_id == self.event.event_id,
@@ -588,7 +588,7 @@ enum RequestState {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RequestRow {
     state: RequestState,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     accepted_event_id: String,
     rejection_id: Option<String>,
 }

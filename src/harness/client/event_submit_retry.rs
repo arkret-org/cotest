@@ -73,7 +73,7 @@ impl TestActorClient {
                     response.status,
                     &response.headers,
                     &response.body,
-                    chrono::Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                 ) else {
                     return Err(rejected());
                 };
@@ -100,7 +100,7 @@ fn retry_hint(
     status: StatusCode,
     headers: &HeaderMap,
     body: &[u8],
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Option<Duration> {
     if status != StatusCode::SERVICE_UNAVAILABLE
         || !headers
@@ -138,12 +138,12 @@ fn retry_hint(
     if !hint.is_empty() && hint.bytes().all(|byte| byte.is_ascii_digit()) {
         return hint.parse::<u64>().ok().map(Duration::from_secs);
     }
-    let target = chrono::DateTime::parse_from_rfc2822(hint).ok()?;
+    let target = jiff::fmt::rfc2822::parse(hint).ok()?;
     Some(
-        target
-            .signed_duration_since(now)
-            .to_std()
-            .unwrap_or(Duration::ZERO),
+        std::time::Duration::try_from(
+            arkret_canonical::Timestamp::from_jiff(target.timestamp()).duration_since(now),
+        )
+        .unwrap_or(Duration::ZERO),
     )
 }
 
@@ -206,7 +206,7 @@ mod tests {
     #[test]
     fn only_registered_temporary_problem_responses_allow_replay() {
         let (mut headers, body) = temporary_problem();
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         assert_eq!(
             retry_hint(StatusCode::SERVICE_UNAVAILABLE, &headers, &body, now),
             Some(Duration::ZERO)
@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn retry_after_is_a_lower_bound_and_invalid_hints_fail_closed() {
         let (mut headers, body) = temporary_problem();
-        let now = chrono::DateTime::parse_from_rfc3339("2026-10-29T19:00:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let now = "2026-10-29T19:00:00Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
         headers.insert(RETRY_AFTER, "120".parse().unwrap());
         assert_eq!(
             retry_hint(StatusCode::SERVICE_UNAVAILABLE, &headers, &body, now),

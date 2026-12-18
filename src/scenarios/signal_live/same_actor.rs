@@ -172,7 +172,12 @@ pub(crate) async fn exercise(
         );
         ensure!(matches!(
             recipient
-                .receive(&delivered.0, &delivered.1, &decryptor, Utc::now())
+                .receive(
+                    &delivered.0,
+                    &delivered.1,
+                    &decryptor,
+                    arkret_canonical::Timestamp::now()
+                )
                 .await?,
             garth::signal::SignalReceiveOutcome::Accepted { .. }
         ));
@@ -181,7 +186,12 @@ pub(crate) async fn exercise(
     let (last, authority) = last.context("two native frames delivered")?;
     ensure!(
         recipient
-            .receive(&last, &authority, &decryptor, Utc::now())
+            .receive(
+                &last,
+                &authority,
+                &decryptor,
+                arkret_canonical::Timestamp::now()
+            )
             .await
             .is_err(),
         "exact nonce replay bypassed the shared receiver"
@@ -218,7 +228,12 @@ pub(crate) async fn exercise(
     let delivered = next(&mut stream, &after_restart).await?;
     ensure!(matches!(
         recipient
-            .receive(&delivered.0, &delivered.1, &decryptor, Utc::now())
+            .receive(
+                &delivered.0,
+                &delivered.1,
+                &decryptor,
+                arkret_canonical::Timestamp::now()
+            )
             .await?,
         garth::signal::SignalReceiveOutcome::Accepted { .. }
     ));

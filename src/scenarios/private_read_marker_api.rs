@@ -79,7 +79,7 @@ pub(crate) async fn advance(
 
 pub(crate) fn position(event_id: EventId, tick: u16) -> Result<ReadCursorPosition> {
     Ok(serde_json::from_value(
-        json!({"event_id":event_id,"hlc":format!("{:012x}-{tick:04x}-a13f9c2e", chrono::Utc::now().timestamp_millis())}),
+        json!({"event_id":event_id,"hlc":format!("{:012x}-{tick:04x}-a13f9c2e", arkret_canonical::Timestamp::now().as_millisecond())}),
     )?)
 }
 

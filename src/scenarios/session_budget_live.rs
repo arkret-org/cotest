@@ -14,7 +14,7 @@ pub(super) async fn observation(
     http: &reqwest::Client,
     issuer: &str,
     operation: &SessionBudgetOperation,
-) -> Result<chrono::DateTime<chrono::Utc>> {
+) -> Result<arkret_canonical::Timestamp> {
     let check = http
         .post(format!("{issuer}{}", SessionBudgetOperation::CHECK_PATH))
         .bearer_auth("cotest-real-agent-session")
@@ -235,7 +235,9 @@ async fn session_budget_survives_live_issuer_refresh_and_station_restart() -> Re
         send(&timed_message)?.send().await?.status().is_success(),
         "replay of accepted message failed"
     );
-    if let Ok(wait) = (accepted_at + chrono::Duration::seconds(30) - chrono::Utc::now()).to_std() {
+    if let Ok(wait) = std::time::Duration::try_from(
+        accepted_at + jiff::SignedDuration::from_secs(30) - arkret_canonical::Timestamp::now(),
+    ) {
         tokio::time::sleep(wait).await;
     }
     let at_end = member
@@ -385,7 +387,7 @@ async fn retained_authority_path_can_delegate_after_binary_upgrade() -> Result<(
     child["issuer_id"] = json!(arkret_wire::ActorId::account(delegate_id));
     child["subject"] = json!(arkret_wire::ActorId::account(reader_id));
     child["issued_at"] = json!(arkret_canonical::format_timestamp_canonical(
-        chrono::Utc::now()
+        arkret_canonical::Timestamp::now()
     ));
     child["issuer_authority_refs"] = json!([{"kind":"grant","grant_id":parent_id}]);
     child["constraints"] =

@@ -234,7 +234,8 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         scope.realm_id() == Some(&input.realm_id) && matches!(scope, ScopeRef::Realm { .. }),
         "MLS claim scope must belong to the requested Realm"
     );
-    let signed_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let signed_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let requester = &input.requester;
     let mut body: KeyPackagesClaimRequestBody = serde_json::from_value(json!({
         "claim_request_id": input.claim_request_id,
@@ -246,7 +247,7 @@ pub fn mls_keypackage_claim_request(input: Value) -> Result<Value> {
         "claim_kind": "realm_membership",
         "required_capabilities": [CONTENT_CAPABILITY],
         "expires_at": arkret_canonical::format_timestamp_canonical(
-            signed_at + chrono::Duration::seconds(input.lifetime_seconds),
+            signed_at + jiff::SignedDuration::from_secs(input.lifetime_seconds),
         ),
         "service_binding": {
             "source_id": input.source_id,
@@ -375,7 +376,7 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
         capabilities: input.claim.capabilities.clone(),
         state: arkret_models_crypto::MlsKeyPackageState::Claimed,
         claim_id: Some(input.claim.claim_id.clone()),
-        created_at: chrono::Utc::now(),
+        created_at: arkret_canonical::Timestamp::now(),
         expires_at: Some(input.claim.expires_at),
         last_resort: false,
     };
@@ -467,7 +468,7 @@ pub fn mls_welcome_delivery(input: Value) -> Result<Value> {
         // Replaced below: the proof signs the projection without itself.
         producer_proof: arkret_wire::DetachedObjectSignature {
             verification_method: method.clone(),
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             signature: Base64UrlString::new("AA".to_owned()).map_err(anyhow::Error::msg)?,
         },
     };
@@ -475,7 +476,7 @@ pub fn mls_welcome_delivery(input: Value) -> Result<Value> {
         &welcome_unsigned_projection(&delivery)?,
         DetachedSignatureContext::MlsWelcomeDelivery,
         method,
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         &key,
     )?;
     delivery.validate_shape()?;
@@ -743,7 +744,7 @@ fn decode_b64(value: &str) -> Result<Vec<u8>> {
 }
 
 fn now_ms() -> u64 {
-    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
+    u64::try_from(arkret_canonical::Timestamp::now().as_millisecond()).unwrap_or_default()
 }
 
 /// A fresh RFC 9562 UUIDv7 in its hyphenated text form.

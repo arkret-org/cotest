@@ -272,7 +272,6 @@ mod tests {
     use arkret_canonical::base64url::base64url_encode;
     use arkret_identifiers::Hash;
     use arkret_signatures::proof::sign_ed25519_detached_jws;
-    use chrono::{TimeZone, Utc};
     use ed25519_dalek::SigningKey;
 
     use super::*;
@@ -308,7 +307,8 @@ mod tests {
         let event_digest = Hash::new(sha256_prefixed(&canonical)).unwrap();
         let mut proof = ProducerEventProof {
             verification_method: crate::fixture_did_url("did:web:alice.example#device"),
-            created_at: Utc.with_ymd_and_hms(2026, 5, 2, 0, 0, 0).unwrap(),
+            created_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 5, 2, 0, 0, 0)
+                .unwrap(),
             domain: None,
             audience: None,
             proof_purpose: None,

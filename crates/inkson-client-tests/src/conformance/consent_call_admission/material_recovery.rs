@@ -127,7 +127,12 @@ pub(super) async fn run(
         holder.device.clone(),
     );
     let received = garth::signal::SignalReceiver::new()
-        .receive(&envelope, &authority, &decryptor, chrono::Utc::now())
+        .receive(
+            &envelope,
+            &authority,
+            &decryptor,
+            arkret_canonical::Timestamp::now(),
+        )
         .await?;
     drop(rail);
     let read = "/_arkret/self/consents/current";
@@ -152,7 +157,12 @@ pub(super) async fn run(
     ensure!(sender.client.sdk().call_invitation_send(&fresh).await? == opaque);
     let (envelope, authority) = next_exact_frame(&mut rail, &fresh.envelope).await?;
     let received = garth::signal::SignalReceiver::new()
-        .receive(&envelope, &authority, &decryptor, chrono::Utc::now())
+        .receive(
+            &envelope,
+            &authority,
+            &decryptor,
+            arkret_canonical::Timestamp::now(),
+        )
         .await?;
     ensure!(
         inkson::conformance::observe_native_call_projection(&consumer, received).await? == 1,

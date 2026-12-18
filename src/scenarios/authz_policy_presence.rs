@@ -52,7 +52,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
     // high-risk Realm admin grant may be indefinite, while the broadcast
     // action's registry entry requires a finite global grant lifetime for
     // every subject.
-    let issued_at = chrono::Utc::now();
+    let issued_at = arkret_canonical::Timestamp::now();
     let mut broadcast_grant = serde_json::json!({
         "schema": "ak.schema.capability.v1",
         "realm_id": realm_id,
@@ -74,7 +74,7 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
             "authority_event_id": RealmId::new(realm_id.clone())?.event_id(),
             "authority_generation":"0"
         }],
-        "issued_at": issued_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        "issued_at": issued_at.utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
     });
     let missing_expiry = alice
         .author_event(
@@ -97,8 +97,8 @@ pub async fn authz_grant_lifecycle_and_audit_work() -> Result<()> {
         .push(serde_json::json!({
             "constraint_kind":"temporal",
             "effect":"allow",
-            "expires_at": (issued_at + chrono::Duration::days(1))
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            "expires_at": (issued_at + jiff::SignedDuration::from_hours((1) * 24))
+                .utc_datetime().strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
         }));
     let broadcast = alice
         .submit_event(

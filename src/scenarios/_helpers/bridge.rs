@@ -44,7 +44,7 @@ struct CoauthGrantBinding {
     cnf_jkt: String,
     session_public_key: String,
     revoked: bool,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: arkret_canonical::Timestamp,
 }
 
 /// The closed holder of one recorded grant: a human device with its accepted
@@ -138,7 +138,7 @@ impl MockCoauthGrantLedger {
             .find(|binding| binding.session_grant.as_str() == credential)
             .context("own Station credential has no issuer record")?;
         let metadata = &binding.metadata;
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         anyhow::ensure!(
             !binding.revoked && metadata.not_before <= now && now < metadata.expires_at,
             "own Station issuer record is revoked or expired"
@@ -304,7 +304,7 @@ impl MockCoauthIntrospectionServer {
         device_id: &str,
         authorization_event_id: &str,
         holder_key: &ed25519_dalek::VerifyingKey,
-        expires_at: chrono::DateTime<chrono::Utc>,
+        expires_at: arkret_canonical::Timestamp,
     ) -> Result<()> {
         self.record_with_expiry(
             session_grant,
@@ -459,7 +459,7 @@ impl MockCoauthIntrospectionServer {
         subject: &str,
         holder: CoauthGrantHolder,
         holder_key: &ed25519_dalek::VerifyingKey,
-        expires_at: Option<chrono::DateTime<chrono::Utc>>,
+        expires_at: Option<arkret_canonical::Timestamp>,
     ) -> Result<()> {
         arkret_wire::SessionGrantSecret::new(session_grant.to_owned())?;
         let jwk = arkret_signatures::JsonWebKey::from_ed25519_verifying_key(holder_key);
@@ -526,9 +526,10 @@ impl MockCoauthIntrospectionServer {
             // Rebinding never extends the original lifetime or clears revocation.
             return Ok(());
         }
-        let recorded_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let recorded_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let expires_at = arkret_canonical::normalize_timestamp_canonical(
-            expires_at.unwrap_or(recorded_at + chrono::Duration::minutes(10)),
+            expires_at.unwrap_or(recorded_at + jiff::SignedDuration::from_mins(10)),
         );
         anyhow::ensure!(
             expires_at > recorded_at,
@@ -733,9 +734,9 @@ async fn coauth_revoke(req: &mut Request, depot: &mut Depot, res: &mut Response)
             method: "POST",
             htu: &htu,
             access_token: Some(&token),
-            now: chrono::Utc::now(),
-            max_age: chrono::Duration::seconds(300),
-            max_future_skew: chrono::Duration::seconds(30),
+            now: arkret_canonical::Timestamp::now(),
+            max_age: jiff::SignedDuration::from_secs(300),
+            max_future_skew: jiff::SignedDuration::from_secs(30),
             expected_nonce: None,
         },
     );
@@ -774,7 +775,7 @@ fn verify_approval_holder(
 ) -> anyhow::Result<(
     CoauthGrantBinding,
     PolicyApprovalSource,
-    chrono::DateTime<chrono::Utc>,
+    arkret_canonical::Timestamp,
 )> {
     let state = depot
         .get_typed::<CoauthIntrospectionState>()
@@ -789,7 +790,7 @@ fn verify_approval_holder(
         .strip_prefix("DPoP ")
         .context("DPoP grant required")?;
     let htu = format!("http://{}{}", header("host")?, req.uri().path());
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let verified = arkret_signatures::dpop::verify_dpop_proof(
         &arkret_signatures::dpop::DpopVerificationRequest {
             proof_jwt: header("dpop")?,
@@ -797,8 +798,8 @@ fn verify_approval_holder(
             htu: &htu,
             access_token: Some(token),
             now,
-            max_age: chrono::Duration::seconds(300),
-            max_future_skew: chrono::Duration::seconds(30),
+            max_age: jiff::SignedDuration::from_secs(300),
+            max_future_skew: jiff::SignedDuration::from_secs(30),
             expected_nonce: None,
         },
     )?;
@@ -860,7 +861,7 @@ async fn mock_security_rotation_approval(req: &mut Request, depot: &mut Depot, r
             purpose: target.purpose(),
             execution_window_expires_at: target.execution_window_expires_at(),
             issued_at: now,
-            expires_at: (now + chrono::Duration::seconds(100)).min(binding.expires_at),
+            expires_at: (now + jiff::SignedDuration::from_secs(100)).min(binding.expires_at),
             verification_method: source.verification_method,
             signature: arkret_wire::Base64UrlString::new("A".repeat(86))
                 .map_err(anyhow::Error::msg)?,
@@ -912,7 +913,7 @@ async fn mock_recovery_policy_approval(req: &mut Request, depot: &mut Depot, res
             holder_jkt: binding.cnf_jkt,
             target,
             issued_at: now,
-            expires_at: (now + chrono::Duration::seconds(100)).min(binding.expires_at),
+            expires_at: (now + jiff::SignedDuration::from_secs(100)).min(binding.expires_at),
         };
         let issuer_key = ed25519_dalek::SigningKey::from_bytes(
             &crate::scenarios::identity_test_support::HARNESS_ACCOUNT_AUTHORITY_KEY_SEED,
@@ -1012,7 +1013,7 @@ async fn coauth_introspect(req: &mut Request, depot: &mut Depot, res: &mut Respo
         )));
         return;
     }
-    if chrono::Utc::now() >= binding.metadata.expires_at {
+    if arkret_canonical::Timestamp::now() >= binding.metadata.expires_at {
         res.render(Json(inactive_grant_response(
             SessionGrantAdminIntrospectionStatus::Expired,
         )));
@@ -1056,8 +1057,8 @@ fn fixture_grant_metadata(
     holder: &CoauthGrantHolder,
     public_key: &str,
     cnf_jkt: &str,
-    recorded_at: chrono::DateTime<chrono::Utc>,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    recorded_at: arkret_canonical::Timestamp,
+    expires_at: arkret_canonical::Timestamp,
 ) -> Result<SessionGrantMetadata> {
     let principal_id = coordinates.account_id.principal_id.clone();
     let (device_id, mut scopes, credential_class, holder_binding, device_binding, scope_details) =
@@ -1202,7 +1203,7 @@ mod opaque_grant_tests {
         let secret = credential();
         let key = ed25519_dalek::SigningKey::from_bytes(&[0x52; 32]);
         let expiry = arkret_canonical::normalize_timestamp_canonical(
-            chrono::Utc::now() + chrono::Duration::minutes(2),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(2),
         );
         issuer.bind_founding_device_grant_until(
             &secret,
@@ -1238,7 +1239,7 @@ mod opaque_grant_tests {
                     DEVICE,
                     &authorization(0x62),
                     &key.verifying_key(),
-                    expiry + chrono::Duration::seconds(1),
+                    expiry + jiff::SignedDuration::from_secs(1),
                 )
                 .is_err()
         );
@@ -1328,7 +1329,7 @@ mod opaque_grant_tests {
         let secret = credential();
         let key = ed25519_dalek::SigningKey::from_bytes(&[0x52; 32]);
         let expiry = arkret_canonical::normalize_timestamp_canonical(
-            chrono::Utc::now() + chrono::Duration::seconds(1),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(1),
         );
         issuer.bind_founding_device_grant_until(
             &secret,
@@ -1339,10 +1340,10 @@ mod opaque_grant_tests {
             expiry,
         )?;
         let original = issuer.bindings.lock().expect("fixture ledger")[0].clone();
-        let remaining = expiry
-            .signed_duration_since(chrono::Utc::now())
-            .to_std()
-            .unwrap_or_default();
+        let remaining = std::time::Duration::try_from(
+            expiry.duration_since(arkret_canonical::Timestamp::now()),
+        )
+        .unwrap_or_default();
         tokio::time::sleep(remaining + std::time::Duration::from_millis(20)).await;
         anyhow::ensure!(
             issuer
@@ -1385,7 +1386,11 @@ mod opaque_independent_issuer_tests {
                 device_id: Some("ak:device:01904100-0000-7000-8000-0000000000a1".parse()?),
                 grant_ref: arkret_wire::SessionGrantRef::new(
                     "ak:did_core:web:coauth.cotest.local".parse()?,
-                    SessionGrantId::new_v7_at(chrono::Utc::now().timestamp_millis().try_into()?),
+                    SessionGrantId::new_v7_at(
+                        arkret_canonical::Timestamp::now()
+                            .as_millisecond()
+                            .try_into()?,
+                    ),
                 ),
             },
         )?;

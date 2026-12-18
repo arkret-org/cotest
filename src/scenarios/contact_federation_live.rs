@@ -391,7 +391,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
         &request,
         &frozen,
         arkret_canonical::DigestSuite::Sha256,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
         &histories,
     )?;
     let PeerContactSubmitResponseBody::Control(
@@ -472,7 +472,7 @@ async fn exercise_native_scope_aba_and_frozen_current(
             &request,
             &tampered,
             arkret_canonical::DigestSuite::Sha256,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             &histories
         )
         .is_err(),
@@ -795,7 +795,7 @@ pub async fn old_and_new_contact_signatures_survive_cold_peer_restart() -> Resul
     let version_created_at = history[1]["versionTime"]
         .as_str()
         .context("rotation omitted versionTime")?
-        .parse::<chrono::DateTime<chrono::Utc>>()?;
+        .parse::<arkret_canonical::Timestamp>()?;
     group.server_mut(1).restart_external_process().await?;
     wait_contact(&bob, &alice_actor, ContactState::Accepted).await?;
 
@@ -1246,7 +1246,7 @@ pub async fn current_recovery_and_long_history(cross_station: bool) -> Result<()
             }
         }
         ensure!(
-            chrono::Utc::now() < locator.expires_at,
+            arkret_canonical::Timestamp::now() < locator.expires_at,
             "fixture locator expired before live round {round}"
         );
         if !cross_station && round == 0 {

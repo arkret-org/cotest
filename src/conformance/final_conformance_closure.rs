@@ -640,21 +640,21 @@ fn evaluate_calendar_occurrence(occurrence: &Value, timezone: &str) -> Result<Va
         let date = local_start
             .get(..10)
             .ok_or_else(|| anyhow!("all-day local_start must include local date"))?;
-        let parsed = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        let parsed = jiff::civil::Date::strptime("%Y-%m-%d", date)
             .map_err(|error| anyhow!("all-day local_start invalid: {error}"))?;
-        let next = parsed + chrono::Duration::days(1);
+        let next = parsed + jiff::SignedDuration::from_hours((1) * 24);
         (
             date.to_owned(),
-            next.format("%Y-%m-%d").to_string(),
+            next.strftime("%Y-%m-%d").to_string(),
             date.to_owned(),
         )
     } else {
-        let start = chrono::NaiveDateTime::parse_from_str(local_start, "%Y-%m-%dT%H:%M:%S")
+        let start = jiff::civil::DateTime::strptime("%Y-%m-%dT%H:%M:%S", local_start)
             .map_err(|error| anyhow!("non-all-day local_start invalid: {error}"))?;
-        let end = start + chrono::Duration::hours(1);
+        let end = start + jiff::SignedDuration::from_hours(1);
         (
             local_start.to_owned(),
-            end.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            end.strftime("%Y-%m-%dT%H:%M:%S").to_string(),
             format!("{local_start}[{timezone}]"),
         )
     };
@@ -1654,8 +1654,8 @@ fn sign_and_verify_device_revision(
     signer_method: &DidUrl,
     expected_device_key: &PublicKeyMaterial,
 ) -> Result<bool> {
-    let created_at = "2026-12-12T02:00:00.000Z".parse::<chrono::DateTime<chrono::Utc>>()?
-        + chrono::Duration::seconds(i64::try_from(pos)?);
+    let created_at = "2026-12-12T02:00:00.000Z".parse::<arkret_canonical::Timestamp>()?
+        + jiff::SignedDuration::from_secs(i64::try_from(pos)?);
     let actor_core = arkret_identifiers::project_did_to_core_id(signer_did)?;
     let raw = arkret_wire::test_support::raw_event_at(
         EventKind::MessageRevise.as_str(),
@@ -1880,8 +1880,8 @@ fn run_independent_comparison_and_one_introduction_case(case: &Value) -> Result<
         match &block.verification {
             ContactVerification::Request(request) => {
                 request.validate_at(
-                    request.expires_at - chrono::Duration::minutes(3),
-                    request.expires_at - chrono::Duration::seconds(10),
+                    request.expires_at - jiff::SignedDuration::from_mins(3),
+                    request.expires_at - jiff::SignedDuration::from_secs(10),
                 )?;
             }
             ContactVerification::Introduction(proof) => {

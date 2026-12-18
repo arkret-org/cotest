@@ -12,7 +12,7 @@ fn proof(server: &ArkretServer, method: &arkret_wire::DidUrl) -> Result<PayloadP
     Ok(serde_json::from_value(
         json!({"kind":"detached_jws", "verification_method":method,
         "payload_digest":format!("sha256:{}", "0".repeat(64)),
-        "created_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now()),
+        "created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         "domain":server.trust_domain(),"audience":server.service_id(),"jws":"pending"}),
     )?)
 }
@@ -386,10 +386,7 @@ pub(super) async fn run(
         arkret_models_kernel::events_payloads::consent::ConsentPermission {
             consent_scope: arkret_wire::ConsentScope::VoiceCall,
             not_before: None,
-            expires_at: Some(
-                chrono::DateTime::parse_from_rfc3339("2020-01-01T00:00:00.000Z")?
-                    .with_timezone(&chrono::Utc),
-            ),
+            expires_at: Some("2020-01-01T00:00:00.000Z".parse::<arkret_canonical::Timestamp>()?),
             constraints: Some(vec![]),
             evidence_ref: None,
             reason: Some("second explicit correlation".into()),
@@ -526,7 +523,7 @@ pub(super) async fn run(
         &RealmId::new(realm.to_owned())?,
         group.as_str(),
         [218; 16],
-        chrono::Duration::minutes(5),
+        jiff::SignedDuration::from_mins(5),
     )?;
     native.required_capabilities =
         vec![arkret_wire::NonEmptyString::new("mimi.content.v1").map_err(anyhow::Error::msg)?];
@@ -742,7 +739,11 @@ async fn revoke_expired_voice(
         "consent_scope":"voice_call","expires_at":"2020-01-01T00:00:00.000Z",
         "constraints":[],"evidence_ref":"cotest_expired_voice","reason":""
     }))?;
-    ensure!(expired.expires_at.is_some_and(|at| at < chrono::Utc::now()));
+    ensure!(
+        expired
+            .expires_at
+            .is_some_and(|at| at < arkret_canonical::Timestamp::now())
+    );
     let mut with_expired = original_permissions.clone();
     with_expired.push(expired);
     with_expired.sort_by_key(|permission| permission.consent_scope);

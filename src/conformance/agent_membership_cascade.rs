@@ -9,7 +9,7 @@ use arkret_models_kernel::governance::agent_membership_cascade::{
 };
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{AccountId, DidCoreId, EventId, Hash, RealmId};
-use chrono::{Duration, TimeZone as _, Utc};
+use jiff::SignedDuration;
 
 use super::load_fixture_value;
 
@@ -144,9 +144,7 @@ fn validate_effective_membership_and_generation_fence(
 fn validate_cleanup_intent_digest_and_states(
     binding: &AgentControllerMembershipBinding,
 ) -> Result<()> {
-    let accepted_at = Utc
-        .with_ymd_and_hms(2026, 8, 15, 0, 0, 0)
-        .single()
+    let accepted_at = arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 15, 0, 0, 0)
         .context("fixed Agent cascade timestamp")?;
     let terminal_event_id = binding
         .controller_terminal_event_ref
@@ -171,7 +169,7 @@ fn validate_cleanup_intent_digest_and_states(
         ))],
         cleanup_intent_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
         accepted_at,
-        cleanup_due_at: accepted_at + Duration::hours(1),
+        cleanup_due_at: accepted_at + SignedDuration::from_hours(1),
         completed_at: None,
         agent_transition_event_ids: None,
     };
@@ -193,8 +191,10 @@ fn validate_cleanup_intent_digest_and_states(
         "same intent digest must not name changed canonical content"
     );
 
-    if record.cleanup_status(accepted_at + Duration::minutes(30)) != AgentCleanupStatus::Pending
-        || record.cleanup_status(accepted_at + Duration::hours(2)) != AgentCleanupStatus::Overdue
+    if record.cleanup_status(accepted_at + SignedDuration::from_mins(30))
+        != AgentCleanupStatus::Pending
+        || record.cleanup_status(accepted_at + SignedDuration::from_hours(2))
+            != AgentCleanupStatus::Overdue
     {
         bail!("Agent cleanup status is not derived from its deadline");
     }

@@ -24,8 +24,8 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_canonical::DigestSuite;
 use arkret_canonical::canonical::unsigned_value;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_identity::{
     RealmAuthorityChainError, RealmAuthorityFreshness, RealmAuthorityKeyMap,
     VerifiedRealmAuthority, W3cDidDocument, build_authenticated_did_web_service_resolution,
@@ -45,8 +45,8 @@ use arkret_wire::{
     RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef, StreamCommit,
     StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use super::authority_forward_producer_device_evidence::{sign, verify_producer_proof};
@@ -346,7 +346,7 @@ impl Receiver {
 // ---------------------------------------------------------------------------
 
 struct World {
-    start: DateTime<Utc>,
+    start: Timestamp,
     realm_id: RealmId,
     key_a: SigningKey,
     key_b: SigningKey,
@@ -359,7 +359,7 @@ struct World {
 
 impl World {
     fn new() -> Result<Self> {
-        let start = DateTime::parse_from_rfc3339(CHAIN_START)?.to_utc();
+        let start = CHAIN_START.parse::<arkret_canonical::Timestamp>()?;
         let key_a = SigningKey::from_bytes(&STATION_A_SEED);
         let key_b = SigningKey::from_bytes(&STATION_B_SEED);
         let founder = ActorId::service(core_id(STATION_A)?);
@@ -421,11 +421,11 @@ impl World {
                     expected_realm_stream_commit_id: genesis_commit.commit_id.clone(),
                     new_governance_station_id: core_id(STATION_B)?,
                 })?,
-                start + Duration::seconds(1),
+                start + SignedDuration::from_secs(1),
             )?,
             &format!("{STATION_A}#realm-authority"),
             STATION_A_SEED,
-            start + Duration::seconds(1),
+            start + SignedDuration::from_secs(1),
         )?;
         let change_commit = seal_commit(
             StreamCommit {
@@ -438,7 +438,7 @@ impl World {
                 authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
                     genesis_event.event_id.clone(),
                 ),
-                committed_at: start + Duration::seconds(1),
+                committed_at: start + SignedDuration::from_secs(1),
                 producer_signer_fact_digest: None,
                 signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
             },
@@ -481,7 +481,7 @@ impl World {
             last_handoff_ref: Some(handoff.handoff_id.clone()),
             realm_stream_head: head.clone(),
             nonce: b64u(NONCE.to_owned())?,
-            expires_at: start + Duration::minutes(10),
+            expires_at: start + SignedDuration::from_mins(10),
             signature: placeholder_signature(
                 DetachedSignatureContext::RealmAuthorityCurrentAssertion,
             )?,
@@ -490,7 +490,7 @@ impl World {
             &unsigned_value(&assertion, &["signature"])?,
             DetachedSignatureContext::RealmAuthorityCurrentAssertion,
             method(STATION_B)?,
-            start + Duration::seconds(2),
+            start + SignedDuration::from_secs(2),
             &key_b,
         )?;
         let handoff_id = handoff.handoff_id.clone();
@@ -527,8 +527,8 @@ impl World {
         })
     }
 
-    fn now(&self) -> DateTime<Utc> {
-        self.start + Duration::seconds(30)
+    fn now(&self) -> Timestamp {
+        self.start + SignedDuration::from_secs(30)
     }
 
     /// A fresh receiver: it verified the authority chain itself and has
@@ -566,7 +566,7 @@ impl World {
         seed: [u8; 32],
         payload: Value,
     ) -> Result<Event> {
-        let created_at = self.start + Duration::seconds(10);
+        let created_at = self.start + SignedDuration::from_secs(10);
         let event = arkret_wire::test_support::raw_event_for_actor_at(
             kind,
             ScopeRef::Realm {
@@ -644,7 +644,7 @@ impl World {
                 event_ref: event.event_id.clone(),
                 governance_generation: 1,
                 authority_ref: StreamCommitAuthorityRef::Handoff(self.handoff_id.clone()),
-                committed_at: self.start + Duration::seconds(11),
+                committed_at: self.start + SignedDuration::from_secs(11),
                 producer_signer_fact_digest: None,
                 signature: placeholder_signature(DetachedSignatureContext::StreamCommit)?,
             },
@@ -728,7 +728,7 @@ fn execute_variant(world: &World, name: &str) -> Result<Value> {
         "proof_event_digest_mismatch" => {
             let mut event = world.foreign_message()?;
             let proof = event.producer_proof.as_mut().context("producer proof")?;
-            proof.created_at += chrono::Duration::seconds(1);
+            proof.created_at += jiff::SignedDuration::from_secs(1);
             let commit = world.governance_commit(&event)?;
             replicate(world, &event, &commit)
         }
@@ -861,7 +861,7 @@ fn hash(byte: char) -> Result<Hash> {
 fn placeholder_signature(_context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {
     Ok(DetachedObjectSignature {
         verification_method: method(STATION_A)?,
-        created_at: DateTime::parse_from_rfc3339(CHAIN_START)?.to_utc(),
+        created_at: CHAIN_START.parse::<arkret_canonical::Timestamp>()?,
         signature: b64u("A".repeat(86))?,
     })
 }
@@ -911,7 +911,7 @@ fn seal_handoff(
             "new_authority_acceptance_signature",
         ],
     )?;
-    let at = DateTime::parse_from_rfc3339(CHAIN_START)?.to_utc() + Duration::seconds(1);
+    let at = CHAIN_START.parse::<arkret_canonical::Timestamp>()? + SignedDuration::from_secs(1);
     handoff.old_authority_signature = sign_detached_object(
         &unsigned,
         DetachedSignatureContext::RealmAuthorityHandoffOld,
@@ -933,7 +933,7 @@ fn seal_handoff(
 fn route_record(
     did: &str,
     key: &SigningKey,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<arkret_wire::AuthenticatedServiceResolution> {
     let multibase =
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());

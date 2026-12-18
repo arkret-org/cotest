@@ -725,7 +725,7 @@ pub async fn grant_realm_actions(
             authority_event_ref: realm.event_id(),
             authority_generation: 0,
         }],
-        issued_at: chrono::Utc::now(),
+        issued_at: arkret_canonical::Timestamp::now(),
     };
     let payload =
         arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload { grant };
@@ -1653,7 +1653,7 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     let nonce = arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
         sha2::Sha256::digest(format!(
             "poll:{realm}:{}",
-            chrono::Utc::now().timestamp_nanos_opt().unwrap()
+            arkret_canonical::Timestamp::now().as_nanosecond()
         ))
         .as_slice(),
     ))
@@ -1665,7 +1665,8 @@ pub async fn run_plaintext_poll_revision_live() -> Result<()> {
     let http = alice.sdk();
     let authority = garth::AuthorityClient::new(http.clone());
     let bundle = authority.resolve_authority(&request).await?;
-    let freshness = arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), nonce);
+    let freshness =
+        arkret_identity::RealmAuthorityFreshness::new(arkret_canonical::Timestamp::now(), nonce);
     let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
     let mut replica = garth::RealmReplica::new(request.realm_id.clone());
     replica.install_verified_authority(&request, bundle.clone(), &freshness, &keys)?;

@@ -34,7 +34,7 @@ pub(super) async fn binding(
         "the real Station issuer was relabeled"
     );
     ensure!(
-        binding.is_reusable_at(chrono::Utc::now()),
+        binding.is_reusable_at(arkret_canonical::Timestamp::now()),
         "the real issuer binding is stale"
     );
     Ok(binding)
@@ -47,7 +47,8 @@ async fn verify_inner(
     binding: &arkret_models_identity::MediaServiceBindingResponseBody,
 ) -> Result<()> {
     ensure!(
-        binding.scope_ref == request.scope_ref && binding.is_reusable_at(chrono::Utc::now()),
+        binding.scope_ref == request.scope_ref
+            && binding.is_reusable_at(arkret_canonical::Timestamp::now()),
         "media binding does not cover the token cut"
     );
     let mut anchors = arkret_signatures::media::MediaServiceAnchors::new([(
@@ -67,7 +68,7 @@ async fn verify_inner(
         request,
         outcome,
         &anchors,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let mut public = outcome.clone();
     public.participant_binding.signature = arkret_canonical::base64url_encode([0u8; 64]);
@@ -76,7 +77,7 @@ async fn verify_inner(
             request,
             &public,
             &anchors,
-            chrono::Utc::now()
+            arkret_canonical::Timestamp::now()
         )
         .is_err(),
         "SDK accepted changed complete participant binding signature"

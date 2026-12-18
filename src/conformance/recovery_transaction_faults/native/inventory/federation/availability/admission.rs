@@ -8,7 +8,7 @@ use arkret_wire::{
     MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner,
     ProtocolSignature, RequestId, StreamCommit,
 };
-use chrono::{Duration, Utc};
+use jiff::SignedDuration;
 
 use super::*;
 use crate::scenarios::mls_lifecycle_live as lifecycle;
@@ -67,7 +67,7 @@ pub(super) async fn join(
         target,
         base,
         realm,
-        Duration::minutes(5),
+        SignedDuration::from_mins(5),
     )
     .await?;
     admit(
@@ -89,13 +89,13 @@ async fn reserve_self_join(
     target: &Member,
     base: &MlsGroupValue,
     realm: &RealmId,
-    lifetime: Duration,
+    lifetime: SignedDuration,
 ) -> Result<PreparedAdmission> {
     human::prepare_join(
         &target.client,
         realm.as_str(),
         governor,
-        RequestId::new_v7_at(Utc::now().timestamp_millis() as u64).as_str(),
+        RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64).as_str(),
         RealmJoinIntent::MemberJoin,
     )
     .await?;
@@ -159,7 +159,7 @@ pub(super) async fn reserve(
         author,
         base,
         event,
-        Duration::minutes(5),
+        SignedDuration::from_mins(5),
     )
     .await
 }
@@ -173,14 +173,14 @@ async fn reserve_for(
     author: &Member,
     base: &MlsGroupValue,
     event: Event,
-    lifetime: Duration,
+    lifetime: SignedDuration,
 ) -> Result<PreparedAdmission> {
     ensure!(event.actor_id == author.actor);
     let realm = &event.require_realm_id()?;
     let head = lifecycle::accepted_full_view(&committer.client, &base.current_mls_commit_event_ref)
         .await?
         .commit;
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let id = uuid::Uuid::parse_str(&lifecycle::fresh_uuid_v7())?;
     let mut r = MlsJoinReservation {
         admission_id: id.to_string(),
@@ -331,7 +331,13 @@ async fn reserve_for(
         master,
     };
     let store = executor_custody.reopen()?;
-    let executor_ack = executor.import(&store, &submit, &history, &author_key, Utc::now())?;
+    let executor_ack = executor.import(
+        &store,
+        &submit,
+        &history,
+        &author_key,
+        arkret_canonical::Timestamp::now(),
+    )?;
     drop(store);
     let reopened = executor_custody.reopen()?;
     let recovered = executor
@@ -451,7 +457,7 @@ pub(crate) async fn reserved_remote_claim(
     requester: &Member,
     recipient: &Member,
     base: &MlsGroupValue,
-    lifetime: Duration,
+    lifetime: SignedDuration,
 ) -> Result<ReservedRemoteClaim> {
     let admission = join(
         (source, source),
@@ -485,7 +491,7 @@ fn signed_claim_request(
     station: &ArkretServer,
     a: &Admission,
     join: &arkret_wire::StreamCommitId,
-    lifetime: Duration,
+    lifetime: SignedDuration,
 ) -> Result<KeyPackagesClaimRequestBody> {
     let r = &a.receipt.reservation;
     let mut request = lifecycle::claim_request_between_scoped(
@@ -520,7 +526,7 @@ pub(super) async fn require_former_join_refused_at_origin(
         station,
         admission,
         former_join,
-        Duration::minutes(5),
+        SignedDuration::from_mins(5),
     )?;
     let mut missing = request.clone();
     missing.target_membership_commit_id = None;
@@ -577,7 +583,7 @@ pub(super) async fn claim(
         station,
         a,
         &a.join.commit_id,
-        Duration::minutes(5),
+        SignedDuration::from_mins(5),
     )?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(270);
     let mut backoff = std::time::Duration::from_secs(61);
@@ -771,7 +777,7 @@ pub(super) async fn author_offline(
         target,
         &base,
         &realm,
-        Duration::seconds(60),
+        SignedDuration::from_secs(60),
     )
     .await?;
     let a = publish_join(&g.station, target, prepared, None).await?;
@@ -804,7 +810,8 @@ pub(super) async fn author_offline(
             .is_none(),
         "C certified failure before the closed reservation deadline"
     );
-    let wait = (r.expires_at - Utc::now()).to_std().unwrap_or_default();
+    let wait = std::time::Duration::try_from(r.expires_at - arkret_canonical::Timestamp::now())
+        .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_millis(100)).await;
     let cert = c
         .station
@@ -983,7 +990,8 @@ pub(super) async fn author_offline(
     ensure!(full.event == event && &full.commit == received);
     let mut second = unit.clone();
     let next = &mut second.event_submission.event;
-    next.created_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    next.created_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     crate::harness::refresh_typed_event_proof_with_signing_seed(next, executor.key.to_bytes())?;
     let second_id = next.event_id.clone();
     ensure!(second_id != event.event_id);

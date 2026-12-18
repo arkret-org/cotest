@@ -6,6 +6,7 @@ use anyhow::{Result, anyhow};
 use arkret::{
     DeviceId, DeviceMessageId, DeviceMessageTarget, DeviceMessagesSendRequestBody, ProtocolKind,
 };
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{
     Did, DidCoreId, EventId, Hash, MessageId, RealmId, StrandId, project_did_to_core_id,
 };
@@ -16,7 +17,6 @@ use arkret_models_kernel::governance::membership_invite::{
     InviteCreatePayload, MembershipInviteRef, MembershipPayload, MembershipPayloadState,
 };
 use arkret_wire::{AccountId, ActorId, DidUrl, Event, ScopeRef};
-use chrono::{DateTime, Utc};
 use reqwest::StatusCode;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -234,7 +234,7 @@ pub fn device_message_send_request(
     device_message_id: &str,
     kind: &str,
     content: Value,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<DeviceMessagesSendRequestBody> {
     let content = content
         .as_object()
@@ -415,7 +415,7 @@ pub(crate) fn bind_realm_bootstrap(
 pub(crate) fn ordinary_realm_bootstrap_submission(
     events: Vec<Event>,
 ) -> Result<arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission> {
-    let millis = u64::try_from(Utc::now().timestamp_millis())?;
+    let millis = u64::try_from(arkret_canonical::Timestamp::now().as_millisecond())?;
     let sequence = NEXT_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let key = format!(
         "{:08x}-{:04x}-7000-8000-{:012x}",
@@ -699,7 +699,7 @@ pub fn event_envelope_with_signing_seed_and_verification_method(
 }
 
 /// Use a monotonic fixture clock to keep independently authored content IDs distinct.
-fn harness_event_created_at() -> DateTime<Utc> {
+fn harness_event_created_at() -> Timestamp {
     static CLOCK: std::sync::LazyLock<arkret_test_kit::FixtureClock> =
         std::sync::LazyLock::new(|| Box::new(arkret_test_kit::monotonic_floor_clock()));
     CLOCK()
@@ -722,8 +722,8 @@ pub(crate) fn event_envelope_with_signing_identity(
             .get("created_at")
             .and_then(Value::as_str)
             .filter(|value| arkret_canonical::validate_timestamp_canonical(value).is_ok())
-            .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-            .map(|value| value.with_timezone(&Utc))
+            .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok())
+            .map(|value| value)
             .unwrap_or_else(harness_event_created_at)
     } else {
         harness_event_created_at()
@@ -847,7 +847,7 @@ pub fn invite_create_payload(
     invitee: &str,
     account_station_id: &str,
     introduction_evidence_digest: impl Into<String>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<Value> {
     let invitee_did =
         Did::new(invitee.to_owned()).map_err(|err| anyhow!("invalid invitee DID: {err}"))?;

@@ -93,7 +93,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
     );
     let mut wrong_expiry = key_state.clone();
     wrong_expiry.active_authorizations[0].expires_at =
-        Some(Utc::now() + chrono::Duration::hours(1));
+        Some(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1));
     ensure!(
         wrong_expiry.validate_signer_evidence_delivery().is_err(),
         "Agent current source did not bind the active authorization expiry"

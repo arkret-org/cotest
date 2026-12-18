@@ -38,7 +38,7 @@ use arkret_wire::{
     ActorId, EventKind, InviteId, ReadableFloorReason, RealmId, StreamRef, StreamScanDirection,
     StreamScanRequestBody, StreamScanResponseBody,
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::SignedDuration as ChronoDuration;
 use reqwest::StatusCode;
 use serde_json::Value;
 
@@ -248,7 +248,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
                 &bob.actor,
                 bob.service_id(),
                 format!("sha256:{}", "d".repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await
@@ -591,7 +591,7 @@ pub async fn cross_station_invite_join_run() -> Result<()> {
                 &carol.actor,
                 carol.service_id(),
                 format!("sha256:{}", "c".repeat(64)),
-                Utc::now() + ChronoDuration::days(7),
+                arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 7),
             )?,
         )
         .await?;

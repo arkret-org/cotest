@@ -13,7 +13,6 @@ use arkret_wire::{
     ProtocolSignature,
 };
 use base64::Engine as _;
-use chrono::Utc;
 use ed25519_dalek::SigningKey;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -54,7 +53,7 @@ struct ReservationInput {
 
 pub fn reservation(input: Value) -> Result<Value> {
     let input: ReservationInput = serde_json::from_value(input)?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let issuer = input
         .committer
         .actor_id
@@ -85,7 +84,7 @@ pub fn reservation(input: Value) -> Result<Value> {
         committer: input.committer,
         issuer_station_id: issuer,
         issued_at: now,
-        expires_at: now + chrono::Duration::minutes(5),
+        expires_at: now + jiff::SignedDuration::from_mins(5),
         signature: placeholder,
         post_join_claim_max_count: Some(1),
     };
@@ -139,7 +138,7 @@ struct DelegationInput {
 pub fn delegation(input: Value) -> Result<Value> {
     let input: DelegationInput = serde_json::from_value(input)?;
     arkret::verify_mls_join_receipt_signature(&input.receipt, &input.issuer)?;
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let r = &input.receipt.reservation;
     r.verify_member_event(&input.event)?;
     let executor = r.committer.clone();

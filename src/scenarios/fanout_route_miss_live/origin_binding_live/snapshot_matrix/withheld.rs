@@ -42,8 +42,8 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
         &redaction,
     )
     .await?;
-    let expired_at = messages[0].1.committed_at + chrono::Duration::seconds(1);
-    while chrono::Utc::now() < expired_at {
+    let expired_at = messages[0].1.committed_at + jiff::SignedDuration::from_secs(1);
+    while arkret_canonical::Timestamp::now() < expired_at {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let record = RetentionTombstoneRecord {
@@ -52,7 +52,7 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
         reason: "retention_policy.ttl".into(),
         policy_ttl_seconds: 1,
         expired_at,
-        tombstoned_at: chrono::Utc::now(),
+        tombstoned_at: arkret_canonical::Timestamp::now(),
         sealed: true,
     };
     // Each serving replica applies its local retention decision. Exercise

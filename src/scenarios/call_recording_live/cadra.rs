@@ -371,7 +371,9 @@ async fn run_owned() -> Result<()> {
         capture_metadata: RecordingStartMetadata {
             key_ref: Some(key_ref.clone()),
             retention: CallRecordingRetention {
-                retention_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+                retention_expires_at: Some(
+                    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+                ),
                 deletion_trigger: None,
                 audit_lock: None,
                 consent_confirmed: Some(true),
@@ -480,7 +482,7 @@ async fn run_owned() -> Result<()> {
             media_service_id: source.clone(),
         },
     };
-    let deadline = start.commit.committed_at + chrono::Duration::seconds(30);
+    let deadline = start.commit.committed_at + jiff::SignedDuration::from_secs(30);
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm.clone(),
     };
@@ -517,7 +519,7 @@ async fn run_owned() -> Result<()> {
                 && lease["cut"] == json!(start.commit.commit_id)
                 && lease["service"] == json!(source)
                 && lease["until"].as_i64().is_some_and(
-                    |at| at <= deadline.timestamp() && at > chrono::Utc::now().timestamp()
+                    |at| at <= deadline.as_second() && at > arkret_canonical::Timestamp::now().as_second()
                 ),
             "governor refused the admitted recording lease"
         );
@@ -645,7 +647,7 @@ async fn run_owned() -> Result<()> {
                 ensure!(
                     active
                         && mls_current(live.value()?, &scope)? == value
-                        && chrono::Utc::now() < deadline
+                        && arkret_canonical::Timestamp::now() < deadline
                 );
                 writeln!(control, "allow {seq}")?;
             }
@@ -730,7 +732,7 @@ async fn run_owned() -> Result<()> {
     ensure!(audio.status.success() && audio.stdout.starts_with(b"OggS"));
     {
         let secret = arkret_mls::derive_rtc_recording_key(&group, &context)?;
-        ensure!(secret.len() == 32 && chrono::Utc::now() < deadline);
+        ensure!(secret.len() == 32 && arkret_canonical::Timestamp::now() < deadline);
         writeln!(
             pipe,
             "{}",
@@ -903,7 +905,7 @@ async fn run_owned() -> Result<()> {
         drop(signed);
         eprintln!("Independent Ready producer proof verified");
         let policy = serde_json::to_vec(
-            &json!({"host":host.service_id(),"governor":station.service_id(),"producer":source,"realm":realm,"expires_at":chrono::Utc::now()+chrono::Duration::minutes(10)}),
+            &json!({"host":host.service_id(),"governor":station.service_id(),"producer":source,"realm":realm,"expires_at":arkret_canonical::Timestamp::now()+jiff::SignedDuration::from_mins(10)}),
         )?;
         std::fs::write(&host_policy, &policy)?;
         if phase == "publish" {
@@ -916,11 +918,13 @@ async fn run_owned() -> Result<()> {
             drop(pipe);
             ensure!(child.wait()?.success());
             if phase == "late" {
-                let limit = stop.commit.committed_at + chrono::Duration::seconds(120);
-                if let Ok(wait) = (limit - chrono::Utc::now()).to_std() {
+                let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
+                if let Ok(wait) =
+                    std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
+                {
                     tokio::time::sleep(wait).await;
                 }
-                ensure!(chrono::Utc::now() >= limit);
+                ensure!(arkret_canonical::Timestamp::now() >= limit);
                 ensure!(forward(&inbox, &event, false).await?.is_none());
                 ensure!(
                     member
@@ -1019,7 +1023,7 @@ async fn run_owned() -> Result<()> {
                     &pages,
                     [&start, &stop, &original],
                     &fetched,
-                    chrono::Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                     || Err(garth::Error::Protocol("inactive playback session".into())),
                 );
                 ensure!(
@@ -1030,7 +1034,7 @@ async fn run_owned() -> Result<()> {
                     &pages,
                     [&start, &stop, &original],
                     &fetched,
-                    chrono::Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                     || {
                         own.check_session()?;
                         Ok(zeroize::Zeroizing::new(
@@ -1068,7 +1072,8 @@ async fn run_owned() -> Result<()> {
                 ensure!(decoded.status.success() && decoded.stdout.len() == 24000);
                 eprintln!("Terminal history and decoded 12000 playback samples verified");
                 ensure!(
-                    commit.committed_at < stop.commit.committed_at + chrono::Duration::seconds(120)
+                    commit.committed_at
+                        < stop.commit.committed_at + jiff::SignedDuration::from_secs(120)
                 );
                 eprintln!("Authorized recording decrypted and matched source bytes");
                 let selected = view
@@ -1166,11 +1171,13 @@ async fn run_owned() -> Result<()> {
                 std::fs::remove_file(&governor_policy)?;
                 ensure!(forward(&inbox, &event, false).await?.is_none());
                 std::fs::write(&governor_policy, &policy)?;
-                let limit = stop.commit.committed_at + chrono::Duration::seconds(120);
-                if let Ok(wait) = (limit - chrono::Utc::now()).to_std() {
+                let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
+                if let Ok(wait) =
+                    std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
+                {
                     tokio::time::sleep(wait).await;
                 }
-                ensure!(chrono::Utc::now() >= limit);
+                ensure!(arkret_canonical::Timestamp::now() >= limit);
                 let handle = handle.context("no restart handle")?;
                 let restore = |digest: &str| -> Result<std::process::Output> {
                     Ok(
@@ -1367,7 +1374,10 @@ async fn playback(
         .context("resolve the original Station receipts at their signing coordinates")?;
     let authority = arkret_identity::verify_realm_authority_bundle(
         &bundle,
-        &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
+        &arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            request.nonce,
+        ),
         &keys,
     )?;
 
@@ -1435,7 +1445,7 @@ async fn playback(
         history,
         |_| Ok(fact),
         ciphertext,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
         |row| {
             Ok(PublicKeyMaterial::Ed25519Raw {
                 bytes: if row.commit.commit_id == ready.commit.commit_id {

@@ -263,7 +263,7 @@ async fn admit_and_consume(
             .accepted_count
             == 1
     );
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut nonce = [47u8; 16];
     if lifecycle {
         getrandom::fill(&mut nonce)
@@ -279,7 +279,7 @@ async fn admit_and_consume(
             "requester_account_id":controller.account,"intended_scope":scope,
             "mls_group_id":scope.canonical_mls_group_id()?,"claim_kind":"realm_membership",
             "required_capabilities":["ak.content.v1"],
-            "expires_at":arkret_canonical::format_timestamp_canonical(now+chrono::Duration::minutes(4)),
+            "expires_at":arkret_canonical::format_timestamp_canonical(now+jiff::SignedDuration::from_mins(4)),
             "service_binding":{"source_id":controller.account.station_id,"destination_id":agent.agent_account.station_id},
             "requester_authorization":{"kind":"device","verification_method":controller.method,
                 "requester_device_id":controller.device,"device_authorize_event_id":controller.authorize_event_id,
@@ -389,7 +389,7 @@ async fn admit_and_consume(
     )?;
     let mut welcome = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(
-            chrono::Utc::now().timestamp_millis() as u64,
+            arkret_canonical::Timestamp::now().as_millisecond() as u64,
         ),
 
         effective_scope: scope.clone(),
@@ -577,7 +577,7 @@ async fn admit_and_consume(
         mls_epoch: target_epoch,
         welcome_ref: welcome.welcome_id.clone(),
         welcome_digest: welcome.durable_receipt_digest()?,
-        durable_at: chrono::Utc::now(),
+        durable_at: arkret_canonical::Timestamp::now(),
         signature: arkret_models_crypto::KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(agent.verification_method.to_string())
                 .map_err(anyhow::Error::msg)?,

@@ -355,7 +355,7 @@ pub async fn run_agent_requested_scope_privacy_production()
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(account.clone()),
             agent.delegation.clone(),
-            Utc::now() + chrono::Duration::seconds(1),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(1),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &method,

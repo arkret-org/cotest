@@ -73,7 +73,7 @@ impl ArkretServer {
         response.validate_for_request(
             request,
             response.governance_generation,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?;
         Ok(evidence)
     }

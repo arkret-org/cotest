@@ -75,7 +75,7 @@ fn membership_outcome(
 }
 
 pub(super) async fn knock(target: &Member, governor: &ArkretServer, realm: &RealmId) -> Result<()> {
-    let request = RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
+    let request = RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
     human::prepare_join(
         &target.client,
         realm.as_str(),
@@ -200,7 +200,8 @@ impl<'a> EntryGate<'a> {
 
     async fn sign_acceptance(&self, applicant: &Member, original: Event) -> Result<Event> {
         use arkret_models_kernel::governance::membership_invite::JoinGateProof;
-        let created_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+        let created_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut claim: JoinGateProof = serde_json::from_value(json!({
             "gate_id":"member-credential","kind":"claim_required","realm_id":original.require_realm_id().expect("Realm event"),
             "applicant_actor_id":applicant.actor,"policy_digest":self.policy_digest,
@@ -303,7 +304,7 @@ async fn competing_link(
     // Isolate expiry while both the knock and the longer-lived reservation are current.
     let (secret, creation) = create_replicated_link(c, owner, realm, 62).await?;
     let expiring_link = RealmInviteLinkId::from_event_id(&creation.event_id);
-    let expires: chrono::DateTime<chrono::Utc> = serde_json::from_value(
+    let expires: arkret_canonical::Timestamp = serde_json::from_value(
         creation
             .payload
             .get("expires_at")
@@ -314,7 +315,8 @@ async fn competing_link(
     let event = links::accept_event(first, realm, &expiring_link, &secret).await?;
     let event = gate.sign_acceptance(first, event).await?;
     let expiring = admission::reserve(g, c, committer, first, first, base, event).await?;
-    let until_expiry = (expires - chrono::Utc::now()).to_std().unwrap_or_default();
+    let until_expiry = std::time::Duration::try_from(expires - arkret_canonical::Timestamp::now())
+        .unwrap_or_default();
     tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
     ensure!(submit(first, &expiring).await?.is_none());
     let database = g.owned_database_url().context("G database")?;
@@ -542,7 +544,8 @@ pub(super) async fn run(
                 json!({"value":if route == "reviewer" { "knock" } else { "knock_restricted" }}),
             )
             .await?;
-        let request = RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
+        let request =
+            RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
         let targets = [&applicant, &second];
         knock(&applicant, &g.station, &realm).await?;
         if route == "link" {

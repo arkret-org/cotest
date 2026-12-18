@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail};
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{CallId, DeviceId, DidCoreId, RealmId, StreamCommitId};
 use arkret_models_collaboration::call_signal::CallSignalPlaintext;
 use arkret_signatures::PublicKeyMaterial;
@@ -27,8 +28,8 @@ use arkret_wire::{
     AccountId, ActorId, ScopeRef, SignalClass, SignalEncryptedPayload, SignalEnvelope,
     SignalKeyRef, SignalProof,
 };
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 pub const VECTOR_ID_SIGNAL_KIND_ENUM: &str = "ak.vector.call_signal.signal_kind_enum.v1";
@@ -447,9 +448,8 @@ fn decode_call_signal_plaintext(plaintext: &Value) -> Result<CallSignalPlaintext
     serde_json::from_value(plaintext.clone()).map_err(Into::into)
 }
 
-fn sent_at() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 4, 26, 0, 0, 0)
-        .single()
+fn sent_at() -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 4, 26, 0, 0, 0)
         .expect("static fixture instant is unambiguous")
 }
 
@@ -481,7 +481,7 @@ fn signed_call_signal_envelope(
 
         signal_class,
         sent_at: sent_at(),
-        expires_at: sent_at() + Duration::seconds(ttl_seconds),
+        expires_at: sent_at() + SignedDuration::from_secs(ttl_seconds),
         encrypted_payload: SignalEncryptedPayload {
             scheme: SIGNAL_AEAD_SCHEME.to_owned(),
             key_ref: SignalKeyRef {

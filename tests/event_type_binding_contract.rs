@@ -7,7 +7,6 @@ use arkret_wire::{
     Hash, ManifestResourceLimits, ProtocolLayerKind, RealmId, RegistryContentRef, ScopeRef,
     StrandId, WireError, event_spec,
 };
-use chrono::{TimeZone as _, Utc};
 
 const REALM_ID: &str = "ak:realm:ARQRpvtCGBgQfVQzTK4_Hgbg0D0HSnc3gPCvXOQUICir";
 const ACTOR_DID: &str = "did:webvh:z6mkfixture:alice.example";
@@ -30,8 +29,8 @@ fn station() -> DidCoreId {
     DidCoreId::new("ak:did_core:web:principal.example").unwrap()
 }
 
-fn created_at() -> chrono::DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 8, 9, 1, 2, 3).single().unwrap()
+fn created_at() -> arkret_canonical::Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 9, 1, 2, 3).unwrap()
 }
 
 fn message_event() -> Event {

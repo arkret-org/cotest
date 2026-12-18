@@ -147,7 +147,7 @@ fn retain_attempt(name: &str, observations: &NativeOperationObservations) -> Res
     if let Some(directory) = std::env::var_os("COTEST_NATIVE_OPERATION_EVIDENCE_DIR") {
         let name = format!(
             "attempt-{name}-{}.json",
-            chrono::Utc::now().timestamp_millis()
+            arkret_canonical::Timestamp::now().as_millisecond()
         );
         std::fs::write(
             std::path::PathBuf::from(directory).join(name),
@@ -163,7 +163,7 @@ fn retain_diagnostic(name: &str, diagnostic: &Value) -> Result<()> {
         std::fs::write(
             std::path::PathBuf::from(directory).join(format!(
                 "diagnostic-{name}-{}.json",
-                chrono::Utc::now().timestamp_millis()
+                arkret_canonical::Timestamp::now().as_millisecond()
             )),
             serde_json::to_vec_pretty(diagnostic)?,
         )?;
@@ -365,7 +365,7 @@ fn original_exchange<'a>(
 fn native_station_resolution(
     observations: &NativeOperationObservations,
     service: &arkret_wire::DidCoreId,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<arkret_models_identity::AuthenticatedServiceResolution> {
     for material in &observations.accepted_identity_material {
         let resolution: arkret_models_identity::AuthenticatedServiceResolution =
@@ -401,8 +401,11 @@ fn verify_native_issuer_bindings(observations: &NativeOperationObservations) -> 
     let mut actual = std::collections::BTreeSet::new();
     for binding in &observations.issuer_bindings {
         let floor = crate::scenarios::_helpers::native_issuer_binding::verify(binding)?;
-        let admitted =
-            native_station_resolution(observations, &floor.service_id, chrono::Utc::now())?;
+        let admitted = native_station_resolution(
+            observations,
+            &floor.service_id,
+            arkret_canonical::Timestamp::now(),
+        )?;
         arkret_identity::verify_service_resolution_floor(&admitted, &floor)?;
         ensure!(
             actual.insert(floor.service_id),
@@ -419,7 +422,7 @@ fn verify_native_issuer_bindings(observations: &NativeOperationObservations) -> 
 fn native_station_key(
     observations: &NativeOperationObservations,
     method: &arkret_wire::DidUrl,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<arkret_signatures::PublicKeyMaterial> {
     let did = arkret_identity::verification_method_did(method.as_str())?;
     let service = arkret_identifiers::project_did_to_core_id(&did)?;
@@ -453,7 +456,7 @@ fn native_station_key(
 fn verify_native_station_keypackage_signature(
     observations: &NativeOperationObservations,
     signature: &arkret_models_crypto::KeyOperationSignature,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
     bytes: &[u8],
 ) -> Result<()> {
     let method =
@@ -533,7 +536,7 @@ fn verify_native_station_http_request(
         "native transport substituted its accepted source or route binding"
     );
     let created =
-        chrono::DateTime::from_timestamp(input.created, 0).context("native signing time")?;
+        arkret_canonical::Timestamp::from_parts(input.created, 0).context("native signing time")?;
     let destination = arkret_wire::DidCoreId::new(field("destination-service-id")?)
         .map_err(anyhow::Error::msg)?;
     let receiver = native_station_resolution(observations, &destination, created)?;
@@ -552,7 +555,10 @@ fn verify_native_station_http_request(
         &base64::engine::general_purpose::STANDARD.encode(signature),
         &ed25519_dalek::VerifyingKey::from_bytes(&key.ed25519_bytes()?)?,
     )?;
-    let observed = chrono::DateTime::parse_from_rfc3339(&exchange.observed_at)?.timestamp();
+    let observed = exchange
+        .observed_at
+        .parse::<arkret_canonical::Timestamp>()?
+        .as_second();
     ensure!(
         input.expires > input.created
             && input.expires - input.created <= 300
@@ -708,7 +714,7 @@ pub async fn account_identity_creation() -> Result<()> {
         std::fs::create_dir_all(&directory)?;
         let name = format!(
             "attempt-account-identity-creation-{}.json",
-            chrono::Utc::now().timestamp_millis()
+            arkret_canonical::Timestamp::now().as_millisecond()
         );
         std::fs::write(
             directory.join(name),

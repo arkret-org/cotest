@@ -111,7 +111,7 @@ impl ProvisionEvidence {
                         .clone()
                         .context("controller execution missing")?,
                     original.require_realm_id()?.event_id(),
-                    Utc::now(),
+                    arkret_canonical::Timestamp::now(),
                 )?
                 .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
                 method,
@@ -672,7 +672,7 @@ impl ProvisionEvidence {
                 None,
                 arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                     controller_station_id: account_id.station_id.clone(),
-                    created_at: Utc::now(),
+                    created_at: arkret_canonical::Timestamp::now(),
                 },
             )?,
             &method,

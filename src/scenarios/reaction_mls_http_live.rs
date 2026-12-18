@@ -2,6 +2,7 @@
 //! of the native-operation inventory. No reference projection is installed.
 
 use anyhow::{Context as _, Result, ensure};
+use arkret_canonical::Timestamp;
 use arkret_mls::ArkretMlsGroup;
 use arkret_models_collaboration::events_payloads::{MessageReactionsCurrentValue, ReactionPayload};
 use arkret_models_crypto::{EncryptedEnvelope, MlsGovernanceBindingPayload};
@@ -9,7 +10,6 @@ use arkret_wire::{
     CommittedEventFullView, CurrentSelector, CurrentState, Event, EventId, EventKind,
     MlsGroupValue, RealmId, RealmStateSnapshot, ScopeRef,
 };
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use crate::harness::{ArkretServer, expect_json, heap_future};
@@ -85,7 +85,8 @@ fn sign_now(member: &Member, event: &mut Event) -> Result<()> {
     arkret_signatures::sign_event(
         &mut authored,
         &signer,
-        arkret_signatures::SignEventOptions::new().with_created_at(Utc::now()),
+        arkret_signatures::SignEventOptions::new()
+            .with_created_at(arkret_canonical::Timestamp::now()),
     )?;
     *event = authored.into_event();
     Ok(())
@@ -235,15 +236,15 @@ async fn genesis(
     Ok((group, accepted))
 }
 
-fn window(at: DateTime<Utc>) -> Result<u64> {
-    Ok(u64::try_from(at.timestamp_millis().div_euclid(3_600_000))?)
+fn window(at: Timestamp) -> Result<u64> {
+    Ok(u64::try_from(at.as_millisecond().div_euclid(3_600_000))?)
 }
 
 fn tag(
     group: &ArkretMlsGroup,
     scope: &ScopeRef,
     target: &EventId,
-    at: DateTime<Utc>,
+    at: Timestamp,
     emoji: &str,
 ) -> Result<String> {
     use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -266,7 +267,7 @@ fn tag(
 struct Domain<'a> {
     reference: &'a EventId,
     target: &'a EventId,
-    at: DateTime<Utc>,
+    at: Timestamp,
 }
 
 async fn seal(
@@ -370,10 +371,18 @@ async fn domain_case() -> Result<()> {
     ensure!(other.event.event_id != target && other.event.scope_ref == scope);
     // Both display instants are in the past. HTTP/DPoP and producer signatures
     // are issued now; native acceptance independently proves their source.
-    let boundary_ms = Utc::now().timestamp_millis().div_euclid(3_600_000) * 3_600_000 - 3_600_000;
-    let before = DateTime::from_timestamp_millis(boundary_ms - 1).context("previous hour time")?;
-    let after = DateTime::from_timestamp_millis(boundary_ms + 1).context("next hour time")?;
-    ensure!(window(after)? == window(before)? + 1 && after < Utc::now());
+    let boundary_ms = arkret_canonical::Timestamp::now()
+        .as_millisecond()
+        .div_euclid(3_600_000)
+        * 3_600_000
+        - 3_600_000;
+    let before = arkret_canonical::Timestamp::from_millisecond(boundary_ms - 1)
+        .ok()
+        .context("previous hour time")?;
+    let after = arkret_canonical::Timestamp::from_millisecond(boundary_ms + 1)
+        .ok()
+        .context("next hour time")?;
+    ensure!(window(after)? == window(before)? + 1 && after < arkret_canonical::Timestamp::now());
     let authorization =
         lifecycle::accepted_full_view(&member.client, &member.authorize_event_id).await?;
     let authorization: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
@@ -384,7 +393,7 @@ async fn domain_case() -> Result<()> {
             && authorization
                 .expires_at
                 .flatten()
-                .is_none_or(|end| Utc::now() < end),
+                .is_none_or(|end| arkret_canonical::Timestamp::now() < end),
         "the actual accepted Device window does not cover both historical display times and fresh admission"
     );
     let (mut group, genesis) = heap_future(|| genesis(&member, &realm)).await?;

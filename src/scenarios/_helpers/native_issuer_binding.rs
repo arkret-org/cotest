@@ -21,7 +21,7 @@ pub(crate) async fn capture(coauth: &SpawnedCoauth, station: &ArkretServer) -> R
     arkret_identity::verify_authenticated_service_resolution_history(
         &resolution,
         station.service_id(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let configuration: Value =
         serde_saphyr::from_reader(std::fs::File::open(coauth.config.path())?)?;
@@ -71,7 +71,7 @@ pub(crate) fn verify(captured: &Value) -> Result<ServiceMethodState> {
     arkret_identity::verify_authenticated_service_resolution_history(
         &resolution,
         &resolution.service_id,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let projection = resolution.projection()?;
     let originals = &captured["originals"];
@@ -93,20 +93,16 @@ pub(crate) fn verify(captured: &Value) -> Result<ServiceMethodState> {
             && pin["source"] == "automatic_verified",
         "actual issuer enrollment disagrees with the complete native Station proof"
     );
-    let verified_at = chrono::DateTime::parse_from_rfc3339(
-        pin["last_verified_at"]
-            .as_str()
-            .context("actual pin verification time")?,
-    )?
-    .with_timezone(&chrono::Utc);
-    let enrolled_at = chrono::DateTime::parse_from_rfc3339(
-        pin["enrolled_at"]
-            .as_str()
-            .context("actual pin enrollment time")?,
-    )?
-    .with_timezone(&chrono::Utc);
+    let verified_at = pin["last_verified_at"]
+        .as_str()
+        .context("actual pin verification time")?
+        .parse::<arkret_canonical::Timestamp>()?;
+    let enrolled_at = pin["enrolled_at"]
+        .as_str()
+        .context("actual pin enrollment time")?
+        .parse::<arkret_canonical::Timestamp>()?;
     ensure!(
-        enrolled_at <= verified_at && verified_at <= chrono::Utc::now(),
+        enrolled_at <= verified_at && verified_at <= arkret_canonical::Timestamp::now(),
         "native issuer pin timestamps are invalid"
     );
     let audits = originals["audits"]

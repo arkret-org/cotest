@@ -283,7 +283,7 @@ async fn reject_other_root_inputs(
             root,
             producer,
             &agent.controller_account,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
             |bytes| Ok(agent.runtime_key.sign(bytes).to_bytes().to_vec()),
         )
     };
@@ -410,7 +410,7 @@ async fn run(
         &entry,
         &producer,
         &agent.controller_account,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         |b| Ok(agent.runtime_key.sign(b).to_bytes().to_vec()),
     )?;
     heap_future(|| reject_other_root_inputs(runtime, &agent, prepared, &entry, &producer, &packet))
@@ -443,7 +443,7 @@ async fn run(
         &entry,
         &producer,
         &agent.controller_account,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
         |bytes| Ok(agent.runtime_key.sign(bytes).to_bytes().to_vec()),
     )?;
     ensure!(contender.backup_id != frozen_packet.backup_id && contender.series_sequence == 0);

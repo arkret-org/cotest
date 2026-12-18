@@ -178,7 +178,7 @@ pub(super) async fn verify_root_packet(
             store: &store,
             signing_key: &public,
             sign_raw: &signed,
-            now: &chrono::Utc::now,
+            now: &arkret_canonical::Timestamp::now,
         };
         let actor = &material.owner.actor;
         let endpoint = arkret_wire::EndpointId::Device {

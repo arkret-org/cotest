@@ -37,7 +37,6 @@ use arkret_wire::{
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Utc;
 use ed25519_dalek::{Signer as _, SigningKey};
 use reqwest::StatusCode;
 use serde_json::json;
@@ -198,7 +197,8 @@ fn requested_scope(operations: &[&str]) -> Result<AgentKeyScope> {
 fn unique_uuid7() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let millis = u64::try_from(Utc::now().timestamp_millis()).unwrap_or_default();
+    let millis =
+        u64::try_from(arkret_canonical::Timestamp::now().as_millisecond()).unwrap_or_default();
     let tail = NEXT.fetch_add(1, Ordering::Relaxed) ^ u64::from(std::process::id());
     format!(
         "{:08x}-{:04x}-7{:03x}-8{:03x}-{:012x}",
@@ -336,12 +336,12 @@ async fn certify_runtime(
         .certificate
         .device_generation;
     let now = payload.issued_at;
-    let expires_at = (now + chrono::Duration::days(30)).min(
+    let expires_at = (now + jiff::SignedDuration::from_hours((30) * 24)).min(
         entry
             .bundle
             .capability_certificates
             .last()
-            .map_or(chrono::DateTime::<Utc>::MAX_UTC, |cert| cert.expires_at),
+            .map_or(arkret_canonical::Timestamp::MAX, |cert| cert.expires_at),
     );
     let frozen = EndpointCapabilityProposal {
         account_id: owner.clone(),
@@ -364,9 +364,9 @@ async fn certify_runtime(
         candidate: frozen.clone(),
         agent_key_scope: payload.agent_key_scope.clone(),
     };
-    exchange.validate_exchange(Utc::now(), generation)?;
+    exchange.validate_exchange(arkret_canonical::Timestamp::now(), generation)?;
     let proof = sign_candidate(exchange)?;
-    let at = Utc::now();
+    let at = arkret_canonical::Timestamp::now();
     let key = &issuer.device_signing_key;
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
         &proof.issuer_signing_input(&frozen, at)?,
@@ -399,7 +399,7 @@ impl AgentRuntimeSession {
             scope,
             ActorId::account(self.agent_account.clone()),
             payload,
-            arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         )?;
         raw.semantic_refs = semantic_refs;
         sign(
@@ -594,7 +594,8 @@ impl AgentRuntimeSession {
             algorithm: NonEmptyString::new("Ed25519").map_err(anyhow::Error::msg)?,
             key: key_b64,
         };
-        let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+        let now =
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let key_scope = evidence
             .as_deref()
             .map(|evidence| evidence.key_scope(&scope))
@@ -644,7 +645,7 @@ impl AgentRuntimeSession {
             bound.agent_pcr.clone(),
             None,
             now,
-            now + chrono::Duration::minutes(5),
+            now + jiff::SignedDuration::from_mins(5),
         )?;
         if let Some(evidence) = evidence.as_deref_mut() {
             evidence
@@ -921,7 +922,9 @@ pub(crate) fn owned_agent_request(
                     initial_discoverability: arkret_wire::Discoverability::Secret,
                 },
                 executed_by: ActorId::account(controller_account.clone()),
-                created_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+                created_at: arkret::canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
             },
             proof,
         )?,
@@ -942,7 +945,7 @@ pub(crate) fn owned_agent_request(
             None,
             arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                 controller_station_id: station.clone(),
-                created_at: Utc::now(),
+                created_at: arkret_canonical::Timestamp::now(),
             },
         )?,
         &device_method,
@@ -1139,7 +1142,8 @@ fn requested_scope_disclosure(
     pairing_request_id: &OpaqueLocalId,
     scope: &AgentKeyScope,
 ) -> Result<AgentRequestedScopeDisclosure> {
-    let issued_at = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+    let issued_at =
+        arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let uuid = pairing_request_id
         .as_str()
         .strip_prefix("agent_pairing_request:")
@@ -1155,7 +1159,7 @@ fn requested_scope_disclosure(
             .map_err(anyhow::Error::msg)?,
         challenge: NonEmptyString::new(pairing_request_id.as_str()).map_err(anyhow::Error::msg)?,
         issued_at,
-        expires_at: issued_at + chrono::Duration::seconds(240),
+        expires_at: issued_at + jiff::SignedDuration::from_secs(240),
         proofs: [
             arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
                 verification_method: signing_method,
@@ -1265,7 +1269,7 @@ pub async fn run_agent_capability_longevity_live() -> Result<()> {
                         authority_event_ref: realm.event_id(),
                         authority_generation: 0,
                     }],
-                    issued_at: Utc::now(),
+                    issued_at: arkret_canonical::Timestamp::now(),
                 };
             let payload =
                 arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload { grant };
@@ -1381,7 +1385,7 @@ pub async fn run_agent_runtime_session_live() -> Result<()> {
         &device_message_id,
         "ak.mls.application",
         crate::harness::encrypted_envelope("ak.mls.application", "YWdlbnQtdG8tY29udHJvbGxlcg"),
-        Utc::now() + chrono::Duration::hours(1),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
     )?;
     let sent = expect_json(
         agent
@@ -1509,7 +1513,9 @@ async fn revoke_runtime_key(
                 )
                 .map_err(anyhow::Error::msg)?,
                 revoked_by: controller_account.principal_id.clone(),
-                revoked_at: arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+                revoked_at: arkret::canonical::normalize_timestamp_canonical(
+                    arkret_canonical::Timestamp::now(),
+                ),
                 reason: None,
             },
             ScopeRef::Realm {
@@ -1518,7 +1524,7 @@ async fn revoke_runtime_key(
             ActorId::account(agent.agent_account.clone()),
             ActorId::account(controller_account.clone()),
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret::canonical::DigestSuite::Sha256)?,
         &DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
@@ -1718,7 +1724,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         realm_id: realm_id.clone(),
     }
     .canonical_mls_group_id()?;
-    let signed_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let signed_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let fresh_claim_id = || -> Result<arkret_wire::Base64UrlString> {
         let mut entropy = [0_u8; 16];
         getrandom::fill(&mut entropy)
@@ -1735,7 +1742,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "mls_group_id": mls_group_id,
         "claim_kind": "realm_membership",
         "required_capabilities": ["ak.content.v1"],
-        "expires_at": arkret_canonical::format_timestamp_canonical(signed_at + chrono::Duration::minutes(4)),
+        "expires_at": arkret_canonical::format_timestamp_canonical(signed_at + jiff::SignedDuration::from_mins(4)),
         "target_keypackage_ref": keypackage.keypackage_ref,
         "service_binding": {
             "source_id": station.service_id(),
@@ -1976,7 +1983,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         "verification_method": controller_method,
         "requester_device_id": controller_principal.device_id,
         "device_authorize_event_id": controller_principal.founding_authorize_event_id,
-        "signed_at": arkret_canonical::format_timestamp_canonical(Utc::now()),
+        "signed_at": arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         "signature": {
             "verification_method": controller_method,
             "signature": "AA"
@@ -2164,7 +2171,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .await?;
     let mut welcome = arkret_wire::MlsWelcomeDelivery {
         welcome_id: arkret_wire::MlsWelcomeDeliveryId::new_v7_at(
-            u64::try_from(Utc::now().timestamp_millis()).unwrap_or_default(),
+            u64::try_from(arkret_canonical::Timestamp::now().as_millisecond()).unwrap_or_default(),
         ),
 
         effective_scope: scope.clone(),
@@ -2177,7 +2184,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         ciphertext_base64url: add.welcome.ciphertext_base64url.clone(),
         producer_proof: arkret_wire::DetachedObjectSignature {
             verification_method: controller_method.clone(),
-            created_at: Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             signature: arkret_wire::Base64UrlString::new("AA".to_owned())
                 .map_err(anyhow::Error::msg)?,
         },
@@ -2191,7 +2198,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         &unsigned,
         arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
         controller_method.clone(),
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
         &controller_principal.device_signing_key,
     )?;
     welcome.validate_shape()?;
@@ -2455,7 +2462,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         mls_epoch: 1,
         welcome_ref: welcome.welcome_id.clone(),
         welcome_digest: welcome.durable_receipt_digest()?,
-        durable_at: Utc::now(),
+        durable_at: arkret_canonical::Timestamp::now(),
         signature: arkret_models_crypto::KeyOperationSignature {
             kid: arkret_wire::NonEmptyString::new(agent.verification_method.to_string())
                 .map_err(anyhow::Error::msg)?,
@@ -2602,7 +2609,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         String::from_utf8_lossy(&replay)
     );
     let mut changed_receipt = consume.clone();
-    changed_receipt.durable_at += chrono::Duration::milliseconds(1);
+    changed_receipt.durable_at += jiff::SignedDuration::from_millis(1);
     let changed_receipt = agent_group
         .identity()
         .sign_recipient_mls_durable_receipt(changed_receipt)?;
@@ -2886,7 +2893,8 @@ impl AgentRuntimeSession {
             .context("the controller carries its provisioned principal")?;
         let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
             .map_err(anyhow::Error::msg)?;
-        let at = arkret::canonical::normalize_timestamp_canonical(Utc::now());
+        let at =
+            arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let scope = ScopeRef::Realm {
             realm_id: self.agent_pcr.clone(),
         };
@@ -2969,7 +2977,7 @@ fn actor_private_event(
                 },
                 ActorId::account(actor.clone()),
                 payload,
-                arkret::canonical::normalize_timestamp_canonical(Utc::now()),
+                arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             )?,
             arkret::canonical::DigestSuite::Sha256,
         )?,
@@ -3046,8 +3054,8 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     let device_method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let runtime_seed = agent.runtime_key.to_bytes();
-    let now = arkret::canonical::normalize_timestamp_canonical(Utc::now());
-    let stamp = |at: chrono::DateTime<Utc>| arkret_canonical::format_timestamp_canonical(at);
+    let now = arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let stamp = |at: arkret_canonical::Timestamp| arkret_canonical::format_timestamp_canonical(at);
     let target = json!({"kind": "realm", "realm_id": agent.agent_pcr});
 
     // The Agent asks its controller to approve an action.
@@ -3062,7 +3070,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
             "proposed_action": "ak.message.create",
             "target": target,
             "request_canonical_digest": format!("sha256:{}", "6".repeat(64)),
-            "expires_at": stamp(now + chrono::Duration::hours(1)),
+            "expires_at": stamp(now + jiff::SignedDuration::from_hours(1)),
             "created_at": stamp(now)
         }),
         &agent.verification_method,
@@ -3136,8 +3144,8 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
             "proposed_action": "ak.message.create",
             "target": target,
             "request_canonical_digest": format!("sha256:{}", "6".repeat(64)),
-            "expires_at": stamp(now - chrono::Duration::minutes(1)),
-            "created_at": stamp(now - chrono::Duration::minutes(2))
+            "expires_at": stamp(now - jiff::SignedDuration::from_mins(1)),
+            "created_at": stamp(now - jiff::SignedDuration::from_mins(2))
         }),
         &agent.verification_method,
         runtime_seed,

@@ -81,7 +81,10 @@ pub(crate) async fn verify_owned_originals(
         .context("resolve the original Station receipts at their signing coordinates")?;
     let authority = arkret_identity::verify_realm_authority_bundle(
         &bundle,
-        &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
+        &arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            request.nonce,
+        ),
         &keys,
     )?;
     originals
@@ -230,7 +233,7 @@ async fn grant_start(member: &Member, realm: &RealmId) -> Result<CommittedEventF
         "actions":["ak.call.record"],"resources":[{"kind":"realm","realm_id":realm}],
         "constraints":[{"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period_ms":3600000,"constraint_scope":"per_actor"}],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_id":realm.event_id(),"authority_generation":"0"}],
-        "issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await
+        "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await
 }
 
 async fn original_rows(
@@ -278,7 +281,9 @@ fn artifact(
         retention: payload.capture_metadata.retention,
         produced_by: payload.capture_producer,
         recording_initiator_capability_ref: Some(initiator.clone()),
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         deletion_audit: None,
     })
 }
@@ -366,7 +371,9 @@ pub async fn run() -> Result<Value> {
         capture_metadata: RecordingStartMetadata {
             key_ref: Some(key_ref.clone()),
             retention: CallRecordingRetention {
-                retention_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+                retention_expires_at: Some(
+                    arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1),
+                ),
                 deletion_trigger: None,
                 audit_lock: None,
                 consent_confirmed: Some(true),

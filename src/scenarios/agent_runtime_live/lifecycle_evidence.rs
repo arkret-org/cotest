@@ -30,14 +30,14 @@ fn request(
             scope,
             agent.delegation.clone(),
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         "resume" => arkret_event_draft::build_agent_resume_intent(
             actor,
             executor,
             scope,
             agent.delegation.clone(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         "deactivate" => arkret_event_draft::build_agent_deactivate_intent(
             actor,
@@ -46,7 +46,7 @@ fn request(
             agent.delegation.clone(),
             arkret_event_draft::AgentLifecycleState::Active,
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?,
         _ => bail!("unregistered lifecycle action"),
     };

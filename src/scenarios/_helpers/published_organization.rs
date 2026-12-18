@@ -38,7 +38,7 @@ pub(crate) async fn publish(
         arkret_signatures::webvh::prepare_organization_inception(&OrganizationInceptionInput {
             provider_endpoint: &hosting.station.base_url(),
             local_id: &local_id,
-            version_created_at: chrono::Utc::now(),
+            version_created_at: arkret_canonical::Timestamp::now(),
             root_seed: &root,
             next_root_public_key_multibase: &next_public,
             control_public_key: &control_key.verifying_key().to_bytes(),

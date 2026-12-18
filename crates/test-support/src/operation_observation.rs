@@ -58,7 +58,7 @@ pub fn freeze_request(builder: &reqwest::RequestBuilder) -> Result<Option<reqwes
 
 /// Record actual successful bytes; registered empty responses retain no entity body.
 pub fn record_response(request: Option<&reqwest::Request>, status: u16, body: &[u8]) -> Result<()> {
-    record_response_at(request, status, body, chrono::Utc::now())
+    record_response_at(request, status, body, arkret_canonical::Timestamp::now())
 }
 
 /// Record a completed exchange using the time its receiver observed the request.
@@ -66,7 +66,7 @@ pub fn record_response_at(
     request: Option<&reqwest::Request>,
     status: u16,
     body: &[u8],
-    observed_at: chrono::DateTime<chrono::Utc>,
+    observed_at: arkret_canonical::Timestamp,
 ) -> Result<()> {
     if !(200..300).contains(&status) {
         return Ok(());
@@ -123,7 +123,7 @@ pub(crate) fn record_json_exchange(
         request,
         response_status,
         decoded_response_text,
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
 }
 
@@ -132,7 +132,7 @@ fn record_json_exchange_at(
     request: Option<&reqwest::Request>,
     response_status: u16,
     decoded_response_text: &str,
-    observed_at: chrono::DateTime<chrono::Utc>,
+    observed_at: arkret_canonical::Timestamp,
 ) -> Result<()> {
     let Ok(records) = OBSERVATIONS.try_with(Arc::clone) else {
         return Ok(());

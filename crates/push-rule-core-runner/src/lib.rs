@@ -8,9 +8,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
 use arkret_push::PushRule;
-use arkret_push::push_rule_core::{
-    EventContext, ShouldNotify, WatchLevel, evaluate_watch_level,
-};
+use arkret_push::push_rule_core::{EventContext, ShouldNotify, WatchLevel, evaluate_watch_level};
 use serde::Deserialize;
 use serde_json::json;
 

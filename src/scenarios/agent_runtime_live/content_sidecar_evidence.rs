@@ -837,7 +837,7 @@ impl JoinObserver for PendingPayload<'_> {
                 &unsigned,
                 arkret_wire::DetachedSignatureContext::MlsWelcomeDelivery,
                 controller.method.clone(),
-                Utc::now(),
+                arkret_canonical::Timestamp::now(),
                 &controller.key,
             )?;
             let before = acceptance_rows_with_agent_stores(
@@ -1437,7 +1437,9 @@ async fn verify_queued_history_loss(
     ensure!(after_rejoin.0 == original.0);
     let bootstrap =
         arkret_models_kernel::governance::realm_join_intake::PeerRealmJoinBootstrapRequestBody {
-            request_id: RequestId::new_v7_at(Utc::now().timestamp_millis().max(0) as u64),
+            request_id: RequestId::new_v7_at(
+                arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
+            ),
             realm_id: realm.clone(),
             member_account_id: agent.clone(),
             membership_commit_id: joined.commit_id.clone(),
@@ -1553,13 +1555,13 @@ pub(super) async fn recover_on_new_device(
             backup_id,
             &KeysBackupsIssueUnlockChallengeRequestBody {
                 request_id: arkret_wire::RequestId::new_v7_at(
-                    chrono::Utc::now().timestamp_millis().max(0) as u64,
+                    arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
                 ),
                 content_history: Some(access.clone()),
             },
         )
         .await?;
-    challenge.validate_at(Utc::now())?;
+    challenge.validate_at(arkret_canonical::Timestamp::now())?;
     let principal = device.principal.as_ref().context("new authorized device")?;
     ensure!(
         challenge.requesting_device_id == principal.device_id
@@ -2028,7 +2030,7 @@ async fn exercise_sidecar(
             "issuer_authority_refs":[arkret::IssuerAuthorityRef::OwnedAgent{
                 realm_id:realm.clone(), controller_account_id:deployment.account.clone(),
                 controller_join_event_id:generation.clone(),agent_join_event_id:joined.event_ref.clone()}],
-            "issued_at":arkret_canonical::format_timestamp_canonical(Utc::now())
+            "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
         }})).await?;
         use crate::scenarios::human_device_producer_live::{
             ensure_commit_signed_by, submit_and_expect_commit, wait_for_committed,

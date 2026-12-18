@@ -554,7 +554,9 @@ pub(super) async fn prepare_root(
     let packet = ContentRootBackupDraft {
         backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
         actor_id: member.actor.clone(),
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         expires_at: None,
         author: ContentRootBackupAuthor::Device {
             binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {

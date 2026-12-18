@@ -13,8 +13,8 @@ use arkret::{
     MediaServiceAnchors, ParticipantBindingContext, call_media_token_exchange,
     participant_binding_signing_input, verify_call_media_token_outcome,
 };
-use arkret_canonical::DigestSuite;
 use arkret_canonical::base64url::base64url_encode;
+use arkret_canonical::{DigestSuite, Timestamp};
 use arkret_event_draft::ProjectedEventOperation;
 use arkret_identifiers::{CallId, DeviceId, Did, DidCoreId, OperationId, RealmId};
 use arkret_models_collaboration::events_payloads::call::{
@@ -31,12 +31,12 @@ use arkret_wire::{
     EventId, EventKind, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId,
     StreamRef,
 };
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use coland_domain::reducer::{
     CommitStreamEffect, CommitStreamProjection, FacetRef, ProjectionEffect, ProjectionState,
     ServerHlc, facet,
 };
 use ed25519_dalek::{Signer, SigningKey};
+use jiff::SignedDuration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -251,7 +251,7 @@ fn committed_transition(from: &str, to: &str) -> CommittedEventFullView {
             "call_id": CALL,
             "state_transition": transition_payload(from, to)
         }),
-        Utc.timestamp_opt(1_800_000_000, 0).unwrap(),
+        arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap(),
     )
     .expect("fixture event");
     CommittedEventFullView {
@@ -266,11 +266,11 @@ fn committed_transition(from: &str, to: &str) -> CommittedEventFullView {
                 DigestSuite::Sha256,
                 [0x43; 32],
             )),
-            committed_at: Utc.timestamp_opt(1_800_000_001, 0).unwrap(),
+            committed_at: arkret_canonical::Timestamp::from_parts(1_800_000_001, 0).unwrap(),
             producer_signer_fact_digest: None,
             signature: DetachedObjectSignature {
                 verification_method: DidUrl::new("did:web:station.example#key-1").unwrap(),
-                created_at: Utc.timestamp_opt(1_800_000_001, 0).unwrap(),
+                created_at: arkret_canonical::Timestamp::from_parts(1_800_000_001, 0).unwrap(),
                 signature: Base64UrlString::new("AQ").unwrap(),
             },
         },
@@ -278,10 +278,8 @@ fn committed_transition(from: &str, to: &str) -> CommittedEventFullView {
     }
 }
 
-fn fixture_now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 6, 19, 12, 0, 0)
-        .single()
-        .expect("fixture time")
+fn fixture_now() -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 19, 12, 0, 0).expect("fixture time")
 }
 
 fn token_request() -> CallMediaTokenExchangeRequestBody {
@@ -304,7 +302,7 @@ fn token_request() -> CallMediaTokenExchangeRequestBody {
                 kind:
                     arkret_models_collaboration::call_invitation::CallVoluntaryJoinKind::Voluntary,
                 created_at: fixture_now(),
-                expires_at: fixture_now() + Duration::seconds(60),
+                expires_at: fixture_now() + SignedDuration::from_secs(60),
                 nonce: base64url_encode([18u8; 32]),
                 proof: Some(
                     arkret_models_collaboration::call_invitation::CallVoluntaryJoinProof {
@@ -320,7 +318,7 @@ fn token_request() -> CallMediaTokenExchangeRequestBody {
 fn token_outcome(
     request: &CallMediaTokenExchangeRequestBody,
     key: &SigningKey,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<CallMediaTokenExchangeResponseBody> {
     let mut outcome = CallMediaTokenExchangeResponseBody {
         scope_ref: request.scope_ref.clone(),
@@ -354,7 +352,7 @@ fn participant_case() -> Result<(usize, usize)> {
         MediaServiceAnchors::new([(arkret_wire::project_did_to_core_id(&issuer)?, issuer)])?
             .with_keys([(ISSUER_KID.to_owned(), key.verifying_key())])?;
     let now = fixture_now();
-    let good = token_outcome(&request, &key, now + Duration::minutes(5))?;
+    let good = token_outcome(&request, &key, now + SignedDuration::from_mins(5))?;
     verify_call_media_token_outcome(&request, &good, &anchors, now)?;
     let mut accepted = BTreeSet::from(["participant-binding-accepted"]);
 
@@ -366,7 +364,11 @@ fn participant_case() -> Result<(usize, usize)> {
     let mut tuple = good.clone();
     tuple.focus_id = "fra-2".to_owned();
     negatives.push(tuple);
-    negatives.push(token_outcome(&request, &key, now - Duration::seconds(1))?);
+    negatives.push(token_outcome(
+        &request,
+        &key,
+        now - SignedDuration::from_secs(1),
+    )?);
     let mut signature = good;
     signature.participant_binding.signature = "AAAA".to_owned();
     negatives.push(signature);

@@ -7,7 +7,6 @@ use anyhow::{Context, Result, bail, ensure};
 use arkret_models_collaboration::sync_frames::websocket::*;
 use arkret_signatures::websocket_auth::{WebSocketAuthProofRequest, build_websocket_auth_proof};
 use arkret_wire::websocket_binding::{WEBSOCKET_SUBPROTOCOL, WebSocketOperationId};
-use chrono::Utc;
 use futures_util::{SinkExt, StreamExt};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
@@ -240,7 +239,7 @@ fn authenticate_nonce(
             base_url: url,
             session_grant: grant,
             nonce,
-            issued_at: Utc::now(),
+            issued_at: arkret_canonical::Timestamp::now(),
             jti,
         },
         signing_key,
@@ -866,7 +865,7 @@ pub async fn run_transport_and_three_rails() -> Result<()> {
         short_principal.device_id.as_str(),
         short_principal.founding_authorize_event_id.as_str(),
         &short_principal.device_signing_key.verifying_key(),
-        Utc::now() + chrono::Duration::seconds(15),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(15),
     )?;
     let short_client = server.client_with_founding_device_grant(short_principal, short_grant)?;
     let (mut refresh, initial) = authenticated(&server, &short_client).await?;

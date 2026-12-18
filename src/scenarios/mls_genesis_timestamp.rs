@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
+use arkret_canonical::Timestamp;
 use arkret_wire::{Event, ScopeRef};
-use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 
 use super::mls_lifecycle_live::{Member, MlsGenesisObserver};
@@ -27,21 +27,22 @@ fn scope_kind(scope: &ScopeRef) -> Result<&'static str> {
     })
 }
 
-fn time(value: &Value) -> Result<DateTime<Utc>> {
+fn time(value: &Value) -> Result<Timestamp> {
     let text = value
         .as_str()
         .context("fixture timestamp is not a string")?;
     arkret_canonical::validate_timestamp_canonical(text)?;
-    Ok(DateTime::parse_from_rfc3339(text)?.with_timezone(&Utc))
+    Ok(text.parse::<arkret_canonical::Timestamp>()?)
 }
 
 async fn signed(member: &Member, mut event: Event) -> Result<Event> {
-    let floor = event.created_at + chrono::Duration::milliseconds(2);
-    let delay = (floor - Utc::now()).num_milliseconds();
+    let floor = event.created_at + jiff::SignedDuration::from_millis(2);
+    let delay = (floor - arkret_canonical::Timestamp::now()).as_millis();
     if delay >= 0 {
         tokio::time::sleep(std::time::Duration::from_millis(delay as u64 + 1)).await;
     }
-    let proof_time = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let proof_time =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     ensure!(
         proof_time > event.created_at,
         "proof clock is not independent"
@@ -254,7 +255,7 @@ impl MlsGenesisObserver for Probe {
             );
             let mut rejected = event.clone();
             rejected.created_at =
-                base + chrono::Duration::milliseconds(if inner.is_some() { 1 } else { 2 });
+                base + jiff::SignedDuration::from_millis(if inner.is_some() { 1 } else { 2 });
             if let Some(inner) = inner {
                 ensure!(
                     Some(inner) == outer,

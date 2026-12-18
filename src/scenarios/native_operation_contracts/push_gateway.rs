@@ -95,12 +95,10 @@ pub(super) fn record_forwarded(gateway: &NativeFloria, cursor: &mut usize) -> Re
                 .as_u64()
                 .context("actual Gateway response status")?,
         )?;
-        let received_at = chrono::DateTime::parse_from_rfc3339(
-            row["received_at"]
-                .as_str()
-                .context("actual Gateway request arrival")?,
-        )?
-        .to_utc();
+        let received_at = row["received_at"]
+            .as_str()
+            .context("actual Gateway request arrival")?
+            .parse::<arkret_canonical::Timestamp>()?;
         cotest_test_support::operation_observation::record_response_at(
             Some(&request),
             status,
@@ -195,7 +193,7 @@ pub(super) fn verify_gateway_transports(
                 .context("actual signed push header")
         };
         let input = parse_signature_input(field("signature-input")?)?;
-        let created = chrono::DateTime::from_timestamp(input.created, 0)
+        let created = arkret_canonical::Timestamp::from_parts(input.created, 0)
             .context("actual push signature creation")?;
         let method = arkret_wire::DidUrl::new(input.key_id.clone()).map_err(anyhow::Error::msg)?;
         let key = native_station_key(observations, &method, created)?.ed25519_bytes()?;
@@ -226,7 +224,10 @@ pub(super) fn verify_gateway_transports(
             conditional,
         )?;
         let raw = arkret_canonical::base64url_decode(&exchange.request_json_base64url)?;
-        let observed = chrono::DateTime::parse_from_rfc3339(&exchange.observed_at)?.timestamp();
+        let observed = exchange
+            .observed_at
+            .parse::<arkret_canonical::Timestamp>()?
+            .as_second();
         verify_signed_canonical_json_message(
             &exchange.method,
             &exchange.url,

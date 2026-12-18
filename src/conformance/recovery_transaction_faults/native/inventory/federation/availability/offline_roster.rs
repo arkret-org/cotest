@@ -136,7 +136,7 @@ pub(super) async fn run(
     }
     let base = current(&owner, &realm).await?;
     // Publish a leaf covering the signed five-minute claim, then let both expire.
-    let leaf_expiry = chrono::Utc::now() + chrono::Duration::minutes(6);
+    let leaf_expiry = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(6);
     let identity = if matches!(case, Case::ConsumeFirst | Case::AckFirst) {
         let identity = target.mls_identity().await?;
         let package = identity.key_package_record_expiring_at(leaf_expiry)?;
@@ -198,7 +198,7 @@ pub(super) async fn run(
             "G refused the singleton for another reason: {detail}"
         );
         ensure!(
-            chrono::Utc::now() < entry.claim_attestation.expires_at,
+            arkret_canonical::Timestamp::now() < entry.claim_attestation.expires_at,
             "claim expired during the budget test"
         );
         let database = g.station.owned_database_url().context("G database")?;
@@ -269,11 +269,12 @@ pub(super) async fn run(
     )
     .await?;
     eprintln!("G and C verified the whole roster and exchanged ciphertext while H was stopped");
-    let wait = (entry.claim_attestation.expires_at.max(leaf_expiry) - chrono::Utc::now())
-        .to_std()
-        .unwrap_or_default();
+    let wait = std::time::Duration::try_from(
+        entry.claim_attestation.expires_at.max(leaf_expiry) - arkret_canonical::Timestamp::now(),
+    )
+    .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_secs(1)).await;
-    ensure!(winner.committed_at < leaf_expiry && chrono::Utc::now() >= leaf_expiry);
+    ensure!(winner.committed_at < leaf_expiry && arkret_canonical::Timestamp::now() >= leaf_expiry);
     eprintln!("Restarting H after both the signed KeyPackage leaf and claim expired");
     h.station.start_external_process().await?;
     // Restarting H does not reset the retry schedule already persisted at G.

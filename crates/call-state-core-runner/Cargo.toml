@@ -14,7 +14,7 @@ arkret-event-draft = { workspace = true, features = ["test-support"] }
 arkret-identifiers = { workspace = true }
 arkret-models-collaboration = { workspace = true }
 arkret-wire = { workspace = true, features = ["test-support"] }
-chrono = { workspace = true }
+jiff = { workspace = true }
 ed25519-dalek = { workspace = true, features = ["alloc"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

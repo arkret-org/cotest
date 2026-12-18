@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::Utc;
 use fs2::FileExt as _;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use reqwest::{Request, RequestBuilder, StatusCode};
@@ -300,7 +299,7 @@ pub(crate) async fn send_recorded(builder: RequestBuilder) -> Result<RecordedRes
                 "transport_error": truncate_string(&error.to_string(), 512),
             });
             let _ = append_transcript_entry(&json!({
-                "timestamp": arkret_canonical::format_timestamp_canonical(Utc::now()),
+                "timestamp": arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
                 "duration_ms": started.elapsed().as_millis(),
                 "request": request,
                 "error": error_snapshot,
@@ -342,7 +341,7 @@ pub(crate) async fn send_recorded(builder: RequestBuilder) -> Result<RecordedRes
     let response_snapshot = snapshot_response(status, &headers, &body);
     let context = format_exchange_context(&request, &response_snapshot);
     let _ = append_transcript_entry(&json!({
-        "timestamp": arkret_canonical::format_timestamp_canonical(Utc::now()),
+        "timestamp": arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         "duration_ms": started.elapsed().as_millis(),
         "request": request,
         "response": response_snapshot,

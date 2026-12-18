@@ -435,7 +435,7 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         arkret_identity::authenticated_service_document_at(
             &resolution,
             &signer_id,
-            snapshot.signature.created_at - chrono::Duration::days(3650),
+            snapshot.signature.created_at - jiff::SignedDuration::from_hours((3650) * 24),
         )
         .is_err(),
         "no Station key exists before the Station's inception"

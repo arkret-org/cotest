@@ -198,7 +198,7 @@ struct DeviceMessageRequest<'a> {
     idempotency_key: &'a str,
     ciphertext: &'a str,
     expect_delivery: bool,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    expires_at: arkret_canonical::Timestamp,
 }
 
 async fn send_to_device(
@@ -574,9 +574,10 @@ pub async fn expired_device_message_replays_exactly_and_remains_until_ack() -> R
     let owner = server.demo_client(&did, device).await?;
     acknowledge_bootstrap_messages(&owner).await?;
     let id = "ak:device_message:0196419b-0000-7000-8000-00000000e801";
-    let expiry = chrono::DateTime::from_timestamp_millis(
-        (chrono::Utc::now() + chrono::Duration::seconds(5)).timestamp_millis(),
+    let expiry = arkret_canonical::Timestamp::from_millisecond(
+        (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(5)).as_millisecond(),
     )
+    .ok()
     .ok_or_else(|| anyhow!("expiry outside timestamp range"))?;
     let body = device_message_send_request(
         &did,
@@ -591,9 +592,10 @@ pub async fn expired_device_message_replays_exactly_and_remains_until_ack() -> R
     let envelopes = application_messages(&before)?;
     assert_eq!(queue_ids(&before)?, vec![id]);
     // Wait for real expiry; do not change the accepted envelope or the Station clock.
-    let wait = (expiry - chrono::Utc::now()).to_std().unwrap_or_default();
+    let wait = std::time::Duration::try_from(expiry - arkret_canonical::Timestamp::now())
+        .unwrap_or_default();
     tokio::time::sleep(wait + std::time::Duration::from_millis(100)).await;
-    assert!(chrono::Utc::now() > expiry);
+    assert!(arkret_canonical::Timestamp::now() > expiry);
     assert_eq!(
         send_exact_message(&owner, &body, "expiry-original").await?,
         sent
@@ -634,8 +636,8 @@ pub async fn invalid_device_message_expiry_rejects_the_whole_batch() -> Result<(
     acknowledge_bootstrap_messages(&first).await?;
     acknowledge_bootstrap_messages(&second).await?;
     for (index, expiry) in [
-        chrono::Utc::now() - chrono::Duration::seconds(1),
-        chrono::Utc::now() + chrono::Duration::hours(25),
+        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_secs(1),
+        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(25),
     ]
     .into_iter()
     .enumerate()
@@ -694,10 +696,11 @@ pub async fn invalid_device_message_expiry_rejects_the_whole_batch() -> Result<(
     Ok(())
 }
 
-fn queue_expiry() -> Result<chrono::DateTime<chrono::Utc>> {
-    chrono::DateTime::from_timestamp_millis(
-        (chrono::Utc::now() + chrono::Duration::minutes(10)).timestamp_millis(),
+fn queue_expiry() -> Result<arkret_canonical::Timestamp> {
+    arkret_canonical::Timestamp::from_millisecond(
+        (arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(10)).as_millisecond(),
     )
+    .ok()
     .ok_or_else(|| anyhow!("expiry outside timestamp range"))
 }
 

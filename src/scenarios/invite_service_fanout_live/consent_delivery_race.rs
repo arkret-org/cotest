@@ -142,7 +142,7 @@ pub(super) async fn holder_independent_invite(
     let payload = arkret_models_kernel::governance::membership_invite::InviteCreatePayload::new(
         holder.account.clone(),
         arkret_wire::Hash::new(evidence.delivery_digest()?.to_string())?,
-        Utc::now() + ChronoDuration::days(1),
+        arkret_canonical::Timestamp::now() + ChronoDuration::from_hours(24 * 1),
     );
     let event = inviter
         .client

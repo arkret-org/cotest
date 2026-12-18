@@ -2,6 +2,7 @@
 
 use anyhow::{Result, anyhow, bail};
 use arkret_canonical as canonical;
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DeviceId, DidCoreId, Hash, SessionGrantId};
 use arkret_models_identity::{
     CanonicalSessionPublicJwk, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
@@ -19,8 +20,8 @@ use arkret_signatures::http_signature::{
     http_signature_scenario_components, sign_message, verify_signed_http_message,
 };
 use arkret_wire::{AccountId, ProfileId, ProofContextId};
-use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::{SigningKey, VerifyingKey};
+use jiff::SignedDuration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -132,7 +133,7 @@ fn required_string_array(value: &Value, field: &str) -> Result<Vec<String>> {
         .collect()
 }
 
-fn parse_time(value: &str) -> Result<DateTime<Utc>> {
+fn parse_time(value: &str) -> Result<Timestamp> {
     Ok(canonical::parse_timestamp_canonical(value)?)
 }
 
@@ -168,8 +169,8 @@ fn parse_session_grant_request(value: Value) -> Result<SessionGrantRequestBody> 
 fn issue_session_grant(
     request: &SessionGrantRequestBody,
     target_audience: &str,
-    server_max_ttl: Duration,
-    now: DateTime<Utc>,
+    server_max_ttl: SignedDuration,
+    now: Timestamp,
 ) -> std::result::Result<SessionGrantResponseBody, &'static str> {
     let SessionGrantRequestBody::Human(request) = request else {
         return Err(arkret_wire::ReasonCode::PROOF_INVALID);
@@ -190,7 +191,7 @@ fn issue_session_grant(
             .map_err(|_| arkret_wire::ReasonCode::PROOF_INVALID)?,
         expires_at: now + server_max_ttl,
         session_grant_id: SessionGrantId::new_v7_at(
-            now.timestamp_millis()
+            now.as_millisecond()
                 .try_into()
                 .map_err(|_| arkret_wire::ReasonCode::PROOF_INVALID)?,
         ),
@@ -473,7 +474,8 @@ pub fn run_auth_session_grant_audience_binding_vector() -> Result<()> {
         .ok_or_else(|| anyhow!("session grant vector missing accepted-device proof"))?;
     let now = parse_time("2026-06-19T00:00:00.000Z")?;
     let target_audience = required_str(vector, "target_audience")?;
-    let server_max_ttl = Duration::seconds(required_u64(vector, "server_max_ttl_seconds")? as i64);
+    let server_max_ttl =
+        SignedDuration::from_secs(required_u64(vector, "server_max_ttl_seconds")? as i64);
 
     let principal_id = did(required_str(
         crate::conformance::required_field(fixture_proof, "account_id")?,
@@ -804,7 +806,7 @@ pub fn run_dpop_target_uri_binding_vector() -> Result<()> {
     let htm = required_str(proof_spec, "htm")?;
     let htu = required_str(proof_spec, "htu")?;
     let key = signing_key(19);
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let access_token = "tok-target-uri-binding";
     let dpop = build_dpop_proof(
         &DpopProofRequest::new(htm, format!("{htu}?ignored=query#frag"))
@@ -852,8 +854,8 @@ pub fn run_dpop_target_uri_binding_vector() -> Result<()> {
                         access_token: Some(access_token),
                         expected_nonce: None,
                         now,
-                        max_age: Duration::seconds(60),
-                        max_future_skew: Duration::seconds(5),
+                        max_age: SignedDuration::from_secs(60),
+                        max_future_skew: SignedDuration::from_secs(5),
                     })
                     .is_ok()
             }

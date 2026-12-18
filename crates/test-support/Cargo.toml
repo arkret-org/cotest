@@ -41,7 +41,7 @@ arkret-test-kit = { workspace = true }
 arkret-wire = { workspace = true, features = ["test-support"] }
 base64 = { workspace = true }
 bip39 = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 ed25519-dalek = { workspace = true, default-features = false, features = ["alloc"] }
 # Garth is a dependency on purpose: `cotest-wire` already builds account
 # handoffs, binding challenges and register requests through it, which is the

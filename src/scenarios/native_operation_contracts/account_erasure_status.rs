@@ -235,10 +235,11 @@ async fn exercise() -> Result<Value> {
             .any(|fact| {
                 fact["created_at"]
                     .as_str()
-                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .and_then(|at| at.parse::<arkret_canonical::Timestamp>().ok())
                     .is_some_and(|at| {
-                        let age = accepted_typed.recorded_at.signed_duration_since(at);
-                        age >= chrono::TimeDelta::zero() && age <= chrono::TimeDelta::seconds(60)
+                        let age = accepted_typed.recorded_at.duration_since(at);
+                        age >= jiff::SignedDuration::ZERO
+                            && age <= jiff::SignedDuration::from_secs(60)
                     })
             }),
         "native erasure lacks real authentication within sixty seconds of recording"

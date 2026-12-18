@@ -7,7 +7,7 @@ use arkret_signatures::webvh::{
     prepare_principal_inception, prepare_principal_portability_update, prepare_principal_rotation,
     prepare_webvh_relocation,
 };
-use chrono::{Duration, Utc};
+use jiff::SignedDuration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -129,7 +129,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         b.service_id().to_owned(),
         c.service_id().to_owned(),
     ];
-    let at = Utc::now() - Duration::minutes(10);
+    let at = arkret_canonical::Timestamp::now() - SignedDuration::from_mins(10);
     let a_url = a.base_url();
     let inception = prepare_principal_inception(&PrincipalInceptionInput {
         provider_endpoint: &a_url,
@@ -150,7 +150,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
         did: &inception.did,
         local_id: "portable",
         previous_entries: &entries,
-        version_created_at: at + Duration::seconds(1),
+        version_created_at: at + SignedDuration::from_secs(1),
         current_root_seed: &[162; 32],
         next_root_public_key_multibase: &public(&[163; 32]),
         state: &inception.log_entry["state"],
@@ -203,7 +203,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
             did: &inception.did,
             local_id: "portable",
             previous_entries: &entries,
-            version_created_at: at + Duration::seconds(1),
+            version_created_at: at + SignedDuration::from_secs(1),
             current_root_seed: &[162; 32],
             next_root_public_key_multibase: &public(&[163; 32]),
             state: &inception.log_entry["state"],
@@ -245,7 +245,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
             current_did: &current,
             target_did: target,
             previous_entries: &entries,
-            version_created_at: at + Duration::seconds(index as i64 + 2),
+            version_created_at: at + SignedDuration::from_secs(index as i64 + 2),
             current_update_seed: &[163 + index as u8; 32],
             next_update_public_key_multibase: &public(&[164 + index as u8; 32]),
             state: &state,

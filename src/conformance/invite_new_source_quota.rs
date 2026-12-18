@@ -12,10 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, bail, ensure};
+use arkret_canonical::Timestamp;
 use arkret_wire::receive_policy::{
     EffectiveNewSourceQuota, NewSourceQuotaConstraints, NewSourceQuotaOverride,
 };
-use chrono::{DateTime, Duration, Utc};
+use jiff::SignedDuration;
 use serde::Deserialize;
 
 use super::load_fixture;
@@ -210,12 +211,12 @@ enum ConsentProfile {
 #[derive(Debug, Deserialize)]
 struct LedgerRow {
     source: String,
-    first_admitted_at: DateTime<Utc>,
+    first_admitted_at: Timestamp,
 }
 
 #[derive(Debug, Deserialize)]
 struct Contact {
-    at: DateTime<Utc>,
+    at: Timestamp,
     source: String,
     #[serde(default)]
     deduplicated_replay: bool,
@@ -254,7 +255,7 @@ struct ConcurrencyCase {
 
 #[derive(Debug, Deserialize)]
 struct ConcurrentContact {
-    at: DateTime<Utc>,
+    at: Timestamp,
     source: String,
 }
 
@@ -788,7 +789,7 @@ fn effective_quota(
         .with_context(|| format!("deployment constraints profile {profile} is not admissible"))
 }
 
-fn initial_ledger(rows: &[LedgerRow]) -> BTreeMap<String, DateTime<Utc>> {
+fn initial_ledger(rows: &[LedgerRow]) -> BTreeMap<String, Timestamp> {
     rows.iter()
         .map(|row| (row.source.clone(), row.first_admitted_at))
         .collect()
@@ -798,14 +799,14 @@ fn initial_ledger(rows: &[LedgerRow]) -> BTreeMap<String, DateTime<Utc>> {
 /// 6.1.1.3. The four numbered steps are executed in order and the ledger is
 /// mutated exactly as the section prescribes.
 fn evaluate_admission(
-    ledger: &mut BTreeMap<String, DateTime<Utc>>,
+    ledger: &mut BTreeMap<String, Timestamp>,
     source: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     quota: &EffectiveNewSourceQuota,
 ) -> Decision {
     // Step 1: rows at or beyond the retention horizon are both ignored and
     // physically removed.
-    let retention_floor = now - Duration::milliseconds(quota.retention_ms as i64);
+    let retention_floor = now - SignedDuration::from_millis(quota.retention_ms as i64);
     ledger.retain(|_, first_admitted_at| *first_admitted_at > retention_floor);
 
     // Step 2: membership precedes both ceilings, and a seen source is neither
@@ -815,7 +816,7 @@ fn evaluate_admission(
     }
 
     // Step 3: both sliding windows are counted straight off the timestamps.
-    let window_floor = now - Duration::milliseconds(quota.window_ms as i64);
+    let window_floor = now - SignedDuration::from_millis(quota.window_ms as i64);
     let rate = ledger
         .values()
         .filter(|first_admitted_at| **first_admitted_at > window_floor)

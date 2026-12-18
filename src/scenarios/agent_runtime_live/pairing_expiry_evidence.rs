@@ -10,7 +10,10 @@ async fn replacement(
     controller: &TestActorClient,
     account: &AccountId,
     agent: &AgentRuntimeSession,
-) -> Result<(arkret_wire::EventAdmissionSubmission, chrono::DateTime<Utc>)> {
+) -> Result<(
+    arkret_wire::EventAdmissionSubmission,
+    arkret_canonical::Timestamp,
+)> {
     let material = replacement_material(station, controller, account, agent).await?;
     Ok((
         material.submission,
@@ -76,9 +79,9 @@ pub(super) async fn replacement_material_with_scope(
     let mut seed = [0u8; 32];
     getrandom::fill(&mut seed).map_err(|error| anyhow::anyhow!("runtime key entropy: {error}"))?;
     let key = SigningKey::from_bytes(&seed);
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let claim_expires_at =
-        now + chrono::Duration::milliseconds(i64::try_from(claim_ttl_ms).unwrap_or(8000));
+        now + jiff::SignedDuration::from_millis(i64::try_from(claim_ttl_ms).unwrap_or(8000));
     let claim = arkret_signatures::agent::build_agent_runtime_key_claim(
         &key,
         agent.agent_account.clone(),
@@ -278,7 +281,7 @@ pub async fn run_agent_pairing_expiry_production()
         },
         ActorId::account(agent.agent_account.clone()),
         serde_json::to_value(payload)?,
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )?;
     raw.executed_by = Some(ActorId::account(account.clone()));
     raw.authorization_ref = Some(
@@ -302,7 +305,9 @@ pub async fn run_agent_pairing_expiry_production()
         )
         .await?,
     );
-    let wait = (expires - Utc::now()).to_std().unwrap_or_default() + Duration::from_millis(50);
+    let wait = std::time::Duration::try_from(expires - arkret_canonical::Timestamp::now())
+        .unwrap_or_default()
+        + Duration::from_millis(50);
     ensure!(wait <= Duration::from_secs(9));
     tokio::time::sleep(wait).await;
     observations.push(
@@ -324,7 +329,7 @@ pub async fn run_agent_pairing_expiry_production()
             agent.delegation.clone(),
             arkret_event_draft::AgentLifecycleState::Active,
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?
         .author_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
         &controller_method,

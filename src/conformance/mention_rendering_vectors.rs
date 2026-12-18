@@ -20,11 +20,11 @@ use arkret::identity::{
     HandleIssuerAuthorityClass, HandleIssuerPolicyEntry, MentionRender, PrimaryHandleSelectInput,
     render_mention,
 };
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
 use arkret_models_collaboration::events_payloads::mention::Mention;
 use arkret_models_identity::{Handle, HandleClaim};
 use arkret_wire::AccountId;
-use chrono::{DateTime, TimeZone, Utc};
 use serde_json::json;
 
 pub const VECTOR_ID_MENTION_NEW_ACCEPTED: &str =
@@ -67,13 +67,12 @@ fn subject_account(subject: &DidCoreId) -> Result<AccountId> {
     ))
 }
 
-fn at(year: i32, month: u32, day: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(year, month, day, 0, 0, 0)
-        .single()
+fn at(year: i32, month: u32, day: u32) -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(year, month, day, 0, 0, 0)
         .expect("valid pinned timestamp")
 }
 
-fn now_anchor() -> DateTime<Utc> {
+fn now_anchor() -> Timestamp {
     at(2026, 5, 27)
 }
 

@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
-use arkret_canonical::canonical;
+use arkret_canonical::{Timestamp, canonical};
 use arkret_identity::{
     RealmAuthorityChainError, RealmAuthorityConvergenceError, RealmAuthorityFreshness,
     RealmAuthorityKeyMap, VerifiedRealmAuthority, build_authenticated_did_web_service_resolution,
@@ -28,8 +28,8 @@ use arkret_wire::{
     RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef, StreamCommit,
     StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
 };
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use ed25519_dalek::SigningKey;
+use jiff::SignedDuration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -377,7 +377,7 @@ fn run_authority_assertion_case(case: &AuthorityAssertionCase) -> Result<CaseExe
         "current_assertion_expired" => {
             ensure!(case.expected == "reject_join");
             let mut chain = signed_chain()?;
-            chain.bundle.current_assertion.expires_at = now() - Duration::seconds(1);
+            chain.bundle.current_assertion.expires_at = now() - SignedDuration::from_secs(1);
             resign_current_assertion(&mut chain.bundle, &signing_key(0xB2))?;
             let error = verify(&chain).unwrap_err();
             ensure!(matches!(error, RealmAuthorityChainError::NotFresh(_)));
@@ -525,16 +525,16 @@ fn candidate(
     })
 }
 
-fn now() -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_100, 0).unwrap()
+fn now() -> Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_100, 0).unwrap()
 }
 
-fn issued_at() -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_050, 0).unwrap()
+fn issued_at() -> Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_050, 0).unwrap()
 }
 
-fn expires_at() -> DateTime<Utc> {
-    Utc.timestamp_opt(1_800_000_400, 0).unwrap()
+fn expires_at() -> Timestamp {
+    arkret_canonical::Timestamp::from_parts(1_800_000_400, 0).unwrap()
 }
 
 fn signing_key(seed: u8) -> SigningKey {
@@ -604,7 +604,7 @@ fn event(kind: EventKind, seconds: i64) -> Result<Event> {
         } else {
             json!({})
         },
-        Utc.timestamp_opt(1_800_000_000 + seconds, 0).unwrap(),
+        arkret_canonical::Timestamp::from_parts(1_800_000_000 + seconds, 0).unwrap(),
     )?)
 }
 

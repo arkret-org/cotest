@@ -47,7 +47,7 @@ pub(super) async fn run() -> Result<()> {
             &completed.completion.recovery_receipt.account_id,
             &completed.request.initial_session.audience_id,
             &completed.request.initial_session.session_public_key,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )?;
         garth::SessionGrantState::from_initial_registration_outcome(&completed.request.initial_session, grant.clone(), response.issued_at)?;
         let native = &completed.completion;
@@ -93,7 +93,7 @@ pub(super) async fn run() -> Result<()> {
         let binding = metadata.device_binding.as_ref().context("completion Device binding absent")?;
         ensure!(metadata.credential_class == arkret_models_identity::SessionGrantCredentialClass::Standard
             && metadata.account_id == grant.account_id && metadata.grant_ref() == grant.grant_ref()
-            && metadata.not_before <= chrono::Utc::now() && metadata.expires_at == grant.expires_at && metadata.expires_at > chrono::Utc::now()
+            && metadata.not_before <= arkret_canonical::Timestamp::now() && metadata.expires_at == grant.expires_at && metadata.expires_at > arkret_canonical::Timestamp::now()
             && metadata.cnf_jkt == completed.request.initial_session.session_public_key.thumbprint_sha256()?
             && binding.authorization_event_id == c.device_authorization_event_ref.event_id && binding.model_generation_ref == c.new_model_generation_ref,
             "completion issuer record differs from its exact accepted native authorization, generation or holder");

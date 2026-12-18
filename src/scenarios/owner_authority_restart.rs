@@ -69,7 +69,7 @@ pub async fn owner_invite_remove_grant_revoke_survive_restart() -> Result<()> {
                 bob.actor.as_str(),
                 alice.service_id(),
                 canonical_sha256(&IntroductionEvidence::ExplicitAddress)?,
-                chrono::Utc::now() + chrono::Duration::days(7),
+                arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((7) * 24),
             )?,
         )
         .await?;

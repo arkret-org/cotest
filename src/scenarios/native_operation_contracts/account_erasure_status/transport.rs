@@ -44,7 +44,7 @@ pub(super) async fn post(
 pub(super) fn verify_object_signature(
     resolution: &arkret_models_identity::AuthenticatedServiceResolution,
     method: &arkret_wire::DidUrl,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
     bytes: &[u8],
     jws: &str,
 ) -> Result<()> {

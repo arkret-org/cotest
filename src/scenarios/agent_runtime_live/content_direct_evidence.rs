@@ -320,9 +320,9 @@ pub async fn run_agent_content_direct_production()
     let (unrelated, unrelated_original) = ordinary(&deployment, &agent).await?;
     let policy: arkret_models_kernel::governance::operation_wire::Policy = serde_json::from_value(
         json!({
-        "schema":"ak.schema.policy.v1","id":arkret_wire::PolicyId::new_v7_at(Utc::now().timestamp_millis() as u64),
+        "schema":"ak.schema.policy.v1","id":arkret_wire::PolicyId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64),
         "realm_id":unrelated,"policy_kind":"agent","default_effect":"allow",
-        "created_by":ActorId::account(deployment.account.clone()),"created_at":arkret_canonical::format_timestamp_canonical(Utc::now()),
+        "created_by":ActorId::account(deployment.account.clone()),"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now()),
         "rules":[{"rule_id":"unrelated_agent_read_deny","kind":"agent","effect":"deny",
             "agent_target":{"kind":"agent","agent_account_id":agent.agent_account},"agent_operations":["read"]}]}),
     )?;
@@ -453,7 +453,10 @@ pub async fn run_agent_content_direct_production()
         joined.binding.to_string(),
         "direct_conversation_binding",
     ))
-    .author_with_digest_suite(Utc::now(), arkret_canonical::DigestSuite::Sha256)?;
+    .author_with_digest_suite(
+        arkret_canonical::Timestamp::now(),
+        arkret_canonical::DigestSuite::Sha256,
+    )?;
     let original = sign(
         draft,
         &agent.verification_method,

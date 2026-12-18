@@ -118,7 +118,7 @@ fn authored(
     semantic_refs: Vec<SemanticRef>,
     cites: Cites<'_>,
 ) -> Result<Event> {
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     authored_at(member, kind, scope_ref, payload, semantic_refs, cites, at)
 }
 
@@ -130,7 +130,7 @@ fn authored_at(
     payload: Value,
     semantic_refs: Vec<SemanticRef>,
     cites: Cites<'_>,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> Result<Event> {
     let mut event = arkret_wire::test_support::raw_event_at(
         kind,
@@ -277,7 +277,10 @@ async fn fixed_station_bundle(
     let keys = garth::fetch_historical_station_key_directory(&http, &bundle, None, None).await?;
     arkret_identity::verify_realm_authority_bundle(
         &bundle,
-        &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
+        &arkret_identity::RealmAuthorityFreshness::new(
+            arkret_canonical::Timestamp::now(),
+            request.nonce,
+        ),
         &keys,
     )?;
     ensure!(
@@ -419,8 +422,7 @@ async fn reject_direct_station_change(
                     && row["consume_receipt"].is_null()
                     && row["consume_request_digest"].is_null()
                     && row["terminal_receipt"].is_null()
-                    && row["claim_expires_at_unix_ms"]
-                        == claim_request.expires_at.timestamp_millis(),
+                    && row["claim_expires_at_unix_ms"] == claim_request.expires_at.as_millisecond(),
                 "pending Direct does not retain the actual unconsumed claim"
             );
         }
@@ -880,7 +882,7 @@ fn founding_unit_for(
     contact_round_id: &arkret_wire::Hash,
     idempotency_key: arkret_wire::UuidV7,
 ) -> Result<(RealmId, DirectConversationFoundingUnitSubmission)> {
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let create = authored_at(
         founder,
         arkret_wire::event_kind_str::REALM_CREATE,
@@ -979,7 +981,7 @@ pub(crate) fn signed_member_consume(
             mls_epoch: epoch,
             welcome_ref: welcome.welcome_id.clone(),
             welcome_digest: welcome.durable_receipt_digest()?,
-            durable_at: chrono::Utc::now(),
+            durable_at: arkret_canonical::Timestamp::now(),
             signature: arkret_models_crypto::KeyOperationSignature {
                 kid: arkret_wire::NonEmptyString::new(bob.method.to_string())
                     .map_err(anyhow::Error::msg)?,
@@ -1150,7 +1152,7 @@ pub(crate) async fn bind_recovery_direct(
         &plan.realm_id,
         scope.canonical_mls_group_id()?.as_str(),
         [83; 16],
-        chrono::Duration::minutes(5),
+        jiff::SignedDuration::from_mins(5),
     )?;
     request.claim_purpose = arkret_models_crypto::PeerKeyPackageClaimPurpose::DirectConversation;
     request.pair_key = Some(coordinates.pair_key);
@@ -1698,7 +1700,7 @@ async fn run(
     };
 
     // Section 5.5: Alice authors the four-Event unit and signs every Event.
-    let at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let genesis = direct_conversation_realm_create_payload(
         GenesisSalt::generate()?,
         server.trust_domain().clone(),
@@ -2051,7 +2053,7 @@ async fn run(
         &realm_id,
         group_id.as_str(),
         [0x41; 16],
-        chrono::Duration::minutes(4),
+        jiff::SignedDuration::from_mins(4),
     )?;
     let claimed = wait_for_direct_claim(&alice, &claim_request).await?;
     let claim = claimed

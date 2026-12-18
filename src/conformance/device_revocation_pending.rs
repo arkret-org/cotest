@@ -1,13 +1,14 @@
 //! Exact-device revocation admission conformance against the current in-process SDK contract.
 
 use anyhow::{Result, bail};
+use arkret_canonical::Timestamp;
 use arkret_wire::{
     AccountDeviceRevocationAdmissionAssessment, AccountDeviceRevocationAdmissionDecision,
     AccountDeviceRevocationAdmissionInput, AccountDeviceRevocationAdmissionRecord, AccountId,
     DeviceId, DeviceRevocationDeniedAction, DidCoreId, EventId, Hash, SessionGrantAdmission,
     SessionGrantAdmissionBlockReason, StreamCommitId,
 };
-use chrono::{DateTime, Duration, TimeZone as _, Utc};
+use jiff::SignedDuration;
 
 pub fn run_device_revocation_pending_suite() -> Result<()> {
     let request = request()?;
@@ -76,7 +77,7 @@ pub fn run_device_revocation_pending_suite() -> Result<()> {
         bail!("allow without its exact authorization binding was accepted");
     }
     let mut overlong = allow.admission_record.clone();
-    overlong.expires_at += Duration::seconds(1);
+    overlong.expires_at += SignedDuration::from_secs(1);
     if overlong.validate().is_ok() {
         bail!("admission result exceeded the 30-second freshness bound");
     }
@@ -122,7 +123,7 @@ fn result(
             decision,
             linearization_seq: 9,
             linearized_at: at(1)?,
-            expires_at: at(1)? + Duration::seconds(30),
+            expires_at: at(1)? + SignedDuration::from_secs(30),
             accepted_commit_id: revoked.then(|| StreamCommitId::from_digest([9_u8; 32])),
         },
     })
@@ -139,8 +140,7 @@ fn hash(byte: char) -> Result<Hash> {
     ))?)
 }
 
-fn at(seconds: i64) -> Result<DateTime<Utc>> {
-    Utc.timestamp_opt(1_776_000_000 + seconds, 0)
-        .single()
+fn at(seconds: i64) -> Result<Timestamp> {
+    arkret_canonical::Timestamp::from_parts(1_776_000_000 + seconds, 0)
         .ok_or_else(|| anyhow::anyhow!("invalid timestamp"))
 }

@@ -377,7 +377,7 @@ pub(super) async fn refresh_for_device(
         &arkret_signatures::JsonWebKey::from_ed25519_verifying_key(&signing_key.verifying_key()),
     )?;
     let secret = arkret_wire::SessionGrantSecret::new(client.session().credential().to_owned())?;
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let unsigned = arkret_wire::UnsignedAcceptedDeviceRefreshPossessionProof {
         context: arkret_wire::AcceptedDevicePossessionProofContext::V1,
         purpose: arkret_wire::AcceptedDeviceRefreshPossessionPurpose::SessionGrantRefresh,
@@ -396,7 +396,7 @@ pub(super) async fn refresh_for_device(
                 &jkt,
             )?,
         issued_at: now,
-        expires_at: now + chrono::Duration::minutes(1),
+        expires_at: now + jiff::SignedDuration::from_mins(1),
         verification_method: arkret_wire::DidUrl::new(format!(
             "{}#{}",
             original.did, original.device_id

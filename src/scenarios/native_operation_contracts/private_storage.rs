@@ -97,9 +97,9 @@ pub(super) async fn run() -> Result<()> {
         let accepted_pointer=crate::scenarios::mls_lifecycle_live::accepted_full_view(client,&pointer.event_id).await?;
         let challenge_request = KeysBackupsIssueUnlockChallengeRequestBody {
     content_history: None,
- request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64) };
+ request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64) };
         let challenge: KeysBackupsUnlockChallenge = serde_json::from_value(expect_json(client.post(&format!("{base}/unlock-challenge")).json(&challenge_request), reqwest::StatusCode::OK).await?)?;
-        challenge.validate_at(chrono::Utc::now())?;
+        challenge.validate_at(arkret_canonical::Timestamp::now())?;
         ensure!(challenge.account_id==deployment.account && challenge.backup_id==envelope.backup_id && challenge.requesting_device_id==principal.device_id && challenge.ciphertext_digest==envelope.ciphertext_digest, "unlock challenge changed its accepted target");
         let mut proof = AccountKeyBackupUnlockProof {
     content_history: None,
@@ -137,7 +137,7 @@ pub(super) async fn run() -> Result<()> {
         let candidate_author=crate::scenarios::security_rotation_live::RotationAuthor::from_client(&candidate)?;
         let recovery_session=crate::scenarios::security_rotation_live::create_verified_recovery_unlock_session_bound(&candidate,&candidate_author,&recovery_authority.method,recovery_authority.seed,
             candidate.principal.as_ref().context("candidate custody absent")?.device_signing_key.to_bytes(),(grant_ref,Base64UrlString::new(initial.session_public_key.thumbprint_sha256()?).map_err(anyhow::Error::msg)?),crate::scenarios::_helpers::coauth_bootstrap::JOINT_TRUST_DOMAIN.parse()?).await?;
-        let delete_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{deletion_base}/delete-challenge")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
+        let delete_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{deletion_base}/delete-challenge")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
         let delete_request=KeysBackupsDeleteRequestBody { request_id:delete_challenge.request_id.clone(),challenge_id:delete_challenge.challenge_id.clone(),proof:HighRiskAuthorityProof::RecoveryUnlock(HighRiskRecoveryUnlockProofBody { kind:RecoveryUnlockProofKind::RecoveryUnlock,recovery_session_id:recovery_session.recovery_session_id.clone(),proof:PayloadProof {
             verification_method:recovery_authority.method.clone(),payload_digest:Some(delete_challenge.delete_intent_digest(None)?),created_at:delete_challenge.issued_at,domain:None,audience:None,proof_purpose:Some(PayloadProofPurpose::IssuerAttestation),signature:None,
             jws:Some(arkret_signatures::sign_ed25519_detached_jws(&ed25519_dalek::SigningKey::from_bytes(&recovery_authority.seed),&arkret_canonical::canonical_json_bytes(&delete_challenge.delete_intent_transcript(None))?)?) } }),reason:None };
@@ -169,7 +169,7 @@ pub(super) async fn run() -> Result<()> {
         let trusted_envelope=seal(arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?)?;
         let trusted_base=format!("/_arkret/self/keys/backups/{}",trusted_envelope.backup_id);
         expect_json(client.put(&trusted_base).header("Idempotency-Key",arkret_identifiers::new_prefixed_uuid7("ak:request:")).json(&trusted_envelope),reqwest::StatusCode::OK).await?;
-        let trusted_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{trusted_base}/delete-challenge")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
+        let trusted_challenge:KeysBackupsDeleteChallenge=serde_json::from_value(expect_json(client.post(&format!("{trusted_base}/delete-challenge")).json(&KeysBackupsIssueDeleteChallengeRequestBody { request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64) }),reqwest::StatusCode::OK).await?)?;
         let trusted_transcript = trusted_challenge.delete_intent_transcript_for_trusted_recovery_service(None, &recovery_session.recovery_session_id);
         let trusted_canonical = arkret_canonical::canonical_json_bytes(&trusted_transcript)?;
         let trusted_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&trusted_transcript)?)?;

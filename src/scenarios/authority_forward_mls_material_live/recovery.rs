@@ -234,10 +234,11 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         serde_json::from_value(body["producer_device_evidence"].clone())?;
     let core = &mut evidence.device_projection_attestation.attestation;
     core.event_authorization.forward_body_digest = authority_forward_body_digest(&body)?;
-    core.attested_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    core.attested_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     // A shorter, valid lifetime distinguishes this exact body from automatic
     // origin retries, which keep the normal issuance lifetime.
-    core.expires_at = core.attested_at + chrono::Duration::seconds(60);
+    core.expires_at = core.attested_at + jiff::SignedDuration::from_secs(60);
     evidence.device_projection_attestation =
         arkret_signatures::device_projection::sign_forward_device_projection_attestation(
             core.clone(),

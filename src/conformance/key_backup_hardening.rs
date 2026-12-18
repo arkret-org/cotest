@@ -113,9 +113,9 @@ struct FrozenUnlockSession {
     service_id: arkret_wire::DidCoreId,
     audience: String,
     state: String,
-    created_at: chrono::DateTime<chrono::Utc>,
-    observed_at: chrono::DateTime<chrono::Utc>,
-    expires_at: chrono::DateTime<chrono::Utc>,
+    created_at: arkret_canonical::Timestamp,
+    observed_at: arkret_canonical::Timestamp,
+    expires_at: arkret_canonical::Timestamp,
     requesting_device_public_key_did: String,
     fresh_device_proof: bool,
 }
@@ -577,7 +577,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     use std::collections::{BTreeMap, BTreeSet};
 
     use arkret_models_crypto::KeysBackupsDeleteChallenge;
-    use chrono::Duration;
+    use jiff::SignedDuration;
     use serde_json::json;
 
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(json!({
@@ -775,7 +775,7 @@ pub fn run_key_backup_delete_authority_vector() -> Result<()> {
     if conflicting_digest == replay.0 {
         bail!("same backup delete request_id with another request did not conflict");
     }
-    let expired_at = challenge.expires_at + Duration::seconds(1);
+    let expired_at = challenge.expires_at + SignedDuration::from_secs(1);
     if expired_at <= challenge.expires_at
         || challenge.validate_at(expired_at).is_ok()
         || !challenge_consumed

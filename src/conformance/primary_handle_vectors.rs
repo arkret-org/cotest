@@ -19,10 +19,10 @@ use arkret::identity::{
     HandleIssuerAuthorityClass, HandleIssuerPolicyEntry, PrimaryHandleSelectInput, claim_digest,
     select_primary_handle,
 };
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
 use arkret_models_identity::{Handle, HandleClaim};
 use arkret_wire::AccountId;
-use chrono::{DateTime, TimeZone, Utc};
 
 pub const VECTOR_ID_PH_EMPTY_FALLBACK: &str =
     "ak.cotest_vector.primary_handle_selection.empty_candidate_fallback.v1";
@@ -76,13 +76,12 @@ fn subject() -> Result<AccountId> {
     ))
 }
 
-fn at(year: i32, month: u32, day: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(year, month, day, 0, 0, 0)
-        .single()
+fn at(year: i32, month: u32, day: u32) -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(year, month, day, 0, 0, 0)
         .expect("valid pinned timestamp")
 }
 
-fn now_anchor() -> DateTime<Utc> {
+fn now_anchor() -> Timestamp {
     at(2026, 5, 27)
 }
 
@@ -91,8 +90,8 @@ fn now_anchor() -> DateTime<Utc> {
 fn claim(
     handle: &str,
     issuer: &str,
-    created: DateTime<Utc>,
-    expires: DateTime<Utc>,
+    created: Timestamp,
+    expires: Timestamp,
     audience: Option<&str>,
 ) -> Result<HandleClaim> {
     Ok(crate::fixture_verified_handle_claim_at(

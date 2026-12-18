@@ -159,11 +159,12 @@ async fn temporal_condition(scene: &GrantFixture) -> Result<()> {
     use arkret_models_kernel::governance::grant_constraint::{
         GrantConstraint, GrantConstraintEffect, GrantConstraintKind,
     };
-    let until =
-        arkret_canonical::normalize_timestamp_canonical(Utc::now()) + chrono::Duration::seconds(20);
+    let until = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
+        + jiff::SignedDuration::from_secs(20);
     let mut condition =
         GrantConstraint::new(GrantConstraintKind::Temporal, GrantConstraintEffect::Allow);
-    condition.not_before = Some(Utc::now() - chrono::Duration::minutes(1));
+    condition.not_before =
+        Some(arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_mins(1));
     condition.expires_at = Some(until);
     let grant = scene
         .grant_with_constraints(&scene.a, &["ak.message.create"], vec![condition])
@@ -191,11 +192,12 @@ async fn temporal_condition(scene: &GrantFixture) -> Result<()> {
             "Actual write inside the accepted temporal window",
         )
         .await?;
-    let remaining = (until + chrono::Duration::milliseconds(200) - Utc::now())
-        .to_std()
-        .unwrap_or_default();
+    let remaining = std::time::Duration::try_from(
+        until + jiff::SignedDuration::from_millis(200) - arkret_canonical::Timestamp::now(),
+    )
+    .unwrap_or_default();
     tokio::time::sleep(remaining).await;
-    ensure!(Utc::now() > until);
+    ensure!(arkret_canonical::Timestamp::now() > until);
     scene.read_exact(&runtime).await?;
     let fresh = scene.message(
         &scene.a,

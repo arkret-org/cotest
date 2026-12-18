@@ -221,8 +221,7 @@ fn pinned_r3_2_inputs() -> (
         .unwrap(),
         status: HandleClaimStatus::Verified,
         revocation_digest: None,
-        cache_expires_at: chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 6, 20, 0, 0, 0)
-            .single()
+        cache_expires_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 20, 0, 0, 0)
             .unwrap(),
     }];
     (realm, actor, events, claims)

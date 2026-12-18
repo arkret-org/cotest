@@ -65,7 +65,7 @@ pub async fn registered_device_client(
     let state = garth::SessionGrantState::from_initial_registration_outcome(
         initial,
         principal.session_grant().clone(),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )?;
     let sdk = crate::agent_runtime::controller_transport(
         http,

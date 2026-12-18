@@ -116,7 +116,7 @@ async fn assert_encrypted_original_read(
                     "denied_read_fields":["content.body"],"condition":{"kind":condition}}],
                 "issuer_authority_refs":[arkret::IssuerAuthorityRef::RealmRoot { realm_id: scene.realm.clone(),
                     authority_event_ref: scene.realm.event_id(), authority_generation: 0 }],
-                "issued_at":arkret_canonical::format_timestamp_canonical(Utc::now())
+                "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())
             }})
         ).await?;
         crate::scenarios::human_device_producer_live::submit_and_expect_commit(

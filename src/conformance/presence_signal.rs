@@ -3,15 +3,16 @@
 //! exercised by the Signal recipient suites.
 
 use anyhow::{Result, bail, ensure};
+use arkret_canonical::Timestamp;
 use arkret_models_collaboration::signal_plaintext::{
     SignalPlaintext, SignalSequence, SignalSequenceDecision, SignalSequenceDomain,
     SignalSequenceEndpoint, SignalSequenceHighWater, open_signal_plaintext,
 };
 use arkret_models_discovery::{PresenceStatus, validate_last_active_at, validate_status_message};
 use arkret_wire::{AccountId, ActorId, DeviceId, DidCoreId, RealmId, ScopeRef};
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use garth::presence::PresenceProjection;
 use garth::signal::SignalReceiveOutcome;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 pub const VECTOR_ID_STATE_CLOSED_SET: &str = "ak.vector.presence.state_closed_set.v1";
@@ -34,17 +35,15 @@ fn actor() -> ActorId {
     ))
 }
 
-fn sent_at() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 7, 28, 12, 0, 0)
-        .single()
-        .unwrap()
+fn sent_at() -> Timestamp {
+    arkret_canonical::Timestamp::from_utc_calendar(2026, 7, 28, 12, 0, 0).unwrap()
 }
 
 fn accepted_presence(
     device_suffix: &str,
     fields: Value,
     sequence: u64,
-    sent_at: DateTime<Utc>,
+    sent_at: Timestamp,
 ) -> Result<SignalReceiveOutcome> {
     let mut body = serde_json::Map::new();
     body.insert("kind".to_owned(), json!("ak.presence"));
@@ -76,7 +75,7 @@ fn accepted_presence(
             scope_ref: ScopeRef::Realm { realm_id },
         }),
         plaintext: Box::new(plaintext),
-        effective_expires_at: sent_at + Duration::seconds(30),
+        effective_expires_at: sent_at + SignedDuration::from_secs(30),
     })
 }
 
@@ -172,7 +171,7 @@ pub fn run_multi_device_aggregation_vector() -> Result<()> {
         ("000000000006", "dnd", Some("In a meeting"), 1),
         ("000000000007", "online", None, 0),
     ] {
-        let sent = sent_at() + Duration::seconds(offset);
+        let sent = sent_at() + SignedDuration::from_secs(offset);
         let mut fields = json!({"state":state});
         if let Some(message) = message {
             fields["status_message"] = json!(message);
@@ -180,7 +179,7 @@ pub fn run_multi_device_aggregation_vector() -> Result<()> {
         let outcome = accepted_presence(device, fields, 1, sent)?;
         projection.apply_verified(&outcome, sent)?;
     }
-    let observed_at = sent_at() + Duration::seconds(2);
+    let observed_at = sent_at() + SignedDuration::from_secs(2);
     ensure!(projection.aggregated(&actor(), observed_at) == PresenceStatus::Dnd);
     ensure!(projection.status_message(&actor(), observed_at) == Some("In a meeting"));
 
@@ -196,7 +195,7 @@ pub fn run_multi_device_aggregation_vector() -> Result<()> {
         SignalSequenceDecision::Stale { .. }
     ));
     ensure!(projection.aggregated(&actor(), observed_at) == PresenceStatus::Dnd);
-    let expired = sent_at() + Duration::seconds(32);
+    let expired = sent_at() + SignedDuration::from_secs(32);
     ensure!(projection.aggregated(&actor(), expired) == PresenceStatus::Offline);
     ensure!(projection.status_message(&actor(), expired).is_none());
     Ok(())

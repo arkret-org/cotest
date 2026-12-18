@@ -209,9 +209,9 @@ fn request_evidence(request: &reqwest::Request) -> Result<Value> {
             htu: request.url().as_str(),
             access_token: Some(credential),
             expected_nonce: None,
-            now: chrono::Utc::now(),
-            max_age: chrono::Duration::seconds(300),
-            max_future_skew: chrono::Duration::seconds(30),
+            now: arkret_canonical::Timestamp::now(),
+            max_age: jiff::SignedDuration::from_secs(300),
+            max_future_skew: jiff::SignedDuration::from_secs(30),
         },
     )?;
     Ok(
@@ -406,7 +406,7 @@ pub(super) async fn run(
     let base = format!("/_arkret/self/keys/backups/{}", active.backup_id);
     let issue = KeysBackupsIssueUnlockChallengeRequestBody {
         request_id: arkret_wire::RequestId::new_v7_at(
-            chrono::Utc::now().timestamp_millis().max(0) as u64
+            arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
         ),
         content_history: None,
     };
@@ -419,7 +419,7 @@ pub(super) async fn run(
         )
         .await?,
     )?;
-    challenge.validate_at(chrono::Utc::now())?;
+    challenge.validate_at(arkret_canonical::Timestamp::now())?;
     challenge.validate_for_request(&issue, &active.backup_id)?;
     let unlock = unlock_request(client, active, &challenge)?;
     let unlock_path = format!("{base}/unlock");
@@ -557,7 +557,7 @@ pub(super) async fn run(
     .await?;
     let issue = KeysBackupsIssueDeleteChallengeRequestBody {
         request_id: arkret_wire::RequestId::new_v7_at(
-            chrono::Utc::now().timestamp_millis().max(0) as u64
+            arkret_canonical::Timestamp::now().as_millisecond().max(0) as u64,
         ),
     };
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(

@@ -18,9 +18,12 @@ fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
         .as_str()
         .ok_or_else(|| format!("missing string {field}"))
 }
-fn instant(value: &Value) -> Result<chrono::DateTime<chrono::Utc>, String> {
-    chrono::DateTime::parse_from_rfc3339(value.as_str().ok_or("timestamp required")?)
-        .map(|value| value.with_timezone(&chrono::Utc))
+fn instant(value: &Value) -> Result<arkret_canonical::Timestamp, String> {
+    value
+        .as_str()
+        .ok_or("timestamp required")?
+        .parse::<arkret_canonical::Timestamp>()
+        .map(|value| value)
         .map_err(|error| error.to_string())
 }
 fn unsigned(value: &Value, excluded: &[&str]) -> Result<Value, String> {
@@ -381,11 +384,8 @@ impl Ledger {
                 && proof["verification_method"] == source["candidate_method"]
                 && instant(&proof["issued_at"])? <= instant(&source["now"])?
                 && instant(&source["now"])? < instant(&proof["expires_at"])?
-                && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?)
-                    .num_milliseconds()
-                    > 0
-                && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?)
-                    .num_milliseconds()
+                && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?).as_millis() > 0
+                && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?).as_millis()
                     <= 300_000
                 && request["canonical_request_digest"]
                     == digest(&unsigned(request, &["canonical_request_digest"])?)?

@@ -143,8 +143,8 @@ fn cancellation_effect(
 }
 
 async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Result<()> {
-    let expired_at = commit.committed_at + chrono::Duration::seconds(1);
-    while chrono::Utc::now() < expired_at {
+    let expired_at = commit.committed_at + jiff::SignedDuration::from_secs(1);
+    while arkret_canonical::Timestamp::now() < expired_at {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     // Exercise the production retention writer; no new HTTP carrier and no
@@ -168,7 +168,7 @@ async fn withdraw_bytes(url: &str, event: &Event, commit: &StreamCommit) -> Resu
         reason: "expired".to_owned(),
         policy_ttl_seconds: 1,
         expired_at,
-        tombstoned_at: chrono::Utc::now(),
+        tombstoned_at: arkret_canonical::Timestamp::now(),
         sealed: true,
     };
     store.put(&record).await?;

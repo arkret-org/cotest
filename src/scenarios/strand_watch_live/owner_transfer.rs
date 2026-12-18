@@ -26,8 +26,8 @@ use super::*;
 use crate::harness::{ArkretServer, CanonicalJsonBody as _};
 use crate::scenarios::peer_semantic_union_live::realm_business_footprint;
 
-fn now() -> chrono::DateTime<chrono::Utc> {
-    arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now())
+fn now() -> arkret_canonical::Timestamp {
+    arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
 }
 
 fn account(client: &TestActorClient) -> Result<AccountId> {
@@ -191,7 +191,7 @@ fn consent(
 
 fn query(component: &RealmOwnerTransferAcceptance) -> Result<PeerKeysQueryRequestBody> {
     Ok(PeerKeysQueryRequestBody {
-        request_id: RequestId::new_v7_at(now().timestamp_millis() as u64),
+        request_id: RequestId::new_v7_at(now().as_millisecond() as u64),
         requester_account_id: Some(
             component
                 .intent
@@ -277,7 +277,7 @@ async fn witness(
     let core = &evidence.device_projection_attestation.attestation;
     ensure!(
         core.expires_at > core.attested_at
-            && core.expires_at <= core.attested_at + chrono::Duration::seconds(30)
+            && core.expires_at <= core.attested_at + jiff::SignedDuration::from_secs(30)
             && core.owner_transfer_acceptance_intent_digest == Some(component.intent.digest()?),
         "C observation is not the finite exact intent"
     );
@@ -378,7 +378,7 @@ async fn rejected_queries(
         .push(json!(ALICE_DEVICE));
     cases.push(("more than one Device", bad));
     for (label, mut body) in cases {
-        body["request_id"] = json!(RequestId::new_v7_at(now().timestamp_millis() as u64));
+        body["request_id"] = json!(RequestId::new_v7_at(now().as_millisecond() as u64));
         let (status, bytes) = peer(a, c, &body).await?;
         if status == StatusCode::OK {
             let answer: PeerKeysQueryResponseBody = serde_json::from_slice(&bytes)?;

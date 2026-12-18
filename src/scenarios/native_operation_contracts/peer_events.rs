@@ -90,7 +90,7 @@ pub(super) async fn exercise(
         anyhow::bail!("native origin has no actual ordinary self submission")
     };
     let mut recovered = None;
-    let at = chrono::Utc::now();
+    let at = arkret_canonical::Timestamp::now();
     for row in original["device_evidence_originals"]
         .as_array()
         .context("native source evidence archive absent")?
@@ -149,9 +149,9 @@ pub(super) async fn exercise(
     );
     let before = target_original(target, &accepted.event.event_id).await?;
     let response = send(target, origin, &request).await?;
-    let received_at = chrono::Utc::now();
+    let received_at = arkret_canonical::Timestamp::now();
     let replay = send(target, origin, &request).await?;
-    let replay_received_at = chrono::Utc::now();
+    let replay_received_at = arkret_canonical::Timestamp::now();
     ensure!(
         response == replay,
         "exact native forward retry changed its original Commit"

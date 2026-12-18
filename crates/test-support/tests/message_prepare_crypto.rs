@@ -31,7 +31,9 @@ const REALM: &str = "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT";
 fn detached(_context: DetachedSignatureContext) -> DetachedObjectSignature {
     DetachedObjectSignature {
         verification_method: DidUrl::new(format!("did:web:station.example#{STATION}")).unwrap(),
-        created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        created_at: arkret_canonical::normalize_timestamp_canonical(
+            arkret_canonical::Timestamp::now(),
+        ),
         signature: Base64UrlString::new("c2lnbmF0dXJl").unwrap(),
     }
 }
@@ -125,7 +127,9 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
             event_ref: commit_event_id.clone(),
             governance_generation: 0,
             authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(commit_event_id.clone()),
-            committed_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            committed_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             producer_signer_fact_digest: None,
             signature: detached(DetachedSignatureContext::StreamCommit),
         },

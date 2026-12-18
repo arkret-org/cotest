@@ -140,7 +140,7 @@ pub(crate) async fn create(
     let payload = RealmInviteLinkCreatePayload {
         public_key: realm_invite_link_public_key(&secret),
         expires_at: arkret_canonical::normalize_timestamp_canonical(
-            chrono::Utc::now() + chrono::Duration::seconds(seconds),
+            arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_secs(seconds),
         ),
         max_use_count,
     };
@@ -404,8 +404,8 @@ pub(super) async fn run() -> Result<()> {
         let expiring_link = RealmInviteLinkId::from_event_id(&expiring_create.event_id);
         prepare(&bob,&source.station,&realm,&expiring_link,&expiring_secret).await?;
         let expiring_attempt = accept_event(&bob,&realm,&expiring_link,&expiring_secret).await?;
-        let expires:chrono::DateTime<chrono::Utc> = serde_json::from_value(expiring_create.payload.get("expires_at").cloned().context("native expiry")?)?;
-        while chrono::Utc::now()<=expires { tokio::time::sleep(std::time::Duration::from_millis(500)).await; }
+        let expires:arkret_canonical::Timestamp = serde_json::from_value(expiring_create.payload.get("expires_at").cloned().context("native expiry")?)?;
+        while arkret_canonical::Timestamp::now()<=expires { tokio::time::sleep(std::time::Duration::from_millis(500)).await; }
         let expired = rejected_without_shared_effect(&source.station,&bob,&expiring_attempt).await?;
         let before_restart = footprint(&source.station,&realm).await?;
         source.station.restart_with_federation_mesh(&[remote.station.url("")]).await?;

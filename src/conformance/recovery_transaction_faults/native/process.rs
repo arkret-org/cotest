@@ -55,7 +55,7 @@ pub(super) fn process_evidence(mut identity: Value) -> Result<Value> {
         );
         identity["os_process"] = json!({"pid_start_time_command":observed});
     }
-    identity["observed_at"] = json!(chrono::Utc::now());
+    identity["observed_at"] = json!(arkret_canonical::Timestamp::now());
     Ok(identity)
 }
 

@@ -110,7 +110,7 @@ pub(super) async fn run(
         )?;
         Ok(request)
     };
-    let duration = chrono::Duration::minutes(4);
+    let duration = jiff::SignedDuration::from_mins(4);
     let mut native = claim(&targets[0], 219, duration)?;
     let request = native.clone();
     let before = lifecycle::upload_durable_cut(database).await?;
@@ -260,7 +260,7 @@ pub(super) async fn run(
         lifecycle::upload_durable_cut(database).await? == after,
         "native-to-facade recovery wrote durable state"
     );
-    let expiring = claim(&targets[2], 223, chrono::Duration::seconds(3))?;
+    let expiring = claim(&targets[2], 223, jiff::SignedDuration::from_secs(3))?;
     let allocated = sdk
         .mimi_request_key_material(&expiring, server.trust_domain(), server.trust_domain())
         .await?;
@@ -276,7 +276,7 @@ pub(super) async fn run(
     ensure!(
         expired.state == arkret_models_crypto::PeerKeyPackagesClaimQueryState::Claimed
             && expired.terminal_receipt.is_none()
-            && expiring.expires_at <= chrono::Utc::now()
+            && expiring.expires_at <= arkret_canonical::Timestamp::now()
             && serde_json::to_value(&expired.claim_outcome)?
                 == serde_json::to_value(&allocated.claim_outcome)?,
         "expired intent lost its original signed result: {expired:?}"

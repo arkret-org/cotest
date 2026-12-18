@@ -21,7 +21,7 @@ path = "tests/realm_bot_consumer/main.rs"
 [dev-dependencies]
 tempfile = "3.27.0"
 base64 = { version = "0.23.1" }
-diesel = { version = "2.3.14", features = ["postgres", "serde_json", "chrono", "uuid"] }
+diesel = { version = "2.3.14", features = ["postgres", "serde_json", "uuid"] }
 diesel-async = { version = "0.9", features = ["postgres", "deadpool", "async-connection-wrapper"] }
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 tracing = { version = "0.1.44" }
@@ -47,7 +47,7 @@ arkret-wire = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/wire"
 async-trait = "0.1.92"
 bytes = { version = "1.12.1" }
 chacha20poly1305 = { version = "0.11" }
-chrono = "0.4.45"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "js"] }
 coland-domain = { version = "0.3.0", path = "../../../coland/crates/domain" }
 coland-http = { version = "0.3.0", path = "../../../coland/crates/http", features = ["test-support"] }
 coland-services = { version = "0.3.0", path = "../../../coland/crates/services" }
@@ -72,6 +72,7 @@ savfox-gateway-server = { path = "../../../../savfox-ai/savfox/crates/gateway-se
 
 # Product consumers use one checked-out protocol and transport type universe.
 [patch."https://github.com/arkret-org/arkret-rust-sdk.git"]
+arkret-canonical = { path = "../../../arkret-rust-sdk/crates/canonical" }
 arkret = { path = "../../../arkret-rust-sdk/crates/sdk" }
 arkret-schema = { path = "../../../arkret-rust-sdk/crates/schema" }
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto" }

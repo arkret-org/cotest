@@ -147,10 +147,11 @@ pub(super) fn verify(
                 htu: &exchange.url,
                 access_token: Some(token),
                 expected_nonce: None,
-                now: chrono::DateTime::parse_from_rfc3339(&exchange.observed_at)?
-                    .with_timezone(&chrono::Utc),
-                max_age: chrono::Duration::seconds(60),
-                max_future_skew: chrono::Duration::seconds(5),
+                now: exchange
+                    .observed_at
+                    .parse::<arkret_canonical::Timestamp>()?,
+                max_age: jiff::SignedDuration::from_secs(60),
+                max_future_skew: jiff::SignedDuration::from_secs(5),
             },
         )?;
         ensure!(

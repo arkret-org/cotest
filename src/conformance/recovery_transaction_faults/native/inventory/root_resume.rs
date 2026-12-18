@@ -30,7 +30,9 @@ pub(in super::super) async fn publish(material: &Material) -> Result<Vec<KeyBack
         let packet = ContentRootBackupDraft {
             backup_id: arkret_identifiers::new_prefixed_uuid7("ak:backup:").parse()?,
             actor_id: owner.actor.clone(),
-            created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            created_at: arkret_canonical::normalize_timestamp_canonical(
+                arkret_canonical::Timestamp::now(),
+            ),
             expires_at: None,
             author: ContentRootBackupAuthor::Device {
                 binding: arkret_crypto::backup::KeyBackupAuthorizationBinding {
@@ -178,7 +180,7 @@ pub(in super::super) async fn restore(
         store: &store,
         signing_key: &public,
         sign_raw: &signed,
-        now: &chrono::Utc::now,
+        now: &arkret_canonical::Timestamp::now,
     };
     let roots = std::slice::from_ref(&material.root.root_ref);
     let endpoint = arkret_wire::EndpointId::Device {
