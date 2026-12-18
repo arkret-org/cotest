@@ -1,4 +1,4 @@
-"""Loopback LiveKit issuer and publisher for the independent Cadra recorder.
+"""Loopback LiveKit server and publisher for the independent Cadra recorder.
 
 Only admission checks and decoded mono audio cross the private control pipe.
 The test room has no external participants and no production credentials.
@@ -9,7 +9,6 @@ import hmac
 import json
 import math
 import os
-import secrets
 import socket
 import struct
 import subprocess
@@ -37,19 +36,19 @@ def encode(data):
     return base64.urlsafe_b64encode(data).rstrip(b"=")
 
 
-def ticket(key, secret, room, identity, publish, until=None):
+def publisher_ticket(key, secret, room):
     now = int(time.time())
-    grant = {"roomJoin": True, "room": room, "canPublish": publish,
-             "canSubscribe": not publish, "canPublishData": False, "hidden": False, "recorder": False}
-    claims = {"iss": key, "sub": identity, "iat": now, "exp": until or now + 30, "nbf": now, "video": grant}
+    grant = {"roomJoin": True, "room": room, "canPublish": True,
+             "canSubscribe": False, "canPublishData": False, "hidden": False, "recorder": False}
+    claims = {"iss": key, "sub": "publisher", "iat": now, "exp": now + 30, "nbf": now, "video": grant}
     body = b".".join(encode(json.dumps(item).encode()) for item in
                      ({"alg": "HS256", "typ": "JWT"}, claims))
     return (body + b"." + encode(hmac.digest(secret.encode(), body, "sha256"))).decode()
 
 
 async def capture(worker, binding):
-    key, secret = secrets.token_hex(12), secrets.token_hex(32)
-    name = secrets.token_hex(16)
+    lease, secret = binding
+    key, name = lease["issuer"], lease["room"]
     config = {"port": port(), "bind_addresses": ["127.0.0.1"], "keys": {key: secret},
               "rtc": {"tcp_port": port(), "udp_port": port(socket.SOCK_DGRAM),
                       "node_ip": "127.0.0.1", "use_external_ip": False},
@@ -84,7 +83,7 @@ async def capture(worker, binding):
         else:
             raise TimeoutError("SFU readiness")
         url = "ws://127.0.0.1:" + str(config["port"])
-        await sender.connect(url, ticket(key, secret, name, "publisher", True))
+        await sender.connect(url, publisher_ticket(key, secret, name))
         source = rtc.AudioSource(48000, 1)
         publication = await sender.local_participant.publish_track(
             rtc.LocalAudioTrack.create_audio_track("tone", source),
@@ -96,12 +95,9 @@ async def capture(worker, binding):
         if ignored.sid == publication.sid:
             raise RuntimeError("distinct track required")
         task = asyncio.create_task(send(source, other))
-        # The isolated issuer supplies a subscribe-only credential after Start.
-        cut, start, service, until = binding
-        lease = dict(url=url, issuer=key, room=name, publisher="publisher",
-                     track=publication.sid, participant="recorder", cut=cut,
-                     start=start, service=service, samples=12000, until=until,
-                     token=ticket(key, secret, name, "recorder", False, until))
+        # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
+        cut, start, service = lease["cut"], lease["start"], lease["service"]
+        lease.update(url=url, publisher="publisher", track=publication.sid, samples=12000)
         worker.stdin.write(json.dumps(lease).encode() + b"\n")
         await worker.stdin.drain()
         while True:

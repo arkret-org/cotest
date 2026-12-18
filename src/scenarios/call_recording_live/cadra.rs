@@ -33,13 +33,21 @@ async fn run_owned() -> Result<()> {
     let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
     ensure!(matches!(
         phase.as_str(),
-        "publish" | "after" | "during" | "late" | "lease"
+        "publish" | "after" | "during" | "late" | "lease" | "rekey"
     ));
     let private = tempfile::tempdir_in(std::env::var("COTEST_ARTIFACT_DIR")?)?;
     let inbox = private.path().join("inbox");
     std::fs::create_dir(&inbox)?;
     let governor_policy = private.path().join("governor.json");
     let host_policy = private.path().join("host.json");
+    let lease_dir = private.path().canonicalize()?.join("issuer");
+    std::fs::create_dir(&lease_dir)?;
+    let live_key = uuid::Uuid::new_v4().simple().to_string();
+    let live_secret = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
     let deployment = actual_agent_deployment_configured(
         "cadra-upload",
         false,
@@ -48,6 +56,12 @@ async fn run_owned() -> Result<()> {
             (
                 "COLAND_CAPTURE_HOST_POLICY".into(),
                 governor_policy.to_string_lossy().into_owned(),
+            ),
+            ("COLAND_LIVEKIT_API_KEY".into(), live_key.clone()),
+            ("COLAND_LIVEKIT_API_SECRET".into(), live_secret.clone()),
+            (
+                "COLAND_CAPTURE_LEASE_INBOX".into(),
+                lease_dir.to_string_lossy().into_owned(),
             ),
             ("COLAND_CAPTURE_BLOB_UPLOAD".into(), "true".into()),
             (
@@ -115,7 +129,7 @@ async fn run_owned() -> Result<()> {
     let during = phase == "during";
     let outbox = private.path().canonicalize()?.join("cadra-outbox");
     std::fs::create_dir(&outbox)?;
-    let product = matches!(phase.as_str(), "publish" | "late" | "lease");
+    let product = matches!(phase.as_str(), "publish" | "late" | "lease" | "rekey");
     let mut command = if product {
         let mut cmd =
             Command::new(std::env::var_os("CADRA_WORKER").context("Cadra worker required")?);
@@ -154,6 +168,11 @@ async fn run_owned() -> Result<()> {
             ]);
         cmd
     };
+    let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+    if phase == "publish" {
+        getrandom::fill(&mut *seed)?;
+        command.env("CADRA_KEY_PIPE", "1");
+    }
     let mut child = command
         .env(
             "SystemRoot",
@@ -163,6 +182,13 @@ async fn run_owned() -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()?;
     let mut output = BufReader::new(child.stdout.take().context("Cadra stdout")?);
+    if phase == "publish" {
+        child
+            .stdin
+            .as_mut()
+            .context("key pipe")?
+            .write_all(&*seed)?;
+    }
     let public = loop {
         let mut line = String::new();
         ensure!(
@@ -184,7 +210,7 @@ async fn run_owned() -> Result<()> {
     });
     let mut pipe = child.stdin.take().context("Cadra stdin")?;
     writeln!(pipe, "go")?;
-    let mut receive = |prefix: &str| -> Result<String> {
+    fn receive(output: &mut impl BufRead, prefix: &str) -> Result<String> {
         loop {
             let mut line = String::new();
             ensure!(
@@ -195,8 +221,8 @@ async fn run_owned() -> Result<()> {
                 return Ok(value.to_owned());
             }
         }
-    };
-    receive("CADRA_WAITING")?;
+    }
+    receive(&mut output, "CADRA_WAITING")?;
     let db = station
         .owned_database_url()
         .context("owned Station database")?
@@ -285,7 +311,7 @@ async fn run_owned() -> Result<()> {
         parent_scope: Box::new(ScopeRef::realm(realm.clone())),
         call_id: call.clone(),
     };
-    let (group, genesis) = genesis(&member, &realm, &scope).await?;
+    let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
     let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"mode":"sfu","session_focus":"recording-focus"}})).await?;
     let own = member
         .client
@@ -338,7 +364,7 @@ async fn run_owned() -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
-    let track = if matches!(phase.as_str(), "publish" | "lease") {
+    let track = if matches!(phase.as_str(), "publish" | "lease" | "rekey") {
         let mut cmd = if cfg!(windows) {
             let mut wsl = Command::new("wsl.exe");
             wsl.args([
@@ -449,16 +475,19 @@ async fn run_owned() -> Result<()> {
     let audio = if let Some(mut peer) = track {
         let mut control = peer.stdin.take().context("recorder control")?;
         let mut frames = BufReader::new(peer.stdout.take().context("recorder output")?);
-        writeln!(
-            control,
-            "{}",
-            json!([
-                start.commit.commit_id,
-                start.event.event_id,
-                source,
-                deadline.timestamp()
-            ])
-        )?;
+        let lease = station_lease(&lease_dir, &start, &source).await?;
+        ensure!(
+            lease["issuer"] == live_key
+                && lease["start"] == json!(start.event.event_id)
+                && lease["cut"] == json!(start.commit.commit_id)
+                && lease["service"] == json!(source)
+                && lease["until"].as_i64().is_some_and(
+                    |at| at <= deadline.timestamp() && at > chrono::Utc::now().timestamp()
+                ),
+            "governor refused the admitted recording lease"
+        );
+        eprintln!("Governor issued scoped subscriber lease at original Start");
+        writeln!(control, "{}", json!([lease, live_secret]))?;
         let mut seq = 0;
         let mut revoked = false;
         let mut line = String::new();
@@ -478,6 +507,80 @@ async fn run_owned() -> Result<()> {
             ensure!(!revoked && number.parse::<usize>()? == seq && seq <= 128);
             let samples = count.parse::<usize>()?;
             ensure!(samples <= 12000);
+            if phase == "rekey" && samples > 0 {
+                let binding = MlsGovernanceBindingPayload::new(
+                    scope.clone(),
+                    Some(genesis.event.event_id.clone()),
+                    value.epoch,
+                    value.epoch + 1,
+                    value.current_key_access_revision,
+                )?;
+                let transition = group.self_update_commit_with_governance_binding(&binding)?;
+                let (payload, material) = mls::commit_payload_with_public_material(
+                    &group,
+                    genesis.event.event_id.clone(),
+                    value.current_key_access_revision,
+                    &transition,
+                    binding,
+                )?;
+                let mut next_event = member
+                    .client
+                    .author_event(
+                        realm.as_str(),
+                        EventKind::MlsCommit.as_str(),
+                        serde_json::to_value(payload)?,
+                    )
+                    .await?;
+                next_event.scope_ref = scope.clone();
+                crate::harness::refresh_typed_event_proof_with_signing_seed(
+                    &mut next_event,
+                    member.key.to_bytes(),
+                )?;
+                let next_submission =
+        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+            arkret_wire::MlsCommitSubmission {
+                mls_group_state_material: Some(material.clone()),
+                approval_signatures: None,
+
+                recovery_source: None,
+                commit_event: next_event.clone(),
+                welcomes: Vec::new(),
+                idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
+            },
+        );
+                let (status, result) =
+                    crate::scenarios::mls_lifecycle_live::post_mls_with_exact_retry(
+                        &member.client,
+                        &next_submission,
+                    )
+                    .await?;
+                ensure!(
+                    status == reqwest::StatusCode::OK,
+                    "MLS update {status} {}",
+                    result["detail"]
+                );
+                let next = mls::accepted_full_view(&member.client, &next_event.event_id).await?;
+                fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
+                let next_current = own
+                    .snapshot_head(&arkret_wire::StreamRef::Realm {
+                        realm_id: (realm).clone(),
+                    })
+                    .await?;
+                let next_value = mls_current(next_current.value()?, &scope)?;
+                ensure!(
+                    next_value.current_mls_commit_event_ref == next.event.event_id,
+                    "native current did not adopt actual Q1"
+                );
+
+                ensure!(next_value.epoch == value.epoch + 1);
+                ensure!(
+                    fence
+                        .with_media_delivery(&group, bound.installed_epoch()?, || Ok(()))
+                        .is_err()
+                );
+                revoked = true;
+                eprintln!("Installed new MLS epoch; old writer refused at sample {samples}");
+            }
             if phase == "lease" && samples > 0 {
                 let revoked_grant = owner_event(
                     &member,
@@ -498,6 +601,11 @@ async fn run_owned() -> Result<()> {
             if revoked {
                 ensure!(!active);
                 writeln!(control, "deny")?;
+                ensure!(
+                    station_lease(&lease_dir, &start, &source).await?.is_null(),
+                    "stale source received new lease"
+                );
+                eprintln!("Governor refused renewal at stale Start");
             } else {
                 ensure!(
                     active
@@ -510,7 +618,7 @@ async fn run_owned() -> Result<()> {
         }
         drop(control);
         ensure!(peer.wait()?.success());
-        if phase == "lease" {
+        if matches!(phase.as_str(), "lease" | "rekey") {
             ensure!(revoked && line.trim() == "DENIED");
             writeln!(pipe, "abort")?;
             ensure!(child.wait()?.success());
@@ -599,7 +707,7 @@ async fn run_owned() -> Result<()> {
         pipe.write_all(&secret)?;
         pipe.write_all(&audio.stdout)?;
     }
-    receive("CADRA_SEALED")?;
+    receive(&mut output, "CADRA_SEALED")?;
     drop(authorized);
     let stop=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"recording_transition":{"recording_id":start_payload.recording_id,"from":"recording","to":"stopped"}})).await?;
     verify_owned_originals(&member, &[&stop]).await?;
@@ -610,7 +718,7 @@ async fn run_owned() -> Result<()> {
     let mut private_path = None;
     let mut held = None;
     if during {
-        receive("CADRA_PARTIAL")?;
+        receive(&mut output, "CADRA_PARTIAL")?;
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
             for _ in 0..200 {
@@ -623,7 +731,36 @@ async fn run_owned() -> Result<()> {
         }).await??;
         eprintln!("Station reserved bytes before revocation");
     } else {
-        let blob = receive("CADRA_RECEIPT=")?;
+        let intent = if phase == "publish" {
+            Some(receive(&mut output, "CADRA_INTENT=")?)
+        } else {
+            None
+        };
+        let blob = receive(&mut output, "CADRA_RECEIPT=")?;
+        if let Some(intent) = intent {
+            child.kill()?;
+            ensure!(!child.wait()?.success());
+            ensure!(outbox.join(format!("{intent}.intent")).is_file());
+            ensure!(std::fs::read_dir(&outbox)?.count() == 1);
+            child = command.env("CADRA_RESUME_INTENT", &intent).spawn()?;
+            pipe = child.stdin.take().context("resume stdin")?;
+            output = BufReader::new(child.stdout.take().context("resume stdout")?);
+            pipe.write_all(&*seed)?;
+            ensure!(receive(&mut output, "CADRA_PUBLIC=")? == public);
+            writeln!(pipe, "go")?;
+            receive(&mut output, "CADRA_WAITING")?;
+            let live = own.snapshot_head(&stream).await?;
+            ensure!(
+                live.value()?
+                    .visible_stream_heads
+                    .iter()
+                    .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
+            );
+            writeln!(pipe, "{}", json!(stop.commit.commit_id))?;
+            ensure!(receive(&mut output, "CADRA_INTENT=")? == intent);
+            ensure!(receive(&mut output, "CADRA_RECEIPT=")? == blob);
+            eprintln!("Killed before Ready signing and resumed the frozen upload");
+        }
         if product {
             let fresh = own.snapshot_head(&stream).await?;
             ensure!(
@@ -634,7 +771,7 @@ async fn run_owned() -> Result<()> {
                     .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
             );
             writeln!(pipe, "{}", json!([stop.commit.commit_id, true]))?;
-            ensure!(receive("CADRA_RECEIPT=")? == blob);
+            ensure!(receive(&mut output, "CADRA_RECEIPT=")? == blob);
         }
         eprintln!("Station accepted signed upload and re-signed retry {blob}");
         let expected_blob = blob.clone();
@@ -662,11 +799,11 @@ async fn run_owned() -> Result<()> {
             }
         )?;
         let handle = if product {
-            Some(receive("CADRA_HANDLE=")?)
+            Some(receive(&mut output, "CADRA_HANDLE=")?)
         } else {
             None
         };
-        let event: Event = serde_json::from_str(&receive("CADRA_READY=")?)?;
+        let event: Event = serde_json::from_str(&receive(&mut output, "CADRA_READY=")?)?;
         if let Some(handle) = &handle {
             ensure!(
                 handle
@@ -888,6 +1025,58 @@ async fn run_owned() -> Result<()> {
                     commit.committed_at < stop.commit.committed_at + chrono::Duration::seconds(120)
                 );
                 eprintln!("Authorized recording decrypted and matched source bytes");
+                let selected = view
+                    .value()?
+                    .current_state_entries
+                    .iter()
+                    .find(|row| {
+                        matches!(row, CurrentState::Value {
+                        selector: CurrentSelector::CallRecordingArtifact { call_id, recording_id },
+                        revision, ..
+                    } if revision.commit_id == commit.commit_id && call_id == &call
+                        && recording_id == &start_payload.recording_id)
+                    })
+                    .context("Ready revision absent")?;
+                use garth::own_station_results::require_playback_current;
+                require_playback_current(&own, &stream, selected).await?;
+                member
+                    .client
+                    .authorize(
+                        deployment
+                            .http
+                            .post(format!(
+                                "{}/_arkret/gate/account/session-grants/revoke",
+                                deployment.coauth.base_url().trim_end_matches('/')
+                            ))
+                            .json(&arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody {
+                                target_session_grant_id: None,
+                                target_device_id: None,
+                                all_sessions: None,
+                                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64),
+                            }),
+                    )
+                    .send()
+                    .await?
+                    .error_for_status()?;
+                let rejected = member
+                    .client
+                    .get(private_path.as_ref().unwrap())
+                    .send()
+                    .await?;
+                ensure!(
+                    matches!(rejected.status().as_u16(), 401 | 403),
+                    "revoked blob status {}",
+                    rejected.status()
+                );
+                ensure!(
+                    require_playback_current(&own, &stream, selected)
+                        .await
+                        .is_err(),
+                    "revoked terminal retained playback"
+                );
+                eprintln!(
+                    "Coauth revoked active session and desktop playback refresh failed closed"
+                );
                 std::fs::remove_file(&governor_policy)?;
                 ensure!(forward(&inbox, &event, false).await?.is_none());
                 std::fs::write(&governor_policy, &policy)?;
@@ -1173,4 +1362,32 @@ async fn audit(database: &str, event: &Event, accepted: bool) -> Result<()> {
         ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(i64::from(accepted),1,0),"unexpected Ready count or quota");
         Ok(())
     }).await?
+}
+
+async fn station_lease(
+    inbox: &std::path::Path,
+    start: &CommittedEventFullView,
+    source: &arkret_wire::DidCoreId,
+) -> Result<Value> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
+    let challenge = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let job = json!({"start":start.event.event_id,"cut":start.commit.commit_id,"service":source,
+        "focus":"recording-focus","port":listener.local_addr()?.port(),"challenge":challenge});
+    let file = inbox.join("lease.tmp");
+    std::fs::write(&file, serde_json::to_vec(&job)?)?;
+    std::fs::rename(file, inbox.join("lease.json"))?;
+    tokio::time::timeout(std::time::Duration::from_secs(6), async {
+        let (mut stream, _) = listener.accept().await?;
+        stream.write_all(challenge.as_bytes()).await?;
+        let mut response = zeroize::Zeroizing::new(Vec::new());
+        stream.take(8192).read_to_end(&mut response).await?;
+        Ok(serde_json::from_slice(&response)?)
+    })
+    .await
+    .context("recording issuer timed out")?
 }

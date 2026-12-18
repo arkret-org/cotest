@@ -93,7 +93,7 @@ def main() -> int:
         env["CADRA_RECORDER"] = runtime
     else:
         env["CADRA_RECORDER"] = str(recorder)
-    for phase in ("publish", "lease", "after", "during", "late"):
+    for phase in ("publish", "rekey", "lease", "after", "during", "late"):
         folder = run / phase
         folder.mkdir()
         (folder / "services").mkdir()
@@ -107,12 +107,15 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = {"lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+        marker = {"rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
                   "during": b"In-flight revocation refused", "late": b"Late first Ready refused"}[phase]
         markers = [b"test result: ok. 1 passed", marker]
+        if phase in ("rekey", "lease"):
+            markers.extend([b"Governor refused renewal", b"Revoked recorder released no samples"])
         if phase == "publish":
             markers.extend([b"Single-use Cadra worker registered", b"Cadra restarted without keys",
                             b"Terminal history and decoded 12000", b"Terminal session loss denied",
+                            b"Killed before Ready signing", b"Coauth revoked active session",
                             b"Exact Ready recovered after deadline"])
         if any(expected not in evidence for expected in markers):
             raise RuntimeError(f"{phase} live Station test did not execute")

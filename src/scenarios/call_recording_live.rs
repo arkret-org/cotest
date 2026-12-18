@@ -504,14 +504,10 @@ pub async fn run() -> Result<Value> {
                 idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
             },
         );
-    expect_json(
-        member
-            .client
-            .post("/_arkret/self/events")
-            .json(&next_submission),
-        reqwest::StatusCode::OK,
-    )
-    .await?;
+    let (status, result) = crate::scenarios::mls_lifecycle_live::post_mls_with_exact_retry(
+        &member.client, &next_submission,
+    ).await?;
+    ensure!(status == reqwest::StatusCode::OK, "MLS update {status} {}", result["detail"]);
     let next = mls::accepted_full_view(&member.client, &next_event.event_id).await?;
     fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
     let next_current = own
