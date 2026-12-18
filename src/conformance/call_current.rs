@@ -99,9 +99,7 @@ fn verify_candidate(fixture: &Value, snapshot: &Value) -> Result<RealmStateSnaps
         {
             let roster = serde_json::from_value(value.clone())?;
             arkret_signatures::media::verify_call_roster_bindings(
-                &arkret_wire::ScopeRef::realm(
-                    snapshot.realm_id.clone().context("Realm call snapshot")?,
-                ),
+                &arkret_wire::ScopeRef::realm(snapshot.realm_id.clone()),
                 call_id,
                 &roster,
             )?;
@@ -295,9 +293,7 @@ async fn bound_candidate(
     let mut bodies = prior.iter().cloned().collect::<Vec<_>>();
     bodies.push(candidate);
     let (client, control, binding, server) = client(bodies)?;
-    let mut replica = garth::own_station_results::OwnStationReplica::new(
-        snapshot.realm_id.clone().context("Realm snapshot")?,
-    );
+    let mut replica = garth::own_station_results::OwnStationReplica::new(snapshot.realm_id.clone());
     if prior.is_some() {
         replica.install_bound_snapshot(
             &client

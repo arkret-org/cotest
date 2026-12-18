@@ -778,7 +778,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         purpose: arkret_wire::RealmSnapshotPurpose::FullRecovery,
         history_basis: None,
         snapshot_id: RealmSnapshotId::from_digest(Sha256::digest(b"cotest-snapshot").into()),
-        realm_id: Some(realm_id.clone()),
+        realm_id: realm_id.clone(),
         governance_generation: 0,
         visible_stream_heads: final_stream_heads.clone(),
         current_state_entries: Vec::new(),

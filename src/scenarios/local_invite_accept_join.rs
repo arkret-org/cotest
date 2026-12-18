@@ -166,7 +166,7 @@ async fn exact_window_basis(
         .context("retrieve the window's exact original historical basis")?;
     snapshot.validate_purpose()?;
     ensure!(
-        snapshot.realm_id.as_ref() == Some(realm) && snapshot.snapshot_id == basis.snapshot_ref,
+        &snapshot.realm_id == realm && snapshot.snapshot_id == basis.snapshot_ref,
         "historical response does not bind the exact requested Realm and Snapshot"
     );
     let history = snapshot

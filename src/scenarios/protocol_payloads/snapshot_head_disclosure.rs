@@ -153,7 +153,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     let typed: arkret_wire::RealmStateSnapshot = serde_json::from_value(snapshot.clone())
         .context("head must be the complete signed wire snapshot")?;
     ensure!(
-        typed.realm_id.as_ref().map(|id| id.as_str()) == Some(realm_id),
+        typed.realm_id.as_str() == realm_id,
         "wrong Realm in snapshot: {snapshot}"
     );
     ensure!(
@@ -834,8 +834,7 @@ pub async fn read_by_ref(
     let snapshot: arkret_wire::RealmStateSnapshot =
         serde_json::from_value(body).context("by-ref body must be a closed signed snapshot")?;
     ensure!(
-        &snapshot.snapshot_id == snapshot_id
-            && snapshot.realm_id.as_ref().map(|id| id.as_str()) == Some(realm_id),
+        &snapshot.snapshot_id == snapshot_id && snapshot.realm_id.as_str() == realm_id,
         "by-ref response IDs differ from the request"
     );
     verify_test_station_snapshot(&snapshot)?;

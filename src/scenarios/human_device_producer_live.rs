@@ -1111,7 +1111,7 @@ pub async fn wait_for_signed_member_cut(
     crate::scenarios::strand_watch_live::verify_governing_snapshot(owner, governor, &snapshot)
         .await?;
     ensure!(
-        snapshot.realm_id.as_ref() == Some(&realm)
+        &snapshot.realm_id == &realm
             && snapshot
                 .visible_stream_heads
                 .iter()

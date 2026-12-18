@@ -114,7 +114,7 @@ pub(super) async fn exercise(
     let answer: PeerRealmJoinBootstrapResponseBody = serde_json::from_value(bootstrap.clone())?;
     ensure!(
         answer.request_id == bootstrap_request.request_id
-            && answer.snapshot.realm_id.as_ref() == Some(realm)
+            && &answer.snapshot.realm_id == realm
             && !answer.visible_stream_heads.is_empty(),
         "bootstrap lost its admitted member or actual stream heads"
     );

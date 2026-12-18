@@ -68,7 +68,7 @@ async fn verified_snapshot(
     )
     .await?;
     ensure!(
-        snapshot.realm_id.as_ref() == Some(&publication.realm)
+        &snapshot.realm_id == &publication.realm
             && snapshot.visible_stream_heads.iter().any(|head| {
                 head.stream_ref == commit.stream_ref
                     && head.stream_position == commit.stream_position
