@@ -283,6 +283,16 @@ def run(command: list[str], *, cargo_messages: Path | None = None,
         for private_key in (key, ca_key):
             private_key.chmod(0o600)
         environment = os.environ.copy()
+        # The run-scoped Station certificate is valid only for loopback. A host
+        # proxy must not intercept requests between the native fixture services.
+        # Keep the caller's existing exclusions and proxy configuration intact.
+        no_proxy = dict.fromkeys(
+            entry.strip()
+            for value in (environment.get("NO_PROXY", ""), environment.get("no_proxy", ""),
+                          "127.0.0.1,localhost,::1")
+            for entry in value.split(",") if entry.strip()
+        )
+        environment["NO_PROXY"] = environment["no_proxy"] = ",".join(no_proxy)
         if environment.get("CARGO") and Path(command[0]).stem.lower() == "cargo":
             environment["COTEST_NATIVE_INHERITED_CARGO"] = environment["CARGO"]
         environment.setdefault("COTEST_PYTHON_BIN", sys.executable)
