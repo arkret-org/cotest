@@ -1741,7 +1741,6 @@ test.describe("applet inbound transaction push — per-delivery source signature
       created_at: canonicalEventTimestamp(),
       payload: {
         applet_id: appletId,
-        realm_id: realmId,
         failed_transaction_ref: typedId("event"),
         error_class: "external_network",
         error_code: "external_unavailable",
@@ -2006,7 +2005,6 @@ test.describe("applet inbound transaction push — per-delivery source signature
       created_at: canonicalEventTimestamp(),
       payload: {
         applet_id: registration.applet_id,
-        realm_id: realmId,
         failed_transaction_ref: body.events[0].event_id,
         error_class: "external_network",
         error_code: "external_unavailable",
@@ -2738,8 +2736,11 @@ async function provisionAppletBot(request: APIRequestContext,token:string,signed
       const untrustedStation = structuredClone(
         authoringRequest,
       ) as Record<string, unknown>;
-      (untrustedStation.proof as Record<string, unknown>).jws =
-        "eyJhbGciOiJFZDI1NTE5In0..dGFtcGVyZWQ";
+      const proof = untrustedStation.proof as { signature: string };
+      const forged = Buffer.from(proof.signature, "base64url");
+      expect(forged.length).toBe(64);
+      forged[0] ^= 1;
+      proof.signature = forged.toString("base64url");
       const untrustedStationResponse = await request.post(
         `${authorBaseUrl}/inspect/verify-authoring-original`,
         {

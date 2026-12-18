@@ -820,11 +820,13 @@ test.describe("cross-server federation", () => {
     // This exercises the publication cache's server2 self GET and the helper's
     // explicit server1 governance peer scan authorized for server3.
     let exactReplay: (() => ReturnType<APIRequestContext["post"]>) | undefined;
+    let freshDelivery: undefined | (() => ReturnType<APIRequestContext["post"]>);
     let canonicalSubmissionBody: string | undefined;
     const options = {
       origin: colandServiceId("server1"), destination: colandServiceId("server3"),
       server: "server3" as const, realmId,
-      captureExactReplay: (submit: () => ReturnType<APIRequestContext["post"]>, body: string) => {
+      captureExactReplay: (submit: () => ReturnType<APIRequestContext["post"]>, body: string, retry: () => ReturnType<APIRequestContext["post"]>) => {
+        freshDelivery = retry;
         if (canonicalSubmissionBody === undefined) canonicalSubmissionBody = body;
         else expect(body, "dependency recovery preserves the complete canonical request identity")
           .toBe(canonicalSubmissionBody);
@@ -836,7 +838,6 @@ test.describe("cross-server federation", () => {
     // dependency refusal, using the same immutable original within the test's
     // existing total budget; each dependency recovery attempt is freshly signed.
     const replicationDeadline = Date.now() + 45_000;
-    let acceptedOutcome: unknown;
     for (;;) {
       const first = await rawPushFederationEvents(request, [{ event_id: sent.event_id }], options);
       expect(first.status()).toBe(200);
@@ -845,7 +846,6 @@ test.describe("cross-server federation", () => {
       expect(firstOutcome.replication_outcomes).toHaveLength(1);
       const outcome = firstOutcome.replication_outcomes[0];
       if (["stored", "duplicate"].includes(outcome.status)) {
-        acceptedOutcome = firstOutcome;
         break;
       }
       expect(outcome).toEqual({ status: "rejected", reason_code: "dependency_missing" });
@@ -853,12 +853,19 @@ test.describe("cross-server federation", () => {
         .toBeLessThan(replicationDeadline);
       await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
-    // An exact signed request replays its durable terminal result; the first
-    // stored outcome stays stored (federation §3.3, api-conventions §6.1/6.2).
-    expect(exactReplay, "the successful submission captures its exact signed request").toBeTruthy();
+    // service-http-binding §8.3 rejects the consumed transport nonce before
+    // business replay. A freshly signed delivery has a different signature
+    // (federation §3.3) and must find the already installed original.
+    expect(exactReplay).toBeTruthy();
     const replay = await exactReplay!();
-    expect(replay.status()).toBe(200);
-    expect(await replay.json()).toEqual(acceptedOutcome);
+    expect(replay.status()).toBe(401);
+    expect((await replay.json()).type).toMatch(/\/http_signature_invalid$/);
+    const retry = await freshDelivery!();
+    expect(retry.status()).toBe(200);
+    expect(await retry.json()).toEqual({
+      submission_kind: "committed_replication",
+      replication_outcomes: [{ status: "duplicate" }],
+    });
     const heldUrl = `${colandBaseUrl("server3")}/_arkret/self/committed-events/${sent.event_id}`;
     const held = await request.get(heldUrl, { headers: authHeaders(carolToken, "GET", heldUrl) });
     expect(held.status()).toBe(200);

@@ -1228,15 +1228,6 @@ export async function acceptInviteApi(
   opts: {
     server?: ColandKey;
     previousState?: "pending" | "claimed";
-    /// Set `false` for a third-party invite, which stores no account.
-    ///
-    /// governance-objects.md section 5.3 binds the optional
-    /// `invitee_account_id` to the persisted pre-state with
-    /// `stored_field_matches_payload`: a directed invite that omits it strands
-    /// its live-target slot, and a third-party invite that carries one is
-    /// forging a release of somebody else's. Directed is the default because
-    /// it is the shape every scenario here accepts.
-    directed?: boolean;
   } = {},
 ) {
   // join-policy section 6: candidates are hints, and there is no basis for the
@@ -1250,9 +1241,6 @@ export async function acceptInviteApi(
     payload: {
       invite_id: inviteId,
       expected_state: opts.previousState ?? "pending",
-      ...(opts.directed === false ? {} : {
-        invitee_account_id: accountActorId(actorId, opts.server).account_id,
-      }),
     },
   }), { server: opts.server, context: `accept invite ${inviteId}` });
 }
@@ -1338,7 +1326,7 @@ export async function acceptPreparedInviteApi(
     realmId,
     kind: "ak.invite.accept",
     // `event-payload.schema.json#/$defs/invite_accept_payload`: a directed
-    // invite moves out of `pending` and carries the stored invitee account.
+    // invite binds its recipient through the signed Event actor.
     payload: { invite_id: inviteId, expected_state: "pending" },
     server: opts.server,
   });
@@ -2748,9 +2736,8 @@ type PeerPushOpts = {
   // itself stays cryptographically valid — only created/expires are stale.
   expireSignature?: boolean;
   relaySourceServiceId?: string;
-  // Capture the actual canonical bytes and transport signature for a terminal
-  // outcome replay, rather than signing a different request across a second.
-  captureExactReplay?: (submit: () => Promise<APIResponse>, canonicalBody: string) => void;
+  // Expose both an identical transport replay and a fresh delivery of the same body.
+  captureExactReplay?: (replay: () => Promise<APIResponse>, canonicalBody: string, retry: () => Promise<APIResponse>) => void;
 };
 
 export async function rawPushFederationEvents(
@@ -2801,19 +2788,25 @@ async function rawPushCommittedReplication(
   const sourceServiceId = opts.relaySourceServiceId ?? opts.origin;
   // `ak.peer.events.command.submit.v1` is `canonical_hash / full_body`: the
   // replay identity is the complete canonical body, never an Idempotency-Key.
-  const headers = signedFederationPushHeaders(
-    sourceServiceId,
-    destination,
-    url,
-    body,
-    { expireSignature: opts.expireSignature },
-  );
-  if (opts.tamperSignature) {
-    headers.signature = `sig1=:${Buffer.alloc(64).toString("base64")}:`;
-  }
   const canonicalBody = canonicalJson(body);
+  // service-http-binding §8.3 requires a new nonce per delivery.
+  const sign = () => {
+    const headers = signedFederationPushHeaders(
+      sourceServiceId,
+      destination,
+      url,
+      body,
+      { expireSignature: opts.expireSignature },
+    );
+    if (opts.tamperSignature) {
+      headers.signature = `sig1=:${Buffer.alloc(64).toString("base64")}:`;
+    }
+    return headers;
+  };
+  const headers = sign();
   const submit = () => request.post(url, { data: canonicalBody, headers });
-  opts.captureExactReplay?.(submit, canonicalBody);
+  opts.captureExactReplay?.(submit, canonicalBody, () =>
+    request.post(url, { data: canonicalBody, headers: sign() }));
   return await submit();
 }
 
