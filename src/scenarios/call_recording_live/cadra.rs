@@ -537,7 +537,7 @@ async fn run_owned() -> Result<()> {
                     member.key.to_bytes(),
                 )?;
                 let next_submission =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
