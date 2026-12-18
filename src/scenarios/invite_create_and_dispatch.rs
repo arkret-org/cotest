@@ -101,6 +101,249 @@ fn delivery_entries_for(content: &Value, invite_id: &str) -> Result<usize> {
         .count())
 }
 
+/// A pair of real Stations with private, fixture-owned databases and the
+/// account authority needed for the existing normal SecurityRotation flow.
+pub struct RotationInviteStations {
+    pub group: crate::harness::TestServerGroup,
+    pub coauth: MockCoauthIntrospectionServer,
+    source_db: EphemeralPg,
+    _holder_db: EphemeralPg,
+}
+
+impl RotationInviteStations {
+    pub async fn spawn() -> Result<Self> {
+        let fresh_db = || {
+            spawn_ephemeral_postgres_for("COTEST_COLAND_DATABASE_URL")?
+                .context("rotation Invite requires a fresh fixture database")
+        };
+        let source_db = fresh_db()?;
+        let holder_db = fresh_db()?;
+        ensure!(
+            source_db.connect_url != holder_db.connect_url,
+            "fixture databases must be distinct"
+        );
+        let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
+            HARNESS_INTERNAL_AUTHORITY_SECRET,
+        )
+        .await?;
+        let env = |db: &EphemeralPg| {
+            let mut env = rotation_station_env(&coauth);
+            env.push(("DATABASE_URL".to_owned(), db.connect_url.clone()));
+            env
+        };
+        let mut source_env = env(&source_db);
+        source_env.push(("COLAND_FEDERATION_OUTBOUND".to_owned(), "1".to_owned()));
+        let group = crate::harness::TestServerGroup::try_multi_external_with_node_envs(
+            "invite-rotation-provenance",
+            &[source_env, env(&holder_db)],
+        )
+        .await?
+        .context("rotation Invite requires a prebuilt managed Coland pair")?;
+        Ok(Self {
+            group,
+            coauth,
+            source_db,
+            _holder_db: holder_db,
+        })
+    }
+
+    async fn original_dispatch_rows(&self, event_id: &arkret_wire::EventId) -> Result<Vec<String>> {
+        let db = self.source_db.connect_url.clone();
+        let peer = self.group.server(1).service_id().to_string();
+        let event = event_id.to_string();
+        tokio::task::spawn_blocking(move || -> Result<_> {
+            let mut client = postgres::Client::connect(&db, postgres::NoTls)?;
+            let mut tx = client.build_transaction().read_only(true).start()?;
+            let rows = tx.query(
+                "SELECT payload_json FROM federation_outbox
+                 WHERE endpoint = '/_arkret/peer/invites' AND peer_id = $1
+                   AND payload_json::jsonb #>> '{invite_event,event_id}' = $2",
+                &[&peer, &event],
+            )?;
+            Ok(rows.iter().map(|row| row.get(0)).collect())
+        })
+        .await?
+    }
+    /// Read the exact real remote dispatch row after the production Station
+    /// has enqueued it. This only permits the fixed sender fixture database,
+    /// fixed receiver Station, registered route, and exact original Event.
+    /// Private locator retry payloads are encrypted and intentionally cannot
+    /// satisfy this observer; the recorded scenario uses explicit addresses.
+    pub async fn observe_original_dispatch(
+        &self,
+        event_id: &arkret_wire::EventId,
+    ) -> Result<arkret_models_kernel::governance::invite_addressing::InviteDeliveryRequestBody>
+    {
+        let rows = self.original_dispatch_rows(event_id).await?;
+        ensure!(
+            rows.len() == 1,
+            "expected one actual sender outbox row for original Invite"
+        );
+        let original: arkret_models_kernel::governance::invite_addressing::InviteDeliveryRequestBody =
+            serde_json::from_str(&rows[0])?;
+        original.validate_for_submission()?;
+        ensure!(
+            original.invite_event.event_id == *event_id
+                && original.invite_address.account_id.station_id
+                    == *self.group.server(1).service_id(),
+            "sender row is not the requested original Invite and destination"
+        );
+        Ok(original)
+    }
+}
+
+/// Verify a new Station delivery of an accepted original whose signing device
+/// has since been retired. The second dispatch only verifies idempotency.
+pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
+    use crate::scenarios::human_device_producer_live::wait_for_accepted_revoke;
+    use crate::scenarios::security_rotation_live::{
+        DEVICE_C, RotationFixture, create, rotation_fixture,
+    };
+
+    let stations = RotationInviteStations::spawn().await?;
+    let source_station = stations.group.server(0);
+    let holder_station = stations.group.server(1);
+    let RotationFixture {
+        client_a,
+        client_b,
+        client_c,
+        signer,
+        seed_a,
+        old,
+        selected,
+        ..
+    } = rotation_fixture(source_station, &stations.coauth, "invite-rotating-human").await?;
+    let holder = holder_station
+        .register_client(
+            &actor_did_for_service_did(holder_station.service_did(), "invite-rotated-holder")?,
+            "invite-rotated-holder",
+            "ak:device:01904100-0000-7000-8000-0000000000b3",
+        )
+        .await?;
+    set_explicit_address_behavior(&holder, InviteReceiveAction::Notify).await?;
+    let prepared = prepare_explicit_invite(&client_c, &holder, "Invite Original Rotation").await?;
+    let original: arkret_wire::CommittedEventFullView =
+        serde_json::from_value(client_a.get_committed_event(&prepared.event_id).await?)?;
+    let original_method = original
+        .event
+        .producer_proof
+        .as_ref()
+        .context("accepted original Human proof")?;
+    ensure!(
+        original.commit.producer_signer_fact_digest.is_some(),
+        "missing frozen signer fact digest"
+    );
+    let request = &prepared.request;
+    let id = prepared.invite_id.as_str();
+
+    let (rotation, _) = signer
+        .rotation(
+            "fa01",
+            DEVICE_C,
+            seed_a,
+            seed_a,
+            &old,
+            &selected.active_series.authority_commit_id,
+        )
+        .await?;
+    let transaction = create(&client_a, &rotation).await?;
+    wait_for_accepted_revoke(&client_a, &transaction).await?;
+
+    let send = |client: &TestActorClient| {
+        client
+            .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", id)
+            .json(request)
+    };
+    ensure!(
+        stations
+            .original_dispatch_rows(&prepared.event_id)
+            .await?
+            .is_empty(),
+        "accepted Invite was already sent before the retired-device probe"
+    );
+    let retired = send(&client_c).send().await?;
+    let retired_status = retired.status();
+    let retired_problem: arkret_wire::Problem = retired.json().await?;
+    ensure!(
+        retired_problem.status == retired_status.as_u16()
+            && matches!(
+                (retired_status, retired_problem.code()),
+                (StatusCode::CONFLICT, "device_revoked")
+                    | (StatusCode::UNAUTHORIZED, "auth_expired")
+            ),
+        "retired original device did not receive a registered rotation refusal: {retired_status} {}",
+        retired_problem.code()
+    );
+    ensure!(
+        stations
+            .original_dispatch_rows(&prepared.event_id)
+            .await?
+            .is_empty(),
+        "retired device left a matching Invite outbox row"
+    );
+    let first = expect_json(send(&client_b), StatusCode::OK).await?;
+    ensure!(
+        first["status"] == "accepted",
+        "new active device did not dispatch the original"
+    );
+
+    let transmitted = stations
+        .observe_original_dispatch(&prepared.event_id)
+        .await?;
+    ensure!(
+        transmitted.invite_event == original.event && transmitted.invite_commit == original.commit,
+        "Station did not freeze the original Invite Event and accepted Commit"
+    );
+    let fact = &transmitted.producer_signer_fact;
+    let suite = original.event.event_id.digest_suite_code().digest_suite();
+    fact.validate_commit_binding(&original, suite)?;
+    let bytes = arkret_signatures::EventProofBuilder::new().envelope_bytes(&original.event)?;
+    let original_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+        bytes: arkret_canonical::base64url_decode(fact.key.public_key_base64url.as_str())?,
+    };
+    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        original_method,
+        &bytes,
+        &original.event.actor_id,
+        &original_key,
+        suite,
+    )?;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(75);
+    let received = loop {
+        if let Ok(row) = account_data_row(&holder, AccountDataKey::ACCOUNT_INVITE_DELIVERY).await
+            && delivery_entries_for(&row.content, id)? == 1
+        {
+            break row;
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "receiver never admitted exactly one original Invite"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    let repeat = expect_json(send(&client_b), StatusCode::OK).await?;
+    ensure!(
+        repeat["status"] == "accepted" || repeat["status"] == "duplicate",
+        "exact replay refused"
+    );
+    let after = account_data_row(&holder, AccountDataKey::ACCOUNT_INVITE_DELIVERY).await?;
+    ensure!(
+        received.revision == after.revision && received.content == after.content,
+        "exact replay changed recipient delivery state"
+    );
+    let repeated = stations
+        .observe_original_dispatch(&prepared.event_id)
+        .await?;
+    ensure!(
+        arkret_canonical::canonical_json_bytes(&repeated)?
+            == arkret_canonical::canonical_json_bytes(&transmitted)?,
+        "exact replay changed the one frozen outbox row"
+    );
+    Ok(())
+}
+
 pub async fn invite_create_and_dispatch_run() -> Result<()> {
     let station = InviteStation::spawn("invite-create-and-dispatch").await?;
     let server = &station.server;
