@@ -24,6 +24,7 @@ use crate::scenarios::human_device_producer_live::{
 };
 use crate::scenarios::mls_lifecycle_live::{self as mls, Member};
 
+pub mod cadra;
 mod evidence;
 pub(crate) mod service;
 
@@ -227,7 +228,7 @@ async fn grant_start(member: &Member, realm: &RealmId) -> Result<CommittedEventF
     owner_event(member,realm,EventKind::CapabilityGrant,json!({"grant":{
         "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_actor_id":member.actor,"subject":member.actor,
         "actions":["ak.call.record"],"resources":[{"kind":"realm","realm_id":realm}],
-        "constraints":[{"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period":"PT1H","constraint_scope":"per_actor"}],
+        "constraints":[{"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period_ms":3600000,"constraint_scope":"per_actor"}],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_id":realm.event_id(),"authority_generation":"0"}],
         "issued_at":arkret_canonical::format_timestamp_canonical(chrono::Utc::now())}})).await
 }
