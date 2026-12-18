@@ -24,12 +24,12 @@ async fn run_case(rotate_during_reply: bool) {
     consumer.assert_completed();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn realm_bot_consumes_native_mentions_and_publishes_own_reply() {
     run_case(false).await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[tokio::test]
 async fn realm_bot_retains_output_across_mls_update_and_worker_restart() {
     run_case(true).await;
 }
