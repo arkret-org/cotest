@@ -40,10 +40,13 @@ def build(workspace: Path, args: list[str], name: str) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, required=True)
+    parser.add_argument("--guest-reboot", action="store_true",
+                        help="use a disposable KVM guest for the local Linux worker and power-cut recovery")
     parser.add_argument("--local-systemd", type=Path, metavar="LINUX_WORKER",
                         help="run publish as a temporary WSL dynamic user with a locally built Linux Cadra")
     parser.add_argument("--publish-only", action="store_true",
                         help="only check signed publication, recovery and playback revocation")
+    parser.add_argument("--interactive", action="store_true", help="wait for Inkson login and playback clicks")
     args = parser.parse_args()
     root = args.workspace.resolve(strict=True)
     cotest = root / "cotest"
@@ -55,6 +58,13 @@ def main() -> int:
     env = os.environ.copy()
     for key in ("COTEST_CADRA_UNIT", "COTEST_CADRA_JOB", "COTEST_CADRA_LINUX"):
         env.pop(key, None)
+    env.pop("COTEST_INKSON_INTERACTIVE", None)
+    if args.interactive:
+        if os.name != "nt":
+            parser.error("interactive Inkson requires Windows")
+        env["COTEST_INKSON_INTERACTIVE"] = "1"
+    if args.guest_reboot and not args.local_systemd:
+        parser.error("--guest-reboot needs --local-systemd LINUX_WORKER")
     if args.local_systemd and os.name != "nt":
         parser.error("--local-systemd requires WSL")
     if not env.get("COTEST_MEDIA_SERVER") or (os.name == "nt" and not env.get("COTEST_MEDIA_DISTRO")):
@@ -92,7 +102,7 @@ def main() -> int:
         env["INKSON_ASSET_DIR"] = str((root / "inkson/assets").resolve(strict=True))
     if args.local_systemd:
         worker = args.local_systemd.resolve(strict=True)
-        unit = (root / "cadra/deploy/local_unit.py").resolve(strict=True)
+        unit = (root / "cadra/deploy" / ("local_vm.py" if args.guest_reboot else "local_unit.py")).resolve(strict=True)
         def mounted(path):
             return "/mnt/" + path.drive[0].lower() + path.as_posix()[2:]
         env.update(COTEST_CADRA_JOB=uuid.uuid4().hex[:20],
@@ -179,6 +189,8 @@ def main() -> int:
         if phase == "publish" and os.name == "nt":
             if args.local_systemd:
                 markers.append(b"Cadra isolated service UID")
+            if args.interactive:
+                markers.extend([b"Inkson login verified fresh", b"Inkson playback click authorized"])
             markers.append(b"Inkson native main window visible")
             markers.extend([b"Supervisor killed before signing", b"Supervisor recovered identical",
                             b"Inkson window visible", b"Inkson waveOut reset"])

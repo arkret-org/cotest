@@ -27,10 +27,42 @@ if len(sys.argv) > 2:
 from livekit import rtc
 
 
-def port(kind=socket.SOCK_STREAM):
-    with socket.socket(socket.AF_INET, kind) as lease:
-        lease.bind(("127.0.0.1", 0))
-        return lease.getsockname()[1]
+def start_server(key, secret):
+    # Only retry a confirmed bind collision before any RTC identity connects.
+    for attempt in range(3):
+        with socket.socket() as api, socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            for sock in (api, tcp, udp):
+                sock.bind(("127.0.0.1", 0))
+            config = {"port": api.getsockname()[1], "bind_addresses": ["127.0.0.1"], "keys": {key: secret},
+                      "rtc": {"tcp_port": tcp.getsockname()[1], "udp_port": udp.getsockname()[1],
+                              "node_ip": "127.0.0.1", "use_external_ip": False},
+                      "logging": {"level": "error"}}
+        with os.fdopen(os.memfd_create("livekit"), "wb") as cfg, os.fdopen(os.memfd_create("sfudiag"), "w+b") as diag:
+            cfg.write(json.dumps(config).encode())
+            cfg.flush()
+            fd = cfg.fileno()
+            server = subprocess.Popen([sys.argv[1], "--config", f"/proc/self/fd/{fd}"],
+                                      pass_fds=(fd,), stdout=diag, stderr=diag)
+            try:
+                for _ in range(100):
+                    if server.poll() is not None:
+                        diag.seek(0)
+                        if b"address already in use" in diag.read(65536).lower():
+                            print("RTC_SFU_BIND_COLLISION", file=sys.stderr, flush=True)
+                            break
+                        raise RuntimeError(f"SFU startup exit {server.returncode}")
+                    try:
+                        with socket.create_connection(("127.0.0.1", config["port"]), timeout=0.2):
+                            return server, config
+                    except OSError:
+                        time.sleep(0.05)
+                else:
+                    raise TimeoutError("SFU readiness")
+            except BaseException:
+                server.kill()
+                server.wait()
+                raise
+    raise RuntimeError("SFU port collision limit")
 
 
 def encode(data):
@@ -50,18 +82,7 @@ def publisher_ticket(key, secret, room):
 async def capture(worker, binding):
     lease, secret = binding
     key, name = lease["issuer"], lease["room"]
-    config = {"port": port(), "bind_addresses": ["127.0.0.1"], "keys": {key: secret},
-              "rtc": {"tcp_port": port(), "udp_port": port(socket.SOCK_DGRAM),
-                      "node_ip": "127.0.0.1", "use_external_ip": False},
-              "logging": {"level": "error"}}
-    fd = os.memfd_create("livekit")
-    try:
-        os.write(fd, json.dumps(config).encode())
-        os.fchmod(fd, 0o600)
-        server = subprocess.Popen([sys.argv[1], "--config", f"/proc/self/fd/{fd}"],
-                                  pass_fds=(fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    finally:
-        os.close(fd)
+    server, config = await asyncio.to_thread(start_server, key, secret)
     sender = rtc.Room()
 
     async def send(source, other):
@@ -73,16 +94,6 @@ async def capture(worker, binding):
 
     task = None
     try:
-        for _ in range(100):
-            if server.poll() is not None:
-                raise RuntimeError("SFU startup failed")
-            try:
-                with socket.create_connection(("127.0.0.1", config["port"]), timeout=0.2):
-                    break
-            except OSError:
-                await asyncio.sleep(0.05)
-        else:
-            raise TimeoutError("SFU readiness")
         url = "ws://127.0.0.1:" + str(config["port"])
         await sender.connect(url, publisher_ticket(key, secret, name))
         source = rtc.AudioSource(48000, 1)
@@ -104,10 +115,10 @@ async def capture(worker, binding):
         while True:
             line = await worker.stdout.readline()
             if not line:
-                raise RuntimeError("recorder closed")
+                raise RuntimeError(f"recorder closed before PCM, exit {worker.returncode}")
             if line.startswith(b"PCM="):
                 if await worker.wait() != 0:
-                    raise RuntimeError("recorder failed")
+                    raise RuntimeError(f"recorder failed after PCM, exit {worker.returncode}")
                 return line.strip().decode()
             actual_cut, opening, recording_service, sequence, count = json.loads(line)
             if (actual_cut, opening, recording_service) != (cut, start, service):

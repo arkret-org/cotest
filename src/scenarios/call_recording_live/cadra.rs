@@ -24,6 +24,108 @@ impl Document {
     }
 }
 
+// Interactive Inkson uses this process as the local browser and Device custodian.
+// A new cookie jar and a new DPoP holder prevent reuse of the onboarding session.
+async fn desktop_login(
+    deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
+) -> Result<crate::harness::TestActorClient> {
+    use arkret_models_kernel::session_grants::SessionGrantResponseBody;
+    use cotest_test_support::provisioning::{self, FoundingDeviceKey};
+    let ca = std::fs::read(deployment.station.tls_ca_path().context("login CA")?)?;
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .tls_backend_rustls()
+        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&ca)?)
+        .timeout(std::time::Duration::from_secs(30))
+        .build()?;
+    let base = deployment.coauth.base_url();
+    let principal = deployment
+        .controller
+        .principal
+        .as_ref()
+        .context("founding Device")?;
+    provisioning::coauth_account::login(&http, base, "alice", "1amTester!")
+        .await
+        .map_err(|_| anyhow::anyhow!("local Coauth login failed"))?;
+    let authorization =
+        provisioning::authorize_with_current_account(&http, base, &deployment.oidc_client_id)
+            .await?;
+    let holder = FoundingDeviceKey::generate("inkson-replay")?;
+    let handoff = provisioning::create_returning_account_handoff(
+        &http,
+        base,
+        deployment.station.service_id().as_str(),
+        &authorization,
+        holder.clone(),
+        &principal.core_id,
+        &principal.did,
+    )
+    .await?;
+    let jkt = arkret_canonical::base64url_encode(arkret_canonical::sha256_bytes(
+        holder.canonical_public_jwk()?.as_bytes(),
+    ));
+    let body = cotest_test_support::wire::human_session_grant_request(json!({
+        "principal_did": principal.did, "account_id": deployment.account, "device_id": principal.device_id,
+        "holder_jkt": jkt, "account_subject": handoff.account_subject, "account_handoff_grant": handoff.account_handoff_grant,
+        "handoff_expires_at": handoff.expires_at, "device_signing_seed_b64url": arkret_canonical::base64url_encode(principal.device_signing_key.to_bytes())
+    }))?;
+    let url = format!(
+        "{}/_arkret/gate/account/session-grants",
+        base.trim_end_matches('/')
+    );
+    let key = holder.signing_key();
+    let proof = arkret_signatures::dpop::build_dpop_proof(
+        &arkret_signatures::dpop::DpopProofRequest::new("POST", &url)
+            .access_token(&handoff.account_handoff_grant),
+        &key,
+    )?;
+    let issued: SessionGrantResponseBody = http
+        .post(url)
+        .header(
+            "Authorization",
+            format!("DPoP {}", handoff.account_handoff_grant),
+        )
+        .header("DPoP", proof.proof_jwt)
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    ensure!(
+        issued.account_id == deployment.account
+            && issued.device_id.as_ref() == Some(&principal.device_id)
+    );
+    ensure!(issued.session_public_key.thumbprint_sha256()? == jkt);
+    let state = garth::SessionGrantState {
+        account_id: issued.account_id.clone(),
+        device_id: issued.device_id.clone(),
+        grant_ref: issued.grant_ref(),
+        session_grant: issued.session_grant.clone(),
+        expires_at: issued.expires_at,
+        audience_id: issued.audience_id.clone(),
+        granted_scope: issued.granted_scope.clone(),
+        session_public_key: Some(issued.session_public_key.as_str().to_owned()),
+        dpop_jkt: Some(jkt),
+        pending_refresh: None,
+    };
+    let client = deployment.station.actor_client(
+        principal.did.as_str(),
+        principal.device_id.as_str(),
+        crate::harness::ClientSession::Canonical {
+            grant: issued.session_grant.into_string(),
+            signing_key: std::sync::Arc::new(key),
+        },
+        Some(principal.clone()),
+    )?;
+    deployment
+        .station
+        .bind_issued_device_session(client, state, base)
+        .await
+}
+
 pub async fn run() -> Result<()> {
     crate::harness::heap_future(run_owned).await
 }
@@ -557,9 +659,10 @@ async fn run_owned() -> Result<()> {
                 && lease["start"] == json!(start.event.event_id)
                 && lease["cut"] == json!(start.commit.commit_id)
                 && lease["service"] == json!(source)
-                && lease["until"].as_i64().is_some_and(
-                    |at| at <= deadline.as_second() && at > arkret_canonical::Timestamp::now().as_second()
-                ),
+                && lease["until"]
+                    .as_i64()
+                    .is_some_and(|at| at <= deadline.as_second()
+                        && at > arkret_canonical::Timestamp::now().as_second()),
             "governor refused the admitted recording lease"
         );
         eprintln!("Governor issued scoped subscriber lease at original Start");
@@ -819,7 +922,7 @@ async fn run_owned() -> Result<()> {
                 ensure!(unit("crash")?.arg(&intent).status()?.success());
                 drop(pipe);
                 ensure!(!child.wait()?.success());
-                eprintln!("Supervisor killed before signing under systemd");
+                eprintln!("Supervisor killed before signing in isolated Linux worker");
             } else {
                 child.kill()?;
                 ensure!(!child.wait()?.success());
@@ -1136,12 +1239,19 @@ async fn run_owned() -> Result<()> {
                     .context("Ready revision absent")?;
                 use garth::own_station_results::require_playback_current;
                 require_playback_current(&own, &stream, selected).await?;
+                let mut active = member.client.clone();
+                let mut playback_session = own.clone();
+                let interactive = std::env::var_os("COTEST_INKSON_INTERACTIVE").is_some();
                 let window = if desktop {
                     let profile = job.join("inkson");
                     std::fs::create_dir_all(&profile)?;
                     let mut player =
                         Command::new(std::env::var_os("INKSON_MAIN_WINDOW").context("Inkson")?)
-                            .arg("--cotest-playback")
+                            .arg(if interactive {
+                                "--cotest-interactive"
+                            } else {
+                                "--cotest-playback"
+                            })
                             .env_clear()
                             .env(
                                 "INKSON_RECORDING_PYTHON",
@@ -1166,10 +1276,32 @@ async fn run_owned() -> Result<()> {
                             .stdin(Stdio::piped())
                             .stdout(Stdio::piped())
                             .spawn()?;
+                    let mut events = BufReader::new(player.stdout.take().context("window output")?);
                     let input = player.stdin.as_mut().context("window input")?;
+                    if interactive {
+                        receive(&mut events, "INKSON_LOGIN_REQUEST")?;
+                        active = crate::harness::heap_future(|| desktop_login(&deployment)).await?;
+                        playback_session = active
+                            .sdk()
+                            .own_station_result_client()?
+                            .context("desktop session")?;
+                        require_playback_current(&playback_session, &stream, selected).await?;
+                        eprintln!("Inkson login verified fresh Coauth grant and Ready revision");
+                        input.write_all(&[1])?;
+                        receive(&mut events, "INKSON_PLAY_SELECTED")?;
+                        let approved = active
+                            .get(private_path.as_ref().unwrap())
+                            .send()
+                            .await?
+                            .error_for_status()?
+                            .bytes()
+                            .await?;
+                        ensure!(approved == fetched);
+                        require_playback_current(&playback_session, &stream, selected).await?;
+                        eprintln!("Inkson playback click authorized exact Blob");
+                    }
                     input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
                     input.write_all(&played)?;
-                    let mut events = BufReader::new(player.stdout.take().context("window output")?);
                     ensure!(
                         receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
                             == player.id()
@@ -1179,14 +1311,13 @@ async fn run_owned() -> Result<()> {
                     ensure!(position > 0);
                     eprintln!("Inkson window visible and waveOut position advanced to {position}");
                     receive(&mut events, "INKSON_REFRESH_CURRENT")?;
-                    require_playback_current(&own, &stream, selected).await?;
+                    require_playback_current(&playback_session, &stream, selected).await?;
                     player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
                     Some((player, events))
                 } else {
                     None
                 };
-                member
-                    .client
+                active
                     .authorize(
                         deployment
                             .http
@@ -1205,11 +1336,7 @@ async fn run_owned() -> Result<()> {
                     .await?
                     .error_for_status()?;
                 let revoked_at = std::time::Instant::now();
-                let rejected = member
-                    .client
-                    .get(private_path.as_ref().unwrap())
-                    .send()
-                    .await?;
+                let rejected = active.get(private_path.as_ref().unwrap()).send().await?;
                 ensure!(
                     matches!(rejected.status().as_u16(), 401 | 403),
                     "revoked blob status {}",
@@ -1220,7 +1347,7 @@ async fn run_owned() -> Result<()> {
                     receive(events, "INKSON_REFRESH_CURRENT")?;
                 }
                 ensure!(
-                    require_playback_current(&own, &stream, selected)
+                    require_playback_current(&playback_session, &stream, selected)
                         .await
                         .is_err(),
                     "revoked terminal retained playback"
