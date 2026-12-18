@@ -77,7 +77,7 @@ async fn run_owned() -> Result<()> {
     let source = arkret_wire::project_did_to_core_id(&did)?;
     ensure!(&source != station.service_id());
     port.release();
-    let acceptor = TcpListener::new(address)
+    let acceptor = TcpListener::new(address.clone())
         .rustls(RustlsConfig::new(
             Keycert::new()
                 .cert_from_path(cert)?
@@ -85,8 +85,13 @@ async fn run_owned() -> Result<()> {
         ))
         .try_bind()
         .await?;
+    let during = std::env::var("COTEST_REVOKE_DURING").as_deref() == Ok("1");
     let mut child = Command::new(binary)
         .env_clear()
+        .env(
+            "CADRA_TEST_SEGMENT",
+            if during { "during" } else { "after" },
+        )
         .env(
             "SystemRoot",
             std::env::var_os("SystemRoot").unwrap_or_default(),
@@ -128,15 +133,21 @@ async fn run_owned() -> Result<()> {
             .serve(Router::with_path(".well-known/did.json").get(doc))
             .await;
     });
-    writeln!(child.stdin.take().context("Cadra stdin")?, "go")?;
-    let status = tokio::task::spawn_blocking(move || -> Result<_> {
-        for line in output.lines() {
-            eprintln!("{}", line?);
+    let mut pipe = child.stdin.take().context("Cadra stdin")?;
+    writeln!(pipe, "go")?;
+    let mut receive = |prefix: &str| -> Result<String> {
+        loop {
+            let mut line = String::new();
+            ensure!(
+                output.read_line(&mut line)? != 0,
+                "Cadra closed before {prefix}"
+            );
+            if let Some(value) = line.trim().strip_prefix(prefix) {
+                return Ok(value.to_owned());
+            }
         }
-        Ok(child.wait()?)
-    })
-    .await??;
-    ensure!(status.success(), "Cadra transport peer failed");
+    };
+    receive("CADRA_WAITING")?;
     let db = station
         .owned_database_url()
         .context("owned Station database")?
@@ -153,6 +164,21 @@ async fn run_owned() -> Result<()> {
     eprintln!(
         "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
     );
+    let visible = PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
+        source.clone(),
+        "media",
+        vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
+        vec!["recording".into()],
+        PlaintextServiceVisibility::PrivatePlaintext,
+    )]);
+    owner_event(
+        &member,
+        &realm,
+        EventKind::RealmPlaintextVisibleServices,
+        visible.to_value()?,
+    )
+    .await
+    .context("publish exact plaintext visibility")?;
     let footprint = realm_business_footprint(&db, realm.as_str()).await?;
     let current: RealmPolicyBundlePayload = serde_json::from_value(
         footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
@@ -167,21 +193,6 @@ async fn run_owned() -> Result<()> {
     )
     .await
     .context("publish Realm capture policy")?;
-    let visible = PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
-        source,
-        "media",
-        vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
-        vec!["recording".into()],
-        PlaintextServiceVisibility::PrivatePlaintext,
-    )]);
-    owner_event(
-        &member,
-        &realm,
-        EventKind::RealmPlaintextVisibleServices,
-        visible.to_value()?,
-    )
-    .await
-    .context("publish exact plaintext visibility")?;
     let grant = grant_start(&member, &realm)
         .await
         .context("publish recording capability")?;
@@ -189,6 +200,305 @@ async fn run_owned() -> Result<()> {
     eprintln!(
         "Realm policy, exact service visibility and recording grant committed. No media capture claimed."
     );
+    let base = format!("https://{address}");
+    let initiator = GrantId::from_event_id(&grant.event.event_id);
+    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,
+        "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
+    owner_event(
+        &member,
+        &realm,
+        EventKind::RealmMediaService,
+        descriptor_payload.clone(),
+    )
+    .await?;
+    let create = owner_event(
+        &member,
+        &realm,
+        EventKind::CallCreate,
+        json!({"initial_state":"ringing"}),
+    )
+    .await?;
+    let call = CallId::from_event_id(&create.event.event_id);
+    let join = owner_event(
+        &member,
+        &realm,
+        EventKind::CallState,
+        json!({"call_id":call,"roster_delta":{"operation":"join","participant":{
+            "actor_id":member.actor,"endpoint":{"kind":"device","device_id":member.device}
+        }}}),
+    )
+    .await?;
+    let scope = ScopeRef::Call {
+        parent_scope: Box::new(ScopeRef::realm(realm.clone())),
+        call_id: call.clone(),
+    };
+    let (group, genesis) = genesis(&member, &realm, &scope).await?;
+    let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"mode":"sfu","session_focus":"recording-focus"}})).await?;
+    let own = member
+        .client
+        .sdk()
+        .own_station_result_client()?
+        .context("actual issuer host source absent")?;
+    let current = own
+        .snapshot_head(&arkret_wire::StreamRef::Realm {
+            realm_id: (realm).clone(),
+        })
+        .await?;
+    let value = mls_current(current.value()?, &scope)?;
+    let key_ref: EncryptedAttachmentKeyRef = serde_json::from_value(
+        json!({"algorithm":"MLS","group_state_ref":value.current_mls_commit_event_ref}),
+    )?;
+    let material = own
+        .self_mls_group_state_material(&material_request(&member, &value, &genesis)?)
+        .await?;
+    let start_payload = CallRecordingStartPayload {
+        call_id: call.clone(),
+        recording_id: CallRecordingId::new("native-segment-1")?,
+        capture_producer:
+            arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
+                service_id: source.clone(),
+            },
+        capture_kind: RecordingCaptureKind::Recording,
+        mode: RecordingMode::AudioOnly,
+        visible_notice: VisibleCaptureNotice,
+        capture_metadata: RecordingStartMetadata {
+            key_ref: Some(key_ref.clone()),
+            retention: CallRecordingRetention {
+                retention_expires_at: Some(chrono::Utc::now() + chrono::Duration::hours(1)),
+                deletion_trigger: None,
+                audit_lock: None,
+                consent_confirmed: Some(true),
+            },
+        },
+    };
+    let mut start_event = member
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::CallRecordingStart.as_str(),
+            serde_json::to_value(&start_payload)?,
+        )
+        .await?;
+    start_event.authorization_ref =
+        Some(arkret_wire::AuthorizationRef::new(initiator.as_str()).map_err(anyhow::Error::msg)?);
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut start_event,
+        member.key.to_bytes(),
+    )?;
+    let start = submit(&member, &start_event).await?;
+    let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
+    let bound = arkret::call_recording::BoundRecordingSource::bind(
+        &group,
+        current,
+        material,
+        &verified[0].0,
+        &verified[0].1,
+        &verified[0].0,
+        &verified[0].1,
+    )?;
+    let fence = bound.new_writer_fence()?;
+    eprintln!("Station accepted Start and MLS writer fence");
+    let authorized = bound.begin_recording(
+        &group,
+        &fence,
+        &verified[1].0,
+        &verified[1].1,
+        "recording-focus".into(),
+        arkret_mls::call_recording::RecordingStreamParameters {
+            segment_bytes: 1024,
+            media_type: "audio/ogg".into(),
+            digest_suite: arkret_canonical::DigestSuite::Sha256,
+        },
+    )?;
+    // Deterministic source signal, encoded to Ogg entirely in memory.
+    let audio = Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.25:sample_rate=48000",
+            "-c:a",
+            "libopus",
+            "-f",
+            "ogg",
+            "pipe:1",
+        ])
+        .output()?;
+    ensure!(audio.status.success() && audio.stdout.starts_with(b"OggS"));
+    let context = CallRecordingEncryptionContext {
+        scope_ref: start.event.scope_ref.clone(),
+        call_id: call.clone(),
+        recording_id: start_payload.recording_id.clone(),
+        recording_start_event_id: start.event.event_id.clone(),
+        origin: CaptureOrigin::MediaService {
+            focus_id: "recording-focus".into(),
+            media_service_id: source.clone(),
+        },
+    };
+    let deadline = start.commit.committed_at + chrono::Duration::seconds(30);
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let fresh = own.snapshot_head(&stream).await?;
+    let snapshot = fresh.value()?;
+    snapshot.require_full_recovery()?;
+    ensure!(
+        snapshot
+            .visible_stream_heads
+            .iter()
+            .any(|h| h.stream_ref == stream && h.commit_id == start.commit.commit_id),
+        "Start no longer at the isolated Realm head"
+    );
+    ensure!(mls_current(snapshot, &scope)? == value);
+    for selector in [
+        CurrentSelector::CallRecordingState {
+            call_id: call.clone(),
+            recording_id: start_payload.recording_id.clone(),
+        },
+        CurrentSelector::CallRecordingArtifact {
+            call_id: call.clone(),
+            recording_id: start_payload.recording_id.clone(),
+        },
+    ] {
+        ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
+    }
+    {
+        let secret = arkret_mls::derive_rtc_recording_key(&group, &context)?;
+        ensure!(secret.len() == 32 && chrono::Utc::now() < deadline);
+        writeln!(
+            pipe,
+            "{}",
+            json!([start, context, deadline, audio.stdout.len()])
+        )?;
+        pipe.write_all(&secret)?;
+        pipe.write_all(&audio.stdout)?;
+    }
+    receive("CADRA_SEALED")?;
+    drop(authorized);
+    let stop=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"recording_transition":{"recording_id":start_payload.recording_id,"from":"recording","to":"stopped"}})).await?;
+    verify_owned_originals(&member, &[&stop]).await?;
+    ensure!(stop.commit.previous_commit_ref.as_ref() == Some(&start.commit.commit_id));
+    writeln!(pipe, "{}", json!(stop))?;
+    let db_check = db.clone();
+    let event_id = start.event.event_id.to_string();
+    let mut private_path=None;
+    if during {
+        receive("CADRA_PARTIAL")?;
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
+            for _ in 0..200 {
+                if pg.query_one("SELECT EXISTS(SELECT 1 FROM capture_blob_attempts WHERE start_event_id=$1 AND attempt_id IS NOT NULL AND reserved_bytes>0 AND expires_at>clock_timestamp())",&[&event_id])?.get::<_,bool>(0) {
+                    return Ok(());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            anyhow::bail!("no live reservation during paused HTTPS transfer")
+        }).await??;
+        eprintln!("Station reserved bytes before revocation");
+    } else {
+        let blob = receive("CADRA_RECEIPT=")?;
+        eprintln!("Station accepted signed upload and re-signed retry {blob}");
+        let expected_blob = blob.clone();
+        let id = start.event.event_id.to_string();
+        tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut pg=postgres::Client::connect(&db_check,postgres::NoTls)?;
+        let row=pg.query_one("SELECT count(*),bool_and(u.charged_bytes=u.size_bytes AND u.size_bytes=octet_length(b.capture_bytes) AND b.id='ak:blob:sha256:'||encode(sha256(b.capture_bytes),'hex') AND u.blob_ref=$2) FROM capture_blob_commits u JOIN blobs b ON b.id=u.blob_ref WHERE u.start_event_id=$1", &[&id,&blob])?;
+        ensure!(row.get::<_,i64>(0)==1 && row.get::<_,bool>(1));
+        Ok(())
+    }).await??;
+        let cut = own.snapshot_head(&stream).await?;
+        ensure!(
+            cut.value()?
+                .visible_stream_heads
+                .iter()
+                .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
+        );
+        writeln!(pipe, "{}", json!(stop.commit.commit_id))?;
+        let event: Event = serde_json::from_str(&receive("CADRA_READY=")?)?;
+        let signed = VerifiedProducerEvent::verify(
+            event.clone(),
+            &ProducerVerificationContext {
+                actor: arkret_wire::ActorId::service(source.clone()),
+                verification_method: arkret_wire::DidUrl::new(method.clone())
+                    .map_err(anyhow::Error::msg)?,
+                public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                    bytes: arkret_canonical::decode_ed25519_multibase(&public)?.to_vec(),
+                },
+                digest_suite: arkret_canonical::DigestSuite::Sha256,
+            },
+        )?;
+        let transition = &event.payload["recording_transition"];
+        ensure!(
+            event.kind == EventKind::CallState
+                && event.scope_ref == start.event.scope_ref
+                && transition["expected_commit_id"] == json!(start.commit.commit_id)
+                && transition["to"] == "ready"
+                && transition["capture_metadata"]["artifact"]["blob_ref"] == expected_blob
+        );
+        use arkret_models_collaboration::authority_commit::{
+            PeerAuthorityForwardEventRequestBody, PeerAuthoritySubmitRequestBody,
+        };
+        let frame=PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
+            PeerAuthorityForwardEventRequestBody::new(
+                arkret_wire::EventAdmissionSubmission::new(event.clone()),None,None,None,vec![]
+            )?
+        );
+        let bytes=arkret_canonical::canonical_json_bytes(&frame)?;
+        let restored:PeerAuthoritySubmitRequestBody=serde_json::from_slice(&bytes)?;
+        ensure!(bytes==arkret_canonical::canonical_json_bytes(&restored)?);
+        let path=format!("/_arkret/self/blobs/{expected_blob}");
+        let read=member.client.get(&path).send().await?;
+        ensure!(read.status()==reqwest::StatusCode::NOT_FOUND,"pending capture read returned {}",read.status());
+        private_path=Some(path);
+        drop(signed);
+        eprintln!("Independent Ready producer proof verified, no host submission");
+    }
+    let revoke = owner_event(
+        &member,
+        &realm,
+        EventKind::CapabilityRevoke,
+        json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+    )
+    .await?;
+    verify_owned_originals(&member, &[&revoke]).await?;
+    if let Some(path)=private_path{
+        let read=member.client.get(&path).send().await?;
+        ensure!(read.status()==reqwest::StatusCode::NOT_FOUND,"revoked capture read returned {}",read.status());
+        eprintln!("Pending and revoked reads withheld, original Ready preserved in typed forward request");
+    }
+    if during {
+        writeln!(pipe, "revoked")?;
+    } else {
+        writeln!(pipe, "{}", json!(revoke))?;
+    }
+    drop(pipe);
+    ensure!(
+        child.wait()?.success(),
+        "post-revocation retry was not refused"
+    );
+    if during {
+        tokio::task::spawn_blocking(move || -> Result<()> {
+            let mut pg=postgres::Client::connect(&db,postgres::NoTls)?;
+            let row=pg.query_one("SELECT (SELECT count(*) FROM capture_blob_commits),(SELECT count(*) FROM capture_blob_attempts WHERE attempt_id IS NOT NULL OR reserved_bytes<>0),(SELECT count(*) FROM blobs WHERE capture_bytes IS NOT NULL)",&[])?;
+            ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(0,0,0));
+            Ok(())
+        }).await??;
+        eprintln!("In-flight revocation refused commit and retry, released reservation");
+    } else {
+        eprintln!("Single charge and post-upload revocation verified");
+    }
+    owner_event(&member,&realm,EventKind::CallState,json!({
+        "call_id":call,"roster_delta":{"operation":"leave","actor_id":member.actor,
+        "endpoint":{"kind":"device","device_id":member.device},"expected_commit_id":join.commit.commit_id}
+    })).await?;
+    match own.snapshot_head(&stream).await {
+        Ok(after) => ensure!(!after.value()?.current_state_entries.iter().any(|entry|matches!(entry,CurrentState::Value{selector:CurrentSelector::MlsGroup{scope_ref},..} if scope_ref==&scope))),
+        Err(err) => ensure!(err.to_string().contains("realm_state_snapshot_unavailable"),"unexpected snapshot refusal after leave: {err}"),
+    }
+    eprintln!("Call MLS current withheld after leave");
     origin.abort();
     Ok(())
 }

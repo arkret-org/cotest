@@ -44,7 +44,7 @@ def main() -> int:
     cotest = root / "cotest"
     if Path(__file__).resolve().parent.parent != cotest:
         parser.error("workspace must contain this Cotest checkout")
-    for tool in ("cargo", "node", "openssl"):
+    for tool in ("cargo", "node", "openssl", "ffmpeg"):
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
     env = os.environ.copy()
@@ -72,20 +72,31 @@ def main() -> int:
         with path.open("rb") as handle:
             print(key, hashlib.file_digest(handle, "sha256").hexdigest(), flush=True)
         env[key] = str(path)
-    env.update(COTEST_ARTIFACT_DIR=str(run), COTEST_SERVICE_LOG_DIR=str(run / "services"),
-               COTEST_SUT_MODE="process", ARKRET_SPEC_ARTIFACTS=str(root / "arkret/spec/v1/artifacts"))
-    (run / "services").mkdir()
+    env.update(COTEST_SUT_MODE="process", ARKRET_SPEC_ARTIFACTS=str(root / "arkret/spec/v1/artifacts"))
     command = [sys.executable, "-B", "scripts/run-native-rust-tests.py", "--",
-               "cargo", "test", "--locked", "--test", "cadra_station", "--",
+               sys.executable, "-B", "scripts/run-native-rust-tests.py", "--native-child",
+               str(binaries["COTEST_DRIVER"]),
                "--exact", "independent_cadra_station", "--ignored", "--nocapture"]
-    with (run / "station.log").open("xb") as log:
-        result = subprocess.run(command, cwd=cotest, env=env, stdout=log,
-                                stderr=subprocess.STDOUT, check=False)
-    if result.returncode:
-        return result.returncode
-    if b"test result: ok. 1 passed" not in (run / "station.log").read_bytes():
-        raise RuntimeError("live Station test did not execute")
-    print("Station transport and policy checks passed. No recording acceptance claimed.")
+    for phase in ("after", "during"):
+        folder = run / phase
+        folder.mkdir()
+        (folder / "services").mkdir()
+        env.update(COTEST_REVOKE_DURING=str(int(phase == "during")),
+                   COTEST_SERVICE_LOG_DIR=str(folder / "services"),
+                   COTEST_ARTIFACT_DIR=str(folder))
+        logfile = folder / "station.log"
+        with logfile.open("xb") as log:
+            result = subprocess.run(command, cwd=cotest, env=env, stdout=log,
+                                    stderr=subprocess.STDOUT, check=False)
+        if result.returncode:
+            return result.returncode
+        evidence = logfile.read_bytes()
+        marker = (b"In-flight revocation refused" if phase == "during"
+                  else b"Independent Ready producer proof verified")
+        if b"test result: ok. 1 passed" not in evidence or marker not in evidence:
+            raise RuntimeError(f"{phase} live Station test did not execute")
+        print(phase, hashlib.sha256(evidence).hexdigest(), flush=True)
+    print("Signed test audio, retry, revocations and Ready proof passed. No host submission or SFU capture claimed.")
     return 0
 
 
