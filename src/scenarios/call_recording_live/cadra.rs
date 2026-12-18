@@ -1132,7 +1132,7 @@ async fn run_owned() -> Result<()> {
                                 target_session_grant_id: None,
                                 target_device_id: None,
                                 all_sessions: None,
-                                request_id: arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64),
+                                request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64),
                             }),
                     )
                     .send()
