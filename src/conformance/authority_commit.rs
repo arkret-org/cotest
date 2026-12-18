@@ -3,7 +3,7 @@
 //! Drives `arkret/spec/v1/artifacts/fixtures/authority-commit-fixture.json`
 //! against the SDK's own commit-log types and validators. Nothing in this module
 //! re-implements a protocol type: every shape comes from `arkret_wire`, every
-//! acceptance decision from `arkret_state::AuthorityCommitStore`, and every
+//! acceptance decision from `arkret_test_kit::commit_log::AuthorityCommitStore`, and every
 //! reason code from the generated `arkret_wire::ReasonCode` constants.
 //!
 //! Fixture stream linkage retains the exact normative typed Commit IDs.
@@ -20,7 +20,7 @@ use arkret_models_collaboration::events_payloads::{
 use arkret_models_collaboration::governance::mls_activation::{
     MlsActivationError, validate_mls_activation_is_irreversible, validate_scope_mls_activation,
 };
-use arkret_state::{
+use arkret_test_kit::commit_log::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
 use arkret_wire::{

@@ -25,10 +25,8 @@ anyhow = { workspace = true }
 # unification — some other dependency turns it on — so its own manifest never
 # had to say so. An isolated build edge has nothing to unify with.
 arkret = { workspace = true, features = ["signer"] }
-arkret-bootstrap = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-event-draft = { workspace = true, features = ["test-support"] }
-arkret-hlc = { workspace = true }
 arkret-identifiers = { workspace = true }
 arkret-keystore = { workspace = true }
 arkret-identity = { workspace = true }

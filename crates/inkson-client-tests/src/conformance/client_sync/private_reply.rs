@@ -364,8 +364,8 @@ impl SidecarSyncObserver for PrivateReplyProbe {
             coordinator_assignment_event_id: None,
             request_context: Some(SidecarExchangeRequestContext {
                 source_track_ref: source.clone(),
-                source_hlc: arkret_hlc::HlcGenerator::new(
-                    arkret_hlc::HlcScope::Realm(realm.as_str()),
+                source_hlc: arkret_wire::hlc_generator::HlcGenerator::new(
+                    arkret_wire::hlc_generator::HlcScope::Realm(realm.as_str()),
                     &[1; 32],
                 )?
                 .generate()?,

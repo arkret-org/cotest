@@ -16,7 +16,7 @@ pub fn run_security_transaction_resilience_joint_gate() -> Result<()> {
         "use inkson",
         "use coland",
         "arkret_wire::",
-        "arkret_state::",
+        "arkret_test_kit::commit_log::",
     ] {
         ensure!(
             !reference_source.contains(forbidden),

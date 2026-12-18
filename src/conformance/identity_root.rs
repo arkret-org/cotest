@@ -5,7 +5,7 @@ use arkret::identity_root::{
     bip39_identity_recovery_secret, derive_identity_recovery_key_material,
     derive_identity_recovery_key_material_from_bip39,
 };
-use arkret_bootstrap::{
+use arkret_event_draft::bootstrap::{
     SelfPrincipalPcrCreateInput, build_pcr_genesis_unit, build_self_principal_pcr_create,
 };
 use arkret_event_draft::EventPayloadExt;

@@ -104,7 +104,7 @@ async fn follower_socket_pump(
                             "disconnect keeps the actual durable subscription cursor"
                         );
                         parameters.after = Some(
-                            arkret_hlc::Cursor::new_at(Utc::now(), 3_600_000)?
+                            arkret_wire::cursor::Cursor::new_at(Utc::now(), 3_600_000)?
                                 .with_stateful_handle("A".repeat(22))
                                 .encode()?,
                         );

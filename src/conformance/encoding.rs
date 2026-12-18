@@ -83,11 +83,11 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
     }
     for case in &fixture.hlc_node_id_cases {
         let scope = match case.scope.as_str() {
-            "realm" => arkret_hlc::HlcScope::Realm(&case.id),
-            "deployment" => arkret_hlc::HlcScope::Deployment(&case.id),
+            "realm" => arkret_wire::hlc_generator::HlcScope::Realm(&case.id),
+            "deployment" => arkret_wire::hlc_generator::HlcScope::Deployment(&case.id),
             _ => bail!("unknown HLC scope"),
         };
-        let clock = arkret_hlc::HlcGenerator::new(scope, &hex::decode(&case.secret_hex)?)?;
+        let clock = arkret_wire::hlc_generator::HlcGenerator::new(scope, &hex::decode(&case.secret_hex)?)?;
         if !clock
             .current()
             .as_str()

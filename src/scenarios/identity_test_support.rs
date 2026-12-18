@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 
 use anyhow::{Context, Result};
-use arkret_bootstrap::{
+use arkret_event_draft::bootstrap::{
     SelfPrincipalPcrCreateInput, build_pcr_genesis_unit, build_self_principal_pcr_create,
 };
 use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;

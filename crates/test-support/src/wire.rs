@@ -1614,8 +1614,8 @@ fn build_pcr_genesis_unit(
                 arkret_canonical::DigestSuite::Sha256,
             )?,
     };
-    let mut create = arkret_bootstrap::build_self_principal_pcr_create(
-        arkret_bootstrap::SelfPrincipalPcrCreateInput {
+    let mut create = arkret_event_draft::bootstrap::build_self_principal_pcr_create(
+        arkret_event_draft::bootstrap::SelfPrincipalPcrCreateInput {
             principal_id: principal_id.clone(),
             governance_station_id: station_id,
             principal_did: principal.clone(),

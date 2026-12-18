@@ -27,9 +27,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
-use arkret_hlc::Cursor;
+use arkret_wire::cursor::Cursor;
 use arkret_identifiers::{RealmId, StreamCommitId};
-use arkret_state::{
+use arkret_test_kit::commit_log::{
     AppendOutcome, AuthorityCommitStore, CommitLogError, MemoryAuthorityCommitStore,
 };
 use arkret_wire::{

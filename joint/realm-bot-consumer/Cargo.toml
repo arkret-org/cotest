@@ -26,10 +26,9 @@ diesel-async = { version = "0.9", features = ["postgres", "deadpool", "async-con
 tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 tracing = { version = "0.1.44" }
 arkret-crypto = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/crypto", default-features = false, features = ["hpke"] }
-arkret-event-draft = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/event-draft", default-features = false }
+arkret-event-draft = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/event-draft", default-features = false, features = ["extension"] }
 serde = { version = "1.0.229", features = ["derive"] }
 arkret = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/sdk", default-features = false, features = ["mls"] }
-arkret-bootstrap = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/bootstrap", default-features = false }
 arkret-bridge-runtime = { version = "0.3.0", path = "../../../bridges/crates/runtime", default-features = false, features = ["full", "postgres"] }
 arkret-canonical = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/canonical", default-features = false }
 arkret-http-client = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/http-client", default-features = false, features = ["tls-rustls"] }
@@ -44,7 +43,6 @@ arkret-policy = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/pol
 arkret-schema = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/schema", default-features = false }
 arkret-schema-conformance = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/schema-conformance", default-features = false }
 arkret-signatures = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/signatures", default-features = false, features = ["signer"] }
-arkret-state = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/state", default-features = false }
 arkret-test-kit = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/test-kit" }
 arkret-wire = { version = "0.3.0", path = "../../../arkret-rust-sdk/crates/wire", default-features = false, features = ["diesel", "test-support"] }
 async-trait = "0.1.92"

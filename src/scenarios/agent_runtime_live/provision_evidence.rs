@@ -661,7 +661,7 @@ impl ProvisionEvidence {
             &original.requested_scope,
         )?;
         let candidate = sign(
-            arkret_bootstrap::build_agent_provision_intent(
+            arkret_event_draft::bootstrap::build_agent_provision_intent(
                 &account_id.principal_id,
                 &principal.pcr_realm_id,
                 &agent_id,
@@ -670,7 +670,7 @@ impl ProvisionEvidence {
                 &scope_digest,
                 arkret_models_identity::handle::HandleVisibility::Private,
                 None,
-                arkret_bootstrap::AgentProvisionIntentOptions {
+                arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                     controller_station_id: account_id.station_id.clone(),
                     created_at: Utc::now(),
                 },

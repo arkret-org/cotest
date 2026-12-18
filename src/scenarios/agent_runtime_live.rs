@@ -907,9 +907,9 @@ pub(crate) fn owned_agent_request(
         &requested_scope_digest,
     )?;
     let genesis = sign(
-        arkret_bootstrap::build_owned_agent_genesis(
-            arkret_bootstrap::AgentPcrCreateEventInput {
-                payload: arkret_bootstrap::AgentPcrCreatePayloadInput {
+        arkret_event_draft::bootstrap::build_owned_agent_genesis(
+            arkret_event_draft::bootstrap::AgentPcrCreateEventInput {
+                payload: arkret_event_draft::bootstrap::AgentPcrCreatePayloadInput {
                     agent_id: agent_id.clone(),
                     governance_station_id: station.clone(),
                     initial_resolution,
@@ -930,7 +930,7 @@ pub(crate) fn owned_agent_request(
     arkret_signatures::agent::verify_agent_genesis_birth(&genesis)?;
     let agent_pcr = genesis.require_realm_id()?;
     let provision_event = sign(
-        arkret_bootstrap::build_agent_provision_intent(
+        arkret_event_draft::bootstrap::build_agent_provision_intent(
             &controller_account.principal_id,
             &principal.pcr_realm_id,
             &agent_id,
@@ -939,7 +939,7 @@ pub(crate) fn owned_agent_request(
             &requested_scope_digest,
             arkret_models_identity::handle::HandleVisibility::Private,
             None,
-            arkret_bootstrap::AgentProvisionIntentOptions {
+            arkret_event_draft::bootstrap::AgentProvisionIntentOptions {
                 controller_station_id: station.clone(),
                 created_at: Utc::now(),
             },

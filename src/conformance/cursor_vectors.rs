@@ -8,7 +8,7 @@
 //! rejected by the canonical decode chain.
 
 use anyhow::{Result, anyhow, bail};
-use arkret_hlc::{CURSOR_HANDLE_MIN_LEN, Cursor, CursorPurpose, generate_cursor_handle};
+use arkret_wire::cursor::{CURSOR_HANDLE_MIN_LEN, Cursor, CursorPurpose, generate_cursor_handle};
 
 pub const VECTOR_ID_CURSOR_OPAQUE_CORE: &str = "ak.vector.encoding.cursor_opaque.core.v1";
 pub const VECTOR_ID_CURSOR_HANDLE_REJECT: &str =
