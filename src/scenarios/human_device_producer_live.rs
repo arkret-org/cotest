@@ -1185,7 +1185,7 @@ async fn ensure_absent_from_stream(
     Ok(())
 }
 
-async fn wait_for_accepted_revoke(
+pub(crate) async fn wait_for_accepted_revoke(
     client: &TestActorClient,
     created: &SecurityRotationTransaction,
 ) -> Result<()> {
