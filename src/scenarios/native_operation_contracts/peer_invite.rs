@@ -192,10 +192,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     let genesis: arkret_wire::CommittedEventFullView =
         serde_json::from_value(evidence["genesis"].clone())?;
     verify_native_station_commits(observations, &[source.clone(), genesis])?;
-    let fact = request
-        .producer_signer_fact
-        .as_ref()
-        .context("actual historical source signer fact")?;
+    let fact = &request.producer_signer_fact;
     fact.validate_commit_binding(&source, arkret_canonical::DigestSuite::Sha256)?;
     let proof = source
         .event

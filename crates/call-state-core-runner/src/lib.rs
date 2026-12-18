@@ -380,7 +380,7 @@ fn participant_case() -> Result<(usize, usize)> {
 }
 
 fn initial_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut effects = 0;
     let initial = [
         (CallInitialState::Ringing, "ringing"),
@@ -424,7 +424,7 @@ fn initial_case() -> Result<(usize, usize)> {
 }
 
 fn transition_matrix_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut effects = 0;
     for (sequence, (from, to)) in EDGES.iter().enumerate() {
         let mut state = ProjectionState::new();
@@ -474,7 +474,7 @@ fn transition_matrix_case() -> Result<(usize, usize)> {
 }
 
 fn terminal_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut rejected = 0;
     for terminal in TERMINAL {
         for next in STATES.iter().filter(|state| *state != terminal) {
@@ -494,7 +494,7 @@ fn terminal_case() -> Result<(usize, usize)> {
 }
 
 fn replay_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut state = ProjectionState::new();
     set_head(&mut state, CALL, "ringing");
     let item = committed_transition("ringing", "connecting");
@@ -524,7 +524,7 @@ fn replay_case() -> Result<(usize, usize)> {
 }
 
 fn competing_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut state = ProjectionState::new();
     set_head(&mut state, CALL, "ringing");
     let winner = transition_operation("ringing", "active", 500);
@@ -540,7 +540,7 @@ fn competing_case() -> Result<(usize, usize)> {
 }
 
 fn axis_case() -> Result<(usize, usize)> {
-    let hlc = ServerHlc::new("cotest");
+    let hlc = ServerHlc::new("cotest", &[0x43; 32])?;
     let mut state = ProjectionState::new();
     set_head(&mut state, CALL, "ringing");
     let participant = json!({

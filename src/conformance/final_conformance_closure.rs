@@ -1230,7 +1230,7 @@ fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Result<()> {
     state
         .realm_join_rules
         .insert(realm_str.clone(), "public".to_owned());
-    let hlc = ServerHlc::new("did:web:ps.example");
+    let hlc = ServerHlc::new("did:web:ps.example", &[0x43; 32])?;
     let join_payload: MembershipPayload = serde_json::from_value(json!({
         "realm_id": realm,
         "member_actor_id": alice,
@@ -1352,7 +1352,7 @@ fn run_permanently_invalidated_join_cleanup_case(case: &Value) -> Result<()> {
         ],
     )?;
     let mut seen = BTreeSet::new();
-    let hlc = ServerHlc::new("did:web:ps.example");
+    let hlc = ServerHlc::new("did:web:ps.example", &[0x43; 32])?;
     let default_realm =
         RealmId::from_event_id(&EventId::from_digest(DigestSuite::Sha256, [0x51; 32]));
     let alice = closure_account_actor(
