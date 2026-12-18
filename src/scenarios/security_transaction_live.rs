@@ -219,7 +219,10 @@ fn rotation_plan(
                 name: KeyBackupAeadName::Xchacha20Poly1305,
                 aead_profile: Some("ak.aead.xchacha20_poly1305.v1".to_owned()),
                 nonce_salt: None,
-                nonce: Some(Base64UrlString::new("nonce").map_err(anyhow::Error::msg)?),
+                nonce: Some(
+                    Base64UrlString::new(arkret_canonical::base64url_encode([3; 24]))
+                        .map_err(anyhow::Error::msg)?,
+                ),
                 enc: None,
                 extra: Default::default(),
             },
@@ -227,10 +230,7 @@ fn rotation_plan(
             hpke_suite: None,
             extra: Default::default(),
         },
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "rotation".to_owned(),
-            aead_aad_extensions: Default::default(),
-        },
+        domain_separation: KeyBackupDomainSeparation::default(),
         contents: vec![SecretStorageContentIndex {
             key_ref: None,
             root_context: None,

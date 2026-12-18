@@ -265,7 +265,8 @@ fn backup_body(
                 aead_profile: Some("ak.aead.xchacha20_poly1305.v1".to_owned()),
                 nonce_salt: None,
                 nonce: Some(
-                    Base64UrlString::new("cotest-d3-nonce").map_err(|error| anyhow!(error))?,
+                    Base64UrlString::new(arkret_canonical::base64url_encode([2; 24]))
+                        .map_err(|error| anyhow!(error))?,
                 ),
                 enc: None,
                 extra: Default::default(),
@@ -274,10 +275,7 @@ fn backup_body(
             hpke_suite: None,
             extra: Default::default(),
         },
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "test".to_owned(),
-            aead_aad_extensions: Default::default(),
-        },
+        domain_separation: KeyBackupDomainSeparation::default(),
         contents: vec![SecretStorageContentIndex {
             key_ref: None,
             root_context: None,

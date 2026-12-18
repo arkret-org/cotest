@@ -164,7 +164,10 @@ fn signed_backup_envelope(
                 name: KeyBackupAeadName::Xchacha20Poly1305,
                 aead_profile: Some("ak.aead.xchacha20_poly1305.v1".to_owned()),
                 nonce_salt: None,
-                nonce: Some(Base64UrlString::new("nonce").map_err(|error| anyhow!(error))?),
+                nonce: Some(
+                    Base64UrlString::new(arkret_canonical::base64url_encode([1; 24]))
+                        .map_err(|error| anyhow!(error))?,
+                ),
                 enc: None,
                 extra: Default::default(),
             },
@@ -172,10 +175,7 @@ fn signed_backup_envelope(
             hpke_suite: None,
             extra: Default::default(),
         },
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "test".to_owned(),
-            aead_aad_extensions: Default::default(),
-        },
+        domain_separation: KeyBackupDomainSeparation::default(),
         contents: vec![SecretStorageContentIndex {
             key_ref: None,
             root_context: None,
@@ -234,12 +234,13 @@ const BACKUP_METADATA_MEMBERS: &[&str] = &[
     "updated_at",
     "ciphertext_digest",
     "encryption",
+    "contents",
     "retention",
 ];
 
 /// A non-empty list is the closed `KeysBackupsPage` over HTTP 200: the stored
 /// envelope appears as its `backup_metadata` projection and decodes as the SDK
-/// DTO, with no envelope-only member (`signature_proof`, `contents`, ...) leaking.
+/// DTO, including the signed public contents index and excluding envelope-only members.
 pub(super) async fn list_backups(
     server: &ArkretServer,
     token: &str,
@@ -286,6 +287,7 @@ pub(super) async fn list_backups(
     anyhow::ensure!(summary.backup_version.as_str() == "kb_1");
     anyhow::ensure!(summary.ciphertext_digest.as_str() == CIPHERTEXT_DIGEST);
     anyhow::ensure!(summary.created_at == stored.created_at);
+    anyhow::ensure!(summary.contents == stored.contents);
     anyhow::ensure!(summary.supersedes_id.is_none() && summary.supersedes_digest.is_none());
     anyhow::ensure!(
         summary.encryption.recipient_method == KeyBackupRecipientMethod::SecretStorageKey

@@ -218,10 +218,7 @@ impl RotationAuthor {
                 hpke_suite: None,
                 extra: Default::default(),
             },
-            domain_separation: KeyBackupDomainSeparation {
-                subdomain: "rotation".to_owned(),
-                aead_aad_extensions: Default::default(),
-            },
+            domain_separation: KeyBackupDomainSeparation::default(),
             contents: vec![SecretStorageContentIndex {
                 key_ref: None,
                 root_context: None,
