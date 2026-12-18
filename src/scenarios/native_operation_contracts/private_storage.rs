@@ -89,7 +89,6 @@ pub(super) async fn run() -> Result<()> {
         let deletion_stored=expect_json(client.put(&deletion_base).header("Idempotency-Key",arkret_identifiers::new_prefixed_uuid7("ak:request:")).json(&deletion_envelope),reqwest::StatusCode::OK).await?;
         ensure!(deletion_stored["status"]=="accepted","inactive deletion envelope was not accepted");
         let listing=client.sdk().list_key_backups(&KeyBackupsListQuery {
-    agent_id: None,
  series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
         let author=crate::scenarios::security_rotation_live::RotationAuthor::from_client(client)?;
         let pointer=author.pointer(&envelope.series_id,1,Vec::new(),&listing.active_series.authority_commit_id)?;

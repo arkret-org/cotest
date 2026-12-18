@@ -131,7 +131,6 @@ pub async fn prepare_device(
     );
     let list = http
         .list_key_backups(&KeyBackupsListQuery {
-            agent_id: None,
             series_id: None,
             backup_kind: None,
             cursor: None,

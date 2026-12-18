@@ -28,7 +28,6 @@ pub(super) async fn next_root(
 ) -> Result<(BackupSeriesId, u64, Option<(BackupId, Hash)>, Option<Event>)> {
     let http = member.client.sdk();
     let mut query = KeyBackupsListQuery {
-        agent_id: None,
         series_id: None,
         backup_kind: Some(BackupKind::SecretStorage),
         cursor: None,
