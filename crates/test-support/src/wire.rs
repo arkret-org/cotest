@@ -1270,7 +1270,8 @@ pub fn content_backup_coverage(input: Value) -> Result<Value> {
                     && protection.backup_refs.contains(&backup.backup_id)
                     && backup.contents.iter().any(|item| {
                         item.item_kind == SecretStorageItemKind::ContentEpochRoot
-                            && item.root_ref.as_ref() == Some(root_ref)
+                            && item.root_ref.as_ref().map(|reference| reference.as_str())
+                                == Some(root_ref.as_str())
                             && item.root_context.as_ref().is_some_and(|context| {
                                 context.effective_scope == input.event.scope_ref
                                     && context.epoch == *epoch

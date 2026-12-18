@@ -410,7 +410,11 @@ pub async fn prepare(
                 && backup.contents.len() == 1
                 && backup.contents[0].item_kind == SecretStorageItemKind::ContentEpochRoot
                 && backup.contents[0].root_context.as_ref() == Some(&context)
-                && backup.contents[0].root_ref.as_ref() == Some(&root_ref),
+                && backup.contents[0]
+                    .root_ref
+                    .as_ref()
+                    .map(|reference| reference.as_str())
+                    == Some(root_ref.as_str()),
             "frozen native Root backup differs from its complete protection references"
         ),
         _ => anyhow::bail!("frozen backup does not match the producer class"),

@@ -30,6 +30,35 @@ struct FixtureRoot {
     cases: Vec<Value>,
     schema_validation_cases: Vec<SchemaValidationCase>,
     minimum_independent_runners: usize,
+    encrypted_value_kat: EncryptedValueKat,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KatContext {
+    actor_id: arkret_wire::ActorId,
+    account_data_key: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncryptedValueKat {
+    account_secret: String,
+    context: KatContext,
+    plaintext: Value,
+    aad_utf8: String,
+    envelope: arkret_models_crypto::AccountDataEncryptedValue,
+    negative_cases: Vec<EncryptedValueNegativeCase>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncryptedValueNegativeCase {
+    name: String,
+    context: KatContext,
+    envelope: Value,
+    reject_at: String,
+    preserve_verified_state: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -582,8 +611,92 @@ fn run_schema_cases(cases: &[SchemaValidationCase]) -> Result<usize> {
             rejected += 1;
         }
     }
-    ensure!(cases.len() == 4, "expected all four schema cases");
+    ensure!(
+        cases.len() == 6,
+        "expected all six revision and encrypted carrier cases"
+    );
     Ok(rejected)
+}
+
+fn run_encrypted_value_kat(kat: &EncryptedValueKat) -> Result<()> {
+    use arkret_crypto::account_data_crypto::{
+        AccountDataEncryptedValueAad, open_account_data_value, seal_account_data_value_with_nonce,
+    };
+    let bytes = arkret_canonical::base64url_decode(&kat.account_secret)?;
+    let secret: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid KAT account secret size"))?;
+    let nonce: [u8; 24] = arkret_canonical::base64url_decode(&kat.envelope.nonce)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("invalid KAT nonce size"))?;
+    let aad = AccountDataEncryptedValueAad::new(
+        kat.context.actor_id.clone(),
+        &kat.context.account_data_key,
+    );
+    ensure!(
+        arkret_canonical::canonical_json_bytes(&aad)? == kat.aad_utf8.as_bytes(),
+        "account-data AAD differs"
+    );
+    ensure!(
+        arkret_models_crypto::core_item_key_ref_mls_account_secret(&secret) == kat.envelope.key_ref,
+        "account data and backup core commitment differ"
+    );
+    let sealed = seal_account_data_value_with_nonce(
+        &secret,
+        &kat.context.actor_id,
+        &kat.context.account_data_key,
+        &kat.plaintext,
+        nonce,
+    )?;
+    ensure!(
+        sealed == kat.envelope,
+        "encrypted account data KAT envelope differs"
+    );
+    ensure!(
+        open_account_data_value(
+            &secret,
+            &kat.context.actor_id,
+            &kat.context.account_data_key,
+            &sealed
+        )? == kat.plaintext,
+        "encrypted account data KAT plaintext differs"
+    );
+    for case in &kat.negative_cases {
+        ensure!(
+            case.preserve_verified_state,
+            "negative case {} must preserve verified state",
+            case.name
+        );
+        match serde_json::from_value::<arkret_models_crypto::AccountDataEncryptedValue>(
+            case.envelope.clone(),
+        ) {
+            Err(_) => ensure!(
+                case.reject_at == "before_open",
+                "{} wrongly rejected at parse",
+                case.name
+            ),
+            Ok(value) => {
+                let error = open_account_data_value(
+                    &secret,
+                    &case.context.actor_id,
+                    &case.context.account_data_key,
+                    &value,
+                )
+                .expect_err("negative account data KAT must fail");
+                let observed = match error {
+                    arkret_crypto::Error::Protocol(_) => "before_open",
+                    arkret_crypto::Error::Crypto(_) => "authentication",
+                    _ => "unexpected",
+                };
+                ensure!(
+                    observed == case.reject_at,
+                    "{} wrong rejection stage",
+                    case.name
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn run_account_data_cas_convergence_suite() -> Result<AccountDataCasExecution> {
@@ -623,6 +736,7 @@ pub fn run_account_data_cas_convergence_suite() -> Result<AccountDataCasExecutio
     }
     ensure!(cases.len() == 8, "expected all eight CAS cases");
     let schema_rejections = run_schema_cases(&fixture.schema_validation_cases)?;
+    run_encrypted_value_kat(&fixture.encrypted_value_kat)?;
     Ok(AccountDataCasExecution {
         entrypoint: ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT,
         fixture: FIXTURE,
@@ -644,8 +758,8 @@ mod tests {
             ACCOUNT_DATA_CAS_CONVERGENCE_ENTRYPOINT
         );
         assert_eq!(execution.cases.len(), 8);
-        assert_eq!(execution.schema_cases, 4);
-        assert_eq!(execution.schema_rejections, 3);
+        assert_eq!(execution.schema_cases, 6);
+        assert_eq!(execution.schema_rejections, 4);
         assert!(execution.cases.iter().all(|case| case.assertions > 0));
     }
 

@@ -35,7 +35,7 @@ async fn material(
     let context = item.root_context.clone().context("root context")?;
     let root = group.export_content_root(&context)?;
     let root_ref = arkret_crypto::content_history::content_root_ref(&root, &context)?;
-    ensure!(item.root_ref.as_ref() == Some(&root_ref));
+    ensure!(item.root_ref.as_ref().map(|reference| reference.as_str()) == Some(root_ref.as_str()));
     let producer = group.local_content_endpoint()?;
     let vault = garth::mls::content_roots::ContentRootVault::new(
         store,

@@ -234,7 +234,7 @@ pub(super) async fn verify_root_packet(
             .filter(|r| *r != &material.root.root_ref)
         {
             ensure!(
-                vault.root(other).await?.is_none(),
+                vault.root(&other.clone().into()).await?.is_none(),
                 "unselected root became locally available"
             );
         }

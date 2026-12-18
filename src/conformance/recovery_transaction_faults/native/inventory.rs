@@ -589,8 +589,11 @@ pub(super) async fn verify(
     );
     ensure!(
         packet == material.packet
-            && packet.contents.iter().any(|item| item.root_ref.as_ref()
-                == Some(&material.root.root_ref)
+            && packet.contents.iter().any(|item| item
+                .root_ref
+                .as_ref()
+                .map(|reference| reference.as_str())
+                == Some(material.root.root_ref.as_str())
                 && item.root_context.as_ref() == Some(&material.root.root_context))
     );
     let bag = arkret_crypto::content_history::open_content_root_backup(

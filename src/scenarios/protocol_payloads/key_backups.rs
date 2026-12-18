@@ -177,6 +177,7 @@ fn signed_backup_envelope(
             aead_aad_extensions: Default::default(),
         },
         contents: vec![SecretStorageContentIndex {
+            key_ref: None,
             root_context: None,
             root_ref: None,
 
