@@ -64,6 +64,11 @@ def main() -> int:
     for service in ("coauth", "coland"):
         path = build(root / service, ["build", "--bin", service], service)
         binaries[service.upper() + "_BIN"] = path
+    cli = build(root / "coland", ["build", "--bin", "coland-keystore-snapshot"],
+                "coland-keystore-snapshot")
+    if cli.parent != binaries["COLAND_BIN"].parent:
+        raise RuntimeError("Coland and its custody CLI must be siblings")
+    binaries["CUSTODY_CLI"] = cli
     binaries["CADRA_WORKER"] = build(root / "cadra", ["build", "--bin", "cadra"], "cadra")
     binaries["CADRA_TEST_BINARY"] = build(
         root / "cadra", ["test", "--lib", "--no-run"], "cadra"
