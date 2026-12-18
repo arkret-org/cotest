@@ -225,7 +225,7 @@ pub fn run_applet_install_authoring_suite() -> Result<()> {
 }
 
 pub fn run_applet_registration_epoch_kat_suite() -> Result<()> {
-    use arkret_models_integration::applet::AppletRegistrationEpochTranscript;
+    use arkret_models_applet::applet::AppletRegistrationEpochTranscript;
 
     let fixture = super::load_fixture_value(REGISTRATION_EPOCH_FIXTURE)?;
     let embedded = arkret_schema_conformance::spec_json_artifact(&format!(

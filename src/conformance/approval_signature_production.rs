@@ -61,7 +61,7 @@ fn public_key(jwk: &Value) -> Result<PublicKeyMaterial> {
     Ok(PublicKeyMaterial::Ed25519Raw { bytes })
 }
 
-fn document(vector: &Value) -> Result<arkret_identity::DidDocument> {
+fn document(vector: &Value) -> Result<arkret_identity::W3cDidDocument> {
     let method = &vector["did_document_fragment"];
     Ok(serde_json::from_value(json!({
         "id": method["controller"],

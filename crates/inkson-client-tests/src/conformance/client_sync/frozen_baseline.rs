@@ -445,9 +445,10 @@ async fn parent(test_name: &str, kill_client: bool) -> Result<()> {
                     .author_event(
                         realm,
                         "ak.realm.profile",
-                        arkret_models_collaboration::events_payloads::realm::RealmProfile::new(
-                            format!("continuous current pressure {}", counter.get()),
-                        )?
+                        arkret_models_kernel::events_payloads::realm::RealmProfile::new(format!(
+                            "continuous current pressure {}",
+                            counter.get()
+                        ))?
                         .to_value()?,
                     )
                     .await?;

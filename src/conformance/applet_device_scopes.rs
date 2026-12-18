@@ -1,6 +1,6 @@
 //! Execute canonical scope vectors through the production SDK matcher.
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_collaboration::events_payloads::AppletManagedDeviceScopes;
+use arkret_models_kernel::events_payloads::device_identity::AppletManagedDeviceScopes;
 use arkret_wire::{CapabilityActionId, ScopeRef};
 
 use super::{

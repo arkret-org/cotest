@@ -1,5 +1,5 @@
 //! An unchanged active key cannot replay after a verified origin handoff.
-use arkret_models_collaboration::authority_commit::{
+use arkret_models_kernel::authority_commit::{
     AuthorityRealmAuthorityHandoffRequestBody, HistoricalProducerSignerFactEntry,
 };
 use arkret_wire::{
@@ -371,8 +371,7 @@ async fn activate_successor_from_material(
         change_commit: changed.clone(),
         handoff: handoff.clone(),
     });
-    bundle.current_route_record =
-        serde_json::to_value(new.sdk()?.open_service_resolution(new.service_id()).await?)?;
+    bundle.current_route_record = new.sdk()?.open_service_resolution(new.service_id()).await?;
     bundle.current_assertion.current_generation = 1;
     bundle.current_assertion.current_service_id = new.service_id().clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());
@@ -388,7 +387,7 @@ async fn activate_successor_from_material(
         final_stream_heads: heads,
         snapshot,
         authority_bundle: bundle,
-        private_state: private_state,
+        private_state,
     };
     activation.validate_shape()?;
     activation.validate_imported_signer_facts(&facts, &originals)?;

@@ -21,9 +21,9 @@ use arkret_identifiers::{
     BackupId, BackupSeriesId, DeviceId, Did, DidCoreId, project_did_to_core_id,
 };
 use arkret_models_crypto::{
-    BackupKind, KeyBackup, KeyBackupAead, KeyBackupAeadName, KeyBackupDomainSeparation,
-    KeyBackupEncryption, KeyBackupRecipientMethod, KeyBackupRetention, KeyBackupSignatureAlgorithm,
-    KeyBackupSignatureProof, KeyBackupUnlockAuthority, KeyBackupUnlockProof,
+    AccountKeyBackupUnlockProof, BackupKind, KeyBackup, KeyBackupAead, KeyBackupAeadName,
+    KeyBackupDomainSeparation, KeyBackupEncryption, KeyBackupRecipientMethod, KeyBackupRetention,
+    KeyBackupSignatureAlgorithm, KeyBackupSignatureProof, KeyBackupUnlockAuthority,
     KeyBackupUnlockSignatureProof, KeysBackupsIssueUnlockChallengeRequestBody, KeysBackupsPage,
     KeysBackupsUnlockChallenge, KeysBackupsUnlockRequestBody, SecretStorageContentIndex,
     SecretStorageItemKind,
@@ -335,9 +335,8 @@ async fn unlock_backup_requires_body_proof(
     token: &str,
     actor_id: &str,
 ) -> Result<()> {
-    let baseline = KeysBackupsUnlockRequestBody {
-        proof: unlock_proof(server, token, actor_id).await?,
-    };
+    let baseline =
+        KeysBackupsUnlockRequestBody::account(unlock_proof(server, token, actor_id).await?);
     crate::harness::expect_api_error(
         server
             .http()
@@ -373,7 +372,7 @@ async fn current_device_unlock_rejects_wrong_device_before_signature_trust(
             .http()
             .post(server.url(&format!("/_arkret/self/keys/backups/{BACKUP_ID}/unlock")))
             .bearer_auth(token)
-            .json(&KeysBackupsUnlockRequestBody { proof }),
+            .json(&KeysBackupsUnlockRequestBody::account(proof)),
         StatusCode::FORBIDDEN,
         "capability_denied",
     )
@@ -391,7 +390,7 @@ async fn unlock_proof(
     server: &ArkretServer,
     token: &str,
     actor_id: &str,
-) -> Result<KeyBackupUnlockProof> {
+) -> Result<AccountKeyBackupUnlockProof> {
     let request = KeysBackupsIssueUnlockChallengeRequestBody {
         content_history: None,
 
@@ -423,10 +422,10 @@ async fn unlock_proof(
     let signing_key = device_signing_key();
     let multibase = ed25519_pubkey_to_did_key_multibase(signing_key.verifying_key().as_bytes());
     let verification_method = format!("did:key:{multibase}#{multibase}");
-    let mut proof = KeyBackupUnlockProof {
+    let mut proof = AccountKeyBackupUnlockProof {
         content_history: None,
 
-        schema: KeyBackupUnlockProof::SCHEMA.to_owned(),
+        schema: AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
             challenge_id: challenge.challenge_id,
         },

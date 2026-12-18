@@ -41,7 +41,7 @@ pub(super) fn assert_registered_guard_equivalence(commits: &[StreamCommit]) -> R
     ensure!(commits.len() >= 3, "oracle needs the native A/B/A chain");
     let mut identities = BTreeMap::new();
     for commit in commits {
-        commit.verify_commit_id_matches_content()?;
+        commit.validate_content_address()?;
         commit.validate_shape()?;
         ensure!(
             commit.stream_ref == commits[0].stream_ref,

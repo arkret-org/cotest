@@ -502,10 +502,10 @@ pub async fn message_tail_window_beyond_twenty_commits_verifies_through_inkson()
         .await?;
     let realm_id = created["realm_id"].as_str().context("realm_id")?.to_owned();
     let strand_id = author.default_strand_id(&realm_id)?;
-    let anchor: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
+    let anchor: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
         serde_json::from_value(author.send_message(&realm_id, &strand_id, "anchor").await?)?;
     anchor.validate()?;
-    let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
+    let arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::Ordinary(
         arkret_wire::AuthoritySubmitResponseBody::Accepted {
             commit: anchor_commit,
             ..

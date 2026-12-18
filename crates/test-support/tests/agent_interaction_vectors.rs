@@ -29,12 +29,11 @@ fn agent_interaction_payload_vectors_match_the_closed_sdk_type() {
 
 #[test]
 fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
-    use arkret_models_collaboration::agent_interaction::{
-        AgentInteractionMode, agent_interaction_from_verified_exact_read,
-    };
-    use arkret_models_collaboration::exact_current_state::{
+    use arkret_models_applet::exact_current_state::{
         ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
+        agent_interaction_from_verified_exact_read,
     };
+    use arkret_models_collaboration::agent_interaction::AgentInteractionMode;
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../arkret/spec/v1/artifacts/fixtures/exact-current-state-read-fixture.json"
     ))
@@ -49,7 +48,9 @@ fn agent_interaction_exact_vectors_and_identity_fences_match_sdk() {
     )
     .unwrap();
     let agent = match &request.selector {
-        arkret_models_collaboration::exact_current_state::ExactCurrentStateSelector::AgentInteraction(selector) => selector.agent_account_id.clone(),
+        arkret_models_applet::exact_current_state::ExactCurrentStateSelector::AgentInteraction(
+            selector,
+        ) => selector.agent_account_id.clone(),
         _ => panic!("Agent vector changed family"),
     };
     let present_json = cases

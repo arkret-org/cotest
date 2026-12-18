@@ -6,7 +6,6 @@ use arkret_mls::{
 use arkret_models_collaboration::events_payloads::message::MessageTrackName;
 use arkret_models_collaboration::message_authoring::{
     MessageAuthoringContent, MessageAuthoringIntent, MessageEncryptionContext,
-    MessageSubmitRequestBody,
 };
 use arkret_models_crypto::{
     EventContentPreEncryptionHeader, EventContentRoutingContext, MlsCommitPayload,
@@ -19,6 +18,7 @@ use arkret_wire::{
     MlsWelcomeDeliveryId, RealmId, ScopeRef, StrandId, StreamCommit, StreamCommitAuthorityRef,
     StreamCommitId, StreamRef,
 };
+use garth::FrozenMessageRequest;
 
 const STATION: &str = "ak:did_core:web:station.example";
 const REALM: &str = "ak:realm:ASZ1iAvlGxgLC_-P6WHoR9vfijpaxbI5hoSwBx8zWTcT";
@@ -327,7 +327,7 @@ fn message_submission_admits_only_the_message_create_kind() {
     };
     let event_id = EventId::from_digest(DigestSuite::Sha256, [23; 32]);
     let binding = MlsGovernanceBindingPayload::realm(realm.clone(), None, 0, 0, 0).unwrap();
-    let wrong_kind = MessageSubmitRequestBody {
+    let wrong_kind = FrozenMessageRequest {
         submission: EventAdmissionSubmission::new(mls_commit_like_event(
             &realm, &scope, &event_id, &binding,
         )),

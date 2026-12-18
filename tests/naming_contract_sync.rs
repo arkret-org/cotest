@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use arkret_canonical::{DigestSuite, canonical_json_bytes};
+use arkret_models_applet::FieldDefinition;
 use arkret_models_collaboration::events_payloads::preview::PreviewPolicyPayloadValueToken;
 use arkret_models_identity::handle_claim::HandleClaimVariant;
-use arkret_models_integration::FieldDefinition;
 use arkret_models_kernel::governance::agent_participation::AgentParticipationResponseBody;
 use arkret_models_kernel::governance::grant_constraint::GrantConstraint;
 use arkret_models_kernel::governance::realm_invite_link::{

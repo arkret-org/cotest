@@ -713,7 +713,7 @@ pub(super) async fn author_offline(
     c: &ActualAgentDeployment,
     case: CompensationCase,
 ) -> Result<()> {
-    use arkret_models_collaboration::authority_commit::{
+    use arkret_models_kernel::authority_commit::{
         MembershipCompensationAcceptanceOutcome, MembershipCompensationEvidence,
         MembershipCompensationSingleUseBinding, MembershipCompensationUnitKind,
         MembershipCompensationUnitSubmission,

@@ -1,10 +1,11 @@
 //! Real account-auth recovery, accepted native units and issuer generation fences.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::events_payloads::{
-    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-    DeviceReanchorPayload, SignatureMaterial, device_authorize_payload_digest,
-};
 use arkret_models_crypto::*;
+use arkret_models_kernel::events_payloads::device_identity::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+    DeviceReanchorPayload, device_authorize_payload_digest,
+};
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::*;
 use chrono::Utc;
 use ed25519_dalek::Signer as _;

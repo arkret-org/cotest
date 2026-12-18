@@ -1,5 +1,5 @@
 //! Distinguish the local material shape from the complete HTTP body budget.
-use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
+use arkret_models_kernel::authority_commit::MlsGroupStateMaterial;
 use arkret_wire::ErrorCode;
 
 use super::*;

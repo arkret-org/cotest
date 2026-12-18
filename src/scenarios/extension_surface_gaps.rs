@@ -49,7 +49,7 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
             "missing advertised applet operation {required}; advertised={advertised:#?}"
         );
     }
-    let ping: arkret_models_integration::AppletPingResponseBody = serde_json::from_value(
+    let ping: arkret_models_applet::AppletPingResponseBody = serde_json::from_value(
         expect_json(
             server.http().get(server.url("/_arkret/edge/applets/ping")),
             StatusCode::OK,

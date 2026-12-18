@@ -195,7 +195,7 @@ impl AccountSubscribeTransport for RecoveryRail<'_> {
                 ensure!(matches!(outcome,
                     arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody::CommittedReplication(ref value)
                     if matches!(value.replication_outcomes.as_slice(),
-                        [arkret_models_collaboration::authority_commit::CommittedEventReplicationOutcome::Stored {}])),
+                        [arkret_models_kernel::authority_commit::CommittedEventReplicationOutcome::Stored {}])),
                     "normal backup recovery did not install the missing original");
                 let event = self.governor.client.author_event(self.realm.as_str(),
                     arkret_wire::EventKind::MessageCreate.as_str(),

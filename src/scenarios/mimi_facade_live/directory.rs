@@ -58,7 +58,7 @@ pub(super) async fn read(server: &ArkretServer) -> Result<OwnStationProviderDire
     )?;
     let authority = MimiDirectoryAuthority::new(
         server.service_id().clone(),
-        current.normalized_did_document,
+        current.normalized_did_document.to_w3c()?,
         server.url("/_arkret/open/mimi").parse()?,
         chrono::Duration::minutes(5),
     )?

@@ -219,7 +219,7 @@ pub fn applet_configuration_delivery(input: Value) -> Result<Value> {
         &policy,
         now.timestamp(),
     )?;
-    let execution: arkret_models_integration::AppletConfigurationExecutionRequestBody =
+    let execution: arkret_models_applet::AppletConfigurationExecutionRequestBody =
         serde_json::from_slice(&raw)?;
     execution.validate_at(now)?;
     ensure!(
@@ -237,7 +237,7 @@ pub fn applet_configuration_delivery(input: Value) -> Result<Value> {
 }
 
 pub fn applet_configuration_candidate(input: Value) -> Result<Value> {
-    use arkret_models_integration::{
+    use arkret_models_applet::{
         AppletConfigurationExecutionRequestBody, AppletConfigurationExecutionResponseBody,
         AppletConfigurationExecutionStatus, AppletConfigurationSignature,
     };
@@ -289,7 +289,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     };
     let basis = &preview.authoring_request["basis"];
     let now = canonical::normalize_timestamp_canonical(Utc::now());
-    let document: arkret_models_identity::DidDocument =
+    let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(input.inception["didDocument"].clone())?;
     let entry = input.inception["entry"].clone();
     let head = canonical::canonical_sha256(&entry)?;
@@ -431,7 +431,7 @@ mod realm_actor_fixture_tests {
 
     fn author_input(ghost: bool) -> Value {
         let service_inception = inception(21, 23, 51);
-        let document: arkret_models_identity::DidDocument =
+        let document: arkret_models_identity::W3cDidDocument =
             serde_json::from_value(service_inception["didDocument"].clone()).unwrap();
         let service = project_did_to_core_id(&document.id).unwrap();
         let service_method = DidUrl::new(format!("{}#managed-controller", document.id)).unwrap();
@@ -599,7 +599,7 @@ mod realm_actor_fixture_tests {
     fn independent_archive_fixture_has_a_real_private_half_without_public_key_substitution() {
         let input = inception_input(31, 33, 61);
         let original = realm_actor_inception(input.clone()).unwrap();
-        let document: arkret_models_identity::DidDocument =
+        let document: arkret_models_identity::W3cDidDocument =
             serde_json::from_value(original["didDocument"].clone()).unwrap();
         let recipient = arkret_identity::realm_actor_content_backup_recipient_from_document(
             &document,
@@ -775,8 +775,8 @@ pub fn historical_human_signer_query(input: Value) -> Result<Value> {
 /// Reconstruct only the original immutable fact and independently check its
 /// exact Commit binding and producer signature. Never use current admission.
 pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
-    use arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact;
     use arkret_models_identity::SignerKeyResolution;
+    use arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact;
     let mut input: HistoricalHumanFactInput = serde_json::from_value(input)?;
     // The self request intentionally omits local recipient coordinates.
     input.query.recipient_account_id = Some(input.recipient_account_id);
@@ -1178,7 +1178,7 @@ struct WebvhVerifyLogInput {
 }
 
 pub fn validate_applet_authority_material(input: Value) -> Result<Value> {
-    let material: arkret_models_collaboration::applet_installation_authority::AppletAuthorityMaterialResponseBody =
+    let material: arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialResponseBody =
         serde_json::from_value(input).context("parse Applet authority material")?;
     material.validate_structural()?;
     for view in std::iter::once(&material.registration).chain(&material.grant_events) {
@@ -1360,7 +1360,7 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
         .get("state")
         .cloned()
         .context("prepared principal inception omitted DID document state")?;
-    let normalized_did_document: arkret_models_identity::DidDocument =
+    let normalized_did_document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(did_document.clone())
             .context("project prepared principal DID document")?;
     let principal_registration_anchor =
@@ -1371,7 +1371,9 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
                     .context("prepared principal inception is not an object")?,
             ],
             witness_records: Vec::new(),
-            normalized_did_document,
+            normalized_did_document: normalized_did_document
+                .try_into()
+                .expect("valid fixture DID projection"),
         };
     arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)
         .context("validate prepared principal registration anchor")?;
@@ -1556,7 +1558,7 @@ fn build_pcr_genesis_unit(
         root_seed,
     )?];
     let mut authorize_payload =
-        arkret_models_collaboration::events_payloads::DeviceAuthorizePayload {
+        arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload {
             account_generation_cert:Some(certificate),endpoint_capability_cert:None,
             pairing_proof_context: None,
             pairing_challenge_transcript_digest: None,
@@ -1566,7 +1568,7 @@ fn build_pcr_genesis_unit(
             algorithms: algorithms.clone(),
             device_key_algorithm: non_empty("Ed25519")?,
             authorized_by:
-                arkret_models_collaboration::events_payloads::DeviceOrPrincipalRef::Principal(
+                arkret_models_kernel::events_payloads::device_identity::DeviceOrPrincipalRef::Principal(
                     principal_id.clone(),
                 ),
             // A registration-anchor authorization initializes and signs the
@@ -1575,8 +1577,8 @@ fn build_pcr_genesis_unit(
             scopes: None,
             not_before: created_at,
             expires_at: None,
-            authorization_binding_kind: arkret_models_collaboration::events_payloads::DeviceAuthorizationBindingKind::RegistrationAnchor,
-            device_signature: arkret_models_collaboration::events_payloads::SignatureMaterial::NonEmptyString(
+            authorization_binding_kind: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizationBindingKind::RegistrationAnchor,
+            device_signature: arkret_models_kernel::events_payloads::signature::SignatureMaterial::NonEmptyString(
                 non_empty("pending")?,
             ),
             recovery_session_id: None,
@@ -1586,30 +1588,32 @@ fn build_pcr_genesis_unit(
         expected_control_commit_id:None,expected_device_commit_id:None,
         };
     authorize_payload.device_signature =
-        arkret_models_collaboration::events_payloads::SignatureMaterial::NonEmptyString(non_empty(
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-                device_key
-                    .sign(&authorize_payload.device_possession_signature_input(
-                        &arkret::AccountId::new(principal_id.clone(), station_id.clone()),
-                    )?)
-                    .to_bytes(),
-            ),
-        )?);
+        arkret_models_kernel::events_payloads::signature::SignatureMaterial::NonEmptyString(
+            non_empty(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+                    device_key
+                        .sign(&authorize_payload.device_possession_signature_input(
+                            &arkret::AccountId::new(principal_id.clone(), station_id.clone()),
+                        )?)
+                        .to_bytes(),
+                ),
+            )?,
+        );
     let authorize_payload_value = serde_json::to_value(&authorize_payload)?;
-    let descriptor = arkret_models_collaboration::events_payloads::FoundingDeviceDescriptor {
+    let descriptor = arkret_models_kernel::events_payloads::realm::FoundingDeviceDescriptor {
         descriptor_version: 1,
         device_id: principal_device_id,
         device_public_key_did: device_public_key,
         device_key_algorithm:
-            arkret_models_collaboration::events_payloads::FoundingDeviceKeyAlgorithm::Ed25519,
+            arkret_models_kernel::events_payloads::realm::FoundingDeviceKeyAlgorithm::Ed25519,
         device_key_purpose:
-            arkret_models_collaboration::events_payloads::FoundingDeviceKeyPurpose::EventSigningAndMlsIdentity,
+            arkret_models_kernel::events_payloads::realm::FoundingDeviceKeyPurpose::EventSigningAndMlsIdentity,
         hpke_key,
         hpke_key_algorithm:
-            arkret_models_collaboration::events_payloads::FoundingDeviceHpkeKeyAlgorithm::X25519,
+            arkret_models_kernel::events_payloads::realm::FoundingDeviceHpkeKeyAlgorithm::X25519,
         algorithms,
         founding_authorize_payload_digest:
-            arkret_models_collaboration::events_payloads::device_authorize_payload_digest(
+            arkret_models_kernel::events_payloads::device_identity::device_authorize_payload_digest(
                 &authorize_payload_value,
                 arkret_canonical::DigestSuite::Sha256,
             )?,
@@ -2132,11 +2136,11 @@ pub async fn exchange_pairing_candidate(
 pub fn device_pairing_approval(input: Value) -> Result<Value> {
     let proposal = input["proposal"].clone();
     let signed = input["signed"].clone();
-    use arkret_models_collaboration::events_payloads::{
-        DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-        SignatureMaterial,
-    };
     use arkret_models_kernel::device_pairing::AccountDevicePairRequestBody;
+    use arkret_models_kernel::events_payloads::device_identity::{
+        DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+    };
+    use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
     use arkret_signatures::device_pairing as pairing;
 
     let input: DevicePairingApprovalInput = serde_json::from_value(input["approval"].clone())
@@ -2387,7 +2391,7 @@ pub fn did_web_document_url(input: Value) -> Result<Value> {
 }
 
 pub fn applet_service_resolution(input: Value) -> Result<Value> {
-    let document: arkret_models_identity::DidDocument =
+    let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(input["document"].clone())?;
     let resolution = arkret_identity::build_authenticated_webvh_service_resolution(
         project_did_to_core_id(&document.id)?,
@@ -2401,7 +2405,7 @@ pub fn applet_service_resolution(input: Value) -> Result<Value> {
 }
 
 pub fn did_document_digest(input: Value) -> Result<Value> {
-    let document: arkret_models_identity::DidDocument =
+    let document: arkret_models_identity::W3cDidDocument =
         serde_json::from_value(input).context("parse DID document for normalized digest")?;
     Ok(serde_json::to_value(
         arkret_models_identity::normalized_did_document_digest(&document)?,

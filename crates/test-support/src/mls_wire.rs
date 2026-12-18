@@ -27,10 +27,10 @@ use arkret::{
     ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsCommitPayload,
     MlsGovernanceBindingPayload, MlsKeyPackageRecord, MlsVerifiedLeafBinding,
 };
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_crypto::{
     KeyPackageClaimRecord, KeyPackagesClaimRequestBody, MlsEndpointIdentity, MlsGroupStateRecord,
 };
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedSignatureContext,
     DeviceId, DidCoreId, DidUrl, EndpointId, Event, EventId, EventKind, KeypackageClaimId,
@@ -758,7 +758,7 @@ fn fresh_uuid_v7() -> String {
 
 /// Read only the registered public Genesis binding; never create a new group.
 pub fn mls_group_state_material(input: Value) -> Result<Value> {
-    let payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
+    let payload: arkret_models_kernel::events_payloads::mls::MlsGenesisPayload =
         serde_json::from_value(input)?;
     payload.validate()?;
     Ok(json!({ "effective_scope": payload.effective_scope(),

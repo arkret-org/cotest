@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail, ensure};
 use arkret_models_collaboration::authority_commit::{
-    CommittedEventReplicationOutcome, CommittedEventSubmission, CommittedReplicationBranch,
     PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
-    PeerCommittedReplicationRequestBody,
 };
 use arkret_models_identity::{
     CurrentSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
     SignerKeysQueryRequestBody,
+};
+use arkret_models_kernel::authority_commit::{
+    CommittedEventReplicationOutcome, CommittedEventSubmission, CommittedReplicationBranch,
+    PeerCommittedReplicationRequestBody,
 };
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;

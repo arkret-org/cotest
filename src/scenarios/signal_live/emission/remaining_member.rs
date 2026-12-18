@@ -1,7 +1,7 @@
 //! Independent accepted members on one Station through real MLS repairs.
 
 use arkret::MlsGovernanceBindingPayload;
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_wire::{AuthoritySubmitResponseBody, MlsCommitSubmission, MlsGroupValue};
 
 use super::*;

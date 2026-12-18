@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use arkret_identity::test_material::{
     PublicKeyFingerprintInput, enforce_formal_test_material_policy,
 };
-use arkret_models_crypto::{KeyBackup, KeyBackupUnlockProof};
+use arkret_models_crypto::{AccountKeyBackupUnlockProof, KeyBackup};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -119,7 +119,7 @@ pub fn run_unlock_proof_crypto_kat() -> Result<()> {
         .map_err(|_| anyhow!("public key size"))?;
     let verifying = VerifyingKey::from_bytes(&public_key)?;
     let envelope: KeyBackup = serde_json::from_value(case["envelope"].clone())?;
-    let proof: KeyBackupUnlockProof = serde_json::from_value(case["proof"].clone())?;
+    let proof: AccountKeyBackupUnlockProof = serde_json::from_value(case["proof"].clone())?;
     ensure!(
         arkret_crypto::backup::key_backup_aead_aad(&envelope)? == aad,
         "fixture AAD differs from the production envelope derivation"

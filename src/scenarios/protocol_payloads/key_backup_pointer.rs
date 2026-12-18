@@ -6,10 +6,10 @@
 //! that exact pointer at the StreamCommit that accepted it.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_crypto::{BackupActiveSeriesPointer, BackupKind, KeysBackupsPage};
+use arkret_models_kernel::events_payloads::key_backup::{
     ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
 };
-use arkret_models_crypto::{BackupActiveSeriesPointer, BackupKind, KeysBackupsPage};
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupSeriesId,
     Base64UrlString, DidCoreId, StreamCommitId,

@@ -1,5 +1,5 @@
 //! Native Bot custody and a two-Station Applet configuration route.
-use arkret_models_integration::*;
+use arkret_models_applet::*;
 use arkret_wire::{
     ActorId, CapabilityActionId, Event, EventKind, RealmId, ScopeRef, ServiceOperationId,
 };
@@ -180,7 +180,7 @@ async fn scenario(checks: Checks) -> Result<(Value, NativeOperationObservations)
     let effective_scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };
-    let original_grant: arkret_models_collaboration::events_payloads::CapabilityGrantPayload =
+    let original_grant: arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload =
         serde_json::from_value(serde_json::to_value(&grant.event.payload)?)?;
     ensure!(
         installed.applet_id == service.package.applet_id

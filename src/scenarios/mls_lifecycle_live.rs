@@ -35,15 +35,15 @@ use arkret::{
     ArkretMlsGroup, ArkretMlsIdentity, ArkretMlsSigner, MlsCommitPayload, MlsEndpointIdentity,
     MlsGovernanceBindingPayload, MlsKeyPackageRecord,
 };
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_crypto::{
     KeyPackagesClaimQueryRequestBody, KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody,
     KeyPackagesUploadResponseBody, mls_key_package_record_upload_entry,
 };
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_kernel::device_messages::{
     DeviceMessagesAcknowledgementRequestBody, DeviceMessagesGetResponseBody, RecipientDelivery,
 };
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, CommittedEventFullView,

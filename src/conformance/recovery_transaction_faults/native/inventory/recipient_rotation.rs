@@ -1,5 +1,5 @@
 //! Rotate a real replacement's recovery recipient over all retained roots.
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::key_backup::{
     ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
 };
 use arkret_wire::{BackupSeriesId, CommittedEventRef, Event, Hash};
@@ -58,7 +58,7 @@ async fn verify_new_originals(
     packet: &KeyBackup,
 ) -> Result<arkret_wire::EventId> {
     use arkret_event_draft::EventContentEnvelopesExt as _;
-    use arkret_models_collaboration::events_payloads::{
+    use arkret_models_kernel::events_payloads::actor_profile::{
         ActorProfileCreatePayload, ActorProfileUpdatePayload,
     };
     let creation: ActorProfileCreatePayload =

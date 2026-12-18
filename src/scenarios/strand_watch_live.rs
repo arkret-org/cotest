@@ -1,11 +1,11 @@
 //! Real authority-cut watch CAS and exact private current reads.
 
 use anyhow::{Context as _, Result, bail, ensure};
+use arkret_models_applet::exact_current_state::{
+    ExactCurrentState, ExactCurrentStateReadResponseBody,
+};
 use arkret_models_collaboration::events_payloads::strand::{
     StrandWatchExpectedValue, StrandWatchSetPayload,
-};
-use arkret_models_collaboration::exact_current_state::{
-    ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
@@ -41,8 +41,8 @@ pub(crate) struct WatchTarget {
 impl WatchTarget {
     pub fn request(
         &self,
-    ) -> arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody {
-        use arkret_models_collaboration::exact_current_state::{
+    ) -> arkret_models_applet::exact_current_state::ExactCurrentStateReadRequestBody {
+        use arkret_models_applet::exact_current_state::{
             ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
         };
         use arkret_models_collaboration::strand_watch_operations::{

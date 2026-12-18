@@ -157,7 +157,7 @@ impl Probe {
             "accepted winner bytes changed"
         );
         let accepted_payload = serde_json::to_value(&original.payload)?;
-        serde_json::from_value::<arkret_models_collaboration::events_payloads::MlsGenesisPayload>(
+        serde_json::from_value::<arkret_models_kernel::events_payloads::mls::MlsGenesisPayload>(
             accepted_payload.clone(),
         )?;
         ensure!(

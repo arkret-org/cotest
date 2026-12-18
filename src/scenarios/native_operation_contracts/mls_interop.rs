@@ -1,10 +1,10 @@
 //! Native KeyPackage lifecycle with real issued members and a restored durable MLS snapshot.
 use anyhow::Result;
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_crypto::*;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_wire::{
     ActorId, Base64UrlString, DeviceId, DidUrl, EndpointId, EventKind, MlsCommitSubmission,
     NonEmptyString, ScopeRef,

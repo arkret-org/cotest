@@ -423,7 +423,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         let mut agent_executions = 0usize;
         let (status, outcome) = post_json(
             &controller.client,
-            &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+            &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
                 arkret_wire::EventAdmissionSubmission::new(request.clone()),
             ),
         )
@@ -619,7 +619,7 @@ impl SidecarSyncObserver for PrivateReplyProbe {
         )?;
         let (status, outcome) = post_json(
             &agent.runtime,
-            &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+            &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
                 arkret_wire::EventAdmissionSubmission::new(reply.clone()),
             ),
         )

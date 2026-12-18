@@ -60,10 +60,9 @@ async fn rejected_locally(
             "SDK queue factory accepted an invalid Event"
         );
         let forged = garth::QueuedSubmission {
-            request:
-                arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-                    arkret_wire::EventAdmissionSubmission::new(event.clone()),
-                ),
+            request: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+                arkret_wire::EventAdmissionSubmission::new(event.clone()),
+            ),
             event_id: event.event_id.clone(),
             state: garth::SubmissionState::Queued,
         };

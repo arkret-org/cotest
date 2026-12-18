@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 arkret-models-discovery = { workspace = true }
-arkret-models-integration = { workspace = true }
+arkret-models-applet = { workspace = true }
 arkret-wire = { workspace = true }
 serde_json = { workspace = true }
 

@@ -38,19 +38,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::authority_commit::{
-    AggregateAcceptanceStatus, CommittedEventSubmission,
-    DirectConversationFoundingAcceptanceOutcome,
-    DirectConversationFoundingDependencyMissingProblem,
-    DirectConversationFoundingFederationSubmission, DirectConversationFoundingMissingDependency,
-    DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
-    PeerAuthoritySubmitRequestBody, PeerRegisteredAtomicUnit, PeerRegisteredAtomicUnitRequestBody,
-    RegisteredAtomicUnitBranch, SelfAuthoritySubmitRequestBody,
+    DirectConversationFoundingFederationSubmission, PeerAuthoritySubmitRequestBody,
+    PeerRegisteredAtomicUnit, PeerRegisteredAtomicUnitRequestBody,
 };
 use arkret_models_collaboration::direct_conversation::{
     DirectConversationFoundingPlan, DirectConversationResolveRequestBody,
     DirectConversationResolveResponseBody,
 };
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_collaboration::events_payloads::direct_conversation::DirectConversationBoundPayload;
 use arkret_models_collaboration::governance::peer_contact::ContactIntroductionEvidence;
 use arkret_models_collaboration::objects::direct_conversation::{
@@ -59,7 +53,16 @@ use arkret_models_collaboration::objects::direct_conversation::{
     direct_conversation_peer_membership_bootstrap, direct_conversation_realm_create_payload,
 };
 use arkret_models_crypto::{KeyPackagesClaimResponseBody, KeyPackagesUploadResponseBody};
+use arkret_models_kernel::authority_commit::{
+    AggregateAcceptanceStatus, CommittedEventSubmission,
+    DirectConversationFoundingAcceptanceOutcome,
+    DirectConversationFoundingDependencyMissingProblem,
+    DirectConversationFoundingMissingDependency, DirectConversationFoundingUnitKind,
+    DirectConversationFoundingUnitSubmission, RegisteredAtomicUnitBranch,
+    SelfAuthoritySubmitRequestBody,
+};
 use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::governance::invite_addressing::{
     InviteLocatorIssueRequestBody, InviteLocatorResolveRequestBody, PrincipalLocator,
 };
@@ -325,7 +328,7 @@ async fn reject_direct_station_change(
         None
     };
     let payload =
-        arkret_models_collaboration::events_payloads::RealmGovernanceStationChangePayload {
+        arkret_models_kernel::events_payloads::realm::RealmGovernanceStationChangePayload {
             expected_governance_generation: 0,
             expected_realm_stream_commit_id: bundle
                 .current_assertion

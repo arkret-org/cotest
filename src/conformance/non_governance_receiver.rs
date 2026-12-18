@@ -27,12 +27,12 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
 use arkret_canonical::canonical::unsigned_value;
 use arkret_identity::{
-    DidDocument, RealmAuthorityChainError, RealmAuthorityFreshness, RealmAuthorityKeyMap,
-    VerifiedRealmAuthority, build_authenticated_did_web_service_resolution,
+    RealmAuthorityChainError, RealmAuthorityFreshness, RealmAuthorityKeyMap,
+    VerifiedRealmAuthority, W3cDidDocument, build_authenticated_did_web_service_resolution,
     verify_realm_authority_bundle,
 };
 use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::realm::{
     RealmCreatePayload, RealmGenesis, RealmGovernanceStationChangePayload, RealmPurpose,
 };
 use arkret_signatures::PublicKeyMaterial;
@@ -930,10 +930,14 @@ fn seal_handoff(
 }
 
 /// The current governance Station's authenticated route record.
-fn route_record(did: &str, key: &SigningKey, now: DateTime<Utc>) -> Result<Value> {
+fn route_record(
+    did: &str,
+    key: &SigningKey,
+    now: DateTime<Utc>,
+) -> Result<arkret_wire::AuthenticatedServiceResolution> {
     let multibase =
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(key.verifying_key().as_bytes());
-    let document: DidDocument = serde_json::from_value(json!({
+    let document: W3cDidDocument = serde_json::from_value(json!({
         "@context": ["https://www.w3.org/ns/did/v1"],
         "id": did,
         "verificationMethod": [{
@@ -958,7 +962,7 @@ fn route_record(did: &str, key: &SigningKey, now: DateTime<Utc>) -> Result<Value
         now,
     )
     .map_err(|error| anyhow!("route record: {error}"))?;
-    Ok(serde_json::to_value(resolution)?)
+    Ok(resolution)
 }
 
 fn b64u(value: String) -> Result<Base64UrlString> {

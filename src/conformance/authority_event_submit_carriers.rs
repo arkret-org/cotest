@@ -9,8 +9,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arkret_models_collaboration::authority_commit::{
-    DirectConversationFoundingDependencyMissingProblem, PeerAuthoritySubmitRequestBody,
-    PeerAuthoritySubmitResponseBody, SelfAuthoritySubmitHttpBody, SelfAuthoritySubmitRequestBody,
+    PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
+};
+use arkret_models_kernel::authority_commit::{
+    DirectConversationFoundingDependencyMissingProblem, SelfAuthoritySubmitHttpBody,
+    SelfAuthoritySubmitRequestBody,
 };
 use arkret_wire::EventAdmissionSubmission;
 use serde::de::DeserializeOwned;

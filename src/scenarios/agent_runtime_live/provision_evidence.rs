@@ -770,7 +770,7 @@ impl ProvisionEvidence {
             let row=db.query_one("SELECT commit_json FROM stream_commits WHERE commit_json->'stream_ref'->>'realm_id'=$1 AND commit_json->>'stream_position'='0' AND commit_json->'stream_ref'->>'kind'='realm'",&[&realm])?;
             Ok(serde_json::from_value(row.get(0))?)
         }).await??;
-        commit.verify_commit_id_matches_content()?;
+        commit.validate_content_address()?;
         ensure!(
             commit.event_ref == genesis.event_id
                 && commit.stream_position == 0

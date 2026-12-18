@@ -1,7 +1,7 @@
 //! API-only Realm founding, exact replay, and same-stream continuation.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::authority_commit::{
+use arkret_models_kernel::authority_commit::{
     OrdinaryRealmBootstrapUnitSubmission, SelfAuthoritySubmitRequestBody,
 };
 use arkret_wire::{RealmId, StreamRef, StreamScanResponseBody};

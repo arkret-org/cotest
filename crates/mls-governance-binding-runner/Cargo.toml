@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 anyhow = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-mls = { workspace = true }

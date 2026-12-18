@@ -1,5 +1,6 @@
-use arkret_models_collaboration::authority_commit::{
-    AuthorityForwardBranch, PeerAuthorityForwardMlsRequestBody, PeerAuthoritySubmitRequestBody,
+use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
+use arkret_models_kernel::authority_commit::{
+    AuthorityForwardBranch, PeerAuthorityForwardMlsRequestBody,
 };
 use reqwest::StatusCode;
 

@@ -1,7 +1,7 @@
 //! A replacement runtime re-enters an existing group at a separate governor.
-use arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact;
-use arkret_models_collaboration::events_payloads::MlsCommitPayload;
 use arkret_models_crypto::{ContentRecoveryBinding, ContentRecoveryInventory};
+use arkret_models_kernel::authority_commit::HistoricalProducerSignerFact;
+use arkret_models_kernel::events_payloads::mls::MlsCommitPayload;
 use arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope;
 use arkret_wire::{CommittedEventFullView, EventKind, MlsGroupValue};
 

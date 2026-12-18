@@ -934,7 +934,7 @@ async fn lifecycle_refusals(
     set_accountability(
         controller,
         agent,
-        arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Revoked,
+        arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Revoked,
     )
     .await?;
     expect_issue_refusal(
@@ -952,7 +952,7 @@ async fn lifecycle_refusals(
     set_accountability(
         controller,
         agent,
-        arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Active,
+        arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active,
     )
     .await?;
     let deactivated = super::sign(
@@ -1061,7 +1061,7 @@ pub(super) fn fresh_session_request(
 async fn set_accountability(
     controller: &crate::harness::TestActorClient,
     agent: &super::AgentRuntimeSession,
-    status: arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus,
+    status: arkret_models_kernel::governance::accountability::AccountabilityGrantStatus,
 ) -> Result<()> {
     set_accountability_for_agent(
         controller,
@@ -1076,7 +1076,7 @@ pub(super) async fn set_accountability_for_agent(
     controller: &crate::harness::TestActorClient,
     agent_id: &arkret_wire::DidCoreId,
     controller_account: &arkret_wire::AccountId,
-    status: arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus,
+    status: arkret_models_kernel::governance::accountability::AccountabilityGrantStatus,
 ) -> Result<()> {
     set_accountability_with_source(controller, agent_id, controller_account, status).await?;
     Ok(())
@@ -1086,9 +1086,9 @@ pub(super) async fn set_accountability_with_source(
     controller: &crate::harness::TestActorClient,
     agent_id: &arkret_wire::DidCoreId,
     controller_account: &arkret_wire::AccountId,
-    status: arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus,
+    status: arkret_models_kernel::governance::accountability::AccountabilityGrantStatus,
 ) -> Result<arkret_wire::CommittedEventView> {
-    use arkret_models_collaboration::governance::accountability::{
+    use arkret_models_kernel::governance::accountability::{
         AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
     };
     use arkret_wire::PayloadSigner as _;

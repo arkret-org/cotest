@@ -290,29 +290,31 @@ impl GrantFixture {
         actions: &[&str],
         extra: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<arkret_wire::GrantId> {
-        let mut body = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
-            schema: SchemaId::CAPABILITY_V1.to_owned(),
-            realm_id: Some(self.realm.clone()),
-            issuer_id: ActorId::account(self.deployment.account.clone()),
-            subject: arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
-                ActorId::account(self.agent.agent_account.clone()),
-            ),
-            actions: actions.iter().map(|action| (*action).to_owned()).collect(),
-            resources: vec![arkret_wire::WireResourceSelector::strand(
-                self.realm.clone(),
-                strand.clone(),
-            )],
-            constraints: vec![serde_json::from_value(
-                json!({"constraint_kind":"scope_limitation","effect":"allow",
+        let mut body =
+            arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
+                schema: SchemaId::CAPABILITY_V1.to_owned(),
+                realm_id: Some(self.realm.clone()),
+                issuer_id: ActorId::account(self.deployment.account.clone()),
+                subject:
+                    arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                        ActorId::account(self.agent.agent_account.clone()),
+                    ),
+                actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+                resources: vec![arkret_wire::WireResourceSelector::strand(
+                    self.realm.clone(),
+                    strand.clone(),
+                )],
+                constraints: vec![serde_json::from_value(
+                    json!({"constraint_kind":"scope_limitation","effect":"allow",
                 "allowed_strand_ids":[strand],"allowed_tracks":["discussion"]}),
-            )?],
-            issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
-                realm_id: self.realm.clone(),
-                authority_event_ref: self.realm.event_id(),
-                authority_generation: 0,
-            }],
-            issued_at: Utc::now(),
-        };
+                )?],
+                issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
+                    realm_id: self.realm.clone(),
+                    authority_event_ref: self.realm.event_id(),
+                    authority_generation: 0,
+                }],
+                issued_at: Utc::now(),
+            };
         body.constraints.extend(extra);
         let controller = &self.deployment.controller;
         let event = controller
@@ -320,7 +322,7 @@ impl GrantFixture {
                 self.realm.as_str(),
                 "ak.capability.grant",
                 serde_json::to_value(
-                    arkret_models_collaboration::events_payloads::CapabilityGrantPayload {
+                    arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload {
                         grant: body,
                     },
                 )?,

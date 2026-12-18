@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_integration::*;
+use arkret_models_applet::*;
 use arkret_test_kit::service_identity::ServiceIdentityFixture;
 use arkret_wire::{AppletId, DidUrl, PayloadSigner as _, RealmId, ServiceOperationId};
 use serde_json::json;

@@ -52,14 +52,14 @@ fn realm_id_rejects_reserved_high_nibble_one() {
 fn realm_genesis_rejects_missing_genesis_salt() {
     let mut missing = realm_genesis_baseline();
     assert!(
-        serde_json::from_value::<arkret_models_collaboration::events_payloads::RealmGenesis>(
+        serde_json::from_value::<arkret_models_kernel::events_payloads::realm::RealmGenesis>(
             missing.clone()
         )
         .is_ok()
     );
     missing.as_object_mut().unwrap().remove("genesis_salt");
     assert!(
-        serde_json::from_value::<arkret_models_collaboration::events_payloads::RealmGenesis>(
+        serde_json::from_value::<arkret_models_kernel::events_payloads::realm::RealmGenesis>(
             missing
         )
         .is_err()

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_models_kernel::mls_group_state_material::{

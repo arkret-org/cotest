@@ -364,8 +364,8 @@ impl GarthClientHandle {
             .as_account_id()
             .context("Human Account required")?
             .station_id;
-        let object = arkret_models_collaboration::events_payloads::RealmGenesis::new(
-            arkret_models_collaboration::events_payloads::RealmPurpose::Collaboration,
+        let object = arkret_models_kernel::events_payloads::realm::RealmGenesis::new(
+            arkret_models_kernel::events_payloads::realm::RealmPurpose::Collaboration,
             salt,
             arkret_identifiers::TrustDomainId::new(self.trust_domain.clone())?,
             arkret_wire::SecurityClass::Standard,
@@ -379,7 +379,7 @@ impl GarthClientHandle {
         let genesis = self.signed::<event_spec::RealmCreate>(
             ScopeRef::RealmGenesis,
             serde_json::to_value(
-                arkret_models_collaboration::events_payloads::RealmCreatePayload::new(object),
+                arkret_models_kernel::events_payloads::realm::RealmCreatePayload::new(object),
             )?,
         )?;
         let realm_id = genesis.require_realm_id()?;
@@ -436,8 +436,8 @@ impl GarthClientHandle {
         );
         let request_id =
             arkret_wire::RequestId::new_v7_at(chrono::Utc::now().timestamp_millis() as u64);
-        let unit = arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
-            unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
+        let unit = arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
+            unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
             idempotency_key: arkret_wire::UuidV7::new(request_id.uuid())?,
             events,
         };

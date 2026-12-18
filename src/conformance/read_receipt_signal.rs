@@ -18,10 +18,10 @@
 //! against, so a drift between them is a drift here.
 
 use anyhow::{Result, bail};
-use arkret_models_collaboration::events_payloads::RealmPolicyBundlePayload;
 use arkret_models_collaboration::signal_plaintext::{
     ReadReceipt, SignalPlaintext, SignalPlaintextKind, open_signal_plaintext, seal_signal_plaintext,
 };
+use arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload;
 use arkret_wire::{AccountId, ActorId, DidCoreId, EventId, ReadReceiptScope, StrandId};
 use serde_json::{Value, json};
 

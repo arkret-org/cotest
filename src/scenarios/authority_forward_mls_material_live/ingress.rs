@@ -1,10 +1,13 @@
 //! Malformed forwards reach the native governor with a real origin signature.
 use arkret_models_collaboration::authority_commit::{
-    AuthorityForwardBranch, ForwardedAuthorityResponseBody, MlsGroupStateMaterial,
-    PeerAuthorityForwardEventRequestBody, PeerAuthorityForwardResponseBody,
-    PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody, authority_forward_body_digest,
+    PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
 };
 use arkret_models_identity::ForwardAccountDeviceSignerEvidence;
+use arkret_models_kernel::authority_commit::{
+    AuthorityForwardBranch, ForwardedAuthorityResponseBody, MlsGroupStateMaterial,
+    PeerAuthorityForwardEventRequestBody, PeerAuthorityForwardResponseBody,
+    authority_forward_body_digest,
+};
 use arkret_wire::{ErrorCode, EventAdmissionSubmission};
 
 use super::*;

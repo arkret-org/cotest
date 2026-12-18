@@ -8,11 +8,11 @@ use arkret_event_draft::test_support::raw_projected_operation;
 use arkret_mls::{
     MlsCurrentSendState, MlsGovernanceBindingRejection, verify_current_send_governance_binding,
 };
+use arkret_models_applet::exact_current_state::ExactCurrentStateReadResponseBody;
 use arkret_models_collaboration::contact_trust::{
     ContactComparison, ContactVerification, ContactVerificationBlock,
 };
 use arkret_models_collaboration::events_payloads::message::{ContentBlock, validate_content_block};
-use arkret_models_collaboration::exact_current_state::ExactCurrentStateReadResponseBody;
 use arkret_models_crypto::MlsGovernanceBindingPayload;
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_models_kernel::objects::account_status::AccountStatus;

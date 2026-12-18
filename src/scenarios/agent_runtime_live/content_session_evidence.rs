@@ -290,18 +290,18 @@ pub async fn run_agent_session_content_production()
         controller,
         &agent.agent_account.principal_id,
         &deployment.account,
-        arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Active,
+        arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active,
     )
     .await?;
-    let accountability: arkret_models_collaboration::governance::accountability::AccountabilityGrantPayload =
+    let accountability: arkret_models_kernel::governance::accountability::AccountabilityGrantPayload =
         serde_json::from_value(serde_json::to_value(
             &accountability_source.reducer_input().context("accepted accountability original")?.payload
         )?)?;
     ensure!(accountability.accountability_scope.canonical_set()?
-        == vec![arkret_models_collaboration::governance::accountability::AccountabilityScopeKind::AgentOperator]);
+        == vec![arkret_models_kernel::governance::accountability::AccountabilityScopeKind::AgentOperator]);
     ensure!(accountability.issuer_id == deployment.account.principal_id
         && accountability.subject_id == agent.agent_account.principal_id
-        && accountability.grant_status == arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Active
+        && accountability.grant_status == arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active
         && accountability.not_before <= Utc::now()
         && accountability.expires_at.is_none_or(|expiry|expiry>Utc::now()));
     let prejoin = coauth_session_evidence::build_runtime_session_request(

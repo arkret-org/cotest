@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_integration::*;
+use arkret_models_applet::*;
 use arkret_wire::{
     ActorId, AppletId, Did, DidCoreId, DidUrl, Event, EventId, EventKind, GrantId,
     PayloadSigner as _, RealmId, ScopeRef,
@@ -284,9 +284,8 @@ impl RecorderService {
     }
 
     pub async fn submit(&self, station: &ArkretServer, event: &Event) -> Result<Value> {
-        use arkret_models_collaboration::authority_commit::{
-            PeerAuthorityForwardEventRequestBody, PeerAuthoritySubmitRequestBody,
-        };
+        use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
+        use arkret_models_kernel::authority_commit::PeerAuthorityForwardEventRequestBody;
         use arkret_signatures::http_signature::{
             Component, ContentDigest, ContentDigestAlgorithm, SignedRequestParts,
             canonical_message, format_signature_input_component_list, parse_signature_input,
@@ -380,7 +379,7 @@ impl RecorderService {
     pub(crate) fn authority_material_request(
         &self,
         station: &ArkretServer,
-        body: &arkret_models_collaboration::applet_installation_authority::AppletAuthorityMaterialRequestBody,
+        body: &arkret_models_applet::applet_installation_authority::AppletAuthorityMaterialRequestBody,
     ) -> Result<reqwest::RequestBuilder> {
         use arkret_signatures::http_signature::{
             ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
@@ -489,7 +488,7 @@ pub(crate) async fn installation_request_for_package(
     realm: &RealmId,
     extra_constraints: &[arkret_models_kernel::governance::grant_constraint::GrantConstraint],
 ) -> Result<(AppletInstallRequestBody, Event, Event)> {
-    use arkret_models_collaboration::events_payloads::{
+    use arkret_models_kernel::events_payloads::capability::{
         CapabilityGrantCreateBody, CapabilityGrantPayload,
     };
     use arkret_models_kernel::governance::grant_constraint::{

@@ -105,7 +105,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
                 && entry.selection == selection.selection
                 && entry.version == 1)
     );
-    let body = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
+    let body = arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
         schema: SchemaId::CAPABILITY_V1.to_owned(),
         realm_id: Some(realm.clone()),
         issuer_id: ActorId::account(deployment.account.clone()),
@@ -133,7 +133,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             realm.as_str(),
             "ak.capability.grant",
             serde_json::to_value(
-                arkret_models_collaboration::events_payloads::CapabilityGrantPayload {
+                arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload {
                     grant: body.clone(),
                 },
             )?,
@@ -164,7 +164,7 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
             realm.as_str(),
             "ak.capability.grant",
             serde_json::to_value(
-                arkret_models_collaboration::events_payloads::CapabilityGrantPayload {
+                arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload {
                     grant: reaction_body,
                 },
             )?,

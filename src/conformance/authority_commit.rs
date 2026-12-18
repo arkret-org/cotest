@@ -14,7 +14,7 @@ use arkret_identifiers::{
     DidCoreId, EventId, KeypackageClaimId, MlsWelcomeDeliveryId, RealmAuthorityHandoffId, RealmId,
     RealmSnapshotId, StreamCommitId,
 };
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::realm::{
     RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
 use arkret_models_kernel::governance::mls_activation::{
@@ -668,7 +668,7 @@ fn signed_event(mut event: Event) -> Result<Event> {
 // ── Verdict 6: join bootstrap authenticates the current authority ───────────
 
 struct AuthorityFixture {
-    private_state: arkret_models_collaboration::authority_commit::PrivateHandoffManifest,
+    private_state: arkret_models_kernel::authority_commit::PrivateHandoffManifest,
     bundle: RealmAuthorityBundle,
     handoff: RealmAuthorityHandoff,
     snapshot: RealmStateSnapshot,
@@ -723,7 +723,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         },
         producer_actor()?,
         serde_json::to_value(
-            arkret_models_collaboration::events_payloads::RealmGovernanceStationChangePayload {
+            arkret_models_kernel::events_payloads::realm::RealmGovernanceStationChangePayload {
                 expected_governance_generation: 0,
                 expected_realm_stream_commit_id: genesis_commit.commit_id.clone(),
                 new_governance_station_id: service_id(NEW_AUTHORITY_DID)?,
@@ -797,18 +797,17 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
         )?)?,
     ));
 
-    let private_state =
-        arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
-            realm_id: realm_id.clone(),
-            governance_generation: 0,
-            final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(
-                &final_stream_heads,
-            )?)?,
-            nonce: arkret_canonical::base64url_encode([0x5a; 32]),
-            state_digest: Hash::new(arkret_canonical::canonical_sha256(
-                &snapshot.current_state_entries,
-            )?)?,
-        };
+    let private_state = arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest {
+        realm_id: realm_id.clone(),
+        governance_generation: 0,
+        final_stream_heads_digest: Hash::new(arkret_canonical::canonical_sha256(
+            &final_stream_heads,
+        )?)?,
+        nonce: arkret_canonical::base64url_encode([0x5a; 32]),
+        state_digest: Hash::new(arkret_canonical::canonical_sha256(
+            &snapshot.current_state_entries,
+        )?)?,
+    };
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: private_state.digest()?.to_string(),
         mls_admission_floor_at: None,
@@ -875,7 +874,7 @@ fn build_authority_fixture(declared: &[DeclaredStream]) -> Result<AuthorityFixtu
             change_commit,
             handoff: handoff.clone(),
         }],
-        current_route_record: json!({ "id": NEW_AUTHORITY_DID }),
+        current_route_record: arkret_wire::test_support::structural_service_resolution(),
         current_assertion,
     };
 
@@ -1074,7 +1073,7 @@ fn verify_handoff(fixture: &Value) -> Result<()> {
     );
 
     let request =
-        arkret_models_collaboration::authority_commit::AuthorityRealmAuthorityHandoffRequestBody {
+        arkret_models_kernel::authority_commit::AuthorityRealmAuthorityHandoffRequestBody {
             handoff: authority.handoff.clone(),
             final_stream_heads: authority.final_stream_heads.clone(),
             snapshot: authority.snapshot.clone(),

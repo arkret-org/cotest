@@ -543,8 +543,9 @@ pub fn run_agent_longevity_no_expiry_vector() -> Result<()> {
             "jws": "eyJhbGciOiJFZDI1NTE5In0..signature"
         }
     });
-    let decoded: arkret_models_collaboration::governance::accountability::AccountabilityGrantPayload = serde_json::from_value(grant)
-        .map_err(|error| anyhow!("non-expiring accountability grant must decode: {error}"))?;
+    let decoded: arkret_models_kernel::governance::accountability::AccountabilityGrantPayload =
+        serde_json::from_value(grant)
+            .map_err(|error| anyhow!("non-expiring accountability grant must decode: {error}"))?;
     if decoded.expires_at.is_some() {
         bail!("absent accountability expires_at must decode as None");
     }

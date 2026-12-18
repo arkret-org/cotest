@@ -1,8 +1,8 @@
 //! Real Member transitions and approved replacement External Commits.
-use arkret_models_collaboration::authority_commit::{
+use arkret_models_crypto::MlsCommitPayload;
+use arkret_models_kernel::authority_commit::{
     AuthorityForwardBranch, MlsGroupStateMaterial, PeerAuthorityForwardMlsRequestBody,
 };
-use arkret_models_crypto::MlsCommitPayload;
 use arkret_models_kernel::content_history::PeerMlsCommitSubmission;
 use arkret_wire::{ErrorCode, UuidV7};
 

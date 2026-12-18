@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
-use arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload;
+use arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload;
 use arkret_models_kernel::governance::plaintext_visibility::{
     PlaintextServiceVisibility, PlaintextVisibleService, PlaintextVisibleServicesPayload,
 };
@@ -695,9 +695,8 @@ async fn run_owned() -> Result<()> {
                 && transition["to"] == "ready"
                 && transition["capture_metadata"]["artifact"]["blob_ref"] == expected_blob
         );
-        use arkret_models_collaboration::authority_commit::{
-            PeerAuthorityForwardEventRequestBody, PeerAuthoritySubmitRequestBody,
-        };
+        use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
+        use arkret_models_kernel::authority_commit::PeerAuthorityForwardEventRequestBody;
         let frame = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
             PeerAuthorityForwardEventRequestBody::new(
                 arkret_wire::EventAdmissionSubmission::new(event.clone()),
@@ -1019,7 +1018,7 @@ async fn forward(
                 serde_json::from_value(answer.clone())
             {
                 outcome.response_body.validate_shape()?;
-                let arkret_models_collaboration::authority_commit::ForwardedAuthorityResponseBody::Ordinary(reply)=outcome.response_body else {anyhow::bail!("wrong Ready outcome family")};
+                let arkret_models_kernel::authority_commit::ForwardedAuthorityResponseBody::Ordinary(reply)=outcome.response_body else {anyhow::bail!("wrong Ready outcome family")};
                 match reply {
                     arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } => {
                         ensure!(expect_accept && status == 200);
@@ -1054,12 +1053,12 @@ async fn playback(
     context: &CallRecordingEncryptionContext,
     ciphertext: &[u8],
 ) -> Result<zeroize::Zeroizing<Vec<u8>>> {
-    use arkret_models_collaboration::authority_commit::{
-        CallServiceHistoricalSignerFact, CallServiceHistoricalSignerFactKind,
-    };
     use arkret_models_identity::signer_key_operations::{
         HistoricalSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
         SignerKeysQueryRequestBody,
+    };
+    use arkret_models_kernel::authority_commit::{
+        CallServiceHistoricalSignerFact, CallServiceHistoricalSignerFactKind,
     };
     use arkret_signatures::PublicKeyMaterial;
     let originals = &history;

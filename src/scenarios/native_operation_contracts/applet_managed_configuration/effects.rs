@@ -1,8 +1,8 @@
 //! Read actual owned PostgreSQL effects and independently verify public originals.
-use arkret_models_identity::AuthenticatedServiceResolution;
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletAuthoringTransactionRequestBody, RealmActorCreatePayload, RealmActorMaterial,
 };
+use arkret_models_identity::AuthenticatedServiceResolution;
 use arkret_wire::{AppletId, CommittedEventFullView, DidUrl, Event, EventKind, RealmId, ScopeRef};
 
 use super::*;

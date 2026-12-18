@@ -20,7 +20,7 @@
 
 use arkret_canonical::base64url::base64url_decode;
 use arkret_identifiers::{Did, DidCoreId, RealmId, project_did_to_core_id};
-use arkret_models_collaboration::{
+use arkret_models_kernel::events_payloads::{
     RealmOrganizationAuthorization, RealmOrganizationControlScope, RealmOrganizationIssuerRole,
     RealmOrganizationPayload, RealmOrganizationRelationship, RealmOrganizationStatus,
     SignatureMaterial, realm_organization_statement_signing_bytes,

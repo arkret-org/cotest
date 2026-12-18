@@ -466,7 +466,7 @@ impl FoundedPrincipal {
             .identity_creation
             .as_ref()
             .context("stored registration request absent")?;
-        let device: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+        let device: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
             serde_json::from_value(serde_json::to_value(
                 &registration.pcr_genesis_unit.events[1].payload,
             )?)?;
@@ -531,7 +531,7 @@ impl FoundedPrincipal {
             .identity_creation
             .as_ref()
             .context("stored registration request absent")?;
-        let device: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+        let device: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
             serde_json::from_value(serde_json::to_value(
                 &registration.pcr_genesis_unit.events[1].payload,
             )?)?;
@@ -1015,7 +1015,7 @@ async fn verify_accepted_identity_material(
     );
     commits[1].validate_successor_of(&commits[0])?;
     for commit in commits {
-        commit.verify_commit_id_matches_content()?;
+        commit.validate_content_address()?;
         ensure!(
             commit.governance_generation == 0
                 && commit.stream_ref
@@ -1037,7 +1037,7 @@ async fn verify_accepted_identity_material(
             &history.0.entries,
             commit.signature.created_at,
         )?;
-        let document: arkret_identity::DidDocument = serde_json::from_value(point.document)?;
+        let document: arkret_identity::W3cDidDocument = serde_json::from_value(point.document)?;
         arkret_identity::validate_verification_method_relationship(
             &document,
             &commit.signature.verification_method,

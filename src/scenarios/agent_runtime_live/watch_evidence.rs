@@ -1,11 +1,12 @@
 //! Registered Watch commands with an actually provisioned and paired Agent.
-use arkret_wire::StrandWatchLevel;
-use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
-use arkret_models_collaboration::exact_current_state::{
+use arkret_models_applet::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::events_payloads::strand::{
+    StrandWatchExpectedValue, StrandWatchSetPayload,
+};
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
-use arkret_wire::EventKind;
+use arkret_wire::{EventKind, StrandWatchLevel};
 
 use super::*;
 use crate::scenarios::human_device_producer_live::grant_realm_actions;

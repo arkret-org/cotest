@@ -101,8 +101,8 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
         ("ak.event.read", &realm, true, true, false),
         ("ak.event.read", &realm, true, false, true),
     ] {
-        let payload = arkret_models_collaboration::events_payloads::CapabilityGrantPayload {
-            grant: arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
+        let payload = arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload {
+            grant: arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
                 schema: SchemaId::CAPABILITY_V1.to_owned(),
                 realm_id: Some(grant_realm.clone()),
                 issuer_id: ActorId::account(account.clone()),
@@ -288,7 +288,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
             // retain its historical outcome independently of this new cut.
             coauth_session_evidence::set_accountability_for_agent(
                 &controller, &agent.agent_account.principal_id, &account,
-                arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Revoked,
+                arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Revoked,
             ).await?;
             let fresh = controller
                 .author_event(
@@ -328,9 +328,12 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 "fresh grant without accountability changed accepted/Agent state"
             );
             coauth_session_evidence::set_accountability_for_agent(
-                &controller, &agent.agent_account.principal_id, &account,
-                arkret_models_collaboration::governance::accountability::AccountabilityGrantStatus::Active,
-            ).await?;
+                &controller,
+                &agent.agent_account.principal_id,
+                &account,
+                arkret_models_kernel::governance::accountability::AccountabilityGrantStatus::Active,
+            )
+            .await?;
             println!(
                 "[agent-provision-grant] fresh_grant_after_actual_accountability_revoke=accountability_grant_missing full_footprint_unchanged=1"
             );

@@ -6,9 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use arkret_push::{
-    PushRegistrationHandoffRequestBody, PushRegistrationHandoffResponseBody,
-};
+use arkret_push::{PushRegistrationHandoffRequestBody, PushRegistrationHandoffResponseBody};
 use arkret_signatures::generated::http_signature_contract::HttpSignatureScenario;
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, SignedRequestParts, sign_http_message_for_scenario,
@@ -587,12 +585,12 @@ fn c(name: &str, steps: &[&str], variants: &[&str], expected: &str) -> Case {
 }
 fn gateway_resolution() -> arkret_models_identity::AuthenticatedServiceResolution {
     use arkret_models_identity::{
-        DidBindingEvidenceKind, DidBindingEvidenceReceipt, DidDocument,
-        ResolutionMethodEvidenceBoundary, ResolutionMethodHistoryEvidence,
+        DidBindingEvidenceKind, DidBindingEvidenceReceipt, ResolutionMethodEvidenceBoundary,
+        ResolutionMethodHistoryEvidence, W3cDidDocument,
     };
 
     let did = arkret_wire::Did::new("did:web:gateway.example").unwrap();
-    let document: DidDocument = serde_json::from_value(json!({
+    let document: W3cDidDocument = serde_json::from_value(json!({
         "@context": ["https://www.w3.org/ns/did/v1"],
         "id": did,
         "verificationMethod": [{
@@ -633,7 +631,7 @@ fn gateway_resolution() -> arkret_models_identity::AuthenticatedServiceResolutio
                 method_proofs: Vec::new(),
             },
         },
-        normalized_did_document: document,
+        normalized_did_document: document.try_into().expect("valid fixture DID projection"),
     }
 }
 

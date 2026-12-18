@@ -1,6 +1,6 @@
 //! Signed terminal/departure fanout repairs its authorized Full/Withheld prefix.
 
-use arkret_models_collaboration::authority_commit::PeerStreamScanResponseBody;
+use arkret_models_kernel::authority_commit::PeerStreamScanResponseBody;
 use arkret_wire::{StreamScanDirection, StreamScanRequestBody};
 
 use super::frozen_authority_live::{hold_schedule, release, settled};

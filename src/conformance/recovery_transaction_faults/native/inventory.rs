@@ -21,7 +21,7 @@ pub(super) struct Material {
     message_grant: String,
     header: EventContentPreEncryptionHeader,
     empty_group: arkret_wire::Event,
-    leaf: arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority,
+    leaf: arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority,
     root: ContentRootBackupEntry,
     packet: KeyBackup,
     owner: Member,
@@ -80,7 +80,7 @@ pub(crate) async fn activate(
 ) -> Result<(
     arkret::ArkretMlsGroup,
     arkret_wire::Event,
-    arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority,
+    arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority,
     arkret_wire::CommittedEventFullView,
 )> {
     let client = &owner.client;
@@ -565,7 +565,7 @@ pub(super) async fn verify(
         .sdk()
         .unlock_key_backup(
             &material.packet.backup_id,
-            &KeysBackupsUnlockRequestBody { proof },
+            &KeysBackupsUnlockRequestBody::account(proof),
         )
         .await
         .context("replacement unlocks the original root package")?;

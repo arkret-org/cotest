@@ -236,11 +236,11 @@ impl Relay {
         if req.uri().path() == "/_arkret/self/events"
             && req.method() == salvo::http::Method::POST
             && let Ok(
-                arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
+                arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(
                     submission,
                 ),
             ) = serde_json::from_slice::<
-                arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+                arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
             >(&body)
         {
             self.control

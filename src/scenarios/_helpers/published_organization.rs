@@ -57,7 +57,7 @@ pub(crate) async fn publish(
     )?;
     publication.validate_accepted_for_request(&inception.submit_body)?;
     let did = Did::new(&inception.did)?;
-    let document: arkret_identity::DidDocument =
+    let document: arkret_identity::W3cDidDocument =
         serde_json::from_value(inception.log_entry["state"].clone())?;
     ensure!(
         document.id == did,

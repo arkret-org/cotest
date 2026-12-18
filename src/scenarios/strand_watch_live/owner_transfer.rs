@@ -3,7 +3,6 @@
 //! and the governing Commit use independent native services.
 use std::time::{Duration, Instant};
 
-use arkret_models_collaboration::events_payloads::DeviceAuthorizePayload;
 use arkret_models_crypto::realm_owner_transfer::{
     RealmOwnerTransferAcceptance, RealmOwnerTransferAcceptanceIntent, RealmOwnerTransferPatch,
     RealmOwnerTransferUnsignedPayload,
@@ -13,6 +12,7 @@ use arkret_models_crypto::{
     PeerKeysRelationshipBasis, QueryAccountDeviceSelector,
 };
 use arkret_models_identity::AccountDeviceSignerEvidence;
+use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
 use arkret_signatures::realm_owner_transfer::sign_realm_owner_transfer_acceptance;
 use arkret_wire::{
     AccountId, Base64UrlString, CurrentSelector, CurrentState, DidUrl, Hash,

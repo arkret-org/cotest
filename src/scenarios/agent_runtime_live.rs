@@ -1246,28 +1246,29 @@ pub async fn run_agent_capability_longevity_live() -> Result<()> {
     ];
     for (label, subject) in subjects {
         for action in ["ak.event.read", "ak.message.create", "ak.realm.admin"] {
-            let grant = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
-                schema: SchemaId::CAPABILITY_V1.to_owned(),
-                realm_id: Some(realm.clone()),
-                issuer_id: ActorId::account(controller_account.clone()),
-                subject:
-                    arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
-                        subject.clone(),
-                    ),
-                actions: vec![action.to_owned()],
-                resources: vec![serde_json::from_value(json!({
-                    "kind": "realm", "realm_id": realm
-                }))?],
-                constraints: Vec::new(),
-                issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
-                    realm_id: realm.clone(),
-                    authority_event_ref: realm.event_id(),
-                    authority_generation: 0,
-                }],
-                issued_at: Utc::now(),
-            };
+            let grant =
+                arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
+                    schema: SchemaId::CAPABILITY_V1.to_owned(),
+                    realm_id: Some(realm.clone()),
+                    issuer_id: ActorId::account(controller_account.clone()),
+                    subject:
+                        arkret_models_kernel::governance::grant_constraint::CapabilitySubject::Actor(
+                            subject.clone(),
+                        ),
+                    actions: vec![action.to_owned()],
+                    resources: vec![serde_json::from_value(json!({
+                        "kind": "realm", "realm_id": realm
+                    }))?],
+                    constraints: Vec::new(),
+                    issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
+                        realm_id: realm.clone(),
+                        authority_event_ref: realm.event_id(),
+                        authority_generation: 0,
+                    }],
+                    issued_at: Utc::now(),
+                };
             let payload =
-                arkret_models_collaboration::events_payloads::CapabilityGrantPayload { grant };
+                arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload { grant };
             let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
                 controller
                     .submit_event(
@@ -2098,7 +2099,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         creator.leaf_index == 0 && creator.actor_id == ActorId::account(controller_account.clone())
     );
     let creator_leaf_authority =
-        arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
+        arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority {
             leaf_signature_key_base64url: creator.signature_key.clone(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: controller_principal.device_id.clone(),
@@ -2195,7 +2196,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
     )?;
     welcome.validate_shape()?;
     let submission =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,

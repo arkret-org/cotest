@@ -5,7 +5,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
 use arkret_canonical::base64url::base64url_decode;
-use arkret_models_integration::applet_models::AppletManagedDeviceMetadata;
+use arkret_models_applet::applet_models::AppletManagedDeviceMetadata;
 use arkret_signatures::http_signature::{
     HttpSignatureScenario, SignatureVerificationPolicy, encode_signature_b64,
     public_key_from_bytes, verify_signed_http_message,

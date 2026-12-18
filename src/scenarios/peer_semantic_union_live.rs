@@ -1,9 +1,8 @@
 //! Real peer HTTP consumption of the closed submission carrier union.
 //! This bounded carrier runner does not claim all 86 canonical semantic variants.
 use anyhow::{Context, Result, bail, ensure};
-use arkret_models_collaboration::authority_commit::{
-    CommittedEventReplicationOutcome, PeerAuthoritySubmitResponseBody,
-};
+use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
+use arkret_models_kernel::authority_commit::CommittedEventReplicationOutcome;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{

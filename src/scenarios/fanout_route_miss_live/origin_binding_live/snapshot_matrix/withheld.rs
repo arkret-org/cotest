@@ -103,7 +103,7 @@ pub(super) async fn run(fixture: &CurrentOriginFixture, successor_url: &str) -> 
                         "actual peer scan {status}: {}",
                         String::from_utf8_lossy(&bytes)
                     );
-                    let page: arkret_models_collaboration::authority_commit::PeerStreamScanResponseBody =
+                    let page: arkret_models_kernel::authority_commit::PeerStreamScanResponseBody =
                         serde_json::from_slice(&bytes)?;
                     page.validate_for_request(&request)?;
                     (page.committed_events, page.truncated)

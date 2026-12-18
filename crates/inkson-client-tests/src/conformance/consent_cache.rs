@@ -291,7 +291,7 @@ async fn exchange(
 }
 
 async fn install_media(context: &ConsentCallContext, kind: &str, connect: &str) -> Result<()> {
-    let value: arkret_models_collaboration::events_payloads::RealmMediaServiceValue =
+    let value: arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue =
         serde_json::from_value(serde_json::json!({
             "service_id":context.stations.server(1).service_id(),"foci":[{"focus_id":"consent-focus","focus_kind":kind,
             "token_endpoint":context.stations.server(1).url("/_arkret/self/rtc/media-tokens/issue"),"connect_url":connect}],
@@ -2315,9 +2315,8 @@ async fn replay_roster_after_issuer_rotation(
     call: &CallId,
     original: &(Vec<u8>, serde_json::Value, String),
 ) -> Result<()> {
-    use arkret_models_collaboration::authority_commit::{
-        CommittedEventReplicationOutcome, PeerAuthoritySubmitResponseBody,
-    };
+    use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
+    use arkret_models_kernel::authority_commit::CommittedEventReplicationOutcome;
     let issuer = context.stations.server(1);
     ensure!(
         original.2

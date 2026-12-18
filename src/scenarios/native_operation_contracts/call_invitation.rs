@@ -117,7 +117,7 @@ pub(crate) struct MlsPairOriginals {
     claim: arkret_models_crypto::KeyPackagesClaimResponseBody,
     pending: Vec<Value>,
     genesis: CommittedEventFullView,
-    submission: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+    submission: arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
     accepted: Value,
     pub(crate) committed: CommittedEventFullView,
     welcome: arkret_wire::MlsWelcomeDelivery,
@@ -163,8 +163,8 @@ pub(crate) async fn mls_pair(
     realm: &arkret_wire::RealmId,
     membership: &arkret_wire::StreamCommit,
 ) -> Result<(ArkretMlsGroup, ArkretMlsGroup, MlsPairOriginals)> {
-    use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
     use arkret_models_crypto::KeyPackagesClaimRequestBody;
+    use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
     let scope = ScopeRef::Realm {
         realm_id: realm.clone(),
     };

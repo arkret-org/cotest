@@ -195,7 +195,7 @@ pub(super) async fn send_controller_add(
         bail!("Direct Genesis requires one controller leaf");
     };
     let creator_authority =
-        arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
+        arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority {
             leaf_signature_key_base64url: creator.signature_key.clone(),
             endpoint: arkret_wire::EndpointId::Device {
                 device_id: principal.device_id.clone(),

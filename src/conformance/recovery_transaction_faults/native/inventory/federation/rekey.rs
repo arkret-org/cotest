@@ -225,7 +225,7 @@ pub(super) async fn run(
             let row=db.query_one("SELECT recovery_source,producer_signer_fact FROM content_recovery_group_commits WHERE event_ref=$1",&[&id])?;
             Ok((row.get(0),row.get(1)))
         }).await?;
-        use arkret_models_collaboration::authority_commit::{
+        use arkret_models_kernel::authority_commit::{
             HistoricalProducerSignerFact, SelfAuthoritySubmitRequestBody,
         };
         let SelfAuthoritySubmitRequestBody::MlsCommit(request) = serde_json::from_value(original)?

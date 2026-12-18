@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, ensure};
+use arkret_models_applet::AppletPingResponseBody;
 use arkret_models_discovery::{ServiceDescribe, TransportBinding};
-use arkret_models_integration::AppletPingResponseBody;
 use arkret_wire::{Did, ErrorCode, ServiceKind, TrustDomainId};
 use serde_json::{Value, json};
 

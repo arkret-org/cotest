@@ -63,7 +63,7 @@ async fn reject(client: &TestActorClient, event: arkret_wire::Event) -> Result<(
     Ok(())
 }
 fn next_policy(footprint: &Value, source: &str) -> Result<Value> {
-    let current: arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload =
+    let current: arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload =
         serde_json::from_value(
             footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
         )?;
@@ -154,7 +154,7 @@ pub async fn run() -> Result<()> {
         source_draft.context("select canonical target-first offline bootstrap order")?;
     for (id, events) in [(&target, target_events), (&source, source_events)] {
         let request = ordinary_realm_bootstrap_submission(events)?;
-        let result: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
+        let result: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
             serde_json::from_value(
                 expect_json(
                     crate::harness::bind_realm_bootstrap(
@@ -165,10 +165,10 @@ pub async fn run() -> Result<()> {
                 )
                 .await?,
             )?;
-        result.validate_for_request(&arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(request))?;
+        result.validate_for_request(&arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(request))?;
         ensure!(
-            matches!(result, arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody::OrdinaryRealmBootstrap(ref accepted)
-                if accepted.status == arkret_models_collaboration::authority_commit::AggregateAcceptanceStatus::Committed),
+            matches!(result, arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody::OrdinaryRealmBootstrap(ref accepted)
+                if accepted.status == arkret_models_kernel::authority_commit::AggregateAcceptanceStatus::Committed),
             "bootstrap was not committed"
         );
         owner.track_controlled_realm(&RealmId::new(id.clone())?);

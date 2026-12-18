@@ -18,7 +18,7 @@ pub(crate) trait JoinObserver {
         &self,
         _controller: &Member,
         _agent: &AgentRuntimeSession,
-        _submission: &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        _submission: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
         _claim_request: &arkret_models_crypto::KeyPackagesClaimRequestBody,
     ) -> Result<()> {
         Ok(())
@@ -325,7 +325,7 @@ async fn admit_and_consume(
         );
         resolved.clone()
     } else {
-        let genesis_payload: arkret_models_collaboration::events_payloads::MlsGenesisPayload =
+        let genesis_payload: arkret_models_kernel::events_payloads::mls::MlsGenesisPayload =
             serde_json::from_value(serde_json::to_value(&predecessor.payload)?)?;
         ensure!(genesis_payload.governance_binding.effective_scope() == scope);
         let revision = genesis_payload.governance_binding.key_access_revision();
@@ -416,7 +416,7 @@ async fn admit_and_consume(
         &controller.key,
     )?;
     let submission =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
@@ -720,7 +720,7 @@ pub(crate) fn installed_group_value(
     prior: &arkret_wire::MlsGroupValue,
     accepted: &arkret_wire::CommittedEventFullView,
 ) -> Result<arkret_wire::MlsGroupValue> {
-    let payload: arkret_models_collaboration::events_payloads::MlsCommitPayload =
+    let payload: arkret_models_kernel::events_payloads::mls::MlsCommitPayload =
         serde_json::from_value(serde_json::to_value(&accepted.event.payload)?)?;
     ensure!(
         payload.base_group_state_ref() == &prior.current_mls_commit_event_ref

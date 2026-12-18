@@ -400,7 +400,7 @@ pub fn realm_bootstrap_event_batch_with_signing_seed(
 
 pub(crate) fn bind_realm_bootstrap(
     builder: reqwest::RequestBuilder,
-    unit: &arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
+    unit: &arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission,
 ) -> Result<reqwest::RequestBuilder> {
     unit.validate()?;
     Ok(builder
@@ -414,7 +414,7 @@ pub(crate) fn bind_realm_bootstrap(
 
 pub(crate) fn ordinary_realm_bootstrap_submission(
     events: Vec<Event>,
-) -> Result<arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission> {
+) -> Result<arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission> {
     let millis = u64::try_from(Utc::now().timestamp_millis())?;
     let sequence = NEXT_EVENT_SEQ.fetch_add(1, Ordering::Relaxed);
     let key = format!(
@@ -423,8 +423,8 @@ pub(crate) fn ordinary_realm_bootstrap_submission(
         millis & 0xffff,
         sequence
     );
-    Ok(arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
-        unit_kind: arkret_models_collaboration::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
+    Ok(arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitSubmission {
+        unit_kind: arkret_models_kernel::authority_commit::OrdinaryRealmBootstrapUnitKind::OrdinaryRealmBootstrap,
         idempotency_key: arkret_wire::UuidV7::new(key.parse()?)?,
         events: events.into_iter().map(arkret_wire::EventAdmissionSubmission::new).collect(),
     })

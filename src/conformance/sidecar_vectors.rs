@@ -12,10 +12,9 @@ use arkret::{
     SidecarEventExchangeBinding, SidecarExchangeControl, SidecarExchangeProjection,
     SidecarViewState,
 };
-use arkret_models_collaboration::events_payloads::{
-    RealmCreatePayload, SidecarContextAttachPayload,
-};
+use arkret_models_collaboration::events_payloads::SidecarContextAttachPayload;
 use arkret_models_collaboration::sidecar::SidecarAccessReadiness;
+use arkret_models_kernel::events_payloads::realm::RealmCreatePayload;
 use arkret_wire::SchemaId;
 use serde_json::{Value, json};
 

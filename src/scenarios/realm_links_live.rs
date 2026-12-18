@@ -22,7 +22,7 @@ const BOB_DEVICE: &str = "ak:device:01904100-0000-7000-8000-000000003412";
 
 fn policy(
     footprint: &Value,
-) -> Result<arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload> {
+) -> Result<arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload> {
     serde_json::from_value(footprint["realm_policy_bundle_current_states"][0]["value"].clone())
         .context("read exact accepted local policy bundle")
 }

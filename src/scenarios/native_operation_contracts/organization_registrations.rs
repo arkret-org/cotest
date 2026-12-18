@@ -215,7 +215,7 @@ pub(super) async fn run() -> Result<()> {
                     .is_some_and(|methods| methods.contains(&json!(proof.verification_method))),
                 "control method lacks the actual signing-time authentication relationship"
             );
-            let document: arkret_identity::DidDocument = serde_json::from_value(point.document)?;
+            let document: arkret_identity::W3cDidDocument = serde_json::from_value(point.document)?;
             let key = arkret_identity::public_key_material_from_document(
                 &document,
                 &proof.verification_method,

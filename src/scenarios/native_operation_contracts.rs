@@ -436,7 +436,7 @@ fn native_station_key(
         }
         let point =
             arkret_signatures::webvh::validate_webvh_history_at(&did, &history.entries, at)?;
-        let document: arkret_identity::DidDocument = serde_json::from_value(point.document)?;
+        let document: arkret_identity::W3cDidDocument = serde_json::from_value(point.document)?;
         arkret_identity::validate_verification_method_relationship(
             &document,
             method,
@@ -592,7 +592,7 @@ pub(crate) fn verify_native_station_commits(
             &history.entries,
             view.commit.signature.created_at,
         )?;
-        let document: arkret_identity::DidDocument = serde_json::from_value(point.document)?;
+        let document: arkret_identity::W3cDidDocument = serde_json::from_value(point.document)?;
         arkret_identity::validate_verification_method_relationship(
             &document,
             &view.commit.signature.verification_method,

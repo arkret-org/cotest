@@ -24,7 +24,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
-use arkret_models_collaboration::{
+use arkret_models_kernel::events_payloads::{
     RealmOrganizationControlScope, RealmOrganizationPayload, RealmOrganizationRelationship,
 };
 use arkret_policy::{

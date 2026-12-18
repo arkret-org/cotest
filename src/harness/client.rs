@@ -9,10 +9,11 @@ use arkret_http_client::Client as SdkClient;
 use arkret_identifiers::{Did, DidCoreId, EventId, Hash, RealmId, project_did_to_core_id};
 use arkret_models_collaboration::events_payloads::agent::AgentParticipationSetPayload;
 use arkret_models_collaboration::events_payloads::{
-    CapabilityRevokePayload, RealmSetDefaultStrandPayload, StrandCreatePayload,
+    RealmSetDefaultStrandPayload, StrandCreatePayload,
 };
 use arkret_models_collaboration::objects::profiles::StrandTrack;
 use arkret_models_collaboration::objects::strand::Strand;
+use arkret_models_kernel::events_payloads::capability::CapabilityRevokePayload;
 use arkret_models_kernel::governance::agent_participation::AgentParticipationResponseBody;
 use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
 use arkret_wire::{AccountId, ActorId, AuthorizationRef, Event, SemanticRef};
@@ -784,10 +785,10 @@ impl TestActorClient {
             StatusCode::OK,
         )
         .await?;
-        let typed_outcome: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
+        let typed_outcome: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
             serde_json::from_value(event_response.clone())
                 .context("Realm bootstrap response is not the closed SDK outcome")?;
-        typed_outcome.validate_for_request(&arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(request.clone()))?;
+        typed_outcome.validate_for_request(&arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::OrdinaryRealmBootstrap(request.clone()))?;
         let realm_id = arkret_identifiers::RealmId::new(realm_id.clone())?;
         Ok(json!({
             "realm_id": realm_id,
@@ -996,7 +997,7 @@ impl TestActorClient {
         constraints: Vec<arkret_models_kernel::governance::grant_constraint::GrantConstraint>,
     ) -> Result<(String, Value)> {
         let issued_at = chrono::Utc::now();
-        let grant = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
+        let grant = arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
             schema: "ak.schema.capability.v1".to_owned(),
             realm_id: Some(arkret_identifiers::RealmId::new(realm_id.to_owned())?),
             issuer_id: ActorId::account(AccountId::new(
@@ -1021,7 +1022,7 @@ impl TestActorClient {
             issued_at,
         };
         let payload =
-            arkret_models_collaboration::events_payloads::CapabilityGrantPayload { grant };
+            arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload { grant };
         let event = self
             .author_event(
                 realm_id,

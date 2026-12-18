@@ -157,7 +157,7 @@ struct EntryGate<'a> {
 
 impl<'a> EntryGate<'a> {
     async fn install(station: &'a ArkretServer, owner: &Member, realm: &RealmId) -> Result<Self> {
-        use arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload;
+        use arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload;
         let realm_id = realm.to_string();
         let current: Option<Value> = query(
             station.owned_database_url().context("G database")?,

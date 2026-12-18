@@ -1,5 +1,5 @@
 //! Operational private import and native signed peer handoff activation.
-use arkret_models_collaboration::authority_commit::{
+use arkret_models_kernel::authority_commit::{
     AuthorityRealmAuthorityHandoffRequestBody, HistoricalProducerSignerFactEntry,
 };
 use arkret_wire::{
@@ -175,9 +175,8 @@ pub(super) async fn run(
                 key: &ed25519_dalek::SigningKey| {
         arkret_signatures::detached_object::sign_detached_object(value, context, method, at, key)
     };
-    let private_state = arkret_models_collaboration::authority_commit::PrivateHandoffManifest::from(
-        management.clone(),
-    );
+    let private_state =
+        arkret_models_kernel::authority_commit::PrivateHandoffManifest::from(management.clone());
     let mut handoff = RealmAuthorityHandoff {
         private_state_digest: arkret_canonical::canonical_sha256(&private_state)?,
         mls_admission_floor_at: None,
@@ -232,8 +231,7 @@ pub(super) async fn run(
         change_commit: changed.clone(),
         handoff: handoff.clone(),
     });
-    bundle.current_route_record =
-        serde_json::to_value(new.sdk()?.open_service_resolution(new.service_id()).await?)?;
+    bundle.current_route_record = new.sdk()?.open_service_resolution(new.service_id()).await?;
     bundle.current_assertion.current_generation = 1;
     bundle.current_assertion.current_service_id = new.service_id().clone();
     bundle.current_assertion.last_handoff_ref = Some(handoff.handoff_id.clone());
@@ -249,7 +247,7 @@ pub(super) async fn run(
         final_stream_heads: heads,
         snapshot,
         authority_bundle: bundle,
-        private_state: private_state,
+        private_state,
     };
     activation.validate_shape()?;
     activation.validate_imported_signer_facts(&facts, &originals)?;

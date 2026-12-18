@@ -1,14 +1,14 @@
 //! An independently published Org, admitted by the actual H operator process.
 use anyhow::{Context as _, Result, ensure};
 use arkret_event_draft::TypedEventDraft;
-use arkret_models_collaboration::authority_commit::{
-    AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
-};
-use arkret_models_collaboration::events_payloads::realm::{
-    RealmCreatePayload, RealmGenesis, RealmPurpose,
-};
 use arkret_models_identity::{
     AuthenticatedServiceResolution, DidOperationSubmitResponseBody, ResolutionCommitment,
+};
+use arkret_models_kernel::authority_commit::{
+    AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
+};
+use arkret_models_kernel::events_payloads::realm::{
+    RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
 use arkret_wire::*;
 use ed25519_dalek::SigningKey;
@@ -322,9 +322,8 @@ pub(super) async fn create(
         bundle.genesis_event == request.event_submission.event && bundle.genesis_commit == commit,
         "H CLI original differs from independently verified G public source"
     );
-    let fact =
-        arkret_models_collaboration::authority_commit::organization_genesis_signer_fact(&bundle)?
-            .context("true Org public fact absent")?;
+    let fact = arkret_models_kernel::authority_commit::organization_genesis_signer_fact(&bundle)?
+        .context("true Org public fact absent")?;
     ensure!(
         fact.approval_signatures == request.event_submission.approval_signatures,
         "G source changed the exact finite vote vector"

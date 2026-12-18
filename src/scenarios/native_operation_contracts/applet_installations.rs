@@ -1,14 +1,14 @@
 //! Five real Applet installation operations; observations alone never authorize.
-use arkret_models_collaboration::applet_installation_authority::{
+use arkret_models_applet::applet_installation_authority::{
     AppletAuthorityMaterialRequestBody, AppletAuthorityMaterialResponseBody,
     AppletInstallationCurrentBinding,
 };
-use arkret_models_collaboration::events_payloads::CapabilityRevokePayload;
-use arkret_models_integration::{
+use arkret_models_applet::{
     AppletInstallResponseBody, AppletRevokeEffectRef, AppletRevokePreviewRequestBody,
     AppletRevokePreviewResponseBody, AppletRevokeRequestBody, AppletRevokeResponseBody,
     AppletRevokeSagaStatus,
 };
+use arkret_models_kernel::events_payloads::capability::CapabilityRevokePayload;
 use arkret_wire::{
     AppletRevokeMode, CommittedEventFullView, EventAdmissionSubmission, EventKind, RealmId,
     ScopeRef,

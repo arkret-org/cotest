@@ -298,7 +298,7 @@ pub(super) async fn run() -> Result<()> {
     );
     let authorization =
         lifecycle::accepted_full_view(&member.client, &member.authorize_event_id).await?;
-    let authorization: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+    let authorization: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(json!(authorization.event.payload))?;
     let now = Utc::now();
     let expiry = authorization.expires_at.flatten();

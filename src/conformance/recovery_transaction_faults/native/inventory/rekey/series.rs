@@ -1,5 +1,5 @@
 //! Select the native Account series and append to its actual tail.
-use arkret_models_collaboration::events_payloads::{
+use arkret_models_kernel::events_payloads::key_backup::{
     ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
 };
 use arkret_wire::{BackupId, BackupSeriesId, CommittedEventRef, Hash};
@@ -145,7 +145,7 @@ pub(in crate::conformance::recovery_transaction_faults::native::inventory) async
             Ok(member.key.sign(bytes).to_bytes().to_vec())
         })?;
     let packet = http
-        .unlock_key_backup(id, &KeysBackupsUnlockRequestBody { proof })
+        .unlock_key_backup(id, &KeysBackupsUnlockRequestBody::account(proof))
         .await?;
     ensure!(&packet.backup_id == id && packet.actor_id == member.actor);
     Ok(packet)

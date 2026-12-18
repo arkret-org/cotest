@@ -7,7 +7,8 @@ mod token_release;
 use anyhow::{Context, Result, ensure};
 use arkret_models_collaboration::call_invitation::*;
 use arkret_models_collaboration::events_payloads::call::{CallCreatePayload, CallInitialState};
-use arkret_models_collaboration::events_payloads::{ConsentPermission, RealmMediaServicePayload};
+use arkret_models_kernel::events_payloads::consent::ConsentPermission;
+use arkret_models_kernel::events_payloads::realm::RealmMediaServicePayload;
 use arkret_wire::{ActorId, ConsentScope, EventAdmissionSubmission, EventKind, ScopeRef};
 use cotest::scenarios::mls_lifecycle_live::{Member, MlsClientObserver};
 

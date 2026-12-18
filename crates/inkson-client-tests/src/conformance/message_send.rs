@@ -1,7 +1,7 @@
 //! Actual Inkson local message authoring, durable unknown outcome and cold replay.
 use anyhow::{Context as _, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, EventKind, ScopeRef};
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use cotest::scenarios::mls_lifecycle_live::{Member, MlsClientObserver};
 
 use super::account_blocklist_projection::{native_account_session, native_call_endpoint};

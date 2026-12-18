@@ -452,7 +452,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             && state.active_authorizations[0].authorized_event_ref == winner.event_id
             && state.active_authorizations[0].expires_at.is_none()
     );
-    use arkret_models_collaboration::governance::accountability::{
+    use arkret_models_kernel::governance::accountability::{
         AccountabilityGrantPayload, AccountabilityGrantStatus,
     };
     let accountability = coauth_session_evidence::set_accountability_with_source(
@@ -473,7 +473,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             && grant.subject_id == agent.agent_account.principal_id
             && grant.issuer_id == agent.controller_account.principal_id
     );
-    let profile = arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
+    let profile = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
             principal_id: Some(agent.agent_account.principal_id.clone()),
             actor_id: None,

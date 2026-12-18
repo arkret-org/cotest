@@ -8,7 +8,9 @@ use arkret_crypto::backup::{
 use arkret_models_crypto::key_backup::{
     BackupKind, KeyBackupKdf, KeyBackupKdfName, KeyBackupRecipientMethod,
 };
-use arkret_models_crypto::{KeyBackupPlaintext, KeyBackupUnlockAuthority, KeyBackupUnlockProof};
+use arkret_models_crypto::{
+    AccountKeyBackupUnlockProof, KeyBackupPlaintext, KeyBackupUnlockAuthority,
+};
 use arkret_wire::ActorId;
 use base64::Engine as _;
 use serde::Deserialize;
@@ -184,7 +186,7 @@ fn backup_envelope_state(value: &Value) -> Result<BackupEnvelopeState> {
 fn authorize_unlock(
     path_backup_id: &str,
     caller: &ActorId,
-    proof: Option<&KeyBackupUnlockProof>,
+    proof: Option<&AccountKeyBackupUnlockProof>,
     session: &FrozenUnlockSession,
     envelope: &BackupEnvelopeState,
 ) -> std::result::Result<(), &'static str> {
@@ -243,7 +245,7 @@ fn authorize_unlock(
     Ok(())
 }
 
-fn parse_unlock_request(value: Value) -> Result<KeyBackupUnlockProof> {
+fn parse_unlock_request(value: Value) -> Result<AccountKeyBackupUnlockProof> {
     schema_valid(KEY_BACKUP_UNLOCK_REQUEST_SCHEMA, &value)?;
     serde_json::from_value(
         value

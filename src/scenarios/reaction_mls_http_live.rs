@@ -197,13 +197,13 @@ async fn genesis(
         .context("actual founding MLS leaf absent")?;
     let (info, tree) = group.public_group_state_bytes()?;
     let genesis_public = arkret_wire::MlsGroupStateMaterial::from_bytes(&info, &tree);
-    let payload = arkret_models_collaboration::events_payloads::MlsGenesisPayload {
+    let payload = arkret_models_kernel::events_payloads::mls::MlsGenesisPayload {
         cipher_suite: arkret_wire::NonEmptyString::new(lifecycle::ACTIVE_SUITE)
             .map_err(anyhow::Error::msg)?,
         group_info_ref: arkret_wire::BlobRef::from_bytes(&info),
         ratchet_tree_ref: arkret_wire::BlobRef::from_bytes(&tree),
         creator_leaf_authority:
-            arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority {
+            arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority {
                 leaf_signature_key_base64url: leaf.signature_key,
                 endpoint: arkret_wire::EndpointId::Device {
                     device_id: member.device.clone(),
@@ -376,7 +376,7 @@ async fn domain_case() -> Result<()> {
     ensure!(window(after)? == window(before)? + 1 && after < Utc::now());
     let authorization =
         lifecycle::accepted_full_view(&member.client, &member.authorize_event_id).await?;
-    let authorization: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+    let authorization: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(json!(authorization.event.payload))?;
     ensure!(
         authorization.device_id == member.device
@@ -463,7 +463,7 @@ async fn domain_case() -> Result<()> {
         )
         .await?;
     let submission =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,

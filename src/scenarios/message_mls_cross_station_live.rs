@@ -4,8 +4,8 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_collaboration::events_payloads::message::MessageCreatePayload;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_wire::{
     AuthoritySubmitResponseBody, EventId, EventKind, MlsCommitSubmission, RealmId, ScopeRef,
 };
@@ -283,7 +283,7 @@ pub(crate) async fn submit_and_open_content(
     .await?;
     let state_after = sender_group.export_state_record()?;
     let frozen =
-        garth::FrozenMessageSubmission::from_signed_request(garth::MessageSubmitRequestBody {
+        garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
             submission: arkret_wire::EventAdmissionSubmission::new(event.clone()),
         })?;
     let file = tempfile::NamedTempFile::new()?;
@@ -670,10 +670,9 @@ async fn run_at_two_stations_inner(
         stale_event,
     )
     .await?;
-    let stale =
-        garth::FrozenMessageSubmission::from_signed_request(garth::MessageSubmitRequestBody {
-            submission: arkret_wire::EventAdmissionSubmission::new(stale_event.clone()),
-        })?;
+    let stale = garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
+        submission: arkret_wire::EventAdmissionSubmission::new(stale_event.clone()),
+    })?;
     let binding =
         MlsGovernanceBindingPayload::new(scope.clone(), Some(genesis.event_id.clone()), 0, 1, 0)?;
     let add = alice_group.add_member_with_governance_binding(

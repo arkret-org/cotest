@@ -58,7 +58,7 @@ pub async fn observed_authored_shared_message(
     peer: &TestActorClient,
     event: arkret_wire::Event,
 ) -> Result<SharedSubmissionObservation> {
-    use arkret_models_collaboration::authority_commit::{
+    use arkret_models_kernel::authority_commit::{
         SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
     };
     let request = SelfAuthoritySubmitRequestBody::Event(crate::publication::initial_submission(

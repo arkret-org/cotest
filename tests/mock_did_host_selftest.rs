@@ -278,12 +278,12 @@ async fn mock_did_host_counts_reset_and_rotate() {
 
 #[tokio::test]
 async fn counting_did_resolver_counts_in_process_resolutions() {
-    use arkret::identity::{DidDocument, DidResolver};
+    use arkret::identity::{DidResolver, W3cDidDocument};
     use arkret_wire::Did;
     use cotest::scenarios::_helpers::did_host::CountingDidResolver;
 
     let did = Did::new("did:web:alice.example".to_owned()).expect("parse DID");
-    let resolver = CountingDidResolver::new().with_document(DidDocument::new(
+    let resolver = CountingDidResolver::new().with_document(W3cDidDocument::new(
         did.clone(),
         "did:web:alice.example#key-1",
         "z6MkfixtureAlicePublicKeyMultibase",

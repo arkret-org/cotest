@@ -1,9 +1,9 @@
 //! Native RTC recording acceptance composed with the actual byte codec.
 use anyhow::{Context as _, Result, ensure};
-use arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact;
 use arkret_models_collaboration::events_payloads::call::{
     CallRecordingArtifact, CallRecordingStartPayload,
 };
+use arkret_models_kernel::authority_commit::HistoricalProducerSignerFact;
 use arkret_wire::CommittedEventFullView;
 use cotest_test_support::operation_observation::{NativeOperationObservations, observe};
 use serde_json::{Value, json};

@@ -1,10 +1,12 @@
 //! Exact private Watch reads by their own full Actor, without audit elevation.
-use arkret_wire::StrandWatchLevel;
-use arkret_models_collaboration::events_payloads::strand::{StrandWatchExpectedValue, StrandWatchSetPayload};
-use arkret_models_collaboration::exact_current_state::{
+use arkret_models_applet::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::events_payloads::strand::{
+    StrandWatchExpectedValue, StrandWatchSetPayload,
+};
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
+use arkret_wire::StrandWatchLevel;
 
 use super::*;
 use crate::harness::ArkretServer;
@@ -115,7 +117,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
         .map(|key| serde_json::from_value(evidence[key].clone()))
         .collect::<std::result::Result<Vec<arkret_wire::CommittedEventFullView>, _>>()?;
     verify_native_station_commits(observations, &sources)?;
-    let request: arkret_models_collaboration::exact_current_state::ExactCurrentStateReadRequestBody =
+    let request: arkret_models_applet::exact_current_state::ExactCurrentStateReadRequestBody =
         serde_json::from_value(evidence["request"].clone())?;
     for key in ["before", "current", "cleared"] {
         let response: ExactCurrentStateReadResponseBody =

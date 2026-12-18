@@ -8,8 +8,8 @@ use crate::scenarios::identity_test_support::{
 };
 
 pub async fn framework_errors_and_invalid_json_use_arkret_envelopes() -> Result<()> {
-    use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
     use arkret_models_kernel::account_operations::AccountView;
+    use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 
     const EVENTS: &str = "/_arkret/self/events";
     let station = spawn_with_standard_grant_authority("api-errors", &[]).await?;

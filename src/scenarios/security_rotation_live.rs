@@ -15,10 +15,6 @@
 //! `ak.self.security_transaction.command.create.v1`.
 
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::events_payloads::{
-    ControllerBackupTrustAnchor, DeviceAuthorizationBindingKind, DeviceAuthorizePayload,
-    DeviceOrPrincipalRef, SignatureMaterial, UnsignedKeyBackupActiveSeries,
-};
 use arkret_models_crypto::{
     BackupActiveSeriesPointer, BackupKind, BackupObjectRef, BackupRotationBinding,
     BackupRotationKind, BackupRotationPlan, KeyBackup, KeyBackupAead, KeyBackupAeadName,
@@ -29,6 +25,13 @@ use arkret_models_crypto::{
     SecurityTransactionContinueRequestBody, SecurityTransactionCreateRequestBody,
     SecurityTransactionTerminalOutcome,
 };
+use arkret_models_kernel::events_payloads::device_identity::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+};
+use arkret_models_kernel::events_payloads::key_backup::{
+    ControllerBackupTrustAnchor, UnsignedKeyBackupActiveSeries,
+};
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, BackupId,
     BackupSeriesId, Base64UrlString, DeviceId, DidCoreId, DidUrl, Event, EventId, Hash,
@@ -1556,7 +1559,7 @@ async fn unlock(
     seed: [u8; 32],
 ) -> Result<reqwest::Response> {
     use arkret_models_crypto::{
-        KeyBackupUnlockAuthority, KeyBackupUnlockProof, KeyBackupUnlockSignatureProof,
+        AccountKeyBackupUnlockProof, KeyBackupUnlockAuthority, KeyBackupUnlockSignatureProof,
         KeysBackupsIssueUnlockChallengeRequestBody, KeysBackupsUnlockChallenge,
         KeysBackupsUnlockRequestBody,
     };
@@ -1578,10 +1581,10 @@ async fn unlock(
         .await?,
     )?;
     challenge.validate_at(Utc::now())?;
-    let mut proof = KeyBackupUnlockProof {
+    let mut proof = AccountKeyBackupUnlockProof {
         content_history: None,
 
-        schema: KeyBackupUnlockProof::SCHEMA.to_owned(),
+        schema: AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
             challenge_id: challenge.challenge_id.clone(),
         },
@@ -1610,7 +1613,7 @@ async fn unlock(
     Ok(canonical_post(
         client,
         &format!("/_arkret/self/keys/backups/{backup_id}/unlock"),
-        &KeysBackupsUnlockRequestBody { proof },
+        &KeysBackupsUnlockRequestBody::account(proof),
     )?
     .send()
     .await?)
@@ -1627,14 +1630,14 @@ async fn recovery_session_unlock(
     recovery_seed: [u8; 32],
 ) -> Result<reqwest::Response> {
     use arkret_models_crypto::{
-        KeyBackupUnlockAuthority, KeyBackupUnlockProof, KeyBackupUnlockSignatureProof,
+        AccountKeyBackupUnlockProof, KeyBackupUnlockAuthority, KeyBackupUnlockSignatureProof,
         KeysBackupsUnlockRequestBody,
     };
 
-    let mut proof = KeyBackupUnlockProof {
+    let mut proof = AccountKeyBackupUnlockProof {
         content_history: None,
 
-        schema: KeyBackupUnlockProof::SCHEMA.to_owned(),
+        schema: AccountKeyBackupUnlockProof::SCHEMA.to_owned(),
         authority: KeyBackupUnlockAuthority::RecoverySession {
             recovery_session_id: session.recovery_session_id.clone(),
         },
@@ -1667,7 +1670,7 @@ async fn recovery_session_unlock(
     canonical_post(
         client,
         &format!("/_arkret/self/keys/backups/{}/unlock", backup.backup_id),
-        &KeysBackupsUnlockRequestBody { proof },
+        &KeysBackupsUnlockRequestBody::account(proof),
     )?
     .send()
     .await

@@ -158,7 +158,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             && bindings[0]["serviceEndpoint"]["realm_id"] == agent.agent_pcr.as_str(),
         "Agent DID has no unique independent PCR pointer"
     );
-    let payload = arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
+    let payload = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
             principal_id: Some(agent.agent_account.principal_id.clone()),
             actor_id: None,
@@ -257,7 +257,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
                     realm_id: agent.agent_pcr.clone(),
                 },
                 ActorId::account(agent.agent_account.clone()),
-                arkret_models_collaboration::events_payloads::RealmGovernanceStationChangePayload {
+                arkret_models_kernel::events_payloads::realm::RealmGovernanceStationChangePayload {
                     expected_governance_generation: 0,
                     expected_realm_stream_commit_id: head.commit_id,
                     new_governance_station_id: DidCoreId::new(
@@ -284,15 +284,15 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     .await?;
     let mut patch = arkret_wire::Patch::new();
     patch.insert("display_name", "Updated delegated Agent profile")?;
-    let current: arkret_models_collaboration::events_payloads::ActorProfileCreatePayload =
+    let current: arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload =
         serde_json::from_value(serde_json::to_value(&event.payload)?)?;
     let profile = current.materialize(&event)?;
-    let update = arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload {
+    let update = arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload {
         expected_commit_id: None,
         actor_profile_id: arkret_wire::ActorProfileId::from_event_id(&event.event_id),
         patch,
         expected_state_digest: Some(
-            arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload::state_digest(
+            arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload::state_digest(
                 &profile,
             )?,
         ),
@@ -395,7 +395,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     repairing_evidence::lifecycle(&controller, &agent, "pause").await?;
     repairing_evidence::lifecycle(&controller, &agent, "resume").await?;
     {
-        use arkret_models_collaboration::governance::accountability::{
+        use arkret_models_kernel::governance::accountability::{
             AccountabilityGrantPayload, AccountabilityScope, AccountabilityScopeKind,
         };
         use arkret_wire::PayloadSigner as _;
@@ -481,7 +481,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             ordinary.event_id(),
         ),
     ] {
-        let delta: arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload =
+        let delta: arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload =
             serde_json::from_value(serde_json::to_value(&updated.payload)?)?;
         let bad = sign(
             arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileUpdate>::new(
@@ -501,7 +501,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         )?;
         refuse_event(&controller, &database.connect_url, bad, label).await?;
     }
-    let human = arkret_models_collaboration::events_payloads::ActorProfileCreatePayload {
+    let human = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
             principal_id: Some(account.principal_id.clone()),
             actor_id: None,

@@ -8,12 +8,12 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_wire::StrandWatchLevel;
-use arkret_models_collaboration::events_payloads::{StrandWatchExpectedValue};
-use arkret_models_collaboration::exact_current_state::{
+use arkret_models_applet::exact_current_state::{
     ExactCurrentState, ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
 };
+use arkret_models_collaboration::events_payloads::StrandWatchExpectedValue;
 use arkret_models_collaboration::strand_watch_operations::StrandWatchValue;
+use arkret_wire::StrandWatchLevel;
 use serde::Deserialize;
 use serde_json::{Value, json};
 

@@ -1,6 +1,6 @@
 //! PCR coverage from first-party scans, compared with the original admission rows.
 use arkret_event_draft::EventPayloadExt as _;
-use arkret_models_collaboration::events_payloads::ActorProfileUpdatePayload;
+use arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload;
 use arkret_wire::{CommittedEventView, StreamScanDirection, StreamScanRequestBody};
 
 use super::*;

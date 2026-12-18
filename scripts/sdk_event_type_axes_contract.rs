@@ -216,7 +216,7 @@ fn verified_commit() -> (StreamCommit, VerifiedStreamCommit) {
         authority_transitions: vec![],
         current_generation: 0,
         current_service_id: station(),
-        current_route_record: serde_json::to_value(route).unwrap(),
+        current_route_record: route.clone(),
         realm_stream_head: head,
         bundle_issued_at: now(),
         current_assertion: assertion,

@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use arkret::{
     ArkretMlsIdentity, ArkretMlsSigner, MlsEndpointIdentity, MlsGovernanceBindingPayload,
 };
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };

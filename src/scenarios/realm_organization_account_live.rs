@@ -2,7 +2,7 @@
 //! The organization is an external did:key controller; this does not invent a
 //! native Principal root-key purpose or pretend a human Account is an organization.
 use anyhow::{Context, Result, ensure};
-use arkret_models_collaboration::{
+use arkret_models_kernel::events_payloads::{
     RealmOrganizationPayload, realm_organization_statement_signing_bytes,
 };
 use arkret_models_kernel::governance::realm_governance::{

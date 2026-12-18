@@ -1,6 +1,6 @@
 //! Invoke the production H operator owner with its actual retained custody.
 use anyhow::ensure;
-use arkret_models_collaboration::authority_commit::PeerAuthorityForwardEventRequestBody;
+use arkret_models_kernel::authority_commit::PeerAuthorityForwardEventRequestBody;
 
 use super::*;
 

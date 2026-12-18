@@ -361,7 +361,7 @@ fn runtime_did_document(
     did: &str,
     fragment: &str,
     public_key: &[u8],
-) -> Result<coauth_backend::handlers::arkret::DidDocument> {
+) -> Result<coauth_backend::handlers::arkret::W3cDidDocument> {
     serde_json::from_value(serde_json::json!({
         "id": did,
         "verificationMethod": [{

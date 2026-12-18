@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use anyhow::{Result, anyhow, bail, ensure};
 use arkret_canonical::{DigestSuite, canonical_json_bytes, sha256_bytes};
-use arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody;
+use arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody;
 use arkret_models_kernel::governance::grant_constraint::{
     AuthorityRootRef, CapabilityGrant, CapabilityGrantStatus, CapabilitySubject, GrantConstraint,
     GrantConstraintEffect, GrantConstraintKind, IssuerAuthorityRef,

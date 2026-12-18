@@ -15,7 +15,7 @@ use arkret_identity::{
     RealmAuthorityKeyMap, VerifiedRealmAuthority, build_authenticated_did_web_service_resolution,
     converge_verified_realm_authorities, verify_realm_authority_bundle,
 };
-use arkret_models_identity::DidDocument;
+use arkret_models_identity::W3cDidDocument;
 use arkret_models_kernel::governance::realm_join_intake::{
     AuthorityLocatorSource, RealmJoinCandidate, RealmJoinCandidateServiceKind, RealmJoinTarget,
 };
@@ -695,7 +695,7 @@ fn seal_handoff(
     Ok(handoff)
 }
 
-fn route_document(did: &str, key: &SigningKey) -> Result<DidDocument> {
+fn route_document(did: &str, key: &SigningKey) -> Result<W3cDidDocument> {
     Ok(serde_json::from_value(json!({
         "@context": ["https://www.w3.org/ns/did/v1"],
         "id": did,
@@ -716,14 +716,17 @@ fn route_document(did: &str, key: &SigningKey) -> Result<DidDocument> {
     }))?)
 }
 
-fn route_record(did: &str, key: &SigningKey) -> Result<Value> {
+fn route_record(
+    did: &str,
+    key: &SigningKey,
+) -> Result<arkret_wire::AuthenticatedServiceResolution> {
     let resolution = build_authenticated_did_web_service_resolution(
         core_id(did)?,
         "station".to_owned(),
         route_document(did, key)?,
         now(),
     )?;
-    Ok(serde_json::to_value(&resolution)?)
+    Ok(resolution)
 }
 
 fn resign_current_assertion(bundle: &mut RealmAuthorityBundle, key: &SigningKey) -> Result<()> {
@@ -754,7 +757,7 @@ fn signed_chain() -> Result<SignedChain> {
     )?;
     let mut change_event = event(EventKind::RealmGovernanceStationChange, 1)?;
     let change_payload =
-        arkret_models_collaboration::events_payloads::RealmGovernanceStationChangePayload {
+        arkret_models_kernel::events_payloads::realm::RealmGovernanceStationChangePayload {
             expected_governance_generation: 0,
             expected_realm_stream_commit_id: genesis_commit.commit_id.clone(),
             new_governance_station_id: core_id(STATION_B)?,
@@ -778,17 +781,16 @@ fn signed_chain() -> Result<SignedChain> {
         commit_id: change_commit.commit_id.clone(),
     };
     let heads_digest = arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[&head])?)?;
-    let private_state =
-        arkret_models_collaboration::authority_commit::ManagementPrivateHandoffManifest {
-            realm_id: realm_id(),
-            governance_generation: 0,
-            final_stream_heads_digest: heads_digest.clone(),
-            nonce: NONCE.to_owned(),
-            state_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[
-                &genesis_event,
-                &change_event,
-            ])?)?,
-        };
+    let private_state = arkret_models_kernel::authority_commit::ManagementPrivateHandoffManifest {
+        realm_id: realm_id(),
+        governance_generation: 0,
+        final_stream_heads_digest: heads_digest.clone(),
+        nonce: NONCE.to_owned(),
+        state_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&[
+            &genesis_event,
+            &change_event,
+        ])?)?,
+    };
     let handoff = seal_handoff(
         RealmAuthorityHandoff {
             private_state_digest: private_state.digest()?.to_string(),

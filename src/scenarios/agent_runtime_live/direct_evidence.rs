@@ -1,14 +1,14 @@
 //! Accepted controller-owned Agent Direct coordinates, independent of presence.
 
-use arkret_models_collaboration::authority_commit::{
-    AggregateAcceptanceStatus, DirectConversationFoundingAcceptanceOutcome,
-    DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
-};
 use arkret_models_collaboration::direct_conversation::{
     DirectConversationFoundingPlan, DirectConversationResolveRequestBody,
     DirectConversationResolveResponseBody,
 };
 use arkret_models_collaboration::objects::direct_conversation::*;
+use arkret_models_kernel::authority_commit::{
+    AggregateAcceptanceStatus, DirectConversationFoundingAcceptanceOutcome,
+    DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
+};
 
 pub(super) struct Founded {
     pub coordinates:

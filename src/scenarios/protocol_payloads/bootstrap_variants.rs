@@ -108,7 +108,7 @@ pub async fn ordinary_bootstrap_admits_a_restricted_join_policy_and_refuses_unpr
 /// ordinary authority operation with the accepted device's real producer proof.
 pub async fn ordinary_bootstrap_retry_preserves_the_exact_commits_and_conflict_writes_nothing()
 -> Result<()> {
-    use arkret_models_collaboration::authority_commit::{
+    use arkret_models_kernel::authority_commit::{
         SelfAuthoritySubmitRequestBody, SelfAuthoritySubmitResponseBody,
     };
     use arkret_wire::{CommittedEventView, RealmId, StreamRef};

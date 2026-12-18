@@ -1,11 +1,11 @@
 //! Actual foreign Contact intervals remain usable without a fresh origin result.
-use arkret_models_collaboration::authority_commit::{
-    AggregateAcceptanceStatus, DirectConversationFoundingUnitKind,
-    DirectConversationFoundingUnitSubmission,
-};
 use arkret_models_collaboration::contact_operations::*;
 use arkret_models_collaboration::direct_conversation::*;
 use arkret_models_collaboration::objects::direct_conversation::*;
+use arkret_models_kernel::authority_commit::{
+    AggregateAcceptanceStatus, DirectConversationFoundingUnitKind,
+    DirectConversationFoundingUnitSubmission,
+};
 
 use super::*;
 

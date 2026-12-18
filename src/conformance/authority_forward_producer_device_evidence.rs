@@ -27,9 +27,7 @@ use arkret_canonical::DigestSuite;
 use arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_producer;
 use arkret_identity::build_authenticated_webvh_service_resolution;
 use arkret_models_collaboration::authority_commit::{
-    AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
-    PeerAuthorityForwardMlsRequestBody, PeerAuthoritySubmitHttpBody,
-    PeerAuthoritySubmitRequestBody,
+    PeerAuthoritySubmitHttpBody, PeerAuthoritySubmitRequestBody,
 };
 use arkret_models_crypto::{
     AccountDeviceEventAuthorization, DeviceAuthorizationWindow, DeviceStatus,
@@ -37,6 +35,10 @@ use arkret_models_crypto::{
 };
 use arkret_models_identity::service_identity::{CanonicalServiceUrl, ServiceRegistrationKey};
 use arkret_models_identity::{AuthenticatedServiceResolution, ForwardAccountDeviceSignerEvidence};
+use arkret_models_kernel::authority_commit::{
+    AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
+    PeerAuthorityForwardMlsRequestBody,
+};
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_signatures::device_projection::sign_forward_device_projection_attestation;
 use arkret_signatures::webvh::{
@@ -692,7 +694,7 @@ impl<'a> AccountStation<'a> {
     fn forward_mls(
         &mut self,
         submission: arkret_models_kernel::content_history::PeerMlsCommitSubmission,
-        material: arkret_models_collaboration::authority_commit::MlsGroupStateMaterial,
+        material: arkret_models_kernel::authority_commit::MlsGroupStateMaterial,
         attempt_at: DateTime<Utc>,
     ) -> Result<Value> {
         let unsigned = json!({"endpoint_auth_bundles": [&self.device.endpoint],"submission_kind":"authority_forward", "mls_submission": &submission,
@@ -854,7 +856,7 @@ impl GovernanceStation {
         let evidence =
             evidence.context("the governance model admits human-device producers only")?;
         let body_digest =
-            arkret_models_collaboration::authority_commit::authority_forward_body_digest(body)?;
+            arkret_models_kernel::authority_commit::authority_forward_body_digest(body)?;
         match verify_forwarded_account_device_producer(
             (evidence, resolutions),
             event,
@@ -1279,7 +1281,7 @@ fn timestamp(value: &Value) -> Result<DateTime<Utc>> {
 
 fn event_forward_body(
     event: &Event,
-    material: Option<arkret_models_collaboration::authority_commit::MlsGroupStateMaterial>,
+    material: Option<arkret_models_kernel::authority_commit::MlsGroupStateMaterial>,
     endpoint: &arkret_wire::EndpointAuthBundleEntry,
 ) -> Result<Value> {
     Ok(serde_json::to_value(
@@ -1339,8 +1341,9 @@ fn original_authorization(
             .verification_method
             .clone(),
         destination_service_id: destination.clone(),
-        forward_body_digest:
-            arkret_models_collaboration::authority_commit::authority_forward_body_digest(body)?,
+        forward_body_digest: arkret_models_kernel::authority_commit::authority_forward_body_digest(
+            body,
+        )?,
         authorization_ref: arkret_wire::CommittedEventRef {
             event_id: original.event.event_id.clone(),
             commit_id: original.commit.commit_id.clone(),
@@ -1540,9 +1543,8 @@ fn mls_forward(world: &World) -> Result<Value> {
         arkret::MlsGovernanceBindingPayload::new(scope.clone(), Some(base.clone()), 0, 1, 0)?;
     let update = group.self_update_commit_with_governance_binding(&binding)?;
     let (info, tree) = group.pending_public_group_state_bytes(&update, &binding)?;
-    let material = arkret_models_collaboration::authority_commit::MlsGroupStateMaterial::from_bytes(
-        &info, &tree,
-    );
+    let material =
+        arkret_models_kernel::authority_commit::MlsGroupStateMaterial::from_bytes(&info, &tree);
     let blob = |bytes: &[u8]| {
         arkret::BlobRef::new(format!(
             "ak:blob:{}",
@@ -1945,7 +1947,7 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
         without_human?;
     }
     ensure!(
-        arkret_models_collaboration::authority_commit::validate_producer_device_evidence_presence(
+        arkret_models_kernel::authority_commit::validate_producer_device_evidence_presence(
             &event, None,
         )?
         .is_none()
@@ -1962,7 +1964,7 @@ fn non_human_carries_evidence(world: &World, event: Event) -> Result<Value> {
     // the separate missing-Agent-carrier gate, before the actual zero-write refusal.
     let evidence = body_evidence(&honest)?;
     let wrong_human =
-        arkret_models_collaboration::authority_commit::validate_producer_device_evidence_presence(
+        arkret_models_kernel::authority_commit::validate_producer_device_evidence_presence(
             &event,
             Some(&evidence),
         )
@@ -2098,7 +2100,7 @@ fn assert_forged_user_anchor_refused(
     let mut core = evidence.device_projection_attestation.attestation.clone();
     core.endpoint_auth_bundle_id = Some(forged.endpoint_auth_bundle_id);
     core.event_authorization.forward_body_digest =
-        arkret_models_collaboration::authority_commit::authority_forward_body_digest(&changed)?;
+        arkret_models_kernel::authority_commit::authority_forward_body_digest(&changed)?;
     let signature = sign_forward_device_projection_attestation(
         core,
         world.station_a.method.clone(),

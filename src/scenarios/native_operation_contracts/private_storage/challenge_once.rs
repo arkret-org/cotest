@@ -123,8 +123,8 @@ fn unlock_request(
             && challenge.requesting_device_id == principal.device_id,
         "actual challenge changed Account/Device/encrypted target"
     );
-    let mut proof = KeyBackupUnlockProof {
-        schema: KeyBackupUnlockProof::SCHEMA.into(),
+    let mut proof = AccountKeyBackupUnlockProof {
+        schema: AccountKeyBackupUnlockProof::SCHEMA.into(),
         content_history: None,
         authority: KeyBackupUnlockAuthority::CurrentDevice {
             challenge_id: challenge.challenge_id.clone(),
@@ -154,7 +154,7 @@ fn unlock_request(
             .to_bytes(),
     )?;
     proof.validate_for_challenge(challenge)?;
-    Ok(KeysBackupsUnlockRequestBody { proof })
+    Ok(KeysBackupsUnlockRequestBody::account(proof))
 }
 
 fn delete_request(

@@ -25,15 +25,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use arkret::{ArkretMlsGroup, MlsEndpointIdentity, MlsGovernanceBindingPayload};
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_collaboration::sync_frames::demand_sync::RealmListMembership;
 use arkret_models_crypto::{
     KeyPackagesClaimQueryRequestBody, KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody,
     KeyPackagesUploadResponseBody, PeerKeyPackagesClaimQueryRequestBody,
     PeerKeyPackagesClaimQueryResponseBody, PeerKeyPackagesClaimQueryState,
 };
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 use arkret_models_kernel::device_messages::DeviceMessagesAcknowledgementRequestBody;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::governance::membership_invite::{
     InviteAcceptPayload, InviteExpectedState,
 };

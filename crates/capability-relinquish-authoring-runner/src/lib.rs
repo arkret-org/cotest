@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail, ensure};
-use arkret_models_collaboration::events_payloads::CapabilityRelinquishPayload;
+use arkret_models_kernel::events_payloads::capability::CapabilityRelinquishPayload;
 use arkret_models_kernel::governance::authorization::EffectiveGrantSnapshot;
 use arkret_wire::{CurrentRevision, ErrorCode, StreamCommitId};
 use serde::Deserialize;

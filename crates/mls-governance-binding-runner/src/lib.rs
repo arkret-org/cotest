@@ -11,8 +11,8 @@ use arkret_mls::{
     verify_governance_binding_transition, verify_historical_governance_binding,
     verify_mls_genesis_binding_proposal,
 };
-use arkret_models_collaboration::events_payloads::MlsGenesisBindingProposalCarrier;
 use arkret_models_crypto::MlsGovernanceBindingPayload;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisBindingProposalCarrier;
 use arkret_wire::{ErrorCode, EventId, ScopeRef, WireError};
 use serde_json::Value;
 

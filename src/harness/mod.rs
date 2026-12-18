@@ -89,19 +89,6 @@ pub fn submitted_event_id(outcome: &Value) -> Result<arkret_identifiers::EventId
     }
 }
 
-pub fn events_query_for_realm(
-    realm_id: &str,
-    limit: u32,
-) -> Result<arkret_models_collaboration::event_query::EventsQueryPostRequestBody> {
-    Ok(
-        arkret_models_collaboration::event_query::EventsQueryPostRequestBody {
-            realm_ids: vec![arkret_identifiers::RealmId::new(realm_id.to_owned())?],
-            limit: Some(limit),
-            ..Default::default()
-        },
-    )
-}
-
 pub(crate) fn canonical_device_id(input: &str) -> String {
     if input.starts_with("ak:device:") {
         return input.to_owned();
@@ -192,10 +179,9 @@ fn normalize_plaintext_visible_service(entry: &Value) -> Value {
 
 #[derive(Clone)]
 pub struct RealmBootstrapDraft {
-    pub create: arkret_models_collaboration::events_payloads::RealmCreatePayload,
-    pub profile: arkret_models_collaboration::events_payloads::RealmProfile,
-    pub policy_bundle:
-        arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload,
+    pub create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload,
+    pub profile: arkret_models_kernel::events_payloads::realm::RealmProfile,
+    pub policy_bundle: arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload,
     pub join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload,
     pub history_access: arkret_models_kernel::governance::realm_lifecycle::HistoryAccessPayload,
     pub discovery: arkret_models_kernel::governance::realm_lifecycle::RealmDiscoveryPayload,
@@ -293,8 +279,8 @@ pub fn realm_create_payload_for_station(
         .get("trust_domain")
         .and_then(Value::as_str)
         .unwrap_or("ak:trust_domain:coland.local");
-    let genesis = arkret_models_collaboration::events_payloads::RealmGenesis::new(
-        arkret_models_collaboration::events_payloads::RealmPurpose::Collaboration,
+    let genesis = arkret_models_kernel::events_payloads::realm::RealmGenesis::new(
+        arkret_models_kernel::events_payloads::realm::RealmPurpose::Collaboration,
         genesis_salt,
         arkret_identifiers::TrustDomainId::new(trust_domain.to_owned())?,
         serde_json::from_value(json!("standard"))?,
@@ -305,10 +291,10 @@ pub fn realm_create_payload_for_station(
         None,
         None,
     )?;
-    let mut profile = arkret_models_collaboration::events_payloads::RealmProfile::new(title)?;
+    let mut profile = arkret_models_kernel::events_payloads::realm::RealmProfile::new(title)?;
     profile.summary = Some(summary.to_owned());
     let mut policy_bundle =
-        arkret_models_collaboration::events_payloads::realm::RealmPolicyBundlePayload::new(1);
+        arkret_models_kernel::events_payloads::realm::RealmPolicyBundlePayload::new(1);
     // `content_scheme` is frozen by the accepted MLS group Genesis and is not a
     // policy-bundle component (realm-and-space.md section 2.3).
     policy_bundle.federation_policy = Some(serde_json::from_value(
@@ -350,7 +336,7 @@ pub fn realm_create_payload_for_station(
         })
         .transpose()?;
     Ok(RealmBootstrapDraft {
-        create: arkret_models_collaboration::events_payloads::RealmCreatePayload::new(genesis),
+        create: arkret_models_kernel::events_payloads::realm::RealmCreatePayload::new(genesis),
         profile,
         policy_bundle,
         join_rule: arkret_models_kernel::governance::realm_lifecycle::RealmJoinRulePayload::new(

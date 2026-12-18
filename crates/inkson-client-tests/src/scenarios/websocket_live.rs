@@ -393,7 +393,7 @@ async fn observe_follower(
             let response = alice
                 .send_message(realm, &strand, "Live missing-tail evidence")
                 .await?;
-            let outcome: arkret_models_collaboration::authority_commit::SelfAuthoritySubmitResponseBody =
+            let outcome: arkret_models_kernel::authority_commit::SelfAuthoritySubmitResponseBody =
                 serde_json::from_value(response)?;
             outcome.validate()?;
             let tail_head = realm_head(alice, realm).await?;

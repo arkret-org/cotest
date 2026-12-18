@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result, bail};
-use arkret::identity::{DidDocument, DidResolver};
+use arkret::identity::{DidResolver, W3cDidDocument};
 use arkret_wire::Did;
 use serde::Deserialize;
 
@@ -321,7 +321,7 @@ fn urlencode(value: &str) -> String {
 /// `&self`.
 #[derive(Debug, Default)]
 pub struct CountingDidResolver {
-    documents: Mutex<BTreeMap<String, DidDocument>>,
+    documents: Mutex<BTreeMap<String, W3cDidDocument>>,
     /// Per-DID resolution count, including misses.
     calls: Mutex<BTreeMap<String, usize>>,
     total: AtomicUsize,
@@ -334,13 +334,13 @@ impl CountingDidResolver {
     }
 
     /// Preload `document` as the answer for its own `id`.
-    pub fn with_document(self, document: DidDocument) -> Self {
+    pub fn with_document(self, document: W3cDidDocument) -> Self {
         self.insert(document);
         self
     }
 
     /// Preload (or replace) a document.
-    pub fn insert(&self, document: DidDocument) {
+    pub fn insert(&self, document: W3cDidDocument) {
         self.documents
             .lock()
             .expect("CountingDidResolver documents mutex poisoned")

@@ -1,7 +1,7 @@
 //! Two native recoveries of one Human, with an unsubmitted Remove in each Realm.
 mod publications;
 mod refusals;
-use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
+use arkret_models_kernel::authority_commit::MlsGroupStateMaterial;
 use arkret_models_kernel::content_history::ContentRecoverySource;
 use arkret_models_kernel::mls_group_state_material::MlsGroupStateMaterialResponseBody;
 use arkret_wire::{Event, MlsCommitSubmission, MlsGroupValue};
@@ -174,7 +174,7 @@ async fn original_source(
         Ok((row.try_get(0)?, row.try_get(1)?))
     }).await?;
     let original: ContentRecoverySource = serde_json::from_slice(&source)?;
-    let fact: arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact =
+    let fact: arkret_models_kernel::authority_commit::HistoricalProducerSignerFact =
         serde_json::from_slice(&fact)?;
     original.validate_original_binding(&view.event, view.commit.committed_at, &fact)?;
     ensure!(

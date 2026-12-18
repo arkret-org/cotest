@@ -8,16 +8,20 @@ use arkret_event_draft::bootstrap::{
     SelfPrincipalPcrCreateInput, build_pcr_genesis_unit, build_self_principal_pcr_create,
 };
 use arkret_identifiers::{DeviceId, Did, RealmId, WebOrigin, project_did_to_core_id};
-use arkret_models_collaboration::events_payloads::{
-    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-    FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
-    FoundingDeviceKeyPurpose, SignatureMaterial, device_authorize_payload_digest,
-};
 use arkret_models_identity::{
     IdentityBindingPurpose, IdentityCreationControlProofKind, PCR_GENESIS_UNIT_KINDS,
     PrincipalRegistrationAnchor, UnsignedIdentityCreationControlProof,
     UnsignedIdentityCreationControlProofBody,
 };
+use arkret_models_kernel::events_payloads::device_identity::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+    device_authorize_payload_digest,
+};
+use arkret_models_kernel::events_payloads::realm::{
+    FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
+    FoundingDeviceKeyPurpose,
+};
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_signatures::webvh::{
     PreparedPrincipalInception, PrincipalInceptionInput, prepare_principal_inception,
     sign_identity_creation_control_proof, sign_registration_did_evidence_draft,
@@ -856,7 +860,10 @@ async fn bootstrap_test_device_authorization(
         registration_did_operation: Box::new(prepared.submit_body.clone()),
         log_entries: vec![serde_json::from_value(prepared.log_entry.clone())?],
         witness_records: Vec::new(),
-        normalized_did_document: serde_json::from_value(prepared.log_entry["state"].clone())?,
+        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(
+            prepared.log_entry["state"].clone(),
+        )?
+        .try_into()?,
     };
     let validated_anchor =
         arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)?;

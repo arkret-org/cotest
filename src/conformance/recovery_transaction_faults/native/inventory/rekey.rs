@@ -420,7 +420,7 @@ async fn check_recovery_proof(
     .await?;
     let source: arkret_models_kernel::content_history::ContentRecoverySource =
         serde_json::from_slice(&source)?;
-    let fact: arkret_models_collaboration::authority_commit::HistoricalProducerSignerFact =
+    let fact: arkret_models_kernel::authority_commit::HistoricalProducerSignerFact =
         serde_json::from_slice(&fact)?;
     let authorization: arkret_wire::StreamCommit = serde_json::from_value(authorization)?;
     let device = fact

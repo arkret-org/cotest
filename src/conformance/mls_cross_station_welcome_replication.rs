@@ -21,9 +21,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use arkret_canonical::DigestSuite;
-use arkret_models_collaboration::authority_commit::{
-    CommittedEventSubmission, CommittedReplicationBranch, PeerAuthoritySubmitRequestBody,
-    PeerCommittedReplicationRequestBody,
+use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
+use arkret_models_kernel::authority_commit::{
+    CommittedEventSubmission, CommittedReplicationBranch, PeerCommittedReplicationRequestBody,
 };
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_signatures::PublicKeyMaterial;

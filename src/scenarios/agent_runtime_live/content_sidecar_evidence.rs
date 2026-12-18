@@ -127,7 +127,7 @@ async fn diagnose_first_mode_failure(
         }
     }
     // This later HTTP observation is not the failed admission cut or the SQL cut.
-    use arkret_models_collaboration::exact_current_state::{
+    use arkret_models_applet::exact_current_state::{
         ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
         ExactCurrentStateSelector,
     };
@@ -324,7 +324,7 @@ async fn other_controller_content(
         .sdk()
         .committed_event_get(&EventId::from_token_bytes(grant.token_bytes())?)
         .await?;
-    let payload: arkret_models_collaboration::events_payloads::CapabilityGrantPayload =
+    let payload: arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload =
         serde_json::from_value(serde_json::to_value(
             &original
                 .reducer_input()
@@ -497,7 +497,7 @@ async fn advance_epoch_material(
     let pending: arkret::MlsGroupStateRecord = serde_json::from_slice(&std::fs::read(&path)?)?;
     *group = arkret::ArkretMlsGroup::restore_from_state_record(&pending)?;
     let submission =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
             arkret_wire::MlsCommitSubmission {
                 mls_group_state_material: Some(material.clone()),
                 approval_signatures: None,
@@ -745,10 +745,10 @@ impl JoinObserver for PendingPayload<'_> {
         &self,
         controller: &Member,
         agent: &AgentRuntimeSession,
-        submission: &arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody,
+        submission: &arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody,
         claim_request: &arkret_models_crypto::KeyPackagesClaimRequestBody,
     ) -> Result<()> {
-        use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 
         use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
         let SelfAuthoritySubmitRequestBody::MlsCommit(original) = submission else {
@@ -1565,8 +1565,8 @@ pub(super) async fn recover_on_new_device(
         challenge.requesting_device_id == principal.device_id
             && challenge.content_history.as_ref() == Some(&access)
     );
-    let mut proof = KeyBackupUnlockProof {
-        schema: KeyBackupUnlockProof::SCHEMA.into(),
+    let mut proof = AccountKeyBackupUnlockProof {
+        schema: AccountKeyBackupUnlockProof::SCHEMA.into(),
         authority: KeyBackupUnlockAuthority::CurrentDevice {
             challenge_id: challenge.challenge_id.clone(),
         },
@@ -1597,7 +1597,7 @@ pub(super) async fn recover_on_new_device(
     )?;
     proof.validate_for_challenge(&challenge)?;
     let backup = sdk
-        .unlock_key_backup(backup_id, &KeysBackupsUnlockRequestBody { proof })
+        .unlock_key_backup(backup_id, &KeysBackupsUnlockRequestBody::account(proof))
         .await?;
     match &producer.endpoint {
         arkret_wire::EndpointId::Device { .. } => {
@@ -2675,12 +2675,12 @@ async fn exercise_sidecar(
             && queued_before_loss[0].effective_scope == state.event.scope_ref,
         "the accepted Welcome must still be queued without ACK after consume"
     );
-    use arkret_models_collaboration::agent_interaction::{
-        AgentInteractionExactCurrentSelector, AgentInteractionMode,
+    use arkret_models_applet::exact_current_state::{
+        ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
         agent_interaction_from_verified_exact_read,
     };
-    use arkret_models_collaboration::exact_current_state::{
-        ExactCurrentStateReadRequestBody, ExactCurrentStateSelector,
+    use arkret_models_collaboration::agent_interaction::{
+        AgentInteractionExactCurrentSelector, AgentInteractionMode,
     };
     let mode_generation = future_state.commit.governance_generation;
     let mode_request = ExactCurrentStateReadRequestBody {

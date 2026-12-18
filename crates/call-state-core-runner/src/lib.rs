@@ -23,8 +23,9 @@ use arkret_models_collaboration::events_payloads::call::{
 };
 use arkret_models_collaboration::objects::media::{
     CallMediaParticipantBinding, CallMediaTokenExchangeRequestBody,
-    CallMediaTokenExchangeResponseBody, MediaBackendKind, MediaBackendToken,
+    CallMediaTokenExchangeResponseBody, MediaBackendToken,
 };
+use arkret_models_kernel::objects::media_types::MediaBackendKind;
 use arkret_wire::{
     AccountId, ActorId, Base64UrlString, CommittedEventFullView, DetachedObjectSignature, DidUrl,
     EventId, EventKind, ScopeRef, StreamCommit, StreamCommitAuthorityRef, StreamCommitId,

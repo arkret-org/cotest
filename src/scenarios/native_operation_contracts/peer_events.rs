@@ -1,7 +1,9 @@
 //! Recover a native-origin forward from its actual submission and signed archive.
 use arkret_models_collaboration::authority_commit::{
-    ForwardedAuthorityResponseBody, PeerAuthorityForwardEventRequestBody,
     PeerAuthoritySubmitRequestBody, PeerAuthoritySubmitResponseBody,
+};
+use arkret_models_kernel::authority_commit::{
+    ForwardedAuthorityResponseBody, PeerAuthorityForwardEventRequestBody,
     SelfAuthoritySubmitRequestBody, authority_forward_body_digest,
 };
 use arkret_wire::{AuthoritySubmitResponseBody, CommittedEventFullView};

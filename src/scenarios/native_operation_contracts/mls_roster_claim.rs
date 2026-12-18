@@ -1,8 +1,8 @@
 //! G freezes the original H claim in the Add transaction and serves it to members.
 use arkret::{ArkretMlsGroup, ArkretMlsIdentity, MlsGovernanceBindingPayload};
-use arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody;
-use arkret_models_collaboration::events_payloads::MlsGenesisCreatorLeafAuthority;
 use arkret_models_crypto::KeyPackagesClaimResponseBody;
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
+use arkret_models_kernel::events_payloads::mls::MlsGenesisCreatorLeafAuthority;
 use arkret_models_kernel::mls_roster_authority::{
     MlsRosterAuthorityReadRequestBody, MlsRosterAuthorityReadResponseBody, MlsRosterRecord,
 };

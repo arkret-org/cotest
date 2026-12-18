@@ -1,12 +1,11 @@
 //! Native Human recovery supplies the actual owning-Station authorization.
-use arkret_models_collaboration::authority_commit::{
-    PeerAuthoritySubmitRequestBody, authority_forward_body_digest,
-};
+use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
 use arkret_models_crypto::{
     ContentRecoveryBinding, ContentRecoveryInventory, ContentRecoveryPreparation,
     ContentRecoveryPreparationState,
 };
 use arkret_models_identity::ForwardAccountDeviceSignerEvidence;
+use arkret_models_kernel::authority_commit::authority_forward_body_digest;
 
 use super::*;
 use crate::harness::ArkretServer;
@@ -194,17 +193,16 @@ pub(super) async fn execute(name: &str) -> Result<()> {
             serde_json::to_value(payload)?,
         )
         .await?;
-    let request =
-        arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
-            arkret_wire::MlsCommitSubmission {
-                mls_group_state_material: Some(material),
-                commit_event: event.clone(),
-                welcomes: vec![],
-                idempotency_key: UuidV7::new(uuid::Uuid::now_v7())?,
-                approval_signatures: None,
-                recovery_source: None,
-            },
-        );
+    let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        arkret_wire::MlsCommitSubmission {
+            mls_group_state_material: Some(material),
+            commit_event: event.clone(),
+            welcomes: vec![],
+            idempotency_key: UuidV7::new(uuid::Uuid::now_v7())?,
+            approval_signatures: None,
+            recovery_source: None,
+        },
+    );
     request.validate()?;
 
     // Freeze a genuine native forward before first admission. Origin retries

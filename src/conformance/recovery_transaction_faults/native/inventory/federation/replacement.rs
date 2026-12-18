@@ -1,6 +1,6 @@
 //! Submit the replacement's RFC External Commit and exact old-leaf Remove.
 use arkret::MlsVerifiedLeafBinding;
-use arkret_models_collaboration::authority_commit::MlsGroupStateMaterial;
+use arkret_models_kernel::authority_commit::MlsGroupStateMaterial;
 use arkret_models_kernel::mls_group_state_material::MlsGroupStateMaterialResponseBody;
 
 use super::super::rekey::{check_current, publish, submit, successor};

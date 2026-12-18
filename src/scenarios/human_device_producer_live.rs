@@ -380,10 +380,10 @@ async fn run_cross_station_authority_forward_with_watch(watch: bool) -> Result<(
         let client_b = account_station
             .bind_native_host_session(client_b.clone(), &coauth)
             .await?;
-        use arkret_models_collaboration::events_payloads::strand::StrandWatchSetPayload;
-        use arkret_models_collaboration::exact_current_state::{
+        use arkret_models_applet::exact_current_state::{
             ExactCurrentState, ExactCurrentStateReadResponseBody,
         };
+        use arkret_models_collaboration::events_payloads::strand::StrandWatchSetPayload;
         use arkret_wire::StrandWatchLevel;
 
         use crate::scenarios::strand_watch_live::WatchTarget;
@@ -707,7 +707,7 @@ pub async fn grant_realm_actions(
         controller_station.service_id().clone(),
     );
     let issuer = ActorId::account(controller_account.clone());
-    let grant = arkret_models_collaboration::events_payloads::CapabilityGrantCreateBody {
+    let grant = arkret_models_kernel::events_payloads::capability::CapabilityGrantCreateBody {
         schema: "ak.schema.capability.v1".to_owned(),
         realm_id: Some(realm.clone()),
         issuer_id: issuer,
@@ -727,7 +727,8 @@ pub async fn grant_realm_actions(
         }],
         issued_at: chrono::Utc::now(),
     };
-    let payload = arkret_models_collaboration::events_payloads::CapabilityGrantPayload { grant };
+    let payload =
+        arkret_models_kernel::events_payloads::capability::CapabilityGrantPayload { grant };
     let event = controller
         .author_event(
             realm_id,
@@ -999,14 +1000,13 @@ async fn submit_frozen_message_with_lost_response_and_native_reopen(
         *commit == original_commit,
         "exact replay allocated another StreamCommit"
     );
-    let arkret_models_collaboration::authority_commit::SelfAuthoritySubmitRequestBody::Event(
-        submission,
-    ) = pending.request()
+    let arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::Event(submission) =
+        pending.request()
     else {
         bail!("the queue lost its ordinary message branch")
     };
     let mut restored =
-        garth::FrozenMessageSubmission::from_signed_request(garth::MessageSubmitRequestBody {
+        garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
             submission: submission.clone(),
         })?;
     ensure!(restored.state() == garth::MessageSubmissionState::Queued);
@@ -1285,7 +1285,7 @@ pub async fn run_local_message_and_account_cursor_recovery_live() -> Result<()> 
         )
         .await?;
     let frozen =
-        garth::FrozenMessageSubmission::from_signed_request(garth::MessageSubmitRequestBody {
+        garth::FrozenMessageSubmission::from_signed_request(garth::FrozenMessageRequest {
             submission: arkret_wire::EventAdmissionSubmission::new(event.clone()),
         })?;
     let commit = submit_frozen_message_with_lost_response_and_native_reopen(
@@ -1808,7 +1808,7 @@ pub async fn original_human_signer_fact(
     client: &TestActorClient,
     event: &Event,
     commit: &StreamCommit,
-) -> Result<arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact> {
+) -> Result<arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact> {
     Ok(original_human_signer_source(client, event, commit).await?.0)
 }
 pub async fn original_human_signer_source(
@@ -1816,14 +1816,14 @@ pub async fn original_human_signer_source(
     event: &Event,
     commit: &StreamCommit,
 ) -> Result<(
-    arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact,
+    arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact,
     arkret_wire::EndpointAuthBundleEntry,
 )> {
-    use arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact;
     use arkret_models_identity::{
         HistoricalSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
         SignerKeysQueryRequestBody,
     };
+    use arkret_models_kernel::authority_commit::AccountDeviceHistoricalSignerFact;
     ensure!(
         commit.producer_signer_fact_digest.is_some(),
         "new ordinary Human acceptance must bind its original signer fact"

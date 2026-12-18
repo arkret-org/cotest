@@ -1088,10 +1088,9 @@ pub fn run_agent_participation_third_party_mention_gate_vector() -> Result<()> {
 }
 
 pub fn run_agent_interaction_mode_vector() -> Result<()> {
-    use arkret_models_collaboration::agent_interaction::agent_interaction_from_verified_exact_read;
-    use arkret_models_collaboration::exact_current_state::{
+    use arkret_models_applet::exact_current_state::{
         ExactCurrentStateReadRequestBody, ExactCurrentStateReadResponseBody,
-        ExactCurrentStateSelector,
+        ExactCurrentStateSelector, agent_interaction_from_verified_exact_read,
     };
     let participation = participation_fixture()?;
     let contract = &participation.interaction_contract;
