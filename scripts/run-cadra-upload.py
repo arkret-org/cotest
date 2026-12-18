@@ -48,6 +48,8 @@ def main() -> int:
         if not shutil.which(tool):
             parser.error(f"{tool} is required")
     env = os.environ.copy()
+    if not env.get("COTEST_MEDIA_SERVER") or (os.name == "nt" and not env.get("COTEST_MEDIA_DISTRO")):
+        parser.error("set COTEST_MEDIA_SERVER and, on Windows, COTEST_MEDIA_DISTRO for the Linux RTC runtime")
     for service in ("COLAND", "COAUTH"):
         name = f"COTEST_{service}_DATABASE_URL"
         url = urlsplit(env.get(name, ""))
@@ -77,11 +79,11 @@ def main() -> int:
                sys.executable, "-B", "scripts/run-native-rust-tests.py", "--native-child",
                str(binaries["COTEST_DRIVER"]),
                "--exact", "independent_cadra_station", "--ignored", "--nocapture"]
-    for phase in ("after", "during"):
+    for phase in ("publish","after","during","late"):
         folder = run / phase
         folder.mkdir()
         (folder / "services").mkdir()
-        env.update(COTEST_REVOKE_DURING=str(int(phase == "during")),
+        env.update(COTEST_CAPTURE_PHASE=phase,
                    COTEST_SERVICE_LOG_DIR=str(folder / "services"),
                    COTEST_ARTIFACT_DIR=str(folder))
         logfile = folder / "station.log"
@@ -91,12 +93,12 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = (b"In-flight revocation refused" if phase == "during"
-                  else b"Independent Ready producer proof verified")
+        marker = {"publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+                  "during": b"In-flight revocation refused", "late": b"Late first Ready refused"}[phase]
         if b"test result: ok. 1 passed" not in evidence or marker not in evidence:
             raise RuntimeError(f"{phase} live Station test did not execute")
         print(phase, hashlib.sha256(evidence).hexdigest(), flush=True)
-    print("Signed test audio, retry, revocations and Ready proof passed. No host submission or SFU capture claimed.")
+    print("Signed test audio, retry, revocations and Ready proof passed. Loopback SFU audio verified.")
     return 0
 
 

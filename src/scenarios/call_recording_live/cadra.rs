@@ -30,11 +30,25 @@ pub async fn run() -> Result<()> {
 
 async fn run_owned() -> Result<()> {
     let binary = std::env::var_os("CADRA_TEST_BINARY").context("Cadra test executable required")?;
+    let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
+    ensure!(matches!(
+        phase.as_str(),
+        "publish" | "after" | "during" | "late"
+    ));
+    let private = tempfile::tempdir_in(std::env::var("COTEST_ARTIFACT_DIR")?)?;
+    let inbox = private.path().join("inbox");
+    std::fs::create_dir(&inbox)?;
+    let governor_policy = private.path().join("governor.json");
+    let host_policy = private.path().join("host.json");
     let deployment = actual_agent_deployment_configured(
         "cadra-upload",
         false,
         None,
         &[
+            (
+                "COLAND_CAPTURE_HOST_POLICY".into(),
+                governor_policy.to_string_lossy().into_owned(),
+            ),
             ("COLAND_CAPTURE_BLOB_UPLOAD".into(), "true".into()),
             (
                 "COLAND_DID_RESOLVER_ALLOW_METHODS".into(),
@@ -71,6 +85,19 @@ async fn run_owned() -> Result<()> {
     .parse()?;
     eprintln!("Station capture enabled, issuer login and closed realm accepted");
     let (cert, tls_key) = station.native_test_tls_identity_paths()?;
+    let host = ArkretServer::spawn_with_env(
+        "capture-host",
+        &[
+            ("COLAND_DID_RESOLVER_ALLOW_METHODS", "webvh,web"),
+            ("COLAND_CAPTURE_HOST_POLICY", host_policy.to_str().unwrap()),
+            ("COLAND_CAPTURE_HOST_INBOX", inbox.to_str().unwrap()),
+            (
+                "COLAND_FEDERATION_PEERS",
+                station.base_url().as_str().trim_end_matches('/'),
+            ),
+        ],
+    )
+    .await?;
     let mut port = crate::harness::reserve_port()?;
     let address = format!("127.0.0.1:{}", port.port());
     let did = arkret_wire::Did::new(format!("did:web:127.0.0.1%3A{}", port.port()))?;
@@ -85,7 +112,7 @@ async fn run_owned() -> Result<()> {
         ))
         .try_bind()
         .await?;
-    let during = std::env::var("COTEST_REVOKE_DURING").as_deref() == Ok("1");
+    let during = phase == "during";
     let mut child = Command::new(binary)
         .env_clear()
         .env(
@@ -285,6 +312,53 @@ async fn run_owned() -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
+    let track = if phase == "publish" {
+        let mut cmd = if cfg!(windows) {
+            let mut wsl = Command::new("wsl.exe");
+            wsl.args([
+                "-d",
+                &std::env::var("COTEST_MEDIA_DISTRO")?,
+                "--exec",
+                "python3",
+            ]);
+            wsl
+        } else {
+            Command::new("python3")
+        };
+        cmd.args([
+            "-I",
+            "-B",
+            "-c",
+            include_str!("../../../scripts/cadra-audio-track.py"),
+        ])
+        .arg(std::env::var("COTEST_MEDIA_SERVER")?);
+        if let Ok(packages) = std::env::var("COTEST_MEDIA_PACKAGES") {
+            cmd.arg(packages);
+        }
+        let mut peer = cmd
+            .env_remove("COTEST_COLAND_DATABASE_URL")
+            .env_remove("COTEST_COAUTH_DATABASE_URL")
+            .stderr(Stdio::inherit())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let mut stdout = BufReader::new(peer.stdout.take().context("track output")?);
+        loop {
+            let mut line = String::new();
+            ensure!(
+                stdout.read_line(&mut line)? != 0,
+                "LiveKit runtime unavailable"
+            );
+            if line.trim() == "ARMED" {
+                break;
+            }
+        }
+        peer.stdout = Some(stdout.into_inner());
+        Some(peer)
+    } else {
+        None
+    };
+
     let start = submit(&member, &start_event).await?;
     let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
     let bound = arkret::call_recording::BoundRecordingSource::bind(
@@ -310,23 +384,63 @@ async fn run_owned() -> Result<()> {
             digest_suite: arkret_canonical::DigestSuite::Sha256,
         },
     )?;
-    // Deterministic source signal, encoded to Ogg entirely in memory.
-    let audio = Command::new("ffmpeg")
-        .args([
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "sine=frequency=440:duration=0.25:sample_rate=48000",
-            "-c:a",
-            "libopus",
-            "-f",
-            "ogg",
-            "pipe:1",
-        ])
-        .output()?;
+    let audio = if let Some(mut peer) = track {
+        writeln!(peer.stdin.take().context("track input")?, "start")?;
+        let result = peer.wait_with_output()?;
+        ensure!(result.status.success(), "LiveKit subscriber failed");
+        let data = std::str::from_utf8(&result.stdout)?
+            .lines()
+            .find_map(|line| line.strip_prefix("PCM="))
+            .context("missing subscriber audio")?;
+        let samples = arkret::base64url_decode(data.as_bytes())?;
+        ensure!(samples.len() == 24000);
+        eprintln!("LiveKit subscriber captured 12000 samples of the selected audio track");
+        let mut encoder = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "s16le",
+                "-ar",
+                "48000",
+                "-ac",
+                "1",
+                "-i",
+                "pipe:0",
+                "-c:a",
+                "libopus",
+                "-f",
+                "ogg",
+                "pipe:1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        encoder
+            .stdin
+            .take()
+            .context("encoder input")?
+            .write_all(&samples)?;
+        encoder.wait_with_output()?
+    } else {
+        Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.25:sample_rate=48000",
+                "-c:a",
+                "libopus",
+                "-f",
+                "ogg",
+                "pipe:1",
+            ])
+            .output()?
+    };
     ensure!(audio.status.success() && audio.stdout.starts_with(b"OggS"));
     let context = CallRecordingEncryptionContext {
         scope_ref: start.event.scope_ref.clone(),
@@ -384,7 +498,8 @@ async fn run_owned() -> Result<()> {
     writeln!(pipe, "{}", json!(stop))?;
     let db_check = db.clone();
     let event_id = start.event.event_id.to_string();
-    let mut private_path=None;
+    let mut private_path = None;
+    let mut held = None;
     if during {
         receive("CADRA_PARTIAL")?;
         tokio::task::spawn_blocking(move || -> Result<()> {
@@ -441,20 +556,109 @@ async fn run_owned() -> Result<()> {
         use arkret_models_collaboration::authority_commit::{
             PeerAuthorityForwardEventRequestBody, PeerAuthoritySubmitRequestBody,
         };
-        let frame=PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
+        let frame = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(
             PeerAuthorityForwardEventRequestBody::new(
-                arkret_wire::EventAdmissionSubmission::new(event.clone()),None,None,None,vec![]
-            )?
+                arkret_wire::EventAdmissionSubmission::new(event.clone()),
+                None,
+                None,
+                None,
+                vec![],
+            )?,
         );
-        let bytes=arkret_canonical::canonical_json_bytes(&frame)?;
-        let restored:PeerAuthoritySubmitRequestBody=serde_json::from_slice(&bytes)?;
-        ensure!(bytes==arkret_canonical::canonical_json_bytes(&restored)?);
-        let path=format!("/_arkret/self/blobs/{expected_blob}");
-        let read=member.client.get(&path).send().await?;
-        ensure!(read.status()==reqwest::StatusCode::NOT_FOUND,"pending capture read returned {}",read.status());
-        private_path=Some(path);
+        let bytes = arkret_canonical::canonical_json_bytes(&frame)?;
+        let restored: PeerAuthoritySubmitRequestBody = serde_json::from_slice(&bytes)?;
+        ensure!(bytes == arkret_canonical::canonical_json_bytes(&restored)?);
+        let path = format!("/_arkret/self/blobs/{expected_blob}");
+        let read = member.client.get(&path).send().await?;
+        ensure!(
+            read.status() == reqwest::StatusCode::NOT_FOUND,
+            "pending capture read returned {}",
+            read.status()
+        );
+        private_path = Some(path);
         drop(signed);
-        eprintln!("Independent Ready producer proof verified, no host submission");
+        eprintln!("Independent Ready producer proof verified");
+        let policy = serde_json::to_vec(
+            &json!({"host":host.service_id(),"governor":station.service_id(),"producer":source,"realm":realm,"expires_at":chrono::Utc::now()+chrono::Duration::minutes(10)}),
+        )?;
+        std::fs::write(&host_policy, &policy)?;
+        if phase == "publish" {
+            ensure!(forward(&inbox, &event, false).await?.is_none());
+            eprintln!("Unassigned hosting Station refused by governor");
+        }
+        std::fs::write(&governor_policy, &policy)?;
+        if phase == "publish" || phase == "late" {
+            writeln!(pipe, "complete")?;
+            drop(pipe);
+            ensure!(child.wait()?.success());
+            if phase == "late" {
+                let limit = stop.commit.committed_at + chrono::Duration::seconds(120);
+                if let Ok(wait) = (limit - chrono::Utc::now()).to_std() {
+                    tokio::time::sleep(wait).await;
+                }
+                ensure!(chrono::Utc::now() >= limit);
+                ensure!(forward(&inbox, &event, false).await?.is_none());
+                ensure!(
+                    member
+                        .client
+                        .get(private_path.as_ref().unwrap())
+                        .send()
+                        .await?
+                        .status()
+                        == reqwest::StatusCode::NOT_FOUND
+                );
+                eprintln!("Late first Ready refused and Blob private");
+            } else {
+                let commit = forward(&inbox, &event, true)
+                    .await?
+                    .context("Ready not accepted")?;
+                let retry = forward(&inbox, &event, true)
+                    .await?
+                    .context("Ready replay failed")?;
+                ensure!(commit == retry && commit.event_ref == event.event_id);
+                let original = mls::accepted_full_view(&member.client, &event.event_id).await?;
+                ensure!(original.event == event && original.commit == commit);
+                eprintln!("Governor accepted original Ready and recovered identical Commit");
+                let fetched = member
+                    .client
+                    .get(private_path.as_ref().unwrap())
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .bytes()
+                    .await?;
+                let opened = playback(
+                    &member,
+                    &group,
+                    [&start, &stop, &original],
+                    &context,
+                    &fetched,
+                )
+                .await?;
+                ensure!(opened.as_slice() == audio.stdout);
+                ensure!(
+                    commit.committed_at < stop.commit.committed_at + chrono::Duration::seconds(120)
+                );
+                eprintln!("Authorized recording decrypted and matched source bytes");
+                std::fs::remove_file(&governor_policy)?;
+                ensure!(forward(&inbox, &event, false).await?.is_none());
+                std::fs::write(&governor_policy, &policy)?;
+                let limit = stop.commit.committed_at + chrono::Duration::seconds(120);
+                if let Ok(wait) = (limit - chrono::Utc::now()).to_std() {
+                    tokio::time::sleep(wait).await;
+                }
+                ensure!(chrono::Utc::now() >= limit);
+                let recovered = forward(&inbox, &event, true)
+                    .await?
+                    .context("lost receipt after deadline")?;
+                ensure!(recovered == commit);
+                eprintln!("Exact Ready recovered after deadline, host revocation blocked recovery");
+            }
+            audit(&db, &event, phase == "publish").await?;
+            origin.abort();
+            return Ok(());
+        }
+        held = Some(event);
     }
     let revoke = owner_event(
         &member,
@@ -464,10 +668,21 @@ async fn run_owned() -> Result<()> {
     )
     .await?;
     verify_owned_originals(&member, &[&revoke]).await?;
-    if let Some(path)=private_path{
-        let read=member.client.get(&path).send().await?;
-        ensure!(read.status()==reqwest::StatusCode::NOT_FOUND,"revoked capture read returned {}",read.status());
-        eprintln!("Pending and revoked reads withheld, original Ready preserved in typed forward request");
+    if let Some(event) = held {
+        ensure!(forward(&inbox, &event, false).await?.is_none());
+        audit(&db, &event, false).await?;
+        eprintln!("Governor refused pre-signed Ready after revocation");
+    }
+    if let Some(path) = private_path {
+        let read = member.client.get(&path).send().await?;
+        ensure!(
+            read.status() == reqwest::StatusCode::NOT_FOUND,
+            "revoked capture read returned {}",
+            read.status()
+        );
+        eprintln!(
+            "Pending and revoked reads withheld, original Ready preserved in typed forward request"
+        );
     }
     if during {
         writeln!(pipe, "revoked")?;
@@ -501,4 +716,187 @@ async fn run_owned() -> Result<()> {
     eprintln!("Call MLS current withheld after leave");
     origin.abort();
     Ok(())
+}
+
+async fn forward(
+    inbox: &std::path::Path,
+    event: &Event,
+    expect_accept: bool,
+) -> Result<Option<arkret_wire::StreamCommit>> {
+    use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
+    let input = inbox.join("ready.json");
+    let output = inbox.join("result.json");
+    let staging = inbox.join("ready.tmp");
+    std::fs::write(&staging, arkret_canonical::canonical_json_bytes(event)?)?;
+    std::fs::rename(staging, &input)?;
+    for _ in 0..900 {
+        if output.is_file() {
+            let result: Value = serde_json::from_slice(&std::fs::read(&output)?)?;
+            std::fs::remove_file(&input)?;
+            std::fs::remove_file(&output)?;
+            ensure!(
+                result["event_id"] == json!(event.event_id),
+                "host did not forward: {result}"
+            );
+            let status = result["status"].as_u64().context("missing status")?;
+            let answer = result["response"].clone();
+            if let Ok(PeerAuthoritySubmitResponseBody::AuthorityForward(outcome)) =
+                serde_json::from_value(answer.clone())
+            {
+                outcome.response_body.validate_shape()?;
+                let arkret_models_collaboration::authority_commit::ForwardedAuthorityResponseBody::Ordinary(reply)=outcome.response_body else {anyhow::bail!("wrong Ready outcome family")};
+                match reply {
+                    arkret_wire::AuthoritySubmitResponseBody::Accepted { commit, .. } => {
+                        ensure!(expect_accept && status == 200);
+                        return Ok(Some(commit));
+                    }
+                    arkret_wire::AuthoritySubmitResponseBody::Rejected { reason_code, .. } => {
+                        eprintln!("Ready rejected {reason_code}");
+                        ensure!(!expect_accept);
+                        return Ok(None);
+                    }
+                }
+            }
+            eprintln!(
+                "Station response {status} code={} detail={}",
+                answer["code"], answer["detail"]
+            );
+            ensure!(
+                !expect_accept && matches!(status, 403 | 409),
+                "unexpected Ready response {status}"
+            );
+            return Ok(None);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    anyhow::bail!("host did not finish forwarding")
+}
+
+async fn playback(
+    member: &Member,
+    group: &ArkretMlsGroup,
+    history: [&CommittedEventFullView; 3],
+    context: &CallRecordingEncryptionContext,
+    ciphertext: &[u8],
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    use arkret_models_collaboration::authority_commit::{
+        CallServiceHistoricalSignerFact, CallServiceHistoricalSignerFactKind,
+    };
+    use arkret_models_identity::signer_key_operations::{
+        HistoricalSignerKeyQuerySender, SignerKeyQuerySelector, SignerKeyResolution,
+        SignerKeysQueryRequestBody,
+    };
+    use arkret_signatures::PublicKeyMaterial;
+    let originals = &history;
+    let mut entropy = [0; 32];
+    getrandom::fill(&mut entropy)?;
+    let request = arkret_wire::RealmAuthorityBundleRequestBody {
+        realm_id: originals
+            .first()
+            .context("originals absent")?
+            .commit
+            .require_realm_id()?
+            .clone(),
+        nonce: Base64UrlString::new(arkret_canonical::base64url_encode(entropy))
+            .map_err(anyhow::Error::msg)?,
+    };
+    let http = member.client.sdk();
+    let bundle = http.realm_authority_bundle(&request).await?;
+    let commits: Vec<_> = originals.iter().map(|full| &full.commit).collect();
+    let keys = garth::fetch_historical_station_keys_for_commits(&http, &bundle, &commits)
+        .await
+        .context("resolve the original Station receipts at their signing coordinates")?;
+    let authority = arkret_identity::verify_realm_authority_bundle(
+        &bundle,
+        &arkret_identity::RealmAuthorityFreshness::new(chrono::Utc::now(), request.nonce),
+        &keys,
+    )?;
+
+    for original in history {
+        VerifiedStreamCommit::verify(original.commit.clone(), &authority, &keys)?;
+    }
+    let ready = history[2];
+    let event = &ready.event;
+    let proof = event
+        .producer_proof
+        .as_ref()
+        .context("missing Ready proof")?;
+    let actor = event.actual_signer().clone();
+    let reference = arkret_wire::CommittedEventRef {
+        event_id: event.event_id.clone(),
+        commit_id: ready.commit.commit_id.clone(),
+        stream_ref: ready.commit.stream_ref.clone(),
+        stream_position: ready.commit.stream_position,
+    };
+    let target =
+        arkret_models_identity::HistoricalTargetRef::for_stream(&reference, &event.stream_ref()?)?;
+    let request = SignerKeysQueryRequestBody {
+        known_endpoint_bundle_ids: vec![],
+        request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
+            "ak:request:",
+        ))
+        .map_err(anyhow::Error::msg)?,
+        stream_ref: ready.commit.stream_ref.clone(),
+        recipient_account_id: member.actor.as_account_id().cloned(),
+        recipient_actor_id: None,
+        queries: vec![SignerKeyQuerySelector::HistoricalEvent {
+            sender: HistoricalSignerKeyQuerySender::Service {
+                actor: actor.clone(),
+                verification_method: proof.verification_method.clone(),
+                committed_event_ref: target,
+            },
+        }],
+    };
+    let own = http
+        .own_station_result_client()?
+        .context("recipient session")?;
+    let outcome = own.signer_keys_query(&request).await?.into_value()?;
+    outcome.validate_for_request(&request)?;
+    let [
+        SignerKeyResolution::HistoricalCallServiceResolved {
+            key, accepted_at, ..
+        },
+    ] = outcome.resolutions.as_slice()
+    else {
+        anyhow::bail!("missing exact Service signer history");
+    };
+    let fact = CallServiceHistoricalSignerFact {
+        kind: CallServiceHistoricalSignerFactKind::CallService,
+        event_id: event.event_id.clone(),
+        actor,
+        verification_method: proof.verification_method.clone(),
+        key: key.clone(),
+        accepted_at: *accepted_at,
+    };
+    let service = arkret_canonical::base64url_decode(key.public_key_base64url.as_str())?;
+    let key = arkret_mls::derive_rtc_recording_key(group, context)?;
+    let segment = zeroize::Zeroizing::new(<[u8; 32]>::try_from(key.as_slice())?);
+    own.check_session()?;
+    Ok(garth::mls::content_roots::open_service_recording(
+        history,
+        |_| Ok(fact),
+        ciphertext,
+        chrono::Utc::now(),
+        |row| {
+            Ok(PublicKeyMaterial::Ed25519Raw {
+                bytes: if row.commit.commit_id == ready.commit.commit_id {
+                    service.clone()
+                } else {
+                    member.key.verifying_key().to_bytes().to_vec()
+                },
+            })
+        },
+        |_| Ok(segment),
+    )?)
+}
+
+async fn audit(database: &str, event: &Event, accepted: bool) -> Result<()> {
+    let database = database.to_owned();
+    let id = event.event_id.to_string();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut pg=postgres::Client::connect(&database,postgres::NoTls)?;
+        let row=pg.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk WHERE e.envelope->>'event_id'=$1 AND e.state='committed'),(SELECT count(*) FROM capture_blob_commits WHERE charged_bytes=size_bytes AND size_bytes>0),(SELECT count(*) FROM capture_blob_attempts WHERE reserved_bytes<>0)",&[&id])?;
+        ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(i64::from(accepted),1,0),"unexpected Ready count or quota");
+        Ok(())
+    }).await?
 }
