@@ -64,6 +64,7 @@ def main() -> int:
     for service in ("coauth", "coland"):
         path = build(root / service, ["build", "--bin", service], service)
         binaries[service.upper() + "_BIN"] = path
+    binaries["CADRA_WORKER"] = build(root / "cadra", ["build", "--bin", "cadra"], "cadra")
     binaries["CADRA_TEST_BINARY"] = build(
         root / "cadra", ["test", "--lib", "--no-run"], "cadra"
     )
@@ -79,7 +80,20 @@ def main() -> int:
                sys.executable, "-B", "scripts/run-native-rust-tests.py", "--native-child",
                str(binaries["COTEST_DRIVER"]),
                "--exact", "independent_cadra_station", "--ignored", "--nocapture"]
-    for phase in ("publish","after","during","late"):
+    recorder = (root / "cadra/recorder/livekit_audio.py").resolve(strict=True)
+    print("CADRA_RECORDER", hashlib.sha256(recorder.read_bytes()).hexdigest(), flush=True)
+    if os.name == "nt":
+        default = "/mnt/" + recorder.drive[0].lower() + recorder.as_posix()[2:]
+        runtime = env.get("COTEST_MEDIA_RECORDER", default)
+        observed = subprocess.check_output(
+            ["wsl.exe", "-d", env["COTEST_MEDIA_DISTRO"], "--exec", "sha256sum", runtime],
+            text=True).split()[0]
+        if observed != hashlib.sha256(recorder.read_bytes()).hexdigest():
+            raise RuntimeError("WSL recorder differs from Cadra source")
+        env["CADRA_RECORDER"] = runtime
+    else:
+        env["CADRA_RECORDER"] = str(recorder)
+    for phase in ("publish", "lease", "after", "during", "late"):
         folder = run / phase
         folder.mkdir()
         (folder / "services").mkdir()
@@ -93,9 +107,14 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = {"publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+        marker = {"lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
                   "during": b"In-flight revocation refused", "late": b"Late first Ready refused"}[phase]
-        if b"test result: ok. 1 passed" not in evidence or marker not in evidence:
+        markers = [b"test result: ok. 1 passed", marker]
+        if phase == "publish":
+            markers.extend([b"Single-use Cadra worker registered", b"Cadra restarted without keys",
+                            b"Terminal history and decoded 12000", b"Terminal session loss denied",
+                            b"Exact Ready recovered after deadline"])
+        if any(expected not in evidence for expected in markers):
             raise RuntimeError(f"{phase} live Station test did not execute")
         print(phase, hashlib.sha256(evidence).hexdigest(), flush=True)
     print("Signed test audio, retry, revocations and Ready proof passed. Loopback SFU audio verified.")

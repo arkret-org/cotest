@@ -33,7 +33,7 @@ async fn run_owned() -> Result<()> {
     let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
     ensure!(matches!(
         phase.as_str(),
-        "publish" | "after" | "during" | "late"
+        "publish" | "after" | "during" | "late" | "lease"
     ));
     let private = tempfile::tempdir_in(std::env::var("COTEST_ARTIFACT_DIR")?)?;
     let inbox = private.path().join("inbox");
@@ -113,30 +113,52 @@ async fn run_owned() -> Result<()> {
         .try_bind()
         .await?;
     let during = phase == "during";
-    let mut child = Command::new(binary)
-        .env_clear()
-        .env(
-            "CADRA_TEST_SEGMENT",
-            if during { "during" } else { "after" },
-        )
+    let outbox = private.path().canonicalize()?.join("cadra-outbox");
+    std::fs::create_dir(&outbox)?;
+    let product = matches!(phase.as_str(), "publish" | "late" | "lease");
+    let mut command = if product {
+        let mut cmd =
+            Command::new(std::env::var_os("CADRA_WORKER").context("Cadra worker required")?);
+        cmd.env_clear()
+            .env("CADRA_STATION", station.base_url().as_str())
+            .env("CADRA_DESTINATION", station.service_id().as_str())
+            .env("CADRA_DOMAIN", station.trust_domain().as_str())
+            .env("CADRA_DID", did.as_str())
+            .env("CADRA_FOCUS", "recording-focus")
+            .env("CADRA_OUTBOX", &outbox)
+            .env(
+                "CADRA_TRUST_ROOT",
+                station.tls_ca_path().context("worker CA")?,
+            );
+        cmd
+    } else {
+        let mut cmd = Command::new(binary);
+        cmd.env_clear()
+            .env(
+                "CADRA_TEST_SEGMENT",
+                if during { "during" } else { "after" },
+            )
+            .env(
+                "SSL_CERT_FILE",
+                station.tls_ca_path().context("no scoped TLS root")?,
+            )
+            .env("CADRA_TEST_STATION", station.base_url().as_str())
+            .env("CADRA_TEST_DESTINATION", station.service_id().as_str())
+            .env("CADRA_TEST_DOMAIN", station.trust_domain().as_str())
+            .env("CADRA_TEST_DID", did.as_str())
+            .args([
+                "--ignored",
+                "--exact",
+                "delivery::tests::independent_coland_peer",
+                "--nocapture",
+            ]);
+        cmd
+    };
+    let mut child = command
         .env(
             "SystemRoot",
             std::env::var_os("SystemRoot").unwrap_or_default(),
         )
-        .env(
-            "SSL_CERT_FILE",
-            station.tls_ca_path().context("no scoped TLS root")?,
-        )
-        .env("CADRA_TEST_STATION", station.base_url().as_str())
-        .env("CADRA_TEST_DESTINATION", station.service_id().as_str())
-        .env("CADRA_TEST_DOMAIN", station.trust_domain().as_str())
-        .env("CADRA_TEST_DID", did.as_str())
-        .args([
-            "--ignored",
-            "--exact",
-            "delivery::tests::independent_coland_peer",
-            "--nocapture",
-        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -185,12 +207,16 @@ async fn run_owned() -> Result<()> {
         let mut pg=postgres::Client::connect(&database,postgres::NoTls)?;
         let row=pg.query_one("SELECT (SELECT count(*) FROM federation_signature_nonces WHERE source_service_id=$1),
             (SELECT count(*) FROM capture_blob_attempts),(SELECT count(*) FROM capture_blob_commits)",&[&source_text])?;
-        ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(2,0,0),"unexpected nonce or upload state");
+        ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(if product {0} else {2},0,0),"unexpected nonce or upload state");
         Ok(())
     }).await??;
-    eprintln!(
-        "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
-    );
+    if product {
+        eprintln!("Single-use Cadra worker registered, no prior storage");
+    } else {
+        eprintln!(
+            "Independent Cadra signed twice, exact transport replay refused, no unauthorized storage"
+        );
+    }
     let visible = PlaintextVisibleServicesPayload::new(vec![PlaintextVisibleService::new(
         source.clone(),
         "media",
@@ -312,7 +338,7 @@ async fn run_owned() -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
-    let track = if phase == "publish" {
+    let track = if matches!(phase.as_str(), "publish" | "lease") {
         let mut cmd = if cfg!(windows) {
             let mut wsl = Command::new("wsl.exe");
             wsl.args([
@@ -332,9 +358,8 @@ async fn run_owned() -> Result<()> {
             include_str!("../../../scripts/cadra-audio-track.py"),
         ])
         .arg(std::env::var("COTEST_MEDIA_SERVER")?);
-        if let Ok(packages) = std::env::var("COTEST_MEDIA_PACKAGES") {
-            cmd.arg(packages);
-        }
+        cmd.arg(std::env::var("COTEST_MEDIA_PACKAGES").unwrap_or_default())
+            .arg(std::env::var("CADRA_RECORDER")?);
         let mut peer = cmd
             .env_remove("COTEST_COLAND_DATABASE_URL")
             .env_remove("COTEST_COAUTH_DATABASE_URL")
@@ -384,16 +409,133 @@ async fn run_owned() -> Result<()> {
             digest_suite: arkret_canonical::DigestSuite::Sha256,
         },
     )?;
+    let context = CallRecordingEncryptionContext {
+        scope_ref: start.event.scope_ref.clone(),
+        call_id: call.clone(),
+        recording_id: start_payload.recording_id.clone(),
+        recording_start_event_id: start.event.event_id.clone(),
+        origin: CaptureOrigin::MediaService {
+            focus_id: "recording-focus".into(),
+            media_service_id: source.clone(),
+        },
+    };
+    let deadline = start.commit.committed_at + chrono::Duration::seconds(30);
+    let stream = arkret_wire::StreamRef::Realm {
+        realm_id: realm.clone(),
+    };
+    let fresh = own.snapshot_head(&stream).await?;
+    let snapshot = fresh.value()?;
+    snapshot.require_full_recovery()?;
+    ensure!(
+        snapshot
+            .visible_stream_heads
+            .iter()
+            .any(|h| h.stream_ref == stream && h.commit_id == start.commit.commit_id),
+        "Start no longer at the isolated Realm head"
+    );
+    ensure!(mls_current(snapshot, &scope)? == value);
+    for selector in [
+        CurrentSelector::CallRecordingState {
+            call_id: call.clone(),
+            recording_id: start_payload.recording_id.clone(),
+        },
+        CurrentSelector::CallRecordingArtifact {
+            call_id: call.clone(),
+            recording_id: start_payload.recording_id.clone(),
+        },
+    ] {
+        ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
+    }
     let audio = if let Some(mut peer) = track {
-        writeln!(peer.stdin.take().context("track input")?, "start")?;
-        let result = peer.wait_with_output()?;
-        ensure!(result.status.success(), "LiveKit subscriber failed");
-        let data = std::str::from_utf8(&result.stdout)?
-            .lines()
-            .find_map(|line| line.strip_prefix("PCM="))
+        let mut control = peer.stdin.take().context("recorder control")?;
+        let mut frames = BufReader::new(peer.stdout.take().context("recorder output")?);
+        writeln!(
+            control,
+            "{}",
+            json!([
+                start.commit.commit_id,
+                start.event.event_id,
+                source,
+                deadline.timestamp()
+            ])
+        )?;
+        let mut seq = 0;
+        let mut revoked = false;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            ensure!(frames.read_line(&mut line)? > 0, "recorder disconnected");
+            if line.starts_with("PCM=") || line.trim() == "DENIED" {
+                break;
+            }
+            let Some(request) = line.strip_prefix("CHECK ") else {
+                continue;
+            };
+            let (number, count) = request
+                .trim()
+                .split_once(' ')
+                .context("malformed recorder gate")?;
+            ensure!(!revoked && number.parse::<usize>()? == seq && seq <= 128);
+            let samples = count.parse::<usize>()?;
+            ensure!(samples <= 12000);
+            if phase == "lease" && samples > 0 {
+                let revoked_grant = owner_event(
+                    &member,
+                    &realm,
+                    EventKind::CapabilityRevoke,
+                    json!({"grant_id":initiator,"expected_commit_id":grant.commit.commit_id}),
+                )
+                .await?;
+                verify_owned_originals(&member, &[&revoked_grant]).await?;
+                revoked = true;
+            }
+            let live = own.snapshot_head(&stream).await?;
+            let active = live
+                .value()?
+                .visible_stream_heads
+                .iter()
+                .any(|h| h.stream_ref == stream && h.commit_id == start.commit.commit_id);
+            if revoked {
+                ensure!(!active);
+                writeln!(control, "deny")?;
+            } else {
+                ensure!(
+                    active
+                        && mls_current(live.value()?, &scope)? == value
+                        && chrono::Utc::now() < deadline
+                );
+                writeln!(control, "allow {seq}")?;
+            }
+            seq += 1;
+        }
+        drop(control);
+        ensure!(peer.wait()?.success());
+        if phase == "lease" {
+            ensure!(revoked && line.trim() == "DENIED");
+            writeln!(pipe, "abort")?;
+            ensure!(child.wait()?.success());
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let mut pg=postgres::Client::connect(&db,postgres::NoTls)?;
+                let row=pg.query_one("SELECT (SELECT count(*) FROM capture_blob_commits),(SELECT count(*) FROM capture_blob_attempts WHERE reserved_bytes<>0),(SELECT count(*) FROM blobs WHERE capture_bytes IS NOT NULL)",&[])?;
+                ensure!((row.get::<_,i64>(0),row.get::<_,i64>(1),row.get::<_,i64>(2))==(0,0,0));
+                Ok(())
+            }).await??;
+            origin.abort();
+            eprintln!("Revoked recorder released no samples, reservation or Blob");
+            return Ok(());
+        }
+        ensure!(!revoked && seq >= 3);
+        let data = line
+            .trim()
+            .strip_prefix("PCM=")
             .context("missing subscriber audio")?;
         let samples = arkret::base64url_decode(data.as_bytes())?;
-        ensure!(samples.len() == 24000);
+        ensure!(
+            samples.len() == 24000
+                && samples
+                    .chunks_exact(2)
+                    .any(|v| i16::from_le_bytes([v[0], v[1]]) > 500)
+        );
         eprintln!("LiveKit subscriber captured 12000 samples of the selected audio track");
         let mut encoder = Command::new("ffmpeg")
             .args([
@@ -442,50 +584,17 @@ async fn run_owned() -> Result<()> {
             .output()?
     };
     ensure!(audio.status.success() && audio.stdout.starts_with(b"OggS"));
-    let context = CallRecordingEncryptionContext {
-        scope_ref: start.event.scope_ref.clone(),
-        call_id: call.clone(),
-        recording_id: start_payload.recording_id.clone(),
-        recording_start_event_id: start.event.event_id.clone(),
-        origin: CaptureOrigin::MediaService {
-            focus_id: "recording-focus".into(),
-            media_service_id: source.clone(),
-        },
-    };
-    let deadline = start.commit.committed_at + chrono::Duration::seconds(30);
-    let stream = arkret_wire::StreamRef::Realm {
-        realm_id: realm.clone(),
-    };
-    let fresh = own.snapshot_head(&stream).await?;
-    let snapshot = fresh.value()?;
-    snapshot.require_full_recovery()?;
-    ensure!(
-        snapshot
-            .visible_stream_heads
-            .iter()
-            .any(|h| h.stream_ref == stream && h.commit_id == start.commit.commit_id),
-        "Start no longer at the isolated Realm head"
-    );
-    ensure!(mls_current(snapshot, &scope)? == value);
-    for selector in [
-        CurrentSelector::CallRecordingState {
-            call_id: call.clone(),
-            recording_id: start_payload.recording_id.clone(),
-        },
-        CurrentSelector::CallRecordingArtifact {
-            call_id: call.clone(),
-            recording_id: start_payload.recording_id.clone(),
-        },
-    ] {
-        ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
-    }
     {
         let secret = arkret_mls::derive_rtc_recording_key(&group, &context)?;
         ensure!(secret.len() == 32 && chrono::Utc::now() < deadline);
         writeln!(
             pipe,
             "{}",
-            json!([start, context, deadline, audio.stdout.len()])
+            if product {
+                json!([start, context, deadline, audio.stdout.len(), 250])
+            } else {
+                json!([start, context, deadline, audio.stdout.len()])
+            }
         )?;
         pipe.write_all(&secret)?;
         pipe.write_all(&audio.stdout)?;
@@ -515,6 +624,18 @@ async fn run_owned() -> Result<()> {
         eprintln!("Station reserved bytes before revocation");
     } else {
         let blob = receive("CADRA_RECEIPT=")?;
+        if product {
+            let fresh = own.snapshot_head(&stream).await?;
+            ensure!(
+                fresh
+                    .value()?
+                    .visible_stream_heads
+                    .iter()
+                    .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
+            );
+            writeln!(pipe, "{}", json!([stop.commit.commit_id, true]))?;
+            ensure!(receive("CADRA_RECEIPT=")? == blob);
+        }
         eprintln!("Station accepted signed upload and re-signed retry {blob}");
         let expected_blob = blob.clone();
         let id = start.event.event_id.to_string();
@@ -531,8 +652,29 @@ async fn run_owned() -> Result<()> {
                 .iter()
                 .any(|h| h.stream_ref == stream && h.commit_id == stop.commit.commit_id)
         );
-        writeln!(pipe, "{}", json!(stop.commit.commit_id))?;
+        writeln!(
+            pipe,
+            "{}",
+            if product {
+                json!([stop.commit.commit_id, false])
+            } else {
+                json!(stop.commit.commit_id)
+            }
+        )?;
+        let handle = if product {
+            Some(receive("CADRA_HANDLE=")?)
+        } else {
+            None
+        };
         let event: Event = serde_json::from_str(&receive("CADRA_READY=")?)?;
+        if let Some(handle) = &handle {
+            ensure!(
+                handle
+                    == &arkret_canonical::canonical::sha256_hex(
+                        arkret_canonical::canonical_json_bytes(&event)?
+                    )
+            );
+        }
         let signed = VerifiedProducerEvent::verify(
             event.clone(),
             &ProducerVerificationContext {
@@ -636,6 +778,113 @@ async fn run_owned() -> Result<()> {
                 )
                 .await?;
                 ensure!(opened.as_slice() == audio.stdout);
+                let view = own.snapshot_head(&stream).await?;
+                let (_, pages) = garth::history_recovery::replay_with_admitted_replica(
+                    &own,
+                    &stream,
+                    &view,
+                    None,
+                    garth::own_station_results::OwnStationReplica::for_stream(stream.clone()),
+                )
+                .await
+                .context("terminal history scan")?;
+                use arkret_models_crypto::{
+                    CallCaptureSegmentDek, CallCaptureSegmentKey, CallCaptureSegmentKeyKind,
+                };
+                let segment = arkret_mls::derive_rtc_recording_key(&group, &context)?;
+                let store = garth::MemorySecureKeyStore::default();
+                let endpoint = arkret_wire::EndpointId::Device {
+                    device_id: member.device.clone(),
+                };
+                let coordinates = {
+                    let entry = CallCaptureSegmentKey {
+                        item_kind: CallCaptureSegmentKeyKind::CallCaptureSegmentKey,
+                        realm_id: realm.clone(),
+                        call_id: call.clone(),
+                        recording_id: start_payload.recording_id.clone(),
+                        capture_kind: start_payload.capture_kind,
+                        start_event_ref: start.event.event_id.clone(),
+                        call_group_state_ref: start_payload
+                            .capture_metadata
+                            .key_ref
+                            .as_ref()
+                            .context("missing start key")?
+                            .group_state_ref
+                            .clone(),
+                        sealed_dek_base64url: CallCaptureSegmentDek::new(<[u8; 32]>::try_from(
+                            segment.as_slice(),
+                        )?),
+                    };
+                    let vault = garth::mls::content_roots::ContentRootVault::new(
+                        &store,
+                        &member.actor,
+                        &endpoint,
+                    );
+                    vault.retain_capture_segment(&entry).await?;
+                    entry.coordinates()
+                };
+                drop(segment);
+                let vault = garth::mls::content_roots::ContentRootVault::new(
+                    &store,
+                    &member.actor,
+                    &endpoint,
+                );
+                let recovered = vault
+                    .capture_segment(&coordinates)
+                    .await?
+                    .context("missing restored key")?;
+                let denied = garth::mls::content_roots::open_disclosed_service_recording(
+                    &pages,
+                    [&start, &stop, &original],
+                    &fetched,
+                    chrono::Utc::now(),
+                    || Err(garth::Error::Protocol("inactive playback session".into())),
+                );
+                ensure!(
+                    matches!(denied,Err(garth::Error::Protocol(reason)) if reason=="inactive playback session")
+                );
+                eprintln!("Terminal session loss denied playback despite retained segment");
+                let played = garth::mls::content_roots::open_disclosed_service_recording(
+                    &pages,
+                    [&start, &stop, &original],
+                    &fetched,
+                    chrono::Utc::now(),
+                    || {
+                        own.check_session()?;
+                        Ok(zeroize::Zeroizing::new(
+                            *recovered.sealed_dek_base64url.expose(),
+                        ))
+                    },
+                )?;
+                ensure!(played.as_slice() == audio.stdout);
+                let mut decoder = Command::new("ffmpeg")
+                    .args([
+                        "-nostdin",
+                        "-loglevel",
+                        "error",
+                        "-f",
+                        "ogg",
+                        "-i",
+                        "pipe:0",
+                        "-f",
+                        "s16le",
+                        "-ar",
+                        "48000",
+                        "-ac",
+                        "1",
+                        "pipe:1",
+                    ])
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()?;
+                decoder
+                    .stdin
+                    .take()
+                    .context("playback decoder")?
+                    .write_all(&played)?;
+                let decoded = decoder.wait_with_output()?;
+                ensure!(decoded.status.success() && decoded.stdout.len() == 24000);
+                eprintln!("Terminal history and decoded 12000 playback samples verified");
                 ensure!(
                     commit.committed_at < stop.commit.committed_at + chrono::Duration::seconds(120)
                 );
@@ -648,7 +897,33 @@ async fn run_owned() -> Result<()> {
                     tokio::time::sleep(wait).await;
                 }
                 ensure!(chrono::Utc::now() >= limit);
-                let recovered = forward(&inbox, &event, true)
+                let handle = handle.context("no restart handle")?;
+                let restore = |digest: &str| -> Result<std::process::Output> {
+                    Ok(
+                        Command::new(std::env::var_os("CADRA_WORKER").context("worker")?)
+                            .env_clear()
+                            .env(
+                                "SystemRoot",
+                                std::env::var_os("SystemRoot").unwrap_or_default(),
+                            )
+                            .env("CADRA_OUTBOX", &outbox)
+                            .arg(digest)
+                            .output()?,
+                    )
+                };
+                let missing = restore(&"0".repeat(64))?;
+                ensure!(!missing.status.success() && missing.stdout.is_empty());
+                let restarted = restore(&handle)?;
+                ensure!(restarted.status.success());
+                let replayed: Event = serde_json::from_str(
+                    std::str::from_utf8(&restarted.stdout)?
+                        .trim()
+                        .strip_prefix("CADRA_READY=")
+                        .context("no restart event")?,
+                )?;
+                ensure!(replayed == event);
+                eprintln!("Cadra restarted without keys and restored exact signed Ready");
+                let recovered = forward(&inbox, &replayed, true)
                     .await?
                     .context("lost receipt after deadline")?;
                 ensure!(recovered == commit);
