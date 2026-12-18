@@ -55,7 +55,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
                 "call_id": "not-a-call-id",
                 "actor_id": account_actor(&alice, &alice_core)?,
                 "device_id": alice.device_id.as_str(),
-                "mode": "p2p"
+                "call_topology_kind": "p2p"
             }))),
         StatusCode::BAD_REQUEST,
         "param_invalid",

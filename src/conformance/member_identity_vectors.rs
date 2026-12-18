@@ -32,8 +32,8 @@ use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
 use arkret_models_identity::{
     DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
-    MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentitySignatureAlgorithm,
-    MemberIdentityUpdatePayload, effective_identity_events, member_identity_effective_set_digest,
+    MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload,
+    effective_identity_events, member_identity_effective_set_digest,
 };
 use arkret_wire::{AccountId, ActorId};
 use serde_json::{Value, json};
@@ -107,16 +107,9 @@ fn pinned_asserted_at() -> Timestamp {
         .expect("pinned timestamp is valid")
 }
 
-fn zero_hash() -> Result<Hash> {
-    Hash::new("sha256:0000000000000000000000000000000000000000000000000000000000000000")
-        .map_err(|e| anyhow!("invalid pinned hash: {e}"))
-}
-
 fn sample_proof(signature: &str) -> Result<MemberIdentityProof> {
     Ok(MemberIdentityProof {
         verification_method: crate::fixture_did_url("did:web:alice.acme.example#key-1"),
-        signature_algorithm: MemberIdentitySignatureAlgorithm::Ed25519,
-        payload_digest: zero_hash()?,
         signature: signature.to_owned(),
     })
 }
@@ -125,7 +118,7 @@ fn sample_proof(signature: &str) -> Result<MemberIdentityProof> {
 /// `display_profile`; handle lifecycle has been fully removed from this
 /// object (no `primary_handle` / `handles[]`).
 fn build_member_identity(display_name: &str, signature: &str) -> Result<MemberIdentity> {
-    let mut identity = MemberIdentity::new(
+    let identity = MemberIdentity::new(
         fake_realm()?,
         fake_actor()?,
         fake_subject()?,
@@ -136,13 +129,6 @@ fn build_member_identity(display_name: &str, signature: &str) -> Result<MemberId
         pinned_asserted_at(),
         sample_proof(signature)?,
     );
-    // Bind the proof.payload_digest to the canonical-bytes digest so
-    // the on-the-wire vector mirrors a real producer.
-    let canonical_digest = identity
-        .canonical_payload_sha256()
-        .map_err(|e| anyhow!("MemberIdentity::canonical_payload_sha256: {e}"))?;
-    identity.proof.payload_digest = Hash::new(canonical_digest)
-        .map_err(|e| anyhow!("canonical_payload_sha256 must be a valid Hash: {e}"))?;
     Ok(identity)
 }
 
@@ -398,37 +384,25 @@ pub fn run_member_identity_expected_state_digest_mismatch_vector() -> Result<()>
 
 // ── VECT-MID-5 ──────────────────────────────────────────────────────────────
 
-/// VECT-MID-5 — MemberIdentity object with wrong `proof.payload_digest`
-/// or bad signature; verifier MUST NOT promote to verified display
-/// identity.
+/// VECT-MID-5 — an invalid signature must never verify a display identity.
 pub fn run_member_identity_proof_invalid_vector() -> Result<()> {
-    // Build a MemberIdentity with a deliberately wrong proof.payload_digest.
-    let mut identity = build_member_identity("Alice Tampered", "AAAA")?;
-    let canonical_digest = identity
-        .canonical_payload_sha256()
-        .map_err(|e| anyhow!("canonical_payload_sha256: {e}"))?;
-    let tampered_digest =
-        Hash::new("sha256:beef000000000000000000000000000000000000000000000000000000000000")
-            .map_err(|e| anyhow!("tampered digest as Hash: {e}"))?;
-    identity.proof.payload_digest = tampered_digest;
-
-    // The canonical-bytes helper is stable: a second call returns the
-    // same digest regardless of the proof carrier's mutated value.
-    let recomputed = identity
-        .canonical_payload_sha256()
-        .map_err(|e| anyhow!("canonical_payload_sha256: {e}"))?;
-    if recomputed != canonical_digest {
-        bail!(
-            "VECT-MID-5: canonical_payload_sha256 MUST be invariant under \
-             proof field mutations (proof is excluded from the canonical \
-             bytes per the spec)"
-        );
+    use ed25519_dalek::{Signature, Signer, SigningKey, Verifier};
+    let signer = SigningKey::from_bytes(&[7; 32]);
+    let mut identity = build_member_identity("Alice", "AAAA")?;
+    let original = identity.canonical_payload_bytes()?;
+    let signature = signer.sign(&original);
+    identity.proof.signature = arkret_canonical::base64url_encode(signature.to_bytes());
+    if identity.canonical_payload_bytes()? != original {
+        bail!("VECT-MID-5: proof must be excluded from the canonical signature input");
     }
-    if identity.proof.payload_digest.as_str() == canonical_digest {
-        bail!(
-            "VECT-MID-5: tampered digest unexpectedly equal to the canonical \
-             digest — vector setup error"
-        );
+    signer.verifying_key().verify(&original, &signature)?;
+    identity.display_profile.display_name = "Alice Tampered".to_owned();
+    let bytes = identity.canonical_payload_bytes()?;
+    let signature = Signature::from_slice(&arkret_canonical::base64url_decode(
+        &identity.proof.signature,
+    )?)?;
+    if signer.verifying_key().verify(&bytes, &signature).is_ok() {
+        bail!("VECT-MID-5: modified identity verified against the original signature");
     }
     // Wire-level error-code constant the verifier MUST surface.
     if arkret_wire::ReasonCode::MEMBER_IDENTITY_PROOF_INVALID != "member_identity_proof_invalid" {

@@ -73,7 +73,7 @@ async fn new_call(context: &ConsentCallContext) -> Result<CallId> {
             context.realm.as_str(),
             EventKind::CallState.as_str(),
             serde_json::json!({
-                "call_id":call,"focus":{"mode":"sfu","session_focus":"consent-focus"}
+                "call_id":call,"focus":{"call_topology_kind":"sfu","session_focus":"consent-focus"}
             }),
         )
         .await?;

@@ -952,8 +952,7 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
     use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
     use arkret_models_identity::{
         DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
-        MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentitySignatureAlgorithm,
-        MemberIdentityUpdatePayload, effective_identity_events,
+        MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload, effective_identity_events,
     };
     use arkret_wire::{AccountId, ActorId};
 
@@ -990,10 +989,6 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
             expires_at: None,
             proof: MemberIdentityProof {
                 verification_method: cotest::fixture_did_url("did:web:alice.acme.example#key-1"),
-                signature_algorithm: MemberIdentitySignatureAlgorithm::Ed25519,
-                payload_digest: Hash::new(
-                    "sha256:0000000000000000000000000000000000000000000000000000000000000000",
-                )?,
                 signature: "AAAA".to_owned(),
             },
         })

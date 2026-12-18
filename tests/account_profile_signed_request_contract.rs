@@ -157,7 +157,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
         json!(["ak.profile.create", "ak.profile.update"])
     );
     assert_eq!(
-        schema["$defs"]["resolve_failure"]["properties"]["reason"]["enum"],
+        schema["$defs"]["resolve_failure"]["properties"]["reason_code"]["enum"],
         json!(["profile_unavailable"]),
         "unknown actor, missing profile, non-member actor and unauthorized caller are one value"
     );

@@ -115,7 +115,7 @@ pub(super) async fn exercise(
     ensure!(
         answer.request_id == bootstrap_request.request_id
             && &answer.snapshot.realm_id == realm
-            && !answer.visible_stream_heads.is_empty(),
+            && !answer.snapshot.visible_stream_heads.is_empty(),
         "bootstrap lost its admitted member or actual stream heads"
     );
     let request = PeerKeysQueryRequestBody {

@@ -379,7 +379,7 @@ async fn run_owned() -> Result<()> {
         call_id: call.clone(),
     };
     let (mut group, genesis) = genesis(&member, &realm, &scope).await?;
-    let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"mode":"sfu","session_focus":"recording-focus"}})).await?;
+    let _active=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"state_transition":{"from":"ringing","to":"active"},"focus":{"call_topology_kind":"sfu","session_focus":"recording-focus"}})).await?;
     let own = member
         .client
         .sdk()

@@ -555,7 +555,7 @@ fn axis_case() -> Result<(usize, usize)> {
     let combined_payload = json!({
         "call_id": CALL,
         "state_transition": {"from": "ringing", "to": "connecting"},
-        "focus": {"mode": "sfu", "session_focus": "fra-1"},
+        "focus": {"call_topology_kind": "sfu", "session_focus": "fra-1"},
         "roster_delta": {"operation": "join", "participant": participant}
     });
     serde_json::from_value::<arkret_models_collaboration::events_payloads::call::CallStatePayload>(
@@ -584,7 +584,7 @@ fn axis_case() -> Result<(usize, usize)> {
 
     let moved_focus = operation(
         EventKind::CallState,
-        json!({"call_id": CALL, "focus": {"mode": "sfu", "session_focus": "iad-1"}}),
+        json!({"call_id": CALL, "focus": {"call_topology_kind": "sfu", "session_focus": "iad-1"}}),
         602,
     );
     let before = call_snapshot(&state, CALL);

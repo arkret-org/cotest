@@ -54,7 +54,7 @@ pub(super) async fn run(
             &realm,
             EventKind::CallState.as_str(),
             json!({
-                "call_id":call_id,"focus":{"mode":"sfu","session_focus":"device-final-cut"}
+                "call_id":call_id,"focus":{"call_topology_kind":"sfu","session_focus":"device-final-cut"}
             }),
         )
         .await?;

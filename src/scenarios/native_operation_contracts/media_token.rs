@@ -63,7 +63,7 @@ pub(super) async fn exercise(
         .author_event(
             realm.as_str(),
             arkret_wire::EventKind::CallState.as_str(),
-            json!({"call_id":call_id,"focus":{"mode":"sfu","session_focus":focus_id}}),
+            json!({"call_id":call_id,"focus":{"call_topology_kind":"sfu","session_focus":focus_id}}),
         )
         .await?;
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());

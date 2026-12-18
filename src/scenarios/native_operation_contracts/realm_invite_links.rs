@@ -222,7 +222,6 @@ pub(crate) async fn prepare(
         target,
         intent: RealmJoinIntent::InviteLinkAccept {
             realm_invite_link_id: link.clone(),
-            link_proof: proof,
         },
     };
     let prepared = member.client.sdk().self_realm_join_prepare(&body).await?;
