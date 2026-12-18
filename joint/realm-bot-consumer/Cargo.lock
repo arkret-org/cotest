@@ -344,7 +344,7 @@ dependencies = [
 name = "arkret"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-egress-policy",
  "arkret-event-draft",
@@ -380,7 +380,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-models-applet",
@@ -441,29 +441,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkret-canonical"
-version = "0.3.0"
-source = "git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba#8900f23dcd4811a9f676f35525db4e015afdafba"
-dependencies = [
- "base64 0.23.1",
- "blake3",
- "bs58",
- "hex",
- "jiff 1.1.1",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "thiserror 2.0.21",
- "unicode-normalization",
-]
-
-[[package]]
 name = "arkret-crypto"
 version = "0.3.0"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-signatures",
@@ -489,7 +472,7 @@ dependencies = [
 name = "arkret-deployment-contracts"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-kernel",
  "arkret-wire",
@@ -520,7 +503,7 @@ dependencies = [
 name = "arkret-event-draft"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-applet",
  "arkret-models-collaboration",
@@ -538,7 +521,7 @@ dependencies = [
 name = "arkret-http-client"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-egress-policy",
  "arkret-egress-reqwest",
  "arkret-identity",
@@ -576,7 +559,7 @@ dependencies = [
 name = "arkret-identifiers"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "base64 0.23.1",
  "diesel",
  "getrandom 0.4.3",
@@ -592,7 +575,7 @@ dependencies = [
 name = "arkret-identity"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-egress-policy",
  "arkret-event-draft",
@@ -648,7 +631,7 @@ name = "arkret-mls"
 version = "0.3.0"
 dependencies = [
  "aes-gcm 0.11.1",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-http-client",
@@ -683,7 +666,7 @@ dependencies = [
 name = "arkret-models-applet"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
@@ -699,7 +682,7 @@ dependencies = [
 name = "arkret-models-collaboration"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-crypto",
  "arkret-models-identity",
@@ -723,7 +706,7 @@ dependencies = [
 name = "arkret-models-crypto"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-wire",
  "curve25519-dalek",
  "hex",
@@ -739,7 +722,7 @@ dependencies = [
 name = "arkret-models-discovery"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
  "serde",
@@ -752,7 +735,7 @@ dependencies = [
 name = "arkret-models-identity"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-locale",
  "arkret-models-crypto",
  "arkret-wire",
@@ -767,7 +750,7 @@ dependencies = [
 name = "arkret-models-kernel"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-crypto",
  "arkret-models-identity",
@@ -788,7 +771,7 @@ dependencies = [
 name = "arkret-policy"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-models-applet",
@@ -806,7 +789,7 @@ dependencies = [
 name = "arkret-push"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
  "serde",
@@ -822,7 +805,7 @@ version = "0.3.0"
 name = "arkret-schema"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-wire",
  "jsonschema",
@@ -848,7 +831,7 @@ dependencies = [
 name = "arkret-server"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-applet",
  "arkret-models-discovery",
  "arkret-signatures",
@@ -862,7 +845,7 @@ dependencies = [
 name = "arkret-signatures"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
@@ -890,7 +873,7 @@ name = "arkret-test-kit"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-identifiers",
@@ -915,7 +898,7 @@ dependencies = [
 name = "arkret-wire"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "diesel",
  "getrandom 0.4.3",
@@ -1737,7 +1720,7 @@ dependencies = [
 name = "coland-contracts"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-applet",
  "arkret-models-collaboration",
@@ -1753,7 +1736,7 @@ dependencies = [
 name = "coland-domain"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-keystore",
@@ -1778,7 +1761,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arc-swap",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-deployment-contracts",
  "arkret-egress-policy",
@@ -1841,7 +1824,7 @@ dependencies = [
 name = "coland-services"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-identity",
@@ -1880,7 +1863,7 @@ dependencies = [
 name = "coland-storage"
 version = "0.3.0"
 dependencies = [
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-deployment-contracts",
  "arkret-event-draft",
  "arkret-identifiers",
@@ -1911,7 +1894,7 @@ name = "coland-storage-postgres"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-identifiers",
@@ -1966,7 +1949,7 @@ name = "coland-test-support"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-identifiers",
@@ -2172,7 +2155,7 @@ version = "0.3.0"
 dependencies = [
  "arkret",
  "arkret-bridge-runtime",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-http-client",
@@ -3622,7 +3605,7 @@ name = "garth"
 version = "0.3.0"
 dependencies = [
  "arkret",
- "arkret-canonical 0.3.0",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
  "arkret-http-client",
@@ -8523,7 +8506,7 @@ dependencies = [
  "anyhow",
  "arkret",
  "arkret-bridge-runtime",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "arkret-crypto",
  "arkret-models-collaboration",
  "arkret-models-crypto",
@@ -8593,7 +8576,7 @@ dependencies = [
 name = "savfox-config"
 version = "0.3.1"
 dependencies = [
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "savfox-protocol",
  "savfox-utils",
  "schemars 1.2.3",
@@ -8614,7 +8597,7 @@ version = "0.3.1"
 dependencies = [
  "anyhow",
  "arc-swap",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "async-channel",
  "async-trait",
  "base64 0.23.1",
@@ -8740,7 +8723,7 @@ dependencies = [
  "anyhow",
  "arkret",
  "arkret-bridge-runtime",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "arkret-models-collaboration",
  "arkret-models-kernel",
  "arkret-wire",
@@ -8864,7 +8847,7 @@ dependencies = [
 name = "savfox-login-oauth"
 version = "0.3.1"
 dependencies = [
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "base64 0.23.1",
  "rand 0.10.3",
  "reqwest 0.13.5",
@@ -8886,7 +8869,7 @@ name = "savfox-memory"
 version = "0.3.1"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "async-trait",
  "futures",
  "once_cell",
@@ -8933,7 +8916,7 @@ dependencies = [
 name = "savfox-otel"
 version = "0.3.1"
 dependencies = [
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "eventsource-stream",
  "http",
  "opentelemetry",
@@ -9029,7 +9012,7 @@ name = "savfox-state"
 version = "0.3.1"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "clap",
  "dirs",
  "jiff 1.1.1",
@@ -9085,7 +9068,7 @@ name = "savfox-windows-sandbox"
 version = "0.3.1"
 dependencies = [
  "anyhow",
- "arkret-canonical 0.3.0 (git+https://github.com/arkret-org/arkret-rust-sdk.git?rev=8900f23dcd4811a9f676f35525db4e015afdafba)",
+ "arkret-canonical",
  "base64 0.23.1",
  "dirs-next",
  "dunce",
