@@ -814,7 +814,10 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                         == request.recovery_receipt.previous_model_generation_ref,
                 "race did not use distinct transactions over one verified Session/generation"
             );
-            let barrier = Instrumentation::station_before_insert(&station_database)?;
+            let barrier = Instrumentation::station_session_lock(
+                &station_database,
+                request.recovery_receipt.recovery_session_id.as_str(),
+            )?;
             let first = prepared
                 .candidate
                 .post("/_arkret/self/security-transactions")
