@@ -925,6 +925,19 @@ async fn bootstrap_test_device_authorization(
     let registration_did_evidence =
         sign_registration_did_evidence_draft(&prepared.submit_body, issued_at, &root_seed)?
             .accept(issued_at)?;
+    let session_key = SigningKey::from_bytes(
+        &Sha256::digest(format!("cotest:registration-session:{actor}:{device_id}").as_bytes())
+            .into(),
+    );
+    let initial_session = arkret_models_identity::InitialSessionGrantIntent {
+        device_id: device_id.clone(),
+        audience_id: server.service_id().clone(),
+        session_public_key: arkret_models_identity::CanonicalSessionPublicJwk::new(
+            serde_json::to_string(&arkret_signatures::JsonWebKey::from_ed25519_verifying_key(
+                &session_key.verifying_key(),
+            ))?,
+        )?,
+    };
     let control_proof =
         UnsignedIdentityCreationControlProof::new(UnsignedIdentityCreationControlProofBody {
             proof_kind: IdentityCreationControlProofKind::DidWebvhInceptionUpdateKey,
@@ -940,11 +953,11 @@ async fn bootstrap_test_device_authorization(
             founding_authorize_payload_digest: Hash::new(canonical_sha256(
                 &unit.founding_authorize().payload,
             )?)?,
-            initial_session_request_digest: Hash::new(format!("sha256:{}", "0".repeat(64)))?,
+            initial_session_request_digest: initial_session.canonical_request_digest()?,
             genesis_unit_kinds: PCR_GENESIS_UNIT_KINDS,
             identity_creation_lease_id: format!("cotest-identity-creation-{local_id}"),
             lease_fence: 1,
-            dpop_jkt: format!("cotest-dpop-jkt-{local_id}"),
+            dpop_jkt: initial_session.session_public_key.thumbprint_sha256()?,
             audience_id: server.service_id().clone(),
             origin: WebOrigin::new(server.account_authority_origin())?,
             trust_domain: server.trust_domain().clone(),
@@ -952,15 +965,39 @@ async fn bootstrap_test_device_authorization(
             signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         })?;
     let control_proof = sign_identity_creation_control_proof(control_proof, &root_seed)?;
-    let idempotency_key = IdempotencyKey::new(format!("cotest-pcr-genesis-{local_id}"))
+    let registration = arkret_models_kernel::account_operations::AccountRegisterRequestBody {
+        principal_id: principal_core_id.clone(),
+        did: principal.clone(),
+        display_name: None,
+        published_identity: None,
+        proof: None,
+        policy_evidence: None,
+        identity_creation: Some(arkret_models_identity::IdentityCreationRegistration {
+            identity_creation_lease_id: control_proof.identity_creation_lease_id.clone(),
+            lease_fence: control_proof.lease_fence,
+            did: principal.clone(),
+            principal_registration_anchor: principal_registration_anchor.clone(),
+            registration_did_evidence_draft: registration_did_evidence.draft(),
+            control_proof: control_proof.clone(),
+            pcr_genesis_unit: unit.clone(),
+            initial_session: initial_session.clone(),
+        }),
+    };
+    registration.validate()?;
+    let registration_request_digest = Hash::new(canonical_sha256(&registration)?)?;
+    let idempotency_key = IdempotencyKey::new(format!("pcr-genesis:{registration_request_digest}"))
         .map_err(anyhow::Error::msg)?;
     let request = arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput {
         account_authority_id: server.service_id().clone(),
         principal_id: principal_core_id,
         did: principal,
         pcr_realm_id: realm_id,
-        idempotency_key: idempotency_key.clone(),
-        registration_request_digest: Hash::new(format!("sha256:{}", "1".repeat(64)))?,
+        idempotency_key,
+        registration_request_digest,
+        account_subject: control_proof.account_subject.clone(),
+        identity_creation_lease_id: control_proof.identity_creation_lease_id.clone(),
+        lease_fence: control_proof.lease_fence,
+        initial_session,
         did_version_id: validated_anchor.did_version_id,
         control_key_digest: validated_anchor.control_key_digest,
         principal_registration_anchor,
