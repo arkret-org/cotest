@@ -52,6 +52,7 @@ pub(crate) use event_builder::{
     member_join_payload_value, member_transition_payload, message_create_text_payload,
     message_redact_payload, message_revise_text_payload, ordinary_realm_bootstrap_submission,
     parse_strand_id, realm_bootstrap_event_batch_for_device,
+    register_additional_event_signing_identity,
 };
 pub use invite_delivery::dispatch_accepted_invite_and_await_delivery;
 pub use principal::ProvisionedTestPrincipal;

@@ -49,6 +49,29 @@ pub fn register_event_signing_identity(
     actor_signers.push((signing_seed, verification_method, station_id));
 }
 
+/// Make an additional, already admitted device available to the per-device
+/// Event builders without changing the fixture's implicit default signer.
+pub(crate) fn register_additional_event_signing_identity(
+    actor: &str,
+    signing_seed: [u8; 32],
+    verification_method: DidUrl,
+    station_id: DidCoreId,
+) {
+    let mut signers = REGISTERED_EVENT_SIGNERS
+        .lock()
+        .expect("registered Event signer lock");
+    let actor_signers = signers.entry(actor.to_owned()).or_default();
+    let entry = (signing_seed, verification_method, station_id);
+    if let Some(existing) = actor_signers
+        .iter_mut()
+        .find(|(_, method, _)| method == &entry.1)
+    {
+        *existing = entry;
+    } else {
+        actor_signers.insert(0, entry);
+    }
+}
+
 pub(crate) fn event_signing_identity(actor: &str) -> ([u8; 32], DidUrl) {
     REGISTERED_EVENT_SIGNERS
         .lock()
