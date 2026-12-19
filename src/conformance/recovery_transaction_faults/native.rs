@@ -814,10 +814,27 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                         == request.recovery_receipt.previous_model_generation_ref,
                 "race did not use distinct transactions over one verified Session/generation"
             );
-            let barrier = Instrumentation::station_session_lock(
-                &station_database,
-                request.recovery_receipt.recovery_session_id.as_str(),
-            )?;
+            // Two live owners of the same durable Station prevent a single
+            // process's request serialization from hiding the SQL contention.
+            let relay = fixture.server.install_service_route_relay().await?;
+            let sibling = fixture
+                .server
+                .spawn_service_route_sibling(&relay, "recovery-native-race-sibling")
+                .await?;
+            let owners = json!([
+                process_evidence(fixture.server.native_process_identity()?)?,
+                process_evidence(sibling.native_process_identity()?)?
+            ]);
+            ensure!(
+                owners[0] != owners[1],
+                "Recovery contenders must reach independent Station processes"
+            );
+            let path = "/_arkret/self/security-transactions";
+            let routed_before = [
+                relay.forwarded_requests(&fixture.server, path)?,
+                relay.forwarded_requests(&sibling, path)?,
+            ];
+            let barrier = Instrumentation::station_before_insert(&station_database)?;
             let first = prepared
                 .candidate
                 .post("/_arkret/self/security-transactions")
@@ -830,7 +847,10 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 .canonical_json(&SecurityTransactionCreateRequestBody::Recovery(
                     competing.clone(),
                 ))?;
+            relay.select_backend(&fixture.server)?;
             let first = tokio::spawn(async move { first.send().await });
+            let first_wait = wait_for_waiters(&station_database, barrier.backend_pid, 1).await?;
+            relay.select_backend(&sibling)?;
             let second = tokio::spawn(async move { second.send().await });
             let waiters = match wait_for_waiters(&station_database, barrier.backend_pid, 2).await {
                 Ok(waiters) => waiters,
@@ -861,6 +881,15 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             );
             barrier.release()?;
             let (first, second) = (first.await??, second.await??);
+            let routed_after = [
+                relay.forwarded_requests(&fixture.server, path)?,
+                relay.forwarded_requests(&sibling, path)?,
+            ];
+            ensure!(
+                routed_after[0] > routed_before[0] && routed_after[1] > routed_before[1],
+                "each Recovery request must reach its own actual process"
+            );
+            relay.select_backend(&fixture.server)?;
             let statuses = [first.status(), second.status()];
             ensure!(
                 statuses
@@ -923,7 +952,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 station_footprint(&station_database).await? == after,
                 "winner's AA completion changed the sole native unit"
             );
-            json!({"waiters":waiters,"statuses":statuses.map(|s|s.as_u16()),"originals":originals,"before_digest":digest(&before)?,"after_digest":digest(&after)?,"loser_has_no_terminal_row":true})
+            json!({"owners":owners,"first_wait":first_wait,"waiters":waiters,"routed_before":routed_before,"routed_after":routed_after,"statuses":statuses.map(|s|s.as_u16()),"originals":originals,"before_digest":digest(&before)?,"after_digest":digest(&after)?,"loser_has_no_terminal_row":true})
         }
         "pre_accept_kill" => {
             let barrier = Instrumentation::station_before_insert(&station_database)?;

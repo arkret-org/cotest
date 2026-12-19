@@ -1134,6 +1134,8 @@ struct PrincipalRegistrationFixtureInput {
     device_id: String,
     trust_domain: String,
     initial_session: InitialSessionFixtureInput,
+    /// Optional explicitly authored historical time for scenario-owned identities.
+    historical_created_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1323,9 +1325,12 @@ pub fn principal_registration_fixture(input: Value) -> Result<Value> {
     };
     initial_session.validate()?;
     let endpoint = url::Url::parse(&input.station_url).context("parse Station URL")?;
-    let created_at = arkret_canonical::Timestamp::now()
-        .replace_nanosecond(0)
-        .unwrap_or_else(arkret_canonical::Timestamp::now);
+    let created_at = match input.historical_created_at.as_deref() {
+        Some(value) => canonical::parse_timestamp_canonical(value)?,
+        None => arkret_canonical::Timestamp::now()
+            .replace_nanosecond(0)
+            .unwrap_or_else(arkret_canonical::Timestamp::now),
+    };
 
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).context("obtain native principal recovery entropy")?;

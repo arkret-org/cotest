@@ -13,6 +13,9 @@ use arkret_wire::{
 use serde_json::{Value, json};
 
 use crate::harness::{ArkretServer, expect_json, heap_future};
+use crate::scenarios::agent_runtime_live::coauth_session_evidence::{
+    ActualAgentDeployment, actual_agent_deployment_at,
+};
 use crate::scenarios::human_device_producer_live::{
     create_realm_with_join_rule, submit_and_expect_commit,
 };
@@ -30,26 +33,20 @@ pub async fn verify_capacity() -> Result<()> {
     heap_future(capacity::run).await
 }
 
-async fn fixture(label: &str) -> Result<(ArkretServer, Member, RealmId, EventId)> {
-    let station = ArkretServer::spawn(label).await?;
-    let actor = crate::scenarios::identity_test_support::actor_did_for_service_did(
-        station.service_did(),
-        label,
-    )?;
-    let device = format!("ak:device:{}", uuid::Uuid::now_v7());
-    let client = station.standard_client(&actor, &device).await?;
-    let principal = client
-        .principal
-        .as_ref()
-        .context("native founding Device absent")?;
-    let account =
-        arkret_wire::AccountId::new(principal.core_id.clone(), station.service_id().clone());
-    let member = Member::from_client(client, account)?;
+async fn fixture(label: &str) -> Result<(ActualAgentDeployment, Member, RealmId, EventId)> {
+    // The Account Authority must independently resolve the actual current
+    // user's status during own-Station Event disclosure.
+    let authored_at = arkret_canonical::normalize_timestamp_canonical(
+        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 120),
+    );
+    let deployment = actual_agent_deployment_at(label, false, None, &[], Some(authored_at)).await?;
+    let station = &deployment.station;
+    let member = Member::from_client(deployment.controller.clone(), deployment.account.clone())?;
     let realm: RealmId = create_realm_with_join_rule(
         &member.client,
         "Actual reaction domains and HTTP capacity",
         "closed",
-        &[&station],
+        &[station],
     )
     .await?
     .parse()?;
@@ -60,7 +57,7 @@ async fn fixture(label: &str) -> Result<(ArkretServer, Member, RealmId, EventId)
     let target = member.client.author_event(realm.as_str(), EventKind::MessageCreate.as_str(),
         json!({"strand_id":strand,"track_name":"discussion","content":{"kind":"ak.content.text","body":"reaction target","format":"plain"}})).await?;
     submit(&member, &target).await?;
-    Ok((station, member, realm, target.event_id))
+    Ok((deployment, member, realm, target.event_id))
 }
 
 /// Event display time and the time this Device signs it are independent.
@@ -352,7 +349,8 @@ async fn open(member: &Member, receiver: &mut ArkretMlsGroup, event: &Event) -> 
 }
 
 async fn domain_case() -> Result<()> {
-    let (station, member, realm, target) = fixture("reaction-mls-domain-native").await?;
+    let (deployment, member, realm, target) = fixture("reaction-mls-domain-native").await?;
+    let station = &deployment.station;
     let scope = ScopeRef::realm(realm.clone());
     // Both actual targets must be accepted before MLS activation: a new
     // plaintext Message is correctly forbidden once a current group exists.
@@ -599,7 +597,7 @@ async fn domain_case() -> Result<()> {
     );
     sign_now(&member, &mut wrong_target)?;
     capacity::reject_domain_mutations(
-        &station,
+        station,
         &member,
         &realm,
         &[

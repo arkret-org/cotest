@@ -62,6 +62,7 @@ pub(super) async fn run(
                 owner_group,
                 &inventory,
                 entry,
+                home_db,
             )
         })
         .await;

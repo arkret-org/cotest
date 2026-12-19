@@ -294,7 +294,9 @@ impl Seed<'_> {
 }
 
 pub(super) async fn run() -> Result<()> {
-    let (station, member, realm, target) = fixture("reaction-whole-http-capacity-native").await?;
+    let (deployment, member, realm, target) =
+        fixture("reaction-whole-http-capacity-native").await?;
+    let station = &deployment.station;
     ensure!(
         EMOJIS
             .iter()
@@ -394,7 +396,7 @@ pub(super) async fn run() -> Result<()> {
     );
     let uow = PgEventCommitUnitOfWork::new(pool);
     let mut seed = Seed {
-        station: &station,
+        station,
         member: &member,
         realm: &realm,
         target: &target,

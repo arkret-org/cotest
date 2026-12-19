@@ -1890,6 +1890,15 @@ impl ArkretServer {
         &self,
         request: CanonicalClientRequest<'_>,
     ) -> Result<(TestActorClient, zeroize::Zeroizing<String>)> {
+        self.canonical_client_with_recovery_words_at(request, None)
+            .await
+    }
+
+    pub(crate) async fn canonical_client_with_recovery_words_at(
+        &self,
+        request: CanonicalClientRequest<'_>,
+        historical_created_at: Option<arkret_canonical::Timestamp>,
+    ) -> Result<(TestActorClient, zeroize::Zeroizing<String>)> {
         use cotest_test_support::provisioning;
 
         let CanonicalClientRequest {
@@ -1934,7 +1943,7 @@ impl ArkretServer {
         .context("exchange the authorization for an account handoff")?;
 
         let device_id = canonical_device_id(device_id);
-        let founded = provisioning::found_principal(
+        let prepared = provisioning::prepare_principal_registration_at(
             http,
             provisioning::FoundPrincipalRequest {
                 coauth_base: &endpoints.coauth_base_url,
@@ -1945,9 +1954,14 @@ impl ArkretServer {
                 display_name,
             },
             &handoff,
+            historical_created_at,
         )
         .await
-        .context("found the principal through the canonical chain")?;
+        .context("prepare the signed canonical registration")?;
+        let founded =
+            provisioning::submit_prepared_principal_registration(http, &prepared, &handoff)
+                .await
+                .context("found the principal through the canonical chain")?;
 
         // The Station this client will talk to has to be the one that bound the
         // principal. A grant for another Station is well formed and refused on

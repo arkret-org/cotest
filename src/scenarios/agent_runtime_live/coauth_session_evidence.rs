@@ -60,6 +60,23 @@ pub(crate) async fn actual_agent_deployment_configured(
     registration_burst: Option<u32>,
     extra_station_environment: &[(String, String)],
 ) -> Result<ActualAgentDeployment> {
+    actual_agent_deployment_at(
+        label,
+        erasure_policy,
+        registration_burst,
+        extra_station_environment,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn actual_agent_deployment_at(
+    label: &str,
+    erasure_policy: bool,
+    registration_burst: Option<u32>,
+    extra_station_environment: &[(String, String)],
+    historical_created_at: Option<arkret_canonical::Timestamp>,
+) -> Result<ActualAgentDeployment> {
     let mut port = reserve_port()?;
     let email_base = format!("http://127.0.0.1:{}", port.port());
     port.release();
@@ -227,10 +244,11 @@ pub(crate) async fn actual_agent_deployment_configured(
         device_id: super::CONTROLLER_DEVICE,
         display_name: "Live Agent controller",
     };
-    let (controller, controller_recovery_words) =
-        crate::harness::heap_future(|| station.canonical_client_with_recovery_words(onboarding))
-            .await
-            .context("normal Coauth controller onboarding")?;
+    let (controller, controller_recovery_words) = crate::harness::heap_future(|| {
+        station.canonical_client_with_recovery_words_at(onboarding, historical_created_at)
+    })
+    .await
+    .context("normal Coauth controller onboarding")?;
     ensure!(
         matches!(controller.session(), ClientSession::Canonical { .. }),
         "controller has no normal issuer grant"
@@ -372,7 +390,10 @@ async fn run_agent_issuer_boundary(
     if !response.status().is_success() {
         let status = response.status();
         let problem: arkret_wire::Problem = response.json().await?;
-        anyhow::bail!("real Agent session was refused: {status} {}", problem.detail);
+        anyhow::bail!(
+            "real Agent session was refused: {status} {}",
+            problem.detail
+        );
     }
     for partial_signature in [false, true] {
         let mut request = station

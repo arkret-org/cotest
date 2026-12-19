@@ -89,41 +89,6 @@ impl Instrumentation {
     pub(super) fn station_before_insert(database: &str) -> Result<Self> {
         Self::install(database, "security_transactions", true)
     }
-    /// Hold the verified Session before either contender reaches consumption.
-    /// Both connections must wait on the same real authority row, directly or
-    /// through the first contender's earlier lock, before either can write.
-    pub(super) fn station_session_lock(database: &str, session_id: &str) -> Result<Self> {
-        let database = database.to_owned();
-        let id = session_id
-            .strip_prefix("ak:recovery_session:")
-            .context("typed Recovery Session id")?
-            .to_owned();
-        let (command, commands) = mpsc::channel();
-        let (ready, readiness) = mpsc::channel();
-        let worker = thread::spawn(move || -> Result<()> {
-            let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-            db.batch_execute("BEGIN; SET LOCAL lock_timeout='5s'")?;
-            db.query_one("SELECT id FROM recovery_sessions WHERE id=$1::text::uuid AND state='verified' FOR UPDATE", &[&id])?;
-            let pid: i32 = db.query_one("SELECT pg_backend_pid()", &[])?.get(0);
-            ready
-                .send(pid)
-                .map_err(|_| anyhow::anyhow!("session barrier owner disappeared"))?;
-            let first = commands.recv();
-            db.batch_execute("ROLLBACK")?;
-            // Keep the control receiver registered until cleanup, unless the
-            // guard was dropped before release.
-            if matches!(first, Ok(false)) {
-                let _ = commands.recv();
-            }
-            Ok(())
-        });
-        let backend_pid = readiness.recv_timeout(Duration::from_secs(20))?;
-        Ok(Self {
-            command,
-            worker: Some(worker),
-            backend_pid,
-        })
-    }
     pub(super) fn before_root_backup(database: &str) -> Result<Self> {
         Self::install(database, "key_backups", true)
     }

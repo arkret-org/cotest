@@ -46,8 +46,7 @@ impl Material {
 }
 
 async fn upload(client: &TestActorClient, bytes: &[u8]) -> Result<Value> {
-    let form =
-        crate::scenarios::delivery_media::blob_upload_form(bytes, "application/octet-stream")?;
+    let form = crate::scenarios::delivery_media::blob_upload_form(bytes, "image/png")?;
     Ok(expect_json(
         client.post("/_arkret/self/blobs/upload").multipart(form),
         reqwest::StatusCode::OK,
@@ -120,7 +119,12 @@ pub(crate) async fn activate(
 }
 
 const ORIGINAL_MESSAGE: &str = "Recovery inventory";
-const PROFILE_AVATAR: &[u8] = b"original PCR profile avatar";
+// One actual, unencrypted 1x1 PNG; the native avatar gate checks public image metadata.
+const PROFILE_AVATAR: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 4, 0,
+    0, 0, 181, 28, 12, 2, 0, 0, 0, 11, 73, 68, 65, 84, 120, 218, 99, 252, 255, 31, 0, 3, 3, 2, 0,
+    239, 164, 14, 74, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
 
 async fn publish_profile(
     owner: &Member,
@@ -305,7 +309,11 @@ pub(super) async fn provision(
         .put_key_backup(
             &packet.backup_id,
             &packet,
-            packet.backup_id.as_str().strip_prefix("ak:backup:").context("backup UUID")?,
+            packet
+                .backup_id
+                .as_str()
+                .strip_prefix("ak:backup:")
+                .context("backup UUID")?,
         )
         .await
         .context("upload actual business Realm root")?;

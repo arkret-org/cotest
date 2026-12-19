@@ -621,6 +621,17 @@ pub async fn prepare_principal_registration(
     request: FoundPrincipalRequest<'_>,
     handoff: &AccountHandoff,
 ) -> Result<PreparedPrincipalRegistration> {
+    prepare_principal_registration_at(_http, request, handoff, None).await
+}
+
+/// Author the signed identity fixture at an explicitly supplied test time;
+/// the actual Coauth handoff, Station acceptance and result remain live.
+pub async fn prepare_principal_registration_at(
+    _http: &reqwest::Client,
+    request: FoundPrincipalRequest<'_>,
+    handoff: &AccountHandoff,
+    historical_created_at: Option<arkret_canonical::Timestamp>,
+) -> Result<PreparedPrincipalRegistration> {
     let FoundPrincipalRequest {
         coauth_base,
         station_base,
@@ -644,6 +655,7 @@ pub async fn prepare_principal_registration(
         "identity_creation_lease": lease,
         "device_id": device_id,
         "trust_domain": trust_domain,
+        "historical_created_at": historical_created_at.map(arkret_canonical::format_timestamp_canonical),
         "initial_session": {
             "session_public_key": handoff.device_key.canonical_public_jwk()?,
             "audience_id": audience_id,

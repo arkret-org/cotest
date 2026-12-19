@@ -92,8 +92,8 @@ async fn observe_claim(
             let rows = db.query(
                 "SELECT e.envelope->'event_id' FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk
                  WHERE e.kind='ak.mls.genesis' AND e.scope_ref=$1 AND c.stream_ref=$1 AND e.state='committed'
-                 UNION SELECT value->'genesis_event_ref' FROM mls_group_current_states WHERE value->'effective_scope'=$1
-                 UNION SELECT value->'genesis_event_ref' FROM replica_authorization_rows
+                 UNION SELECT value->'genesis_event_id' FROM mls_group_current_states WHERE value->'effective_scope'=$1
+                 UNION SELECT value->'genesis_event_id' FROM replica_authorization_rows
                    WHERE selector->>'kind'='mls_group' AND selector->'scope_ref'=$1",
                 &[&scope],
             )?;
