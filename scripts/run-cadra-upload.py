@@ -92,10 +92,6 @@ def main() -> int:
         if (url.scheme not in ("postgres", "postgresql") or url.query or url.fragment
                 or url.hostname not in ("127.0.0.1", "localhost", "::1")):
             parser.error(f"{name} must be a local PostgreSQL provisioning URL")
-    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
-    run = cotest / "artifacts" / "2215" / stamp
-    run.mkdir(parents=True, exist_ok=False)
-    print(f"Run directory: {run}", flush=True)
     binaries = {}
     for service in ("coauth", "coland"):
         path = build(root / service, ["build", "--bin", service], service)
@@ -135,6 +131,11 @@ def main() -> int:
                sys.executable, "-B", "scripts/run-native-rust-tests.py", "--native-child",
                str(binaries["COTEST_DRIVER"]),
                "--exact", "independent_cadra_station", "--ignored", "--nocapture"]
+    # Allocate the evidence directory only when the built services are ready.
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
+    run = cotest / "artifacts" / "2215" / stamp
+    run.mkdir(parents=True, exist_ok=False)
+    print(f"Run directory: {run}", flush=True)
     deployment = run / "service"
     subprocess.run([sys.executable, "-I", "-B", root / "cadra/deploy/install.py",
                     "--worker", binaries["CADRA_WORKER"], "--destination", deployment], check=True)
