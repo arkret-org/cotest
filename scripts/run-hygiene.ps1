@@ -168,7 +168,7 @@ if (-not $SkipFixmeDebt) {
     # and the local copy silently went stale (it kept listing suites that had
     # already been deleted).
     $fixmeDebtGenerator = Join-Path $scriptDir "generate-fixme-debt.ps1"
-    $results.Add((Invoke-HygieneCommand -Label "fixme-debt" -FilePath $pwshPath -Arguments @("-NoProfile", "-File", $fixmeDebtGenerator) -RunDir $runDir -RawLog $rawLog))
+    $results.Add((Invoke-HygieneCommand -Label "fixme-debt" -FilePath $pwshPath -Arguments @("-NoProfile", "-File", $fixmeDebtGenerator, "-OutputPath", (Join-Path $runDir "fixme-debt.md")) -RunDir $runDir -RawLog $rawLog))
 }
 if (-not $SkipFixmeQuality) {
     # `e2e/scripts/check-fixme-quality.mjs` is the policy gate behind

@@ -28,7 +28,6 @@
 cotest/artifacts
 cotest/test-results
 cotest/playwright-report
-**/.test-runs
 coland/artifacts
 inkson/artifacts
 coauth/artifacts

@@ -1,4 +1,4 @@
-# generate-fixme-debt.ps1 — regenerate cotest/fixme-debt.md from a static scan
+# generate-fixme-debt.ps1 — regenerate the local fixme-debt report from a static scan
 # of the e2e test tree (Playwright `test.fixme` / `describe.fixme`) plus the
 # Rust scenario scaffolds (`unimplemented!(...)` call sites under src/scenarios).
 #
@@ -29,8 +29,7 @@
 # then one `## <feature-id>` section per group (groups sorted lexicographically,
 # entries sorted lexicographically by `file:line`).
 #
-# REFRESH: `fixme-debt.md` is a local, gitignored derivative (.gitignore
-# `/fixme-debt.md`) — it is never committed, so there is nothing for CI to
+# REFRESH: `fixme-debt.md` is a local, gitignored derivative under artifacts/hygiene — it is never committed, so there is nothing for CI to
 # diff against. `scripts/run-hygiene.ps1` runs this generator on every local
 # hygiene pass so the dashboard cannot go stale; the *enforcing* gates are
 # `e2e/scripts/check-fixme-quality.mjs` (fixme metadata/body policy) and
@@ -57,7 +56,9 @@ $e2eTestsDir = Join-Path $repoRoot "e2e/tests"
 $rustScenarioDir = Join-Path $repoRoot "src/scenarios"
 
 if (-not $OutputPath) {
-    $OutputPath = Join-Path $repoRoot "fixme-debt.md"
+    $defaultReportDir = Join-Path $repoRoot "artifacts/hygiene/latest"
+    if (-not $StdOut) { New-Item -ItemType Directory -Force -Path $defaultReportDir | Out-Null }
+    $OutputPath = Join-Path $defaultReportDir "fixme-debt.md"
 }
 
 # Default expected_live_by for entries that do not declare one inline.
