@@ -25,16 +25,21 @@ async fn observe_current(
     getrandom::fill(&mut nonce).map_err(anyhow::Error::msg)?;
     request.nonce = arkret_canonical::base64url_encode(nonce);
     let raw = expect_json(
-        holder.post("/_arkret/self/consents/current").canonical_json(&request)?,
+        holder
+            .post("/_arkret/self/consents/current")
+            .canonical_json(&request)?,
         reqwest::StatusCode::OK,
-    ).await?;
+    )
+    .await?;
     ensure!(raw.get("proof").is_none());
     let observed: HumanSelfConsentCurrentReadResponseBody = serde_json::from_value(raw)?;
     observed.validate_for_request(&request, arkret_canonical::Timestamp::now())?;
     let expected = cut.value()?;
-    ensure!(observed.current == expected.current
-        && observed.realm_id == expected.realm_id
-        && observed.effective_stream_head == expected.effective_stream_head);
+    ensure!(
+        observed.current == expected.current
+            && observed.realm_id == expected.realm_id
+            && observed.effective_stream_head == expected.effective_stream_head
+    );
     Ok(())
 }
 

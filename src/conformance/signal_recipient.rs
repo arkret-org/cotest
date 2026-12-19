@@ -115,7 +115,11 @@ async fn signal_recipient_rejects_forged_proof_without_poisoning_sequence() {
         SignalReceiveOutcome::StaleSequence
     );
     valid.sender_actor_id = ActorId::account(AccountId::new(
-        valid.sender_actor_id.signing_principal_id().unwrap().clone(),
+        valid
+            .sender_actor_id
+            .signing_principal_id()
+            .unwrap()
+            .clone(),
         DidCoreId::new("ak:did_core:web:station-b.example").unwrap(),
     ));
     crate::harness::attach_signal_proof(&mut valid, &SigningKey::from_bytes(&ALICE_SEED));
@@ -139,7 +143,11 @@ async fn signal_recipient_requires_exact_delivery_authority_and_profile_binding(
     let valid = ProfileDecryptor::presence(&signal, 0);
     let mut wrong_actor = signal.clone();
     wrong_actor.sender_actor_id = ActorId::account(AccountId::new(
-        signal.sender_actor_id.signing_principal_id().unwrap().clone(),
+        signal
+            .sender_actor_id
+            .signing_principal_id()
+            .unwrap()
+            .clone(),
         DidCoreId::new("ak:did_core:web:station-b.example").unwrap(),
     ));
     crate::harness::attach_signal_proof(&mut wrong_actor, &SigningKey::from_bytes(&ALICE_SEED));

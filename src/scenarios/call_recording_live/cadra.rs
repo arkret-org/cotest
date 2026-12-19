@@ -133,8 +133,8 @@ async fn desktop_login(
         expires_at: issued.expires_at,
         audience_id: issued.audience_id.clone(),
         granted_scope: issued.granted_scope.clone(),
-        session_public_key: Some(issued.session_public_key.as_str().to_owned()),
-        dpop_jkt: Some(jkt),
+        session_public_key: issued.session_public_key.as_str().to_owned(),
+        dpop_jkt: jkt,
         pending_refresh: None,
     };
     let client = deployment.station.actor_client(
@@ -381,7 +381,7 @@ async fn run_owned() -> Result<()> {
             .args([
                 "--ignored",
                 "--exact",
-                "delivery::tests::independent_coland_peer",
+                "delivery::interop_peer::independent_coland_peer",
                 "--nocapture",
             ]);
         cmd
@@ -960,7 +960,11 @@ async fn run_owned() -> Result<()> {
                 .context("speech input")?
                 .write_all(&samples)?;
             let result = engine.wait_with_output()?;
-            eprintln!("Synthetic speech recognition status {} bytes {}",result.status,result.stdout.len());
+            eprintln!(
+                "Synthetic speech recognition status {} bytes {}",
+                result.status,
+                result.stdout.len()
+            );
             ensure!(
                 result.status.success()
                     && std::str::from_utf8(&result.stdout)?

@@ -71,7 +71,6 @@ url = { workspace = true }
 workspace = true
 
 [dev-dependencies]
-arkret-push.workspace = true
 arkret-models-applet = { workspace = true }
 arkret-schema-conformance = { workspace = true }
 arkret-mls = { path = "../../../arkret-rust-sdk/crates/mls", features = ["test-utils"] }

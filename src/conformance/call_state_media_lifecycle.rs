@@ -523,7 +523,10 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         .validate()
         .map_err(|error| anyhow::anyhow!("valid transcript start rejected: {error}"))?;
     let mut missing_mode = start_value.clone();
-    missing_mode.as_object_mut().unwrap().remove("recording_media_kind");
+    missing_mode
+        .as_object_mut()
+        .unwrap()
+        .remove("recording_media_kind");
     if serde_json::from_value::<CallRecordingStartPayload>(missing_mode).is_ok() {
         bail!("recording start without mode must be schema_violation");
     }

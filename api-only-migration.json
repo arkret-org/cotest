@@ -191,7 +191,7 @@
     "cotest/e2e/tests/extensions/platform-live.spec.ts",
     "cotest/e2e/tests/harness/mocks-selftest.spec.ts",
     "cotest/e2e/tests/harness/provisioning-bridge.spec.ts",
-    "cotest/e2e/tests/harness/provisioning-dual-run.spec.ts",
+    "cotest/e2e/tests/harness/provisioning.spec.ts",
     "cotest/e2e/tests/harness/garth-client.spec.ts"
   ],
   "candidates": [

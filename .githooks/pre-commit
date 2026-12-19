@@ -9,7 +9,7 @@ rust_touched=$(printf '%s\n' "$staged_paths" | grep -E '(\.rs$|Cargo\.toml$|Carg
 ts_touched=$(printf '%s\n' "$staged_paths" | grep -E '^e2e/.*\.ts$' || true)
 
 if [ -n "$rust_touched" ]; then
-    cargo fmt --all -- --check
+    python scripts/check-rust-format.py
     cargo clippy --no-deps -- -D warnings
 fi
 

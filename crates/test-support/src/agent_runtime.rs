@@ -562,7 +562,7 @@ impl AgentRuntimeHandle {
                 && grant.grant_ref.issuer_id == *expected_issuer_id
                 && grant.device_id.is_none()
                 && grant.audience_id == controller_account.station_id
-                && grant.dpop_jkt.as_deref() == Some(binding.jkt.as_str())
+                && grant.dpop_jkt == binding.jkt
                 && grant
                     .granted_scope
                     .iter()

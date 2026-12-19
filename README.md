@@ -18,11 +18,9 @@ After cloning, enable the project's pre-commit hooks:
 git config core.hooksPath .githooks
 ```
 
-The hook runs `cargo fmt --all -- --check` and `cargo clippy --no-deps -- -D
-warnings` on staged Rust changes. If `.githooks/pre-commit` is missing on
-a branch, copy it from
-[`arkret-rust-sdk`](https://github.com/arkret-org/arkret-rust-sdk) and
-adapt to your local toolchain.
+The hook runs the same batched nightly Rust formatting check as CI
+and runs Clippy for Rust changes. TypeScript changes under e2e also run
+the browser suite's type checker.
 
 The current default server under test is the sibling
 `../coland/Cargo.toml` checkout.

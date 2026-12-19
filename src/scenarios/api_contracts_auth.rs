@@ -272,7 +272,8 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id().unwrap()
+            .signing_principal_id()
+            .unwrap()
             .as_str(),
         missing_target_core_id
     );
@@ -290,7 +291,8 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id().unwrap()
+            .signing_principal_id()
+            .unwrap()
             .as_str(),
         alice_core_id
     );
@@ -307,7 +309,12 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
             .contacts
             .into_iter()
             .find(|row| {
-                row.peer.contact_actor_id().signing_principal_id().unwrap().as_str() == peer.as_str()
+                row.peer
+                    .contact_actor_id()
+                    .signing_principal_id()
+                    .unwrap()
+                    .as_str()
+                    == peer.as_str()
             })
             .ok_or_else(|| anyhow::anyhow!("the accepted Contact row is missing"))?;
         assert_eq!(row.state, arkret::ContactState::Accepted);
@@ -369,7 +376,14 @@ async fn contact_row(
         .await?
         .contacts
         .into_iter()
-        .find(|row| row.peer.contact_actor_id().signing_principal_id().unwrap().as_str() == peer.as_str())
+        .find(|row| {
+            row.peer
+                .contact_actor_id()
+                .signing_principal_id()
+                .unwrap()
+                .as_str()
+                == peer.as_str()
+        })
         .ok_or_else(|| anyhow::anyhow!("the Contact row for {peer} is missing"))
 }
 

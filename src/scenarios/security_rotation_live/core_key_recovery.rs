@@ -1,5 +1,4 @@
 //! Two authenticated devices race account-data writes against recovery keybag mutations.
-use super::*;
 use arkret_crypto::account_data_crypto::{open_account_data_value, seal_account_data_value};
 use arkret_crypto::identity_root::{
     IdentityRecoveryKeyMaterial, derive_identity_recovery_key_material_from_bip39,
@@ -9,6 +8,8 @@ use arkret_models_crypto::{
     AccountDataEncryptedValue, KeyBackupPlaintext, SecretStorageEntry, SecretStorageSecret,
 };
 use serde_json::{Value, json};
+
+use super::*;
 
 const KEY: &str = arkret_wire::AccountDataKey::ACCOUNT_BLOCKLIST;
 const OLD: [u8; 32] = [41; 32];

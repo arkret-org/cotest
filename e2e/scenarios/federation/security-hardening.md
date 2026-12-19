@@ -14,7 +14,7 @@ CI wiring:
 
 - `.github/workflows/integration.yml` runs this spec in a dedicated
   multi-server topology with `COLAND_FEDERATION_DENYLIST` on server2 and
-  `COLAND_FEDERATION_PEER_DENYLIST` on server1. This profile is separate from
+  `COLAND_FEDERATION_DENYLIST` on server1. This profile is separate from
   the positive cross-server federation run so denylist posture cannot silently
   skip or mask the hardening checks.
 - The two nodes run under distinct hostnames (`coland-{server1,server2}.security-ci.local`,

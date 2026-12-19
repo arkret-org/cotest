@@ -7,7 +7,7 @@
     "harness/garth-client.spec.ts",
     "harness/mocks-selftest.spec.ts",
     "harness/provisioning-bridge.spec.ts",
-    "harness/provisioning-dual-run.spec.ts"
+    "harness/provisioning.spec.ts"
   ],
   "required_native_migrations": [
     "cotest/e2e/tests/conformance/registry-drift.spec.ts",

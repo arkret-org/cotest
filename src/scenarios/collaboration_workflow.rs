@@ -53,7 +53,8 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id().unwrap()
+            .signing_principal_id()
+            .unwrap()
             .as_str(),
         bob_core_id.as_str()
     );

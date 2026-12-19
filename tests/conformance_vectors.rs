@@ -952,7 +952,8 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
     use arkret_identifiers::{DidCoreId, EventId, Hash, RealmId};
     use arkret_models_identity::{
         DisplayProfile, IdentityPayloadCarrier, MemberIdentity, MemberIdentityProof,
-        MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload, effective_identity_events,
+        MemberIdentityReplacementRef, MemberIdentitySegment, MemberIdentityUpdatePayload,
+        effective_identity_events,
     };
     use arkret_wire::{AccountId, ActorId};
 

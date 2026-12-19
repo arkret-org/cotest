@@ -59,7 +59,7 @@ Static source definitions are implementation inventory, never runtime verificati
 | harness/garth-client | 3 | 3 | 100.0% | 0 | 0 | live-only | no | @fully-implemented |
 | harness/mocks-selftest | 8 | 8 | 100.0% | 0 | 8 | live-only | yes | @fully-implemented |
 | harness/provisioning-bridge | 3 | 3 | 100.0% | 0 | 0 | live-only | no | @fully-implemented |
-| harness/provisioning-dual-run | 2 | 2 | 100.0% | 0 | 0 | live-only | no | @fully-implemented |
+| harness/provisioning | 2 | 2 | 100.0% | 0 | 0 | live-only | no | @fully-implemented |
 | harness/test-client-parity | 1 | 1 | 100.0% | 0 | 0 | live-only | no | @fully-implemented |
 | identity/account-profile-ui | 1 | 1 | 100.0% | 0 | 0 | live-only | yes | @fully-implemented |
 | identity/coauth-handle-length-ui | 1 | 1 | 100.0% | 0 | 0 | live-only | yes | @fully-implemented |
@@ -128,7 +128,7 @@ Static source definitions are implementation inventory, never runtime verificati
   - `federation/contact-graph-federation`
   - `harness/garth-client`
   - `harness/provisioning-bridge`
-  - `harness/provisioning-dual-run`
+  - `harness/provisioning`
   - `harness/test-client-parity`
   - `identity/device-key-lifecycle`
   - `identity/oidc-login-flow`

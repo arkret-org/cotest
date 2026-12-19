@@ -57,7 +57,7 @@ pub async fn applet_lifecycle_surfaces_are_advertised_when_routes_exist() -> Res
         .await?,
     )?;
     assert_eq!(ping.service_id, server.service_id().clone());
-    assert_eq!(ping.protocol_version, "1.0");
+    assert_eq!(ping.protocol_version.as_str(), "1.0");
     let applet_describe: ServiceDescribe = serde_json::from_value(
         expect_json(
             server

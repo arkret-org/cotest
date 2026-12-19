@@ -186,7 +186,7 @@ jobs:
     - name: fmt
       if: matrix.lane == 'checks'
       working-directory: cotest
-      run: cargo +nightly fmt --all -- --check
+      run: python scripts/check-rust-format.py
     - name: clippy
       if: matrix.lane == 'checks'
       working-directory: cotest

@@ -392,7 +392,8 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         other_server.service_id().clone(),
     ));
     ensure!(
-        owner.signing_principal_id().unwrap() == other_owner.signing_principal_id().unwrap() && owner != other_owner,
+        owner.signing_principal_id().unwrap() == other_owner.signing_principal_id().unwrap()
+            && owner != other_owner,
         "fixture must use one principal at two exact Station accounts"
     );
     let independent =

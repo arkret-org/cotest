@@ -9,7 +9,7 @@
     "harness/garth-client.spec.ts",
     "harness/mocks-selftest.spec.ts",
     "harness/provisioning-bridge.spec.ts",
-    "harness/provisioning-dual-run.spec.ts",
+    "harness/provisioning.spec.ts",
     "harness/test-client-parity.spec.ts",
     "identity/account-profile-ui.spec.ts",
     "identity/device-key-lifecycle.spec.ts",

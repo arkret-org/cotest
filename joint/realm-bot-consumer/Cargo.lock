@@ -634,7 +634,6 @@ dependencies = [
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
- "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",
  "arkret-models-collaboration",
@@ -1746,13 +1745,11 @@ dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
  "arkret-models-applet",
- "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-kernel",
  "arkret-wire",
  "serde",
  "serde_json",
- "url",
 ]
 
 [[package]]
@@ -1869,13 +1866,10 @@ dependencies = [
  "coland-storage",
  "ed25519-dalek",
  "futures-util",
- "getrandom 0.4.3",
- "hex",
  "jiff 1.1.1",
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -1953,7 +1947,6 @@ dependencies = [
  "rand 0.10.3",
  "rustls",
  "rustls-native-certs",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -1982,7 +1975,6 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-kernel",
- "arkret-policy",
  "arkret-schema",
  "arkret-schema-conformance",
  "arkret-signatures",
@@ -3693,7 +3685,6 @@ dependencies = [
 name = "garth"
 version = "0.3.0"
 dependencies = [
- "arkret",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
@@ -3701,6 +3692,7 @@ dependencies = [
  "arkret-identifiers",
  "arkret-identity",
  "arkret-keystore",
+ "arkret-mls",
  "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",

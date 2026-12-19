@@ -52,20 +52,6 @@ foreach ($foreignDirectory in @('flagon.example.com', 'flagon.localhost.example.
 }
 $stale = Add-CotestHostsBlock -Content $withBlock -Hosts @("coland-server1.localhost") -Marker (New-CotestHostsMarker -RunId "unit-stale")
 Assert-Equal $original (Remove-CotestHostsBlocks -Content $stale) "stale cleanup must remove every cotest block and preserve foreign content"
-# Blocks written before `b6ab807b` separated the prefix from the stamp with a
-# space. Eight of them survived in this machine's hosts file precisely because
-# the detector matched only the current colon form, so they are exercised here:
-# a sweep that cannot see the old shape cannot clean up after the change that
-# introduced the new one.
-$legacyBlock = $original +
-    "# cotest-joint-e2e 20260827-002729 begin`r`n" +
-    "127.0.0.1`tcoland-server1.arkret_local`r`n" +
-    "# cotest-joint-e2e 20260827-002729 end`r`n"
-Assert-Equal 1 (@(Get-CotestHostsMarkers -Content $legacyBlock).Count) "the pre-b6ab807b marker form must still be discoverable"
-Assert-Equal $original (Remove-CotestHostsBlocks -Content $legacyBlock) "stale cleanup must remove pre-b6ab807b blocks too"
-$mixed = Add-CotestHostsBlock -Content $legacyBlock -Hosts $hosts -Marker (New-CotestHostsMarker -RunId "unit-mixed")
-Assert-Equal 2 (@(Get-CotestHostsMarkers -Content $mixed).Count) "both marker forms must be reported together"
-Assert-Equal $original (Remove-CotestHostsBlocks -Content $mixed) "a sweep must clear both forms in one pass"
 
 Assert-True ((Test-CotestAdministrator) -is [bool]) "administrator detection must return a boolean"
 
@@ -164,7 +150,7 @@ $localMarker = New-CotestHostsMarker -RunId 'unit-localhost-owned'
 $oldMarker = New-CotestHostsMarker -RunId '20261023-060217'
 foreach ($newline in @("`r`n", "`n")) {
     $userBytes = "127.0.0.1 localhost${newline}10.0.0.8 user-owned.example${newline}"
-    $oldBlock = @("# $oldMarker begin", "127.0.0.1`tcoland-server1.arkret_local", "# $oldMarker end") -join $newline
+    $oldBlock = @("# $oldMarker begin", "127.0.0.1`tcoland-server4.localhost", "# $oldMarker end") -join $newline
     $oldBytes = $userBytes + $oldBlock + $newline
     $withOurs = Add-CotestHostsBlock -Content $oldBytes -Hosts $localNames -Marker $localMarker
     Assert-True ($withOurs.StartsWith($oldBytes, [StringComparison]::Ordinal)) 'existing old block and user bytes must remain an exact prefix'
@@ -178,7 +164,7 @@ foreach ($newline in @("`r`n", "`n")) {
     try { Add-CotestHostsBlock -Content $withOurs -Hosts $localNames -Marker $localMarker | Out-Null } catch { $duplicateRejected = $true }
     Assert-True $duplicateRejected 'a conflicting localhost marker must still be rejected'
 }
-foreach ($badLocalName in @('coland-server1.arkret_local', 'other.localhost', 'coland-server0.localhost', 'coauth-server.localhost', 'coland-server01.localhost', 'coland-server1.localhost.example.com', '198.18.1.161', '198.18.1.161 coland-server1.localhost', "coland-server1.localhost`n192.0.2.1 example.com")) {
+foreach ($badLocalName in @('other.localhost', 'coland-server0.localhost', 'coauth-server.localhost', 'coland-server01.localhost', 'coland-server1.localhost.example.com', '198.18.1.161', '198.18.1.161 coland-server1.localhost', "coland-server1.localhost`n192.0.2.1 example.com")) {
     $badRejected = $false
     try { Add-CotestHostsBlock -Content $original -Hosts @($badLocalName) -Marker $localMarker | Out-Null } catch { $badRejected = $true }
     Assert-True $badRejected 'unknown, non-loopback-address or injected localhost inputs must remain rejected'

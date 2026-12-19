@@ -160,8 +160,8 @@ impl MockCoauthGrantLedger {
             expires_at: metadata.expires_at,
             audience_id: metadata.audience_id.clone(),
             granted_scope: metadata.scopes.clone(),
-            session_public_key: Some(metadata.session_public_key.as_str().to_owned()),
-            dpop_jkt: Some(metadata.cnf_jkt.clone()),
+            session_public_key: metadata.session_public_key.as_str().to_owned(),
+            dpop_jkt: metadata.cnf_jkt.clone(),
             pending_refresh: None,
         })
     }

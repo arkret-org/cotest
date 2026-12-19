@@ -227,7 +227,11 @@ pub(crate) fn material_request_for_actor(
     })
 }
 
-async fn grant_start(member: &Member, realm: &RealmId, transcript: bool) -> Result<CommittedEventFullView> {
+async fn grant_start(
+    member: &Member,
+    realm: &RealmId,
+    transcript: bool,
+) -> Result<CommittedEventFullView> {
     owner_event(member,realm,EventKind::CapabilityGrant,json!({"grant":{
         "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_actor_id":member.actor,"subject":member.actor,
         "actions":[if transcript {"ak.call.transcribe"}else{"ak.call.record"}],"resources":[{"kind":"realm","realm_id":realm}],
@@ -307,7 +311,7 @@ pub async fn run() -> Result<Value> {
     let (install, registration, service_grant) = recorder
         .install(&deployment.station, &member, &realm)
         .await?;
-    let permission = grant_start(&member, &realm,false).await?;
+    let permission = grant_start(&member, &realm, false).await?;
     let initiator = GrantId::from_event_id(&permission.event.event_id);
     let mut descriptor_payload = json!({"value":{"service_id":recorder.service_id(),"recording_supported":false,
         "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}});
@@ -512,9 +516,15 @@ pub async fn run() -> Result<Value> {
             },
         );
     let (status, result) = crate::scenarios::mls_lifecycle_live::post_mls_with_exact_retry(
-        &member.client, &next_submission,
-    ).await?;
-    ensure!(status == reqwest::StatusCode::OK, "MLS update {status} {}", result["detail"]);
+        &member.client,
+        &next_submission,
+    )
+    .await?;
+    ensure!(
+        status == reqwest::StatusCode::OK,
+        "MLS update {status} {}",
+        result["detail"]
+    );
     let next = mls::accepted_full_view(&member.client, &next_event.event_id).await?;
     fence.with_epoch_install(|| group.install_accepted_commit(&next, &value))?;
     let next_current = own

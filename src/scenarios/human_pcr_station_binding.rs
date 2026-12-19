@@ -274,8 +274,8 @@ pub async fn run_coauth_device_boundary_live() -> Result<()> {
         expires_at: refreshed.expires_at,
         audience_id: refreshed.audience_id.clone(),
         granted_scope: refreshed.granted_scope.clone(),
-        session_public_key: Some(refreshed.session_public_key.as_str().to_owned()),
-        dpop_jkt: Some(refreshed.session_public_key.thumbprint_sha256()?),
+        session_public_key: refreshed.session_public_key.as_str().to_owned(),
+        dpop_jkt: refreshed.session_public_key.thumbprint_sha256()?,
         pending_refresh: None,
     };
     let client = fixture.server.actor_client(
