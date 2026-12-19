@@ -10,7 +10,6 @@ use arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscrib
 use arkret_models_collaboration::sync_frames::demand_sync::{
     AccountRealmView, RealmListMembership,
 };
-use reqwest::StatusCode;
 use serde_json::json;
 
 use super::snapshot_head_disclosure::{SnapshotAuthor, snapshot_author};
@@ -23,29 +22,7 @@ pub(crate) async fn account_frames(
     client: &crate::harness::TestActorClient,
     after: Option<&str>,
 ) -> Result<Vec<AccountSubscribeFrame>> {
-    let mut request = client.get("/_arkret/self/account/subscribe");
-    if let Some(after) = after {
-        request = request.query(&[("after", after)]);
-    }
-    let response = request.send().await?;
-    let status = response.status();
-    let body = response.text().await?;
-    ensure!(
-        status == StatusCode::OK,
-        "account subscribe {status}: {body}"
-    );
-    body.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let frame: AccountSubscribeFrame = serde_json::from_str(line)
-                .with_context(|| format!("closed Account frame: {line}"))?;
-            frame
-                .validate()
-                .map_err(|error| anyhow::anyhow!("Account frame contract: {error}: {line}"))?;
-            Ok(frame)
-        })
-        .collect()
+    crate::scenarios::account_stream_api::frames(client, after.map(str::to_owned), None, true).await
 }
 
 pub(crate) fn last_cursor(frames: &[AccountSubscribeFrame]) -> Result<String> {

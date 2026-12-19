@@ -71,6 +71,11 @@ mod organization_registrations;
 mod peer_membership_reads;
 mod peer_signal;
 mod policy_recovery;
+
+pub async fn recovery_policy_successor_republication() -> Result<()> {
+    crate::harness::heap_future(policy_recovery::successor_republication).await
+}
+
 mod private_storage;
 mod security_rotation;
 mod service_registrations;
