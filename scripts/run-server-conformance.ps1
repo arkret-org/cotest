@@ -26,7 +26,7 @@ param(
     [switch]$DockerNoCache,
     [switch]$SkipJointSmokeGate,
     # Forward the selected native topology to the mandatory joint child.
-    [ValidateSet("arkret_local", "localhost")]
+    [ValidateSet("localhost")]
     [string]$DnsSuffix = "localhost",
     [string]$PostgresAdminUrl,
     [string]$PostgresToolsDirectory,

@@ -9,7 +9,7 @@ Failed commands are reported with an instruction to retry from an elevated shell
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [ValidateRange(1, 32)][int]$ServerCount = 1,
-    [ValidateSet('arkret_local', 'localhost')][string]$DnsSuffix = 'localhost',
+    [ValidateSet('localhost')][string]$DnsSuffix = 'localhost',
     [switch]$StartCoauth,
     [switch]$StartFlagon,
     [switch]$StartMockAppletRegistry,

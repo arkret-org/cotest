@@ -1635,15 +1635,10 @@ impl ArkretServer {
         // Keep the exact namespace and port; do not derive trust from a DID.
         if self._tls.is_some() {
             let host = endpoint.host_str().unwrap_or_default();
-            if let Some(namespace) =
-                ["127.0.0.1", "localhost", "arkret_local"]
-                    .into_iter()
-                    .find(|namespace| {
-                        host == *namespace
-                            || (*namespace != "127.0.0.1"
-                                && host.ends_with(&format!(".{namespace}")))
-                    })
-            {
+            if let Some(namespace) = ["127.0.0.1", "localhost"].into_iter().find(|namespace| {
+                host == *namespace
+                    || (*namespace != "127.0.0.1" && host.ends_with(&format!(".{namespace}")))
+            }) {
                 builder = builder.loopback_service_discovery(
                     namespace,
                     endpoint

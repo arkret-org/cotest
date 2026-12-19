@@ -48,8 +48,6 @@ DNS name. HTTP and WebSocket use the same Station hostname and TLS port.
 If every service name and the unregistered probe already resolve exclusively
 to loopback, the runner uses native DNS. Otherwise it installs exact loopback
 entries for the run, verifies their resolution and removes its marker on exit.
-The legacy `-DnsSuffix arkret_local` option uses managed hosts entries. Its
-underscore prevents Coland from advertising the protocol's WebSocket binding.
 
 On Windows with a manually configured proxy, the runner passes the proxy map
 and its existing exemptions to Playwright's Chromium processes. It adds each

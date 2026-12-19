@@ -90,7 +90,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
     let dns_suffix =
         std::env::var("COTEST_BROWSER_DNS_SUFFIX").unwrap_or_else(|_| "localhost".to_owned());
     ensure!(
-        matches!(dns_suffix.as_str(), "arkret_local" | "localhost"),
+        dns_suffix == "localhost",
         "unsupported native browser DNS suffix"
     );
     let status = Command::new("pwsh")

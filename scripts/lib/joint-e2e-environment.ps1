@@ -68,7 +68,7 @@ function Get-CotestJointHostNames {
         [bool]$IncludeCoauth = $true,
         [bool]$IncludeFlagon = $false,
         [bool]$IncludeUnregisteredProbe = $true,
-        [ValidateSet('arkret_local', 'localhost')][string]$DnsSuffix = 'localhost',
+        [ValidateSet('localhost')][string]$DnsSuffix = 'localhost',
         [bool]$IncludeAppletRegistry = $false
     )
     $names = [System.Collections.Generic.List[string]]::new()
@@ -133,7 +133,7 @@ function Add-CotestHostsBlock {
     $normalizedHosts = @($Hosts | ForEach-Object { $_.Trim().ToLowerInvariant() } | Where-Object { $_ } | Sort-Object -Unique)
     if ($normalizedHosts.Count -eq 0) { throw "At least one hosts name is required" }
     foreach ($hostName in $normalizedHosts) {
-        if ($hostName -notmatch '^(?:(?:coland|coauth)-server[1-9][0-9]*|unregistered|mock-applet-registry|flagon)\.(?:arkret_local|localhost)\z') {
+        if ($hostName -notmatch '^(?:(?:coland|coauth)-server[1-9][0-9]*|unregistered|mock-applet-registry|flagon)\.localhost\z') {
             throw "Refusing host outside the cotest joint namespace: $hostName"
         }
     }
@@ -281,7 +281,7 @@ function New-CotestServerTopology {
         [int]$ColandPortBase = 28080,
         [int]$CoauthPortBase = 29080,
         [string]$RunRoot = "",
-        [ValidateSet('arkret_local', 'localhost')][string]$DnsSuffix = 'localhost'
+        [ValidateSet('localhost')][string]$DnsSuffix = 'localhost'
     )
     $servers = [System.Collections.Generic.List[object]]::new()
     for ($index = 1; $index -le $ServerCount; $index++) {

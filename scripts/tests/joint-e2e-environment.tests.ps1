@@ -164,7 +164,8 @@ $localMarker = New-CotestHostsMarker -RunId 'unit-localhost-owned'
 $oldMarker = New-CotestHostsMarker -RunId '20261023-060217'
 foreach ($newline in @("`r`n", "`n")) {
     $userBytes = "127.0.0.1 localhost${newline}10.0.0.8 user-owned.example${newline}"
-    $oldBytes = Add-CotestHostsBlock -Content $userBytes -Hosts @('coland-server1.arkret_local', 'coauth-server1.arkret_local', 'unregistered.arkret_local') -Marker $oldMarker
+    $oldBlock = @("# $oldMarker begin", "127.0.0.1`tcoland-server1.arkret_local", "# $oldMarker end") -join $newline
+    $oldBytes = $userBytes + $oldBlock + $newline
     $withOurs = Add-CotestHostsBlock -Content $oldBytes -Hosts $localNames -Marker $localMarker
     Assert-True ($withOurs.StartsWith($oldBytes, [StringComparison]::Ordinal)) 'existing old block and user bytes must remain an exact prefix'
     foreach ($localName in $localNames) {
@@ -177,7 +178,7 @@ foreach ($newline in @("`r`n", "`n")) {
     try { Add-CotestHostsBlock -Content $withOurs -Hosts $localNames -Marker $localMarker | Out-Null } catch { $duplicateRejected = $true }
     Assert-True $duplicateRejected 'a conflicting localhost marker must still be rejected'
 }
-foreach ($badLocalName in @('other.localhost', 'coland-server0.localhost', 'coauth-server.localhost', 'coland-server01.localhost', 'coland-server1.localhost.example.com', '198.18.1.161', '198.18.1.161 coland-server1.localhost', "coland-server1.localhost`n192.0.2.1 example.com")) {
+foreach ($badLocalName in @('coland-server1.arkret_local', 'other.localhost', 'coland-server0.localhost', 'coauth-server.localhost', 'coland-server01.localhost', 'coland-server1.localhost.example.com', '198.18.1.161', '198.18.1.161 coland-server1.localhost', "coland-server1.localhost`n192.0.2.1 example.com")) {
     $badRejected = $false
     try { Add-CotestHostsBlock -Content $original -Hosts @($badLocalName) -Marker $localMarker | Out-Null } catch { $badRejected = $true }
     Assert-True $badRejected 'unknown, non-loopback-address or injected localhost inputs must remain rejected'

@@ -154,18 +154,16 @@ fn sdk_with_retry(
     if let Some(auth) = auth {
         builder = builder.auth(auth);
     }
-    if let Some(host) = endpoint.host_str() {
-        for namespace in ["localhost", "arkret_local"] {
-            if host == namespace || host.ends_with(&format!(".{namespace}")) {
-                builder = builder.loopback_service_discovery(
-                    namespace,
-                    endpoint
-                        .port_or_known_default()
-                        .context("Station port missing")?,
-                )?;
-                break;
-            }
-        }
+    if endpoint
+        .host_str()
+        .is_some_and(|host| host == "localhost" || host.ends_with(".localhost"))
+    {
+        builder = builder.loopback_service_discovery(
+            "localhost",
+            endpoint
+                .port_or_known_default()
+                .context("Station port missing")?,
+        )?;
     }
     Ok(builder.build()?)
 }
@@ -764,26 +762,22 @@ impl AgentRuntimeHandle {
         );
         match self
             .outbound
-            .submit_next(
-                &self.authority,
-                &Default::default(),
-                |request| async move {
-                    let context = arkret_identity::ProducerVerificationContext {
-                        actor: ActorId::account(self.account.clone()),
-                        verification_method: DidUrl::new(
-                            arkret_signatures::EventSigner::verification_method(&self.signer)
-                                .to_owned(),
-                        )
-                        .map_err(str::to_owned)?,
-                        public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                            bytes: self.signer.verifying_key().as_bytes().to_vec(),
-                        },
-                        digest_suite: arkret_canonical::DigestSuite::Sha256,
-                    };
-                    arkret_identity::VerifiedSubmission::verify(request, |_| Ok(context.clone()))
-                        .map_err(|error| error.to_string())
-                },
-            )
+            .submit_next(&self.authority, &Default::default(), |request| async move {
+                let context = arkret_identity::ProducerVerificationContext {
+                    actor: ActorId::account(self.account.clone()),
+                    verification_method: DidUrl::new(
+                        arkret_signatures::EventSigner::verification_method(&self.signer)
+                            .to_owned(),
+                    )
+                    .map_err(str::to_owned)?,
+                    public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                        bytes: self.signer.verifying_key().as_bytes().to_vec(),
+                    },
+                    digest_suite: arkret_canonical::DigestSuite::Sha256,
+                };
+                arkret_identity::VerifiedSubmission::verify(request, |_| Ok(context.clone()))
+                    .map_err(|error| error.to_string())
+            })
             .await?
         {
             OutboundEngineOutcome::Committed { item, .. } if item.event_id() == &expected => {

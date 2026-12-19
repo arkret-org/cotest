@@ -160,7 +160,7 @@ param(
     [switch]$RunnerSelfTest,
     [ValidateRange(1, 32)]
     [int]$ServerCount = 1,
-    [ValidateSet('arkret_local', 'localhost')][string]$DnsSuffix = 'localhost',
+    [ValidateSet('localhost')][string]$DnsSuffix = 'localhost',
     [ValidateSet("full-mesh", "ordered-candidates")]
     [string]$NetworkShape = "full-mesh",
     [string]$ColandServer2StationSigningKey = "ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg=",
@@ -2537,8 +2537,7 @@ function Test-JointLoopbackUrl {
     # These names belong to the verified local topology. System proxies must
     # not intercept readiness, identity or negative TLS probes for this run.
     return $uri.IsLoopback -or
-        $uri.DnsSafeHost.EndsWith(".localhost", [System.StringComparison]::OrdinalIgnoreCase) -or
-        $uri.DnsSafeHost.EndsWith(".arkret_local", [System.StringComparison]::OrdinalIgnoreCase)
+        $uri.DnsSafeHost.EndsWith(".localhost", [System.StringComparison]::OrdinalIgnoreCase)
 }
 
 function Wait-HttpReady {
