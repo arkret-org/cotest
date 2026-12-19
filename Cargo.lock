@@ -362,11 +362,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkret-bridge-identity-control"
+version = "0.3.0"
+dependencies = [
+ "arkret",
+ "arkret-canonical",
+ "arkret-wire",
+ "ed25519-dalek",
+ "getrandom 0.4.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "arkret-bridge-manager-archive"
+version = "0.3.0"
+dependencies = [
+ "arkret",
+ "arkret-models-applet",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "redb",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "arkret-bridge-runtime"
 version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret",
+ "arkret-bridge-identity-control",
+ "arkret-bridge-manager-archive",
  "arkret-bridge-scheduling",
  "arkret-canonical",
  "arkret-event-draft",
@@ -400,8 +430,10 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2 0.11.1",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
