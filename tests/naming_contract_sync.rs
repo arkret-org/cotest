@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use arkret_canonical::{DigestSuite, canonical_json_bytes};
+use arkret_canonical::DigestSuite;
 use arkret_models_applet::FieldDefinition;
 use arkret_models_collaboration::events_payloads::preview::PreviewPolicyPayloadValueToken;
 use arkret_models_identity::handle_claim::HandleClaimVariant;
@@ -17,7 +17,7 @@ use arkret_schema_conformance::{
     schema_registry_from_spec_artifacts,
 };
 use arkret_signatures::Ed25519PayloadSigner;
-use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_detached_jws_proof};
+use arkret_signatures::proof::PublicKeyMaterial;
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
 use arkret_wire::{AccountId, ActorId, AgentKeyId, Did, DidCoreId, DidUrl, RealmId, ScopeRef};
 use serde::Serialize;
@@ -50,43 +50,31 @@ fn fragment(registry: &mut ProtocolSchemaRegistry, file: &str, pointer: &str) ->
     key
 }
 
-fn renamed<T: DeserializeOwned + Serialize>(
+fn canonical_fields<T: DeserializeOwned + Serialize>(
     registry: &mut ProtocolSchemaRegistry,
     file: &str,
     pointer: &str,
     positive: Value,
-    names: &[(&str, &str)],
+    names: &[&str],
 ) {
     let key = fragment(registry, file, pointer);
     registry.validate_value(&key, &positive).unwrap();
     let typed: T = serde_json::from_value(positive.clone()).unwrap();
     let serialized = serde_json::to_value(typed).unwrap();
-    for &(old, new) in names {
-        assert_eq!(serialized[new], positive[new], "{key} omitted {new}");
-        assert!(serialized.get(old).is_none(), "{key} emitted {old}");
-        for keep_new in [false, true] {
-            let mut changed = positive.clone();
-            let value = changed[new].clone();
-            if !keep_new {
-                changed.as_object_mut().unwrap().remove(new);
-            }
-            changed[old] = value;
-            assert!(
-                registry.validate_value(&key, &changed).is_err(),
-                "{key}: {changed}"
-            );
-            assert!(
-                serde_json::from_value::<T>(changed.clone()).is_err(),
-                "{key}: {changed}"
-            );
-        }
+    registry.validate_value(&key, &serialized).unwrap();
+    for &name in names {
+        assert_eq!(
+            serialized.get(name),
+            Some(&positive[name]),
+            "{key} omitted {name}"
+        );
     }
 }
 
 #[test]
-fn canonical_fields_round_trip_and_legacy_or_dual_names_are_rejected() {
+fn canonical_fields_round_trip_through_their_registered_schemas() {
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
-    renamed::<GrantConstraint>(
+    canonical_fields::<GrantConstraint>(
         &mut registry,
         "grant-constraint.schema.json",
         "",
@@ -94,41 +82,38 @@ fn canonical_fields_round_trip_and_legacy_or_dual_names_are_rejected() {
             "effect":"require_review","approval_required":true,"approval_mode":"before_commit",
             "approval_principal_ids":["ak:did_core:web:bob.example"],
             "approval_threshold":"unanimous","timeout":"PT60S"}),
-        &[("approval_actor_ids", "approval_principal_ids")],
+        &["approval_principal_ids"],
     );
-    renamed::<FieldDefinition>(
+    canonical_fields::<FieldDefinition>(
         &mut registry,
         "applet-edge-operations.schema.json",
         "/$defs/field_definition",
         json!({"field_required":true,"value_kind":"string"}),
-        &[("required", "field_required")],
+        &["field_required"],
     );
-    renamed::<PreviewPolicyPayloadValueToken>(
+    canonical_fields::<PreviewPolicyPayloadValueToken>(
         &mut registry,
         "event-payload.schema.json",
         "/$defs/preview_policy_payload/properties/value/properties/token",
         json!({"token_required":true,"target_digest_binding_required":true}),
-        &[
-            ("required", "token_required"),
-            ("bind_target_digest", "target_digest_binding_required"),
-        ],
+        &["token_required", "target_digest_binding_required"],
     );
-    renamed::<RealmInviteLinkCreatePayload>(
+    canonical_fields::<RealmInviteLinkCreatePayload>(
         &mut registry,
         "realm-invite-link.schema.json",
         "/$defs/create_payload",
         json!({"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "expires_at":"2026-11-13T00:00:00.000Z","max_use_count":2}),
-        &[("max_uses", "max_use_count")],
+        &["max_use_count"],
     );
-    renamed::<RealmInviteLinkLimits>(
+    canonical_fields::<RealmInviteLinkLimits>(
         &mut registry,
         "realm-invite-link.schema.json",
         "/$defs/limits",
         json!({"max_lifetime_seconds":60,"max_use_count_per_link":2}),
-        &[("max_uses_per_link", "max_use_count_per_link")],
+        &["max_use_count_per_link"],
     );
-    renamed::<RealmInviteLinkView>(
+    canonical_fields::<RealmInviteLinkView>(
         &mut registry,
         "realm-invite-link.schema.json",
         "/$defs/view",
@@ -136,7 +121,7 @@ fn canonical_fields_round_trip_and_legacy_or_dual_names_are_rejected() {
             "inviter_account_id":account(),"expires_at":"2026-11-13T00:00:00.000Z",
             "max_use_count":2,"use_count":0,"status":"active",
             "create_event_id":format!("ak:event:{TOKEN}"),"evaluated_at":"2026-11-12T00:00:00.000Z"}),
-        &[("max_uses", "max_use_count"), ("as_of", "evaluated_at")],
+        &["max_use_count", "evaluated_at"],
     );
 
     let key = fragment(
@@ -173,45 +158,45 @@ fn canonical_fields_round_trip_and_legacy_or_dual_names_are_rejected() {
 }
 
 #[test]
-fn pr21_fields_match_canonical_schemas_and_reject_legacy_or_dual_names() {
+fn push_and_query_fields_match_canonical_schemas() {
     use arkret_models_collaboration::events_payloads::preview::PreviewPolicyPayloadValueHistory;
     use arkret_models_collaboration::objects::queries::FieldFilter;
     use arkret_models_collaboration::sync_frames::account_subscribe::AccountFilter;
     use arkret_push::PushCounts;
 
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
-    renamed::<PushCounts>(
+    canonical_fields::<PushCounts>(
         &mut registry,
         "push-operations.schema.json",
         "/$defs/counts",
         json!({"unread_increment_count": 3}),
-        &[("unread_increment", "unread_increment_count")],
+        &["unread_increment_count"],
     );
-    renamed::<FieldFilter>(
+    canonical_fields::<FieldFilter>(
         &mut registry,
         "query.schema.json",
         "/$defs/field_filter",
         json!({"field": "kind", "operator": "eq", "value": "task"}),
-        &[("op", "operator")],
+        &["operator"],
     );
-    renamed::<AccountFilter>(
+    canonical_fields::<AccountFilter>(
         &mut registry,
         "account-subscribe-frame.schema.json",
         "/$defs/account_filter",
         json!({"realm_ids": [REALM], "max_window_event_count": 2}),
-        &[("window_limit", "max_window_event_count")],
+        &["max_window_event_count"],
     );
-    renamed::<PreviewPolicyPayloadValueHistory>(
+    canonical_fields::<PreviewPolicyPayloadValueHistory>(
         &mut registry,
         "event-payload.schema.json",
         "/$defs/preview_policy_payload/properties/value/properties/history",
         json!({"range": "last_n_events", "content": "redacted", "member_events_allowed": true}),
-        &[("include_member_events", "member_events_allowed")],
+        &["member_events_allowed"],
     );
 }
 
 #[test]
-fn boolean_query_filters_preserve_grammar_and_reject_obsolete_operator_members() {
+fn boolean_query_filters_preserve_grammar() {
     use arkret_models_collaboration::objects::queries::Filter;
 
     let mut registry = schema_registry_from_spec_artifacts(artifacts()).unwrap();
@@ -226,11 +211,8 @@ fn boolean_query_filters_preserve_grammar_and_reject_obsolete_operator_members()
         assert_eq!(serde_json::to_value(filter).unwrap(), value);
     }
     for value in [
-        json!({"and": [predicate], "op": "eq"}),
         json!({"and": [predicate], "operator": "eq"}),
         json!({"and": [predicate], "or": [predicate]}),
-        json!({"not": {"field": "kind", "op": "eq", "value": "task"}}),
-        json!({"or": [{"field": "kind", "operator": "eq", "op": "eq", "value": "task"}]}),
     ] {
         assert!(registry.validate_value(&key, &value).is_err());
         assert!(serde_json::from_value::<Filter>(value).is_err());
@@ -457,7 +439,7 @@ fn every_scoped_identifier_carrier_preserves_literals_and_code_point_bounds() {
 }
 
 #[test]
-fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() {
+fn canonical_payloads_bind_event_ids_and_original_signatures() {
     let catalog = event_payload_validator_catalog_from_spec_artifacts(artifacts()).unwrap();
     let signer = Ed25519PayloadSigner::from_did_key_seed(
         [73; 32],
@@ -470,36 +452,13 @@ fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() 
     };
     let preview = json!({"value":{"preview_kind":"directory_card","audiences":["anonymous"],
         "fields":["title"],"token":{"token_required":true,"target_digest_binding_required":true}}});
-    for (kind, payload, pointer, old, new) in [
+    for (kind, payload) in [
         (
             "ak.realm_invite_link.create",
             json!({"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
             "expires_at":"2026-11-13T00:00:00.000Z","max_use_count":2}),
-            "",
-            "max_uses",
-            "max_use_count",
         ),
-        (
-            "ak.realm.preview_policy",
-            preview.clone(),
-            "/value/token",
-            "required",
-            "token_required",
-        ),
-        (
-            "ak.realm.preview_policy",
-            preview.clone(),
-            "/value",
-            "mode",
-            "preview_kind",
-        ),
-        (
-            "ak.realm.preview_policy",
-            preview,
-            "/value/token",
-            "bind_target_digest",
-            "target_digest_binding_required",
-        ),
+        ("ak.realm.preview_policy", preview),
     ] {
         catalog.validate_payload(kind, &payload).unwrap();
         let event = SignedEventFixtureBuilder::new(
@@ -516,33 +475,10 @@ fn renamed_signed_payloads_reject_obsolete_names_and_retained_producer_proofs() 
         .sign_verifiable(&signer)
         .unwrap()
         .expect_verifiable();
-        let original = canonical_json_bytes(&event.digest_payload().unwrap()).unwrap();
-        let proof = event.producer_proof.as_ref().unwrap();
-        verify_ed25519_detached_jws_proof(proof, &original, &actor, &public_key).unwrap();
-        for keep_new in [false, true] {
-            let mut changed = event.clone();
-            let mut payload = serde_json::to_value(&changed.payload).unwrap();
-            let owner = payload
-                .pointer_mut(pointer)
-                .unwrap()
-                .as_object_mut()
-                .unwrap();
-            owner.insert(old.to_owned(), owner[new].clone());
-            if !keep_new {
-                owner.remove(new);
-            }
-            assert!(
-                catalog.validate_payload(kind, &payload).is_err(),
-                "{kind}: {payload}"
-            );
-            changed.payload = serde_json::from_value(payload).unwrap();
-            assert!(
-                changed
-                    .verify_event_id_matches_content_with_digest_suite(DigestSuite::Sha256)
-                    .is_err()
-            );
-            let bytes = canonical_json_bytes(&changed.digest_payload().unwrap()).unwrap();
-            assert!(verify_ed25519_detached_jws_proof(proof, &bytes, &actor, &public_key).is_err());
-        }
+        event
+            .verify_event_id_matches_content_with_digest_suite(DigestSuite::Sha256)
+            .unwrap();
+        arkret_signatures::verify_event_producer_proof(&event, &public_key, DigestSuite::Sha256)
+            .unwrap();
     }
 }

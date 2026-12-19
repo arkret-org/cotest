@@ -302,7 +302,7 @@ pub fn applet_realm_actor_author(input: Value) -> Result<Value> {
     let actor = arkret_wire::ActorId::realm(arkret_wire::RealmActorId::new(
         scope.require_realm_id()?.clone(),
         project_did_to_core_id(&document.id)?,
-    ));
+    )?);
     let recipient = arkret_identity::realm_actor_content_backup_recipient_from_document(
         &document,
         &DidUrl::new(format!("{}#content-backup", document.id)).map_err(anyhow::Error::msg)?,
