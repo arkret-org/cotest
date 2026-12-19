@@ -263,9 +263,8 @@ pub struct AgentRuntimeSession {
     pub key_authorization: EventId,
     /// The runtime's authenticated client.
     pub runtime: TestActorClient,
-    pub history_custody: cotest_test_support::native_content::AgentHistoryCustody,
-    pub custody_authorization: EventId,
-    pub history_recipient_public: [u8; 32],
+    pub recovery_recipient: cotest_test_support::native_content::RecoveryRecipientRefs,
+    pub backup_recipient_public: [u8; 32],
     issuer_request: Option<arkret_models_kernel::session_grants::AgentSessionGrantRequestBody>,
 }
 
@@ -281,9 +280,8 @@ struct AgentPairedPrincipal {
     runtime_key: SigningKey,
     verification_method: DidUrl,
     key_authorization: EventId,
-    history_custody: cotest_test_support::native_content::AgentHistoryCustody,
-    custody_authorization: EventId,
-    history_recipient_public: [u8; 32],
+    recovery_recipient: cotest_test_support::native_content::RecoveryRecipientRefs,
+    backup_recipient_public: [u8; 32],
     authorization: AgentKeyAuthorizePayload,
 }
 
@@ -710,12 +708,11 @@ impl AgentRuntimeSession {
             )
             .await?;
         }
-        let history_recipient_public =
-            approved_recipient(controller, controller_account, &bound.history_custody).await?;
+        let backup_recipient_public =
+            approved_recipient(controller, controller_account, &bound.recovery_recipient).await?;
         Ok(AgentPairedPrincipal {
-            history_custody: bound.history_custody,
-            custody_authorization: bound.custody_authorization,
-            history_recipient_public,
+            recovery_recipient: bound.recovery_recipient,
+            backup_recipient_public,
             controller_account: controller_account.clone(),
             agent_did: bound.agent_did,
             agent_account: bound.agent_account,
@@ -757,9 +754,8 @@ impl AgentRuntimeSession {
         paired: AgentPairedPrincipal,
     ) -> Result<Self> {
         let AgentPairedPrincipal {
-            history_custody,
-            custody_authorization,
-            history_recipient_public,
+            recovery_recipient,
+            backup_recipient_public,
             controller_account,
             agent_did,
             agent_account,
@@ -834,9 +830,8 @@ impl AgentRuntimeSession {
             }
         };
         Ok(Self {
-            history_custody,
-            custody_authorization,
-            history_recipient_public,
+            recovery_recipient,
+            backup_recipient_public,
             controller_account,
             agent_did,
             agent_account,
@@ -858,8 +853,7 @@ pub(super) struct BoundAgentProvision {
     pub(super) agent_account: AccountId,
     pub(super) agent_pcr: RealmId,
     pub(super) delegation: arkret_wire::EventId,
-    pub(super) history_custody: cotest_test_support::native_content::AgentHistoryCustody,
-    pub(super) custody_authorization: EventId,
+    pub(super) recovery_recipient: cotest_test_support::native_content::RecoveryRecipientRefs,
 }
 
 /// Build both signed originals locally before contacting the Station.
@@ -978,7 +972,7 @@ pub(super) async fn provision_bound_agent(
         .map_err(anyhow::Error::msg)?;
 
     // The controller's recovery policy is a provisioning prerequisite.
-    let history_custody = ensure_controller_recovery_policy(
+    let recovery_recipient = ensure_controller_recovery_policy(
         controller,
         controller_account,
         principal,
@@ -1045,15 +1039,14 @@ pub(super) async fn provision_bound_agent(
         agent_account,
         agent_pcr,
         delegation,
-        history_custody,
-        custody_authorization: provision_event.event_id.clone(),
+        recovery_recipient,
     })
 }
 
 async fn approved_recipient(
     controller: &TestActorClient,
     controller_account: &AccountId,
-    history_custody: &cotest_test_support::native_content::AgentHistoryCustody,
+    recovery_recipient: &cotest_test_support::native_content::RecoveryRecipientRefs,
 ) -> Result<[u8; 32]> {
     let policy: arkret_models_crypto::RecoveryPolicyStatusView = serde_json::from_value(
         expect_json(
@@ -1066,8 +1059,9 @@ async fn approved_recipient(
         .active_policy
         .context("approved controller policy absent")?;
     ensure!(
-        controller_history_custody(controller_account, &summary)? == *history_custody,
-        "controller custody policy changed during Agent approval"
+        cotest_test_support::native_content::recovery_recipient_refs(controller_account, &summary)?
+            == *recovery_recipient,
+        "controller recovery policy changed during Agent approval"
     );
     let original = summary
         .policy
@@ -1080,36 +1074,28 @@ async fn approved_recipient(
             _ => None,
         })
         .flatten()
-        .find(|key| key.backup_hpke.key_agreement_ref == history_custody.recipient_key_ref)
-        .context("approved Agent history recipient absent")?;
+        .find(|key| key.backup_hpke.key_agreement_ref == recovery_recipient.recipient_key_ref)
+        .context("approved controller backup recipient absent")?;
     let bytes = arkret::decode_multibase_base58btc(&public.backup_hpke.public_key_multibase)?;
     let (codec, prefix) =
         arkret::decode_multicodec_varint(&bytes).context("backup HPKE multicodec")?;
     ensure!(
         codec == 0xec && bytes.len() == prefix + 32,
-        "approved history recipient is not X25519"
+        "approved backup recipient is not X25519"
     );
-    let history_recipient_public = bytes[prefix..]
+    let backup_recipient_public = bytes[prefix..]
         .try_into()
         .map_err(|_| anyhow::anyhow!("backup recipient width"))?;
-    Ok(history_recipient_public)
+    Ok(backup_recipient_public)
 }
 
-fn controller_history_custody(
-    account: &AccountId,
-    summary: &arkret_models_crypto::RecoveryPolicySummary,
-) -> Result<cotest_test_support::native_content::AgentHistoryCustody> {
-    cotest_test_support::native_content::controller_history_custody(account, summary)
-}
-
-/// Reuse the accepted controller prerequisite, or publish it once.
 pub(crate) async fn ensure_controller_recovery_policy(
     controller: &TestActorClient,
     controller_account: &AccountId,
     principal: &crate::harness::ProvisionedTestPrincipal,
     device_method: &DidUrl,
     trust_domain: &arkret_wire::TrustDomainId,
-) -> Result<cotest_test_support::native_content::AgentHistoryCustody> {
+) -> Result<cotest_test_support::native_content::RecoveryRecipientRefs> {
     let policy = &principal
         .native_root_rotation
         .as_ref()

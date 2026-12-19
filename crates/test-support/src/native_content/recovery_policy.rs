@@ -30,15 +30,15 @@ pub async fn approved_recovery_policy_submission(
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AgentHistoryCustody {
+pub struct RecoveryRecipientRefs {
     pub recovery_policy_ref: RecoveryPolicyRef,
     pub recipient_key_ref: DidUrl,
 }
 
-pub fn controller_history_custody(
+pub fn recovery_recipient_refs(
     account: &AccountId,
     summary: &RecoveryPolicySummary,
-) -> Result<AgentHistoryCustody> {
+) -> Result<RecoveryRecipientRefs> {
     summary.validate_shape()?;
     let policy = summary
         .policy
@@ -82,7 +82,7 @@ pub fn controller_history_custody(
         recipients.next().is_none(),
         "controller backup-HPKE recipient is ambiguous"
     );
-    Ok(AgentHistoryCustody {
+    Ok(RecoveryRecipientRefs {
         recovery_policy_ref: RecoveryPolicyRef {
             policy_id: summary.policy_id.clone(),
             policy_revision: summary.policy_revision,
@@ -103,7 +103,7 @@ pub async fn ensure_controller_recovery_policy(
     trust_domain: &arkret_wire::TrustDomainId,
     signing_key: &ed25519_dalek::SigningKey,
     policy: &RecoveryPolicy,
-) -> Result<AgentHistoryCustody> {
+) -> Result<RecoveryRecipientRefs> {
     let source = http
         .own_station_result_client()?
         .context("native controller source required")?;
@@ -121,10 +121,10 @@ pub async fn ensure_controller_recovery_policy(
     );
     let previous = current.active_policy;
     if let Some(summary) = &previous
-        && let Ok(custody) = controller_history_custody(account, summary)
+        && let Ok(recovery_recipient) = recovery_recipient_refs(account, summary)
     {
         source.check_session()?;
-        return Ok(custody);
+        return Ok(recovery_recipient);
     }
     ensure!(
         previous.is_none(),
@@ -195,5 +195,5 @@ pub async fn ensure_controller_recovery_policy(
             && active.acceptance_basis_ref == published.commit_id,
         "recovery policy changed after publication"
     );
-    controller_history_custody(account, active)
+    recovery_recipient_refs(account, active)
 }

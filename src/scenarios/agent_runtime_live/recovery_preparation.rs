@@ -267,10 +267,10 @@ async fn exercise(
                 && inventory.authorization_event_ref == event.event_id
                 && arkret_canonical::canonical_json_bytes(&inventory)? == bytes
         );
-        let custodian: ContentRecoveryPreparation = serde_json::from_value(
+        let controller_preparation: ContentRecoveryPreparation = serde_json::from_value(
             expect_json(deployment.controller.get(&url), StatusCode::OK).await?,
         )?;
-        ensure!(custodian == observed);
+        ensure!(controller_preparation == observed);
         let successor = AgentRuntimeSession {
             endpoint_bundle: material.endpoint_bundle.clone(),
             verification_method: payload.verification_method,
@@ -322,13 +322,13 @@ async fn exercise(
     eprintln!(
         "prepared inventory: replacement read the addressed bytes, superseded runtime and unrelated account denied on both resources"
     );
-    let custodian_preparation: ContentRecoveryPreparation = serde_json::from_value(
+    let controller_preparation: ContentRecoveryPreparation = serde_json::from_value(
         expect_json(deployment.controller.get(&url), StatusCode::OK)
             .await
-            .context("current Human custodian reads the Agent recovery cut")?,
+            .context("current Human controller reads the Agent recovery cut")?,
     )?;
     ensure!(
-        custodian_preparation == observed
+        controller_preparation == observed
             && deployment
                 .controller
                 .get(&format!("/_arkret/self/blobs/{}", reference.as_str()))
@@ -338,7 +338,7 @@ async fn exercise(
                 .bytes()
                 .await?
                 == bytes,
-        "explicit original custodian did not read exactly this Agent's inventory"
+        "original controller did not read exactly this Agent's inventory"
     );
     let inventory: ContentRecoveryInventory = serde_json::from_slice(&bytes)?;
     let scan = arkret_wire::StreamScanRequestBody {
@@ -350,20 +350,20 @@ async fn exercise(
     let originals = sdk
         .scan_commit_stream(&scan)
         .await
-        .context("current custodian scanning the registered Agent PCR")?;
+        .context("current controller scanning the registered Agent PCR")?;
     originals.validate_for_request(&scan)?;
     let accepted = sdk
         .committed_event_get(&event.event_id)
         .await
-        .context("current custodian reading the replacement authorization original")?;
+        .context("current controller reading the replacement authorization original")?;
     let arkret_wire::CommittedEventView::Full(ref full) = accepted else {
-        anyhow::bail!("custodian Agent original withheld")
+        anyhow::bail!("controller Agent original withheld")
     };
     ensure!(
         full.event == *event
             && full.commit.commit_id == observed.pcr_cut.commit_id
             && originals.committed_events.contains(&accepted),
-        "custodian did not retain the original signed Agent authorization"
+        "controller did not retain the original signed Agent authorization"
     );
     let first_authorization = sdk.committed_event_get(&first.key_authorization).await?;
     let original = first_authorization

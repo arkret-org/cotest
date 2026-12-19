@@ -6,7 +6,7 @@ use super::*;
 use crate::harness::CanonicalJsonBody;
 
 pub(super) async fn coverage_head(
-    custodian: &TestActorClient,
+    controller: &TestActorClient,
     inventory: &ContentRecoveryInventory,
 ) -> Result<arkret_wire::Hash> {
     let mut after = None;
@@ -17,7 +17,7 @@ pub(super) async fn coverage_head(
             direction: StreamScanDirection::After(after),
             limit: 64,
         };
-        let page = custodian.sdk().scan_commit_stream(&request).await?;
+        let page = controller.sdk().scan_commit_stream(&request).await?;
         page.validate_for_request(&request)?;
         ensure!(
             !page.committed_events.is_empty(),
@@ -25,7 +25,7 @@ pub(super) async fn coverage_head(
         );
         for row in page.committed_events {
             let CommittedEventView::Full(original) = row else {
-                anyhow::bail!("custodian could not read the original Agent PCR coverage");
+                anyhow::bail!("controller could not read the original Agent PCR coverage");
             };
             after = Some(original.commit.stream_position);
             if after == Some(cut.stream_position) {
@@ -122,7 +122,7 @@ pub(super) async fn rejected_progress(
     database: &str,
 ) -> Result<()> {
     let before = cleanup_state(database, &agent.key_authorization).await?;
-    let device = controller.principal.as_ref().context("custodian device")?;
+    let device = controller.principal.as_ref().context("controller device")?;
     let delegated = sign(
         arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::MlsHistoryRecovery>::new(
             ScopeRef::realm(agent.agent_pcr.clone()),
@@ -192,7 +192,7 @@ pub(super) async fn rejected_progress(
         Ok(())
     }).await??;
     eprintln!(
-        "Agent recovery checkpoint: custodian delegation and wrong cleanup refused; zero accepted events, cleanup Blob and completion time unchanged"
+        "Agent recovery checkpoint: controller delegation and wrong cleanup refused; zero accepted events, cleanup Blob and completion time unchanged"
     );
     Ok(())
 }

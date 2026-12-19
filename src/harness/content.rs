@@ -51,7 +51,7 @@ pub async fn prepare_device(
     let account = arkret::AccountId::new(principal.core_id.clone(), client.service_id().parse()?);
     ensure!(
         event.actor_id == arkret::ActorId::account(account.clone()) && event.executed_by.is_none(),
-        "Device fixture needs explicit Agent custody for cross-subject content"
+        "Device fixture accepts only its own account without delegation"
     );
     ensure!(
         matches!(group.local_content_endpoint()?.endpoint,
@@ -64,7 +64,7 @@ pub async fn prepare_device(
         .context("native Device session required")?;
     let method = arkret::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
-    let custody = super::heap_future(|| {
+    let recovery_recipient = super::heap_future(|| {
         crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
             client,
             &account,
@@ -86,8 +86,8 @@ pub async fn prepare_device(
         .context("accepted backup policy absent")?;
     ensure!(
         policy.account_id == account
-            && policy.policy_id == custody.recovery_policy_ref.policy_id
-            && policy.policy_revision == custody.recovery_policy_ref.policy_revision,
+            && policy.policy_id == recovery_recipient.recovery_policy_ref.policy_id
+            && policy.policy_revision == recovery_recipient.recovery_policy_ref.policy_revision,
         "backup policy changed"
     );
     let body = policy
@@ -101,7 +101,7 @@ pub async fn prepare_device(
             _ => None,
         })
         .flatten()
-        .find(|k| k.backup_hpke.key_agreement_ref == custody.recipient_key_ref)
+        .find(|k| k.backup_hpke.key_agreement_ref == recovery_recipient.recipient_key_ref)
         .context("accepted backup recipient absent")?;
     let public = arkret::decode_multibase_base58btc(&recipient.backup_hpke.public_key_multibase)?;
     let (codec, prefix) =
@@ -164,8 +164,8 @@ pub async fn prepare_device(
             content_type,
             plaintext,
             author,
-            custody.recovery_policy_ref,
-            custody.recipient_key_ref.to_string(),
+            recovery_recipient.recovery_policy_ref,
+            recovery_recipient.recipient_key_ref.to_string(),
             &public[prefix..],
             &principal.device_signing_key,
         )
@@ -208,9 +208,9 @@ pub async fn prepare_agent(
         content_type,
         plaintext,
         author,
-        agent.history_custody.recovery_policy_ref.clone(),
-        agent.history_custody.recipient_key_ref.to_string(),
-        &agent.history_recipient_public,
+        agent.recovery_recipient.recovery_policy_ref.clone(),
+        agent.recovery_recipient.recipient_key_ref.to_string(),
+        &agent.backup_recipient_public,
         &agent.runtime_key,
     )
     .await

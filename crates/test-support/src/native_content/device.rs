@@ -162,7 +162,7 @@ pub async fn seal_device_message(
         &material,
         &seed,
     )?;
-    let custody = heap_step(|| {
+    let recovery_recipient = heap_step(|| {
         super::ensure_controller_recovery_policy(
             http,
             account,
@@ -183,8 +183,8 @@ pub async fn seal_device_message(
         .context("accepted content recovery policy absent")?;
     ensure!(
         policy.account_id == *account
-            && policy.policy_id == custody.recovery_policy_ref.policy_id
-            && policy.policy_revision == custody.recovery_policy_ref.policy_revision,
+            && policy.policy_id == recovery_recipient.recovery_policy_ref.policy_id
+            && policy.policy_revision == recovery_recipient.recovery_policy_ref.policy_revision,
         "content recovery policy changed before freezing the intent"
     );
     let policy_body = policy
@@ -198,7 +198,7 @@ pub async fn seal_device_message(
             _ => None,
         })
         .flatten()
-        .find(|key| key.backup_hpke.key_agreement_ref == custody.recipient_key_ref)
+        .find(|key| key.backup_hpke.key_agreement_ref == recovery_recipient.recipient_key_ref)
         .context("accepted content recovery recipient absent")?;
     let public = arkret::decode_multibase_base58btc(&recipient.backup_hpke.public_key_multibase)?;
     let (codec, prefix) =
@@ -261,8 +261,8 @@ pub async fn seal_device_message(
             crate::mls_wire::MESSAGE_CONTENT_TYPE,
             &plaintext,
             author,
-            custody.recovery_policy_ref,
-            custody.recipient_key_ref.to_string(),
+            recovery_recipient.recovery_policy_ref,
+            recovery_recipient.recipient_key_ref.to_string(),
             &public[prefix..],
             &signing_key,
         )
