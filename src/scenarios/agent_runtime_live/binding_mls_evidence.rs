@@ -147,6 +147,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     let native = NativeBinding::with_executable(
         host,
         station,
+        deployment.coauth.base_url(),
         &bound.agent_account,
         &bound.agent_pcr,
         owner,
@@ -267,6 +268,11 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         .key_state
         .current_signer_evidence
         .context("Station signer evidence")?;
+    config["authorityCommitId"] = json!(
+        current_signer_evidence
+            .authenticated_signer_evidence
+            .authority_commit_id
+    );
     config["signerResolutionEvidenceRef"] = json!(
         current_signer_evidence
             .authenticated_signer_evidence
@@ -278,6 +284,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         &native.bootstrap_file,
         serde_json::to_vec(&json!({
             "base_url": station.base_url(),
+            "auth_base_url": deployment.coauth.base_url(),
             "service_id": station.service_id(),
             "agent_id": bound.agent_account.principal_id,
             "controller": owner,

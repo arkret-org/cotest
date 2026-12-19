@@ -24,6 +24,7 @@ struct NativeBinding {
 impl NativeBinding {
     fn new(
         station: &ArkretServer,
+        auth_base_url: &str,
         agent_account: &AccountId,
         agent_pcr: &RealmId,
         controller: &AccountId,
@@ -36,6 +37,7 @@ impl NativeBinding {
         Self::with_executable(
             worker,
             station,
+            auth_base_url,
             agent_account,
             agent_pcr,
             controller,
@@ -46,6 +48,7 @@ impl NativeBinding {
     fn with_executable(
         worker: PathBuf,
         station: &ArkretServer,
+        auth_base_url: &str,
         agent_account: &AccountId,
         agent_pcr: &RealmId,
         controller: &AccountId,
@@ -58,6 +61,7 @@ impl NativeBinding {
             &bootstrap_file,
             arkret_canonical::canonical_json_bytes(&json!({
                 "base_url": station.base_url(),
+                "auth_base_url": auth_base_url,
                 "service_id": station.service_id(),
                 "agent_id": agent_account.principal_id,
                 "controller": controller,
@@ -296,6 +300,7 @@ pub async fn run_agent_runtime_binding_admission()
     .map_err(anyhow::Error::msg)?;
     let native = NativeBinding::new(
         station,
+        deployment.coauth.base_url(),
         &agent.agent_account,
         &agent.agent_pcr,
         account,
@@ -364,6 +369,7 @@ pub async fn run_agent_runtime_binding_admission()
     .map_err(anyhow::Error::msg)?;
     let new_native = NativeBinding::new(
         station,
+        deployment.coauth.base_url(),
         &agent.agent_account,
         &agent.agent_pcr,
         account,
