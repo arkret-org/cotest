@@ -170,7 +170,7 @@ pub(super) async fn rejected_progress(
     );
     let problem: arkret_wire::Problem = response.json().await?;
     ensure!(
-        problem.code() == arkret_wire::ErrorCode::CONFLICT,
+        problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION,
         "unexpected ready refusal: {:?}",
         problem.code()
     );

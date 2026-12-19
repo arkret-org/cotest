@@ -76,7 +76,7 @@ pub(crate) async fn actual_agent_deployment_configured(
         .context("start the owned email delivery inbox")?;
     let _email =
         SpawnedExternalProcess::from_child(email_base.clone(), "node".into(), child, vec![port]);
-    let prepared = prepare_coauth_with_db_required()?;
+    let prepared = prepare_coauth_with_db_required()?.with_run_scoped_tls();
     let pending_station = reserve_port()?;
     let pending_endpoint = format!("https://127.0.0.1:{}", pending_station.port());
     let secret = "cotest-real-agent-session";
@@ -86,7 +86,10 @@ pub(crate) async fn actual_agent_deployment_configured(
         .await?;
     // Obtain the generated issuer's actual public key before founding a Station.
     // The temporary endpoint serves no business; all business remains gated on trust.
+    let ca = std::env::var("COTEST_RUN_SCOPED_CA_PEM")?;
     let cold_http = reqwest::Client::builder()
+        .tls_backend_rustls()
+        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(ca)?)?)
         .timeout(Duration::from_secs(10))
         .build()?;
     let discovery: serde_json::Value = cold_http
@@ -366,11 +369,11 @@ async fn run_agent_issuer_boundary(
         .get("/_arkret/self/device-messages")
         .send()
         .await?;
-    ensure!(
-        response.status().is_success(),
-        "real Agent session was refused: {}",
-        response.status()
-    );
+    if !response.status().is_success() {
+        let status = response.status();
+        let problem: arkret_wire::Problem = response.json().await?;
+        anyhow::bail!("real Agent session was refused: {status} {}", problem.detail);
+    }
     for partial_signature in [false, true] {
         let mut request = station
             .http()
@@ -424,7 +427,7 @@ async fn run_agent_issuer_boundary(
     .await
     .context("bad HTTP DPoP signature")?;
     println!(
-        "[agent-session] normal_product_onboarding=1 real_issuer_grant=1 exact_replay=1 actual_station_consumer=1 automatic_pair_reconciliation=1"
+        "[agent-session] normal_product_onboarding=1 real_issuer_grant=1 exact_replay=1 actual_station_consumer=1 native_issuer_view=1"
     );
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",
@@ -471,29 +474,28 @@ async fn wait_for_onboarding_activity(database_url: &str) -> Result<()> {
     }
 }
 
-pub(super) async fn wait_for_issuer_authorization(
+/// The direct Agent authorization belongs to the Station PCR. Coauth must
+/// subsequently resolve its authenticated issuer view while issuing a grant;
+/// the retired pairing activation ledger is not a prerequisite.
+pub(super) async fn assert_native_authorization_not_mirrored(
     database_url: &str,
     event: &arkret_wire::EventId,
 ) -> Result<()> {
     let url = database_url.to_owned();
     let event = event.to_string();
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let url = url.clone();
-        let event = event.clone();
-        let state: Option<String> = tokio::task::spawn_blocking(move || -> Result<_> {
-            let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            Ok(db.query_opt("SELECT coland_fanout_state FROM agent_key_authorizations WHERE authorized_event_id=$1", &[&event])?.map(|row| row.get(0)))
-        }).await??;
-        if state.as_deref() == Some("delivered") {
-            return Ok(());
-        }
-        ensure!(
-            std::time::Instant::now() < deadline,
-            "real Coauth did not automatically reconcile accepted Agent authorization: {state:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let state: Option<String> = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
+        Ok(db.query_opt(
+            "SELECT coland_fanout_state FROM agent_key_authorizations WHERE authorized_event_id=$1",
+            &[&event],
+        )?.map(|row| row.get(0)))
+    })
+    .await??;
+    ensure!(
+        state.is_none(),
+        "direct Agent authorization unexpectedly created legacy issuer pairing state: {state:?}"
+    );
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]

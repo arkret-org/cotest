@@ -114,9 +114,10 @@ impl Instrumentation {
             };
             db.batch_execute(&format!("BEGIN; CREATE SEQUENCE cotest_0191_recovery_fault_hits; CREATE FUNCTION cotest_0191_recovery_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('cotest_0191_recovery_fault_hits'); {action} RETURN NEW; END $$; CREATE TRIGGER cotest_0191_recovery_fault BEFORE INSERT ON {table} FOR EACH ROW EXECUTE FUNCTION cotest_0191_recovery_fault(); COMMIT;"))?;
             let run = (|| -> Result<()> {
-                if table == "key_backups" {
-                    // Keep the artificial wait bounded while both live message deliveries run.
-                    // PostgreSQL restores the connection's lock_timeout on leaving the trigger.
+                if pause {
+                    // Keep the test-only advisory wait longer than the observation
+                    // window. PostgreSQL restores the normal connection timeout
+                    // when the instrumentation trigger returns.
                     db.batch_execute(
                         "ALTER FUNCTION cotest_0191_recovery_fault() SET lock_timeout TO '25s'",
                     )?;

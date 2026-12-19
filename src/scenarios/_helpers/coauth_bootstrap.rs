@@ -293,11 +293,18 @@ pub struct PreparedCoauth {
     pg: EphemeralPg,
     bind_port: ReservedPort,
     bind_addr: String,
+    tls: bool,
 }
 
 impl PreparedCoauth {
     pub fn base_url(&self) -> String {
-        format!("http://{}", self.bind_addr)
+        format!("{}://{}", if self.tls { "https" } else { "http" }, self.bind_addr)
+    }
+
+    /// Enable the same run-scoped TLS identity used by the native Station.
+    pub(crate) fn with_run_scoped_tls(mut self) -> Self {
+        self.tls = true;
+        self
     }
 
     pub async fn spawn_for_station(
@@ -330,6 +337,7 @@ impl PreparedCoauth {
             pg,
             mut bind_port,
             bind_addr,
+            tls,
         } = self;
         let mut bundle = bootstrap_coauth_config(&coauth_bin, &pg.connect_url, &bind_addr)?;
         patch_station_config(
@@ -338,6 +346,22 @@ impl PreparedCoauth {
             internal_authority_shared_secret,
             embedded_webvh_registration_bearer,
         )?;
+        if tls {
+            let file = bundle.file.as_file_mut();
+            file.seek(SeekFrom::Start(0))?;
+            let mut config: serde_json::Value = serde_saphyr::from_reader(&mut *file)?;
+            let base = format!("https://{bind_addr}/");
+            config["http"]["public_base_url"] = serde_json::json!(base);
+            config["http"]["issuer"] = serde_json::json!(base);
+            config["http"]["listeners"][0]["tls"] = serde_json::json!({
+                "certificate_file": std::env::var("COLAND_TLS_CERT_PATH")?,
+                "key_file": std::env::var("COLAND_TLS_KEY_PATH")?,
+            });
+            file.seek(SeekFrom::Start(0))?;
+            file.set_len(0)?;
+            serde_saphyr::to_io_writer(&mut *file, &config)?;
+            file.flush()?;
+        }
         run_coauth_migrations(&coauth_bin, bundle.file.path())?;
 
         let mut command =
@@ -355,7 +379,7 @@ impl PreparedCoauth {
         let child = command
             .spawn()
             .context("spawn prepared coprivate authentication process")?;
-        let base_url = format!("http://{bind_addr}");
+        let base_url = format!("{}://{bind_addr}", if tls { "https" } else { "http" });
         let server =
             SpawnedExternalProcess::from_child(base_url, coauth_bin, child, vec![bind_port]);
         let internal_base_url = format!("http://{}", bundle.internal_addr);
@@ -428,6 +452,7 @@ pub fn prepare_coauth_with_db_required() -> Result<PreparedCoauth> {
         pg,
         bind_port,
         bind_addr,
+        tls: false,
     })
 }
 

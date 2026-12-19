@@ -372,7 +372,7 @@ async fn coland_event_footprint(database: &str, event: &Event) -> Result<EventFo
              (SELECT count(*) FROM agent_origin_forward_evidence WHERE event_id = $1), \
              (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id' = $1), \
              (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id' = $1 AND state = 'committed'), \
-             (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref' = $1), \
+             (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id' = $1), \
              (SELECT count(*) FROM authority_forward_attempts a JOIN canonical_events e ON e.pk = a.event_pk WHERE e.envelope->>'event_id' = $1)",
             &[&event_id],
         )?;

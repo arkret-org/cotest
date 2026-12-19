@@ -203,7 +203,7 @@ impl Scene {
         tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
             let row = db.query_one(
-                "SELECT (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1), (SELECT count(*) FROM blobs WHERE id=ANY($2))",
+                "SELECT (SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id'=$1), (SELECT count(*) FROM blobs WHERE id=ANY($2))",
                 &[&id, &refs],
             )?;
             Ok((row.get(0), row.get(1)))

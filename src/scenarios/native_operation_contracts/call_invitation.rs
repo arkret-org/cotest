@@ -262,7 +262,7 @@ pub(crate) async fn mls_pair(
         idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
     });
     let accepted = expect_json(
-        alice.client.post("/_arkret/self/events").json(&submission),
+        crate::scenarios::mls_lifecycle_live::self_submission_request(&alice.client, &submission)?,
         reqwest::StatusCode::OK,
     )
     .await?;

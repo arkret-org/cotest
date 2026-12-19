@@ -129,6 +129,9 @@ pub(in super::super) async fn run(
     let mut peer_request = selector.with_accepted_genesis(expected[0].clone());
     let mut pages = Vec::new();
     let mut ordered = Vec::new();
+    let mut peer_bytes_total = 0_usize;
+    let mut self_bytes_total = 0_usize;
+    let fetch_started = std::time::Instant::now();
     loop {
         let index = pages.len();
         ensure!(index < expected.len(), "roster continuation did not finish");
@@ -163,7 +166,7 @@ pub(in super::super) async fn run(
                 && peer.manifest.records_digest == page.roster.manifest.records_digest
                 && page.roster.records.len() == count
                 && peer.manifest.total_record_count == 9
-                && (1..=8).contains(&count)
+                && (1..=256).contains(&count)
                 && peer.manifest.page_count == page.roster.manifest.page_count
                 && bytes.len() <= 2_097_152
                 && self_size <= 2_097_152
@@ -171,7 +174,9 @@ pub(in super::super) async fn run(
                 && arkret_canonical::canonical_json_bytes(&peer.records)?
                     == arkret_canonical::canonical_json_bytes(&page.roster.records)?
         );
-        if index == 0 {
+        peer_bytes_total += bytes.len();
+        self_bytes_total += self_size;
+        if index == 0 && peer.next_cursor.is_some() {
             let peer_cursor = peer
                 .next_cursor
                 .as_deref()
@@ -265,7 +270,7 @@ pub(in super::super) async fn run(
     if size_limited {
         let mut limited = false;
         for (index, pair) in pages.windows(2).enumerate() {
-            if counts[index] == 8 {
+            if counts[index] == 256 {
                 continue;
             }
             let mut extended = pair[0].roster.clone();
@@ -288,9 +293,17 @@ pub(in super::super) async fn run(
             "signed originals did not exercise the 2 MiB limit: {counts:?}"
         );
     } else {
-        ensure!(counts == [8, 1]);
+        ensure!(counts == [9]);
     }
+    let fetch_elapsed = fetch_started.elapsed();
+    let verify_started = std::time::Instant::now();
     let peer = arkret::verify_mls_member_roster_authority_pages(&pages, &selector)?;
+    let verify_elapsed = verify_started.elapsed();
+    eprintln!(
+        "roster cold fetch: records={} pages={} peer_bytes={peer_bytes_total} self_bytes={self_bytes_total} fetch={fetch_elapsed:?} verification={verify_elapsed:?}",
+        ordered.len(),
+        pages.len()
+    );
     let sdk = replacement.client.sdk();
     let genesis = sdk
         .self_mls_group_state_material(&arkret::mls_roster_genesis_material_request(
@@ -312,7 +325,7 @@ pub(in super::super) async fn run(
     ensure!(
         arkret::install_verified_mls_self_roster_bindings_with_recovery(
             replacement_group,
-            &pages[..1],
+            &pages[..pages.len() - 1],
             &selector,
             &genesis,
             &base
@@ -320,6 +333,13 @@ pub(in super::super) async fn run(
         .is_err()
             && replacement_group.verified_leaf_bindings().is_err()
     );
+    crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+        replacement,
+        replacement_group,
+        &selector,
+        false,
+    )
+    .await?;
     arkret::install_verified_mls_self_roster_bindings_with_recovery(
         replacement_group,
         &pages,
@@ -336,5 +356,72 @@ pub(in super::super) async fn run(
         selector.target_epoch,
         pages[0].roster.manifest.records_digest
     );
+    // The large all-current case verifies the byte cap. The mixed case also
+    // demonstrates a real historical population with departed leaves. The
+    // same immutable target is measured as a full read and an installation.
+    if !size_limited {
+        use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
+        use arkret_models_kernel::governance::membership_invite::MembershipPayloadState;
+        let realm = head.event.require_realm_id()?.clone();
+        for departed in newcomers.iter().rev().take(3) {
+            let ban = owner
+                .client
+                .author_event(
+                    realm.as_str(),
+                    EventKind::MemberState.as_str(),
+                    human::membership_payload(
+                        realm.as_str(),
+                        departed.account.clone(),
+                        MembershipPayloadState::Ban,
+                        "retire a historical roster endpoint",
+                    )?,
+                )
+                .await?;
+            let cut = human::submit_and_expect_commit(
+                &owner.client,
+                &owner.account,
+                owner.device.as_str(),
+                &ban,
+            )
+            .await?;
+            human::ensure_commit_signed_by(&cut, governor)?;
+            let current = availability::current(owner, &realm).await?;
+            let remaining = owner_group
+                .verified_leaf_bindings()?
+                .into_iter()
+                .filter(|leaf| leaf.actor_id != departed.actor)
+                .collect::<Vec<_>>();
+            let removal =
+                availability::remove_candidate(owner, owner_group, departed, &current).await?;
+            let id = removal.commit_event.event_id.clone();
+            let response = crate::scenarios::mls_lifecycle_live::self_submission_request(
+                &owner.client,
+                &SelfAuthoritySubmitRequestBody::MlsCommit(removal),
+            )?
+            .send()
+            .await?
+            .error_for_status()?;
+            let accepted = accepted_full_view(&owner.client, &id).await?;
+            let outcome: arkret_wire::AuthoritySubmitResponseBody = response.json().await?;
+            ensure!(
+                matches!(outcome, arkret_wire::AuthoritySubmitResponseBody::Accepted {commit,..} if commit==accepted.commit)
+            );
+            owner_group.install_accepted_commit(&accepted, &current)?;
+            replacement_group.install_accepted_commit(&accepted, &current)?;
+            owner_group.install_verified_leaf_bindings(remaining.clone())?;
+            replacement_group.install_verified_leaf_bindings(remaining)?;
+            head = accepted;
+        }
+        let past_cut = request(replacement, &head)?;
+        crate::scenarios::mls_roster_modes::measure_full_roster(replacement, &past_cut).await?;
+        crate::scenarios::mls_roster_modes::verify_two_phase_installation(
+            replacement,
+            replacement_group,
+            &past_cut,
+            true,
+        )
+        .await?;
+        ensure!(replacement_group.verified_leaf_bindings()?.len() == members.len() - 3);
+    }
     Ok(())
 }

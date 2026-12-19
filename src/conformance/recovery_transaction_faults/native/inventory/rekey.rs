@@ -97,15 +97,36 @@ pub(super) async fn submit(
         approval_signatures: None,
         recovery_source: None::<arkret_wire::NoRecoverySource>,
     };
-    let frozen = arkret_canonical::canonical_json_bytes(&body)?;
+    let frozen = arkret_canonical::canonical_json_bytes(&body.http_body())?;
     let request = || {
         member
             .client
             .post("/_arkret/self/events")
             .header("content-type", "application/json")
+            .header(
+                "idempotency-key",
+                body.idempotency_key.as_uuid().to_string(),
+            )
             .body(frozen.clone())
     };
-    let first = crate::harness::withhold_station_receipt(request()).await?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    let first = loop {
+        let (status, bytes) = crate::harness::relay_without_receipt(request(), None).await?;
+        if status == reqwest::StatusCode::OK {
+            break bytes;
+        }
+        let problem: serde_json::Value = serde_json::from_slice(&bytes)?;
+        ensure!(
+            status == reqwest::StatusCode::SERVICE_UNAVAILABLE
+                && problem["type"] == "https://arkret.org/problems/temporarily_unavailable"
+                && problem["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.contains("deadlock detected"))
+                && tokio::time::Instant::now() < deadline,
+            "Station declined frozen recovery Commit: {status} {problem}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
     let second = request().send().await?.error_for_status()?.bytes().await?;
     let extract = |bytes: &[u8]| -> Result<_> {
         let outcome: AuthoritySubmitResponseBody = serde_json::from_slice(bytes)?;
@@ -220,6 +241,10 @@ async fn rekey_group(
     };
     check_current(database, &current).await?;
     ensure!(current.current_mls_commit_event_ref == base.event.event_id && current.epoch == 0);
+    crate::scenarios::_helpers::recovery_scope::reconcile_participating_scope(
+        client, inventory, entry,
+    )
+    .await?;
     let public = own
         .self_mls_group_state_material(&material_request(member, &current, &base)?)
         .await
@@ -319,6 +344,11 @@ async fn rekey_group(
         current.epoch + 2,
         current.current_key_access_revision,
     )?;
+    let remaining = group
+        .verified_leaf_bindings()?
+        .into_iter()
+        .filter(|leaf| !remove.contains(&leaf.leaf_index))
+        .collect();
     let removal =
         group.remove_members_by_leaf_indices_with_governance_binding(&remove, &binding)?;
     let recovery = ContentRecoveryBinding {
@@ -343,6 +373,7 @@ async fn rekey_group(
         .context("Remove Commit admission and retry")?;
     check_recovery_proof(database, &final_view, &inventory.pcr_cut).await?;
     group.install_accepted_commit(&final_view, &middle)?;
+    group.install_verified_leaf_bindings(remaining)?;
     let (terminal, exported) = publish_root(
         member,
         material,
@@ -476,7 +507,7 @@ async fn publish_root(
             "SELECT r.scope_cleanup,
                     (SELECT count(*) FROM content_recovery_group_commits c
                      WHERE c.authorization_event_ref=r.authorization_event_ref AND c.scope_key=r.scope_key)
-             FROM content_recovery_scope_results r JOIN stream_commits rc ON rc.commit_id=r.winning_commit_id WHERE rc.commit_json->>'event_ref'=$1",
+             FROM content_recovery_scope_results r JOIN stream_commits rc ON rc.commit_id=r.winning_commit_id WHERE rc.commit_json->>'event_id'=$1",
             &[&winner],
         )?;
         Ok((row.get(0), row.get(1)))
@@ -572,10 +603,7 @@ pub(super) async fn prepare_root(
         },
         recipient_key_ref: recipient_ref.to_owned(),
         recovery_policy_ref: policy.clone(),
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "content_epoch_root".into(),
-            aead_aad_extensions: Default::default(),
-        },
+        domain_separation: KeyBackupDomainSeparation::default(),
         series_id,
         series_sequence,
         supersedes,
@@ -619,7 +647,11 @@ pub(super) async fn put_and_open_root(
         .put_key_backup(
             &packet.backup_id,
             &packet,
-            &format!("arkret-key-backup-{}", packet.backup_id),
+            packet
+                .backup_id
+                .as_str()
+                .strip_prefix("ak:backup:")
+                .context("backup UUID")?,
         )
         .await?;
     ensure!(ack.ciphertext_digest == packet.ciphertext_digest);

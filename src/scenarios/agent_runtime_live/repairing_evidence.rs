@@ -194,34 +194,41 @@ pub(super) async fn lifecycle(
 
 pub async fn run_agent_repairing_production() -> Result<crate::conformance::SuiteExecutionResult> {
     let name = "agent-repairing-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
+    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let station = &home.station;
+    let coauth = &home.coauth;
+    let database_url = station
+        .owned_database_url()
+        .context("real PostgreSQL required")?
+        .to_owned();
+    let controller = &home.controller;
+    let account = &home.account;
+    let scope = requested_scope(&runtime_operations())?;
+    let agent = crate::harness::heap_future(|| {
+        AgentRuntimeSession::establish_direct_observed(
+            station,
+            AgentSessionIssuer::Coauth {
+                base: coauth.base_url(),
+                database_url: &coauth.pg.connect_url,
+            },
+            controller,
+            account,
+            "repairing-agent",
+            scope,
+        )
+    })
     .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("actual Station required")?;
-    let station = group.server(0);
-    let (controller, account) =
-        standard_client(station, &coauth, "repairing-controller", CONTROLLER_DEVICE).await?;
-    let agent =
-        AgentRuntimeSession::establish(station, &coauth, &controller, &account, "repairing-agent")
-            .await?;
     lifecycle(&controller, &agent, "pause").await?;
-    let paused = authority_facts(&database.connect_url).await?;
+    let paused = authority_facts(&database_url).await?;
     let _first =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
     ensure!(
-        authority_facts(&database.connect_url).await? == paused,
+        authority_facts(&database_url).await? == paused,
         "paused claim preparation changed lifecycle, keys, grants or accepted Events"
     );
     lifecycle(&controller, &agent, "resume").await?;
-    let active = authority_facts(&database.connect_url).await?;
+    let active = authority_facts(&database_url).await?;
     let pending =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
@@ -247,7 +254,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "unused claim expiry removed a current key or yielded a readiness blocker"
     );
     ensure!(
-        authority_facts(&database.connect_url).await? == active,
+        authority_facts(&database_url).await? == active,
         "unused claim expiry changed accepted authority"
     );
     ensure!(
@@ -284,7 +291,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         ("wrong_authorized_event_ref", wrong),
     ] {
         let invalid = supersedes_request(&replacement, &controller, &agent, set)?;
-        refused_supersedes(&controller, &database.connect_url, &invalid, label).await?;
+        refused_supersedes(&controller, &database_url, &invalid, label).await?;
     }
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
@@ -333,7 +340,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
             && dots[0].verification_method == replacement.verification_method,
         "replacement did not atomically replace the exact old dot"
     );
-    let conn_url = database.connect_url.clone();
+    let conn_url = database_url.clone();
     let superseded = serde_json::to_value(&original)?;
     let replacement_ref = authorize_event_ref.to_string();
     let expected_agent = agent.agent_account.principal_id.to_string();
@@ -366,30 +373,40 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
                             == Some(expected_realm.as_str())
                         && value.get("executed_by") == Some(&expected_executor)
                         && value.get("reason_code").and_then(Value::as_str)
-                            == Some("superseded_by_repairing")
+                            == Some(arkret_wire::ReasonCode::SUPERSEDED)
                 }),
-            "replacement lacks its unique exact-set superseded_by_repairing reducer audit"
+            "replacement lacks its unique exact-set superseded reducer audit"
         );
         Ok(())
     })
     .await??;
     let payload = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?;
-    let grant = crate::scenarios::bridge_contracts::session_grant::mock_agent_session_grant(
-        agent.agent_account.principal_id.as_str(),
-        station.service_id().as_str(),
-    );
-    coauth.bind_agent_runtime_grant(
-        &grant,
+    let (outcome, request) = coauth_session_evidence::issue_runtime_session_outcome(
+        station,
+        coauth.base_url(),
+        &coauth.pg.connect_url,
+        &agent.agent_account.principal_id,
         &authorize_event_ref,
-        &payload,
-        &replacement.key.verifying_key(),
-    )?;
-    let current = station.client_with_agent_runtime_grant(
-        agent.agent_did.as_str(),
-        "replacement-runtime",
-        grant,
-        replacement.key.clone(),
-    )?;
+        &payload.verification_method,
+        &replacement.key,
+        &runtime_operations(),
+        arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+            realm_ids: Vec::new(),
+            strand_ids: Vec::new(),
+            track_names: Vec::new(),
+        },
+    )
+    .await?;
+    let current = station
+        .client_with_issued_agent_session(
+            agent.agent_did.as_str(),
+            "replacement-runtime",
+            replacement.key.clone(),
+            coauth.base_url(),
+            request,
+            outcome,
+        )
+        .await?;
     ensure!(
         current
             .get("/_arkret/self/device-messages")
@@ -432,18 +449,16 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     let stale =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    refused_supersedes(
-        &controller,
-        &database.connect_url,
-        &stale.submission,
-        "stale",
-    )
-    .await?;
+    // The fixture now reads the current exact set when preparing a fresh
+    // candidate. Reuse the superseded original dots explicitly, while keeping
+    // the fresh candidate proof and current CAS coordinate.
+    let stale_request = supersedes_request(&stale, controller, &agent, original.clone())?;
+    refused_supersedes(&controller, &database_url, &stale_request, "stale").await?;
     lifecycle(&controller, &agent, "deactivate").await?;
     let deactivated =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let before = acceptance_rows_with_agent_stores(&database_url, true).await?;
     let response = controller
         .post("/_arkret/self/events")
         .header("Content-Type", "application/json")
@@ -466,7 +481,7 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
         "deactivated key authorization omitted its formal reason: {problem:?}"
     );
     ensure!(
-        acceptance_rows_with_agent_stores(&database.connect_url, true).await? == before,
+        acceptance_rows_with_agent_stores(&database_url, true).await? == before,
         "deactivated key authorization changed full state"
     );
     Ok(crate::conformance::SuiteExecutionResult {

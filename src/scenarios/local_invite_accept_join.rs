@@ -106,34 +106,15 @@ async fn realm_window(
 ) -> Result<arkret_models_collaboration::sync_frames::account_subscribe::RealmSyncEntry> {
     let filter =
         serde_json::json!({"realm_ids": [realm], "max_window_event_count": max_window_event_count});
-    let filter = String::from_utf8(arkret_canonical::canonical_json_bytes(&filter)?)?;
-    let response = client
-        .get("/_arkret/self/account/subscribe")
-        .query(&[("filter", filter.as_str())])
-        .send()
-        .await?;
-    let status = response.status();
-    let body = response.text().await?;
-    ensure!(
-        status == StatusCode::OK,
-        "account subscribe {status}: {body}"
-    );
-    let line = body
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .context("account subscribe returned no frame")?;
-    let frame: arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame =
-        serde_json::from_str(line).with_context(|| format!("closed Account frame: {line}"))?;
-    frame
-        .validate()
-        .map_err(|error| anyhow!("Account frame contract: {error}: {line}"))?;
+    let frame =
+        super::protocol_payloads::snapshot_head_disclosure::account_detail_frame(client, filter)
+            .await?;
     frame
         .realms
         .as_ref()
         .and_then(|realms| realms.entries.get(realm))
         .cloned()
-        .with_context(|| format!("the requested Realm detail is absent: {line}"))
+        .with_context(|| format!("the requested Realm detail is absent: {realm}"))
 }
 
 fn window_positions(
@@ -364,14 +345,8 @@ pub async fn local_invite_accept_join_run() -> Result<()> {
 
     // (4b) Bob's `/head` names the same floor and every Realm state row.
     let head_body = expect_json(
-        bob.get("/_arkret/self/realm-state-snapshots/head/resolve")
-            .query(&[(
-                "stream_ref",
-                arkret_canonical::canonical::canonical_json_string(
-                    &serde_json::json!({"kind":"realm","realm_id":realm.as_str()}),
-                )
-                .expect("serializable Realm stream"),
-            )]),
+        bob.post("/_arkret/self/realm-state-snapshots/head/resolve")
+            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm.as_str()}})),
         StatusCode::OK,
     )
     .await

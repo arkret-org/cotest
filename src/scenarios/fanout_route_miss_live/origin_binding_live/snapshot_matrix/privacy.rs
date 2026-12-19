@@ -42,7 +42,7 @@ pub(super) async fn assert_hidden_scans(
                     ensure!(value["type"] == "https://arkret.org/problems/capability_denied");
                     value
                 } else {
-                    let (status, code) = (StatusCode::FORBIDDEN, "capability_denied");
+                    let (status, code) = (StatusCode::NOT_FOUND, "not_found");
                     let value = expect_json(
                         fixture
                             .bob
@@ -73,7 +73,7 @@ pub(super) async fn assert_hidden_scans(
         }
     }
     println!(
-        "[2133-private-scan] governor_index={governor} member_sidecar_denied_403=1 peer_denied_403=1 unknown_matches_hidden=1 zero_physical_pages=1"
+        "[2133-private-scan] governor_index={governor} member_sidecar_denied_404=1 peer_denied_403=1 unknown_matches_hidden=1 zero_physical_pages=1"
     );
     Ok(())
 }

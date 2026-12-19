@@ -126,12 +126,12 @@ async fn exercise(
     };
     ensure!(commit.event_ref == event.event_id);
     let payload = AgentKeyAuthorizePayload::try_from(event)?;
-    coauth_session_evidence::wait_for_issuer_authorization(
+    coauth_session_evidence::assert_native_authorization_not_mirrored(
         &deployment.coauth.pg.connect_url,
         &commit.event_ref,
     )
     .await
-    .context("issuer observed the replacement authorization through the native handoff")?;
+    .context("the replacement authorization remains native to the Agent PCR")?;
     let fragment = payload
         .verification_method
         .as_str()
@@ -179,6 +179,9 @@ async fn exercise(
         } else {
             private_operations.into_iter().collect()
         };
+        // Reconcile originates from the replacement's private recovery episode,
+        // not its separate project-scoped MLS session.
+        private.insert(ServiceOperationId::SELF_MLS_RECOVERY_SCOPE_COMMAND_RECONCILE_V1);
         // Every session of this endpoint retains the mandatory operations
         // selected by its original provision, including for PCR-only work.
         for capability in
@@ -211,12 +214,12 @@ async fn exercise(
     let native_auth = event.event_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
-        let row = db.query_one("SELECT (SELECT activation_state FROM agent_pairing_receipts WHERE authorize_event_ref=$1), (SELECT state FROM content_recovery_episodes WHERE authorization_event_ref=$1), (SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1)", &[&native_auth])?;
-        let receipt: Option<String> = row.get(0);
+        let row = db.query_one("SELECT (SELECT count(*) FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk JOIN agent_producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.envelope->>'event_id'=$1 AND e.state='committed' AND s.self_admission_kind='agent_pcr_controller'), (SELECT state FROM content_recovery_episodes WHERE authorization_event_ref=$1), (SELECT count(*) FROM content_recovery_inventory_blobs WHERE authorization_event_ref=$1)", &[&native_auth])?;
+        let accepted: i64 = row.get(0);
         let episode: Option<String> = row.get(1);
         let inventories: i64 = row.get(2);
-        eprintln!("replacement source: pairing={receipt:?} episode={episode:?} inventories={inventories}");
-        ensure!(receipt.as_deref() == Some("active") && episode.is_some(), "the accepted replacement has no native recovery episode");
+        eprintln!("replacement source: native_authorization={accepted} episode={episode:?} inventories={inventories}");
+        ensure!(accepted == 1 && episode.is_some(), "the accepted replacement has no native recovery episode");
         Ok(())
     }).await??;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
@@ -279,8 +282,10 @@ async fn exercise(
         };
         eprintln!("authorized_roster_stage=replacement_inventory");
         let remote = remote.context("the current endpoint roster requires a remote Realm")?;
-        return crate::harness::heap_future(|| remote.recover(&successor, &inventory, false, &[]))
-            .await;
+        return crate::harness::heap_future(|| {
+            remote.recover(&successor, &replacement, &inventory, false, &[])
+        })
+        .await;
     }
     for response in [
         first.runtime.get(&url).send().await?,
@@ -415,8 +420,8 @@ async fn exercise(
     let id = event.event_id.to_string();
     tokio::task::spawn_blocking(move || ->Result<()>{
         let mut conn=postgres::Client::connect(&db,postgres::NoTls)?;
-        let count:i64=conn.query_one("SELECT count(*) FROM content_recovery_episodes e JOIN content_recovery_inventory_blobs b USING (authorization_event_ref) JOIN agent_pairing_receipts r ON r.authorize_event_ref=e.agent_pairing_ref WHERE e.authorization_event_ref=$1 AND r.activation_state='active' AND e.transaction_id IS NULL",&[&id])?.get(0);
-        ensure!(count==1,"Agent pairing did not yield exactly one native inventory");
+        let count:i64=conn.query_one("SELECT count(*) FROM content_recovery_episodes e JOIN content_recovery_inventory_blobs b USING (authorization_event_ref) JOIN stream_commits c ON c.commit_id=e.agent_authorization_commit_id JOIN agent_producer_signer_keys s ON s.commit_id=c.commit_id WHERE e.authorization_event_ref=$1 AND s.self_admission_kind='agent_pcr_controller' AND e.transaction_id IS NULL",&[&id])?.get(0);
+        ensure!(count==1,"Agent native replacement did not yield exactly one inventory");
         Ok(())
     }).await??;
     let successor = AgentRuntimeSession {
@@ -431,7 +436,7 @@ async fn exercise(
     if let Some(remote) = remote {
         let denied_readers = [&first.runtime, &outsider];
         crate::harness::heap_future(|| {
-            remote.recover(&successor, &inventory, true, &denied_readers)
+            remote.recover(&successor, &replacement, &inventory, true, &denied_readers)
         })
         .await?;
     } else {

@@ -59,7 +59,7 @@ async fn post(
     origin: &ActualAgentDeployment,
     unit: &MlsCommitSubmission,
 ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
-    mls::post_json(
+    mls::post_self_submission(
         &origin.controller,
         &SelfAuthoritySubmitRequestBody::MlsCommit(unit.clone()),
     )
@@ -132,11 +132,11 @@ pub(super) async fn run(
         &event.event_id,
         arkret_wire::ErrorCode::ClaimRequired.http_status(),
     );
-    let (lost, _) = post(origin, &bare).await?;
+    let (lost, problem) = post(origin, &bare).await?;
     let (drops, probes) = relay.release_mls_result();
     ensure!(
         lost.is_server_error() && drops > 0,
-        "G's missing-vote result did not reach the fault boundary"
+        "G's missing-vote result did not reach the fault boundary: {lost}, drops={drops}, probes={probes}, {problem}"
     );
     let origin_db = origin
         .station

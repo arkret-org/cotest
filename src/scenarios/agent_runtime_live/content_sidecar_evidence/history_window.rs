@@ -635,11 +635,10 @@ pub(super) async fn verify(
         .context("sibling PCR create signer visibility")?;
     let mut mixed = window_filter(stream);
     mixed.stream_refs = Some(vec![stream.clone(), parent.clone()]);
-    let filter = String::from_utf8(arkret_canonical::canonical_json_bytes(&mixed)?)?;
     crate::harness::expect_api_error(
         reader
-            .get("/_arkret/self/account/subscribe")
-            .query(&[("filter", filter)]),
+            .post("/_arkret/self/account/subscribe")
+            .json(&serde_json::json!({"filter":mixed})),
         StatusCode::FORBIDDEN,
         arkret_wire::ErrorCode::CAPABILITY_DENIED,
     )
@@ -653,8 +652,8 @@ pub(super) async fn verify(
         reader
             .post("/_arkret/self/streams/scan")
             .canonical_json(&scan)?,
-        StatusCode::FORBIDDEN,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
     )
     .await?;
     crate::harness::expect_api_error(
@@ -790,10 +789,9 @@ pub(super) async fn verify(
             garth::check_sidecar_audience_successor(reconnected, updated)?;
             ensure!(updated.audience_revision > reconnected.audience_revision);
             crate::harness::expect_api_error(
-                reader.get("/_arkret/self/account/subscribe").query(&[(
-                    "filter",
-                    arkret_canonical::canonical::canonical_json_string(&window_filter(stream))?,
-                )]),
+                reader
+                    .post("/_arkret/self/account/subscribe")
+                    .json(&serde_json::json!({"filter":window_filter(stream)})),
                 StatusCode::FORBIDDEN,
                 arkret_wire::ErrorCode::CAPABILITY_DENIED,
             )

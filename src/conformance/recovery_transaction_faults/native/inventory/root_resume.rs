@@ -71,7 +71,7 @@ pub(in super::super) async fn publish(material: &Material) -> Result<Vec<KeyBack
             .put_key_backup(
                 &packet.backup_id,
                 &packet,
-                &format!("arkret-key-backup-{}", packet.backup_id),
+                packet.backup_id.as_str().strip_prefix("ak:backup:").context("backup UUID")?,
             )
             .await
             .with_context(|| format!("native root block PUT {sequence}"))?;

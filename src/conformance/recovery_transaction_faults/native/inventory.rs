@@ -290,10 +290,7 @@ pub(super) async fn provision(
             policy_id: policy.policy_id,
             policy_revision: policy.policy_revision,
         },
-        domain_separation: KeyBackupDomainSeparation {
-            subdomain: "content_epoch_root".into(),
-            aead_aad_extensions: Default::default(),
-        },
+        domain_separation: KeyBackupDomainSeparation::default(),
         series_id: arkret_identifiers::new_prefixed_uuid7("ak:backup_series:").parse()?,
         series_sequence: 0,
         supersedes: None,
@@ -308,7 +305,7 @@ pub(super) async fn provision(
         .put_key_backup(
             &packet.backup_id,
             &packet,
-            &format!("arkret-key-backup-{}", packet.backup_id),
+            packet.backup_id.as_str().strip_prefix("ak:backup:").context("backup UUID")?,
         )
         .await
         .context("upload actual business Realm root")?;

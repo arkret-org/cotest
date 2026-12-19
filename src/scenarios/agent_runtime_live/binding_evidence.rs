@@ -392,7 +392,7 @@ pub async fn run_agent_runtime_binding_admission()
     let AuthoritySubmitResponseBody::Accepted { commit, .. } = outcome else {
         bail!("native claim authorization was not accepted: {outcome:?}");
     };
-    coauth_session_evidence::wait_for_issuer_authorization(
+    coauth_session_evidence::assert_native_authorization_not_mirrored(
         &deployment.coauth.pg.connect_url,
         &commit.event_ref,
     )

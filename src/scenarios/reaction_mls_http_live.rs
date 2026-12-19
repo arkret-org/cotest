@@ -484,7 +484,7 @@ async fn domain_case() -> Result<()> {
             },
         );
     expect_json(
-        member.client.post("/_arkret/self/events").json(&submission),
+        crate::scenarios::mls_lifecycle_live::self_submission_request(&member.client, &submission)?,
         reqwest::StatusCode::OK,
     )
     .await?;

@@ -5,7 +5,7 @@ use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::harness::{
-    actor_core_id, expect_json, message_redact_payload, message_revise_text_payload,
+    expect_json, message_redact_payload, message_revise_text_payload,
     submitted_event_id,
 };
 use crate::publication::initial_submission;
@@ -136,10 +136,6 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
     // thread's root *message* (`ak:message:<event-token>`), not an opaque
     // `ak:thread:` string. Derive it from the root message's event id.
     let thread_root_ref = MessageId::from_event_id(&sent_event_id).to_string();
-    let dave_actor_id = arkret_wire::ActorId::account(arkret_wire::AccountId::new(
-        arkret_wire::DidCoreId::new(actor_core_id(&dave.actor)?)?,
-        server.service_id().clone(),
-    ));
     // `ak.read_cursor.advance` is actor-private (read-receipts.md §6.6): it is
     // submitted through `ak.self.actor_private_events.command.submit.v1`, read back
     // from `/_arkret/self/read-cursors`, and MUST NOT enter the shared Realm
@@ -150,10 +146,6 @@ pub async fn message_revision_reaction_marker_and_scan_work() -> Result<()> {
         .advance_read_cursor(
             &realm_id,
             json!({
-                "schema": "ak.schema.read_cursor.v1",
-                "actor_id": dave_actor_id,
-                "device_id": dave.device_id,
-                "realm_id": realm_id,
                 "read_scope": {
                     "kind": "thread",
                     "container_ref": thread_root_ref

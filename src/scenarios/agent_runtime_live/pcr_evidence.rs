@@ -17,8 +17,24 @@ pub(super) async fn refuse_event(
             .iter()
             .find(|row| row["event_kind"] == event.kind.as_str())
             .context("unsupported delegated kind is registered")?;
+        let self_only = entry["admission"] == "self_authored_proof";
+        let conditional_self_only = entry["admission"] == "conditional"
+            && entry["admission_variants"]
+                .as_array()
+                .is_some_and(|variants| {
+                    variants.iter().any(|variant| {
+                        variant["admission"] == "self_authored_proof"
+                            && variant["when"]["top_level_fields_absent"]
+                                .as_array()
+                                .is_some_and(|fields| {
+                                    fields.iter().any(|field| field == "executed_by")
+                                })
+                    }) && variants.iter().any(|variant| {
+                        variant["when"]["otherwise"] == true && variant["admission"] == "deny"
+                    })
+                });
         ensure!(
-            entry["admission"] == "self_authored_proof" && event.executed_by.is_some(),
+            (self_only || conditional_self_only) && event.executed_by.is_some(),
             "the refusal must exercise delegation on a self-authored Event kind"
         );
     }
@@ -47,7 +63,12 @@ pub(super) async fn refuse_event(
     );
     match label {
         "foreign_controller_pcr" | "non_pcr_agent_target" => ensure!(
-            problem.detail.contains("Principal Control Realm") || problem.detail.contains("PCR"),
+            problem.detail.contains("Principal Control Realm")
+                || problem.detail.contains("PCR")
+                || (problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED
+                    && problem
+                        .detail
+                        .contains("exact local Human Account and signing Device")),
             "{label} missed target PCR admission: {problem:?}"
         ),
         "unaccepted_delegation" => ensure!(
@@ -93,32 +114,28 @@ pub(super) async fn refuse_event(
 
 pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::SuiteExecutionResult> {
     let name = "agent-pcr-profile-production";
-    let database = database(name)?.context("real PostgreSQL required")?;
-    let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let group = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &coauth)],
-    )
-    .await?
-    .context("actual Station required")?;
-    let station = group.server(0);
-    let (controller, account) = standard_client(
-        station,
-        &coauth,
-        "pcr-profile-controller",
-        CONTROLLER_DEVICE,
-    )
-    .await?;
-    let agent = AgentRuntimeSession::establish(
-        station,
-        &coauth,
-        &controller,
-        &account,
-        "pcr-profile-agent",
-    )
+    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let station = &home.station;
+    let database_url = station
+        .owned_database_url()
+        .context("real PostgreSQL required")?
+        .to_owned();
+    let controller = &home.controller;
+    let account = &home.account;
+    let scope = requested_scope(&runtime_operations())?;
+    let agent = crate::harness::heap_future(|| {
+        AgentRuntimeSession::establish_direct_observed(
+            station,
+            AgentSessionIssuer::Coauth {
+                base: home.coauth.base_url(),
+                database_url: &home.coauth.pg.connect_url,
+            },
+            controller,
+            account,
+            "pcr-profile-agent",
+            scope,
+        )
+    })
     .await?;
     let principal = controller
         .principal
@@ -147,16 +164,26 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             .await?,
         )?;
     let document = serde_json::to_value(resolved.did_document)?;
-    let bindings: Vec<_> = document["service"]
-        .as_array()
-        .context("Agent DID services")?
-        .iter()
-        .filter(|service| service["type"] == "ArkretPrincipalControlRealm")
-        .collect();
     ensure!(
-        bindings.len() == 1
-            && bindings[0]["serviceEndpoint"]["realm_id"] == agent.agent_pcr.as_str(),
-        "Agent DID has no unique independent PCR pointer"
+        document["id"] == agent.agent_did.as_str(),
+        "did:key birth identity differs"
+    );
+    ensure!(
+        document.get("service").is_none_or(|services| services
+            .as_array()
+            .is_some_and(|services| services.is_empty())),
+        "owned did:key publishes mutable PCR routing"
+    );
+    let view = controller
+        .sdk()
+        .agent_get(agent.agent_account.principal_id.as_str())
+        .await?;
+    let key_state = view
+        .key_state
+        .context("accepted controller Agent control binding")?;
+    ensure!(
+        key_state.principal_control_realm_id == agent.agent_pcr,
+        "accepted Agent has no independent PCR binding"
     );
     let payload = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
@@ -205,7 +232,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     );
     let frozen =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;
@@ -230,14 +257,14 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     );
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true
         )
         .await?
             == frozen,
         "profile exact retry changed durable state"
     );
-    let db_url = database.connect_url.clone();
+    let db_url = database_url.clone();
     let realm = agent.agent_pcr.to_string();
     let head: arkret_wire::StreamCommit = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
@@ -277,7 +304,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         )?;
     refuse_event(
         &controller,
-        &database.connect_url,
+        &database_url,
         change,
         "agent_pcr_governance_change",
     )
@@ -316,7 +343,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         principal.device_signing_key.to_bytes(),
     )?;
     // Fail the final business projection after origin staging and Commit writes.
-    let db_url = database.connect_url.clone();
+    let db_url = database_url.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
         db.batch_execute("CREATE FUNCTION agent_profile_projection_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'owned Agent profile projection fault'; END $$; CREATE TRIGGER agent_profile_projection_fault BEFORE INSERT OR UPDATE ON actor_profile_current_states FOR EACH ROW EXECUTE FUNCTION agent_profile_projection_fault()")?;
@@ -324,7 +351,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     }).await??;
     let before_fault =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;
@@ -340,11 +367,11 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     let fault_problem: arkret_wire::Problem = fault_response.json().await?;
     let after_fault =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;
-    let db_url = database.connect_url.clone();
+    let db_url = database_url.clone();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db = postgres::Client::connect(&db_url, postgres::NoTls)?;
         db.batch_execute("DROP TRIGGER agent_profile_projection_fault ON actor_profile_current_states; DROP FUNCTION agent_profile_projection_fault()")?;
@@ -383,7 +410,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         matches!(result, AuthoritySubmitResponseBody::Accepted { status: AuthorityCommitStatus::Committed, commit } if commit.realm_id() == Some(&agent.agent_pcr) && commit.event_ref == updated.event_id),
         "Agent profile update did not use its own PCR"
     );
-    let db_url = database.connect_url.clone();
+    let db_url = database_url.clone();
     let realm = agent.agent_pcr.to_string();
     let subject = agent.agent_account.principal_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -451,7 +478,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         )?;
         refuse_event(
             &controller,
-            &database.connect_url,
+            &database_url,
             unsupported,
             "kind_outside_controller_delegation",
         )
@@ -500,7 +527,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             &method,
             principal.device_signing_key.to_bytes(),
         )?;
-        refuse_event(&controller, &database.connect_url, bad, label).await?;
+        refuse_event(&controller, &database_url, bad, label).await?;
     }
     let human = arkret_models_kernel::events_payloads::actor_profile::ActorProfileCreatePayload {
         object: arkret_models_identity::actor_profile::ActorProfileDefinition {
@@ -528,7 +555,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     )?;
     let frozen =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;
@@ -556,7 +583,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     );
     ensure!(
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true
         )
         .await?
@@ -568,7 +595,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         problem.status,
         problem.code()
     );
-    let db_url = database.connect_url.clone();
+    let db_url = database_url.clone();
     let agent_realm = agent.agent_pcr.clone();
     let controller_realm = principal.pcr_realm_id.clone();
     let agent_actor = ActorId::account(agent.agent_account.clone());
@@ -612,7 +639,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         let provision: Event = serde_json::from_value(provision)?;
         ensure!(provision.require_realm_id().expect("Realm event") == controller_realm && provision.actor_id == controller_actor, "provision did not land in controller PCR");
         for (table, predicate) in [("agent_provisioning_current_states", "agent_id=$2"), ("identity_accountability_current_states", "subject_id=$2"), ("agent_selector_claim_current_states", "value->'subject_account_id'->>'principal_id'=$2")] {
-            let rows = db.query(&format!("SELECT c.commit_json->>'event_ref' FROM {table} p JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND {predicate}"), &[&controller_realm.as_str(), &agent_id])?;
+            let rows = db.query(&format!("SELECT c.commit_json->>'event_id' FROM {table} p JOIN stream_commits c ON c.commit_id=p.current_commit_id WHERE p.realm_id=$1 AND {predicate}"), &[&controller_realm.as_str(), &agent_id])?;
             ensure!(rows.len() == 1 && rows[0].get::<_,String>(0) == provision.event_id.as_str(), "{table} is not the exact provision-owned controller PCR result");
         }
         println!("[agent-pcr] independent_binding=1 generation_zero_agent_creator=1 pre_mls_encryption_absent=1 controller_tuple_verified=1 profile_key_lifecycle_in_agent_pcr=1 exact_provision_currents_in_controller_pcr=1");
@@ -620,14 +647,14 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
     }).await??;
     let before =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;
     pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent).await?;
     let after =
         crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores(
-            &database.connect_url,
+            &database_url,
             true,
         )
         .await?;

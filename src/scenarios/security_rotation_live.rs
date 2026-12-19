@@ -345,7 +345,7 @@ impl RotationAuthor {
                 "schema": "ak.schema.recovery_policy.v1",
                 "policy_id": policy_id,
                 "account_id": self.account,
-                "version": version,
+                "policy_revision": version,
                 "supersedes_id": supersedes,
                 "trust_domain": "ak:trust_domain:cotest.example",
                 "issued_at": arkret_canonical::format_timestamp_canonical(
@@ -384,6 +384,8 @@ impl RotationAuthor {
     ) -> Result<Event> {
         let now =
             arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        let backup_key = arkret_crypto::hpke::generate_x25519_keypair()?;
+        let backup_multibase = arkret_crypto::identity_root::x25519_public_multikey(backup_key.public_key());
         let recovery_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
             SigningKey::from_bytes(&recovery_seed)
                 .verifying_key()
@@ -394,7 +396,7 @@ impl RotationAuthor {
                 "schema": "ak.schema.recovery_policy.v1",
                 "policy_id": policy_id,
                 "account_id": self.account,
-                "version": 1,
+                "policy_revision": 1,
                 "supersedes_id": null,
                 "trust_domain": "ak:trust_domain:cotest.example",
                 "issued_at": arkret_canonical::format_timestamp_canonical(now),
@@ -418,7 +420,7 @@ impl RotationAuthor {
                         "backup_hpke": {
                             "key_agreement_ref": format!("{}#recovery-backup-hpke", self.actor),
                             "key_agreement_algorithm": "X25519",
-                            "public_key_multibase": "z6LSCotestRecoveryBackupHpkeKey",
+                            "public_key_multibase": backup_multibase,
                             "hpke_suites": ["ak.hpke_x25519_aead_chacha20poly1305.v1"],
                             "use": "backup_hpke",
                             "not_before": arkret_canonical::format_timestamp_canonical(

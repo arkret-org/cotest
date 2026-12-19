@@ -9,7 +9,7 @@ async fn durable(database: &str, event: &arkret_wire::Event) -> Result<Value> {
     let id = event.event_id.to_string();
     tokio::task::spawn_blocking(move || ->Result<Value> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let row=db.query_one("SELECT to_jsonb(e),to_jsonb(r),(SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1) FROM actor_private_events e JOIN device_push_routes r ON r.accepted_event_id=e.event_id WHERE e.event_id=$1",&[&id])?;
+        let row=db.query_one("SELECT to_jsonb(e),to_jsonb(r),(SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id'=$1) FROM actor_private_events e JOIN device_push_routes r ON r.accepted_event_id=e.event_id WHERE e.event_id=$1",&[&id])?;
         Ok(json!({"event_original":row.get::<_,Value>(0),"route":row.get::<_,Value>(1),"shared_events":row.get::<_,i64>(2),"stream_commits":row.get::<_,i64>(3)}))
     }).await?
 }

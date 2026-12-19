@@ -397,7 +397,7 @@ pub async fn run_agent_content_mls_production() -> Result<crate::conformance::Su
             },
         );
     let (status, outcome) =
-        crate::scenarios::mls_lifecycle_live::post_json(&client, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_self_submission(&client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "actual Realm Update refused: {status} {outcome}"

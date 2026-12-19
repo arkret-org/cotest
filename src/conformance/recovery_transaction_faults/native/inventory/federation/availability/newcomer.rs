@@ -261,7 +261,7 @@ async fn run_case(
             welcomes: vec![delivery],
             idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
         });
-        let (status, reason) = mls::post_json(&peer.client, &request).await?;
+        let (status, reason) = mls::post_self_submission(&peer.client, &request).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && reason["type"] == "https://arkret.org/problems/failed_precondition",
@@ -325,7 +325,7 @@ async fn run_case(
         if let SelfAuthoritySubmitRequestBody::MlsCommit(ref mut mls) = replay {
             mls.idempotency_key = arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?;
         }
-        let (status, reason) = mls::post_json(&peer.client, &replay).await?;
+        let (status, reason) = mls::post_self_submission(&peer.client, &replay).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && reason["type"] == "https://arkret.org/problems/duplicate_conflict",
@@ -345,7 +345,7 @@ async fn run_case(
             welcomes: vec![stale_welcome],
             idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
         });
-        let (status, reason) = mls::post_json(&peer.client, &stale_request).await?;
+        let (status, reason) = mls::post_self_submission(&peer.client, &stale_request).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && reason["type"] == "https://arkret.org/problems/failed_precondition",
@@ -430,7 +430,7 @@ async fn run_case(
             welcomes: vec![second_delivery],
             idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
         });
-        let (status, problem) = mls::post_json(&peer.client, &repeated).await?;
+        let (status, problem) = mls::post_self_submission(&peer.client, &repeated).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && problem["type"] == "https://arkret.org/problems/duplicate_conflict",

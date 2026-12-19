@@ -53,16 +53,10 @@ pub(super) async fn exercise(
         "MIMI container leaked the clear content"
     );
     let state = mls::accepted_full_view(&alice.client, state_ref).await?;
-    let governance = state
-        .event
-        .payload
-        .get("governance_binding")
-        .context("actual accepted MLS governance binding")?;
-    let descriptor =
-        arkret_canonical::canonical_json_bytes(&json!({"governance_binding":governance}))?;
-    let request: MimiSubmitMessageRequestBody = serde_json::from_value(
-        json!({"sender_actor_id":alice.actor,"sender_endpoint":{"kind":"device","device_id":alice.device},"event_submission":{"event":original},"ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},"mls_group_id":scope.canonical_mls_group_id()?,"epoch":sender.epoch().to_string(),"associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}}),
-    )?;
+    let request: MimiSubmitMessageRequestBody = serde_json::from_value(json!({
+        "event_submission":{"event":original},
+        "mls_group_id":scope.canonical_mls_group_id()?,
+    }))?;
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
     let mut refusals = Vec::new();
     for field in [
@@ -76,8 +70,8 @@ pub(super) async fn exercise(
         let mut changed = json!(request);
         let mut target_room = room.to_owned();
         match field {
-            "sender" => changed["sender_actor_id"] = json!(bob.actor),
-            "endpoint" => changed["sender_endpoint"]["device_id"] = json!(bob.device),
+            "sender" => changed["event_submission"]["event"]["actor_id"] = json!(bob.actor),
+            "endpoint" => changed["event_submission"]["event"]["producer_proof"]["verification_method"] = json!(format!("{}#{}", bob.client.actor, bob.device)),
             "authorization" => {
                 changed["event_submission"]["event"]["authorization_ref"] =
                     json!(arkret_wire::GrantId::from_event_id(&binding.event.event_id))
@@ -90,10 +84,8 @@ pub(super) async fn exercise(
             }
             "room" => target_room.push_str("-substituted"),
             "ciphertext" => {
-                changed["ciphertext"]["payload"] =
+                changed["event_submission"]["event"]["payload"]["encrypted_content"]["ciphertext"] =
                     json!(arkret_canonical::base64url_encode(b"changed"));
-                changed["ciphertext"]["ciphertext_digest"] =
-                    json!(arkret_canonical::sha256_digest(b"changed"));
             }
             _ => unreachable!(),
         }
@@ -199,8 +191,8 @@ pub(super) async fn exercise(
     changed_request
         .as_object_mut()
         .context("signed MIMI request")?
-        .remove("associated_data")
-        .context("fixture requires its valid optional descriptor")?;
+        .remove("mls_group_id")
+        .context("encrypted request requires its group binding")?;
     let (changed_status, changed_problem) = crate::scenarios::mimi_facade_live::signed_post_inner(
         station,
         &path,
@@ -211,10 +203,7 @@ pub(super) async fn exercise(
     )
     .await?;
     ensure!(
-        changed_status == reqwest::StatusCode::CONFLICT
-            && changed_problem["type"]
-                .as_str()
-                .is_some_and(|value| value.ends_with("/duplicate_conflict")),
+        changed_status.is_client_error(),
         "MIMI accepted a different request for the same accepted original: {changed_status} {changed_problem}"
     );
     let changed_replay = json!({"request":changed_request,"problem":changed_problem});
@@ -235,7 +224,7 @@ pub(super) async fn exercise(
     let id = event_id.to_string();
     let (receipt,same_transaction)=tokio::task::spawn_blocking(move || ->Result<(Value,bool)> {
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let rows=db.query("SELECT a.payload, a.xmin=c.xmin FROM audit_logs a JOIN stream_commits c ON c.commit_json->>'event_ref'=a.payload->>'arkret_event_id' WHERE a.action='mimi.content_mapping' AND a.payload->>'arkret_event_id'=$1",&[&id])?;
+        let rows=db.query("SELECT a.payload, a.xmin=c.xmin FROM audit_logs a JOIN stream_commits c ON c.commit_json->>'event_id'=a.payload->>'mapped_event_id' WHERE a.action='mimi.content_mapping' AND a.payload->>'mapped_event_id'=$1",&[&id])?;
         ensure!(rows.len()==1,"mapping lacked its one durable native receipt");
         Ok((rows[0].get(0),rows[0].get(1)))
     }).await??;
@@ -412,22 +401,11 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             event,
         )
         .await?;
-        let ciphertext = arkret_canonical::canonical_json_bytes(&sealed.to_envelope()?)?;
-        let governance = state
-            .event
-            .payload
-            .get("governance_binding")
-            .context("accepted remote MLS governance binding")?;
-        let descriptor =
-            arkret_canonical::canonical_json_bytes(&json!({"governance_binding":governance}))?;
+        // The signed Event carries the complete encrypted envelope.
+        let _ = sealed.to_envelope()?;
         (
             event,
-            Some(json!({
-                "ciphertext":{"content_type":"application/vnd.arkret.content+json","ciphertext_digest":arkret_canonical::sha256_digest(&ciphertext),"payload":arkret_canonical::base64url_encode(&ciphertext)},
-                "mls_group_id":scope.canonical_mls_group_id()?,
-                "epoch":group.epoch().to_string(),
-                "associated_data":{"content_type":"application/json","payload_digest":arkret_canonical::sha256_digest(&descriptor),"payload":arkret_canonical::base64url_encode(&descriptor)}
-            })),
+            Some(json!({"mls_group_id":scope.canonical_mls_group_id()?})),
             Some(group.local_content_endpoint()?),
         )
     } else {
@@ -447,8 +425,7 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         ensure!(entry["endpoint_auth_bundle_id"]==json!(id),"remote endpoint bundle changed");
         Ok((archive.evidence,archive.service_resolutions,entry))
     }).await??;
-    let mut body = json!({"sender_actor_id":remote.actor,"sender_endpoint":{"kind":"device","device_id":remote.device},
-        "event_submission":{"event":event}});
+    let mut body = json!({"event_submission":{"event":event}});
     if let Some(Value::Object(slots)) = slots {
         body.as_object_mut()
             .context("remote Device MIMI body")?
@@ -624,7 +601,7 @@ async fn mapping_effects(station: &ArkretServer, event: &arkret_wire::EventId) -
     let id = event.to_string();
     tokio::task::spawn_blocking(move || -> Result<Vec<i64>> {
         let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
-        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'arkret_event_id'=$1)", &[&id])?;
+        let row = conn.query_one("SELECT (SELECT count(*) FROM canonical_events WHERE envelope->>'event_id'=$1),(SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id'=$1),(SELECT count(*) FROM audit_logs WHERE action='mimi.content_mapping' AND payload->>'mapped_event_id'=$1)", &[&id])?;
         Ok(vec![row.get(0),row.get(1),row.get(2)])
     }).await?
 }

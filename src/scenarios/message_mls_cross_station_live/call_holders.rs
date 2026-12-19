@@ -122,7 +122,7 @@ pub(super) async fn add_other(
         welcomes: vec![welcome.clone()],
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
-    let (status, outcome) = post_json(&sender.client, &submission).await?;
+    let (status, outcome) = post_self_submission(&sender.client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "actual second holder Add: {status} {outcome}"

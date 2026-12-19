@@ -31,7 +31,7 @@ pub async fn run(server: &ArkretServer, token: &str, actor_id: &str) -> Result<(
         server
             .http()
             .post(server.url(&format!(
-                "/_arkret/self/keys/backups/{BACKUP_ID}/delete-challenge"
+                "/_arkret/self/keys/backups/{BACKUP_ID}/delete-challenges"
             )))
             .bearer_auth(token)
             .json(&KeysBackupsIssueDeleteChallengeRequestBody {

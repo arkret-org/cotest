@@ -43,6 +43,7 @@ pub mod message_edit_and_retract;
 pub mod message_mls_cross_station_live;
 pub mod mls_genesis_timestamp;
 pub mod mls_lifecycle_live;
+pub(crate) mod mls_roster_modes;
 pub mod oidc_login_chain;
 pub mod owner_authority_restart;
 pub mod production_rejects_placeholder_proof_e2e;

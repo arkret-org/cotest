@@ -12,7 +12,7 @@ use crate::scenarios::cross_station_mls_welcome::{
 use crate::scenarios::human_device_producer_live::{ensure_commit_signed_by, grant_message_create};
 use crate::scenarios::message_mls_cross_station_live::install_bindings;
 use crate::scenarios::mls_lifecycle_live::{
-    accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7, post_json,
+    accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7, post_self_submission,
     signed_welcome,
 };
 
@@ -178,7 +178,7 @@ async fn accept_mls(
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
-    let (status, submitted) = post_json(&alice.client, &submission).await?;
+    let (status, submitted) = post_self_submission(&alice.client, &submission).await?;
     ensure!(
         status == reqwest::StatusCode::OK,
         "actual MLS transition: {status} {submitted}"

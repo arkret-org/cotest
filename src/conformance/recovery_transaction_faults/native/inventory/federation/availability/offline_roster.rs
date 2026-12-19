@@ -104,6 +104,26 @@ pub(super) async fn run(
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let committer = Member::from_client(c.controller.clone(), c.account.clone())?;
     let target = Member::from_client(h.controller.clone(), h.account.clone())?;
+    // Publish the target's existing founding recovery policy while its Account
+    // Authority authentication is fresh. The first send follows claim expiry.
+    let target_principal = h
+        .controller
+        .principal
+        .as_ref()
+        .context("recipient custody")?;
+    let target_session = h
+        .controller
+        .sdk()
+        .own_station_result_client()?
+        .context("recipient native session")?;
+    crate::scenarios::agent_runtime_live::ensure_controller_recovery_policy(
+        &h.controller,
+        &h.account,
+        target_principal,
+        &target.method,
+        &target_session.binding().trust_domain,
+    )
+    .await?;
     let (realm, strand) = create_visible(g, &[c, h], "Late Welcome after recipient outage").await?;
     let cj = join(c, g, &realm).await?;
     let hj = join(h, g, &realm).await?;
@@ -186,7 +206,7 @@ pub(super) async fn run(
             welcomes: vec![delivery.clone()],
             idempotency_key: arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)?,
         });
-        let (status, problem) = mls::post_json(&committer.client, &submission).await?;
+        let (status, problem) = mls::post_self_submission(&committer.client, &submission).await?;
         ensure!(
             status == reqwest::StatusCode::CONFLICT
                 && problem["type"] == "https://arkret.org/problems/failed_precondition",

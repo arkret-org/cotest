@@ -512,7 +512,7 @@ async fn advance_epoch_material(
             },
         );
     let (status, result) =
-        crate::scenarios::mls_lifecycle_live::post_json(&controller.client, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller.client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "Sidecar real future Update refused: {status} {result}"
@@ -853,10 +853,9 @@ impl JoinObserver for PendingPayload<'_> {
                 arkret_wire::ErrorCode::FAILED_PRECONDITION,
             );
             crate::harness::expect_api_error(
-                controller
-                    .client
-                    .post("/_arkret/self/events")
-                    .canonical_json(&SelfAuthoritySubmitRequestBody::MlsCommit(invalid))?,
+                crate::scenarios::mls_lifecycle_live::self_submission_request(
+                    &controller.client, &SelfAuthoritySubmitRequestBody::MlsCommit(invalid),
+                )?,
                 status,
                 code,
             )
@@ -929,8 +928,8 @@ impl JoinObserver for PendingPayload<'_> {
             self.read
                 .post("/_arkret/self/streams/scan")
                 .canonical_json(&scan)?,
-            StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::CAPABILITY_DENIED,
+            StatusCode::NOT_FOUND,
+            arkret_wire::ErrorCode::NOT_FOUND,
         )
         .await?;
         let original = controller
@@ -1415,8 +1414,8 @@ async fn verify_queued_history_loss(
         reader
             .post("/_arkret/self/streams/scan")
             .canonical_json(query)?,
-        StatusCode::FORBIDDEN,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
     )
     .await?;
     ensure!(
@@ -1863,10 +1862,37 @@ pub(crate) async fn ensure_controller_sidecar(
         .sidecar_unit(source_realm, strand, &format!("sidecar-{}", unique_uuid7()))
         .await?;
     ensure!(request.create_event.actor_id.as_account_id() == Some(account));
-    let outcome = client
-        .sdk()
-        .sidecar_ensure(&client.verify_publication(request.clone())?)
-        .await?;
+    let verified = client.verify_publication(request.clone())?;
+    // Simulate the controller's active project view. H refreshes project
+    // freshness on its fixed schedule; private creation itself never asks G
+    // to refresh. Keep the stream open and retry the identical journal unit
+    // only for a temporary source-availability refusal.
+    let active_view = Box::pin(keep_project_view_active(client, source_realm));
+    let ensure = Box::pin(async {
+        loop {
+            match client.sdk().sidecar_ensure(&verified).await {
+                Ok(outcome) => return Ok::<_, anyhow::Error>(outcome),
+                Err(error)
+                    if error.error_code()
+                        == Some(arkret_wire::ErrorCode::TemporarilyUnavailable) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    });
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        tokio::select! {
+            result = active_view => {
+                result?;
+                anyhow::bail!("active project view closed before Sidecar acceptance")
+            },
+            result = ensure => result,
+        }
+    })
+    .await
+    .context("active project view did not obtain a current Sidecar source cut")??;
     outcome.validate_for_request(&request)?;
     ensure!(matches!(
         outcome,
@@ -1874,6 +1900,43 @@ pub(crate) async fn ensure_controller_sidecar(
     ));
     let id = arkret_wire::RealmId::from_event_id(&request.create_event.event_id);
     Ok((request, id))
+}
+
+async fn keep_project_view_active(client: &TestActorClient, source_realm: &RealmId) -> Result<()> {
+    let filter: arkret_models_collaboration::sync_frames::account_subscribe::AccountFilter =
+        serde_json::from_value(json!({
+            "realm_ids": [source_realm],
+            "stream_refs": [{"kind": "realm", "realm_id": source_realm}]
+        }))?;
+    let mut after = None;
+    loop {
+        let frames = match crate::scenarios::account_stream_api::frames(
+            client,
+            after.clone(),
+            Some(filter.clone()),
+            false,
+        )
+        .await {
+            Ok(frames) => frames,
+            Err(error) if error.downcast_ref::<arkret_http_client::Error>().is_some_and(|error| {
+                error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
+            }) => {
+                // This view is used for freshness only, not a durable consumer
+                // cursor. A cold cut can be requested again after coverage returns.
+                after = None;
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        after = Some(
+            frames
+                .iter()
+                .rev()
+                .find_map(|frame| frame.cursor.clone())
+                .context("active project view omitted cursor")?,
+        );
+    }
 }
 
 async fn exercise_sidecar(

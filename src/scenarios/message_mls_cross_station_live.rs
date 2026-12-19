@@ -24,7 +24,7 @@ use crate::scenarios::human_device_producer_live::{
 use crate::scenarios::identity_test_support::HARNESS_INTERNAL_AUTHORITY_SECRET;
 use crate::scenarios::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
-    post_json, signed_welcome,
+    post_self_submission, signed_welcome,
 };
 
 mod call_holders;
@@ -707,7 +707,7 @@ async fn run_at_two_stations_inner(
         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
     });
     submission.validate()?;
-    let (status, outcome) = post_json(&alice.client, &submission).await?;
+    let (status, outcome) = post_self_submission(&alice.client, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "local controller Add failed: {status} {outcome}"
@@ -882,7 +882,7 @@ async fn run_at_two_stations_inner(
     // The old ciphertext is explicitly refused after the accepted transition;
     // a fresh encryption at the new epoch is allowed only after this answer.
     let before_refusal = alice_group.export_state_record()?.serialized_state;
-    let (status, refusal) = post_json(
+    let (status, refusal) = post_self_submission(
         &alice.client,
         &SelfAuthoritySubmitRequestBody::Event(stale.request().submission.clone()),
     )

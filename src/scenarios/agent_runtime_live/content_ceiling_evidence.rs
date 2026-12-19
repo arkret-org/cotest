@@ -92,7 +92,7 @@ pub async fn run_agent_content_ceiling_production()
         bail!("replacement ak.agent.key.authorize was not accepted: {outcome:?}");
     };
     let authorize_event_ref = commit.event_ref;
-    coauth_session_evidence::wait_for_issuer_authorization(
+    coauth_session_evidence::assert_native_authorization_not_mirrored(
         &deployment.coauth.pg.connect_url,
         &authorize_event_ref,
     )

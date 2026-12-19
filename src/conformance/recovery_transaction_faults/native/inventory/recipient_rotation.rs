@@ -6,18 +6,47 @@ use arkret_wire::{BackupSeriesId, CommittedEventRef, Event, Hash};
 
 use super::*;
 
-fn policy_event(
+async fn policy_event(
     member: &Member,
     prior: &RecoveryPolicy,
     keys: Vec<RecoveryKeyEntry>,
     realm: &arkret_wire::RealmId,
+    authority: &recovery::RecoveryAuthority,
 ) -> Result<(RecoveryPolicy, Event)> {
+    use arkret_signatures::endpoint_auth::{
+        recovery_policy_certificate_input, sign_endpoint_input,
+    };
+    use arkret_wire::{
+        EndpointAuthorityMethod, EndpointAuthorityProof, EndpointRecoveryPolicyCore,
+        RecoveryPolicyCert,
+    };
+
+    let bundle = member
+        .client
+        .verified_mls_device(&member.account, &member.device, &member.authorize_event_id)
+        .await?;
+    let generation = bundle
+        .bundle
+        .generation_entries
+        .last()
+        .context("current endpoint generation")?;
+    let previous = generation
+        .policy_updates
+        .last()
+        .map(|update| &update.policy)
+        .unwrap_or(&generation.certificate.initial_recovery_policy);
+    ensure!(
+        previous.policy_revision == prior.policy_revision
+            && previous.policy_digest == Hash::new(arkret_canonical::canonical_sha256(prior)?)?,
+        "recipient policy must extend the verified endpoint policy"
+    );
     let mut policy = prior.clone();
     policy.supersedes_id = Some(prior.policy_id.clone());
     policy.policy_id = arkret_identifiers::new_prefixed_uuid7("ak:policy:").parse()?;
     policy.policy_revision += 1;
     policy.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    policy.not_before = Some(policy.issued_at);
     policy.methods = vec![RecoveryMethod::RecoveryUnlock { keys }];
     policy.signature_proof.verification_method = member.method.clone();
     policy.signature_proof.signature =
@@ -28,11 +57,37 @@ fn policy_event(
                 .to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?;
+    let mut cert = RecoveryPolicyCert {
+        account_id: member.account.clone(),
+        device_generation: generation.certificate.device_generation,
+        previous_policy_digest: Hash::new(arkret_canonical::canonical_sha256(previous)?)?,
+        policy: EndpointRecoveryPolicyCore {
+            policy_revision: policy.policy_revision,
+            policy_digest: Hash::new(arkret_canonical::canonical_sha256(&policy)?)?,
+            custody_mode: previous.custody_mode,
+            methods: policy.methods.clone(),
+            cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
+            not_before: policy.not_before.unwrap_or(policy.issued_at),
+            expires_at: policy.expires_at,
+        },
+        authority_proof: EndpointAuthorityProof {
+            method: EndpointAuthorityMethod::RecoveryUnlock,
+            signer_kids: vec![authority.method.clone()],
+            device_witnesses: vec![],
+            recovery_service_audience: None,
+            signatures: vec![],
+        },
+        republication_device_approval: None,
+    };
+    cert.authority_proof.signatures = vec![sign_endpoint_input(
+        &recovery_policy_certificate_input(&cert)?,
+        &authority.seed,
+    )?];
     let event = private_event(
         member,
         realm,
         EventKind::PolicySet,
-        json!({"policy_id":policy.policy_id,"value":policy}),
+        json!({"policy_id":policy.policy_id,"value":policy,"recovery_policy_cert":cert}),
     );
     Ok((policy, event))
 }
@@ -216,7 +271,9 @@ pub(in super::super) async fn run(
         &prior,
         vec![old_key.clone(), new_key.clone()],
         realm,
-    )?;
+        authority,
+    )
+    .await?;
     accepted_policy(member, &event)
         .await
         .context("publish both recovery recipients")?;
@@ -284,7 +341,11 @@ pub(in super::super) async fn run(
             .put_key_backup(
                 &packet.backup_id,
                 &packet,
-                &format!("arkret-key-backup-{}", packet.backup_id),
+                packet
+                    .backup_id
+                    .as_str()
+                    .strip_prefix("ak:backup:")
+                    .context("backup UUID")?,
             )
             .await
             .context("admit replacement root block")?;
@@ -332,7 +393,7 @@ pub(in super::super) async fn run(
         "rekey did not select a current series"
     );
     select_series(member, generation, &series, basis).await?;
-    let (_, final_event) = policy_event(member, &overlap, vec![new_key], realm)?;
+    let (_, final_event) = policy_event(member, &overlap, vec![new_key], realm, authority).await?;
     accepted_policy(member, &final_event)
         .await
         .context("retire the old recipient after complete coverage")?;

@@ -89,7 +89,7 @@ pub(super) async fn renew_with_real_issuer(
     let mut payload = AgentKeyAuthorizePayload::try_from(
         original.reducer_input().context("accepted original key")?,
     )?;
-    ensure!(payload.expires_at.is_none());
+    ensure!(payload.expires_at.is_some_and(|expiry| expiry > payload.issued_at && expiry <= payload.issued_at + jiff::SignedDuration::from_hours(90 * 24)));
     let started = Instant::now();
     tokio::time::sleep(Duration::from_secs(65)).await;
     ensure!(started.elapsed() >= Duration::from_secs(65));
@@ -127,6 +127,8 @@ pub(super) async fn renew_with_real_issuer(
     }];
     payload.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    payload.expected_control_commit_id = controller.sdk().agent_get(agent.agent_account.principal_id.as_str()).await?.key_state.context("current control cut")?.control_commit_id;
+    let endpoint_bundle = certify_runtime(controller, &agent.controller_account, &mut payload, |exchange| runtime_proof(exchange, &agent.runtime_key)).await?;
     let event = renewal(controller, agent, &payload)?;
     let replacement_started = Instant::now();
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
@@ -237,6 +239,7 @@ pub(super) async fn renew_with_real_issuer(
         agent.runtime_key.clone(),
     )?;
     agent.key_authorization = event.event_id;
+    agent.endpoint_bundle = endpoint_bundle;
     agent.issuer_request = Some(request);
     ensure!(
         agent
@@ -248,7 +251,7 @@ pub(super) async fn renew_with_real_issuer(
             .is_success()
     );
     println!(
-        "[agent-longevity-session] actual_wall_clock_delay_seconds={} nonexpiring_original_issuance_and_consumer=1 accepted_same_key_renewal=1 exact_current_source_binding=1 missing_source_and_self_consistent_old_root_refused=1 old_credential_superseded_within_60s=1 stale_issuer_intent_zero_ledger_refused=1 actual_replacement_issuer_and_consumer=1 canonical_case_completion_claim=0",
+        "[agent-longevity-session] actual_wall_clock_delay_seconds={} bounded_original_issuance_and_consumer=1 accepted_same_key_renewal=1 exact_current_source_binding=1 missing_source_and_self_consistent_old_root_refused=1 old_credential_superseded_within_60s=1 stale_issuer_intent_zero_ledger_refused=1 actual_replacement_issuer_and_consumer=1 canonical_case_completion_claim=0",
         started.elapsed().as_secs_f64()
     );
     Ok(())
@@ -256,27 +259,20 @@ pub(super) async fn renew_with_real_issuer(
 
 pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let name = "agent-same-key-renewal";
-    let Some(database) = database(name)? else {
-        return Ok(());
-    };
-    let issuer = MockCoauthIntrospectionServer::spawn_with_internal_secret(
-        HARNESS_INTERNAL_AUTHORITY_SECRET,
-    )
-    .await?;
-    let Some(servers) = TestServerGroup::try_multi_external_with_node_envs(
-        name,
-        &[station_env(&database.connect_url, &issuer)],
-    )
-    .await?
-    else {
-        return skip_or_fail(name, "prebuilt Station unavailable");
-    };
-    let station = servers.server(0);
-    let (controller, account) =
-        standard_client(station, &issuer, "same-key-controller", CONTROLLER_DEVICE).await?;
-    let agent =
-        AgentRuntimeSession::establish(station, &issuer, &controller, &account, "same-key-agent")
-            .await?;
+    let home = coauth_session_evidence::actual_agent_deployment(name).await?;
+    let station = &home.station;
+    let database_url = station.owned_database_url().context("real PostgreSQL required")?.to_owned();
+    let controller = &home.controller;
+    let account = &home.account;
+    let scope = requested_scope(&runtime_operations())?;
+    let agent = crate::harness::heap_future(|| AgentRuntimeSession::establish_direct_observed(
+        station,
+        AgentSessionIssuer::Coauth { base: home.coauth.base_url(), database_url: &home.coauth.pg.connect_url },
+        controller,
+        account,
+        "same-key-agent",
+        scope,
+    )).await?;
     let original = controller
         .sdk()
         .committed_event_get(&agent.key_authorization)
@@ -284,7 +280,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     let payload = AgentKeyAuthorizePayload::try_from(
         original.reducer_input().context("accepted authorization")?,
     )?;
-    ensure!(payload.expires_at.is_none());
+    ensure!(payload.expires_at.is_some_and(|expiry| expiry > payload.issued_at && expiry <= payload.issued_at + jiff::SignedDuration::from_hours(90 * 24)));
     let view = controller
         .sdk()
         .agent_get(agent.agent_account.principal_id.as_str())
@@ -296,7 +292,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     ensure!(
         dot.authorized_event_ref == agent.key_authorization
             && dot.key_id == payload.key_id
-            && dot.expires_at.is_none()
+            && dot.expires_at == payload.expires_at
     );
     let mut next = payload.clone();
     next.supersedes = vec![AgentKeySupersession {
@@ -305,12 +301,14 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     }];
     next.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    next.expected_control_commit_id = state.control_commit_id.clone();
+    certify_runtime(controller, &agent.controller_account, &mut next, |exchange| runtime_proof(exchange, &agent.runtime_key)).await?;
     let mut empty_basis = next.clone();
     empty_basis.supersedes.clear();
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &empty_basis)?,
-        &database.connect_url,
+        &database_url,
     )
     .await?;
     let mut changed_key = next.clone();
@@ -321,7 +319,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &changed_key)?,
-        &database.connect_url,
+        &database_url,
     )
     .await?;
     let mut enlarged_scope = next.clone();
@@ -334,7 +332,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &enlarged_scope)?,
-        &database.connect_url,
+        &database_url,
     )
     .await?;
     let mut changed_material = next.clone();
@@ -348,17 +346,17 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &changed_material)?,
-        &database.connect_url,
+        &database_url,
     )
     .await?;
     let winner = renewal(&controller, &agent, &next)?;
     let mut competing = next.clone();
-    competing.expires_at = Some(arkret_canonical::normalize_timestamp_canonical(
-        arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours((1) * 24),
-    ));
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    competing.issued_at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    certify_runtime(controller, &agent.controller_account, &mut competing, |exchange| runtime_proof(exchange, &agent.runtime_key)).await?;
     let loser = renewal(&controller, &agent, &competing)?;
     ensure!(winner.event_id != loser.event_id);
-    let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let before = acceptance_rows_with_agent_stores(&database_url, true).await?;
     let result: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
             controller
@@ -381,7 +379,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     commit.validate_content_address()?;
     crate::scenarios::human_device_producer_live::ensure_commit_signed_by(&commit, station)?;
     ensure!(commit.event_ref == winner.event_id);
-    let after = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
+    let after = acceptance_rows_with_agent_stores(&database_url, true).await?;
     for table in ["canonical_events", "stream_commits"] {
         ensure!(
             after[table].as_array().context("accepted rows")?.len()
@@ -423,7 +421,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         dot.authorized_event_ref == winner.event_id
             && dot.key_id == payload.key_id
             && dot.verification_method == payload.verification_method
-            && dot.expires_at.is_none()
+            && dot.expires_at == next.expires_at
     );
     let response = controller
         .post("/_arkret/self/events")
@@ -443,7 +441,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         ensure!(response.status().is_client_error());
         let _: arkret_wire::Problem = response.json().await?;
     }
-    ensure!(acceptance_rows_with_agent_stores(&database.connect_url, true).await? == after);
+    ensure!(acceptance_rows_with_agent_stores(&database_url, true).await? == after);
     let view = controller
         .sdk()
         .agent_get(agent.agent_account.principal_id.as_str())
@@ -452,7 +450,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     ensure!(
         state.active_authorizations.len() == 1
             && state.active_authorizations[0].authorized_event_ref == winner.event_id
-            && state.active_authorizations[0].expires_at.is_none()
+            && state.active_authorizations[0].expires_at == next.expires_at
     );
     use arkret_models_kernel::governance::accountability::{
         AccountabilityGrantPayload, AccountabilityGrantStatus,
@@ -551,7 +549,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
         AccountabilityGrantStatus::Revoked,
     )
     .await?;
-    refuse_without_effects(&controller, author_profile()?, &database.connect_url).await?;
+    refuse_without_effects(&controller, author_profile()?, &database_url).await?;
     coauth_session_evidence::set_accountability_with_source(
         &controller,
         &agent.agent_account.principal_id,
@@ -620,14 +618,16 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
     resurrect.issued_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     resurrect.supersedes.clear();
+    resurrect.expected_control_commit_id = state.control_commit_id;
+    certify_runtime(controller, &agent.controller_account, &mut resurrect, |exchange| runtime_proof(exchange, &agent.runtime_key)).await?;
     refuse_without_effects(
         &controller,
         renewal(&controller, &agent, &resurrect)?,
-        &database.connect_url,
+        &database_url,
     )
     .await?;
     println!(
-        "[agent-longevity] real_nonexpiring_authorization=1 original_exact_active_dot=1 same_key_material_preserved=1 same_key_controller_event_without_pairing=1 exactly_one_event_commit=1 observed_dot_replaced=1 stale_same_basis_refused=1 empty_basis_unpaired_key_enlarged_scope_refused=1 current_runtime_binding_and_signer_evidence_advanced=1 no_permission_heads_or_earliest_expiry_merge=1 full_refusal_footprint_unchanged=1 accepted_indefinite_accountability=1 actual_profile_accountable_principals_verified=1 revoked_accountability_profile_zero_effect_refused=1 revoked_nonexpiring_key_current_source_within_60s=1 revoked_key_not_resurrected=1 canonical_case_completion_claim=0"
+        "[agent-longevity] bounded_native_authorization=1 original_exact_active_dot=1 same_key_material_preserved=1 same_key_controller_event_without_pairing=1 exactly_one_event_commit=1 observed_dot_replaced=1 stale_same_basis_refused=1 empty_basis_unpaired_key_enlarged_scope_refused=1 current_runtime_binding_and_signer_evidence_advanced=1 no_permission_heads_or_earliest_expiry_merge=1 full_refusal_footprint_unchanged=1 accepted_indefinite_accountability=1 actual_profile_accountable_principals_verified=1 revoked_accountability_profile_zero_effect_refused=1 revoked_nonexpiring_key_current_source_within_60s=1 revoked_key_not_resurrected=1 canonical_case_completion_claim=0"
     );
     Ok(())
 }

@@ -101,6 +101,12 @@ pub(super) async fn prepare_removal(
     base: &arkret_wire::MlsGroupValue,
     prior: &[MlsVerifiedLeafBinding],
 ) -> Result<PendingRemoval> {
+    crate::scenarios::_helpers::recovery_scope::reconcile_participating_scope(
+        &member.client,
+        inventory,
+        entry,
+    )
+    .await?;
     let public = member
         .client
         .sdk()

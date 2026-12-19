@@ -96,7 +96,7 @@ async fn stored_counts(database: &str, event: &EventId) -> Result<(i64, i64)> {
             )?
             .get(0),
             db.query_one(
-                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id'=$1",
                 &[&event],
             )?
             .get(0),

@@ -1990,6 +1990,39 @@ pub async fn post_json(
     post_json_at(client, "/_arkret/self/events", body).await
 }
 
+/// Send the registered flat HTTP carrier and the frozen Idempotency-Key.
+/// The internal submission type also retains retry identity, which must never
+/// be serialized into the HTTP body.
+pub(crate) fn self_submission_request(
+    client: &TestActorClient,
+    submission: &SelfAuthoritySubmitRequestBody,
+) -> Result<reqwest::RequestBuilder> {
+    let mut request = client
+        .post("/_arkret/self/events")
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(arkret_canonical::canonical_json_bytes(
+            &submission.http_body(),
+        )?);
+    if let Some(key) = submission.http_idempotency_key() {
+        request = request.header("Idempotency-Key", key.as_uuid().to_string());
+    }
+    Ok(request)
+}
+
+pub(crate) async fn post_self_submission(
+    client: &TestActorClient,
+    submission: &SelfAuthoritySubmitRequestBody,
+) -> Result<(StatusCode, Value)> {
+    let response = self_submission_request(client, submission)?.send().await?;
+    let status = response.status();
+    let bytes = response.bytes().await?;
+    Ok((
+        status,
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+    ))
+}
+
 /// A moving stream head is retryable, preserving the exact MLS candidate,
 /// producer proof, Welcomes and retry identity (authority-commit-log section 2).
 pub(super) async fn post_mls_with_exact_retry(

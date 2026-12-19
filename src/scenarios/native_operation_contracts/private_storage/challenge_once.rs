@@ -413,7 +413,7 @@ pub(super) async fn run(
     let challenge: KeysBackupsUnlockChallenge = serde_json::from_value(
         expect_json(
             client
-                .post(&format!("{base}/unlock-challenge"))
+                .post(&format!("{base}/unlock-challenges"))
                 .canonical_json(&issue)?,
             reqwest::StatusCode::OK,
         )
@@ -563,7 +563,7 @@ pub(super) async fn run(
     let challenge: KeysBackupsDeleteChallenge = serde_json::from_value(
         expect_json(
             client
-                .post(&format!("{base}/delete-challenge"))
+                .post(&format!("{base}/delete-challenges"))
                 .canonical_json(&issue)?,
             reqwest::StatusCode::OK,
         )

@@ -11,6 +11,7 @@ struct Candidate<'a> {
     author: &'a Member,
     event: Event,
     body: Vec<u8>,
+    idempotency_key: arkret_wire::UuidV7,
 }
 
 impl<'a> Candidate<'a> {
@@ -27,7 +28,10 @@ impl<'a> Candidate<'a> {
         Ok(Self {
             author,
             event,
-            body: arkret_canonical::canonical_json_bytes(&request)?,
+            idempotency_key: request
+                .http_idempotency_key()
+                .context("MLS exact retry identity")?,
+            body: arkret_canonical::canonical_json_bytes(&request.http_body())?,
         })
     }
 
@@ -36,6 +40,10 @@ impl<'a> Candidate<'a> {
             .client
             .post("/_arkret/self/events")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .header(
+                "Idempotency-Key",
+                self.idempotency_key.as_uuid().to_string(),
+            )
             .body(self.body.clone())
     }
 }
@@ -46,7 +54,8 @@ fn check_losing_response(status: StatusCode, body: &[u8], first_attempt: bool) -
     let head_advanced = first_attempt
         && status == StatusCode::SERVICE_UNAVAILABLE
         && value["type"] == "https://arkret.org/problems/temporarily_unavailable"
-        && detail.starts_with("stream head advanced to position ");
+        && (detail.starts_with("stream head advanced to position ")
+            || detail.contains("deadlock detected"));
     let binding_changed = status == StatusCode::CONFLICT
         && (value["reason_code"] == "governance_binding_mismatch"
             || value["type"] == "https://arkret.org/problems/governance_binding_mismatch");

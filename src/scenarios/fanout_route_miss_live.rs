@@ -770,20 +770,22 @@ async fn assert_held_commit_current_origin(
     event_id: &EventId,
     source_commit: &StreamCommit,
 ) -> Result<()> {
-    // A matching idempotency key and an already held Commit cannot turn an
-    // authenticated but non-origin Station into the current Realm authority.
-    let replay_key = "federation-current-origin-replay";
+    // An already held Commit cannot turn an authenticated but non-origin
+    // Station into the current Realm authority. Exact Commit replication
+    // has no independent idempotency header.
     let (status, answer) = group
         .server(1)
-        .signed_peer_post_with_idempotency_key(
+        .signed_peer_post(
             group.server(0),
             PEER_EVENTS,
             replay,
             group.server(1).service_id(),
-            Some(replay_key),
         )
         .await?;
-    ensure!(status == StatusCode::OK, "origin replay failed: {status}");
+    if status != StatusCode::OK {
+        let problem: arkret_wire::Problem = serde_json::from_slice(&answer)?;
+        bail!("origin replay failed: {status} {}", problem.detail);
+    }
     let authorized = serde_json::from_slice::<PeerAuthoritySubmitResponseBody>(&answer)?;
     ensure!(
         matches!(
@@ -798,12 +800,11 @@ async fn assert_held_commit_current_origin(
     );
     let (status, answer) = group
         .server(1)
-        .signed_peer_post_with_idempotency_key(
+        .signed_peer_post(
             group.server(1),
             PEER_EVENTS,
             replay,
             group.server(1).service_id(),
-            Some(replay_key),
         )
         .await?;
     ensure!(
@@ -1156,6 +1157,32 @@ pub async fn run_signer_keys_query_live() -> Result<()> {
         wrong.resolutions.as_slice(),
         [SignerKeyResolution::Unavailable { .. }]
     ));
+    let mut batch = request.clone();
+    batch.request_id = RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64);
+    batch.known_endpoint_bundle_ids = vec![endpoint_auth_bundle_id.clone()];
+    let mut another_wrong = request.queries[0].clone();
+    let SignerKeyQuerySelector::CurrentAdmission { sender: CurrentSignerKeyQuerySender::AccountDevice { device_id, .. } } = &mut another_wrong else { bail!("current selector changed kind"); };
+    *device_id = arkret_wire::DeviceId::new("ak:device:01904100-0000-7000-8000-000000000001")?;
+    let self_selector = SignerKeyQuerySelector::CurrentAdmission {
+        sender: CurrentSignerKeyQuerySender::AccountDevice {
+            actor: ActorId::account(bob_account.clone()),
+            device_id: bob_principal.device_id.clone(),
+            verification_method: DidUrl::new(format!("{}#{}", bob_principal.did, bob_principal.device_id)).map_err(anyhow::Error::msg)?,
+        },
+    };
+    batch.queries = vec![request.queries[0].clone(), wrong_station.queries[0].clone(), self_selector, another_wrong];
+    let mixed = bob.sdk().signer_keys_query(&batch).await?;
+    mixed.validate_for_request(&batch)?;
+    ensure!(matches!(mixed.resolutions.as_slice(), [
+        SignerKeyResolution::CurrentDeviceResolved { endpoint_auth_bundle_id: first, .. },
+        SignerKeyResolution::Unavailable { .. },
+        SignerKeyResolution::CurrentDeviceResolved { endpoint_auth_bundle_id: second, .. },
+        SignerKeyResolution::Unavailable { .. },
+    ] if first == endpoint_auth_bundle_id && first != second));
+    ensure!(mixed.endpoint_auth_bundles.iter().all(|entry| &entry.endpoint_auth_bundle_id != endpoint_auth_bundle_id));
+    let mut swapped = mixed.clone();
+    swapped.resolutions.swap(0, 2);
+    ensure!(swapped.validate_for_request(&batch).is_err());
     let mut misbound = outcome;
     let SignerKeyResolution::CurrentDeviceResolved {
         selector:

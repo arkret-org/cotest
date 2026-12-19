@@ -222,7 +222,7 @@ async fn assert_public_originals(
         kind: SecurityTransactionKind::Recovery,
         recovery_receipt: completed.recovery_receipt.clone(),
     };
-    let replayed: RecoveryTransactionCompletion = serde_json::from_value(
+    let projected: arkret_models_crypto::RecoveryCreateResponseBody = serde_json::from_value(
         expect_json(
             client
                 .post("/_arkret/self/security-transactions")
@@ -233,6 +233,7 @@ async fn assert_public_originals(
         )
         .await?,
     )?;
+    let replayed = recovery::completion_from_create_response(projected, &request)?;
     ensure!(
         replayed == *completed,
         "current reader replay changed original signed R/C"
@@ -854,14 +855,14 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
             } else {
                 (second, transaction.clone())
             };
-            let completion: RecoveryTransactionCompletion = winner.json().await?;
+            let projected: arkret_models_crypto::RecoveryCreateResponseBody = winner.json().await?;
             let winner_request =
-                if completion.transaction_id == request.recovery_receipt.transaction_id {
+                if projected.transaction_id == request.recovery_receipt.transaction_id {
                     request.clone()
                 } else {
                     competing.clone()
                 };
-            completion.validate_for_request(&winner_request)?;
+            let completion = recovery::completion_from_create_response(projected, &winner_request)?;
             ensure!(
                 accepted_completion(&station_database, &loser)
                     .await?
@@ -955,8 +956,9 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 status == reqwest::StatusCode::OK,
                 "upstream Recovery was not accepted"
             );
-            let completion: RecoveryTransactionCompletion = serde_json::from_slice(&response)?;
-            completion.validate_for_request(&request)?;
+            let projected: arkret_models_crypto::RecoveryCreateResponseBody =
+                serde_json::from_slice(&response)?;
+            let completion = recovery::completion_from_create_response(projected, &request)?;
             ensure!(
                 accepted_completion(&station_database, &transaction).await?
                     == Some(serde_json::to_value(&completion)?),
@@ -1130,7 +1132,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 &issuer_database,
                 &transaction,
                 old_ref.issuer_id.as_str(),
-                old_ref.id.as_ref(),
+                &old_ref.id.uuid().to_string(),
             )
             .await?;
             let native = station_footprint(&station_database).await?;
@@ -1197,7 +1199,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 "ordinary accepted-Device issue failed to create an independent fresh holder/Ref for the same Account"
             );
             let issuer = old_ref.issuer_id.to_string();
-            let fresh_id = fresh.session_grant_id.to_string();
+            let fresh_id = fresh.session_grant_id.uuid().to_string();
             let metadata:SessionGrantMetadata=query(&issuer_database,move|db| {
                 let bytes:Vec<u8>=db.query_one("SELECT canonical_metadata FROM oauth_session_grants WHERE issuer_id=$1 AND grant_id::text=$2",&[&issuer,&fresh_id])?.get(0);
                 let metadata:SessionGrantMetadata=serde_json::from_slice(&bytes)?;
@@ -1226,7 +1228,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     &issuer_database,
                     &transaction,
                     old_ref.issuer_id.as_str(),
-                    old_ref.id.as_ref()
+                    &old_ref.id.uuid().to_string()
                 )
                 .await?
                     == original

@@ -10,7 +10,7 @@ use serde_json::json;
 use super::*;
 use crate::scenarios::agent_runtime_live::AgentRuntimeSession;
 use crate::scenarios::cross_station_mls_welcome::wait_for_recipient_welcome;
-use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_json};
+use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_self_submission};
 
 #[async_trait::async_trait(?Send)]
 pub(crate) trait JoinObserver {
@@ -435,7 +435,7 @@ async fn admit_and_consume(
             .before_submission(controller, agent, &submission, &claim)
             .await?;
     }
-    let (status, result) = post_json(&controller.client, &submission).await?;
+    let (status, result) = post_self_submission(&controller.client, &submission).await?;
     ensure!(
         status == reqwest::StatusCode::OK,
         "Sidecar Add refused: {status} {result}"

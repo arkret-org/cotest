@@ -133,14 +133,8 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
 
     let snapshot = expect_json(
         alice
-            .get("/_arkret/self/realm-state-snapshots/head/resolve")
-            .query(&[(
-                "stream_ref",
-                arkret_canonical::canonical::canonical_json_string(
-                    &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
-                )
-                .expect("serializable Realm stream"),
-            )]),
+            .post("/_arkret/self/realm-state-snapshots/head/resolve")
+            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
         StatusCode::OK,
     )
     .await?;

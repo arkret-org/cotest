@@ -25,7 +25,7 @@ use super::cross_station_mls_welcome::{
 use super::human_device_producer_live::{create_realm_with_join_rule, grant_realm_actions};
 use super::mls_lifecycle_live::{
     ACTIVE_SUITE, Member, accepted_full_view, canonical, claimed_keypackage_record, fresh_uuid_v7,
-    post_json, signed_welcome,
+    post_self_submission, signed_welcome,
 };
 use crate::harness::{ArkretServer, CanonicalJsonBody};
 
@@ -443,7 +443,7 @@ impl ConsentCallContext {
                         idempotency_key: arkret_wire::UuidV7::new(fresh_uuid_v7().parse()?)?,
                     },
                 );
-            let (status, outcome) = post_json(&caller.client, &request).await?;
+            let (status, outcome) = post_self_submission(&caller.client, &request).await?;
             ensure!(
                 status == reqwest::StatusCode::OK,
                 "actual MLS add {index} failed: {status} {outcome}"

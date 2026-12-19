@@ -2034,6 +2034,7 @@ impl ArkretServer {
             )),
             root_key_seed: root_material.root_seed,
             native_root_rotation: Some(super::principal::NativeRootRotationCustody {
+                recovery_words: zeroize::Zeroizing::new(founded.recovery_key.clone()),
                 founding_policy: cotest_test_support::wire::registered_policy(
                     founding_authorization,
                     &Did::new(founded.did.clone())?,

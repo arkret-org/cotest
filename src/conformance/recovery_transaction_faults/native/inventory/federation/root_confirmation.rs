@@ -79,7 +79,7 @@ pub(super) async fn run(
     );
     let winner = removed.event.event_id.to_string();
     let terminal: Value = query(home_db, move |db| {
-        Ok(db.query_one("SELECT r.scope_cleanup FROM content_recovery_scope_results r JOIN stream_commits c ON c.commit_id=r.winning_commit_id WHERE c.commit_json->>'event_ref'=$1", &[&winner])?.get(0))
+        Ok(db.query_one("SELECT r.scope_cleanup FROM content_recovery_scope_results r JOIN stream_commits c ON c.commit_id=r.winning_commit_id WHERE c.commit_json->>'event_id'=$1", &[&winner])?.get(0))
     }).await?;
     ensure!(
         query(governor_db, |db| Ok(db

@@ -704,7 +704,7 @@ impl AgentRuntimeSession {
             )?;
         }
         if let AgentSessionIssuer::Coauth { database_url, .. } = issuer {
-            coauth_session_evidence::wait_for_issuer_authorization(
+            coauth_session_evidence::assert_native_authorization_not_mirrored(
                 database_url,
                 &authorize.event_id,
             )
@@ -2217,7 +2217,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         );
     submission.validate()?;
     let (status, result) =
-        crate::scenarios::mls_lifecycle_live::post_json(&controller, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller, &submission).await?;
     ensure!(
         status == StatusCode::OK,
         "Agent Add Commit refused: {status} {result}"
@@ -3097,7 +3097,7 @@ pub async fn run_agent_actor_private_events_live() -> Result<()> {
     let private_event_id = request.event_id.to_string();
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut connection = postgres::Client::connect(&private_url, postgres::NoTls)?;
-        let row = connection.query_one("SELECT EXISTS(SELECT 1 FROM actor_private_events WHERE event_id=$1), EXISTS(SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1), EXISTS(SELECT 1 FROM stream_commits WHERE commit_json->>'event_ref'=$1)", &[&private_event_id])?;
+        let row = connection.query_one("SELECT EXISTS(SELECT 1 FROM actor_private_events WHERE event_id=$1), EXISTS(SELECT 1 FROM canonical_events WHERE envelope->>'event_id'=$1), EXISTS(SELECT 1 FROM stream_commits WHERE commit_json->>'event_id'=$1)", &[&private_event_id])?;
         ensure!(row.get::<_,bool>(0) && !row.get::<_,bool>(1) && !row.get::<_,bool>(2),
             "accepted private owner crossed into the shared Event/Commit plane");
         Ok(())

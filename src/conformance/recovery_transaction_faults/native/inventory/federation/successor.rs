@@ -151,7 +151,7 @@ pub(super) async fn verify(
                     p.security_completed_at IS NULL AND NOT EXISTS
                       (SELECT 1 FROM content_recovery_group_commits c WHERE c.authorization_event_ref=p.authorization_event_ref)
              FROM content_recovery_census_sources s JOIN content_recovery_episodes p ON p.authorization_event_ref=$1
-             WHERE s.authorization_event_ref=$2 AND s.source_kind='predecessor' AND s.source->>'authorization_event_ref'=$1",
+             WHERE s.authorization_event_ref=$2 AND s.source_kind='predecessor' AND s.source->>'authorization_event_id'=$1",
             &[&previous_id,&next_id,&remove_id])?;
         Ok((row.get(0), row.get(1), row.get(2)))
     }).await?;

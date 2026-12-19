@@ -6,7 +6,6 @@ use arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope;
 use arkret_wire::{CommittedEventFullView, EventKind, MlsGroupValue};
 
 use super::*;
-use crate::harness::CanonicalJsonBody as _;
 use crate::scenarios::human_device_producer_live as human;
 use crate::scenarios::mls_lifecycle_live::{Member, accepted_full_view};
 
@@ -24,6 +23,7 @@ pub(super) fn operations() -> Vec<&'static str> {
         ServiceOperationId::SELF_REALM_STATE_SNAPSHOT_HEAD_READ_RESOLVE_V1,
         ServiceOperationId::SELF_MLS_ROSTER_AUTHORITY_READ_RESOLVE_V1,
         ServiceOperationId::SELF_MLS_GROUP_STATE_MATERIAL_READ_RESOLVE_V1,
+        ServiceOperationId::SELF_MLS_RECOVERY_SCOPE_COMMAND_RECONCILE_V1,
         "ak.event.read",
     ]
 }
@@ -198,6 +198,7 @@ impl Joined {
     pub(super) async fn recover(
         mut self,
         agent: &AgentRuntimeSession,
+        recovery_reader: &TestActorClient,
         inventory: &ContentRecoveryInventory,
         check_incomplete_material: bool,
         unqualified_readers: &[&TestActorClient],
@@ -205,11 +206,17 @@ impl Joined {
         let governor = &self.realm.governor;
         let scope = self.add.event.scope_ref.clone();
         let actor = ActorId::account(agent.agent_account.clone());
-        inventory
+        let entry = inventory
             .entries
             .iter()
             .find(|e| e.effective_scope == scope)
             .context("remote Agent inventory item")?;
+        crate::scenarios::_helpers::recovery_scope::reconcile_participating_scope(
+            recovery_reader,
+            inventory,
+            entry,
+        )
+        .await?;
         let old = self
             .established
             .verified_leaf_bindings()?
@@ -517,12 +524,15 @@ async fn publish(
         recovery_source: None::<arkret_wire::NoRecoverySource>,
         idempotency_key: arkret_wire::UuidV7::new(uuid::Uuid::now_v7())?,
     };
+    let request = arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody::MlsCommit(
+        submission,
+    );
     let result: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            agent
-                .runtime
-                .post("/_arkret/self/events")
-                .canonical_json(&submission)?,
+            crate::scenarios::mls_lifecycle_live::self_submission_request(
+                &agent.runtime,
+                &request,
+            )?,
             StatusCode::OK,
         )
         .await?,

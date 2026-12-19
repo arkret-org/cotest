@@ -21,4 +21,5 @@ pub(crate) mod native_account;
 pub(crate) mod native_issuer_binding;
 pub mod protocol_values;
 pub(crate) mod published_organization;
+pub(crate) mod recovery_scope;
 pub mod service_metrics;

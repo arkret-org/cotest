@@ -405,7 +405,7 @@ async fn unlock_proof(
             server
                 .http()
                 .post(server.url(&format!(
-                    "/_arkret/self/keys/backups/{BACKUP_ID}/unlock-challenge"
+                    "/_arkret/self/keys/backups/{BACKUP_ID}/unlock-challenges"
                 )))
                 .bearer_auth(token)
                 .json(&request),

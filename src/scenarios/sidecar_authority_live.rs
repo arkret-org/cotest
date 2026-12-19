@@ -413,11 +413,11 @@ async fn run_with_options(
                 .client
                 .post("/_arkret/self/streams/scan")
                 .canonical_json(&query)?,
-            reqwest::StatusCode::FORBIDDEN,
+            reqwest::StatusCode::NOT_FOUND,
         )
         .await?;
         ensure!(
-            denial["type"] == "https://arkret.org/problems/capability_denied",
+            denial["type"] == "https://arkret.org/problems/not_found",
             "another Realm member must receive the universal private scan denial"
         );
     }
@@ -664,8 +664,8 @@ async fn verify_desired_agent_without_add(
                 direction: StreamScanDirection::After(None),
                 limit: 50,
             })?,
-        reqwest::StatusCode::FORBIDDEN,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        reqwest::StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
     )
     .await?;
     Ok(())
@@ -826,8 +826,8 @@ async fn verify_pending_agent_reads(
                 direction: StreamScanDirection::After(None),
                 limit: 200,
             })?,
-        reqwest::StatusCode::FORBIDDEN,
-        arkret_wire::ErrorCode::CAPABILITY_DENIED,
+        reqwest::StatusCode::NOT_FOUND,
+        arkret_wire::ErrorCode::NOT_FOUND,
     )
     .await?;
     let mut request = material.clone();

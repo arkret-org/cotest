@@ -247,7 +247,13 @@ pub async fn forwarded_recovery_post_state() -> Result<()> {
     let (member, inventory) =
         crate::harness::heap_future(|| recover(&mut fixture, &http, &issuer, &account, &keys))
             .await?;
-    let _source = entry(&inventory, &base.group)?;
+    let source = entry(&inventory, &base.group)?;
+    crate::scenarios::_helpers::recovery_scope::reconcile_participating_scope(
+        &member.client,
+        &inventory,
+        source,
+    )
+    .await?;
     let recovery = ContentRecoveryBinding {
         replacement: inventory.replacement.clone(),
         authorization_event_ref: inventory.authorization_event_ref.clone(),

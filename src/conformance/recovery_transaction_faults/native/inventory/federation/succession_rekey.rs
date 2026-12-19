@@ -272,7 +272,7 @@ pub(super) async fn run(
     let linked: bool = query(&db, move |db| {
         Ok(db.query_one(
             "SELECT EXISTS(SELECT 1 FROM content_recovery_census_sources WHERE authorization_event_ref=$1
-             AND source_kind='predecessor' AND source->>'authorization_event_ref'=$2)",
+             AND source_kind='predecessor' AND source->>'authorization_event_id'=$2)",
             &[&auth, &pred],
         )?.try_get(0)?)
     }).await?;

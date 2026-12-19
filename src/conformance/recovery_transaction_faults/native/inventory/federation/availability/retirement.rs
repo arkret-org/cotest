@@ -84,10 +84,9 @@ pub(super) async fn run(
     let base = current(owner, realm).await?;
     let remove = remove_candidate(owner, group, departed, &base).await?;
     let event = remove.commit_event.clone();
-    let result = owner
-        .client
-        .post("/_arkret/self/events")
-        .canonical_json(&SelfAuthoritySubmitRequestBody::MlsCommit(remove))?
+    let result = crate::scenarios::mls_lifecycle_live::self_submission_request(
+        &owner.client, &SelfAuthoritySubmitRequestBody::MlsCommit(remove),
+    )?
         .send()
         .await?
         .error_for_status()?;

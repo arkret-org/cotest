@@ -42,11 +42,20 @@ async fn totals(db: &str, scope: &ScopeRef) -> Result<(i64, i64, i64)> {
 }
 
 async fn self_post(member: &Member, bytes: &[u8]) -> Result<(StatusCode, Vec<u8>)> {
+    // Keep forbidden recovery_source bytes intact for the actual HTTP boundary.
+    let mut body: Value = serde_json::from_slice(bytes)?;
+    let key: arkret_wire::UuidV7 = serde_json::from_value(
+        body.as_object_mut()
+            .context("frozen MLS request object")?
+            .remove("idempotency_key")
+            .context("frozen idempotency key")?,
+    )?;
     let reply = member
         .client
         .post("/_arkret/self/events")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(bytes.to_vec())
+        .header("idempotency-key", key.as_uuid().to_string())
+        .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
         .await?;
     Ok((reply.status(), reply.bytes().await?.to_vec()))
@@ -91,7 +100,8 @@ impl Cut<'_> {
             Refusal::Inventory => {
                 status == StatusCode::CONFLICT
                     && code == "failed_precondition"
-                    && detail.contains("exact prepared inventory")
+                    && (detail.contains("exact prepared inventory")
+                        || detail == "local recovery private inventory original differs")
             }
             Refusal::Base => {
                 status == StatusCode::CONFLICT

@@ -258,7 +258,9 @@ async fn reserve_for(
         ensure!(
             rejected.status.as_u16() == 409
                 && rejected.json()?["type"] == "https://arkret.org/problems/failed_precondition",
-            "C must reject a correctly signed reservation naming a successor without an occupied leaf"
+            "C must reject a correctly signed reservation naming a successor without an occupied leaf: {} {}",
+            rejected.status,
+            rejected.text()
         );
     }
     let issue = make_issue(&r)?;
@@ -653,7 +655,7 @@ pub(super) async fn claim(
                         (SELECT count(DISTINCT (p.source_id,p.claim_request_id,c->>'claim_id',c->>'keypackage_ref'))
                          FROM peer_keypackage_claims p
                          CROSS JOIN LATERAL jsonb_array_elements(p.outcome->'claims') c
-                         WHERE c->'actor_id'=$3 AND c->'claim_attestation'->'effective_scope'=$4
+                         WHERE c->'actor_id'=$3 AND c->'claim_attestation'->'intended_scope'=$4
                            AND (c->'claim_attestation'->>'target_membership_commit_id'=$1
                                 OR c->'claim_attestation'->>'target_membership_commit_id' IS NULL))",
                     &[&join, &digest, &actor, &scope],
@@ -693,9 +695,13 @@ pub(super) async fn claim(
                 getrandom::fill(&mut next_id)?;
                 let next = Base64UrlString::new(arkret_canonical::base64url_encode(next_id))
                     .map_err(anyhow::Error::msg)?;
-                let reserve =
-                    json!({"event":a.member_event,"reservation":r,"claim_request_id":next});
-                ensure!(stage(owner, &reserve).await? == json!({"reservation":r}));
+                let reserve = json!({"event":a.member_event,"reservation":r,"commitment":a.receipt.commitment,"claim_request_id":next});
+                let outcome = stage(owner, &reserve).await?;
+                ensure!(
+                    outcome == json!({"reservation":r})
+                        || outcome == json!({"admission_receipt":a.receipt}),
+                    "C changed the accepted reservation while issuing a replacement claim request"
+                );
                 request.claim_request_id = next;
                 lifecycle::sign_device_claim(owner, &mut request)?;
                 request.validate_shape()?;

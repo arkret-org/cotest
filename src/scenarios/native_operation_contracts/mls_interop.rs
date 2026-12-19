@@ -173,7 +173,7 @@ async fn run_with_phase(phase: &FailurePhase) -> Result<()> {
     recovery_source: None,
  commit_event:commit_event.clone(),welcomes:vec![welcome.clone()],idempotency_key:arkret_wire::UuidV7::new(mls::fresh_uuid_v7().parse()?)? });
         let accepted_genesis=mls::accepted_full_view(&alice.client,&genesis.event_id).await?;
-        let accepted=expect_json(alice.client.post("/_arkret/self/events").json(&submission),reqwest::StatusCode::OK).await?;
+        let accepted=expect_json(crate::scenarios::mls_lifecycle_live::self_submission_request(&alice.client, &submission)?,reqwest::StatusCode::OK).await?;
         let committed=mls::accepted_full_view(&alice.client,&commit_event.event_id).await?;
         let base=arkret_wire::MlsGroupValue { effective_scope:scope.clone(),genesis_event_ref:genesis.event_id.clone(),cipher_suite:NonEmptyString::new(mls::ACTIVE_SUITE).map_err(anyhow::Error::msg)?,current_mls_commit_event_ref:genesis.event_id.clone(),epoch:0,current_key_access_revision:0,covered_key_access_revision:0,public_tree_ref:tree_ref.parse()? };
         ensure!(alice_group.install_accepted_commit(&committed,&base)?==1,"sender did not install its accepted Add");

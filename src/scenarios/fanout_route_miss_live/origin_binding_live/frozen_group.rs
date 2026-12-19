@@ -1,6 +1,4 @@
 //! Private operational restore for the ordinary MLS Realm in the handoff scenario.
-use std::path::Path;
-
 use anyhow::{Context, Result, ensure};
 use postgres::{Client, IsolationLevel, NoTls, Transaction};
 
@@ -23,12 +21,6 @@ pub(super) async fn install(
         .owned_database_url()
         .context("incoming database")?
         .to_owned();
-    let source_blobs = old
-        .owned_object_store_root()
-        .context("outgoing blob store")?;
-    let destination_blobs = new
-        .owned_object_store_root()
-        .context("incoming blob store")?;
     let realm = change.stream_ref.require_realm_id()?.to_string();
     let cut = change.commit_id.to_string();
     let outgoing = old.service_id().to_string();
@@ -52,7 +44,7 @@ pub(super) async fn install(
             &[&realm,&cut,&outgoing,&incoming])?.get(0);
         let destination_matches: bool = dst.query_one("SELECT current_device_inventory_station() IS NOT DISTINCT FROM $1::text", &[&incoming])?.get(0);
         ensure!(authorized && destination_matches, "frozen ordinary Realm transfer participants or source head differ");
-        copy_public_material(&mut src, &mut dst, &source_blobs, &destination_blobs)?;
+        copy_public_material(&mut src, &mut dst)?;
         copy_table(&mut src, &mut dst, "canonical_realms", "SELECT * FROM canonical_realms WHERE wire_id=@realm", false)?;
         copy_table(&mut src, &mut dst, "canonical_events", "SELECT e.* FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.realm_id=@realm AND c.stream_ref->>'kind'='realm' AND e.state='committed'", false)?;
         copy_table(&mut src, &mut dst, "stream_commits", "SELECT * FROM stream_commits WHERE realm_id=@realm AND stream_ref->>'kind'='realm'", false)?;
@@ -81,21 +73,18 @@ pub(super) async fn install(
     }).await?
 }
 
-fn copy_public_material(
-    src: &mut Transaction<'_>,
-    dst: &mut Transaction<'_>,
-    source: &Path,
-    destination: &Path,
-) -> Result<()> {
-    // A Genesis may reference a local upload made before its Realm was known.
-    // The committed publication grants custody of the two public byte strings.
+fn copy_public_material(src: &mut Transaction<'_>, dst: &mut Transaction<'_>) -> Result<()> {
+    // Only the two verified public byte strings from each accepted publication
+    // are transferred, using the native transactional MLS material store.
     let query = format!(
         "SELECT (e.envelope->'actor_id')::text,c.committed_at::text,refs.id,
-            b.sha256,b.storage_key,b.size_bytes
+            b.sha256,b.size_bytes,b.mls_public_bytes
         FROM stream_commits c JOIN canonical_events e ON e.pk=c.event_pk
         CROSS JOIN LATERAL (VALUES (e.envelope#>>'{{payload,group_info_ref}}'),
                                    (e.envelope#>>'{{payload,ratchet_tree_ref}}')) refs(id)
-        LEFT JOIN blobs b ON b.id=refs.id AND NOT b.redacted AND b.storage_backend='local'
+        LEFT JOIN blobs b ON b.id=refs.id AND NOT b.redacted
+            AND b.payload->'scope_ref'=c.stream_ref
+            AND b.mls_public_bytes IS NOT NULL
         WHERE c.realm_id={REALM} AND c.stream_ref->>'kind'='realm' AND e.state='committed'
           AND e.kind IN ('ak.mls.genesis','ak.mls.commit') ORDER BY c.stream_position,refs.id"
     );
@@ -108,57 +97,37 @@ fn copy_public_material(
         let digest: String = row
             .try_get(3)
             .context("a signed MLS Blob is absent or redacted")?;
-        let key: String = row.get(4);
-        let size: i64 = row.get(5);
-        ensure!(
-            digest.len() == 64
-                && digest.bytes().all(|b| b.is_ascii_hexdigit())
-                && key == format!("sha256/{digest}"),
-            "invalid native MLS blob address"
-        );
-        let source_path = source.join(&key);
+        let size: i64 = row.get(4);
+        let bytes: Vec<u8> = row.get(5);
+        let reference = arkret_wire::BlobRef::new(id.clone()).map_err(anyhow::Error::msg)?;
         let limit = arkret_models_kernel::mls_group_state_material::MLS_GROUP_STATE_MATERIAL_MAX_RESPONSE_BYTES;
         ensure!(
             (0..=i64::from(limit)).contains(&size)
-                && source_path.metadata()?.len() == u64::try_from(size)?,
-            "published MLS Blob exceeds its declared size or material budget"
+                && i64::try_from(bytes.len())? == size
+                && reference.matches_bytes(&bytes)
+                && arkret_canonical::sha256_hex(&bytes) == digest,
+            "outgoing MLS material differs from the accepted content address"
         );
-        let bytes = std::fs::read(source_path)?;
-        ensure!(
-            arkret_canonical::sha256_hex(&bytes) == digest,
-            "outgoing MLS material digest mismatch"
-        );
-        let reference = arkret_wire::BlobRef::new(id.clone()).map_err(anyhow::Error::msg)?;
-        let address =
-            arkret_models_kernel::mls_group_state_material::material_digest_from_ref(&reference)?;
-        arkret_canonical::canonical::verify_digest(&bytes, address.as_str())?;
-        ensure!(
-            i64::try_from(bytes.len())? == size,
-            "incorrect published MLS Blob size"
-        );
-        let path = destination.join(&key);
-        if path.exists() {
-            ensure!(
-                std::fs::read(path)? == bytes,
-                "incoming MLS material digest mismatch"
-            );
-        } else {
-            let parent = path.parent().context("incoming blob directory")?;
-            std::fs::create_dir_all(parent)?;
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            std::io::Write::write_all(&mut file, &bytes)?;
-            file.as_file().sync_all()?;
-            file.persist_noclobber(path)?;
-        }
-        // Use the same Realm-bound metadata as a carried MLS publication. The
-        // original upload's filename, ACL and unrelated account data stay local.
+        let key = format!("{}{reference}", coland_storage::MLS_PUBLIC_STORAGE_PREFIX);
+        let backend = coland_storage::MLS_PUBLIC_STORAGE_BACKEND;
         dst.execute(&format!("INSERT INTO blobs
-            (id,sha256,media_type,uploaded_by,realm_id,size_bytes,storage_backend,storage_key,created_at)
-            VALUES ($1,$2,'application/octet-stream',$3,{REALM},$4,'local',$5,$6::text::timestamptz)
-            ON CONFLICT(id) DO NOTHING"), &[&id,&digest,&actor.signing_principal_id().unwrap().as_str(),&size,&key,&at])?;
-        let readable: bool = dst.query_one("SELECT EXISTS(SELECT FROM blobs WHERE id=$1
-            AND NOT redacted AND sha256=$2 AND size_bytes=$3 AND storage_backend='local' AND storage_key=$4)",
-            &[&id,&digest,&size,&key])?.get(0);
+            (id,sha256,media_type,uploaded_by,realm_id,size_bytes,storage_backend,storage_key,mls_public_bytes,payload,created_at)
+            VALUES ($1,$2,'application/octet-stream',$3,{REALM},$4,$5,$6,$7,
+                    jsonb_build_object('encryption',null,'scope_ref',jsonb_build_object('kind','realm','realm_id',{REALM})),$8::text::timestamptz)
+            ON CONFLICT(id) DO UPDATE SET mls_public_bytes=EXCLUDED.mls_public_bytes
+            WHERE NOT blobs.redacted AND blobs.sha256=EXCLUDED.sha256 AND blobs.size_bytes=EXCLUDED.size_bytes
+                AND blobs.payload=EXCLUDED.payload AND (blobs.mls_public_bytes IS NULL OR blobs.mls_public_bytes=EXCLUDED.mls_public_bytes)"),
+            &[&id,&digest,&actor.require_signing_principal_id()?.as_str(),&size,&backend,&key,&bytes,&at])?;
+        let readable: bool = dst
+            .query_one(
+                &format!(
+                    "SELECT EXISTS(SELECT FROM blobs WHERE id=$1 AND NOT redacted
+            AND sha256=$2 AND size_bytes=$3 AND mls_public_bytes=$4 AND realm_id={REALM}
+            AND payload->'scope_ref'=jsonb_build_object('kind','realm','realm_id',{REALM}))"
+                ),
+                &[&id, &digest, &size, &bytes],
+            )?
+            .get(0);
         ensure!(readable, "incoming store has conflicting MLS Blob metadata");
     }
     Ok(())
@@ -203,7 +172,7 @@ fn copy_table(
         }
         "stream_commits" => {
             dst.batch_execute(&format!("UPDATE {stage} s SET event_pk=(SELECT e.pk FROM canonical_events e
-                WHERE e.realm_id=s.realm_id AND e.envelope->>'event_id'=s.commit_json->>'event_ref')"))?;
+                WHERE e.realm_id=s.realm_id AND e.envelope->>'event_id'=s.commit_json->>'event_id')"))?;
             let missing: bool = dst
                 .query_one(
                     &format!("SELECT EXISTS(SELECT FROM {stage} WHERE event_pk IS NULL)"),

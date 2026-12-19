@@ -195,8 +195,8 @@ pub async fn live_authority_bundle_and_scan_verify_through_garth() -> Result<()>
             .post("/_arkret/self/streams/scan")
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(arkret_canonical::canonical_json_bytes(&scan)?),
-        StatusCode::FORBIDDEN,
-        "capability_denied",
+        StatusCode::NOT_FOUND,
+        "not_found",
     )
     .await
     .context("foreign Account stream scan refusal")?;

@@ -106,7 +106,7 @@ pub(crate) async fn accepted_remote_agent(
     let id = original.event_id.to_string();
     let (stored, mut receipt, same_transaction) = tokio::task::spawn_blocking(move || ->Result<(Value,Value,bool)>{
         let mut db=postgres::Client::connect(&database,postgres::NoTls)?;
-        let row=db.query_one("SELECT e.envelope, a.payload, a.xmin=c.xmin FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk JOIN audit_logs a ON a.payload->>'arkret_event_id'=e.envelope->>'event_id' WHERE e.envelope->>'event_id'=$1 AND a.action='mimi.content_mapping'",&[&id])?;
+        let row=db.query_one("SELECT e.envelope, a.payload, a.xmin=c.xmin FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk JOIN audit_logs a ON a.payload->>'mapped_event_id'=e.envelope->>'event_id' WHERE e.envelope->>'event_id'=$1 AND a.action='mimi.content_mapping'",&[&id])?;
         Ok((row.get(0),row.get(1),row.get(2)))
     }).await??;
     ensure!(
@@ -506,7 +506,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
     let original = json!(original);
     tokio::task::spawn_blocking(move || -> Result<()> {
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
-        let row=db.query_one("SELECT e.envelope FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.commit_json->>'event_ref'=$1 AND e.state='committed'",&[&event_ref])?;
+        let row=db.query_one("SELECT e.envelope FROM canonical_events e JOIN stream_commits c ON c.event_pk=e.pk WHERE c.commit_json->>'event_id'=$1 AND e.state='committed'",&[&event_ref])?;
         let envelope:Value=row.get(0);
         ensure!(envelope==original,"facade changed the signed native Event");
         Ok(())
@@ -564,7 +564,7 @@ pub async fn run_evidence() -> Result<Option<(Vec<CaseExecutionResult>, Vec<Case
         let mut db = postgres::Client::connect(&accepted_commit_url, postgres::NoTls)?;
         Ok(db
             .query_one(
-                "SELECT commit_id FROM stream_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT commit_id FROM stream_commits WHERE commit_json->>'event_id'=$1",
                 &[&accepted_event_id],
             )?
             .get(0))

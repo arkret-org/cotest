@@ -53,7 +53,7 @@ impl ArkretServer {
         serde_json::to_writer(
             file.as_file(),
             &serde_json::json!({
-                "realm_id": realm, "admission_id": admission, "join_commit_id":join,
+                "realm_id": realm, "admission_id": admission, "join_commit_ref":join,
             }),
         )?;
         let mut cmd = self.retained_operator_command()?;
@@ -69,8 +69,9 @@ impl ArkretServer {
             ensure!(
                 error.contains("reservation can still be fulfilled")
                     || error.contains("fulfilment is pending"),
-                "C terminal check stopped before the eligibility decision: {}",
-                output.status
+                "C terminal check stopped before the eligibility decision: {}: {}",
+                output.status,
+                error.trim()
             );
             return Ok(None);
         }

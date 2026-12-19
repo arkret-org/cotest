@@ -136,7 +136,7 @@ async fn no_accepted_event(database: &str, event: &Event) -> Result<()> {
         let mut connection = postgres::Client::connect(&database, postgres::NoTls)?;
         let count: i64 = connection
             .query_one(
-                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_ref'=$1",
+                "SELECT count(*) FROM stream_commits WHERE commit_json->>'event_id'=$1",
                 &[&event.event_id.as_str()],
             )?
             .get(0);

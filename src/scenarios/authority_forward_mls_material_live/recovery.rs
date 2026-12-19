@@ -11,7 +11,7 @@ use super::*;
 use crate::harness::ArkretServer;
 use crate::scenarios::_helpers::canonical_api::CanonicalApiFixture;
 use crate::scenarios::human_pcr_station_binding::recovery;
-use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_json};
+use crate::scenarios::mls_lifecycle_live::{accepted_full_view, post_self_submission};
 
 async fn inventory(
     client: &crate::harness::TestActorClient,
@@ -139,6 +139,12 @@ pub(super) async fn execute(name: &str) -> Result<()> {
     );
     let member = Member::from_client(client, old.account.clone())?;
     ensure!(member.device != old.device && inv.replacement.actor_id == member.actor);
+    crate::scenarios::_helpers::recovery_scope::reconcile_participating_scope(
+        &member.client,
+        &inv,
+        entry,
+    )
+    .await?;
     let base = crate::scenarios::agent_runtime_live::current_group(
         &governor.controller,
         &publication.event.scope_ref,
@@ -210,7 +216,7 @@ pub(super) async fn execute(name: &str) -> Result<()> {
     let relay = governor.station.install_service_route_relay().await?;
     let control = relay.control();
     control.reply("/_arkret/peer/events", 503, arkret_canonical::canonical_json_bytes(&json!({"type":"https://arkret.org/problems/temporarily_unavailable","title":"Temporarily unavailable","status":503,"detail":"native test network fault"}))?);
-    let (status, _) = post_json(&member.client, &request).await?;
+    let (status, _) = post_self_submission(&member.client, &request).await?;
     ensure!(
         (status.is_server_error() || status == StatusCode::ACCEPTED)
             && control.requests("/_arkret/peer/events") > 0,

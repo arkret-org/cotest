@@ -303,7 +303,7 @@ pub(super) async fn unique_winner(db: &str, item: &CommittedEventFullView) -> Re
         .to_string();
     let count: i64 = query(db, move |db| Ok(db.query_one(
         "SELECT count(*) FROM stream_commits c JOIN canonical_events e ON c.event_pk=e.pk
-         WHERE c.realm_id=$1 AND e.kind='ak.mls.commit' AND e.envelope->'payload'->>'base_group_state_ref'=$2",
+         WHERE c.realm_id=$1 AND e.kind='ak.mls.commit' AND e.envelope->'payload'->>'base_group_state_event_id'=$2",
         &[&realm,&base],
     )?.get(0))).await?;
     ensure!(
@@ -322,7 +322,7 @@ async fn backup_count(db: &str) -> Result<i64> {
     .await
 }
 
-async fn remove_candidate(
+pub(super) async fn remove_candidate(
     author: &Member,
     group: &mut ArkretMlsGroup,
     departed: &Member,
@@ -683,12 +683,10 @@ async fn run_with_deployments(
     let candidate = remove_candidate(&owner, &mut governor_group, &old, &dirty).await?;
     let event = candidate.commit_event.clone();
     let request = SelfAuthoritySubmitRequestBody::MlsCommit(candidate);
-    let lost = crate::harness::withhold_station_receipt(
-        owner
-            .client
-            .post("/_arkret/self/events")
-            .canonical_json(&request)?,
-    )
+    let lost = crate::harness::withhold_station_receipt(mls::self_submission_request(
+        &owner.client,
+        &request,
+    )?)
     .await?;
     let winner = accepted_full_view(&owner.client, &event.event_id)
         .await
@@ -726,7 +724,7 @@ async fn run_with_deployments(
         if pass == 1 {
             governor.station.restart_external_process().await?;
         }
-        let (status, result) = mls::post_json(&owner.client, &request).await?;
+        let (status, result) = mls::post_self_submission(&owner.client, &request).await?;
         ensure!(
             status == reqwest::StatusCode::OK,
             "replay {status} {result}"
