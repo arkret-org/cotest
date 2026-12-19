@@ -192,8 +192,12 @@ def cargo_native_runner(command: list[str], directory: Path) -> list[str]:
     for root in roots:
         legacy = root / "config"
         current = root / "config.toml"
-        if legacy.is_file() or current.is_file():
-            configurations.append(legacy if legacy.is_file() else current)
+        # Cargo itself still prefers the extensionless file when both exist.
+        # Refuse it rather than inspect config.toml while Cargo uses another file.
+        if legacy.is_file():
+            raise RuntimeError(f"rename legacy Cargo config to config.toml: {legacy}")
+        if current.is_file():
+            configurations.append(current)
     for index, argument in enumerate(command[offset:], start=offset):
         if argument == "--config" and index + 1 < len(command):
             value = command[index + 1]

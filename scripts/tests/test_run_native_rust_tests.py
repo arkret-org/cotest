@@ -16,6 +16,22 @@ runner = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(runner)
 
 
+class CargoRunnerConfigurationTests(unittest.TestCase):
+    def test_rejects_extensionless_cargo_config_before_runner_injection(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            home = Path(scratch)
+            (home / "config").write_text("", encoding="utf-8")
+            (home / "config.toml").write_text("", encoding="utf-8")
+            target = "test-native-build"
+            version = subprocess.CompletedProcess([], 0, f"host: {target}\n")
+            with patch.dict(os.environ, {"CARGO_HOME": scratch}), \
+                    patch.object(runner.Path, "cwd", return_value=home), \
+                    patch.object(runner.subprocess, "run", return_value=version):
+                with self.assertRaisesRegex(RuntimeError, "rename legacy Cargo config"):
+                    runner.cargo_native_runner(["cargo", "test"], home)
+            self.assertFalse((home / "native-runner.toml").exists())
+
+
 class NativeChildTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="cotest-native-adapter-test-")
