@@ -381,6 +381,7 @@ dependencies = [
  "anyhow",
  "arkret",
  "arkret-canonical",
+ "arkret-egress-reqwest",
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-models-applet",
