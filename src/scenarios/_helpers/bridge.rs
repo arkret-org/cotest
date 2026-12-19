@@ -1078,7 +1078,7 @@ fn fixture_grant_metadata(
                     Some(SessionGrantDeviceBinding {
                         device_id,
                         authorization_event_id: EventId::new(authorization_event_id)?,
-                        model_generation_ref: 1,
+                        device_generation: 1,
                     }),
                     None,
                 )

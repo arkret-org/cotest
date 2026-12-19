@@ -719,7 +719,7 @@ pub async fn grant_realm_actions(
             "kind": "realm",
             "realm_id": realm_id
         }))?],
-        constraints: Vec::new(),
+        constraints: Default::default(),
         issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
             realm_id: realm.clone(),
             authority_event_ref: realm.event_id(),

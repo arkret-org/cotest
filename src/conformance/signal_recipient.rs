@@ -552,10 +552,14 @@ async fn signal_recipient_consumes_formal_dual_action_fixture_without_body_on_re
                 );
                 constraint.allowed_session_ids = vec!["unavailable-private-session".into()];
                 if historical {
-                    product.grants[0].constraints.push(constraint)
+                    product.grants[0]
+                        .constraints
+                        .make_present()
+                        .push(constraint)
                 } else {
                     product.current_grants.as_mut().unwrap()[0]
                         .constraints
+                        .make_present()
                         .push(constraint)
                 }
             }

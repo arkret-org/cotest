@@ -502,7 +502,7 @@ async fn inspect_device_directory(
     // before projecting it, so the client never re-derives that binding.
     assert_eq!(
         projection["authorized_device_generation"],
-        serde_json::to_value(generation.current_device_generation_ref)?,
+        serde_json::to_value(generation.current_device_generation)?,
         "projected generation must equal the response fence: {queried_device}"
     );
     // §8.2 — `account_id` and `device_id` are the entry and map keys, not

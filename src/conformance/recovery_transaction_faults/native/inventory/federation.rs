@@ -557,10 +557,7 @@ async fn run_at_stations(
                 roster_check,
                 (case == "federated_root_confirmation").then_some((
                     &keys,
-                    completed
-                        .completion
-                        .recovery_receipt
-                        .new_model_generation_ref,
+                    completed.completion.recovery_receipt.new_device_generation,
                 )),
             )
         })

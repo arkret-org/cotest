@@ -928,7 +928,7 @@ pub async fn consent_current_and_invite_gate_live_run() -> Result<()> {
     )
     .await?;
     let mut policy: InviteReceivePolicy = serde_json::from_value(current)?;
-    policy.consent_profile = arkret_wire::ConsentProfile::RequireExplicitConsent;
+    policy.consent_profile = Some(arkret_wire::ConsentProfile::RequireExplicitConsent);
     expect_json(
         holder
             .put("/_arkret/self/invite-receive-policy")

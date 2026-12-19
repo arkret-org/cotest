@@ -1582,7 +1582,7 @@ fn build_pcr_genesis_unit(
                 ),
             // A registration-anchor authorization initializes and signs the
             // same PCR-local generation established by the genesis unit.
-            authorized_generation_ref: 1,
+            authorized_device_generation: 1,
             scopes: None,
             not_before: created_at,
             expires_at: None,
@@ -2014,8 +2014,7 @@ struct DevicePairingApprovalInput {
     approving_device_id: DeviceId,
     approving_signing_seed_b64url: String,
     principal_control_realm_id: arkret_wire::RealmId,
-    #[serde(rename = "authorized_device_generation")]
-    authorized_generation_ref: u64,
+    authorized_device_generation: u64,
 }
 
 fn pairing_proposal(
@@ -2038,7 +2037,7 @@ fn pairing_proposal(
     Ok(
         arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
             account_id: input.approving_account_id.clone(),
-            device_generation: input.authorized_generation_ref,
+            device_generation: input.authorized_device_generation,
             issuer_device_id: input.approving_device_id.clone(),
             delegation_depth: 1,
             endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
@@ -2069,7 +2068,7 @@ pub fn device_pairing_propose(input: Value) -> Result<Value> {
     )?;
     candidate.validate_exchange(
         arkret_canonical::Timestamp::now(),
-        input.authorized_generation_ref,
+        input.authorized_device_generation,
     )?;
     Ok(
         json!({"device_pairing_request_id":input.bootstrap.device_pairing_request_id,
@@ -2174,8 +2173,8 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         "approving DID does not project to the approving account principal"
     );
     ensure!(
-        input.authorized_generation_ref >= 1,
-        "authorized_generation_ref must be the current positive PCR generation"
+        input.authorized_device_generation >= 1,
+        "authorized_device_generation must be the current positive PCR generation"
     );
     ensure!(
         matches!(
@@ -2224,7 +2223,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         not_before: frozen.not_before,
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
-        authorized_generation_ref: input.authorized_generation_ref,
+        authorized_device_generation: input.authorized_device_generation,
         device_signature: input.target_proof.device_signature.clone(),
         recovery_session_id: None,
         pairing_proof_context: Some(input.target_proof.context()),

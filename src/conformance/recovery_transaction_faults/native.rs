@@ -720,7 +720,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                         completed
                             .completion
                             .completion_attestation
-                            .new_model_generation_ref,
+                            .new_device_generation,
                         old_message.as_ref().expect("local rekey message"),
                     )
                 })
@@ -746,7 +746,7 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                             completed
                                 .completion
                                 .completion_attestation
-                                .new_model_generation_ref,
+                                .new_device_generation,
                             &authority,
                             &roots,
                             &mut fixture.server,
@@ -810,8 +810,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                     != request.recovery_receipt.transaction_id
                     && competing.recovery_receipt.recovery_session_id
                         == request.recovery_receipt.recovery_session_id
-                    && competing.recovery_receipt.previous_model_generation_ref
-                        == request.recovery_receipt.previous_model_generation_ref,
+                    && competing.recovery_receipt.previous_device_generation
+                        == request.recovery_receipt.previous_device_generation,
                 "race did not use distinct transactions over one verified Session/generation"
             );
             // Two live owners of the same durable Station prevent a single
@@ -1273,8 +1273,8 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                                 .completion_attestation
                                 .device_authorization_event_ref
                                 .event_id
-                            && binding.model_generation_ref
-                                == completion.completion_attestation.new_model_generation_ref),
+                            && binding.device_generation
+                                == completion.completion_attestation.new_device_generation),
                 "ordinary new issue not bound to the actual accepted replacement Device/generation"
             );
             ensure!(

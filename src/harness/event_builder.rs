@@ -929,7 +929,7 @@ fn member_payload_at_station(
             )?,
             station_id,
         )),
-        gate_proofs: Vec::new(),
+        gate_proofs: Default::default(),
         reason,
         invite_ref,
         membership_cause: None,

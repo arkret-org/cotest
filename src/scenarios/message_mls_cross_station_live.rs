@@ -148,7 +148,7 @@ pub(crate) async fn install_bindings_with_prior(
         ensure!(authorization.event.actor_id == member.actor);
         let accepted_device = arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload::try_from(&authorization.event)?;
         ensure!(accepted_device.device_id == member.device);
-        ensure!(accepted_device.authorized_generation_ref == 1);
+        ensure!(accepted_device.authorized_device_generation == 1);
         ensure!(
             matches!(accepted_device.authorization_binding_kind,
                 arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizationBindingKind::RegistrationAnchor

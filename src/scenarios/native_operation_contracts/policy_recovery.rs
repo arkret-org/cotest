@@ -95,7 +95,7 @@ pub(super) async fn run() -> Result<()> {
             && metadata.account_id == grant.account_id && metadata.grant_ref() == grant.grant_ref()
             && metadata.not_before <= arkret_canonical::Timestamp::now() && metadata.expires_at == grant.expires_at && metadata.expires_at > arkret_canonical::Timestamp::now()
             && metadata.cnf_jkt == completed.request.initial_session.session_public_key.thumbprint_sha256()?
-            && binding.authorization_event_id == c.device_authorization_event_ref.event_id && binding.model_generation_ref == c.new_model_generation_ref,
+            && binding.authorization_event_id == c.device_authorization_event_ref.event_id && binding.device_generation == c.new_device_generation,
             "completion issuer record differs from its exact accepted native authorization, generation or holder");
         let durable_native: RecoveryTransactionCompletion = serde_json::from_value(originals["transaction"]["recovery_completion"].clone())?;
         ensure!(originals["issuance_request"] == serde_json::to_value(&completed.request)? && originals["issuance_outcome"] == issued

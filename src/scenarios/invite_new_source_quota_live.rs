@@ -325,7 +325,7 @@ async fn set_consent_profile(holder: &TestActorClient, profile: ConsentProfile) 
     .await?;
     let mut policy: InviteReceivePolicy = serde_json::from_value(current)
         .context("invite-receive-policy response is not an InviteReceivePolicy")?;
-    policy.consent_profile = profile;
+    policy.consent_profile = Some(profile);
     let updated = expect_json(
         holder
             .put("/_arkret/self/invite-receive-policy")
@@ -336,7 +336,7 @@ async fn set_consent_profile(holder: &TestActorClient, profile: ConsentProfile) 
     let updated: InviteReceivePolicy = serde_json::from_value(updated)
         .context("updated invite-receive-policy is not an InviteReceivePolicy")?;
     ensure!(
-        updated.consent_profile == profile,
+        updated.consent_profile == Some(profile),
         "Station rewrote the holder consent_profile"
     );
     Ok(())

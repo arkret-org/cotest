@@ -178,7 +178,7 @@ async fn build_claim_submission(
     let mut payload = AgentKeyAuthorizePayload::try_from(
         accepted.reducer_input().context("original accepted key")?,
     )?;
-    payload.supersedes = ctrl_view
+    let supersedes: Vec<_> = ctrl_view
         .key_state
         .active_authorizations
         .iter()
@@ -187,6 +187,11 @@ async fn build_claim_submission(
             authorized_event_ref: dot.authorized_event_ref.clone(),
         })
         .collect();
+    payload.supersedes = if supersedes.is_empty() {
+        Default::default()
+    } else {
+        supersedes.into()
+    };
     payload.key_id = NonEmptyString::new(
         verification_method
             .as_str()

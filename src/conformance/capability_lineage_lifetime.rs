@@ -310,7 +310,7 @@ fn run_lineage_case(name: &str, case: &Value) -> Result<()> {
         subject: CapabilitySubject::Actor(actor),
         actions: vec![ADMISSION_ACTION.into()],
         resources: vec![target],
-        constraints: admission_constraints(2, 10),
+        constraints: admission_constraints(2, 10).into(),
         issuer_authority_refs: parent_grants
             .iter()
             .map(|p| IssuerAuthorityRef::Grant {

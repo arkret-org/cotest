@@ -121,7 +121,7 @@ pub(crate) async fn prepare_native(
     );
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let next = session
-        .current_device_generation_ref
+        .current_device_generation
         .checked_add(1)
         .context("generation overflow")?;
     let hpke = arkret_crypto::identity_root::derive_identity_recovery_key_material(
@@ -167,7 +167,7 @@ pub(crate) async fn prepare_native(
         not_before: now,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
-        authorized_generation_ref: next,
+        authorized_device_generation: next,
         device_signature: SignatureMaterial::NonEmptyString(nonempty("AA")?),
         recovery_session_id: Some(session.recovery_session_id.clone()),
         pairing_proof_context: None,
@@ -187,7 +187,7 @@ pub(crate) async fn prepare_native(
         recovery_policy_id: session.policy_id.clone(),
         recovery_policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
-        previous_device_generation: session.current_device_generation_ref,
+        previous_device_generation: session.current_device_generation,
         new_device_generation: next,
         did_root_evidence_digest: None,
         replacement_authorize_payload_digest: device_authorize_payload_digest(
@@ -233,8 +233,8 @@ pub(crate) async fn prepare_native(
         new_device_id: custody.device_id.clone(),
         identity_model: RecoveryIdentityModel::PcrPolicy,
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
-        previous_model_generation_ref: session.current_device_generation_ref,
-        new_model_generation_ref: next,
+        previous_device_generation: session.current_device_generation,
+        new_device_generation: next,
         proof_summary: RecoveryProofSummary {
             kind: proof.kind,
             proof_digest: proof.proof_digest.clone(),
@@ -419,11 +419,15 @@ pub(crate) async fn prepare_recovery_authority_with_trusted_service(
     founding: &TestActorClient,
     service: Option<TrustedRecoveryServiceEntry>,
 ) -> Result<RecoveryAuthority> {
-    let words = founding.principal.as_ref()
+    let words = founding
+        .principal
+        .as_ref()
         .context("actual Human registration")?
-        .native_root_rotation.as_ref()
+        .native_root_rotation
+        .as_ref()
         .context("registered recovery custody")?
-        .recovery_words.clone();
+        .recovery_words
+        .clone();
     prepare_word_policy(founding, words, service).await
 }
 
@@ -452,36 +456,68 @@ async fn prepare_word_policy(
     service: Option<TrustedRecoveryServiceEntry>,
 ) -> Result<RecoveryAuthority> {
     let custody = founding.principal.as_ref().context("founding custody")?;
-    let registered = custody.native_root_rotation.as_ref().context("registered recovery custody")?;
-    let backup = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(&words, "", 0)?;
-    ensure!(backup.root_seed == custody.root_key_seed, "recovery words are not the registered root");
+    let registered = custody
+        .native_root_rotation
+        .as_ref()
+        .context("registered recovery custody")?;
+    let backup = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &words, "", 0,
+    )?;
+    ensure!(
+        backup.root_seed == custody.root_key_seed,
+        "recovery words are not the registered root"
+    );
     let seed = backup.recovery_proof_seed;
     let mut policy = registered.founding_policy.clone();
-    let method = policy.methods.iter().find_map(|entry| match entry {
-        RecoveryMethod::RecoveryUnlock { keys } => keys.iter().find(|key| {
-            key.public_key_multibase == backup.recovery_proof_public_key_multikey
-                && key.backup_hpke.public_key_multibase == backup.backup_hpke_public_key_multikey
-        }).map(|key| key.verification_method.clone()),
-        _ => None,
-    }).context("registered words do not match the frozen policy")?;
+    let method = policy
+        .methods
+        .iter()
+        .find_map(|entry| match entry {
+            RecoveryMethod::RecoveryUnlock { keys } => keys
+                .iter()
+                .find(|key| {
+                    key.public_key_multibase == backup.recovery_proof_public_key_multikey
+                        && key.backup_hpke.public_key_multibase
+                            == backup.backup_hpke_public_key_multikey
+                })
+                .map(|key| key.verification_method.clone()),
+            _ => None,
+        })
+        .context("registered words do not match the frozen policy")?;
     let mut event = publish_word_policy(founding, &policy, None).await?;
     if let Some(service) = service {
-        use arkret_signatures::endpoint_auth::{recovery_policy_certificate_input, sign_endpoint_input};
+        use arkret_signatures::endpoint_auth::{
+            recovery_policy_certificate_input, sign_endpoint_input,
+        };
         let previous = policy.clone();
         policy.policy_id = PolicyId::new(unique("ak:policy:"))?;
         policy.supersedes_id = Some(previous.policy_id.clone());
         policy.policy_revision += 1;
-        policy.issued_at = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        policy.issued_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         policy.not_before = Some(policy.issued_at);
-        policy.methods.push(RecoveryMethod::TrustedRecoveryService { services: vec![service] });
-        policy.signature_proof.signature = sign(&custody.device_signing_key, &recovery_policy_signature_transcript_bytes(&policy)?)?;
-        let original = founding.sdk().committed_event_get(&custody.founding_authorize_event_id).await?;
-        let CommittedEventView::Full(original) = original else { anyhow::bail!("registration original unavailable"); };
-        let generation: AccountGenerationCert = serde_json::from_value(original.event.payload["account_generation_cert"].clone())?;
+        policy.methods.push(RecoveryMethod::TrustedRecoveryService {
+            services: vec![service],
+        });
+        policy.signature_proof.signature = sign(
+            &custody.device_signing_key,
+            &recovery_policy_signature_transcript_bytes(&policy)?,
+        )?;
+        let original = founding
+            .sdk()
+            .committed_event_get(&custody.founding_authorize_event_id)
+            .await?;
+        let CommittedEventView::Full(original) = original else {
+            anyhow::bail!("registration original unavailable");
+        };
+        let generation: AccountGenerationCert =
+            serde_json::from_value(original.event.payload["account_generation_cert"].clone())?;
         let mut cert = RecoveryPolicyCert {
             account_id: policy.account_id.clone(),
             device_generation: generation.device_generation,
-            previous_policy_digest: Hash::new(arkret_canonical::canonical_sha256(&generation.initial_recovery_policy)?)?,
+            previous_policy_digest: Hash::new(arkret_canonical::canonical_sha256(
+                &generation.initial_recovery_policy,
+            )?)?,
             policy: EndpointRecoveryPolicyCore {
                 policy_revision: policy.policy_revision,
                 policy_digest: Hash::new(arkret_canonical::canonical_sha256(&policy)?)?,
@@ -500,10 +536,18 @@ async fn prepare_word_policy(
             },
             republication_device_approval: None,
         };
-        cert.authority_proof.signatures = vec![sign_endpoint_input(&recovery_policy_certificate_input(&cert)?, &seed)?];
+        cert.authority_proof.signatures = vec![sign_endpoint_input(
+            &recovery_policy_certificate_input(&cert)?,
+            &seed,
+        )?];
         event = publish_word_policy(founding, &policy, Some(&cert)).await?;
     }
-    Ok(RecoveryAuthority { method, seed, words, policy_event: event })
+    Ok(RecoveryAuthority {
+        method,
+        seed,
+        words,
+        policy_event: event,
+    })
 }
 
 async fn publish_word_policy(
@@ -516,7 +560,13 @@ async fn publish_word_policy(
     if let Some(cert) = cert {
         payload["recovery_policy_cert"] = serde_json::to_value(cert)?;
     }
-    let event = founding.author_event(custody.pcr_realm_id.as_str(), EventKind::PolicySet.as_str(), payload).await?;
+    let event = founding
+        .author_event(
+            custody.pcr_realm_id.as_str(),
+            EventKind::PolicySet.as_str(),
+            payload,
+        )
+        .await?;
     use crate::scenarios::security_rotation_live::submit_approved_recovery_policy;
     let unapproved = arkret_wire::EventAdmissionSubmission::new(event.clone());
     let refused = submit_approved_recovery_policy(founding, &unapproved).await?;
@@ -588,9 +638,9 @@ pub(super) async fn verify_recovery_generation_boundary(
         stale
             .completion
             .recovery_receipt
-            .new_model_generation_ref
+            .new_device_generation
             .checked_add(1)
-            == Some(current.completion.recovery_receipt.new_model_generation_ref)
+            == Some(current.completion.recovery_receipt.new_device_generation)
             && stale
                 .completion
                 .completion_attestation

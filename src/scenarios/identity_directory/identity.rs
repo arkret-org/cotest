@@ -25,7 +25,7 @@ pub async fn identity_surface_and_receipts_work() -> Result<()> {
             .json(
                 &arkret_models_identity::identity::IdentityResolveRequestBody {
                     did: arkret_wire::Did::new("did:web:alice.example")?,
-                    requested_evidence_kinds: Vec::new(),
+                    requested_evidence_kinds: Default::default(),
                 },
             ),
         StatusCode::SERVICE_UNAVAILABLE,
@@ -54,7 +54,7 @@ pub async fn identity_surface_and_receipts_work() -> Result<()> {
             .json(
                 &arkret_models_identity::identity::IdentityResolveRequestBody {
                     did: arkret_wire::Did::new(actor_id.clone())?,
-                    requested_evidence_kinds: Vec::new(),
+                    requested_evidence_kinds: Default::default(),
                 },
             ),
         StatusCode::OK,

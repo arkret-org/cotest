@@ -251,7 +251,7 @@ fn backup_body(
         )),
         device_id: Some(DeviceId::new(device_id.to_owned())?),
         backup_kind: BackupKind::SecretStorage,
-        mixed_secret_storage: None,
+        secret_storage_mixed: None,
         backup_version: "kb_1".to_owned(),
         created_at,
         updated_at: None,

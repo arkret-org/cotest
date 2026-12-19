@@ -43,7 +43,7 @@ pub async fn two_sut_instances_are_isolated_and_federation_ready() -> Result<()>
             .json(
                 &arkret_models_identity::identity::IdentityResolveRequestBody {
                     did: arkret_wire::Did::new(peer_did.clone())?,
-                    requested_evidence_kinds: Vec::new(),
+                    requested_evidence_kinds: Default::default(),
                 },
             ),
         StatusCode::OK,

@@ -296,7 +296,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
         "ak:device:019ba000-0000-7000-8000-000000000099".parse()?;
     cases.push(("replacement Device", next));
     let mut next = vector.clone();
-    next.completed.recovery_receipt.new_model_generation_ref += 1;
+    next.completed.recovery_receipt.new_device_generation += 1;
     cases.push(("generation", next));
     let mut next = vector.clone();
     next.request.initial_session.session_public_key = CanonicalSessionPublicJwk::new(format!(

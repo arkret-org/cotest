@@ -525,7 +525,8 @@ pub(crate) async fn installation_request_for_package(
                     )]
                     .into_iter()
                     .chain(extra_constraints.iter().cloned())
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
                     issuer_authority_refs: vec![IssuerAuthorityRef::RealmRoot {
                         realm_id: realm.clone(),
                         authority_event_ref: realm.event_id(),

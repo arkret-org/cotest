@@ -151,7 +151,7 @@ pub fn run_member_identity_update_initial_vector() -> Result<()> {
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: carrier,
         expected_state_digest: None,
     };
@@ -224,7 +224,7 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
     let payload_a = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: carrier_a,
         expected_state_digest: None,
     };
@@ -234,7 +234,8 @@ pub fn run_member_identity_update_replacement_vector() -> Result<()> {
         replaces: vec![MemberIdentityReplacementRef {
             event_id: event_a.clone(),
             payload_digest: digest_a,
-        }],
+        }]
+        .into(),
         identity_payload: carrier_b,
         expected_state_digest: None,
     };
@@ -274,7 +275,7 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
     let payload_a = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_v1,
         },
@@ -286,7 +287,8 @@ pub fn run_member_identity_replacement_digest_mismatch_vector() -> Result<()> {
         replaces: vec![MemberIdentityReplacementRef {
             event_id: event_a.clone(),
             payload_digest: wrong_digest,
-        }],
+        }]
+        .into(),
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_v2,
         },
@@ -357,7 +359,7 @@ pub fn run_member_identity_expected_state_digest_mismatch_vector() -> Result<()>
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: carrier,
         expected_state_digest: Some(stale_digest.clone()),
     };
@@ -426,7 +428,7 @@ pub fn run_member_identity_unknown_segment_rejected_vector() -> Result<()> {
     let payload = MemberIdentityUpdatePayload {
         member_id: fake_actor()?,
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: carrier,
         expected_state_digest: None,
     };
@@ -483,7 +485,8 @@ pub fn run_member_identity_cross_subject_replacement_ignored_vector() -> Result<
         replaces: vec![MemberIdentityReplacementRef {
             event_id: cross_subject_event,
             payload_digest: bogus_digest,
-        }],
+        }]
+        .into(),
         identity_payload: IdentityPayloadCarrier::MemberIdentity {
             member_identity: identity_b,
         },

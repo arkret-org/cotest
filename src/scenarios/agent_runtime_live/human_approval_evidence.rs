@@ -274,7 +274,7 @@ pub async fn run_agent_human_approval_production()
         )],
         constraints: vec![serde_json::from_value(
             json!({"constraint_kind":"scope_limitation","effect":"allow","allowed_strand_ids":[strand],"allowed_tracks":["discussion"]}),
-        )?],
+        )?].into(),
         issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
             realm_id: realm.clone(),
             authority_event_ref: realm.event_id(),

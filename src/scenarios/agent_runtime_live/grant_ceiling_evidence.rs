@@ -61,7 +61,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
     );
     mandatory.constraint_subkind = Some(GrantConstraintSubkind::Approval);
     mandatory.approval_required = Some(true);
-    scope.constraints.push(mandatory.clone());
+    scope.constraints.make_present().push(mandatory.clone());
     let agent = AgentRuntimeSession::establish_paired_observed(
         station,
         &AgentSessionIssuer::Fixture(&coauth),
@@ -116,11 +116,12 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
                 } else {
                     arkret_wire::WireResourceSelector::realm(grant_realm.clone())
                 }],
-                constraints: if preserve_constraint {
+                constraints: (if preserve_constraint {
                     vec![mandatory.clone()]
                 } else {
                     Vec::new()
-                },
+                })
+                .into(),
                 issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
                     realm_id: grant_realm.clone(),
                     authority_event_ref: grant_realm.event_id(),

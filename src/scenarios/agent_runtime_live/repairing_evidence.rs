@@ -63,7 +63,11 @@ fn supersedes_request(
     let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
         .map_err(anyhow::Error::msg)?;
     let mut payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
-    payload.supersedes = supersedes;
+    payload.supersedes = if supersedes.is_empty() {
+        Default::default()
+    } else {
+        supersedes.into()
+    };
     let event = sign(
         arkret_event_draft::build_agent_key_authorize_intent(
             &payload,
@@ -271,7 +275,9 @@ pub async fn run_agent_repairing_production() -> Result<crate::conformance::Suit
     let replacement =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
             .await?;
-    let original = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?.supersedes;
+    let original = AgentKeyAuthorizePayload::try_from(&replacement.submission.event)?
+        .supersedes
+        .into_value();
     let wrong_ref = controller
         .principal
         .as_ref()

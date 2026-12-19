@@ -92,7 +92,7 @@ pub async fn run_registered_agent_watch_live() -> Result<()> {
         "compact-only Agent source bypassed validation"
     );
     let mut wrong_expiry = key_state.clone();
-    wrong_expiry.active_authorizations[0].expires_at =
+    wrong_expiry.active_authorizations.make_present()[0].expires_at =
         Some(arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_hours(1));
     ensure!(
         wrong_expiry.validate_signer_evidence_delivery().is_err(),

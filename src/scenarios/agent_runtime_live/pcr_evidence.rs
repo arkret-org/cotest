@@ -156,7 +156,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
                     .json(
                         &arkret_models_identity::identity::IdentityResolveRequestBody {
                             did: agent.agent_did.clone(),
-                            requested_evidence_kinds: Vec::new(),
+                            requested_evidence_kinds: Default::default(),
                         },
                     ),
                 StatusCode::OK,
@@ -195,7 +195,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             agent_slug: Some("pcr-profile-agent".to_owned()),
             avatar_blob_ref: None,
             accountable_principal_ids: Some(vec![account.principal_id.clone()]),
-            profile_fields: std::collections::BTreeMap::new(),
+            profile_fields: Default::default(),
         },
     };
     let intent =
@@ -539,7 +539,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
             agent_slug: None,
             avatar_blob_ref: None,
             accountable_principal_ids: None,
-            profile_fields: std::collections::BTreeMap::new(),
+            profile_fields: Default::default(),
         },
     };
     let bad_human = sign(

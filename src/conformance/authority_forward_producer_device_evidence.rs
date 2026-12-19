@@ -618,7 +618,7 @@ impl<'a> AccountStation<'a> {
                 device_signing_key_did: self.device.signing_key_did.clone(),
                 hpke_key: self.device.hpke_key.clone(),
                 device_authorize_event_id: self.device.authorize_event_id.clone(),
-                authorized_generation_ref: self.device.generation,
+                authorized_device_generation: self.device.generation,
                 device_status: DeviceStatus::Active,
                 authorization_window: self.device.window.clone(),
                 attested_at: attempt_at,
@@ -1880,7 +1880,7 @@ fn history_lacks_method(world: &World) -> Result<Value> {
                 device_signing_key_did: device.signing_key_did.clone(),
                 hpke_key: device.hpke_key.clone(),
                 device_authorize_event_id: device.authorize_event_id.clone(),
-                authorized_generation_ref: device.generation,
+                authorized_device_generation: device.generation,
                 device_status: DeviceStatus::Active,
                 authorization_window: device.window.clone(),
                 attested_at,
@@ -2048,7 +2048,7 @@ fn verify_user_anchor(
         .last()
         .context("missing account generation")?
         .certificate;
-    ensure!(cert.device_generation == core.authorized_generation_ref);
+    ensure!(cert.device_generation == core.authorized_device_generation);
     let key: [u8; 32] = arkret_canonical::base64url_decode(cert.anchor_signing_key.as_str())?
         .try_into()
         .map_err(|_| anyhow!("invalid anchor key length"))?;

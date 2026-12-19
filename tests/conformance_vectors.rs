@@ -530,8 +530,8 @@ fn account_stream_and_device_message_replay_vectors_converge() {
             }
         };
 
-        assert_eq!(ingest(&first, "ak:cursor:first"), Ok(true));
-        assert_eq!(ingest(&first, "ak:cursor:duplicate"), Ok(false));
+        assert_eq!(ingest(&first, "ak:cursor:Zmlyc3Q"), Ok(true));
+        assert_eq!(ingest(&first, "ak:cursor:ZHVwbGljYXRl"), Ok(false));
         assert_eq!(
             ingest(&conflicting, "ak:cursor:conflict"),
             Err("device_message_conflict")
@@ -541,13 +541,13 @@ fn account_stream_and_device_message_replay_vectors_converge() {
         side_effects, 1,
         "duplicate delivery must not repeat effects"
     );
-    assert_eq!(stream_cursor, Some("ak:cursor:duplicate"));
+    assert_eq!(stream_cursor, Some("ak:cursor:ZHVwbGljYXRl"));
     assert_eq!(
         device_ack, None,
         "account cursor must not implicitly ack inbox messages"
     );
     device_ack = Some("ak:device_message:01904100-0000-7000-8000-000000000001");
-    assert_eq!(stream_cursor, Some("ak:cursor:duplicate"));
+    assert_eq!(stream_cursor, Some("ak:cursor:ZHVwbGljYXRl"));
     assert!(device_ack.is_some(), "device ack advances independently");
 }
 
@@ -1014,7 +1014,7 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
     let payload_a = MemberIdentityUpdatePayload {
         member_id: alice.clone(),
         segment: MemberIdentitySegment::MemberIdentity,
-        replaces: vec![],
+        replaces: Default::default(),
         identity_payload: carrier_a,
         expected_state_digest: None,
     };
@@ -1024,7 +1024,8 @@ fn test_7_cx_member_identity_update_replacement_shape() -> Result<()> {
         replaces: vec![MemberIdentityReplacementRef {
             event_id: event_a.clone(),
             payload_digest: digest_a,
-        }],
+        }]
+        .into(),
         identity_payload: carrier_b,
         expected_state_digest: None,
     };

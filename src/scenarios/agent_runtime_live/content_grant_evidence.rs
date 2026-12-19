@@ -307,7 +307,8 @@ impl GrantFixture {
                 constraints: vec![serde_json::from_value(
                     json!({"constraint_kind":"scope_limitation","effect":"allow",
                 "allowed_strand_ids":[strand],"allowed_tracks":["discussion"]}),
-                )?],
+                )?]
+                .into(),
                 issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
                     realm_id: self.realm.clone(),
                     authority_event_ref: self.realm.event_id(),
@@ -315,7 +316,7 @@ impl GrantFixture {
                 }],
                 issued_at: arkret_canonical::Timestamp::now(),
             };
-        body.constraints.extend(extra);
+        body.constraints.make_present().extend(extra);
         let controller = &self.deployment.controller;
         let event = controller
             .author_event(

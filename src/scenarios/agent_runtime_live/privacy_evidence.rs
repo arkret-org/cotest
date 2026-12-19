@@ -173,7 +173,8 @@ pub async fn run_agent_requested_scope_privacy_production()
     let mut scope = requested_scope(&runtime_operations())?;
     scope.constraints = vec![serde_json::from_value(json!({
         "constraint_kind": "scope_limitation", "effect": "allow", "allowed_data_labels": [marker],
-    }))?];
+    }))?]
+    .into();
     let mut agent = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Fixture(&coauth),
@@ -201,7 +202,7 @@ pub async fn run_agent_requested_scope_privacy_production()
             .await?;
     let supported_payload = AgentKeyAuthorizePayload::try_from(&material.submission.event)?;
     let mut unsupported = supported_payload.clone();
-    unsupported.agent_key_scope.constraints[0]
+    unsupported.agent_key_scope.constraints.make_present()[0]
         .allowed_endpoints
         .push("https://private-scope.example".to_owned());
     let rejected = coauth
@@ -224,6 +225,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     empty_intersection
         .agent_key_scope
         .constraints
+        .make_present()
         .push(disjoint);
     let rejected = coauth
         .bind_agent_runtime_grant(

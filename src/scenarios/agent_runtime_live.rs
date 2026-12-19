@@ -611,7 +611,7 @@ impl AgentRuntimeSession {
             audience: vec![server.service_id().to_string()],
             issued_at: now,
             expires_at: None,
-            supersedes: Vec::new(),
+            supersedes: Default::default(),
             revocation_check_ref: None,
             runtime_attestation: None,
             expected_control_commit_id: control_commit_id,
@@ -1263,7 +1263,7 @@ pub async fn run_agent_capability_longevity_live() -> Result<()> {
                     resources: vec![serde_json::from_value(json!({
                         "kind": "realm", "realm_id": realm
                     }))?],
-                    constraints: Vec::new(),
+                    constraints: Default::default(),
                     issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
                         realm_id: realm.clone(),
                         authority_event_ref: realm.event_id(),
@@ -2217,7 +2217,8 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         );
     submission.validate()?;
     let (status, result) =
-        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller, &submission)
+            .await?;
     ensure!(
         status == StatusCode::OK,
         "Agent Add Commit refused: {status} {result}"

@@ -195,7 +195,7 @@ impl RotationAuthor {
             actor_id: ActorId::account(self.account.clone()),
             device_id: Some(self.principal.device_id.clone()),
             backup_kind: BackupKind::SecretStorage,
-            mixed_secret_storage: None,
+            secret_storage_mixed: None,
             backup_version: "kb_1".to_owned(),
             created_at: arkret::canonical::normalize_timestamp_canonical(
                 arkret_canonical::Timestamp::now(),
@@ -2042,7 +2042,7 @@ fn device_authorization(
         not_before: at,
         expires_at: Some(proposal.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
-        authorized_generation_ref: 1,
+        authorized_device_generation: 1,
         device_signature: SignatureMaterial::NonEmptyString(
             NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
         ),
@@ -2474,7 +2474,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
         policy_revision: session.policy_revision,
         recovery_session_id: session.recovery_session_id.clone(),
         identity_model: session.identity_model,
-        model_generation_ref: session.current_device_generation_ref,
+        device_generation: session.current_device_generation,
         publication_authority_context_digest: session.publication_authority_context_digest.clone(),
         challenge: session.challenge.clone(),
         expires_at: session.expires_at,

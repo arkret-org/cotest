@@ -229,10 +229,7 @@ pub(super) async fn run(
         &replaced,
         &inventory,
         entry,
-        completed
-            .completion
-            .recovery_receipt
-            .new_model_generation_ref,
+        completed.completion.recovery_receipt.new_device_generation,
         authority,
         owner,
         peer,

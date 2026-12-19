@@ -108,7 +108,7 @@ pub(super) async fn replacement_material_with_scope(
     if let Some(scope) = scope {
         authorization.agent_key_scope = scope;
     }
-    authorization.supersedes = ctrl_view
+    let supersedes: Vec<_> = ctrl_view
         .key_state
         .active_authorizations
         .iter()
@@ -117,6 +117,11 @@ pub(super) async fn replacement_material_with_scope(
             authorized_event_ref: dot.authorized_event_ref.clone(),
         })
         .collect();
+    authorization.supersedes = if supersedes.is_empty() {
+        Default::default()
+    } else {
+        supersedes.into()
+    };
     authorization.key_id = NonEmptyString::new(
         method
             .as_str()

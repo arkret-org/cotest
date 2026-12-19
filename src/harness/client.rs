@@ -1012,7 +1012,7 @@ impl TestActorClient {
                 "kind": "realm",
                 "realm_id": realm_id
             }))?],
-            constraints,
+            constraints: constraints.into(),
             issuer_authority_refs: vec![arkret::IssuerAuthorityRef::RealmRoot {
                 realm_id: arkret_identifiers::RealmId::new(realm_id.to_owned())?,
                 authority_event_ref: arkret_identifiers::RealmId::new(realm_id.to_owned())?

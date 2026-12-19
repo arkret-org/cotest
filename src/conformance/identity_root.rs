@@ -299,7 +299,7 @@ pub fn run_pcr_genesis_fixture_suite() -> Result<()> {
     arkret_signatures::verify_device_authorize_possession(&authorize_payload, &subject_account_id)
         .map_err(|err| anyhow!("pcr_genesis device_possession verification failed: {err}"))?;
     let mut tampered_authorize = authorize_payload.clone();
-    tampered_authorize.authorized_generation_ref += 1;
+    tampered_authorize.authorized_device_generation += 1;
     if arkret_signatures::verify_device_authorize_possession(
         &tampered_authorize,
         &subject_account_id,
@@ -473,7 +473,7 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         not_before: created_at,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
-        authorized_generation_ref: 1,
+        authorized_device_generation: 1,
         device_signature: SignatureMaterial::NonEmptyString(non_empty("pending")?),
         recovery_session_id: None,
         // `registration_anchor` is one of the three branches that MUST NOT
@@ -746,7 +746,7 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         not_before,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::PcrRecovery,
-        authorized_generation_ref: 2,
+        authorized_device_generation: 2,
         device_signature: SignatureMaterial::NonEmptyString(non_empty("pending")?),
         recovery_session_id: Some(RecoverySessionId::new(
             "ak:recovery_session:01904100-0000-7000-8000-000000000002",

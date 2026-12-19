@@ -181,7 +181,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         audience: vec![station.service_id().to_string()],
         issued_at: now,
         expires_at: None,
-        supersedes: Vec::new(),
+        supersedes: Default::default(),
         revocation_check_ref: None,
         runtime_attestation: None,
         expected_control_commit_id: ctrl_view.key_state.control_commit_id,

@@ -213,7 +213,7 @@ async fn install_test_principal_control_document(
             .json(
                 &arkret_models_identity::identity::IdentityResolveRequestBody {
                     did: arkret_wire::Did::new(actor)?,
-                    requested_evidence_kinds: Vec::new(),
+                    requested_evidence_kinds: Default::default(),
                 },
             ),
         StatusCode::OK,
@@ -538,7 +538,7 @@ async fn authorize_additional_principal_device(
     use arkret_signatures::endpoint_auth::sign_endpoint_input;
     let frozen = EndpointCapabilityProposal {
         account_id: account.clone(),
-        device_generation: generation.current_device_generation_ref,
+        device_generation: generation.current_device_generation,
         issuer_device_id: founding.device_id.clone(),
         delegation_depth: 1,
         endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
@@ -601,7 +601,7 @@ async fn authorize_additional_principal_device(
         not_before: candidate_time,
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
-        authorized_generation_ref: generation.current_device_generation_ref,
+        authorized_device_generation: generation.current_device_generation,
         device_signature: SignatureMaterial::NonEmptyString(
             NonEmptyString::new("unsigned").map_err(anyhow::Error::msg)?,
         ),
@@ -795,7 +795,7 @@ async fn bootstrap_test_device_authorization(
         not_before: created_at,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
-        authorized_generation_ref: 1,
+        authorized_device_generation: 1,
         device_signature: SignatureMaterial::NonEmptyString(
             NonEmptyString::new("pending").map_err(anyhow::Error::msg)?,
         ),
@@ -965,7 +965,8 @@ async fn bootstrap_test_device_authorization(
         control_key_digest: validated_anchor.control_key_digest,
         principal_registration_anchor,
         registration_did_evidence,
-        identity_creation_control_proof: control_proof,
+        identity_creation_control_proof: Some(control_proof),
+        account_registration_control_proof: None,
         genesis_unit: unit,
     };
     request.validate()?;

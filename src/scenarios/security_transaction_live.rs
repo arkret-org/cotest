@@ -204,7 +204,7 @@ fn rotation_plan(
         )),
         device_id: Some(device_id.clone()),
         backup_kind: BackupKind::SecretStorage,
-        mixed_secret_storage: None,
+        secret_storage_mixed: None,
         backup_version: "kb_1".to_owned(),
         created_at: arkret::canonical::normalize_timestamp_canonical(
             arkret_canonical::Timestamp::now(),

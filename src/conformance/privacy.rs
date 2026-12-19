@@ -1435,16 +1435,17 @@ fn validate_peer_device_directory_failure_blinding(case: &super::NamedCase) -> R
         request_id: request.request_id.clone(),
         requester_account_id: request.requester_account_id.clone(),
         device_keys: Vec::new(),
-        device_generations: Vec::new(),
+        device_generations: Default::default(),
         failures: vec![QueryFailure {
             account_id: Some(target.account_id.clone()),
             device_id: target.device_ids.first().cloned(),
             reason_code: QueryFailureReason::DeviceResultUnavailable,
             retry_after_ms: None,
-        }],
+        }]
+        .into(),
     };
     let row_omission = PeerKeysQueryResponseBody {
-        failures: Vec::new(),
+        failures: Default::default(),
         ..failure_row.clone()
     };
     for (label, outcome) in [
@@ -1609,15 +1610,16 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
             // Permitted only on this reason: it describes this Station's own
             // retry, not the target.
             retry_after_ms: Some(std::num::NonZeroU64::new(2_000).expect("non-zero")),
-        }],
-        device_generations: Vec::new(),
+        }]
+        .into(),
+        device_generations: Default::default(),
     };
     unavailable.validate()?;
     let empty_success = KeysQueryResponseBody {
         endpoint_auth_bundles: Vec::new(),
         device_keys: Vec::new(),
-        failures: Vec::new(),
-        device_generations: Vec::new(),
+        failures: Default::default(),
+        device_generations: Default::default(),
     };
     let unavailable_value = serde_json::to_value(&unavailable)?;
     let empty_value = serde_json::to_value(&empty_success)?;

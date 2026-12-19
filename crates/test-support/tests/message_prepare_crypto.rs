@@ -242,7 +242,7 @@ fn authored_message_decrypts_at_the_other_mls_member_without_reencrypting() {
                 .unwrap(),
             },
         },
-        blob_refs: vec![],
+        blob_refs: Default::default(),
         reply_to_id: None,
     };
 

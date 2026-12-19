@@ -145,7 +145,7 @@ pub async fn agent_lifecycle_surfaces_are_advertised_when_routes_exist() -> Resu
                 operation: Some(requested_operation.to_owned()),
                 service_id: None,
             }],
-            constraints: Vec::new(),
+            constraints: Default::default(),
         },
     )?;
     let provision_error = expect_api_error(

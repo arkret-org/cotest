@@ -99,7 +99,7 @@ impl ProvisionEvidence {
                 "outside_content_resource" => payload.agent_key_scope.resources.push(serde_json::from_value(json!({
                     "kind":"realm", "realm_id":RealmId::from_event_id(&EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[12;32]))
                 }))?),
-                _ => payload.agent_key_scope.constraints.clear(),
+                _ => payload.agent_key_scope.constraints.make_present().clear(),
             }
             let event = sign(
                 arkret_event_draft::build_agent_key_authorize_intent(
@@ -360,7 +360,7 @@ impl ProvisionEvidence {
                         .json(
                             &arkret_models_identity::identity::IdentityResolveRequestBody {
                                 did: did.clone(),
-                                requested_evidence_kinds: Vec::new(),
+                                requested_evidence_kinds: Default::default(),
                             },
                         ),
                     StatusCode::OK,
@@ -1035,7 +1035,7 @@ async fn run_agent_provision_cases(
             arkret_models_kernel::governance::grant_constraint::GrantConstraintSubkind::Approval,
         );
         required.approval_required = Some(true);
-        scope.constraints.push(required);
+        scope.constraints.make_present().push(required);
     }
     AgentRuntimeSession::establish_paired_observed(
         station,

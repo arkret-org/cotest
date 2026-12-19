@@ -16,7 +16,7 @@ pub(crate) async fn verify_consent_delivery_race(
         )
         .await?,
     )?;
-    policy.consent_profile = arkret_wire::ConsentProfile::RequireExplicitConsent;
+    policy.consent_profile = Some(arkret_wire::ConsentProfile::RequireExplicitConsent);
     policy.disclosure = Some(
         arkret_models_kernel::governance::invite_addressing::DisclosurePolicy {
             high_trust: Some(

@@ -77,7 +77,7 @@ async fn assert_current(
                 .post(server.url("/_arkret/root/identity/resolve"))
                 .canonical_json(&IdentityResolveRequestBody {
                     did: alias.parse()?,
-                    requested_evidence_kinds: vec![],
+                    requested_evidence_kinds: Default::default(),
                 })?,
             StatusCode::OK,
         )
@@ -188,7 +188,7 @@ pub async fn relocation_survives_three_hosts_offline_recovery_and_restart() -> R
             .post(a.url("/_arkret/root/identity/resolve"))
             .canonical_json(&IdentityResolveRequestBody {
                 did: inception.did.parse()?,
-                requested_evidence_kinds: vec![],
+                requested_evidence_kinds: Default::default(),
             })?,
         StatusCode::OK,
     )

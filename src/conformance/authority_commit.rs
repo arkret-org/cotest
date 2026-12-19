@@ -1628,7 +1628,7 @@ fn recovery_attestation(
         .map_err(anyhow::Error::msg)?,
         reanchor_event_ref: reanchor_ref.clone(),
         device_authorization_event_ref: device_authorization_ref.clone(),
-        new_model_generation_ref: 1,
+        new_device_generation: 1,
         completed_at: fixed_time(90),
     };
     arkret_wire::UnsignedRecoveryCompletionAttestation::new(

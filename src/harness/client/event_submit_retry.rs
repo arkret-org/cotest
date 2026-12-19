@@ -126,25 +126,20 @@ fn retry_hint(
     if problem.status != status.as_u16() || problem.problem_type != code.type_uri() {
         return None;
     }
-    let Some(hint) = headers.get(RETRY_AFTER) else {
-        // A registered HTTP body hint must also carry Retry-After. Do not
-        // silently accelerate a malformed server-directed retry contract.
-        return (!problem.extensions.contains_key("retry_after_ms")).then_some(Duration::ZERO);
-    };
-    if headers.get_all(RETRY_AFTER).iter().count() != 1 {
-        return None;
+    use arkret_http_client::RetryHint;
+    match RetryHint::from_http(
+        status.as_u16(),
+        headers
+            .get_all(RETRY_AFTER)
+            .iter()
+            .map(|line| line.as_bytes()),
+        Some(&problem),
+        now,
+    ) {
+        RetryHint::Absent => Some(Duration::ZERO),
+        RetryHint::FloorMs(ms) => Some(Duration::from_millis(ms)),
+        RetryHint::MalformedOrOverflow => None,
     }
-    let hint = hint.to_str().ok()?.trim();
-    if !hint.is_empty() && hint.bytes().all(|byte| byte.is_ascii_digit()) {
-        return hint.parse::<u64>().ok().map(Duration::from_secs);
-    }
-    let target = jiff::fmt::rfc2822::parse(hint).ok()?;
-    Some(
-        std::time::Duration::try_from(
-            arkret_canonical::Timestamp::from_jiff(target.timestamp()).duration_since(now),
-        )
-        .unwrap_or(Duration::ZERO),
-    )
 }
 
 fn retry_delay(policy: &arkret_http_client::RetryConfig, attempt: usize) -> Option<Duration> {
@@ -272,14 +267,14 @@ mod tests {
         let (headers, body) = temporary_problem();
         let mut decoded: Value = serde_json::from_slice(&body).unwrap();
         decoded["retry_after_ms"] = 1000.into();
-        assert!(
+        assert_eq!(
             retry_hint(
                 StatusCode::SERVICE_UNAVAILABLE,
                 &headers,
                 &serde_json::to_vec(&decoded).unwrap(),
                 now
-            )
-            .is_none()
+            ),
+            Some(Duration::from_secs(1))
         );
     }
 
