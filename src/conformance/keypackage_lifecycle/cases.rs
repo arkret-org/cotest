@@ -138,7 +138,7 @@ impl Endpoint {
             self.device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(self.key.clone()),
         )?
-        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+        .with_test_codec_bundle(arkret_crypto::test_support::codec_only_anchor(
             self.actor
                 .as_account_id()
                 .context("device account")?
@@ -1139,7 +1139,7 @@ fn welcome_add_commit_and_claim_record_binding_case(case: &Value, tally: &mut Ta
     )?;
 
     let join = |delivery: &MlsWelcomeDelivery, accepted: &arkret_wire::CommittedEventFullView| {
-        let identity = ArkretMlsIdentity::restore_from_private_state(
+        let identity = ArkretMlsIdentity::restore_test_codec_identity(
             recipient.actor.clone(),
             recipient_endpoint.clone(),
             &recipient_state,

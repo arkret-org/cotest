@@ -4306,7 +4306,7 @@ try {
             $observerBefore = @(Get-ArtifactBuildRepositoryStates -ArtifactPath $selectedInksonWireBinary -RepositoryRoots $observerRoots)
             $started = Get-Date
             $service = Start-ManagedCommand -Name "prepare-inkson-wire" `
-                -Command ("cargo build --locked --manifest-path {0} --profile joint-e2e --features spec-conformance --bin inkson-wire" -f (Quote-PsLiteral (Join-Path $InksonRoot "Cargo.toml"))) `
+                -Command ("cargo build --locked --manifest-path {0} --profile joint-e2e --package inkson-wire-tool --features spec-conformance --bin inkson-wire" -f (Quote-PsLiteral (Join-Path $InksonRoot "Cargo.toml"))) `
                 -WorkingDirectory $InksonRoot -LogDirectory $serviceLogDir
             $preparationTasks.Add([pscustomobject]@{ Name = "inkson-wire"; BuildInputsBefore = $observerBefore; Service = $service; Started = $started; Artifact = $selectedInksonWireBinary; AllowUnchangedArtifact = $true; RepositoryRoots = $observerRoots })
         } else {

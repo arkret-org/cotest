@@ -353,8 +353,6 @@ dependencies = [
  "arkret-server",
  "arkret-signatures",
  "arkret-wire",
- "ed25519-dalek",
- "jiff 1.1.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -437,6 +435,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -537,7 +536,6 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
- "jiff 1.1.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -632,7 +630,6 @@ version = "0.3.0"
 dependencies = [
  "atomic-write-file",
  "chacha20poly1305",
- "futures-util",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "libc",
@@ -670,8 +667,6 @@ dependencies = [
  "arkret-signatures",
  "arkret-wire",
  "ed25519-dalek",
- "hkdf 0.13.0",
- "hmac 0.13.0",
  "jiff 1.1.1",
  "openmls",
  "openmls_basic_credential",
@@ -679,10 +674,8 @@ dependencies = [
  "openmls_traits",
  "serde",
  "serde_json",
- "sha2 0.11.1",
  "thiserror 2.0.21",
  "tls_codec 0.5.0",
- "unicode-normalization",
  "uuid",
  "zeroize",
 ]
@@ -723,8 +716,6 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "unicode-normalization",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -865,7 +856,6 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-signatures",
  "arkret-wire",
- "jiff 1.1.1",
  "serde",
  "serde_json",
 ]
@@ -880,7 +870,6 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-push",
- "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
  "ed25519-dalek",
@@ -946,6 +935,7 @@ dependencies = [
  "url",
  "uuid",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]

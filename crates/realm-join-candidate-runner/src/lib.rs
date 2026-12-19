@@ -23,7 +23,7 @@ use arkret_signatures::PublicKeyMaterial;
 use arkret_signatures::detached_object::sign_detached_object;
 use arkret_wire::{
     Base64UrlString, CommitStreamHead, DetachedObjectSignature, DetachedSignatureContext, Did,
-    DidCoreId, DidUrl, Event, EventId, EventKind, Hash, RealmAuthorityBundle,
+    DidCoreId, DidUrl, Event, EventId, EventKind, RealmAuthorityBundle,
     RealmAuthorityCurrentAssertion, RealmAuthorityHandoff, RealmAuthorityHandoffId,
     RealmAuthorityTransition, RealmId, RealmSnapshotId, ScopeRef, StreamCommit,
     StreamCommitAuthorityRef, StreamCommitId, StreamRef, project_did_to_core_id,
@@ -570,13 +570,6 @@ fn realm_stream() -> StreamRef {
     StreamRef::Realm {
         realm_id: realm_id(),
     }
-}
-
-fn hash(byte: char) -> Result<Hash> {
-    Ok(Hash::new(format!(
-        "sha256:{}",
-        format!("{byte}{byte}").repeat(32)
-    ))?)
 }
 
 fn placeholder_signature(_context: DetachedSignatureContext) -> Result<DetachedObjectSignature> {

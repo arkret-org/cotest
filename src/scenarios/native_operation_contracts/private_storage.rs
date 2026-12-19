@@ -110,7 +110,7 @@ pub(super) async fn run() -> Result<()> {
         let request=KeysBackupsUnlockRequestBody::account(proof);
         let unlocked:KeyBackup=serde_json::from_value(expect_json(client.post(&format!("{base}/unlock")).json(&request),reqwest::StatusCode::OK).await?)?;
         ensure!(serde_json::to_value(&unlocked)?==serde_json::to_value(&envelope)?, "unlock changed the accepted encrypted envelope");
-        let plaintext=decrypt_key_backup_envelope(passphrase.as_bytes(), &unlocked)?;
+        let plaintext=decrypt_key_backup_envelope(&principal.device_signing_key.verifying_key(),passphrase.as_bytes(), &unlocked)?;
         ensure!(plaintext.items.len()==1 && matches!(&plaintext.items[0], arkret_models_crypto::SecretStorageEntry::Secret(item) if item.secret_base64url == encoded(secret.as_ref())?), "real backup could not restore its retained secret");
         let database=fixture.server.owned_database_url().context("failure injection requires the scenario-owned isolated database")?.to_owned();
         let before_database=database.clone();

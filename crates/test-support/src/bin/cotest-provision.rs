@@ -352,7 +352,7 @@ impl Session {
         }
         let body: Body = serde_json::from_value(value)?;
         let controller = controller_transport(
-            self.http.clone(),
+            reqwest::Certificate::from_pem_bundle(&self.ca_pem)?,
             &body.station_base_url,
             body.controller_grant,
             key(&body.controller_holder_seed)?,
@@ -365,7 +365,7 @@ impl Session {
             .join("agent-runtime")
             .join(sanitize_path_component(runtime_id.as_str()));
         let runtime = AgentRuntimeHandle::pair(
-            self.http.clone(),
+            reqwest::Certificate::from_pem_bundle(&self.ca_pem)?,
             &body.station_base_url,
             &body.coauth_base_url,
             &body.expected_issuer_id,
@@ -497,7 +497,6 @@ impl Session {
                 let holder = FoundingDeviceKey::restore(&identity.session_signing_seed_b64url)?;
                 let http = heap_operation(|| {
                     cotest_test_support::native_content::registered_device_client(
-                        self.http.clone(),
                         &identity.principal,
                         &holder,
                         &identity.station_base,
@@ -880,7 +879,6 @@ impl Session {
                     FoundingDeviceKey::restore(&identity.session_signing_seed_b64url)?;
                 let sdk = heap_operation(|| {
                     cotest_test_support::native_content::registered_device_client(
-                        self.http.clone(),
                         principal,
                         &session_key,
                         &identity.station_base,

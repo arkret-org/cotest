@@ -29,9 +29,10 @@ pub(super) fn handoff_client(
     handoff: &provisioning::AccountHandoff,
 ) -> Result<Client> {
     let key = handoff.device_key.signing_key();
-    Ok(Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+    Ok(fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
         .allow_insecure_localhost()
-        .http_client(fixture.http.clone())
         .auth(Auth::Dpop(DpopAuth::with_dpop_token(
             handoff.account_handoff_grant.clone(),
             move |request| {
@@ -103,8 +104,9 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         &hpke_entropy.signing_key().to_bytes(),
         0,
     )?;
-    let public = Client::builder(fixture.endpoints.coland_base_url.parse()?)
-        .http_client(fixture.http.clone())
+    let public = fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coland_base_url.parse()?)?
         .build()?;
     let mut client_nonce = [0u8; 32];
     getrandom::fill(&mut client_nonce).context("obtain pairing stage nonce OS entropy")?;
@@ -155,13 +157,14 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .as_u64()
         .filter(|v| *v >= 1)
         .context("positive current PCR generation")?;
-    let gate = Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+    let gate = fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
         .allow_insecure_localhost()
-        .http_client(fixture.http.clone())
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::exchange_pairing_candidate(fixture.http.clone(),&gate,&public,json!({
+        cotest_test_support::wire::exchange_pairing_candidate(fixture.server.sdk_builder_for(gate.base_url().clone())?,&gate,&public,json!({
             "bootstrap":bootstrap,"target_proof":target,"approving_account_id":account,"approving_did":original.did,
             "approving_device_id":original.device_id,"approving_signing_seed_b64url":arkret_canonical::base64url_encode(original.device_signing_key.to_bytes()),
             "principal_control_realm_id":original.pcr_realm_id,"authorized_device_generation":generation
@@ -198,9 +201,10 @@ pub(super) async fn prepare_pairing_request(
     arkret_identity::VerifiedSubmission<AccountDevicePairRequestBody>,
 )> {
     let prepared = prepare_pairing(fixture).await?;
-    let gate = Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+    let gate = fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
         .allow_insecure_localhost()
-        .http_client(fixture.http.clone())
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let approval = fixture.client.verify_publication(prepared.approval)?;
@@ -224,9 +228,10 @@ pub async fn pair(fixture: &CanonicalApiFixture) -> Result<TestActorClient> {
         .as_ref()
         .context("founding principal")?;
     let event_id = approval.authorize_event.event.event_id.clone();
-    let gate = Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+    let gate = fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
         .allow_insecure_localhost()
-        .http_client(fixture.http.clone())
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let verified = fixture.client.verify_publication(approval.clone())?;
@@ -417,9 +422,10 @@ pub(super) async fn refresh_for_device(
         original.device_id.clone(),
         proof,
     )?;
-    let gate = Client::builder(fixture.endpoints.coauth_base_url.parse()?)
+    let gate = fixture
+        .server
+        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
         .allow_insecure_localhost()
-        .http_client(fixture.http.clone())
         .auth(session_auth(client.session())?)
         .build()?;
     source.check_session()?;

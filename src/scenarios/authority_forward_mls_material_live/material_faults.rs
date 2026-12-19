@@ -123,7 +123,7 @@ mod tests {
             DeviceId::new("ak:device:01904100-0000-7000-8000-000000000071")?,
             arkret::ArkretMlsSigner::from_ed25519_signing_key(key.clone()),
         )?
-        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+        .with_test_codec_bundle(arkret_crypto::test_support::codec_only_anchor(
             account,
             DeviceId::new("ak:device:01904100-0000-7000-8000-000000000071")?,
             key.to_bytes(),

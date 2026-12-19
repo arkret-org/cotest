@@ -164,8 +164,8 @@ pub(super) fn provider_sdk(
     server: &ArkretServer,
     provider: &str,
 ) -> Result<arkret_http_client::Client> {
-    arkret_http_client::Client::builder(server.url("/").parse()?)
-        .http_client(server.http())
+    server
+        .sdk_builder_for(server.url("/").parse()?)?
         .allow_insecure_localhost()
         .build()?
         .with_mimi_provider_http_signer(

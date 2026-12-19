@@ -71,8 +71,8 @@ pub(super) async fn run() -> Result<()> {
         let offered=send_json_exchange(SCOPE[2],deployment.http.post(&url)
             .header("Authorization",format!("DPoP {grant}")).header("DPoP",jwt)
             .header("Idempotency-Key",arkret_canonical::canonical_sha256(&proposal)?).json(&proposal)).await?;
-        let public=arkret_http_client::Client::builder(deployment.station.base_url().clone())
-            .allow_insecure_localhost().http_client(deployment.http.clone()).build()?;
+        let public=deployment.station.sdk_builder_for(deployment.station.base_url().clone())?
+            .allow_insecure_localhost().build()?;
         let query=DevicePairingStatusRequestBody{device_pairing_request_id:staged.device_pairing_request_id.clone(),pairing_code:staged.pairing_code.clone()};
         let status=public.device_pairing_status(&query).await?;
         ensure!(offered==serde_json::to_value(&status)?);

@@ -329,7 +329,7 @@ impl World {
             self.bob_device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&BOB_SEED)),
         )?
-        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+        .with_test_codec_bundle(arkret_crypto::test_support::codec_only_anchor(
             self.bob.clone(),
             self.bob_device.clone(),
             BOB_SEED,
@@ -595,7 +595,7 @@ struct Station {
     /// claimed KeyPackage's private material, which only a verified Welcome
     /// may consume.
     bob_identity: ArkretMlsIdentity,
-    bob_private_state: Vec<u8>,
+    bob_private_state: zeroize::Zeroizing<Vec<u8>>,
     bob_keypackage: MlsKeyPackageRecord,
 }
 
@@ -869,7 +869,7 @@ impl Recipient {
         {
             return Ok(refused("welcome_claim_binding"));
         }
-        let identity = ArkretMlsIdentity::restore_from_private_state(
+        let identity = ArkretMlsIdentity::restore_test_codec_identity(
             ActorId::account(world.bob.clone()),
             station.bob_identity.endpoint_identity(),
             &station.bob_private_state,
@@ -936,7 +936,7 @@ impl Recipient {
             let file = tempfile::NamedTempFile::new()?;
             serde_json::to_writer(file.as_file(), &group.export_state_record()?)?;
             file.as_file().sync_all()?;
-            let restored = ArkretMlsGroup::restore_from_state_record(&serde_json::from_reader(
+            let restored = ArkretMlsGroup::restore_test_codec_group(&serde_json::from_reader(
                 file.reopen()?,
             )?)?;
             let method = DidUrl::new(format!(
@@ -996,7 +996,7 @@ fn add_commit(world: &World, keypackage: &MlsKeyPackageRecord, seed: u8) -> Resu
         world.alice_device.clone(),
         ArkretMlsSigner::from_ed25519_signing_key(alice_key.clone()),
     )?
-    .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+    .with_test_codec_bundle(arkret_crypto::test_support::codec_only_anchor(
         world.alice.clone(),
         world.alice_device.clone(),
         ALICE_SEED,

@@ -260,7 +260,7 @@ pub fn verify() -> Result<()> {
     );
     let selected = encrypt(&mut sender, scope(), b"approved selected context", 10);
     ensure!(receiver.decrypt_payload(&selected)? == b"approved selected context");
-    let mut restored = ArkretMlsGroup::restore_from_state_record(&receiver.export_state_record()?)?;
+    let mut restored = ArkretMlsGroup::restore_test_codec_group(&receiver.export_state_record()?)?;
     let next = encrypt(&mut sender, scope(), b"next approved context", 11);
     ensure!(restored.decrypt_payload(&next)? == b"next approved context");
     Ok(())

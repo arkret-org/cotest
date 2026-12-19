@@ -597,7 +597,7 @@ async fn run_lifecycle(
             bob.device.clone(),
             ArkretMlsSigner::from_ed25519_signing_key(signing_key),
         )?
-        .with_endpoint_auth_bundle(bundle)?;
+        .with_test_codec_bundle(bundle)?;
         let before = upload_durable_cut(&database_url).await?;
         let mut unsigned = valid_upload.clone();
         unsigned.keypackages = vec![

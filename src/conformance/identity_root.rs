@@ -79,7 +79,7 @@ pub fn run_identity_recovery_kdf_fixture_suite() -> Result<()> {
                 compare_hex(
                     name,
                     "recovery_secret_bytes_hex",
-                    &secret,
+                    secret.as_slice(),
                     required_str(input, "recovery_secret_bytes_hex")?,
                 )?;
                 derive_identity_recovery_key_material_from_bip39(mnemonic, passphrase, 0)?

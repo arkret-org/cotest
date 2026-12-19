@@ -71,7 +71,7 @@ impl Fixture {
                 .context("fixture sender device")?,
             ArkretMlsSigner::from_ed25519_signing_key(SigningKey::from_bytes(&ALICE_SEED)),
         )?
-        .with_endpoint_auth_bundle(arkret_crypto::test_support::codec_only_anchor(
+        .with_test_codec_bundle(arkret_crypto::test_support::codec_only_anchor(
             template
                 .sender_actor_id
                 .as_account_id()
@@ -90,7 +90,7 @@ impl Fixture {
         )?;
         // Snapshot/restore gives the receiving side the same accepted epoch
         // without inventing a transport-only Welcome shape in this suite.
-        let recipient = ArkretMlsGroup::restore_from_state_record(&sender.export_state_record()?)?;
+        let recipient = ArkretMlsGroup::restore_test_codec_group(&sender.export_state_record()?)?;
         template.encrypted_payload.epoch = sender.epoch();
         Ok(Self {
             sender,

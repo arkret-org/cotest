@@ -53,14 +53,6 @@ async fn current_native(server: &ArkretServer) -> Result<arkret_identity::Resolv
         .to_str()?
         .to_owned();
     let mut resolver = DidWebvhResolver::new();
-    resolver.ingest_log(
-        &did,
-        DidWebvhLogHttpResponse {
-            url: log_url,
-            content_type: log_type,
-            body: log.bytes().await?.to_vec(),
-        },
-    )?;
     let doc_url = DidWebvhResolver::document_url(&did)?;
     let doc = server
         .http()
@@ -74,13 +66,19 @@ async fn current_native(server: &ArkretServer) -> Result<arkret_identity::Resolv
         .context("native document media type")?
         .to_str()?
         .to_owned();
-    resolver.insert_from_https_response(
+    resolver.insert_verified(
         &did,
         DidWebvhDocumentHttpResponse {
             url: doc_url,
             content_type: doc_type,
             body: doc.bytes().await?.to_vec(),
         },
+        DidWebvhLogHttpResponse {
+            url: log_url,
+            content_type: log_type,
+            body: log.bytes().await?.to_vec(),
+        },
+        None,
     )?;
     Ok(resolver.resolve_did(&did)?)
 }

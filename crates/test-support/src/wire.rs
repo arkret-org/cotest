@@ -2103,7 +2103,7 @@ pub fn device_pairing_confirm(input: Value) -> Result<Value> {
 }
 
 pub async fn exchange_pairing_candidate(
-    http: reqwest::Client,
+    public_gate: arkret_http_client::ClientBuilder,
     gate: &arkret_http_client::Client,
     public: &arkret_http_client::Client,
     approval: Value,
@@ -2128,9 +2128,8 @@ pub async fn exchange_pairing_candidate(
     let confirm = device_pairing_confirm(
         json!({"proposal":proposal,"status":pending,"seed":seed,"generation":approval["authorized_device_generation"]}),
     )?;
-    arkret_http_client::Client::builder(gate.base_url().clone())
+    public_gate
         .allow_insecure_localhost()
-        .http_client(http)
         .build()?
         .device_pairing_confirm(
             &serde_json::from_value(confirm.clone())?,

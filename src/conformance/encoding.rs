@@ -82,9 +82,17 @@ fn run_encoding_artifact_suite(fixture: &EncodingArtifactFixture) -> Result<()> 
         bail!("encoding fixture covers_vectors drifted from its carried vectors");
     }
     for case in &fixture.hlc_node_id_cases {
+        let realm;
+        let service;
         let scope = match case.scope.as_str() {
-            "realm" => arkret_wire::hlc_generator::HlcScope::Realm(&case.id),
-            "deployment" => arkret_wire::hlc_generator::HlcScope::Deployment(&case.id),
+            "realm" => arkret_wire::hlc_generator::HlcScope::Realm({
+                realm = arkret_wire::RealmId::new(case.id.clone())?;
+                &realm
+            }),
+            "deployment" => arkret_wire::hlc_generator::HlcScope::Deployment({
+                service = arkret_wire::DidCoreId::new(case.id.clone())?;
+                &service
+            }),
             _ => bail!("unknown HLC scope"),
         };
         let clock =

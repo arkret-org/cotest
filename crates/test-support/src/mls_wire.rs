@@ -781,23 +781,22 @@ mod scope_tests {
     }
 
     fn endpoint() -> Value {
-        let entry = arkret::crypto::test_support::codec_only_anchor(
-            AccountId::new(
-                DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-                DidCoreId::new("ak:did_core:web:station.example").unwrap(),
-            ),
+        let entry = arkret::crypto::test_support::codec_agent_owner(
+            DidCoreId::new("ak:did_core:web:station.example").unwrap(),
             DeviceId::new("ak:device:01904100-0000-7000-8000-000000000006").unwrap(),
             [7; 32],
         )
         .unwrap();
+        let anchor = &entry.bundle.generation_entries[0].certificate;
+        let (did, _) = anchor.authority_proof.signer_kids[0]
+            .as_str()
+            .split_once('#')
+            .unwrap();
         json!({
             "endpoint_auth_bundle": entry,
-            "actor_id": ActorId::account(AccountId::new(
-                DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-                DidCoreId::new("ak:did_core:web:station.example").unwrap(),
-            )),
-            "device_id": "ak:device:01904100-0000-7000-8000-000000000006",
-            "verification_method": "did:web:alice.example#device",
+            "actor_id": ActorId::account(entry.bundle.account_id.clone()),
+            "device_id": anchor.anchor_device_id,
+            "verification_method": format!("{did}#{}", anchor.anchor_device_id.as_str()),
             "signing_seed_b64url": encode_b64(&[7; 32]),
         })
     }
@@ -919,7 +918,7 @@ mod scope_tests {
                 "purpose": "ak.signal.v1", "aead_profile": genesis["cipher_suite"],
                 "epoch": "0", "nonce": encode_b64(&[0; 12]), "ciphertext": encode_b64(&[0; 16]),
             },
-            "proof": {"verification_method": format!("did:web:alice.example#{}", endpoint["device_id"].as_str().unwrap()),
+            "proof": {"verification_method": endpoint["verification_method"],
                 "signature": encode_b64(&[0; 64])},
         })).unwrap();
         let plaintext = json!({"kind": "ak.receipt.read", "payload_sequence": "1",

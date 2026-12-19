@@ -65,9 +65,10 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let key = identity.signing_key();
     let hpke =
         arkret_crypto::identity_root::derive_identity_recovery_key_material(&key.to_bytes(), 0)?;
-    let public = arkret_http_client::Client::builder(deployment.station.base_url().clone())
+    let public = deployment
+        .station
+        .sdk_builder_for(deployment.station.base_url().clone())?
         .allow_insecure_localhost()
-        .http_client(deployment.http.clone())
         .build()?;
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).context("native Device stage nonce")?;
@@ -144,9 +145,10 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         .filter(|value| *value >= 1)
         .context("accepted native generation")?;
     let holder_key = signing_key.clone();
-    let gate = arkret_http_client::Client::builder(deployment.coauth.base_url().parse()?)
+    let gate = deployment
+        .station
+        .sdk_builder_for(deployment.coauth.base_url().parse()?)?
         .allow_insecure_localhost()
-        .http_client(deployment.http.clone())
         .auth(arkret_http_client::Auth::Dpop(
             arkret_http_client::DpopAuth::with_dpop_token(grant.clone(), move |r| {
                 garth::session::dpop::build_http_dpop_proof(r, &holder_key)
@@ -155,7 +157,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         ))
         .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::exchange_pairing_candidate(deployment.http.clone(),&gate,&public,json!({
+        cotest_test_support::wire::exchange_pairing_candidate(deployment.station.sdk_builder_for(gate.base_url().clone())?,&gate,&public,json!({
             "bootstrap":claimed.bootstrap,"target_proof":target,"approving_account_id":deployment.account,
             "approving_did":founder.did,"approving_device_id":founder.device_id,
             "approving_signing_seed_b64url":arkret_canonical::base64url_encode(founder.device_signing_key.to_bytes()),

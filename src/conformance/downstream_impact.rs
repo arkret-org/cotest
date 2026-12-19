@@ -16,7 +16,10 @@ pub fn run_downstream_impact_contract_suite() -> Result<()> {
 
 pub fn run_moderation_dismiss_and_concurrent_fold_vector() -> Result<()> {
     let realm = RealmId::new("ak:realm:Aehk8ouR0nK85TCbP4F3AufePk0nSVb_1zu_q_iVuLjB")?;
-    let hlc = ServerHlc::new("did:web:cotest.coland", &[0x43; 32])?;
+    let hlc = ServerHlc::new(
+        &"ak:did_core:web:cotest.coland".parse().unwrap(),
+        &[0x43; 32],
+    )?;
     let mut state = ProjectionState::new();
 
     let dismiss = operation(

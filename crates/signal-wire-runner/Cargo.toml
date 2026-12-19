@@ -7,7 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-arkret = { workspace = true }
+arkret = { workspace = true, features = ["mls-test-utils"] }
 arkret-canonical = { workspace = true }
 arkret-crypto = { workspace = true, features = ["test-support"] }
 arkret-signatures = { workspace = true }

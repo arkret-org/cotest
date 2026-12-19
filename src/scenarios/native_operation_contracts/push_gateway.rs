@@ -115,20 +115,17 @@ pub(super) fn client(
     source: &ArkretServer,
     gateway: &NativeFloria,
 ) -> Result<arkret_http_client::Client> {
-    let transport = source.http();
-    Ok(
-        arkret_http_client::Client::builder(gateway.server.base_url.parse()?)
-            .http_client(transport)
-            .http_message_signer(arkret_http_client::HttpMessageSigner::new(
-                if source.service_id() == &gateway.source_resolution.service_id {
-                    gateway.source_http_method.to_string()
-                } else {
-                    format!("{}#federation-fanout-key", source.service_did())
-                },
-                source.federation_signing_key()?,
-            ))
-            .build()?,
-    )
+    Ok(source
+        .sdk_builder_for(gateway.server.base_url.parse()?)?
+        .http_message_signer(arkret_http_client::HttpMessageSigner::new(
+            if source.service_id() == &gateway.source_resolution.service_id {
+                gateway.source_http_method.to_string()
+            } else {
+                format!("{}#federation-fanout-key", source.service_did())
+            },
+            source.federation_signing_key()?,
+        ))
+        .build()?)
 }
 
 pub(super) fn receipt(

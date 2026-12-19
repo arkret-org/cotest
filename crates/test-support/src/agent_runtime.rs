@@ -120,7 +120,7 @@ pub struct AgentRuntimeHandle {
     session_request: AgentSessionGrantSigningInput,
     holder: Arc<SigningKey>,
     runtime_key: SigningKey,
-    http: reqwest::Client,
+    roots: Vec<reqwest::Certificate>,
     station_base: String,
     grant_url: String,
     issuer_id: DidCoreId,
@@ -132,9 +132,9 @@ fn random_key() -> Result<SigningKey> {
     Ok(SigningKey::from_bytes(&seed))
 }
 
-fn sdk(http: reqwest::Client, base: &str, auth: Option<Auth>) -> Result<SdkClient> {
+fn sdk(roots: Vec<reqwest::Certificate>, base: &str, auth: Option<Auth>) -> Result<SdkClient> {
     sdk_with_retry(
-        http,
+        roots,
         base,
         auth,
         arkret_http_client::RetryConfig::disabled(),
@@ -142,14 +142,14 @@ fn sdk(http: reqwest::Client, base: &str, auth: Option<Auth>) -> Result<SdkClien
 }
 
 fn sdk_with_retry(
-    http: reqwest::Client,
+    roots: Vec<reqwest::Certificate>,
     base: &str,
     auth: Option<Auth>,
     retry: arkret_http_client::RetryConfig,
 ) -> Result<SdkClient> {
     let endpoint = url::Url::parse(base)?;
     let mut builder = SdkClient::builder(endpoint.clone())
-        .http_client(http)
+        .tls_certs_only(roots)
         .retry(retry);
     if let Some(auth) = auth {
         builder = builder.auth(auth);
@@ -169,14 +169,14 @@ fn sdk_with_retry(
 }
 
 pub fn controller_transport(
-    http: reqwest::Client,
+    roots: Vec<reqwest::Certificate>,
     base: &str,
     grant: arkret_wire::SessionGrantSecret,
     holder: SigningKey,
 ) -> Result<SdkClient> {
     let holder = Arc::new(holder);
     sdk(
-        http,
+        roots,
         base,
         Some(Auth::Dpop(DpopAuth::with_dpop_token(
             grant.into_string(),
@@ -200,7 +200,7 @@ impl AgentRuntimeHandle {
         reason = "The authorization fixture binds each accepted controller credential, service endpoint and durable device location explicitly."
     )]
     pub async fn pair(
-        http: reqwest::Client,
+        roots: Vec<reqwest::Certificate>,
         station_base: &str,
         coauth_base: &str,
         expected_issuer_id: &DidCoreId,
@@ -229,7 +229,7 @@ impl AgentRuntimeHandle {
             state.agent_id == agent_id && state.controller_account_id == *controller_account,
             "accepted Agent controller binding changed"
         );
-        let open = sdk(http.clone(), station_base, None)?;
+        let open = sdk(roots.clone(), station_base, None)?;
         let describe = open
             .describe_for_role(arkret_wire::ServiceKind::Station)
             .await
@@ -452,7 +452,7 @@ impl AgentRuntimeHandle {
             &holder,
         )?;
         let kickoff = sdk_with_retry(
-            http.clone(),
+            roots.clone(),
             coauth_base,
             Some(Auth::Dpop(DpopAuth::proof_only({
                 let key = holder.clone();
@@ -583,7 +583,7 @@ impl AgentRuntimeHandle {
             "initial pairing session unexpectedly contains content authority"
         );
         let transport = sdk(
-            http.clone(),
+            roots.clone(),
             station_base,
             Some(Auth::Dpop(DpopAuth::with_dpop_token(
                 grant.session_grant.as_str().to_owned(),
@@ -622,7 +622,7 @@ impl AgentRuntimeHandle {
             session_request,
             holder,
             runtime_key,
-            http,
+            roots,
             station_base: station_base.to_owned(),
             grant_url: grant_url.to_string(),
             issuer_id: expected_issuer_id.clone(),
@@ -701,7 +701,7 @@ impl AgentRuntimeHandle {
         );
         let holder = self.holder.clone();
         let transport = sdk(
-            self.http.clone(),
+            self.roots.clone(),
             &self.station_base,
             Some(Auth::Dpop(DpopAuth::with_dpop_token(
                 grant.session_grant.as_str().to_owned(),

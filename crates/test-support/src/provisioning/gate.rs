@@ -787,13 +787,10 @@ async fn verify_accepted_identity_material(
     request: &AccountRegisterRequestBody,
     outcome: &AccountRegisterResponseBody,
 ) -> Result<()> {
-    fn scoped_builder(
-        base: &str,
-        http: &reqwest::Client,
-    ) -> Result<arkret_http_client::ClientBuilder> {
+    fn scoped_builder(base: &str, ca_pem: &[u8]) -> Result<arkret_http_client::ClientBuilder> {
         let url = url::Url::parse(base)?;
-        let mut builder =
-            arkret_http_client::Client::builder(url.clone()).http_client(http.clone());
+        let mut builder = arkret_http_client::Client::builder(url.clone())
+            .tls_certs_only(reqwest::Certificate::from_pem_bundle(ca_pem)?);
         if let Some(host) = url.host_str() {
             for namespace in ["localhost", "127.0.0.1"] {
                 if host == namespace || host.ends_with(&format!(".{namespace}")) {
@@ -950,7 +947,7 @@ async fn verify_accepted_identity_material(
     let station_did = arkret_identity::verification_method_did(
         commits[0].signature.verification_method.as_str(),
     )?;
-    let station_resolution = scoped_builder(station, &discovery)?
+    let station_resolution = scoped_builder(station, &ca_pem)?
         .build()?
         .resolve_service_from_did(&station_did, arkret_wire::ServiceKind::Station)
         .await?;

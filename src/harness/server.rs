@@ -1592,9 +1592,34 @@ impl ArkretServer {
         self.start_external_process().await
     }
 
+    pub(crate) fn sdk_builder_for(
+        &self,
+        endpoint: Url,
+    ) -> Result<arkret_http_client::ClientBuilder> {
+        let local_tls = endpoint.scheme() == "https"
+            && matches!(
+                endpoint.host_str(),
+                Some("127.0.0.1" | "localhost" | "[::1]")
+            );
+        let builder = SdkClient::builder(endpoint)
+            .timeout(HARNESS_HTTP_TIMEOUT)
+            .connect_timeout(HARNESS_CONNECT_TIMEOUT);
+        let builder = if local_tls {
+            builder.allow_insecure_localhost()
+        } else {
+            builder
+        };
+        Ok(match self._tls.as_ref() {
+            Some(tls) => {
+                builder.tls_certs_only(reqwest::Certificate::from_pem_bundle(&tls.ca_pem)?)
+            }
+            None => builder.allow_insecure_localhost(),
+        })
+    }
+
     fn scoped_sdk_builder(&self) -> Result<arkret_http_client::ClientBuilder> {
         let endpoint = self.base_url();
-        let mut builder = SdkClient::builder(endpoint.clone());
+        let mut builder = self.sdk_builder_for(endpoint.clone())?;
         // Only this harness-owned TLS endpoint authorizes local method reads.
         // Keep the exact namespace and port; do not derive trust from a DID.
         if self._tls.is_some() {
@@ -1615,18 +1640,7 @@ impl ArkretServer {
     }
 
     pub fn sdk(&self) -> Result<SdkClient> {
-        let builder = self.scoped_sdk_builder()?;
-        Ok(if self._tls.is_some() {
-            builder
-                .http_client_without_redirects(self.http_client.clone())
-                .build()?
-        } else {
-            builder
-                .allow_insecure_localhost()
-                .timeout(HARNESS_HTTP_TIMEOUT)
-                .connect_timeout(HARNESS_CONNECT_TIMEOUT)
-                .build()?
-        })
+        Ok(self.scoped_sdk_builder()?.build()?)
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -2148,20 +2162,12 @@ impl ArkretServer {
                 ))
             }
         };
-        let builder = self.scoped_sdk_builder()?.auth(auth);
-        let sdk = if self._tls.is_some() {
-            // The owned Coauth fixture binds HTTP on loopback even when the Station uses TLS.
-            builder
-                .allow_insecure_localhost()
-                .http_client_without_redirects(self.http_client.clone())
-                .build()?
-        } else {
-            builder
-                .allow_insecure_localhost()
-                .timeout(HARNESS_HTTP_TIMEOUT)
-                .connect_timeout(HARNESS_CONNECT_TIMEOUT)
-                .build()?
-        };
+        // The owned Coauth fixture binds HTTP on loopback even for a TLS Station.
+        let sdk = self
+            .scoped_sdk_builder()?
+            .auth(auth)
+            .allow_insecure_localhost()
+            .build()?;
         Ok(TestActorClient {
             http: self.http(),
             sdk,

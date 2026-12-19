@@ -346,9 +346,10 @@ async fn ordinary_reissue(
         )?)?;
     request.validate()?;
     let key = holder.signing_key();
-    let gate = arkret_http_client::Client::builder(origin.parse()?)
+    let gate = fixture
+        .server
+        .sdk_builder_for(origin.parse()?)?
         .allow_insecure_localhost()
-        .http_client(http.clone())
         .auth(arkret_http_client::Auth::Dpop(
             arkret_http_client::DpopAuth::with_dpop_token(
                 handoff.account_handoff_grant,

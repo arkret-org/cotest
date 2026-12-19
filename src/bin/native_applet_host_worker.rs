@@ -126,13 +126,6 @@ async fn run() -> Result<()> {
             && config.database.url == arkret_bridge_runtime::DatabaseConfig::default().url,
         "worker uses only its own FileJournal/vault and exact public origin"
     );
-    let http = reqwest::Client::builder()
-        .tls_backend_rustls()
-        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(
-            &launch.ca_certificate,
-        )?)?)
-        .timeout(std::time::Duration::from_secs(30))
-        .build()?;
     let station: url::Url = config.arkret.server_url.parse()?;
     ensure!(
         station.scheme() == "https" && station.host_str() == Some("127.0.0.1"),
@@ -143,7 +136,10 @@ async fn run() -> Result<()> {
             station.host_str().context("Station host absent")?,
             station.port().context("Station port absent")?,
         )?
-        .http_client(http)
+        .tls_certs_only(reqwest::Certificate::from_pem_bundle(&std::fs::read(
+            &launch.ca_certificate,
+        )?)?)
+        .timeout(std::time::Duration::from_secs(30))
         .build()?;
     let signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
         config.signing_seed()?,

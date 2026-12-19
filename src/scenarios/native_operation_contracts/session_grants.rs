@@ -117,8 +117,9 @@ async fn verify_issued(
         "opaque response changed the exact issuer record or accepted holder"
     );
     let key = holder.clone();
-    let client = arkret_http_client::Client::builder(deployment.station.base_url().clone())
-        .http_client(deployment.http.clone())
+    let client = deployment
+        .station
+        .sdk_builder_for(deployment.station.base_url().clone())?
         .auth(arkret_http_client::Auth::Dpop(
             arkret_http_client::DpopAuth::with_dpop_token(
                 grant.session_grant.as_str().to_owned(),

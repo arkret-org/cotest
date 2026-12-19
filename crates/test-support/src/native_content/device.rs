@@ -18,7 +18,6 @@ fn heap_step<'a, T: 'a, F: std::future::Future<Output = T> + 'a>(
 /// before it can supply a host source. The holder key never signs Events.
 #[allow(clippy::too_many_arguments)]
 pub async fn registered_device_client(
-    http: reqwest::Client,
     principal: &FoundedPrincipal,
     holder: &FoundingDeviceKey,
     station: &str,
@@ -68,7 +67,7 @@ pub async fn registered_device_client(
         arkret_canonical::Timestamp::now(),
     )?;
     let sdk = crate::agent_runtime::controller_transport(
-        http,
+        roots,
         station,
         principal.session_grant().session_grant.clone(),
         holder.signing_key(),
