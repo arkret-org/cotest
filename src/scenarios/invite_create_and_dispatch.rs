@@ -221,14 +221,38 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
         )
         .await?;
     set_explicit_address_behavior(&holder, InviteReceiveAction::Notify).await?;
+    let admitted_device = client_c
+        .principal
+        .as_ref()
+        .context("admitted Device C custody")?;
+    ensure!(admitted_device.device_id.as_str() == DEVICE_C);
+    let verification_method = arkret_wire::DidUrl::new(format!(
+        "{}#{}",
+        admitted_device.did, admitted_device.device_id
+    ))
+    .map_err(anyhow::Error::msg)?;
+    crate::harness::register_additional_event_signing_identity(
+        &client_c.actor,
+        admitted_device.device_signing_key.to_bytes(),
+        verification_method.clone(),
+        source_station.service_id().clone(),
+    );
     let prepared = prepare_explicit_invite(&client_c, &holder, "Invite Original Rotation").await?;
-    let original: arkret_wire::CommittedEventFullView =
-        serde_json::from_value(client_a.get_committed_event(&prepared.event_id).await?)?;
+    let original: arkret_wire::CommittedEventFullView = serde_json::from_value(
+        client_a
+            .get_committed_event(&prepared.event_id)
+            .await
+            .context("read accepted original Invite before rotation")?,
+    )?;
     let original_method = original
         .event
         .producer_proof
         .as_ref()
         .context("accepted original Human proof")?;
+    ensure!(
+        original_method.verification_method == verification_method,
+        "accepted Invite did not name the admitted Device C as producer"
+    );
     ensure!(
         original.commit.producer_signer_fact_digest.is_some(),
         "missing frozen signer fact digest"
@@ -245,8 +269,11 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
             &old,
             &selected.active_series.authority_commit_id,
         )
-        .await?;
-    let transaction = create(&client_a, &rotation).await?;
+        .await
+        .context("prepare rotation with authenticated Account Authority approval")?;
+    let transaction = create(&client_a, &rotation)
+        .await
+        .context("submit approved rotation")?;
     wait_for_accepted_revoke(&client_a, &transaction).await?;
 
     let send = |client: &TestActorClient| {
@@ -262,9 +289,9 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
             .is_empty(),
         "accepted Invite was already sent before the retired-device probe"
     );
-    let retired = send(&client_c).send().await?;
-    let retired_status = retired.status();
-    let retired_problem: arkret_wire::Problem = retired.json().await?;
+    let retired = crate::harness::send_recorded(send(&client_c)).await?;
+    let retired_status = retired.status;
+    let retired_problem: arkret_wire::Problem = serde_json::from_slice(&retired.body)?;
     ensure!(
         retired_problem.status == retired_status.as_u16()
             && matches!(
@@ -272,8 +299,9 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
                 (StatusCode::CONFLICT, "device_revoked")
                     | (StatusCode::UNAUTHORIZED, "auth_expired")
             ),
-        "retired original device did not receive a registered rotation refusal: {retired_status} {}",
-        retired_problem.code()
+        "retired original device did not receive a registered rotation refusal: {retired_status} {}: {}",
+        retired_problem.code(),
+        retired_problem.detail
     );
     ensure!(
         stations
@@ -299,8 +327,18 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
     let suite = original.event.event_id.digest_suite_code().digest_suite();
     fact.validate_commit_binding(&original, suite)?;
     let bytes = arkret_signatures::EventProofBuilder::new().envelope_bytes(&original.event)?;
+    let original_key_bytes =
+        arkret_canonical::base64url_decode(fact.key.public_key_base64url.as_str())?;
+    ensure!(
+        original_key_bytes.as_slice()
+            == admitted_device
+                .device_signing_key
+                .verifying_key()
+                .as_bytes(),
+        "transported frozen signer fact is not the admitted Device C key"
+    );
     let original_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-        bytes: arkret_canonical::base64url_decode(fact.key.public_key_base64url.as_str())?,
+        bytes: original_key_bytes,
     };
     arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
         original_method,

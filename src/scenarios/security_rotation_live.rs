@@ -72,6 +72,7 @@ const INACTIVE_BACKUP: &str = "ak:backup:01904100-0000-7000-8000-0000000000e5";
 /// A's signing identity: the device key signs Events, envelopes and records.
 pub(crate) struct RotationAuthor {
     http: arkret_http_client::Client,
+    fixture_approval_http: Option<arkret_http_client::Client>,
     actor: String,
     station: DidCoreId,
     account: AccountId,
@@ -91,6 +92,7 @@ impl RotationAuthor {
         let seed = principal.device_signing_key.to_bytes();
         Ok(Self {
             http: client.sdk(),
+            fixture_approval_http: None,
             actor: principal.did.to_string(),
             station: account.station_id.clone(),
             account,
@@ -145,9 +147,15 @@ impl RotationAuthor {
             .authentication_metadata
             .account_authority
             .context("Station lacks Account Authority")?;
-        Ok(self
-            .http
-            .with_base_url(authority.origin.as_str().parse()?)?)
+        let origin: url::Url = authority.origin.as_str().parse()?;
+        if let Some(client) = &self.fixture_approval_http {
+            ensure!(
+                client.base_url() == &origin,
+                "Station declared a different Account Authority than the owned fixture"
+            );
+            return Ok(client.clone());
+        }
+        Ok(self.http.with_base_url(origin)?)
     }
 
     pub(crate) async fn continuation(
@@ -769,6 +777,25 @@ pub(crate) async fn rotation_fixture(
         principal.founding_authorize_event_id.as_str(),
         &principal.device_signing_key.verifying_key(),
     )?;
+    // The Station SDK client intentionally pins the Station's own loopback
+    // port. For this owned fixture only, authenticate to the separately scoped
+    // Account Authority using the same admitted Device and a fresh DPoP proof.
+    let aa_url: url::Url = coauth.origin().parse()?;
+    let aa_port = aa_url
+        .port()
+        .context("owned Account Authority has no port")?;
+    ensure!(aa_url.scheme() == "http" && aa_url.host_str() == Some("127.0.0.1"));
+    let signing_key = principal.device_signing_key.clone();
+    let fixture_approval_http = arkret_http_client::Client::builder(aa_url)
+        .allow_insecure_localhost()
+        .loopback_service_discovery("127.0.0.1", aa_port)?
+        .auth(arkret_http_client::Auth::Dpop(
+            arkret_http_client::DpopAuth::with_dpop_token(grant_a.clone(), move |request| {
+                garth::session::dpop::build_http_dpop_proof(request, &signing_key)
+                    .map_err(|error| arkret_http_client::Error::Protocol(error.to_string()))
+            }),
+        ))
+        .build()?;
     let events_a = server.client_with_founding_device_grant(&principal, grant_a)?;
     let (seed_a, method_a) = event_signing_identity_for_device(&actor, DEVICE_A);
     ensure!(
@@ -778,6 +805,7 @@ pub(crate) async fn rotation_fixture(
     );
     let signer = RotationAuthor {
         http: events_a.sdk(),
+        fixture_approval_http: Some(fixture_approval_http),
         actor: actor.clone(),
         station: DidCoreId::new(server.service_id().as_str().to_owned())?,
         account: account.clone(),

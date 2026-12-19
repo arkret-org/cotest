@@ -49,7 +49,13 @@ def main() -> int:
     parser.add_argument("--interactive", action="store_true", help="wait for Inkson login and playback clicks")
     parser.add_argument("--checkpoint-host", action="store_true",
                         help="retain a private WSL guest checkpoint for a later Windows reboot")
+    parser.add_argument("--head-race", action="store_true",
+                        help="queue two real Realm writers and require a transient Ready retry")
+    parser.add_argument("--workspace-login", action="store_true",
+                        help="use the normal native login page and the Realm history panel")
     args = parser.parse_args()
+    if args.workspace_login and (args.interactive or os.name != "nt"):
+        parser.error("--workspace-login requires Windows without --interactive")
     if args.checkpoint_host and not args.guest_reboot:
         parser.error("--checkpoint-host requires --guest-reboot")
     root = args.workspace.resolve(strict=True)
@@ -62,6 +68,12 @@ def main() -> int:
     env = os.environ.copy()
     for key in ("COTEST_CADRA_UNIT", "COTEST_CADRA_JOB", "COTEST_CADRA_LINUX"):
         env.pop(key, None)
+    env.pop("COTEST_HEAD_RACE", None)
+    if args.head_race:
+        env["COTEST_HEAD_RACE"] = "1"
+    env.pop("COTEST_WORKSPACE_LOGIN", None)
+    if args.workspace_login:
+        env["COTEST_WORKSPACE_LOGIN"] = "1"
     env.pop("COTEST_INKSON_INTERACTIVE", None)
     if args.interactive:
         if os.name != "nt":
@@ -196,6 +208,12 @@ def main() -> int:
         if phase == "publish" and os.name == "nt":
             if args.local_systemd:
                 markers.append(b"Cadra isolated service UID")
+            if args.head_race:
+                markers.append(b"Stream race verified")
+            if args.workspace_login:
+                markers.extend([b"Inkson normal login accepted", b"Workspace selected exact Ready",
+                                b"Workspace decoded original audio", b"Inkson workspace monitor invalidated selection",
+                                b"Workspace revocation closed playback"])
             if args.interactive:
                 markers.extend([b"Inkson system browser returned exact", b"Inkson login verified fresh",
                                 b"Inkson history row selected exact", b"Inkson playback click authorized"])
