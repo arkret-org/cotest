@@ -129,3 +129,290 @@ pub(super) async fn run() -> Result<()> {
     }
     Ok(())
 }
+
+/// Same-generation revocation and republication through the real Account
+/// Authority and PCR. The recovery key and device produce different proofs.
+pub(super) async fn successor_republication() -> Result<()> {
+    use arkret_models_crypto::{
+        RecoveryPolicy, RecoveryPolicyStatusView, recovery_policy_signature_transcript_bytes,
+    };
+    use arkret_signatures::endpoint_auth::{
+        recovery_policy_certificate_input, republication_device_approval_input, sign_endpoint_input,
+    };
+    use arkret_wire::{
+        EndpointAuthorityMethod, EndpointAuthorityProof, EndpointCustodyMode, RecoveryMethod,
+        RecoveryPolicyCert, RepublicationDeviceApproval,
+    };
+    use cotest_test_support::native_content::{
+        approved_recovery_policy_submission, ensure_controller_recovery_policy,
+    };
+
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "recovery-policy-successor",
+        )
+        .await?;
+    let author = &deployment.controller;
+    let account = &deployment.account;
+    let principal = author
+        .principal
+        .as_ref()
+        .context("local founding custody")?;
+    let http = author.sdk();
+    let describe = http
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
+    let method = arkret_wire::DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
+    let founding = &principal
+        .native_root_rotation
+        .as_ref()
+        .context("registration policy")?
+        .founding_policy;
+    ensure_controller_recovery_policy(
+        &http,
+        account,
+        &principal.pcr_realm_id,
+        principal.did.as_str(),
+        &method,
+        &describe.trust_domain,
+        &principal.device_signing_key,
+        founding,
+    )
+    .await?;
+    let status: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
+    let initial = status.active_policy.context("initial accepted policy")?;
+    let original = initial.policy.as_ref().context("initial policy original")?;
+    let material = arkret_crypto::identity_root::derive_identity_recovery_key_material_from_bip39(
+        &deployment.controller_recovery_words,
+        "",
+        0,
+    )?;
+    let recovery_kid = original
+        .methods
+        .iter()
+        .find_map(|method| match method {
+            RecoveryMethod::RecoveryUnlock { keys } => keys
+                .iter()
+                .find(|key| key.public_key_multibase == material.recovery_proof_public_key_multikey)
+                .map(|key| key.verification_method.clone()),
+            _ => None,
+        })
+        .context("original policy does not authorize the held recovery key")?;
+    let initial_bundle = author
+        .verified_mls_device(
+            account,
+            &principal.device_id,
+            &principal.founding_authorize_event_id,
+        )
+        .await?;
+    let generation = &initial_bundle
+        .bundle
+        .generation_entries
+        .last()
+        .context("initial generation")?
+        .certificate;
+    ensure!(
+        generation.device_generation == 1
+            && generation.initial_recovery_policy.policy_revision == original.policy_revision
+    );
+
+    let sign_policy =
+        |previous: &RecoveryPolicy, methods: Vec<RecoveryMethod>| -> Result<RecoveryPolicy> {
+            let mut policy = previous.clone();
+            policy.supersedes_id = Some(previous.policy_id.clone());
+            policy.policy_id =
+                arkret_wire::PolicyId::new(format!("ak:policy:{}", uuid::Uuid::now_v7()))?;
+            policy.policy_revision += 1;
+            policy.methods = methods;
+            let at =
+                arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+            policy.issued_at = at;
+            policy.not_before = Some(at);
+            policy.signature_proof.signature = sign_endpoint_input(
+                &recovery_policy_signature_transcript_bytes(&policy)?,
+                &principal.device_signing_key.to_bytes(),
+            )?;
+            policy.validate_shape()?;
+            Ok(policy)
+        };
+    let certificate = |previous: &arkret_wire::EndpointRecoveryPolicyCore,
+                       policy: &RecoveryPolicy,
+                       republication: bool|
+     -> Result<RecoveryPolicyCert> {
+        let mut cert = RecoveryPolicyCert {
+            account_id: account.clone(),
+            device_generation: generation.device_generation,
+            previous_policy_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(
+                previous,
+            )?)?,
+            policy: arkret_wire::EndpointRecoveryPolicyCore {
+                policy_revision: policy.policy_revision,
+                policy_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(policy)?)?,
+                custody_mode: EndpointCustodyMode::SelfCustodial,
+                methods: policy.methods.clone(),
+                cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
+                not_before: policy.not_before.unwrap_or(policy.issued_at),
+                expires_at: policy.expires_at,
+            },
+            authority_proof: EndpointAuthorityProof {
+                method: EndpointAuthorityMethod::RecoveryUnlock,
+                signer_kids: vec![recovery_kid.clone()],
+                device_witnesses: vec![],
+                recovery_service_audience: None,
+                signatures: vec![],
+            },
+            republication_device_approval: republication.then(|| RepublicationDeviceApproval {
+                approver_device_id: principal.device_id.clone(),
+                capability_path: vec![],
+                signature: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                    [0; 64],
+                ))
+                .unwrap(),
+            }),
+        };
+        if republication {
+            let signature = sign_endpoint_input(
+                &republication_device_approval_input(&cert)?,
+                &principal.device_signing_key.to_bytes(),
+            )?;
+            cert.republication_device_approval
+                .as_mut()
+                .unwrap()
+                .signature = signature;
+        }
+        cert.authority_proof.signatures = vec![sign_endpoint_input(
+            &recovery_policy_certificate_input(&cert)?,
+            &material.recovery_proof_seed,
+        )?];
+        Ok(cert)
+    };
+    let event = |policy: &RecoveryPolicy,
+                 cert: Option<&RecoveryPolicyCert>|
+     -> Result<arkret_wire::Event> {
+        let issued =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+        let mut payload = json!({"policy_id":policy.policy_id,"value":policy});
+        if let Some(cert) = cert {
+            payload["recovery_policy_cert"] = serde_json::to_value(cert)?;
+        }
+        let mut event =
+            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::PolicySet>::new(
+                arkret_wire::ScopeRef::Realm {
+                    realm_id: principal.pcr_realm_id.clone(),
+                },
+                arkret_wire::ActorId::account(account.clone()),
+                serde_json::from_value(payload)?,
+            )?
+            .author_with_digest_suite(issued, arkret_canonical::DigestSuite::Sha256)?;
+        arkret_signatures::sign_event(
+            &mut event,
+            &arkret_signatures::Ed25519PayloadSigner::new(
+                principal.device_signing_key.clone(),
+                principal.did.clone(),
+                method.clone(),
+            ),
+            arkret_signatures::SignEventOptions::new().with_created_at(issued),
+        )?;
+        Ok(event.into_event())
+    };
+    let verify = |submission| -> Result<
+        arkret_identity::VerifiedSubmission<arkret_wire::EventAdmissionSubmission>,
+    > {
+        Ok(arkret_identity::VerifiedSubmission::verify(
+            submission,
+            |_| {
+                Ok(arkret_identity::ProducerVerificationContext {
+                    actor: arkret_wire::ActorId::account(account.clone()),
+                    verification_method: method.clone(),
+                    public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                        bytes: principal
+                            .device_signing_key
+                            .verifying_key()
+                            .to_bytes()
+                            .to_vec(),
+                    },
+                    digest_suite: arkret_canonical::DigestSuite::Sha256,
+                })
+            },
+        )?)
+    };
+    let revoked = sign_policy(original, vec![])?;
+    let missing =
+        verify(approved_recovery_policy_submission(&http, event(&revoked, None)?).await?)?;
+    ensure!(
+        http.submit_recovery_policy(&missing).await.is_err(),
+        "missing certificate accepted"
+    );
+    let unchanged: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
+    ensure!(
+        unchanged
+            .active_policy
+            .as_ref()
+            .map(|p| &p.acceptance_basis_ref)
+            == Some(&initial.acceptance_basis_ref)
+    );
+    let revoke_cert = certificate(&generation.initial_recovery_policy, &revoked, false)?;
+    let revoke = verify(
+        approved_recovery_policy_submission(&http, event(&revoked, Some(&revoke_cert))?).await?,
+    )?;
+    let revoke_commit = http.submit_recovery_policy(&revoke).await?;
+    let revoked_status: RecoveryPolicyStatusView =
+        http.get("/_arkret/self/recovery-policy").await?;
+    ensure!(
+        revoked_status
+            .active_policy
+            .as_ref()
+            .and_then(|p| p.policy.as_ref())
+            == Some(&revoked)
+    );
+    let restored = sign_policy(&revoked, original.methods.clone())?;
+    let without_device = certificate(&revoke_cert.policy, &restored, false)?;
+    let rejected = verify(
+        approved_recovery_policy_submission(&http, event(&restored, Some(&without_device))?)
+            .await?,
+    )?;
+    ensure!(
+        http.submit_recovery_policy(&rejected).await.is_err(),
+        "republication without device approval accepted"
+    );
+    let after_refusal: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
+    ensure!(
+        after_refusal
+            .active_policy
+            .as_ref()
+            .map(|p| &p.acceptance_basis_ref)
+            == Some(&revoke_commit.commit_id)
+    );
+    let restored_cert = certificate(&revoke_cert.policy, &restored, true)?;
+    let publish = verify(
+        approved_recovery_policy_submission(&http, event(&restored, Some(&restored_cert))?).await?,
+    )?;
+    let accepted = http.submit_recovery_policy(&publish).await?;
+    ensure!(
+        http.submit_recovery_policy(&publish).await? == accepted,
+        "exact retry changed accepted Commit"
+    );
+    let after: RecoveryPolicyStatusView = http.get("/_arkret/self/recovery-policy").await?;
+    ensure!(after.active_policy.as_ref().and_then(|p| p.policy.as_ref()) == Some(&restored));
+    let verified = author
+        .verified_mls_device(
+            account,
+            &principal.device_id,
+            &principal.founding_authorize_event_id,
+        )
+        .await?;
+    let entry = verified
+        .bundle
+        .generation_entries
+        .last()
+        .context("verified final generation")?;
+    ensure!(
+        entry.certificate == *generation
+            && entry
+                .policy_updates
+                .ends_with(&[revoke_cert, restored_cert]),
+        "independent Garth verification did not retain the exact same-generation successor chain"
+    );
+    Ok(())
+}

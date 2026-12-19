@@ -1,8 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use ed25519_dalek::SigningKey;
 use reqwest::StatusCode;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use crate::harness::{ArkretServer, TestActorClient, expect_json, expect_status};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
@@ -34,8 +32,13 @@ fn ensure_paired_calendar_source(snapshot: &serde_json::Value) -> Result<()> {
         source["selector"]["strand_id"] == strand["selector"]["strand_id"]
             && source["revision"] == strand["revision"]
             && source["value"]["strand_revision"] == strand["revision"]
-            && source["source_stream_ref"] == strand["source_stream_ref"]
-            && source["value"]["effective_scope"] == strand["source_stream_ref"]
+            && source.get("source_stream_ref").is_none()
+            && strand.get("source_stream_ref").is_none()
+            && source["value"]["effective_scope"]
+                == snapshot["visible_stream_heads"][0]["stream_ref"]
+            && strand["value"].get("id").is_none()
+            && strand["value"].get("realm_id").is_none()
+            && strand["value"].get("schema").is_none()
             && source["value"]["source"].is_null()
             && source["value"]["metadata_context"].is_null(),
         "discussion Strand calendar source must preserve its exact revision and empty intent"
@@ -92,11 +95,13 @@ pub async fn snapshot_author(server_name: &str, actor: &str) -> Result<SnapshotA
 }
 
 pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Result<()> {
-    let SnapshotAuthor {
-        _coauth,
-        server,
-        author,
-    } = snapshot_author("snapshot-head-disclosure", "snapshot-alice").await?;
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "snapshot-head-disclosure",
+        )
+        .await?;
+    let author = &deployment.controller;
+    let server = &deployment.station;
     let bootstrap = author
         .create_realm_bootstrap_with(json!({
             "title": "Snapshot disclosure",
@@ -114,16 +119,25 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     );
     let head_path = "/_arkret/self/realm-state-snapshots/head/resolve";
     let genesis_snapshot = expect_json(
-        author.get(head_path).query(&[(
-            "stream_ref",
-            arkret_canonical::canonical::canonical_json_string(
-                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
-            )
-            .expect("serializable Realm stream"),
-        )]),
+        author
+            .post(head_path)
+            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id}})),
         StatusCode::OK,
     )
     .await?;
+    let rows = genesis_snapshot["current_state_entries"]
+        .as_array()
+        .context("snapshot entries")?;
+    for kind in ["realm_genesis", "realm_profile"] {
+        let row = rows
+            .iter()
+            .find(|row| row["selector"]["kind"] == kind)
+            .with_context(|| format!("missing {kind} current"))?;
+        ensure!(
+            row["value"].get("schema").is_none(),
+            "HTTP snapshot repeats {kind} schema"
+        );
+    }
     let genesis_typed: arkret_wire::RealmStateSnapshot =
         serde_json::from_value(genesis_snapshot.clone())
             .context("seven-Commit head must be a signed wire snapshot")?;
@@ -133,20 +147,16 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
             && genesis_typed.current_state_entries.len() == 8,
         "seven-Commit creator cut is incomplete: {genesis_snapshot}"
     );
-    verify_test_station_snapshot(&genesis_typed)?;
+    verify_live_station_snapshot(author, &genesis_typed).await?;
     // The head was issued at its cut: the exact original object is now
     // readable by reference, byte-for-byte, and never re-signed.
     let genesis_by_ref = read_by_ref(&author, &genesis_typed.snapshot_id, realm_id).await?;
     ensure_same_object(&genesis_typed, &genesis_by_ref)?;
     author.create_default_strand(realm_id).await?;
     let snapshot = expect_json(
-        author.get(head_path).query(&[(
-            "stream_ref",
-            arkret_canonical::canonical::canonical_json_string(
-                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
-            )
-            .expect("serializable Realm stream"),
-        )]),
+        author
+            .post(head_path)
+            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id}})),
         StatusCode::OK,
     )
     .await?;
@@ -181,7 +191,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         snapshot["signature"].is_object(),
         "unsigned snapshot: {snapshot}"
     );
-    verify_test_station_snapshot(&typed)?;
+    verify_live_station_snapshot(author, &typed).await?;
     // A newer head does not replace the earlier exact reference: both stay
     // readable while the creator's join revision is unchanged.
     ensure!(
@@ -202,17 +212,18 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         StatusCode::SERVICE_UNAVAILABLE,
     )
     .await?;
-    let stranger = server
-        .demo_client(
-            &actor_did_for_service_did(server.service_did(), "snapshot-mallory")?,
+    let stranger =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
+            &deployment,
+            "snapshot-mallory",
             "ak:device:01904100-0000-7000-8000-0000000000a2",
         )
         .await?;
-    // Every authorization failure of the exact read is the universal
-    // capability_denied surface; the operation registers no not_found.
+    // An account-specific issuance lookup must conceal a reference that
+    // has never been issued to this caller.
     expect_status(
         by_ref_request(&stranger, &genesis_typed.snapshot_id, realm_id),
-        StatusCode::FORBIDDEN,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await?;
 
@@ -236,13 +247,9 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
     // The optional plaintext-services facet is a disclosed Realm singleton:
     // eight bootstrap Commits plus the Strand pair are a complete cut.
     let facet_snapshot = expect_json(
-        author.get(head_path).query(&[(
-            "stream_ref",
-            arkret_canonical::canonical::canonical_json_string(
-                &serde_json::json!({"kind":"realm","realm_id":with_plaintext_id}),
-            )
-            .expect("serializable Realm stream"),
-        )]),
+        author
+            .post(head_path)
+            .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":with_plaintext_id}})),
         StatusCode::OK,
     )
     .await?;
@@ -263,7 +270,7 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         "facet cut must disclose the plaintext-services row: {facet_snapshot}"
     );
     ensure_paired_calendar_source(&facet_snapshot)?;
-    verify_test_station_snapshot(&facet_typed)?;
+    verify_live_station_snapshot(author, &facet_typed).await?;
     // A plain-text message (the facet admits this Station for message
     // content) is part of the same founder cut: the next head carries its
     // `message_revision` row at the message Commit.
@@ -273,13 +280,9 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         .await?;
     let with_message: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
-            author.get(head_path).query(&[(
-                "stream_ref",
-                arkret_canonical::canonical::canonical_json_string(
-                    &serde_json::json!({"kind":"realm","realm_id":with_plaintext_id}),
-                )
-                .expect("serializable Realm stream"),
-            )]),
+            author.post(head_path).json(
+                &serde_json::json!({"stream_ref":{"kind":"realm","realm_id":with_plaintext_id}}),
+            ),
             StatusCode::OK,
         )
         .await?,
@@ -302,18 +305,26 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
         "head after a message must disclose its message_revision: {with_message:?}"
     );
     ensure_paired_calendar_source(&serde_json::to_value(&with_message)?)?;
-    verify_test_station_snapshot(&with_message)?;
+    verify_live_station_snapshot(author, &with_message).await?;
     ensure_same_object(
         &with_message,
         &read_by_ref(&author, &with_message.snapshot_id, with_plaintext_id).await?,
     )?;
-    // An exact ref is bound to its Realm: naming it under another Realm the
-    // caller can read is unavailable, never a substitute object.
-    expect_status(
-        by_ref_request(&author, &genesis_typed.snapshot_id, with_plaintext_id),
-        StatusCode::SERVICE_UNAVAILABLE,
-    )
-    .await?;
+    // The current HTTP ref resource has no caller-supplied stream selector.
+    // The typed consumer must still reject the same ref under another Realm.
+    ensure!(
+        author
+            .sdk()
+            .realm_state_snapshot_by_ref(
+                &arkret_wire::StreamRef::Realm {
+                    realm_id: arkret_wire::RealmId::new(with_plaintext_id.to_owned())?
+                },
+                &genesis_typed.snapshot_id,
+            )
+            .await
+            .is_err(),
+        "exact reference cannot supply current state to a different Realm"
+    );
     Ok(())
 }
 
@@ -327,11 +338,13 @@ pub async fn narrow_snapshot_head_discloses_only_complete_creator_cut() -> Resul
 /// The fresh authority bundle and verified Realm tail over the same live
 /// Station are exercised by `authority_reads`.
 pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_key() -> Result<()> {
-    let SnapshotAuthor {
-        _coauth,
-        server,
-        author,
-    } = snapshot_author("snapshot-by-ref-typed", "snapshot-carol").await?;
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "snapshot-by-ref-typed",
+        )
+        .await?;
+    let author = &deployment.controller;
+    let server = &deployment.station;
     let bootstrap = author
         .create_realm_bootstrap_with(json!({
             "title": "Snapshot by ref",
@@ -345,14 +358,8 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
     let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshots/head/resolve")
-                .query(&[(
-                    "stream_ref",
-                    arkret_canonical::canonical::canonical_json_string(
-                        &serde_json::json!({"kind":"realm","realm_id":realm}),
-                    )
-                    .expect("serializable Realm stream"),
-                )]),
+                .post("/_arkret/self/realm-state-snapshots/head/resolve")
+                .json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm}})),
             StatusCode::OK,
         )
         .await?,
@@ -376,6 +383,15 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         .await
         .context("typed by-ref read")?;
     ensure_same_object(&issued, &snapshot)?;
+    let with_signatures: arkret_wire::RealmStateSnapshot = serde_json::from_value(
+        expect_json(
+            by_ref_request(author, &issued.snapshot_id, realm)
+                .query(&[("include_authority_signatures", true)]),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure_same_object(&issued, &with_signatures)?;
 
     let signer_did =
         arkret_identity::verification_method_did(snapshot.signature.verification_method.as_str())?;
@@ -453,9 +469,10 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
         ),
         "never-issued ref must be the registered unavailable refusal: {unavailable}"
     );
-    let stranger = server
-        .demo_client(
-            &actor_did_for_service_did(server.service_did(), "snapshot-dave")?,
+    let stranger =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::additional_controller(
+            &deployment,
+            "snapshot-dave",
             "ak:device:01904100-0000-7000-8000-0000000000a3",
         )
         .await?;
@@ -466,9 +483,9 @@ pub async fn exact_snapshot_by_ref_reads_through_garth_with_historical_station_k
     ensure!(
         matches!(
             hidden,
-            garth::Error::ExactSnapshotRefused(garth::ExactSnapshotRefusal::CapabilityDenied)
+            garth::Error::ExactSnapshotRefused(garth::ExactSnapshotRefusal::Unavailable)
         ),
-        "another Account must receive the universal capability_denied refusal: {hidden}"
+        "an unissued reference must remain unavailable to another Account: {hidden}"
     );
     let mut unadvertised = describe.clone();
     unadvertised
@@ -494,29 +511,12 @@ pub async fn account_detail_frame(
     client: &crate::harness::TestActorClient,
     filter: serde_json::Value,
 ) -> Result<arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame> {
-    let filter = String::from_utf8(arkret_canonical::canonical_json_bytes(&filter)?)?;
-    let response = client
-        .get("/_arkret/self/account/subscribe")
-        .query(&[("filter", filter.as_str())])
-        .send()
-        .await?;
-    let status = response.status();
-    let body = response.text().await?;
-    ensure!(
-        status == StatusCode::OK,
-        "account subscribe {status}: {body}"
-    );
-    let line = body
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .context("account subscribe returned no frame")?;
-    let frame: arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrame =
-        serde_json::from_str(line).with_context(|| format!("closed Account frame: {line}"))?;
-    frame
-        .validate()
-        .map_err(|error| anyhow::anyhow!("Account frame contract: {error}: {line}"))?;
-    Ok(frame)
+    let filter = serde_json::from_value(filter)?;
+    let frames =
+        crate::scenarios::account_stream_api::frames(client, None, Some(filter), false).await?;
+    frames.into_iter().find(|frame| frame.kind ==
+        arkret_models_collaboration::sync_frames::account_subscribe::AccountSubscribeFrameKind::Delta
+    ).context("account subscribe returned no delta")
 }
 
 pub fn realm_detail(
@@ -556,11 +556,12 @@ pub fn window_positions(
 /// retired `timeline_limit` member and an unprovable Sidecar selection are
 /// refused rather than degraded.
 pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> Result<()> {
-    let SnapshotAuthor {
-        _coauth,
-        server: _server,
-        author,
-    } = snapshot_author("account-window-basis", "window-erin").await?;
+    let deployment =
+        crate::scenarios::agent_runtime_live::coauth_session_evidence::actual_agent_deployment(
+            "account-window-basis",
+        )
+        .await?;
+    let author = &deployment.controller;
     let bootstrap = author
         .create_realm_bootstrap_with(json!({
             "title": "Window basis",
@@ -576,14 +577,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     let issued: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshots/head/resolve")
-                .query(&[(
-                    "stream_ref",
-                    arkret_canonical::canonical::canonical_json_string(
-                        &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
-                    )
-                    .expect("serializable Realm stream"),
-                )]),
+                .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
             StatusCode::OK,
         )
         .await?,
@@ -696,14 +690,7 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
     let at_head: arkret_wire::RealmStateSnapshot = serde_json::from_value(
         expect_json(
             author
-                .get("/_arkret/self/realm-state-snapshots/head/resolve")
-                .query(&[(
-                    "stream_ref",
-                    arkret_canonical::canonical::canonical_json_string(
-                        &serde_json::json!({"kind":"realm","realm_id":realm_id.as_str()}),
-                    )
-                    .expect("serializable Realm stream"),
-                )]),
+                .post("/_arkret/self/realm-state-snapshots/head/resolve").json(&serde_json::json!({"stream_ref":{"kind":"realm","realm_id":realm_id.as_str()}})),
             StatusCode::OK,
         )
         .await?,
@@ -762,39 +749,36 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
         "a limited window without an issued anchor is preview only: {preview_window:?}"
     );
 
-    // An unprovable Sidecar selection is refused, not silently dropped.
+    // Private stream selection is independent of the project Realm filter.
+    // An unknown or hidden stream must expose no data or position.
     let sidecar = arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
         arkret_canonical::DigestSuite::Sha256,
         [0x5c; 32],
     ));
-    let refused = realm_detail(
-        &account_detail_frame(
-            &author,
-            json!({
-                "realm_ids": [realm_id],
-                "stream_refs": [{"kind": "realm", "realm_id": sidecar}]
-            }),
-        )
-        .await?,
-        &realm_id,
-    )?;
+    let refused = account_detail_frame(
+        author,
+        json!({
+            "stream_refs": [{"kind": "realm", "realm_id": sidecar}]
+        }),
+    )
+    .await?;
     ensure!(
-        refused.streams.is_none()
-            && refused.unavailable.is_some_and(|unavailable| {
-                unavailable.error_code
-                    == arkret_models_collaboration::sync_frames::demand_sync::RealmDetailErrorCode::TemporarilyUnavailable
-            }),
-        "an unserved Sidecar selection is an explicit unavailable detail"
+        refused.realms.as_ref().is_none_or(|realms| {
+            realms.entries.values().all(|entry| {
+                entry.streams.as_ref().is_none_or(Vec::is_empty)
+                    && entry.committed_events.as_ref().is_none_or(Vec::is_empty)
+                    && entry.current.is_none()
+            })
+        }),
+        "an unknown or hidden private stream must not disclose Realm data or advance a window"
     );
 
     // The retired filter member has no alias.
-    let retired = String::from_utf8(arkret_canonical::canonical_json_bytes(
-        &json!({"realm_ids": [realm_id], "timeline_limit": 2}),
-    )?)?;
+    let retired = json!({"filter":{"realm_ids": [realm_id], "timeline_limit": 2}});
     expect_status(
         author
-            .get("/_arkret/self/account/subscribe")
-            .query(&[("filter", retired.as_str())]),
+            .post("/_arkret/self/account/subscribe")
+            .json(&retired),
         StatusCode::BAD_REQUEST,
     )
     .await?;
@@ -805,20 +789,12 @@ pub async fn limited_account_window_names_issued_basis_or_is_preview_only() -> R
 pub fn by_ref_request(
     client: &crate::harness::TestActorClient,
     snapshot_id: &arkret_wire::RealmSnapshotId,
-    realm_id: &str,
+    _realm_id: &str,
 ) -> reqwest::RequestBuilder {
-    client
-        .get(&format!(
-            "/_arkret/self/realm-state-snapshots/{}",
-            snapshot_id.as_str()
-        ))
-        .query(&[(
-            "stream_ref",
-            arkret_canonical::canonical::canonical_json_string(
-                &serde_json::json!({"kind":"realm","realm_id":realm_id}),
-            )
-            .expect("serializable Realm stream"),
-        )])
+    client.get(&format!(
+        "/_arkret/self/realm-state-snapshots/{}",
+        snapshot_id.as_str()
+    ))
 }
 
 pub async fn read_by_ref(
@@ -837,7 +813,7 @@ pub async fn read_by_ref(
         &snapshot.snapshot_id == snapshot_id && snapshot.realm_id.as_str() == realm_id,
         "by-ref response IDs differ from the request"
     );
-    verify_test_station_snapshot(&snapshot)?;
+    verify_live_station_snapshot(client, &snapshot).await?;
     Ok(snapshot)
 }
 
@@ -853,22 +829,20 @@ pub fn ensure_same_object(
     Ok(())
 }
 
-pub fn verify_test_station_snapshot(snapshot: &arkret_wire::RealmStateSnapshot) -> Result<()> {
-    let seed: [u8; 32] = Sha256::digest(b"cotest:station-signing:snapshot-head-disclosure").into();
-    let public_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-        bytes: SigningKey::from_bytes(&seed)
-            .verifying_key()
-            .to_bytes()
-            .to_vec(),
-    };
-    let unsigned = arkret_canonical::unsigned_value(snapshot, &["signature"])?;
-    arkret_signatures::detached_object::verify_detached_object_signature(
-        &snapshot.signature,
-        &unsigned,
-        arkret_wire::DetachedSignatureContext::RealmSnapshot,
-        &public_key,
+pub async fn verify_live_station_snapshot(
+    client: &TestActorClient,
+    snapshot: &arkret_wire::RealmStateSnapshot,
+) -> Result<()> {
+    let describe = client
+        .sdk()
+        .describe_for_role(arkret_wire::ServiceKind::Station)
+        .await?;
+    crate::scenarios::strand_watch_live::verify_governing_snapshot(
+        client,
+        &describe.service_id,
+        snapshot,
     )
-    .context("Snapshot detached signature does not verify against the test Station signing key")?;
+    .await?;
     let mut identity = serde_json::to_value(snapshot)?;
     let object = identity
         .as_object_mut()

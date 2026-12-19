@@ -21,7 +21,7 @@ pub async fn approved_recovery_policy_submission(
             &event,
         )?;
     let approval = http
-        .with_base_url(url::Url::parse(authority.origin.as_str())?)?
+        .with_account_gate(&authority.gate_account_base_url)?
         .issue_recovery_policy_approval(&target)
         .await?;
     let mut submission = arkret_wire::EventAdmissionSubmission::new(event);
