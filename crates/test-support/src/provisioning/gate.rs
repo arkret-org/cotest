@@ -903,8 +903,14 @@ async fn verify_accepted_identity_material(
     let log_bytes = fetch_native_file(&discovery, &authority_log, false, document_bytes * 32)
         .await?
         .context("complete authority native history absent")?;
-    let witness_url = arkret_identity::DidWebvhResolver::witness_url(&authority_did)?;
-    let witnesses = fetch_native_file(&discovery, &witness_url, true, document_bytes).await?;
+    let witnesses = if arkret_identity::verify_did_webvh_v1_chain_bytes(&authority_did, &log_bytes)?
+        .requires_witnesses()?
+    {
+        let witness_url = arkret_identity::DidWebvhResolver::witness_url(&authority_did)?;
+        fetch_native_file(&discovery, &witness_url, true, document_bytes).await?
+    } else {
+        None
+    };
     let log = arkret_identity::verify_did_webvh_v1_chain_and_witness_bytes(
         &authority_did,
         &log_bytes,
