@@ -49,6 +49,7 @@ impl Gateway {
             .stderr(file);
         if let Some(ca) = station.tls_ca_path() {
             command
+                .env("COTEST_SAVFOX_STATION_URL", station.base_url().as_str())
                 .env("SSL_CERT_FILE", ca)
                 .env("SAVFOX_CA_CERTIFICATE", ca);
         }
@@ -111,12 +112,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         std::env::var_os("COTEST_SAVFOX_MLS_GATEWAY_HOST")
             .context("prepared Savfox native gateway conformance host is required")?,
     );
-    let profile = Command::new(&host).arg("--print-runtime-scope").output()?;
-    ensure!(
-        profile.status.success(),
-        "native Savfox runtime scope unavailable"
-    );
-    let actions: Vec<String> = serde_json::from_slice(&profile.stdout)?;
+    let actions = NativeBinding::runtime_actions(&host)?;
     ensure!(
         actions
             .iter()
@@ -254,7 +250,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         realm_id: founded.coordinates.realm_id.clone(),
     };
 
-    // Onboarding saves these three Station-issued fields with the existing
+    // Onboarding saves the Station-issued authorization and evidence with the existing
     // local keyRef. Startup validates the signed evidence against that key.
     let channel_file = native
         .home
@@ -268,11 +264,14 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
         .key_state
         .current_signer_evidence
         .context("Station signer evidence")?;
-    config["authorityCommitId"] = json!(
+    ensure!(
         current_signer_evidence
             .authenticated_signer_evidence
             .authority_commit_id
+            == commit.commit_id,
+        "signer evidence differs from the accepted authorization Commit"
     );
+    config["authorityCommitId"] = json!(commit.commit_id);
     config["signerResolutionEvidenceRef"] = json!(
         current_signer_evidence
             .authenticated_signer_evidence

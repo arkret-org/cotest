@@ -8,6 +8,7 @@ use arkret_models_collaboration::objects::direct_conversation::*;
 use arkret_models_kernel::authority_commit::{
     AggregateAcceptanceStatus, DirectConversationFoundingAcceptanceOutcome,
     DirectConversationFoundingUnitKind, DirectConversationFoundingUnitSubmission,
+    SelfAuthoritySubmitRequestBody,
 };
 
 pub(super) struct Founded {
@@ -160,10 +161,10 @@ pub(super) async fn found_for_accounts(
     )?;
     let outcome: DirectConversationFoundingAcceptanceOutcome = serde_json::from_value(
         expect_json(
-            controller
-                .post("/_arkret/self/events")
-                .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(&unit)?),
+            crate::scenarios::mls_lifecycle_live::self_submission_request(
+                controller,
+                &SelfAuthoritySubmitRequestBody::DirectConversationFounding(unit.clone()),
+            )?,
             StatusCode::OK,
         )
         .await?,

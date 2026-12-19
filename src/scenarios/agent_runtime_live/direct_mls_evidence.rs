@@ -4,8 +4,10 @@ use arkret::{ArkretMlsGroup, MlsGovernanceBindingPayload};
 use arkret_models_collaboration::direct_conversation::{
     DirectConversationResolveRequestBody, DirectConversationResolveResponseBody,
 };
+use arkret_models_kernel::authority_commit::SelfAuthoritySubmitRequestBody;
 
 use super::*;
+use crate::scenarios::mls_lifecycle_live::self_submission_request;
 
 pub(super) struct Joined {
     pub realm: RealmId,
@@ -354,12 +356,11 @@ pub(super) async fn send_controller_add(
         welcomes: vec![welcome.clone()],
         idempotency_key: arkret_wire::UuidV7::new(unique_uuid7().parse()?)?,
     };
+    let submission = SelfAuthoritySubmitRequestBody::MlsCommit(submission);
+    submission.validate()?;
     let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            controller_client
-                .post("/_arkret/self/events")
-                .header("Content-Type", "application/json")
-                .body(arkret_canonical::canonical_json_bytes(&submission)?),
+            self_submission_request(controller_client, &submission)?,
             StatusCode::OK,
         )
         .await?,

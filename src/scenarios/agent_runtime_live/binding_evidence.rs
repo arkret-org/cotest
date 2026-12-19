@@ -22,27 +22,17 @@ struct NativeBinding {
 }
 
 impl NativeBinding {
-    fn new(
-        station: &ArkretServer,
-        auth_base_url: &str,
-        agent_account: &AccountId,
-        agent_pcr: &RealmId,
-        controller: &AccountId,
-        verification_method: &DidUrl,
-    ) -> Result<Self> {
-        let worker = PathBuf::from(
-            std::env::var("COTEST_SAVFOX_BINDING_WORKER")
-                .context("real Savfox native binding worker required")?,
+    fn runtime_actions(worker: &std::path::Path) -> Result<Vec<String>> {
+        let profile = std::process::Command::new(worker)
+            .arg("--print-runtime-scope")
+            .output()?;
+        ensure!(
+            profile.status.success(),
+            "native Savfox runtime scope unavailable"
         );
-        Self::with_executable(
-            worker,
-            station,
-            auth_base_url,
-            agent_account,
-            agent_pcr,
-            controller,
-            verification_method,
-        )
+        let actions: Vec<String> = serde_json::from_slice(&profile.stdout)?;
+        ensure!(!actions.is_empty(), "empty native Savfox runtime scope");
+        Ok(actions)
     }
 
     fn with_executable(
@@ -276,7 +266,12 @@ pub async fn run_agent_runtime_binding_admission()
     let database = station
         .owned_database_url()
         .context("owned Station database")?;
-    let scope = requested_scope(&runtime_operations())?;
+    let worker = PathBuf::from(
+        std::env::var_os("COTEST_SAVFOX_BINDING_WORKER")
+            .context("real Savfox native binding worker required")?,
+    );
+    let actions = NativeBinding::runtime_actions(&worker)?;
+    let scope = requested_scope(&actions.iter().map(String::as_str).collect::<Vec<_>>())?;
     let mut agent = crate::harness::heap_future(|| {
         AgentRuntimeSession::establish_observed(
             station,
@@ -298,7 +293,8 @@ pub async fn run_agent_runtime_binding_admission()
         unique_uuid7()
     ))
     .map_err(anyhow::Error::msg)?;
-    let native = NativeBinding::new(
+    let native = NativeBinding::with_executable(
+        worker.clone(),
         station,
         deployment.coauth.base_url(),
         &agent.agent_account,
@@ -367,7 +363,8 @@ pub async fn run_agent_runtime_binding_admission()
         unique_uuid7()
     ))
     .map_err(anyhow::Error::msg)?;
-    let new_native = NativeBinding::new(
+    let new_native = NativeBinding::with_executable(
+        worker,
         station,
         deployment.coauth.base_url(),
         &agent.agent_account,
