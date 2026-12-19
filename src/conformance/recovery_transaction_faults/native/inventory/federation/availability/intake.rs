@@ -395,16 +395,30 @@ async fn check_allocation_after_restart(
         origin: &ArkretServer,
         request: &arkret_models_crypto::KeyPackagesClaimRequestBody,
     ) -> Result<PeerKeyPackagesClaimQueryResponseBody> {
-        let (status, bytes) = home
-            .signed_peer_post_with_idempotency_key(
-                origin,
-                "/_arkret/peer/keys/keypackages/claim",
-                &arkret_canonical::canonical_json_bytes(request)?,
-                home.service_id(),
-                Some(request.claim_request_id.as_str()),
-            )
-            .await?;
-        ensure!(status.is_success(), "peer claim returned {status}");
+        let body = arkret_canonical::canonical_json_bytes(request)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let (status, bytes) = loop {
+            let response = home
+                .signed_peer_post_with_idempotency_key(
+                    origin,
+                    "/_arkret/peer/keys/keypackages/claim",
+                    &body,
+                    home.service_id(),
+                    Some(request.claim_request_id.as_str()),
+                )
+                .await?;
+            if response.0 != reqwest::StatusCode::SERVICE_UNAVAILABLE
+                || std::time::Instant::now() >= deadline
+            {
+                break response;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        };
+        ensure!(
+            status.is_success(),
+            "peer claim returned {status}: {}",
+            String::from_utf8_lossy(&bytes)
+        );
         let view: PeerKeyPackagesClaimQueryResponseBody = serde_json::from_slice(&bytes)?;
         view.validate_shape()
             .map_err(|e| anyhow::anyhow!("peer claim shape: {e:?}"))?;
