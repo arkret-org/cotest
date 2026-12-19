@@ -49,7 +49,8 @@ pub(super) async fn reject_domain_mutations(
         let response = member
             .client
             .post("/_arkret/self/events")
-            .json(&submission)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(arkret_canonical::canonical_json_bytes(&submission)?)
             .send()
             .await?;
         let status = response.status();
