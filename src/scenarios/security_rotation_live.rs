@@ -385,7 +385,8 @@ impl RotationAuthor {
         let now =
             arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let backup_key = arkret_crypto::hpke::generate_x25519_keypair()?;
-        let backup_multibase = arkret_crypto::identity_root::x25519_public_multikey(backup_key.public_key());
+        let backup_multibase =
+            arkret_crypto::identity_root::x25519_public_multikey(backup_key.public_key());
         let recovery_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
             SigningKey::from_bytes(&recovery_seed)
                 .verifying_key()
@@ -2039,7 +2040,7 @@ fn device_authorization(
         authorized_by: DeviceOrPrincipalRef::DeviceId(DeviceId::new(DEVICE_A.to_owned())?),
         scopes: None,
         not_before: at,
-        expires_at: Some(Some(proposal.expires_at)),
+        expires_at: Some(proposal.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_generation_ref: 1,
         device_signature: SignatureMaterial::NonEmptyString(

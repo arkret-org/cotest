@@ -2222,7 +2222,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         account_generation_cert: None,
         endpoint_capability_cert: Some(cert),
         not_before: frozen.not_before,
-        expires_at: Some(Some(frozen.expires_at)),
+        expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_generation_ref: input.authorized_generation_ref,
         device_signature: input.target_proof.device_signature.clone(),

@@ -391,7 +391,6 @@ async fn domain_case() -> Result<()> {
             && authorization.not_before <= before
             && authorization
                 .expires_at
-                .flatten()
                 .is_none_or(|end| arkret_canonical::Timestamp::now() < end),
         "the actual accepted Device window does not cover both historical display times and fresh admission"
     );

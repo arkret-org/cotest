@@ -112,6 +112,7 @@ pub fn run_account_status_issuer_ledger_vector() -> Result<()> {
 
     let index = record_index(&chain, &conflicting);
     verify_replica_classification(&fixture, &index)?;
+    verify_signed_replica_receipt(&fixture, &chain)?;
     verify_idempotency_contract(&fixture)?;
     verify_fanout_outbox(&fixture)?;
     verify_security_evidence_mapping(&fixture)?;
@@ -825,11 +826,51 @@ fn verify_rejection(
     Ok(())
 }
 
+fn verify_signed_replica_receipt(fixture: &Value, chain: &[DeclaredRecord]) -> Result<()> {
+    use arkret_models_kernel::account_lifecycle::{
+        AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
+    };
+    let vector = required_field(fixture, "receipt_kat")?;
+    let request = AccountStatusPublicationRequestBody {
+        record: chain
+            .get(2)
+            .ok_or_else(|| anyhow!("missing receipt source record"))?
+            .record
+            .clone(),
+    };
+    for key in ["accepted", "duplicate", "genesis_gap", "intermediate_gap"] {
+        let body: AccountStatusPublicationResponseBody =
+            serde_json::from_value(required_field(vector, key)?.clone())?;
+        body.validate_for_request(&request)?;
+        if let Some(receipt) = body.receipt {
+            for (name, valid) in [("before_public_key", false), ("after_public_key", true)] {
+                let public = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                    bytes: arkret_canonical::base64url_decode(required_str(vector, name)?)?,
+                };
+                ensure!(
+                    arkret_signatures::account_status::verify_account_status_receipt(
+                        &receipt, &public
+                    )
+                    .is_ok()
+                        == valid,
+                    "receipt key rotation mismatch for {name}"
+                );
+            }
+        }
+    }
+    for row in value_array(required_field(vector, "invalid_cases")?, "invalid_cases")? {
+        ensure!(
+            serde_json::from_value::<AccountStatusPublicationResponseBody>(row.clone()).is_err(),
+            "invalid receipt branch was accepted"
+        );
+    }
+    Ok(())
+}
+
 /// A receipt for a durable head. Only the head's identity is read by the
 /// classifier, so this binds the exact record it acknowledges.
 fn receipt_for(record: &AccountStatusRecord) -> Result<AccountStatusReceipt> {
-    let unsigned = record.unsigned();
-    let record_digest = unsigned.payload_digest()?;
+    let record_digest = record.signed_record_digest()?;
     let verification_method = record.proof.verification_method.clone();
     let receipt = UnsignedAccountStatusReceipt {
         receipt_id: receipt_id_for(record)?,

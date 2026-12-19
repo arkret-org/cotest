@@ -348,7 +348,7 @@ pub(super) async fn run() -> Result<()> {
     let authorization: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(json!(authorization.event.payload))?;
     let now = arkret_canonical::Timestamp::now();
-    let expiry = authorization.expires_at.flatten();
+    let expiry = authorization.expires_at;
     ensure!(
         authorization.device_id == member.device
             && authorization.not_before <= now

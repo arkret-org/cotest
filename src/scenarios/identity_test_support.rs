@@ -599,7 +599,7 @@ async fn authorize_additional_principal_device(
         authorized_by: DeviceOrPrincipalRef::DeviceId(founding.device_id.clone()),
         scopes: None,
         not_before: candidate_time,
-        expires_at: Some(Some(frozen.expires_at)),
+        expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
         authorized_generation_ref: generation.current_device_generation_ref,
         device_signature: SignatureMaterial::NonEmptyString(

@@ -312,7 +312,7 @@ async fn witness(
             && payload.hpke_key == core.hpke_key
             && payload.authorized_generation_ref == core.authorized_generation_ref
             && payload.not_before == core.authorization_window.not_before
-            && payload.expires_at.flatten() == core.authorization_window.expires_at,
+            && payload.expires_at == core.authorization_window.expires_at,
         "C projection changed the exact raw accepted Device material/window"
     );
     let mut algorithms = payload.algorithms;

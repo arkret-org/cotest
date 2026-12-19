@@ -820,9 +820,11 @@ dependencies = [
  "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
+ "icu_casemap",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1771,7 +1773,6 @@ dependencies = [
  "arkret-push",
  "arkret-wire",
  "futures-util",
- "httpdate",
  "reqwest",
  "serde",
  "serde_json",

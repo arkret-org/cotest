@@ -36,7 +36,7 @@ fn created_at() -> arkret_canonical::Timestamp {
 fn message_event() -> Event {
     let payload = MessageCreatePayload::with_content(
         StrandId::new(STRAND_ID).unwrap(),
-        "main",
+        "discussion",
         ContentBlock::text("typed authoring KAT"),
     );
     TypedEventDraft::<event_spec::MessageCreate>::new(scope(), actor(), payload)

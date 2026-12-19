@@ -16,7 +16,7 @@
 //! };
 //! let payload = MessageCreatePayload::with_content(
 //!     StrandId::new("ak:strand:AT3ARBdH1FM6GjXK9ulTx-YMvQOXys39dlUzZV6KyID9").unwrap(),
-//!     "main",
+//!     "discussion",
 //!     ContentBlock::text("wrong family"),
 //! );
 //! let _ = TypedEventDraft::<event_spec::RealmJoinRule>::new(

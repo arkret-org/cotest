@@ -199,7 +199,7 @@ fn signed_backup_envelope(
             device_authorize_event_id: Some(principal.founding_authorize_event_id.clone()),
         },
         retention: Some(KeyBackupRetention {
-            deletion_eligible_at: Some(Some(ts("2020-01-01T00:00:00.000Z")?)),
+            deletion_eligible_at: Some(ts("2020-01-01T00:00:00.000Z")?),
             legal_hold: Some(false),
             extra: BTreeMap::new(),
         }),
