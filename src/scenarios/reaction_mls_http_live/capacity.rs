@@ -293,10 +293,50 @@ impl Seed<'_> {
     }
 }
 
+/// Populate the same signed snapshot with independently accepted ordinary
+/// Space metadata. The capacity boundary covers every current row, and a
+/// mixed real snapshot avoids quadratic reaction-only setup for this test.
+async fn fill_ordinary_current(member: &Member, realm: &RealmId) -> Result<()> {
+    const RESERVED_REACTION_BYTES: usize = 768 * 1024;
+    const METADATA_CHUNK: usize = 256 * 1024;
+    let target = coland_storage::MAX_INLINE_REALM_STATE_SNAPSHOT_BYTES - RESERVED_REACTION_BYTES;
+    let mut index = 0;
+    loop {
+        let held = snapshot(member, realm).await?;
+        let before = arkret_canonical::canonical_json_bytes(&held)?.len();
+        if before + 4096 >= target {
+            ensure!(
+                before <= target + 4096,
+                "ordinary current exceeded its reserved Reaction budget"
+            );
+            println!("accepted mixed Snapshot background: spaces={index}, bytes={before}");
+            return Ok(());
+        }
+        let size = (target - before - 2048).min(METADATA_CHUNK);
+        let mut event = member.client.author_event(realm.as_str(), EventKind::SpaceCreate.as_str(),
+            json!({"object":{"schema":"ak.schema.space.v1","realm_id":realm,"kind":"container",
+                "title":format!("Capacity fixture {index}"),"fields":{"capacity_sample":"x".repeat(size)},
+                "created_by":member.actor,"created_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await?;
+        event.payload.get_mut("object").context("Space object")?["created_at"] = json!(
+            arkret_canonical::format_timestamp_canonical(event.created_at)
+        );
+        sign_now(member, &mut event)?;
+        submit(member, &event).await?;
+        let next = snapshot(member, realm).await?;
+        let after = arkret_canonical::canonical_json_bytes(&next)?.len();
+        ensure!(
+            after >= before + size,
+            "accepted Space metadata is missing from the native signed Snapshot"
+        );
+        index += 1;
+    }
+}
+
 pub(super) async fn run() -> Result<()> {
     let (deployment, member, realm, target) =
         fixture("reaction-whole-http-capacity-native").await?;
     let station = &deployment.station;
+    fill_ordinary_current(&member, &realm).await?;
     ensure!(
         EMOJIS
             .iter()
@@ -378,7 +418,15 @@ pub(super) async fn run() -> Result<()> {
     // All subsequent entries have this same Actor/stream and fixed-width
     // 43-byte tags and suite tokens. Their positive source positions only
     // grow in digit width. Thus b+one comma is a lower bound, not a fake row.
-    let max_keys = coland_storage::MAX_INLINE_REALM_STATE_SNAPSHOT_BYTES / (entry_bytes + 1) + 2;
+    let initial_bytes = arkret_canonical::canonical_json_bytes(&initial)?.len();
+    let remaining = coland_storage::MAX_INLINE_REALM_STATE_SNAPSHOT_BYTES
+        .checked_sub(initial_bytes)
+        .context("initial Snapshot exceeds its registered capacity")?;
+    let max_keys = remaining / (entry_bytes + 1) + 3;
+    ensure!(
+        max_keys >= 1000,
+        "mixed actual Snapshot must leave room for a large active Reaction set"
+    );
     ensure!(
         domain_count >= max_keys,
         "actual Device offers {domain_count} valid domains, fewer than the rigorous capacity upper bound {max_keys}"
@@ -512,7 +560,10 @@ pub(super) async fn run() -> Result<()> {
         .iter()
         .map(|entry| (entry.key.as_str(), entry))
         .collect::<std::collections::BTreeMap<_, _>>();
-    ensure!(accepted_sources.len() == active);
+    ensure!(
+        active >= 1000 && accepted_sources.len() == active,
+        "capacity was not reached with a large native Reaction set"
+    );
     for (index, source) in accepted_sources.iter().enumerate().skip(2) {
         let expected_key = seed.key(index)?;
         let entry = by_key

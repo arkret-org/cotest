@@ -458,6 +458,7 @@ async fn domain_case() -> Result<()> {
         current.epoch + 1,
         current.current_key_access_revision,
     )?;
+    let prior_bindings = group.verified_leaf_bindings()?;
     let transition = group.self_update_commit_with_governance_binding(&binding)?;
     let (payload, material) = lifecycle::commit_payload_with_public_material(
         &group,
@@ -493,6 +494,12 @@ async fn domain_case() -> Result<()> {
     .await?;
     let next = lifecycle::accepted_full_view(&member.client, &next.event_id).await?;
     group.install_accepted_commit(&next, &current)?;
+    crate::scenarios::message_mls_cross_station_live::install_bindings_with_prior(
+        &mut group,
+        &[&member],
+        &prior_bindings,
+    )
+    .await?;
     let installed = current_group(&snapshot(&member, &realm).await?, &scope)?;
     ensure!(
         installed.epoch == group.epoch()
