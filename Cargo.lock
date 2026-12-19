@@ -5899,6 +5899,7 @@ dependencies = [
  "reqwest",
  "rfd",
  "rusqlite",
+ "rustls",
  "sapid",
  "send_wrapper",
  "sentry",

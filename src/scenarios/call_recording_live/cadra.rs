@@ -163,6 +163,8 @@ async fn run_owned() -> Result<()> {
         phase.as_str(),
         "publish" | "after" | "during" | "late" | "lease" | "rekey"
     ));
+    let workspace_login =
+        phase == "publish" && std::env::var_os("COTEST_WORKSPACE_LOGIN").is_some();
     let private = tempfile::tempdir_in(std::env::var("COTEST_ARTIFACT_DIR")?)?;
     let inbox = private.path().join("inbox");
     std::fs::create_dir(&inbox)?;
@@ -184,6 +186,10 @@ async fn run_owned() -> Result<()> {
             (
                 "COLAND_CAPTURE_HOST_POLICY".into(),
                 governor_policy.to_string_lossy().into_owned(),
+            ),
+            (
+                "COLAND_OAUTH_CLIENT_ID".into(),
+                "01GFWR28C4KNE04WG3HKXB7C9R".into(),
             ),
             ("COLAND_LIVEKIT_API_KEY".into(), live_key.clone()),
             ("COLAND_LIVEKIT_API_SECRET".into(), live_secret.clone()),
@@ -1101,7 +1107,7 @@ async fn run_owned() -> Result<()> {
                 }
                 ensure!(arkret_canonical::Timestamp::now() >= limit);
                 ensure!(
-                    forward_expected(&inbox, &event, false, true)
+                    forward_expected(&inbox, &event, false, Some((&db, &stop.commit)), false)
                         .await?
                         .is_none()
                 );
@@ -1116,9 +1122,23 @@ async fn run_owned() -> Result<()> {
                 );
                 eprintln!("Late first Ready refused and Blob private");
             } else {
-                let commit = forward(&inbox, &event, true)
+                let commit = if std::env::var_os("COTEST_HEAD_RACE").is_some() {
+                    crate::harness::heap_future(|| {
+                        race_ready(
+                            &db,
+                            &member,
+                            &realm,
+                            &inbox,
+                            &event,
+                            host.service_id().as_str(),
+                        )
+                    })
                     .await?
-                    .context("Ready not accepted")?;
+                } else {
+                    forward(&inbox, &event, true)
+                        .await?
+                        .context("Ready not accepted")?
+                };
                 let retry = forward(&inbox, &event, true)
                     .await?
                     .context("Ready replay failed")?;
@@ -1161,7 +1181,7 @@ async fn run_owned() -> Result<()> {
                 let endpoint = arkret_wire::EndpointId::Device {
                     device_id: member.device.clone(),
                 };
-                let coordinates = {
+                let (coordinates, retained) = {
                     let entry = CallCaptureSegmentKey {
                         item_kind: CallCaptureSegmentKeyKind::CallCaptureSegmentKey,
                         realm_id: realm.clone(),
@@ -1186,7 +1206,7 @@ async fn run_owned() -> Result<()> {
                         &endpoint,
                     );
                     vault.retain_capture_segment(&entry).await?;
-                    entry.coordinates()
+                    (entry.coordinates(), entry)
                 };
                 drop(segment);
                 let vault = garth::mls::content_roots::ContentRootVault::new(
@@ -1277,7 +1297,9 @@ async fn run_owned() -> Result<()> {
                     std::fs::create_dir_all(&profile)?;
                     let mut player =
                         Command::new(std::env::var_os("INKSON_MAIN_WINDOW").context("Inkson")?)
-                            .arg(if interactive {
+                            .arg(if workspace_login {
+                                "--cotest-workspace"
+                            } else if interactive {
                                 "--cotest-interactive"
                             } else {
                                 "--cotest-playback"
@@ -1295,6 +1317,10 @@ async fn run_owned() -> Result<()> {
                                 "INKSON_ASSET_DIR",
                                 std::env::var_os("INKSON_ASSET_DIR").context("assets")?,
                             )
+                            .env(
+                                "SSL_CERT_FILE",
+                                station.tls_ca_path().context("station trust")?,
+                            )
                             .env("INKSON_CONFIG_PATH", profile.join("config.json"))
                             .env("APPDATA", &profile)
                             .env("LOCALAPPDATA", &profile)
@@ -1308,7 +1334,89 @@ async fn run_owned() -> Result<()> {
                             .spawn()?;
                     let mut events = BufReader::new(player.stdout.take().context("window output")?);
                     let input = player.stdin.as_mut().context("window input")?;
-                    if interactive {
+                    if workspace_login {
+                        let principal = deployment
+                            .controller
+                            .principal
+                            .as_ref()
+                            .context("founding device")?;
+                        write_frame(
+                            input,
+                            &(
+                                station.base_url().as_str(),
+                                &principal.did,
+                                &principal.device_id,
+                                &deployment.account,
+                                &retained,
+                            ),
+                        )?;
+                        input.write_all(&*zeroize::Zeroizing::new(
+                            principal.device_signing_key.to_bytes(),
+                        ))?;
+                        input.flush()?;
+                        eprintln!("Inkson waiting for regular login click");
+                        let authorize =
+                            reqwest::Url::parse(&receive(&mut events, "INKSON_AUTHORIZE=")?)?;
+                        let base = deployment.coauth.base_url();
+                        let ca = std::fs::read(station.tls_ca_path().context("issuer trust")?)?;
+                        let http = reqwest::Client::builder()
+                            .no_proxy()
+                            .cookie_store(true)
+                            .redirect(reqwest::redirect::Policy::none())
+                            .tls_backend_rustls()
+                            .tls_certs_only(reqwest::Certificate::from_pem_bundle(&ca)?)
+                            .timeout(std::time::Duration::from_secs(30))
+                            .build()?;
+                        let issuer = reqwest::Url::parse(base)?;
+                        ensure!(authorize.origin() == issuer.origin());
+                        let discovery: Value = http
+                            .get(issuer.join("/.well-known/openid-configuration")?)
+                            .send()
+                            .await?
+                            .error_for_status()?
+                            .json()
+                            .await?;
+                        let endpoint = reqwest::Url::parse(
+                            discovery["authorization_endpoint"]
+                                .as_str()
+                                .context("issuer authorize")?,
+                        )?;
+                        ensure!(authorize.path() == endpoint.path());
+                        let fields: std::collections::HashMap<_, _> =
+                            authorize.query_pairs().collect();
+                        ensure!(
+                            fields.get("client_id").map(|v| v.as_ref())
+                                == Some(deployment.oidc_client_id.as_str())
+                                && fields.get("code_challenge_method").map(|v| v.as_ref())
+                                    == Some("S256")
+                                && fields.get("redirect_uri").map(|v| v.as_ref())
+                                    == Some("http://127.0.0.1/auth/callback")
+                        );
+                        let redirect =
+                            cotest_test_support::provisioning::gate::approve_local_authorization(
+                                &http,
+                                base,
+                                &authorize,
+                                Some(("alice", "1amTester!")),
+                            )
+                            .await?;
+                        write_frame(input, &redirect)?;
+                        eprintln!("Coauth approved the native PKCE request");
+                        receive(&mut events, "INKSON_WORKSPACE_SESSION")?;
+                        eprintln!("Inkson normal login accepted the founding Device");
+                        ensure!(
+                            receive(&mut events, "INKSON_WORKSPACE_SELECTED=")?
+                                == commit.commit_id.as_str()
+                        );
+                        eprintln!("Workspace selected exact Ready from own Station");
+                        ensure!(
+                            receive(&mut events, "INKSON_WORKSPACE_AUDIO=")?
+                                == arkret_canonical::sha256_hex(&played)
+                        );
+                        eprintln!(
+                            "Workspace decoded original audio without controller playback bytes"
+                        );
+                    } else if interactive {
                         receive(&mut events, "INKSON_LOGIN_REQUEST")?;
                         active = crate::harness::heap_future(|| {
                             desktop_login(input, &mut events, &deployment)
@@ -1335,8 +1443,10 @@ async fn run_owned() -> Result<()> {
                         require_playback_current(&playback_session, &stream, selected).await?;
                         eprintln!("Inkson playback click authorized exact Blob");
                     }
-                    input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
-                    input.write_all(&played)?;
+                    if !workspace_login {
+                        input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
+                        input.write_all(&played)?;
+                    }
                     ensure!(
                         receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
                             == player.id()
@@ -1345,9 +1455,11 @@ async fn run_owned() -> Result<()> {
                     let position = receive(&mut events, "WINDOW_PLAYING ")?.parse::<u32>()?;
                     ensure!(position > 0);
                     eprintln!("Inkson window visible and waveOut position advanced to {position}");
-                    receive(&mut events, "INKSON_REFRESH_CURRENT")?;
-                    require_playback_current(&playback_session, &stream, selected).await?;
-                    player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
+                    if !workspace_login {
+                        receive(&mut events, "INKSON_REFRESH_CURRENT")?;
+                        require_playback_current(&playback_session, &stream, selected).await?;
+                        player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
+                    }
                     Some((player, events))
                 } else {
                     None
@@ -1362,7 +1474,7 @@ async fn run_owned() -> Result<()> {
                             ))
                             .json(&arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody {
                                 target_session_grant_id: None,
-                                target_device_id: None,
+                                target_device_id: workspace_login.then(||member.device.clone()),
                                 all_sessions: None,
                                 request_id: arkret_wire::RequestId::new_v7_at(arkret_canonical::Timestamp::now().as_millisecond() as u64),
                             }),
@@ -1378,7 +1490,9 @@ async fn run_owned() -> Result<()> {
                     rejected.status()
                 );
                 let mut window = window;
-                if let Some((_, events)) = window.as_mut() {
+                if let Some((_, events)) = window.as_mut()
+                    && !workspace_login
+                {
                     receive(events, "INKSON_REFRESH_CURRENT")?;
                 }
                 ensure!(
@@ -1389,16 +1503,27 @@ async fn run_owned() -> Result<()> {
                 );
                 if let Some((mut player, mut events)) = window {
                     let stop = std::time::Instant::now();
-                    player.stdin.as_mut().context("refresh")?.write_all(&[0])?;
-                    drop(player.stdin.take());
+                    if !workspace_login {
+                        player.stdin.as_mut().context("refresh")?.write_all(&[0])?;
+                        drop(player.stdin.take());
+                    }
                     receive(&mut events, "WINDOW_STOPPED_RESET_CLOSED")?;
                     let device_stopped = revoked_at.elapsed();
-                    ensure!(player.wait()?.success());
+                    if workspace_login {
+                        ensure!(device_stopped < std::time::Duration::from_secs(9));
+                        eprintln!(
+                            "Workspace revocation closed playback without controller stop signal"
+                        );
+                        player.kill()?;
+                        player.wait()?;
+                    } else {
+                        ensure!(player.wait()?.success());
+                    }
                     eprintln!(
                         "Coauth revoke response to Inkson device close {} ms",
                         device_stopped.as_millis()
                     );
-                    ensure!(stop.elapsed() < std::time::Duration::from_secs(2));
+                    ensure!(workspace_login || stop.elapsed() < std::time::Duration::from_secs(2));
                     eprintln!(
                         "Inkson waveOut reset, buffer released and window closed in {} ms",
                         stop.elapsed().as_millis()
@@ -1531,19 +1656,147 @@ async fn run_owned() -> Result<()> {
     Ok(())
 }
 
+// The test owns this disposable database. Hold one Realm authority row until both
+// writers have built candidates on the same head. Never change Station data.
+async fn race_ready(
+    database: &str,
+    member: &Member,
+    realm: &RealmId,
+    inbox: &std::path::Path,
+    event: &Event,
+    host: &str,
+) -> Result<arkret_wire::StreamCommit> {
+    let (start_tx, start_rx) = tokio::sync::oneshot::channel();
+    let (next_tx, next_rx) = tokio::sync::oneshot::channel();
+    let database = database.to_owned();
+    let realm_id = realm.to_string();
+    let host_id = host.to_owned();
+    let guard = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut pg = postgres::Client::connect(&database, postgres::NoTls)?;
+        let count = "SELECT count(*) FROM federation_signature_nonces WHERE source_service_id=$1";
+        let before: i64 = pg.query_one(count, &[&host_id])?.get(0);
+        let mut lock = pg.transaction()?;
+        lock.batch_execute(
+            "SET LOCAL lock_timeout='3s'; SET LOCAL idle_in_transaction_session_timeout='20s'",
+        )?;
+        lock.query_one(
+            "SELECT realm_id FROM realm_authorities WHERE realm_id=$1 FOR UPDATE",
+            &[&realm_id],
+        )?;
+        start_tx
+            .send(())
+            .map_err(|_| anyhow::anyhow!("writer closed"))?;
+        for (minimum, signal) in [(1, Some(next_tx)), (2, None)] {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let mut queued_since = None;
+            loop {
+                lock.simple_query("SELECT pg_stat_clear_snapshot()")?;
+                // Other background jobs also lock Realm rows. Count only this
+                // lock chain and wait for the authenticated host submission.
+                let waiting: i64 = lock
+                    .query_one(
+                        "WITH RECURSIVE blocked(pid) AS (
+                        SELECT pg_backend_pid()
+                        UNION
+                        SELECT a.pid FROM pg_stat_activity a JOIN blocked b
+                        ON b.pid=ANY(pg_blocking_pids(a.pid))
+                        WHERE a.datname=current_database() AND a.wait_event_type='Lock'
+                        AND a.state='active' AND a.query ILIKE '%realm_authorities%FOR UPDATE%'
+                    ) SELECT count(*)-1 FROM blocked",
+                        &[],
+                    )?
+                    .get(0);
+                let authenticated = minimum == 1
+                    || lock.query_one(count, &[&host_id])?.get::<_, i64>(0) == before + 1;
+                if waiting >= minimum && authenticated {
+                    // The authorization cut and the final write can issue
+                    // different SELECTs. Require a sustained queue, independent
+                    // of the selected columns and of transient background work.
+                    if queued_since
+                        .get_or_insert_with(std::time::Instant::now)
+                        .elapsed()
+                        >= std::time::Duration::from_millis(300)
+                    {
+                        break;
+                    }
+                } else {
+                    queued_since = None;
+                }
+                ensure!(
+                    std::time::Instant::now() < until,
+                    "writer {minimum} did not queue on authority"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if let Some(tx) = signal {
+                tx.send(()).map_err(|_| anyhow::anyhow!("Ready closed"))?;
+            }
+        }
+        eprintln!("Two actual Realm authority writers queued, releasing row lock");
+        lock.rollback()?;
+        Ok((before, database, host_id))
+    });
+    let owner = async {
+        start_rx.await?;
+        owner_event(
+            member,
+            realm,
+            EventKind::CallCreate,
+            json!({"initial_state":"ringing"}),
+        )
+        .await
+    };
+    let ready = async {
+        next_rx.await?;
+        forward_expected(inbox, event, true, None, true)
+            .await?
+            .context("retry not accepted")
+    };
+    let (locked, winner, accepted) = tokio::join!(guard, owner, ready);
+    let (before, db, source) = locked??;
+    let winner = winner?;
+    let accepted = accepted?;
+    ensure!(
+        winner.commit.stream_ref == accepted.stream_ref
+            && winner.commit.stream_position + 1 == accepted.stream_position
+            && accepted.event_ref == event.event_id
+    );
+    let after = tokio::task::spawn_blocking(move || -> Result<i64> {
+        let mut pg = postgres::Client::connect(&db, postgres::NoTls)?;
+        Ok(pg
+            .query_one(
+                "SELECT count(*) FROM federation_signature_nonces WHERE source_service_id=$1",
+                &[&source],
+            )?
+            .get(0))
+    })
+    .await??;
+    ensure!(
+        after == before + 2,
+        "expected two fresh host nonces, got {}",
+        after - before
+    );
+    eprintln!(
+        "Stream race verified, winner position {}, Ready position {}, two fresh nonces",
+        winner.commit.stream_position, accepted.stream_position
+    );
+    Ok(accepted)
+}
+
 async fn forward(
     inbox: &std::path::Path,
     event: &Event,
     expect_accept: bool,
 ) -> Result<Option<arkret_wire::StreamCommit>> {
-    forward_expected(inbox, event, expect_accept, false).await
+    forward_expected(inbox, event, expect_accept, None, false).await
 }
 
 async fn forward_expected(
     inbox: &std::path::Path,
     event: &Event,
     expect_accept: bool,
-    expired: bool,
+    expired: Option<(&str, &arkret_wire::StreamCommit)>,
+    require_retry: bool,
 ) -> Result<Option<arkret_wire::StreamCommit>> {
     use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
     let input = inbox.join("ready.json");
@@ -1561,12 +1814,63 @@ async fn forward_expected(
                 "host did not forward: {result}"
             );
             let status = result["status"].as_u64().context("missing status")?;
-            let answer = result["response"].clone();
-            if expired {
+            if require_retry {
+                let attempts = result["transient_attempts"]
+                    .as_array()
+                    .with_context(|| format!("missing transient attempts, final HTTP {status}"))?;
                 ensure!(
-                    status == 409 && answer["detail"] == "Capture finalization window closed",
-                    "late Ready did not reach the finalization guard, status {status}"
+                    attempts.len() == 1 && status == 200,
+                    "expected one retry, got {attempts:?} then {status}"
                 );
+                let first = &attempts[0];
+                ensure!(
+                    first["status"] == 503
+                        && first["code"] == "temporarily_unavailable"
+                        && first["stream_head_advanced"] == true
+                        && first["delay_ms"].as_u64().is_some_and(|m| m >= 100)
+                );
+                ensure!(first["body_sha256"].as_str().is_some_and(|v| v.len() == 64));
+                eprintln!(
+                    "Ready stream head advanced 503, original request SHA256 {}, delay {} ms, subsequent HTTP 200",
+                    first["body_sha256"], first["delay_ms"]
+                );
+            }
+            let answer = result["response"].clone();
+            if let Some((database, stop)) = expired {
+                let detail = answer["detail"].as_str().unwrap_or_default();
+                eprintln!(
+                    "Late first Ready HTTP {status} {detail}, previous attempts {}",
+                    result["transient_attempts"]
+                );
+                ensure!(status == 409);
+                if detail != "Capture finalization window closed" {
+                    ensure!(
+                        matches!(
+                            detail,
+                            "Capture result revision changed" | "capture result no longer pending"
+                        ),
+                        "unexpected late Ready error {detail}"
+                    );
+                    // The deadline worker can win the race. A stale revision is
+                    // evidence only with the governing timeout for this exact Stop.
+                    let database = database.to_owned();
+                    let stop = stop.clone();
+                    tokio::task::spawn_blocking(move || -> Result<()> {
+                        let mut pg=postgres::Client::connect(&database,postgres::NoTls)?;
+                        let row=pg.query_one("SELECT c.commit_json,e.envelope FROM stream_commits c
+                            JOIN canonical_events e ON e.pk=c.event_pk WHERE e.state='committed'
+                            AND e.envelope->'payload'->'recording_transition'->'timeout_basis'->>'stopped_state_commit_id'=$1",
+                            &[&stop.commit_id.to_string()])?;
+                        let close:arkret_wire::StreamCommit=serde_json::from_value(row.get(0))?;
+                        let terminal:Event=serde_json::from_value(row.get(1))?;
+                        ensure!(close.event_ref==terminal.event_id && close.stream_ref==stop.stream_ref
+                            && close.committed_at>=stop.committed_at+jiff::SignedDuration::from_secs(120)
+                            && terminal.kind==EventKind::CallState
+                            && terminal.payload["recording_transition"]["to"]=="failed");
+                        eprintln!("Verified governing timeout for the same Stop at position {}",close.stream_position);
+                        Ok(())
+                    }).await??;
+                }
             }
             if let Ok(PeerAuthoritySubmitResponseBody::AuthorityForward(outcome)) =
                 serde_json::from_value(answer.clone())
