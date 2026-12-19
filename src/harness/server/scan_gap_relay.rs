@@ -216,9 +216,22 @@ impl Relay {
         let target = self.upstream.join(path)?;
         // Match the production ingress budget for complete handoff material.
         let body = req.payload_with_max_size(16 * 1024 * 1024).await?.to_vec();
-        use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitRequestBody;
+        use arkret_models_collaboration::authority_commit::{
+            PeerAuthoritySubmitHttpBody, PeerAuthoritySubmitRequestBody,
+        };
         let peer_unit = (req.uri().path() == "/_arkret/peer/events")
-            .then(|| serde_json::from_slice::<PeerAuthoritySubmitRequestBody>(&body).ok())
+            .then(|| {
+                let key = req
+                    .headers()
+                    .get("idempotency-key")
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.parse().ok())
+                    .and_then(|uuid| arkret_wire::UuidV7::new(uuid).ok());
+                serde_json::from_slice::<PeerAuthoritySubmitHttpBody>(&body)
+                    .ok()?
+                    .into_submission(key)
+                    .ok()
+            })
             .flatten();
         if let Some(PeerAuthoritySubmitRequestBody::CommittedReplication(batch)) = &peer_unit {
             let mut fault = self.control.0.lock().unwrap();

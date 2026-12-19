@@ -310,16 +310,24 @@ pub(super) async fn run(
         Ok(db.query_one(
             "SELECT GREATEST(0, COALESCE(MAX(o.next_attempt_at), 0) - floor(extract(epoch FROM now()))::bigint)
              FROM federation_outbox o CROSS JOIN LATERAL jsonb_array_elements(o.payload_json::jsonb->'replications') r
-             WHERE o.peer_id=$1 AND o.state IN ('pending','pending_route') AND r->'source_commit'->>'realm_id'=$2
+             WHERE o.peer_id=$1 AND o.state IN ('pending','pending_route','leased') AND r->'source_commit'->'stream_ref'->>'realm_id'=$2
                AND (r->'source_commit'->>'stream_position')::bigint <= $3",
             &[&peer, &realm_id, &position],
         )?.get(0))
     }).await?;
     eprintln!("G's scheduled replication retry delay at H restart: {retry_delay}s");
     let timeout = std::time::Duration::from_secs(120 + u64::try_from(retry_delay)?);
-    let (_, ack) = welcome::wait_for_recipient_welcome_within(&target.client, &delivery, timeout)
-        .await
-        .context("cold recipient receives the original Welcome")?;
+    let queued =
+        welcome::wait_for_recipient_welcome_within(&target.client, &delivery, timeout).await;
+    if queued.is_err() {
+        let peer = h.station.service_id().to_string();
+        let realm = winner.require_realm_id()?.to_string();
+        let diagnostics: Value = query(g.station.owned_database_url().context("G database")?, move |db| {
+            Ok(db.query_one("SELECT COALESCE(jsonb_agg(jsonb_build_object('state',o.state,'status',o.last_http_status,'error_code',o.last_error_code,'attempts',o.attempts,'next_attempt_at',o.next_attempt_at,'position',r->'source_commit'->'stream_position') ORDER BY o.created_at),'[]'::jsonb) FROM federation_outbox o CROSS JOIN LATERAL jsonb_array_elements(o.payload_json::jsonb->'replications') r WHERE o.peer_id=$1 AND r->'source_commit'->'stream_ref'->>'realm_id'=$2", &[&peer,&realm])?.get(0))
+        }).await?;
+        eprintln!("G retained replication status: {diagnostics}");
+    }
+    let (_, ack) = queued.context("cold recipient receives the original Welcome")?;
     let accepted = accepted_full_view(&target.client, &event.event_id).await?;
     ensure!(accepted.commit == winner);
     let recovered = arkret::ArkretMlsIdentity::restore_from_private_state(
