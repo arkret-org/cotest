@@ -1033,7 +1033,8 @@ async fn submit_harness_pcr_genesis(
             .post(server.url("/_coland/account-authority/principal-genesis/admit"))
             .bearer_auth(HARNESS_INTERNAL_AUTHORITY_SECRET)
             .header("idempotency-key", request.idempotency_key.as_str())
-            .json(request),
+            .header("content-type", "application/json")
+            .body(canonical_json_bytes(request)?),
         StatusCode::OK,
     )
     .await?;
