@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import check_service_isolation as gate
+from scripts import check_service_isolation as gate
 
 
 class IsolationTests(unittest.TestCase):

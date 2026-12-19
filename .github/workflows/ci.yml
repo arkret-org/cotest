@@ -129,7 +129,7 @@ jobs:
       working-directory: cotest
       run: python -B -m unittest scripts.tests.test_run_native_rust_tests scripts.tests.test_publish_native_rust_evidence scripts.tests.test_run_native_operation_contracts
         scripts.tests.test_publish_native_operation_status scripts.tests.test_native_workspace_scope scripts.tests.test_native_workspace_execution
-        scripts.tests.test_run_native_workspace
+        scripts.tests.test_run_native_workspace scripts.tests.test_service_isolation
     - name: Native preparation tool handoff regressions
       working-directory: cotest
       shell: pwsh
