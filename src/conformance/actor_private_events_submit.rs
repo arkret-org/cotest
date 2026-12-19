@@ -611,7 +611,7 @@ struct Station {
     rejections: BTreeMap<RegisterKey, String>,
     pending_intents: BTreeMap<RegisterKey, PendingIntentRow>,
     account_data: BTreeMap<(String, String), (u64, Option<Value>)>,
-    read_cursors: BTreeMap<RegisterKey, (usize, ReadCursorMarker)>,
+    read_cursors: BTreeMap<RegisterKey, (usize, ReadCursorMarker, arkret_wire::EventId)>,
     private_transactions: u64,
     stream_commits: u64,
 }
@@ -773,7 +773,8 @@ impl Station {
                     .map_err(|_| ErrorCode::SchemaViolation)?
                     .ok_or(ErrorCode::CapabilityDenied)?;
                 let key = (owner_key, realm_id.as_str().to_owned(), scope);
-                let candidate = ReadCursorMarker {
+                let mut candidate = ReadCursorMarker {
+                    winner_sequence: 1,
                     realm_id: realm_id.clone(),
                     device_id: device.device_id,
                     read_scope: cursor.read_scope.clone(),
@@ -781,21 +782,30 @@ impl Station {
                     updated_at: event.created_at,
                 };
                 let winner = match self.read_cursors.get(&key) {
-                    Some((old_rank, current))
+                    Some((old_rank, current, old_id))
                         if (
                             *old_rank,
                             current.position.hlc.as_str(),
                             current.device_id.as_str(),
+                            old_id.as_str(),
                         ) >= (
                             rank,
                             candidate.position.hlc.as_str(),
                             candidate.device_id.as_str(),
+                            event.event_id.as_str(),
                         ) =>
                     {
                         current.clone()
                     }
                     _ => {
-                        self.read_cursors.insert(key, (rank, candidate.clone()));
+                        if let Some((_, old, _)) = self.read_cursors.get(&key) {
+                            candidate.winner_sequence = old
+                                .winner_sequence
+                                .checked_add(1)
+                                .ok_or(ErrorCode::TemporarilyUnavailable)?;
+                        }
+                        self.read_cursors
+                            .insert(key, (rank, candidate.clone(), event.event_id.clone()));
                         candidate
                     }
                 };

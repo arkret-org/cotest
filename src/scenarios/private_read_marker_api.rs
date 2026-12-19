@@ -100,7 +100,15 @@ async fn observe(
                         && device_message.content["position"] == json!(expected)
                     {
                         ensure!(
-                            device_message.content["schema"] == "ak.schema.read_cursor_update.v1",
+                            device_message.content["schema"] == "ak.schema.read_cursor_update.v1"
+                                && device_message.content["winner_sequence"]
+                                    .as_str()
+                                    .and_then(|value| value.parse::<u64>().ok())
+                                    .is_some_and(|n| n > 0)
+                                && device_message.content["actor_id"]
+                                    == json!(ActorId::account(
+                                        device_message.recipient_account_id.clone()
+                                    )),
                             "fanout restated the authored cursor as its update projection"
                         );
                         return Ok(());
