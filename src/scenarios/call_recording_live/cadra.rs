@@ -24,9 +24,19 @@ impl Document {
     }
 }
 
-// Interactive Inkson uses this process as the local browser and Device custodian.
+// Cotest owns the test login and Device. Inkson receives the actual browser callback.
 // A new cookie jar and a new DPoP holder prevent reuse of the onboarding session.
+fn write_frame(input: &mut impl Write, value: &impl serde::Serialize) -> Result<()> {
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(value)?);
+    input.write_all(&u32::try_from(bytes.len())?.to_le_bytes())?;
+    input.write_all(&bytes)?;
+    input.flush()?;
+    Ok(())
+}
+
 async fn desktop_login(
+    input: &mut std::process::ChildStdin,
+    events: &mut BufReader<std::process::ChildStdout>,
     deployment: &crate::scenarios::agent_runtime_live::coauth_session_evidence::ActualAgentDeployment,
 ) -> Result<crate::harness::TestActorClient> {
     use arkret_models_kernel::session_grants::SessionGrantResponseBody;
@@ -49,9 +59,25 @@ async fn desktop_login(
     provisioning::coauth_account::login(&http, base, "alice", "1amTester!")
         .await
         .map_err(|_| anyhow::anyhow!("local Coauth login failed"))?;
-    let authorization =
-        provisioning::authorize_with_current_account(&http, base, &deployment.oidc_client_id)
-            .await?;
+    let authorization = provisioning::gate::authorize_with_callback(
+        &http,
+        base,
+        &deployment.oidc_client_id,
+        |redirect, state| {
+            write_frame(input, &(redirect, state))?;
+            let mut line = String::new();
+            loop {
+                line.clear();
+                ensure!(events.read_line(&mut line)? > 0, "browser closed");
+                if line.trim() == "INKSON_CALLBACK_OK" {
+                    break;
+                }
+            }
+            eprintln!("Inkson system browser returned exact Coauth redirect");
+            Ok(())
+        },
+    )
+    .await?;
     let holder = FoundingDeviceKey::generate("inkson-replay")?;
     let handoff = provisioning::create_returning_account_handoff(
         &http,
@@ -1074,7 +1100,11 @@ async fn run_owned() -> Result<()> {
                     tokio::time::sleep(wait).await;
                 }
                 ensure!(arkret_canonical::Timestamp::now() >= limit);
-                ensure!(forward(&inbox, &event, false).await?.is_none());
+                ensure!(
+                    forward_expected(&inbox, &event, false, true)
+                        .await?
+                        .is_none()
+                );
                 ensure!(
                     member
                         .client
@@ -1280,15 +1310,20 @@ async fn run_owned() -> Result<()> {
                     let input = player.stdin.as_mut().context("window input")?;
                     if interactive {
                         receive(&mut events, "INKSON_LOGIN_REQUEST")?;
-                        active = crate::harness::heap_future(|| desktop_login(&deployment)).await?;
+                        active = crate::harness::heap_future(|| {
+                            desktop_login(input, &mut events, &deployment)
+                        })
+                        .await?;
                         playback_session = active
                             .sdk()
                             .own_station_result_client()?
                             .context("desktop session")?;
                         require_playback_current(&playback_session, &stream, selected).await?;
                         eprintln!("Inkson login verified fresh Coauth grant and Ready revision");
-                        input.write_all(&[1])?;
-                        receive(&mut events, "INKSON_PLAY_SELECTED")?;
+                        write_frame(input, &(&stream, selected))?;
+                        let selected_commit = receive(&mut events, "INKSON_PLAY_SELECTED=")?;
+                        ensure!(selected_commit == commit.commit_id.as_str());
+                        eprintln!("Inkson history row selected exact Ready commit");
                         let approved = active
                             .get(private_path.as_ref().unwrap())
                             .send()
@@ -1501,6 +1536,15 @@ async fn forward(
     event: &Event,
     expect_accept: bool,
 ) -> Result<Option<arkret_wire::StreamCommit>> {
+    forward_expected(inbox, event, expect_accept, false).await
+}
+
+async fn forward_expected(
+    inbox: &std::path::Path,
+    event: &Event,
+    expect_accept: bool,
+    expired: bool,
+) -> Result<Option<arkret_wire::StreamCommit>> {
     use arkret_models_collaboration::authority_commit::PeerAuthoritySubmitResponseBody;
     let input = inbox.join("ready.json");
     let output = inbox.join("result.json");
@@ -1518,6 +1562,12 @@ async fn forward(
             );
             let status = result["status"].as_u64().context("missing status")?;
             let answer = result["response"].clone();
+            if expired {
+                ensure!(
+                    status == 409 && answer["detail"] == "Capture finalization window closed",
+                    "late Ready did not reach the finalization guard, status {status}"
+                );
+            }
             if let Ok(PeerAuthoritySubmitResponseBody::AuthorityForward(outcome)) =
                 serde_json::from_value(answer.clone())
             {
