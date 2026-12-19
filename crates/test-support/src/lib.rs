@@ -1,11 +1,8 @@
 //! Shared test support for Cotest, on a build edge that excludes the UI and
 //! server implementation crates.
 //!
-//! Today this crate exists to give `cotest-wire` a package whose dependency
-//! graph is SDK-only; the binary itself is self-contained and imports nothing
-//! from here. The canonical provisioning module described in
-//! `arkret-work/tasks/impl-active/2026-09-06-1725-…` lands here next, at which point
-//! this file stops being empty.
+//! This crate owns the canonical provisioning support and the package boundary
+//! for `cotest-wire`.
 //!
 //! What must stay true as it grows: the dependency direction is
 //! `cotest` / test tooling -> `cotest-test-support` -> Garth / SDK. This crate

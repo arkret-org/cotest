@@ -1,7 +1,7 @@
-# `arkret-work/docs/flows` 与 joint-e2e 覆盖矩阵
+# `cowork/docs/flows` 与 joint-e2e 覆盖矩阵
 
 > evaluated_at：2026-08-30
-> 审计范围：`arkret-work/docs/flows` 的 12 篇流程/模型文档、60 个 Mermaid 图，以及 cotest Playwright 与 Rust conformance/scenario 入口。
+> 审计范围：`cowork/docs/flows` 的 12 篇流程/模型文档、60 个 Mermaid 图，以及 cotest Playwright 与 Rust conformance/scenario 入口。
 > “joint smoke”专指 `scripts/run-server-conformance.ps1 -Profile joint`：启动 Coland、Inkson、Coauth，以 `joint-inkson` project 运行 `@fully-implemented` 用例。
 > “full/分层”表示证据存在于完整 Playwright、双 Coland 或 Rust conformance/scenario 中，不等于标准 joint smoke 会执行。
 
@@ -87,7 +87,7 @@ Recovery参考模型统一由`security_transaction_resilience.rs`执行冻结先
 - `scripts/tests/identity-ci-selection.tests.ps1`：通过；并固定 Recovery Key restore、Realm profile matrix 与 cross-member encrypted kanban 的 smoke/required-scenario 选择合同，同时覆盖 Windows 路径、`.spec.ts` 后缀、缺场景、零选择与 runtime skip。
 - `npx playwright test --list --project joint-inkson --grep <两条关键标题>`：通过，明确选择 `encryption/key-backup` A3 与 `identity/recovery-key-to-encrypted-realm`，共 2 个文件 2 条测试；这同时验证两个 spec 已进入默认 conformance project，而不只是全量 `chrome` project 可发现。
 - 流程库复核：12 篇流程/模型文档加 README、60 个 Mermaid block 的 fence/type 均有效；本地 Markdown 失效链接为 0，图文引用的 `/_arkret/*` 路径均能在 current operation registry 中解析，旧 `recipient_service_id` 与未登记 Agent grant 端点均已移除。
-- `git diff --check`：`cotest` 与 `arkret-work` 均通过。
+- `git diff --check`：`cotest` 与 `cowork` 均通过。
 - live-product 定向运行：**未启动服务**。runner 完成 Coland、Coauth、Inkson、`cotest-wire` freshness rebuild，Docker daemon 与 Playwright 1.60.0 均通过预检；随后因本机未安装 Caddy，且当前用户无权临时写入 `C:\Windows\System32\drivers\etc\hosts`，Joint TLS topology preflight 硬失败。该结果只能记为环境阻塞，不能记成新增 E2E 通过或失败。
 
 ## 后续补测优先级

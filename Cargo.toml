@@ -290,9 +290,6 @@ http-body-util = { workspace = true }
 hyper-util = { workspace = true }
 hkdf = { workspace = true }
 hmac = { workspace = true }
-hpke-rs = { workspace = true }
-hpke-rs-crypto = { workspace = true }
-hpke-rs-rust-crypto = { workspace = true }
 jsonschema = { workspace = true, default-features = false, features = ["resolve-file"] }
 p256 = { workspace = true }
 postgres = { workspace = true }

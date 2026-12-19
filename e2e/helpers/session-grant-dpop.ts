@@ -1,7 +1,6 @@
 // Session-grant + DPoP (RFC 9449) helpers for the ②(A+②) authentication model.
 //
-// Contract: arkret/spec/v1/zh/sync/api-conventions.md section 3.3 and
-// arkret-work/tasks/_auth_todos.md (session-grant + DPoP route).
+// Contract: arkret/spec/v1/zh/sync/api-conventions.md section 3.3.
 //
 // Under ②, the Station (coland) does not mint a second local
 // credential. A client accesses `/_arkret/self/*` by presenting
