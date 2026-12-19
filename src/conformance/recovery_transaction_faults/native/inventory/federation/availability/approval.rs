@@ -158,7 +158,7 @@ pub(super) async fn run(
     let (status, problem) = post(origin, &bare).await?;
     ensure!(
         relay.release_mls_result().1 > probes,
-        "C did not probe G for the missing result"
+        "C did not probe G for the missing result: {status}, problem={problem}"
     );
     ensure!(
         status.as_u16() == arkret_wire::ErrorCode::ClaimRequired.http_status()
@@ -198,7 +198,7 @@ pub(super) async fn run(
     let (accepted, body) = post(origin, &supplemented).await?;
     ensure!(
         relay.release_mls_result().1 > probes,
-        "C did not probe G for its accepted outcome"
+        "C did not probe G for its accepted outcome: {accepted}, body={body}"
     );
     ensure!(
         accepted.is_success() && body["commit"]["event_id"] == event.event_id.as_str(),

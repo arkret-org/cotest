@@ -290,6 +290,15 @@ async fn reserve_for(
             ));
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         };
+        if rejected.status.as_u16() == 503 {
+            let database = origin.owned_database_url().context("C native database")?;
+            let realm = base.effective_scope.require_realm_id()?.to_string();
+            let selectors = query(database, move |db| {
+                Ok(db.query("SELECT selector->>'kind', count(*) FROM replica_authorization_rows WHERE realm_id=$1 GROUP BY 1 ORDER BY 1", &[&realm])?
+                    .into_iter().map(|row|(row.get::<_,String>(0),row.get::<_,i64>(1))).collect::<Vec<_>>())
+            }).await?;
+            eprintln!("C held authorization row kinds after bounded retry: {selectors:?}");
+        }
         ensure!(
             rejected.status.as_u16() == 409
                 && rejected.json()?["type"] == "https://arkret.org/problems/failed_precondition",

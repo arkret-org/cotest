@@ -261,6 +261,7 @@ fn tag(
     ))
 }
 
+#[derive(Clone, Copy)]
 struct Domain<'a> {
     reference: &'a EventId,
     target: &'a EventId,
@@ -428,8 +429,12 @@ async fn domain_case() -> Result<()> {
     // Freeze a genuinely self-consistent Q0/epoch0/root0 body while Q0 is
     // current. Opening it now proves the old ciphertext is valid, without
     // submitting it or reserving its nonce domain on the Station.
+    let pending_domain = Domain {
+        at: second_domain.at + jiff::SignedDuration::from_millis(1),
+        ..second_domain
+    };
     let old_pending =
-        heap_future(|| seal(&member, &mut group, &second_domain, EventKind::ReactionAdd)).await?;
+        heap_future(|| seal(&member, &mut group, &pending_domain, EventKind::ReactionAdd)).await?;
     let old_envelope: EncryptedEnvelope =
         serde_json::from_value(old_pending.payload["encrypted_payload"].clone())?;
     ensure!(
@@ -529,8 +534,19 @@ async fn domain_case() -> Result<()> {
         );
     }
     // Repeating one domain updates only its own source; the old domains survive.
-    let repeated =
-        heap_future(|| seal(&member, &mut group, &domain, EventKind::ReactionAdd)).await?;
+    let repeated_domain = Domain {
+        at: domain.at + jiff::SignedDuration::from_millis(1),
+        ..domain
+    };
+    let repeated = heap_future(|| {
+        seal(
+            &member,
+            &mut group,
+            &repeated_domain,
+            EventKind::ReactionAdd,
+        )
+    })
+    .await?;
     let repeated = submit(&member, &repeated).await?;
     let set = reactions(&snapshot(&member, &realm).await?, &target)?;
     ensure!(
@@ -556,10 +572,13 @@ async fn domain_case() -> Result<()> {
     // Reusing an accepted salt would test the nonce-domain fence instead of
     // the public key/target equality being tested here.
     let mut baselines = Vec::new();
-    for _ in 0..2 {
-        baselines.push(
-            heap_future(|| seal(&member, &mut group, &domain, EventKind::ReactionAdd)).await?,
-        );
+    for offset in 2..4 {
+        let fresh = Domain {
+            at: domain.at + jiff::SignedDuration::from_millis(offset),
+            ..domain
+        };
+        baselines
+            .push(heap_future(|| seal(&member, &mut group, &fresh, EventKind::ReactionAdd)).await?);
     }
     let mut salts = std::collections::BTreeSet::new();
     for baseline in &baselines {
