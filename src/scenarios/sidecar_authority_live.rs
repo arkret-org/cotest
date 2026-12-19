@@ -271,10 +271,10 @@ async fn run_with_options(
         .parse()?;
     let request = controller
         .client
-        .sidecar_unit(&realm, &strand, "sidecar-live-0001")
+        .sidecar_unit(&realm, "sidecar-live-0001")
         .await?;
     let create = request.create_event.clone();
-    let attach = request.main_strand_event.clone();
+    let main = request.main_strand_event.clone();
     let sidecar_id = arkret_wire::RealmId::from_event_id(&create.event_id);
     let accepted = controller
         .client
@@ -287,6 +287,7 @@ async fn run_with_options(
         SidecarEnsureResponseBody::Committed { .. }
     ));
     let view = controller.client.sdk().sidecar_get(&sidecar_id).await?;
+    ensure!(view.main_strand_id == arkret_wire::StrandId::from_event_id(&main.event_id));
     ensure!(
         view.participant_authority
             .desired_agents
@@ -377,7 +378,7 @@ async fn run_with_options(
             .committed_events
             .iter()
             .all(|row| row.commit().event_ref != create.event_id
-                && row.commit().event_ref != attach.event_id),
+                && row.commit().event_ref != main.event_id),
         "source project stream disclosed a private creation or context association"
     );
     for direction in [
@@ -395,7 +396,7 @@ async fn run_with_options(
             outcome.committed_events.len() == 2 && !outcome.truncated,
             "private ensure commits"
         );
-        for (position, expected) in [(0, &create), (1, &attach)] {
+        for (position, expected) in [(0, &create), (1, &main)] {
             let row = outcome
                 .committed_events
                 .iter()
@@ -591,7 +592,7 @@ async fn run_with_options(
     if let Some(agent) = &agent {
         let pending = PendingAgentDisclosure {
             create: &create,
-            attach: &attach,
+            source_strand: &strand,
             material: &material,
         };
         let (accepted, mut agent_group) = private_reply::join_agent_with_observer(
@@ -673,7 +674,7 @@ async fn verify_desired_agent_without_add(
 
 struct PendingAgentDisclosure<'a> {
     create: &'a arkret_wire::Event,
-    attach: &'a arkret_wire::Event,
+    source_strand: &'a arkret_wire::StrandId,
     material: &'a arkret_models_kernel::mls_group_state_material::MlsMemberGroupStateMaterialReadRequestBody,
 }
 
@@ -714,8 +715,8 @@ impl private_reply::JoinObserver for PendingAgentDisclosure<'_> {
                 view.sidecar.source_realm_id.as_str(),
                 EventKind::SidecarContextAttach.as_str(),
                 canonical(json!({
-                "source_context_ref":self.attach.payload["source_context_ref"],
-                "version":2,"predecessor_event_id":self.attach.event_id}))?,
+                "source_context_ref":{"kind":"strand","strand_id":self.source_strand},
+                "version":1}))?,
             )
             .await?;
         private.scope_ref = accepted.event.scope_ref.clone();

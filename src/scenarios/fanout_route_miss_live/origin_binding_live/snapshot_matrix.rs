@@ -43,7 +43,7 @@ async fn private_sidecar(
     realm: &RealmId,
 ) -> Result<StreamRef> {
     let strand = client.default_strand_id(realm.as_str())?.parse()?;
-    let (_, sidecar_id) = crate::scenarios::agent_runtime_live::ensure_controller_sidecar(
+    let (_, sidecar_id, _) = crate::scenarios::agent_runtime_live::ensure_controller_sidecar(
         client, account, realm, &strand,
     )
     .await?;

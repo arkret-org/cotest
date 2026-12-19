@@ -207,7 +207,7 @@ async fn old_sidecar(
     project: &RealmId,
     strand: &arkret_wire::StrandId,
 ) -> Result<CommittedEventFullView> {
-    let (_, accepted) =
+    let (_, accepted, _) =
         ensure_controller_sidecar(&member.client, &member.account, project, strand).await?;
     let view = member.client.sdk().sidecar_get(&accepted).await?;
     ensure!(

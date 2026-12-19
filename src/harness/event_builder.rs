@@ -722,7 +722,7 @@ pub fn event_envelope_with_signing_seed_and_verification_method(
 }
 
 /// Use a monotonic fixture clock to keep independently authored content IDs distinct.
-fn harness_event_created_at() -> Timestamp {
+pub(super) fn harness_event_created_at() -> Timestamp {
     static CLOCK: std::sync::LazyLock<arkret_test_kit::FixtureClock> =
         std::sync::LazyLock::new(|| Box::new(arkret_test_kit::monotonic_floor_clock()));
     CLOCK()

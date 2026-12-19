@@ -585,14 +585,15 @@ pub async fn run_agent_act_on_behalf_boundary() -> Result<()> {
     controller.set_agent_participation(&restored).await?;
     let before_sidecar = acceptance_rows_with_agent_stores(database, true).await?;
     let illegal_sidecar = runtime
-        .sidecar_unit(&realm, &strand, &unique_uuid7().to_string())
+        .sidecar_unit(&realm, &unique_uuid7().to_string())
         .await?;
     let path = arkret_wire::ServiceOperationId::SelfSidecarCommandEnsureV1
         .descriptor()
         .http_path;
     let refused = controller
         .post(path)
-        .canonical_json(&illegal_sidecar)?
+        .header("Idempotency-Key", illegal_sidecar.idempotency_key.as_str())
+        .canonical_json(&illegal_sidecar.http_body())?
         .send()
         .await?;
     let status = refused.status();

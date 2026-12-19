@@ -620,7 +620,7 @@ pub(super) async fn verify(
             .as_str()
             .context("other Strand")?,
     )?;
-    let (other, _) =
+    let (other, ..) =
         ensure_controller_sidecar(owner, &controller.account, &project_id, &context).await?;
     let sibling = owner
         .sdk()

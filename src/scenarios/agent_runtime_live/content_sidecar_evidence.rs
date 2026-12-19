@@ -227,7 +227,7 @@ async fn other_controller_content(
         key: principal.device_signing_key.clone(),
         authorize_event_id: principal.founding_authorize_event_id.clone(),
     };
-    let (_, sidecar) = ensure_controller_sidecar(&client, &account, &realm, &strand).await?;
+    let (_, sidecar, _) = ensure_controller_sidecar(&client, &account, &realm, &strand).await?;
     let source_realm = realm;
     let realm = &source_realm;
     let view = client.sdk().sidecar_get(&sidecar).await?;
@@ -313,7 +313,8 @@ async fn other_controller_content(
         .await?;
     arkret::install_verified_mls_self_roster_bindings(&mut group, &[page], &request, &material)
         .map_err(anyhow::Error::msg)?;
-    let (target, _) = controller_message(&controller, &mut group, &state, strand).await?;
+    let (target, _) =
+        controller_message(&controller, &mut group, &state, &view.main_strand_id).await?;
     let (grant, _) = deployment
         .controller
         .grant_realm_actions_to(realm.as_str(), agent.agent_did.as_str(), &["ak.event.read"])
@@ -377,11 +378,7 @@ async fn other_controller_content(
         }
     ));
     let fresh = client
-        .sidecar_unit(
-            &source_realm,
-            &strand,
-            &format!("departed-{}", unique_uuid7()),
-        )
+        .sidecar_unit(&source_realm, &format!("departed-{}", unique_uuid7()))
         .await?;
     let result = client
         .sdk()
@@ -512,7 +509,8 @@ async fn advance_epoch_material(
             },
         );
     let (status, result) =
-        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller.client, &submission).await?;
+        crate::scenarios::mls_lifecycle_live::post_self_submission(&controller.client, &submission)
+            .await?;
     ensure!(
         status == StatusCode::OK,
         "Sidecar real future Update refused: {status} {result}"
@@ -854,7 +852,8 @@ impl JoinObserver for PendingPayload<'_> {
             );
             crate::harness::expect_api_error(
                 crate::scenarios::mls_lifecycle_live::self_submission_request(
-                    &controller.client, &SelfAuthoritySubmitRequestBody::MlsCommit(invalid),
+                    &controller.client,
+                    &SelfAuthoritySubmitRequestBody::MlsCommit(invalid),
                 )?,
                 status,
                 code,
@@ -1857,9 +1856,9 @@ pub(crate) async fn ensure_controller_sidecar(
     account: &AccountId,
     source_realm: &RealmId,
     strand: &arkret_wire::StrandId,
-) -> Result<(SidecarEnsureJournalEntry, arkret_wire::RealmId)> {
+) -> Result<(SidecarEnsureJournalEntry, arkret_wire::RealmId, Event)> {
     let request = client
-        .sidecar_unit(source_realm, strand, &format!("sidecar-{}", unique_uuid7()))
+        .sidecar_unit(source_realm, &format!("sidecar-{}", unique_uuid7()))
         .await?;
     ensure!(request.create_event.actor_id.as_account_id() == Some(account));
     let verified = client.verify_publication(request.clone())?;
@@ -1899,7 +1898,27 @@ pub(crate) async fn ensure_controller_sidecar(
         SidecarEnsureResponseBody::Committed { .. }
     ));
     let id = arkret_wire::RealmId::from_event_id(&request.create_event.event_id);
-    Ok((request, id))
+    let attach = crate::harness::event_envelope_for_device(
+        &client.actor,
+        &client.device_id,
+        &account.station_id,
+        id.as_str(),
+        arkret_wire::EventKind::SidecarContextAttach.as_str(),
+        json!({"source_context_ref":{"kind":"strand","strand_id":strand},"version":1}),
+    );
+    let committed = crate::scenarios::human_device_producer_live::submit_and_expect_commit(
+        client,
+        account,
+        &client.device_id,
+        &attach,
+    )
+    .await?;
+    ensure!(
+        committed.stream_ref == request.main_strand_event.stream_ref()?
+            && committed.stream_position == 2
+            && committed.event_ref == attach.event_id
+    );
+    Ok((request, id, attach))
 }
 
 async fn keep_project_view_active(client: &TestActorClient, source_realm: &RealmId) -> Result<()> {
@@ -1916,11 +1935,16 @@ async fn keep_project_view_active(client: &TestActorClient, source_realm: &Realm
             Some(filter.clone()),
             false,
         )
-        .await {
+        .await
+        {
             Ok(frames) => frames,
-            Err(error) if error.downcast_ref::<arkret_http_client::Error>().is_some_and(|error| {
-                error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
-            }) => {
+            Err(error)
+                if error
+                    .downcast_ref::<arkret_http_client::Error>()
+                    .is_some_and(|error| {
+                        error.error_code() == Some(arkret_wire::ErrorCode::TemporarilyUnavailable)
+                    }) =>
+            {
                 // This view is used for freshness only, not a durable consumer
                 // cursor. A cold cut can be requested again after coverage returns.
                 after = None;
@@ -2165,11 +2189,11 @@ async fn exercise_sidecar(
         .await;
     }
     let source_realm = realm.clone();
-    let (request, sidecar) =
+    let (request, sidecar, attachment) =
         ensure_controller_sidecar(client, &deployment.account, &source_realm, &strand).await?;
     let unit = &request;
     let create = unit.create_event.clone();
-    let attach_id = unit.main_strand_event.event_id.clone();
+    let main = arkret_wire::StrandId::from_event_id(&unit.main_strand_event.event_id);
     if governor.is_some() {
         let replay = client
             .sdk()
@@ -2210,6 +2234,7 @@ async fn exercise_sidecar(
     let view = client.sdk().sidecar_get(&sidecar).await?;
     ensure!(
         view.sidecar.id == sidecar
+            && view.main_strand_id == main
             && view.sidecar.source_realm_id == source_realm
             && view.sidecar.controller_account_id == deployment.account
     );
@@ -2329,7 +2354,7 @@ async fn exercise_sidecar(
                 agent,
                 group,
                 (genesis, enroll),
-                strand,
+                main,
                 actions,
             )
         })
@@ -2349,7 +2374,7 @@ async fn exercise_sidecar(
             "[home-sidecar] first create, KeyPackage claim, Add, Welcome and consume accepted with G offline"
         );
         let (message, plaintext) =
-            controller_message(&controller, &mut group, &state, &strand).await?;
+            controller_message(&controller, &mut group, &state, &main).await?;
         let from_home = agent
             .runtime
             .sdk()
@@ -2383,7 +2408,7 @@ async fn exercise_sidecar(
             &agent,
             &mut receiver,
             &state,
-            &strand,
+            &main,
             from_home.reducer_input().context("private question")?,
             basis,
         )
@@ -2441,7 +2466,12 @@ async fn exercise_sidecar(
         );
         let restored = second.sdk().sidecar_get(&sidecar).await?;
         ensure!(restored.sidecar == view.sidecar);
-        let held_attach = second.sdk().committed_event_get(&attach_id).await?;
+        ensure!(restored.main_strand_id == main);
+        let held_attach = second
+            .sdk()
+            .committed_event_get(&attachment.event_id)
+            .await?;
+        ensure!(held_attach.reducer_input() == Some(&attachment));
         ensure!(held_attach.reducer_input().is_some_and(
             |e| e.payload["source_context_ref"] == json!({"kind":"strand","strand_id":strand})
         ));
@@ -2480,7 +2510,7 @@ async fn exercise_sidecar(
     }
     let observer = PendingPayload {
         read: &read,
-        strand: &strand,
+        strand: &main,
         deployment: &deployment,
         actions: &actions,
         genesis: &genesis,
@@ -2505,7 +2535,7 @@ async fn exercise_sidecar(
                 &mut group,
                 history_window::AcceptedHistory {
                     add: &first.state,
-                    strand: &strand,
+                    strand: &main,
                     enrollment: &enroll,
                 },
                 Some((&agent, &first)),
@@ -2564,7 +2594,7 @@ async fn exercise_sidecar(
                 &mut group,
                 history_window::AcceptedHistory {
                     add: &state,
-                    strand: &strand,
+                    strand: &main,
                     enrollment: &enroll,
                 },
                 None,
@@ -2613,7 +2643,7 @@ async fn exercise_sidecar(
         );
         return Ok(());
     }
-    let (message, plaintext) = controller_message(&controller, &mut group, &state, &strand).await?;
+    let (message, plaintext) = controller_message(&controller, &mut group, &state, &main).await?;
     let received = fresh_read
         .sdk()
         .committed_event_get(&message.event_id)
@@ -2671,7 +2701,7 @@ async fn exercise_sidecar(
         &agent,
         &mut agent_group,
         &state,
-        &strand,
+        &main,
         question
             .reducer_input()
             .context("effective Agent question")?,
@@ -2711,7 +2741,7 @@ async fn exercise_sidecar(
     )
     .await?;
     let (future_message, future_plaintext) =
-        controller_message(&controller, &mut group, &future_state, &strand).await?;
+        controller_message(&controller, &mut group, &future_state, &main).await?;
     ensure!(
         fresh_read
             .sdk()
@@ -2855,7 +2885,7 @@ async fn exercise_sidecar(
         &agent,
         &mut agent_group,
         &future_state,
-        &strand,
+        &main,
         question
             .reducer_input()
             .context("queued private question")?,

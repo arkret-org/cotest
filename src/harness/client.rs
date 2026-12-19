@@ -1151,28 +1151,16 @@ impl TestActorClient {
     pub async fn sidecar_unit(
         &self,
         realm: &arkret_wire::RealmId,
-        _strand: &arkret_wire::StrandId,
         key: &str,
     ) -> Result<arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry> {
-        use arkret_wire::{EventKind, ScopeRef};
-        let (seed, _) = event_signing_identity_for_device(&self.actor, &self.device_id);
-        let sign = |kind: EventKind, scope, payload, refs| -> Result<Event> {
-            let mut event = event_envelope_for_device(
-                &self.actor,
-                &self.device_id,
-                &DidCoreId::new(self.service_id.clone())?,
-                realm.as_str(),
-                kind.as_str(),
-                payload,
-            );
-            event.scope_ref = scope;
-            event.semantic_refs = refs;
-            refresh_typed_event_proof_with_signing_seed(&mut event, seed)?;
-            Ok(event)
-        };
-        let create_event = sign(
-            EventKind::RealmCreate,
-            ScopeRef::RealmGenesis,
+        use arkret_wire::EventKind;
+        let station = DidCoreId::new(self.service_id.clone())?;
+        let create_event = event_envelope_for_device(
+            &self.actor,
+            &self.device_id,
+            &station,
+            realm.as_str(),
+            EventKind::RealmCreate.as_str(),
             json!({"object":{
                 "schema":"ak.schema.realm_genesis.v1","purpose":"sidecar",
                 "genesis_salt":arkret::GenesisSalt::generate()?,
@@ -1183,17 +1171,33 @@ impl TestActorClient {
                 "source_realm_id":realm,"encryption_mode":"mls_required",
                 "initial_encryption_backup_policy":"ak.encryption_backup.epoch_content_roots.v1"
             }}),
-            vec![],
-        )?;
+        );
         let realm_id = arkret_wire::RealmId::from_event_id(&create_event.event_id);
-        let main_strand_event = sign(
-            EventKind::StrandCreate,
-            ScopeRef::Realm {
-                realm_id: realm_id.clone(),
-            },
-            json!({"object":Strand::new_create(realm_id,"Main",create_event.actor_id.clone())}),
-            vec![],
+        let at = super::event_builder::harness_event_created_at();
+        let main = arkret_models_collaboration::sidecar_operations::main_strand(
+            realm_id.clone(),
+            create_event.actor_id.clone(),
+            at,
+        );
+        let event = arkret_wire::test_support::raw_event_for_actor_at(
+            EventKind::StrandCreate.as_str(),
+            arkret_wire::ScopeRef::Realm { realm_id },
+            create_event.actor_id.clone(),
+            json!({"object":main}),
+            at,
         )?;
+        let (seed, method) = event_signing_identity_for_device(&self.actor, &self.device_id);
+        let signer = arkret_test_kit::seeded_signer_for_seed(
+            seed,
+            arkret_wire::Did::new(self.actor.clone())?,
+            method,
+        );
+        let main_strand_event = arkret_test_kit::sign_verifiable_event(
+            event,
+            &signer,
+            arkret_canonical::DigestSuite::Sha256,
+        )?
+        .expect_verifiable();
         let request = arkret_models_collaboration::sidecar_operations::SidecarEnsureJournalEntry {
             create_event,
             main_strand_event,
