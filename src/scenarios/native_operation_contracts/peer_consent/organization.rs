@@ -36,12 +36,7 @@ impl Organization {
             .expect("verified Org full Account")
     }
     pub fn realm(&self) -> &RealmId {
-        self.request
-            .event_submission
-            .event
-            .scope_ref
-            .require_realm_id()
-            .expect("organization Realm")
+        &self.bundle.realm_id
     }
 }
 

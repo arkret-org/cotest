@@ -137,7 +137,7 @@ def source_errors(root, sources):
                     errors.append("foreign source/file inclusion: " + relative)
     transport = root / "arkret-rust-sdk/crates/deployment-contracts"
     if transport.exists():
-        allowed = {"arkret-canonical", "arkret-identifiers", "arkret-models-collaboration",
+        allowed = {"arkret-canonical", "arkret-identifiers", "arkret-models-kernel",
                    "arkret-wire", "chrono", "salvo-oapi", "serde", "url"}
         manifest = transport / "Cargo.toml"
         key = manifest.relative_to(root).as_posix()

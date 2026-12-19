@@ -494,7 +494,8 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
             let (client, control, _, server) = client(vec![])?;
             *control.lock().unwrap() = None;
             let realm = serde_json::from_value(fixture["request_context"]["realm_id"].clone())?;
-            ensure!(client.snapshot_head(&realm).await.is_err());
+            let stream = arkret_wire::StreamRef::Realm { realm_id: realm };
+            ensure!(client.snapshot_head(&stream).await.is_err());
             server.join().unwrap()?;
             return Ok("unavailable");
         }
@@ -678,12 +679,10 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
             prior = Some(current);
             if name != "old_tenure_as_current" {
                 let head = snapshot["visible_stream_heads"][0].clone();
-                snapshot["purpose"] = json!("stream_history");
+                snapshot["snapshot_kind"] = json!("stream_history");
                 snapshot["history_basis"] = json!({
                     "account_id": fixture["request_context"]["account_id"],
                     "stream_ref": head["stream_ref"],
-                    "anchor_position": head["stream_position"],
-                    "anchor_commit_id": head["commit_id"],
                     "accepted_dependency_refs": []
                 });
                 sign_snapshot(&mut snapshot)?;
@@ -733,7 +732,10 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
     // Malformed closed values must reach their real serde/source validators;
     // they cannot be re-signed as a different typed shape by this harness.
     if resign {
-        if serde_json::from_value::<RealmStateSnapshot>(snapshot.clone()).is_err() {
+        let Ok(candidate) = serde_json::from_value::<RealmStateSnapshot>(snapshot.clone()) else {
+            return Ok("reject");
+        };
+        if candidate.validate_purpose().is_err() {
             return Ok("reject");
         }
         sign_snapshot(&mut snapshot)?;

@@ -27,9 +27,7 @@ use arkret::{ParticipantBindingContext, participant_binding_signing_input};
 use arkret_models_collaboration::events_payloads::call::ParticipantBinding;
 use arkret_wire::{ExporterLabelId, MEDIA_TOKEN_TTL_MAX_SECS};
 use ed25519_dalek::{Signer, SigningKey, Verifier};
-use hkdf::Hkdf;
 use serde_json::{Value, json};
-use sha2::Sha256;
 
 /// Vector id pins. Hard-fails any future rename of the canonical
 /// `ak.vector.media_binding.*.v1` registry entries.
@@ -263,12 +261,16 @@ pub fn run_token_exchange_minimal_vector() -> Result<()> {
         .err()
         .ok_or_else(|| anyhow!("negative TTL must be rejected"))?;
 
-    // Required minimum fields of a token-exchange request payload.
-    let required_fields = ["realm_id", "call_id", "actor_id", "device_id", "focus_id"];
-    for f in required_fields {
-        if f.is_empty() {
-            bail!("token-exchange request field name corrupted");
-        }
+    let token = serde_json::to_value(participant_binding_test_material()?)?;
+    for f in ["scope_ref", "call_id", "actor_id", "endpoint", "focus_id"] {
+        let mut missing = token.clone();
+        missing.as_object_mut().unwrap().remove(f);
+        anyhow::ensure!(
+            serde_json::from_value::<
+                arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody,
+            >(missing)
+            .is_err()
+        );
     }
     Ok(())
 }
@@ -320,6 +322,8 @@ pub fn run_participant_binding_required_vector() -> Result<()> {
         "subject_binding_digest",
         "scheme",
         "issued_at",
+        "scope_ref",
+        "endpoint",
         "realm_id",
         "call_id",
         "focus_id",
@@ -345,19 +349,38 @@ fn participant_binding_test_material()
     let issuer = SigningKey::from_bytes(&[11; 32]);
     let mut outcome: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody =
         serde_json::from_value(json!({
-            "realm_id": "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1",
             "call_id": "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz",
-            "actor_id": {"kind":"account", "account_id": {
-                "principal_id":"ak:did_core:web:alice.example.com",
-                "station_id":"ak:did_core:web:station.example.com"
-            }},
-            "device_id": "ak:device:01964137-0000-7000-8000-000000000001",
+            "actor_id": {
+                "kind": "account",
+                "account_id": {
+                    "principal_id": "ak:did_core:web:alice.example.com",
+                    "station_id": "ak:did_core:web:station.example.com"
+                }
+            },
             "focus_id": "fra-1",
             "participant_id": "ak:rtc_participant:0198c2f4-0000-7000-8000-000000000000",
-            "media": {"audio":true,"video":true,"screen":false},
+            "media": {
+                "audio_enabled": true,
+                "video_enabled": true,
+                "screen_share_enabled": false
+            },
             "expires_at": "2026-05-27T12:34:56.000Z",
-            "participant_binding": {"expires_at":"2026-05-27T12:34:56.000Z", "issuer_kid":"did:web:media.example#media", "signature":"unsigned"},
-            "backend_kind":"livekit", "connect_url":"wss://media.example", "backend_token":"synthetic"
+            "participant_binding": {
+                "expires_at": "2026-05-27T12:34:56.000Z",
+                "issuer_kid": "did:web:media.example#media",
+                "signature": "unsigned"
+            },
+            "backend_kind": "livekit",
+            "connect_url": "wss://media.example",
+            "backend_token": "synthetic",
+            "scope_ref": {
+                "kind": "realm",
+                "realm_id": "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1"
+            },
+            "endpoint": {
+                "kind": "device",
+                "device_id": "ak:device:01964137-0000-7000-8000-000000000001"
+            }
         }))?;
     let context = ParticipantBindingContext::from_outcome(&outcome);
     outcome.participant_binding.signature = arkret_canonical::base64url_encode(
@@ -377,7 +400,7 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
     let verifying = issuer.verifying_key();
     let signature = issuer.sign(&input);
     // Calculated independently with Python cryptography Ed25519 and ASCII JCS.
-    const EXPECTED_SIG_HEX: &str = "33a0669cb2f7b55eaeed1aa295bbd8d40d7baa65887af510b882605f69d06d1fac62db85dd107aeb0cb0f9da299d7517f92066e12fceef1c2416fa9ffe1b2905";
+    const EXPECTED_SIG_HEX: &str = "3601d3e65f5336295b88b44d5642e5077515a99e7d952221ea4a1f8bf40c77e35d9df6004cc65e091274dd499f0ee47ab06c7a1bce5c3d0b58ad687f5305c30a";
     if hex_lower(&signature.to_bytes()) != EXPECTED_SIG_HEX {
         bail!("participant binding nine-field signature differs from the independent KAT");
     }
@@ -396,19 +419,19 @@ fn run_participant_binding_ed25519_vector() -> Result<()> {
             json!("ak:call:AXeSRv0BBNTmteRf54F8yu5ahdBtw9_GfJ47WLgnrkD5"),
         ),
         (
-            "device_id",
-            json!("ak:device:01964137-0000-7000-8000-00000000dead"),
+            "endpoint",
+            json!({"kind":"device","device_id":"ak:device:01964137-0000-7000-8000-00000000dead"}),
         ),
         ("expires_at", json!("2099-01-01T00:00:00.000Z")),
         ("focus_id", json!("fra-2")),
         ("participant_id", json!("different-participant")),
         (
-            "realm_id",
-            json!("ak:realm:AeqRpQIZxaoTV-G0Cl9jzAJ6wSak3GJUvizlNJRsvSFY"),
+            "scope_ref",
+            json!({"kind":"realm","realm_id":"ak:realm:AeqRpQIZxaoTV-G0Cl9jzAJ6wSak3GJUvizlNJRsvSFY"}),
         ),
         (
             "media",
-            json!({"audio": true, "video": true, "screen": true}),
+            json!({"audio_enabled": true, "video_enabled": true, "screen_share_enabled": true}),
         ),
         ("issuer_kid", json!("did:web:rogue.example#media")),
     ];
@@ -677,137 +700,93 @@ pub fn run_recording_artifact_via_arkret_blob_vector() -> Result<()> {
 
 // VECT-MB-10: recording_exporter_label.
 
-fn recording_context(
-    realm_id: &str,
-    call_id: &str,
-    focus_id: &str,
-    recording_id: &str,
-    media_service_id: &str,
-    recording_start_event_id: &str,
-) -> Result<Vec<u8>> {
-    arkret_canonical::canonical_json_bytes(&json!({
-        "realm_id": realm_id,
-        "call_id": call_id,
-        "focus_id": focus_id,
-        "recording_id": recording_id,
-        "media_service_id": media_service_id,
-        "recording_start_event_id": recording_start_event_id,
-    }))
-    .map_err(|err| anyhow!("recording exporter Context JCS encoding failed: {err}"))
-}
-
-fn recording_exporter_key_source_ok(
-    label: &str,
-    context: &[u8],
-) -> std::result::Result<(), &'static str> {
-    if label != ExporterLabelId::RTC_RECORDING_KEY_V1 || context.is_empty() {
-        return Err(arkret_wire::ReasonCode::E2EE_KEY_SOURCE_UNAUTHORISED);
-    }
-    Ok(())
+fn recording_context(label: &str, value: &Value) -> Result<Vec<u8>> {
+    use arkret_models_collaboration::events_payloads::call::CallRecordingEncryptionContext;
+    anyhow::ensure!(label == ExporterLabelId::RTC_RECORDING_KEY_V1);
+    let context: CallRecordingEncryptionContext = serde_json::from_value(value.clone())?;
+    context.origin.validate_for_scope(&context.scope_ref)?;
+    // Reject discarded fields as well as missing and mixed branch fields.
+    anyhow::ensure!(serde_json::to_value(&context)? == *value);
+    Ok(arkret_canonical::canonical_json_bytes(&context)?)
 }
 
 pub fn run_recording_exporter_label_vector() -> Result<()> {
-    if ExporterLabelId::RTC_RECORDING_KEY_V1 != "ak.rtc-recording-key/v1" {
-        bail!(
-            "recording exporter label drifted: {exporterlabelid_rtc_recording_key_v1}",
-            exporterlabelid_rtc_recording_key_v1 = ExporterLabelId::RTC_RECORDING_KEY_V1
-        );
-    }
-
-    let context = recording_context(
-        "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1",
-        "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz",
-        "fra-1",
-        "rtc-recording-019a7360-0000-7000-8000-000000000002",
-        "ak:did_core:web:recorder.example",
-        "ak:event:ARHMhWPvHwsRKYQXNhB6wm4cESEe1fbHz6rJWPRl9wHY",
-    )?;
-
-    for (label, candidate_context) in [
-        (ExporterLabelId::RTC_FRAME_KEY_V1, context.as_slice()),
-        (ExporterLabelId::RTC_TRANSCRIPT_KEY_V1, context.as_slice()),
-        (ExporterLabelId::RTC_RECORDING_KEY_V1, &[][..]),
+    use arkret_models_collaboration::events_payloads::call::CallRecordingEncryptionContext;
+    let label = ExporterLabelId::RTC_RECORDING_KEY_V1;
+    anyhow::ensure!(label == "ak.rtc-recording-key/v1");
+    let token = serde_json::to_value(participant_binding_test_material()?)?;
+    let base = json!({
+        "scope_ref":token["scope_ref"],
+        "call_id":token["call_id"], "recording_id":"native-segment-1",
+        "recording_start_event_id":"ak:event:ARHMhWPvHwsRKYQXNhB6wm4cESEe1fbHz6rJWPRl9wHY"
+    });
+    let mut service = base.clone();
+    service["focus_id"] = token["focus_id"].clone();
+    service["media_service_id"] = json!("ak:did_core:web:recorder.example");
+    let mut endpoint = base;
+    endpoint["producer_actor_id"] = token["actor_id"].clone();
+    endpoint["producer_endpoint"] = token["endpoint"].clone();
+    endpoint["epoch_id"] = json!(u64::MAX.to_string());
+    let derive = |value: &Value| -> Result<_> {
+        Ok(arkret::mls::mls_exporter_from_secret(
+            &[0x42; 32],
+            label,
+            &recording_context(label, value)?,
+            32,
+        )?)
+    };
+    let mut keys = Vec::new();
+    for (value, count, producer) in [
+        (
+            &service,
+            6,
+            json!({"kind":"media_service","service_id":service["media_service_id"]}),
+        ),
+        (
+            &endpoint,
+            7,
+            json!({"kind":"participant_endpoint","actor_id":token["actor_id"],"endpoint":endpoint["producer_endpoint"]}),
+        ),
     ] {
-        match recording_exporter_key_source_ok(label, candidate_context) {
-            Err(code) if code == arkret_wire::ReasonCode::E2EE_KEY_SOURCE_UNAUTHORISED => {}
-            other => bail!(
-                "recording exporter source ({label}, {} bytes) must be rejected, got {other:?}",
-                candidate_context.len()
-            ),
-        }
-    }
-
-    recording_exporter_key_source_ok(ExporterLabelId::RTC_RECORDING_KEY_V1, &context)
-        .map_err(|code| anyhow!("valid recording exporter source rejected: {code}"))?;
-
-    let context_value: serde_json::Value =
-        serde_json::from_slice(&context).map_err(|err| anyhow!("Context JSON failed: {err}"))?;
-    let fields = context_value
-        .as_object()
-        .ok_or_else(|| anyhow!("recording Context must be a JSON object"))?;
-    let required_fields = [
-        "realm_id",
-        "call_id",
-        "focus_id",
-        "recording_id",
-        "media_service_id",
-        "recording_start_event_id",
-    ];
-    if fields.len() != required_fields.len() {
-        bail!(
-            "recording exporter Context field count drifted: expected {}, got {}",
-            required_fields.len(),
-            fields.len()
+        let fields = value.as_object().unwrap();
+        anyhow::ensure!(fields.len() == count);
+        let ctx: CallRecordingEncryptionContext = serde_json::from_value(value.clone())?;
+        anyhow::ensure!(
+            serde_json::to_value(ctx.origin.producer())? == producer,
+            "producer mismatch"
         );
-    }
-    for field in required_fields {
-        if fields.get(field).and_then(|value| value.as_str()).is_none() {
-            bail!("recording exporter Context missing {field}");
+        for key in fields.keys() {
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            anyhow::ensure!(
+                recording_context(label, &missing).is_err(),
+                "accepted missing {key}"
+            );
         }
+        for wrong in [
+            ExporterLabelId::RTC_FRAME_KEY_V1,
+            ExporterLabelId::RTC_TRANSCRIPT_KEY_V1,
+        ] {
+            anyhow::ensure!(recording_context(wrong, value).is_err());
+        }
+        let mut changed = value.clone();
+        changed["recording_start_event_id"] =
+            json!("ak:event:AS-ORd5zGMm1S5O6yi-p0U6TY6n0gvX_I-ZaEoNxW5LO");
+        let key = derive(value)?;
+        anyhow::ensure!(key.len() == 32 && key != derive(&changed)?);
+        keys.push(key);
     }
-
-    const EXPORTER_SECRET: [u8; 32] = [0x42u8; 32];
-    let mut info =
-        Vec::with_capacity(ExporterLabelId::RTC_RECORDING_KEY_V1.len() + 1 + context.len());
-    info.extend_from_slice(ExporterLabelId::RTC_RECORDING_KEY_V1.as_bytes());
-    info.push(0x00);
-    info.extend_from_slice(&context);
-
-    let hk = Hkdf::<Sha256>::new(None, &EXPORTER_SECRET);
-    let mut recording_key = [0u8; 32];
-    hk.expand(&info, &mut recording_key)
-        .map_err(|err| anyhow!("HKDF expand failed: {err}"))?;
-
-    const EXPECTED_KEY_HEX: &str =
-        "882a68faf71d618aabe26d26bd0c340ad32ed36ebd2e387e9d38ecf8a7bb50ec";
-    let actual_key_hex = hex_lower(&recording_key);
-    if actual_key_hex != EXPECTED_KEY_HEX {
-        bail!(
-            "recording exporter golden vector drifted:\n  expected {EXPECTED_KEY_HEX}\n  actual   {actual_key_hex}\n(label / 0x00 / Context JCS changed)"
-        );
+    anyhow::ensure!(keys[0] != keys[1]);
+    for invalid in [json!(0), json!("01"), json!("18446744073709551616")] {
+        let mut bad = endpoint.clone();
+        bad["epoch_id"] = invalid;
+        anyhow::ensure!(recording_context(label, &bad).is_err());
     }
-
-    let other_context = recording_context(
-        "ak:realm:AZAySZA7XRDeJ9cO4MqaDWrJD-rqPk6Cudk7CCzsDQz1",
-        "ak:call:AYf05kF8z4cSo8r6qmqXgu4KPuv2YtKBlsE00FOmblaz",
-        "fra-1",
-        "rtc-recording-019a7360-0000-7000-8000-000000000002",
-        "ak:did_core:web:recorder.example",
-        "ak:event:AS-ORd5zGMm1S5O6yi-p0U6TY6n0gvX_I-ZaEoNxW5LO",
-    )?;
-    let mut other_info =
-        Vec::with_capacity(ExporterLabelId::RTC_RECORDING_KEY_V1.len() + 1 + other_context.len());
-    other_info.extend_from_slice(ExporterLabelId::RTC_RECORDING_KEY_V1.as_bytes());
-    other_info.push(0x00);
-    other_info.extend_from_slice(&other_context);
-    let mut other_key = [0u8; 32];
-    Hkdf::<Sha256>::new(None, &EXPORTER_SECRET)
-        .expand(&other_info, &mut other_key)
-        .map_err(|err| anyhow!("HKDF expand (other) failed: {err}"))?;
-    if other_key == recording_key {
-        bail!("recording_start_event_id did not change the recording exporter key");
+    endpoint["focus_id"] = token["focus_id"].clone();
+    service["realm_id"] = token["scope_ref"]["realm_id"].clone();
+    for bad in [endpoint, service, json!({})] {
+        anyhow::ensure!(recording_context(label, &bad).is_err());
     }
-
     Ok(())
 }
 

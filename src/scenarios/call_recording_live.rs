@@ -227,10 +227,10 @@ pub(crate) fn material_request_for_actor(
     })
 }
 
-async fn grant_start(member: &Member, realm: &RealmId) -> Result<CommittedEventFullView> {
+async fn grant_start(member: &Member, realm: &RealmId, transcript: bool) -> Result<CommittedEventFullView> {
     owner_event(member,realm,EventKind::CapabilityGrant,json!({"grant":{
         "schema":"ak.schema.capability.v1","realm_id":realm,"issuer_actor_id":member.actor,"subject":member.actor,
-        "actions":["ak.call.record"],"resources":[{"kind":"realm","realm_id":realm}],
+        "actions":[if transcript {"ak.call.transcribe"}else{"ak.call.record"}],"resources":[{"kind":"realm","realm_id":realm}],
         "constraints":[{"constraint_kind":"quota","constraint_subkind":"rate","effect":"allow","max_operation_count":1,"period_ms":3600000,"constraint_scope":"per_actor"}],
         "issuer_authority_refs":[{"kind":"realm_root","realm_id":realm,"authority_event_id":realm.event_id(),"authority_generation":"0"}],
         "issued_at":arkret_canonical::format_timestamp_canonical(arkret_canonical::Timestamp::now())}})).await
@@ -307,7 +307,7 @@ pub async fn run() -> Result<Value> {
     let (install, registration, service_grant) = recorder
         .install(&deployment.station, &member, &realm)
         .await?;
-    let permission = grant_start(&member, &realm).await?;
+    let permission = grant_start(&member, &realm,false).await?;
     let initiator = GrantId::from_event_id(&permission.event.event_id);
     let mut descriptor_payload = json!({"value":{"service_id":recorder.service_id(),"recording_supported":false,
         "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",recorder.package.base_url),"connect_url":recorder.package.base_url.replace("https:","wss:")} ]}});

@@ -161,8 +161,27 @@ async fn run_owned() -> Result<()> {
     let phase = std::env::var("COTEST_CAPTURE_PHASE").unwrap_or_else(|_| "publish".to_owned());
     ensure!(matches!(
         phase.as_str(),
-        "publish" | "after" | "during" | "late" | "lease" | "rekey"
+        "transcript" | "publish" | "after" | "during" | "late" | "lease" | "rekey"
     ));
+    let transcript = phase == "transcript";
+    let speech = if transcript {
+        let output = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                "scripts/cadra-speech.ps1",
+            ])
+            .output()?;
+        ensure!(
+            output.status.success() && !output.stdout.is_empty() && output.stdout.len() <= 192000
+        );
+        let mut pcm = output.stdout;
+        pcm.resize(192000, 0);
+        Some(arkret_canonical::base64url_encode(pcm))
+    } else {
+        None
+    };
     let workspace_login =
         phase == "publish" && std::env::var_os("COTEST_WORKSPACE_LOGIN").is_some();
     let private = tempfile::tempdir_in(std::env::var("COTEST_ARTIFACT_DIR")?)?;
@@ -267,7 +286,10 @@ async fn run_owned() -> Result<()> {
     std::fs::create_dir(&job)?;
     let outbox = job.join("outbox");
     std::fs::create_dir(&outbox)?;
-    let product = matches!(phase.as_str(), "publish" | "late" | "lease" | "rekey");
+    let product = matches!(
+        phase.as_str(),
+        "transcript" | "publish" | "late" | "lease" | "rekey"
+    );
     let systemd = desktop && std::env::var_os("COTEST_CADRA_UNIT").is_some();
     let unit = |action: &str| -> Result<Command> {
         let mut cmd = Command::new("wsl.exe");
@@ -448,7 +470,14 @@ async fn run_owned() -> Result<()> {
         source.clone(),
         "media",
         vec![arkret_wire::PlaintextDataClassKind::MediaPlaintext],
-        vec!["recording".into()],
+        vec![
+            if transcript {
+                "transcription"
+            } else {
+                "recording"
+            }
+            .into(),
+        ],
         PlaintextServiceVisibility::PrivatePlaintext,
     )]);
     owner_event(
@@ -473,7 +502,7 @@ async fn run_owned() -> Result<()> {
     )
     .await
     .context("publish Realm capture policy")?;
-    let grant = grant_start(&member, &realm)
+    let grant = grant_start(&member, &realm, transcript)
         .await
         .context("publish recording capability")?;
     ensure!(grant.event.kind == EventKind::CapabilityGrant);
@@ -482,7 +511,7 @@ async fn run_owned() -> Result<()> {
     );
     let base = format!("https://{address}");
     let initiator = GrantId::from_event_id(&grant.event.event_id);
-    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,
+    let descriptor_payload = json!({"value":{"service_id":source,"recording_supported":true,"transcription_supported":transcript,
         "foci":[{"focus_id":"recording-focus","focus_kind":"livekit","token_endpoint":format!("{}/token",base),"connect_url":base.replace("https:","wss:")} ]}});
     owner_event(
         &member,
@@ -538,7 +567,11 @@ async fn run_owned() -> Result<()> {
             arkret_models_collaboration::events_payloads::call::CaptureProducer::MediaService {
                 service_id: source.clone(),
             },
-        capture_kind: RecordingCaptureKind::Recording,
+        capture_kind: if transcript {
+            RecordingCaptureKind::Transcript
+        } else {
+            RecordingCaptureKind::Recording
+        },
         mode: RecordingMode::AudioOnly,
         visible_notice: VisibleCaptureNotice,
         capture_metadata: RecordingStartMetadata {
@@ -567,7 +600,7 @@ async fn run_owned() -> Result<()> {
         &mut start_event,
         member.key.to_bytes(),
     )?;
-    let track = if matches!(phase.as_str(), "publish" | "lease" | "rekey") {
+    let track = if matches!(phase.as_str(), "transcript" | "publish" | "lease" | "rekey") {
         let mut cmd = if cfg!(windows) {
             let mut wsl = Command::new("wsl.exe");
             wsl.args([
@@ -633,18 +666,39 @@ async fn run_owned() -> Result<()> {
     )?;
     let fence = bound.new_writer_fence()?;
     eprintln!("Station accepted Start and MLS writer fence");
-    let authorized = bound.begin_recording(
-        &group,
-        &fence,
-        &verified[1].0,
-        &verified[1].1,
-        "recording-focus".into(),
-        arkret_mls::call_recording::RecordingStreamParameters {
-            segment_bytes: 1024,
-            media_type: "audio/ogg".into(),
-            digest_suite: arkret_canonical::DigestSuite::Sha256,
-        },
-    )?;
+    let authorized = if transcript {
+        (
+            None,
+            Some(bound.begin_transcript(
+                &group,
+                &fence,
+                &verified[1].0,
+                &verified[1].1,
+                "recording-focus".into(),
+                arkret_mls::call_recording::RecordingStreamParameters {
+                    segment_bytes: 1024,
+                    media_type: "text/plain".into(),
+                    digest_suite: arkret_canonical::DigestSuite::Sha256,
+                },
+            )?),
+        )
+    } else {
+        (
+            Some(bound.begin_recording(
+                &group,
+                &fence,
+                &verified[1].0,
+                &verified[1].1,
+                "recording-focus".into(),
+                arkret_mls::call_recording::RecordingStreamParameters {
+                    segment_bytes: 1024,
+                    media_type: "audio/ogg".into(),
+                    digest_suite: arkret_canonical::DigestSuite::Sha256,
+                },
+            )?),
+            None,
+        )
+    };
     let context = CallRecordingEncryptionContext {
         scope_ref: start.event.scope_ref.clone(),
         call_id: call.clone(),
@@ -655,6 +709,14 @@ async fn run_owned() -> Result<()> {
             media_service_id: source.clone(),
         },
     };
+    let text_context =
+        arkret_models_collaboration::events_payloads::call::CallTranscriptEncryptionContext {
+            scope_ref: context.scope_ref.clone(),
+            call_id: call.clone(),
+            recording_id: context.recording_id.clone(),
+            origin: context.origin.clone(),
+            transcript_start_event_id: start.event.event_id.clone(),
+        };
     let deadline = start.commit.committed_at + jiff::SignedDuration::from_secs(30);
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm.clone(),
@@ -670,16 +732,29 @@ async fn run_owned() -> Result<()> {
         "Start no longer at the isolated Realm head"
     );
     ensure!(mls_current(snapshot, &scope)? == value);
-    for selector in [
-        CurrentSelector::CallRecordingState {
-            call_id: call.clone(),
-            recording_id: start_payload.recording_id.clone(),
-        },
-        CurrentSelector::CallRecordingArtifact {
-            call_id: call.clone(),
-            recording_id: start_payload.recording_id.clone(),
-        },
-    ] {
+    for selector in if transcript {
+        [
+            CurrentSelector::CallTranscriptState {
+                call_id: call.clone(),
+                recording_id: start_payload.recording_id.clone(),
+            },
+            CurrentSelector::CallTranscriptArtifact {
+                call_id: call.clone(),
+                recording_id: start_payload.recording_id.clone(),
+            },
+        ]
+    } else {
+        [
+            CurrentSelector::CallRecordingState {
+                call_id: call.clone(),
+                recording_id: start_payload.recording_id.clone(),
+            },
+            CurrentSelector::CallRecordingArtifact {
+                call_id: call.clone(),
+                recording_id: start_payload.recording_id.clone(),
+            },
+        ]
+    } {
         ensure!(snapshot.current_state_entries.iter().any(|row| matches!(row,CurrentState::Value{selector:s,revision,..} if s==&selector && revision.commit_id==start.commit.commit_id)),"Start current absent");
     }
     let audio = if let Some(mut peer) = track {
@@ -698,7 +773,15 @@ async fn run_owned() -> Result<()> {
             "governor refused the admitted recording lease"
         );
         eprintln!("Governor issued scoped subscriber lease at original Start");
-        writeln!(control, "{}", json!([lease, live_secret]))?;
+        writeln!(
+            control,
+            "{}",
+            if let Some(sample) = speech {
+                json!([lease, live_secret, sample])
+            } else {
+                json!([lease, live_secret])
+            }
+        )?;
         let mut seq = 0;
         let mut revoked = false;
         let mut line = String::new();
@@ -715,9 +798,13 @@ async fn run_owned() -> Result<()> {
                 .trim()
                 .split_once(' ')
                 .context("malformed recorder gate")?;
-            ensure!(!revoked && number.parse::<usize>()? == seq && seq <= 128);
+            ensure!(
+                !revoked
+                    && number.parse::<usize>()? == seq
+                    && seq <= if transcript { 512 } else { 128 }
+            );
             let samples = count.parse::<usize>()?;
-            ensure!(samples <= 12000);
+            ensure!(samples <= if transcript { 192000 } else { 12000 });
             if phase == "rekey" && samples > 0 {
                 let binding = MlsGovernanceBindingPayload::new(
                     scope.clone(),
@@ -851,40 +938,69 @@ async fn run_owned() -> Result<()> {
             .context("missing subscriber audio")?;
         let samples = arkret::base64url_decode(data.as_bytes())?;
         ensure!(
-            samples.len() == 24000
+            samples.len() == if transcript { 384000 } else { 24000 }
                 && samples
                     .chunks_exact(2)
                     .any(|v| i16::from_le_bytes([v[0], v[1]]) > 500)
         );
-        eprintln!("LiveKit subscriber captured 12000 samples of the selected audio track");
-        let mut encoder = Command::new("ffmpeg")
-            .args([
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-f",
-                "s16le",
-                "-ar",
-                "48000",
-                "-ac",
-                "1",
-                "-i",
-                "pipe:0",
-                "-c:a",
-                "libopus",
-                "-f",
-                "ogg",
-                "pipe:1",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        encoder
-            .stdin
-            .take()
-            .context("encoder input")?
-            .write_all(&samples)?;
-        encoder.wait_with_output()?
+        if transcript {
+            let mut engine = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    "../cadra/recorder/windows_transcribe.ps1",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            engine
+                .stdin
+                .take()
+                .context("speech input")?
+                .write_all(&samples)?;
+            let result = engine.wait_with_output()?;
+            eprintln!("Synthetic speech recognition status {} bytes {}",result.status,result.stdout.len());
+            ensure!(
+                result.status.success()
+                    && std::str::from_utf8(&result.stdout)?
+                        .to_ascii_lowercase()
+                        .contains("hello world"),
+                "selected track did not yield expected speech"
+            );
+            eprintln!("LiveKit selected track recognized by Windows speech");
+            result
+        } else {
+            eprintln!("LiveKit subscriber captured 12000 samples of the selected audio track");
+            let mut encoder = Command::new("ffmpeg")
+                .args([
+                    "-nostdin",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "s16le",
+                    "-ar",
+                    "48000",
+                    "-ac",
+                    "1",
+                    "-i",
+                    "pipe:0",
+                    "-c:a",
+                    "libopus",
+                    "-f",
+                    "ogg",
+                    "pipe:1",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()?;
+            encoder
+                .stdin
+                .take()
+                .context("encoder input")?
+                .write_all(&samples)?;
+            encoder.wait_with_output()?
+        }
     } else {
         Command::new("ffmpeg")
             .args([
@@ -903,14 +1019,20 @@ async fn run_owned() -> Result<()> {
             ])
             .output()?
     };
-    ensure!(audio.status.success() && audio.stdout.starts_with(b"OggS"));
+    ensure!(audio.status.success() && (transcript || audio.stdout.starts_with(b"OggS")));
     {
-        let secret = arkret_mls::derive_rtc_recording_key(&group, &context)?;
+        let secret = if transcript {
+            arkret_mls::derive_rtc_transcript_key(&group, &text_context)?
+        } else {
+            arkret_mls::derive_rtc_recording_key(&group, &context)?
+        };
         ensure!(secret.len() == 32 && arkret_canonical::Timestamp::now() < deadline);
         writeln!(
             pipe,
             "{}",
-            if product {
+            if transcript {
+                json!([start, text_context, deadline, audio.stdout.len(), 4000])
+            } else if product {
                 json!([start, context, deadline, audio.stdout.len(), 250])
             } else {
                 json!([start, context, deadline, audio.stdout.len()])
@@ -921,7 +1043,12 @@ async fn run_owned() -> Result<()> {
     }
     receive(&mut output, "CADRA_SEALED")?;
     drop(authorized);
-    let stop=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,"recording_transition":{"recording_id":start_payload.recording_id,"from":"recording","to":"stopped"}})).await?;
+    let transition_key = if transcript {
+        "transcript_transition"
+    } else {
+        "recording_transition"
+    };
+    let stop=owner_event(&member,&realm,EventKind::CallState,json!({"call_id":call,(transition_key):{"recording_id":start_payload.recording_id,"from":if transcript {"transcribing"}else{"recording"},"to":"stopped"}})).await?;
     verify_owned_originals(&member, &[&stop]).await?;
     ensure!(stop.commit.previous_commit_ref.as_ref() == Some(&start.commit.commit_id));
     writeln!(pipe, "{}", json!(stop))?;
@@ -1053,7 +1180,7 @@ async fn run_owned() -> Result<()> {
                 digest_suite: arkret_canonical::DigestSuite::Sha256,
             },
         )?;
-        let transition = &event.payload["recording_transition"];
+        let transition = &event.payload[transition_key];
         ensure!(
             event.kind == EventKind::CallState
                 && event.scope_ref == start.event.scope_ref
@@ -1094,7 +1221,7 @@ async fn run_owned() -> Result<()> {
             eprintln!("Unassigned hosting Station refused by governor");
         }
         std::fs::write(&governor_policy, &policy)?;
-        if phase == "publish" || phase == "late" {
+        if transcript || phase == "publish" || phase == "late" {
             writeln!(pipe, "complete")?;
             drop(pipe);
             ensure!(child.wait()?.success());
@@ -1154,15 +1281,6 @@ async fn run_owned() -> Result<()> {
                     .error_for_status()?
                     .bytes()
                     .await?;
-                let opened = playback(
-                    &member,
-                    &group,
-                    [&start, &stop, &original],
-                    &context,
-                    &fetched,
-                )
-                .await?;
-                ensure!(opened.as_slice() == audio.stdout);
                 let view = own.snapshot_head(&stream).await?;
                 let (_, pages) = garth::history_recovery::replay_with_admitted_replica(
                     &own,
@@ -1173,226 +1291,262 @@ async fn run_owned() -> Result<()> {
                 )
                 .await
                 .context("terminal history scan")?;
-                use arkret_models_crypto::{
-                    CallCaptureSegmentDek, CallCaptureSegmentKey, CallCaptureSegmentKeyKind,
-                };
-                let segment = arkret_mls::derive_rtc_recording_key(&group, &context)?;
-                let store = garth::MemorySecureKeyStore::default();
-                let endpoint = arkret_wire::EndpointId::Device {
-                    device_id: member.device.clone(),
-                };
-                let (coordinates, retained) = {
-                    let entry = CallCaptureSegmentKey {
-                        item_kind: CallCaptureSegmentKeyKind::CallCaptureSegmentKey,
-                        realm_id: realm.clone(),
-                        call_id: call.clone(),
-                        recording_id: start_payload.recording_id.clone(),
-                        capture_kind: start_payload.capture_kind,
-                        start_event_ref: start.event.event_id.clone(),
-                        call_group_state_ref: start_payload
-                            .capture_metadata
-                            .key_ref
-                            .as_ref()
-                            .context("missing start key")?
-                            .group_state_ref
-                            .clone(),
-                        sealed_dek_base64url: CallCaptureSegmentDek::new(<[u8; 32]>::try_from(
-                            segment.as_slice(),
-                        )?),
+                if transcript {
+                    let key = arkret_mls::derive_rtc_transcript_key(&group, &text_context)?;
+                    let wrong = arkret_mls::derive_rtc_recording_key(&group, &context)?;
+                    ensure!(key != wrong);
+                    let key = zeroize::Zeroizing::new(<[u8; 32]>::try_from(key.as_slice())?);
+                    let wrong = zeroize::Zeroizing::new(<[u8; 32]>::try_from(wrong.as_slice())?);
+                    let open = |kind, secret| {
+                        garth::mls::content_roots::open_disclosed_service_capture(
+                            kind,
+                            &pages,
+                            [&start, &stop, &original],
+                            &fetched,
+                            arkret_canonical::Timestamp::now(),
+                            || Ok(secret),
+                        )
                     };
+                    ensure!(open(RecordingCaptureKind::Recording, key.clone()).is_err());
+                    ensure!(open(RecordingCaptureKind::Transcript, wrong).is_err());
+                    ensure!(
+                        open(RecordingCaptureKind::Transcript, key)?.as_slice() == audio.stdout
+                    );
+                    eprintln!(
+                        "Authorized transcript matched recognized speech; recording purpose and wrong key refused"
+                    );
+                } else {
+                    let opened = playback(
+                        &member,
+                        &group,
+                        [&start, &stop, &original],
+                        &context,
+                        &fetched,
+                    )
+                    .await?;
+                    ensure!(opened.as_slice() == audio.stdout);
+                    use arkret_models_crypto::{
+                        CallCaptureSegmentDek, CallCaptureSegmentKey, CallCaptureSegmentKeyKind,
+                    };
+                    let segment = arkret_mls::derive_rtc_recording_key(&group, &context)?;
+                    let store = garth::MemorySecureKeyStore::default();
+                    let endpoint = arkret_wire::EndpointId::Device {
+                        device_id: member.device.clone(),
+                    };
+                    let (coordinates, retained) = {
+                        let entry = CallCaptureSegmentKey {
+                            item_kind: CallCaptureSegmentKeyKind::CallCaptureSegmentKey,
+                            realm_id: realm.clone(),
+                            call_id: call.clone(),
+                            recording_id: start_payload.recording_id.clone(),
+                            capture_kind: start_payload.capture_kind,
+                            start_event_ref: start.event.event_id.clone(),
+                            call_group_state_ref: start_payload
+                                .capture_metadata
+                                .key_ref
+                                .as_ref()
+                                .context("missing start key")?
+                                .group_state_ref
+                                .clone(),
+                            sealed_dek_base64url: CallCaptureSegmentDek::new(<[u8; 32]>::try_from(
+                                segment.as_slice(),
+                            )?),
+                        };
+                        let vault = garth::mls::content_roots::ContentRootVault::new(
+                            &store,
+                            &member.actor,
+                            &endpoint,
+                        );
+                        vault.retain_capture_segment(&entry).await?;
+                        (entry.coordinates(), entry)
+                    };
+                    drop(segment);
                     let vault = garth::mls::content_roots::ContentRootVault::new(
                         &store,
                         &member.actor,
                         &endpoint,
                     );
-                    vault.retain_capture_segment(&entry).await?;
-                    (entry.coordinates(), entry)
-                };
-                drop(segment);
-                let vault = garth::mls::content_roots::ContentRootVault::new(
-                    &store,
-                    &member.actor,
-                    &endpoint,
-                );
-                let recovered = vault
-                    .capture_segment(&coordinates)
-                    .await?
-                    .context("missing restored key")?;
-                let denied = garth::mls::content_roots::open_disclosed_service_recording(
-                    &pages,
-                    [&start, &stop, &original],
-                    &fetched,
-                    arkret_canonical::Timestamp::now(),
-                    || Err(garth::Error::Protocol("inactive playback session".into())),
-                );
-                ensure!(
-                    matches!(denied,Err(garth::Error::Protocol(reason)) if reason=="inactive playback session")
-                );
-                eprintln!("Terminal session loss denied playback despite retained segment");
-                let played = garth::mls::content_roots::open_disclosed_service_recording(
-                    &pages,
-                    [&start, &stop, &original],
-                    &fetched,
-                    arkret_canonical::Timestamp::now(),
-                    || {
-                        own.check_session()?;
-                        Ok(zeroize::Zeroizing::new(
-                            *recovered.sealed_dek_base64url.expose(),
-                        ))
-                    },
-                )?;
-                ensure!(played.as_slice() == audio.stdout);
-                let mut decoder = Command::new("ffmpeg")
-                    .args([
-                        "-nostdin",
-                        "-loglevel",
-                        "error",
-                        "-f",
-                        "ogg",
-                        "-i",
-                        "pipe:0",
-                        "-f",
-                        "s16le",
-                        "-ar",
-                        "48000",
-                        "-ac",
-                        "1",
-                        "pipe:1",
-                    ])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .spawn()?;
-                decoder
-                    .stdin
-                    .take()
-                    .context("playback decoder")?
-                    .write_all(&played)?;
-                let decoded = decoder.wait_with_output()?;
-                ensure!(decoded.status.success() && decoded.stdout.len() == 24000);
-                eprintln!("Terminal history and decoded 12000 playback samples verified");
-                ensure!(
-                    commit.committed_at
-                        < stop.commit.committed_at + jiff::SignedDuration::from_secs(120)
-                );
-                eprintln!("Authorized recording decrypted and matched source bytes");
-                let selected = view
-                    .value()?
-                    .current_state_entries
-                    .iter()
-                    .find(|row| {
-                        matches!(row, CurrentState::Value {
+                    let recovered = vault
+                        .capture_segment(&coordinates)
+                        .await?
+                        .context("missing restored key")?;
+                    let denied = garth::mls::content_roots::open_disclosed_service_recording(
+                        &pages,
+                        [&start, &stop, &original],
+                        &fetched,
+                        arkret_canonical::Timestamp::now(),
+                        || Err(garth::Error::Protocol("inactive playback session".into())),
+                    );
+                    ensure!(
+                        matches!(denied,Err(garth::Error::Protocol(reason)) if reason=="inactive playback session")
+                    );
+                    eprintln!("Terminal session loss denied playback despite retained segment");
+                    let played = garth::mls::content_roots::open_disclosed_service_recording(
+                        &pages,
+                        [&start, &stop, &original],
+                        &fetched,
+                        arkret_canonical::Timestamp::now(),
+                        || {
+                            own.check_session()?;
+                            Ok(zeroize::Zeroizing::new(
+                                *recovered.sealed_dek_base64url.expose(),
+                            ))
+                        },
+                    )?;
+                    ensure!(played.as_slice() == audio.stdout);
+                    let mut decoder = Command::new("ffmpeg")
+                        .args([
+                            "-nostdin",
+                            "-loglevel",
+                            "error",
+                            "-f",
+                            "ogg",
+                            "-i",
+                            "pipe:0",
+                            "-f",
+                            "s16le",
+                            "-ar",
+                            "48000",
+                            "-ac",
+                            "1",
+                            "pipe:1",
+                        ])
+                        .stdin(Stdio::piped())
+                        .stdout(Stdio::piped())
+                        .spawn()?;
+                    decoder
+                        .stdin
+                        .take()
+                        .context("playback decoder")?
+                        .write_all(&played)?;
+                    let decoded = decoder.wait_with_output()?;
+                    ensure!(decoded.status.success() && decoded.stdout.len() == 24000);
+                    eprintln!("Terminal history and decoded 12000 playback samples verified");
+                    ensure!(
+                        commit.committed_at
+                            < stop.commit.committed_at + jiff::SignedDuration::from_secs(120)
+                    );
+                    eprintln!("Authorized recording decrypted and matched source bytes");
+                    let selected = view
+                        .value()?
+                        .current_state_entries
+                        .iter()
+                        .find(|row| {
+                            matches!(row, CurrentState::Value {
                         selector: CurrentSelector::CallRecordingArtifact { call_id, recording_id },
                         revision, ..
                     } if revision.commit_id == commit.commit_id && call_id == &call
                         && recording_id == &start_payload.recording_id)
-                    })
-                    .context("Ready revision absent")?;
-                use garth::own_station_results::require_playback_current;
-                require_playback_current(&own, &stream, selected).await?;
-                let mut active = member.client.clone();
-                let mut playback_session = own.clone();
-                let interactive = std::env::var_os("COTEST_INKSON_INTERACTIVE").is_some();
-                let window = if desktop {
-                    let profile = job.join("inkson");
-                    std::fs::create_dir_all(&profile)?;
-                    let mut player =
-                        Command::new(std::env::var_os("INKSON_MAIN_WINDOW").context("Inkson")?)
-                            .arg(if workspace_login {
-                                "--cotest-workspace"
-                            } else if interactive {
-                                "--cotest-interactive"
-                            } else {
-                                "--cotest-playback"
-                            })
-                            .env_clear()
-                            .env(
-                                "INKSON_RECORDING_PYTHON",
-                                std::env::var_os("CADRA_PYTHON").context("python")?,
-                            )
-                            .env(
-                                "INKSON_RECORDING_DECODER",
-                                std::env::var_os("INKSON_RECORDING_DECODER").context("decoder")?,
-                            )
-                            .env(
-                                "INKSON_ASSET_DIR",
-                                std::env::var_os("INKSON_ASSET_DIR").context("assets")?,
-                            )
-                            .env(
-                                "SSL_CERT_FILE",
-                                station.tls_ca_path().context("station trust")?,
-                            )
-                            .env("INKSON_CONFIG_PATH", profile.join("config.json"))
-                            .env("APPDATA", &profile)
-                            .env("LOCALAPPDATA", &profile)
-                            .env("USERPROFILE", &profile)
-                            .env(
-                                "SystemRoot",
-                                std::env::var_os("SystemRoot").context("Windows")?,
-                            )
-                            .stdin(Stdio::piped())
-                            .stdout(Stdio::piped())
-                            .spawn()?;
-                    let mut events = BufReader::new(player.stdout.take().context("window output")?);
-                    let input = player.stdin.as_mut().context("window input")?;
-                    if workspace_login {
-                        let principal = deployment
-                            .controller
-                            .principal
-                            .as_ref()
-                            .context("founding device")?;
-                        write_frame(
-                            input,
-                            &(
-                                station.base_url().as_str(),
-                                &principal.did,
-                                &principal.device_id,
-                                &deployment.account,
-                                &retained,
-                            ),
-                        )?;
-                        input.write_all(&*zeroize::Zeroizing::new(
-                            principal.device_signing_key.to_bytes(),
-                        ))?;
-                        input.flush()?;
-                        eprintln!("Inkson waiting for regular login click");
-                        let authorize =
-                            reqwest::Url::parse(&receive(&mut events, "INKSON_AUTHORIZE=")?)?;
-                        let base = deployment.coauth.base_url();
-                        let ca = std::fs::read(station.tls_ca_path().context("issuer trust")?)?;
-                        let http = reqwest::Client::builder()
-                            .no_proxy()
-                            .cookie_store(true)
-                            .redirect(reqwest::redirect::Policy::none())
-                            .tls_backend_rustls()
-                            .tls_certs_only(reqwest::Certificate::from_pem_bundle(&ca)?)
-                            .timeout(std::time::Duration::from_secs(30))
-                            .build()?;
-                        let issuer = reqwest::Url::parse(base)?;
-                        ensure!(authorize.origin() == issuer.origin());
-                        let discovery: Value = http
-                            .get(issuer.join("/.well-known/openid-configuration")?)
-                            .send()
-                            .await?
-                            .error_for_status()?
-                            .json()
-                            .await?;
-                        let endpoint = reqwest::Url::parse(
-                            discovery["authorization_endpoint"]
-                                .as_str()
-                                .context("issuer authorize")?,
-                        )?;
-                        ensure!(authorize.path() == endpoint.path());
-                        let fields: std::collections::HashMap<_, _> =
-                            authorize.query_pairs().collect();
-                        ensure!(
-                            fields.get("client_id").map(|v| v.as_ref())
-                                == Some(deployment.oidc_client_id.as_str())
-                                && fields.get("code_challenge_method").map(|v| v.as_ref())
-                                    == Some("S256")
-                                && fields.get("redirect_uri").map(|v| v.as_ref())
-                                    == Some("http://127.0.0.1/auth/callback")
-                        );
-                        let redirect =
+                        })
+                        .context("Ready revision absent")?;
+                    use garth::own_station_results::require_playback_current;
+                    require_playback_current(&own, &stream, selected).await?;
+                    let mut active = member.client.clone();
+                    let mut playback_session = own.clone();
+                    let interactive = std::env::var_os("COTEST_INKSON_INTERACTIVE").is_some();
+                    let window = if desktop {
+                        let profile = job.join("inkson");
+                        std::fs::create_dir_all(&profile)?;
+                        let mut player =
+                            Command::new(std::env::var_os("INKSON_MAIN_WINDOW").context("Inkson")?)
+                                .arg(if workspace_login {
+                                    "--cotest-workspace"
+                                } else if interactive {
+                                    "--cotest-interactive"
+                                } else {
+                                    "--cotest-playback"
+                                })
+                                .env_clear()
+                                .env(
+                                    "INKSON_RECORDING_PYTHON",
+                                    std::env::var_os("CADRA_PYTHON").context("python")?,
+                                )
+                                .env(
+                                    "INKSON_RECORDING_DECODER",
+                                    std::env::var_os("INKSON_RECORDING_DECODER")
+                                        .context("decoder")?,
+                                )
+                                .env(
+                                    "INKSON_ASSET_DIR",
+                                    std::env::var_os("INKSON_ASSET_DIR").context("assets")?,
+                                )
+                                .env(
+                                    "SSL_CERT_FILE",
+                                    station.tls_ca_path().context("station trust")?,
+                                )
+                                .env("INKSON_CONFIG_PATH", profile.join("config.json"))
+                                .env("APPDATA", &profile)
+                                .env("LOCALAPPDATA", &profile)
+                                .env("USERPROFILE", &profile)
+                                .env(
+                                    "SystemRoot",
+                                    std::env::var_os("SystemRoot").context("Windows")?,
+                                )
+                                .stdin(Stdio::piped())
+                                .stdout(Stdio::piped())
+                                .spawn()?;
+                        let mut events =
+                            BufReader::new(player.stdout.take().context("window output")?);
+                        let input = player.stdin.as_mut().context("window input")?;
+                        if workspace_login {
+                            let principal = deployment
+                                .controller
+                                .principal
+                                .as_ref()
+                                .context("founding device")?;
+                            write_frame(
+                                input,
+                                &(
+                                    station.base_url().as_str(),
+                                    &principal.did,
+                                    &principal.device_id,
+                                    &deployment.account,
+                                    &retained,
+                                ),
+                            )?;
+                            input.write_all(&*zeroize::Zeroizing::new(
+                                principal.device_signing_key.to_bytes(),
+                            ))?;
+                            input.flush()?;
+                            eprintln!("Inkson waiting for regular login click");
+                            let authorize =
+                                reqwest::Url::parse(&receive(&mut events, "INKSON_AUTHORIZE=")?)?;
+                            let base = deployment.coauth.base_url();
+                            let ca = std::fs::read(station.tls_ca_path().context("issuer trust")?)?;
+                            let http = reqwest::Client::builder()
+                                .no_proxy()
+                                .cookie_store(true)
+                                .redirect(reqwest::redirect::Policy::none())
+                                .tls_backend_rustls()
+                                .tls_certs_only(reqwest::Certificate::from_pem_bundle(&ca)?)
+                                .timeout(std::time::Duration::from_secs(30))
+                                .build()?;
+                            let issuer = reqwest::Url::parse(base)?;
+                            ensure!(authorize.origin() == issuer.origin());
+                            let discovery: Value = http
+                                .get(issuer.join("/.well-known/openid-configuration")?)
+                                .send()
+                                .await?
+                                .error_for_status()?
+                                .json()
+                                .await?;
+                            let endpoint = reqwest::Url::parse(
+                                discovery["authorization_endpoint"]
+                                    .as_str()
+                                    .context("issuer authorize")?,
+                            )?;
+                            ensure!(authorize.path() == endpoint.path());
+                            let fields: std::collections::HashMap<_, _> =
+                                authorize.query_pairs().collect();
+                            ensure!(
+                                fields.get("client_id").map(|v| v.as_ref())
+                                    == Some(deployment.oidc_client_id.as_str())
+                                    && fields.get("code_challenge_method").map(|v| v.as_ref())
+                                        == Some("S256")
+                                    && fields.get("redirect_uri").map(|v| v.as_ref())
+                                        == Some("http://127.0.0.1/auth/callback")
+                            );
+                            let redirect =
                             cotest_test_support::provisioning::gate::approve_local_authorization(
                                 &http,
                                 base,
@@ -1400,71 +1554,75 @@ async fn run_owned() -> Result<()> {
                                 Some(("alice", "1amTester!")),
                             )
                             .await?;
-                        write_frame(input, &redirect)?;
-                        eprintln!("Coauth approved the native PKCE request");
-                        receive(&mut events, "INKSON_WORKSPACE_SESSION")?;
-                        eprintln!("Inkson normal login accepted the founding Device");
-                        ensure!(
-                            receive(&mut events, "INKSON_WORKSPACE_SELECTED=")?
-                                == commit.commit_id.as_str()
-                        );
-                        eprintln!("Workspace selected exact Ready from own Station");
-                        ensure!(
-                            receive(&mut events, "INKSON_WORKSPACE_AUDIO=")?
-                                == arkret_canonical::sha256_hex(&played)
-                        );
-                        eprintln!(
-                            "Workspace decoded original audio without controller playback bytes"
-                        );
-                    } else if interactive {
-                        receive(&mut events, "INKSON_LOGIN_REQUEST")?;
-                        active = crate::harness::heap_future(|| {
-                            desktop_login(input, &mut events, &deployment)
-                        })
-                        .await?;
-                        playback_session = active
-                            .sdk()
-                            .own_station_result_client()?
-                            .context("desktop session")?;
-                        require_playback_current(&playback_session, &stream, selected).await?;
-                        eprintln!("Inkson login verified fresh Coauth grant and Ready revision");
-                        write_frame(input, &(&stream, selected))?;
-                        let selected_commit = receive(&mut events, "INKSON_PLAY_SELECTED=")?;
-                        ensure!(selected_commit == commit.commit_id.as_str());
-                        eprintln!("Inkson history row selected exact Ready commit");
-                        let approved = active
-                            .get(private_path.as_ref().unwrap())
-                            .send()
-                            .await?
-                            .error_for_status()?
-                            .bytes()
+                            write_frame(input, &redirect)?;
+                            eprintln!("Coauth approved the native PKCE request");
+                            receive(&mut events, "INKSON_WORKSPACE_SESSION")?;
+                            eprintln!("Inkson normal login accepted the founding Device");
+                            ensure!(
+                                receive(&mut events, "INKSON_WORKSPACE_SELECTED=")?
+                                    == commit.commit_id.as_str()
+                            );
+                            eprintln!("Workspace selected exact Ready from own Station");
+                            ensure!(
+                                receive(&mut events, "INKSON_WORKSPACE_AUDIO=")?
+                                    == arkret_canonical::sha256_hex(&played)
+                            );
+                            eprintln!(
+                                "Workspace decoded original audio without controller playback bytes"
+                            );
+                        } else if interactive {
+                            receive(&mut events, "INKSON_LOGIN_REQUEST")?;
+                            active = crate::harness::heap_future(|| {
+                                desktop_login(input, &mut events, &deployment)
+                            })
                             .await?;
-                        ensure!(approved == fetched);
-                        require_playback_current(&playback_session, &stream, selected).await?;
-                        eprintln!("Inkson playback click authorized exact Blob");
-                    }
-                    if !workspace_login {
-                        input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
-                        input.write_all(&played)?;
-                    }
-                    ensure!(
-                        receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
-                            == player.id()
-                    );
-                    eprintln!("Inkson native main window visible for player parent");
-                    let position = receive(&mut events, "WINDOW_PLAYING ")?.parse::<u32>()?;
-                    ensure!(position > 0);
-                    eprintln!("Inkson window visible and waveOut position advanced to {position}");
-                    if !workspace_login {
-                        receive(&mut events, "INKSON_REFRESH_CURRENT")?;
-                        require_playback_current(&playback_session, &stream, selected).await?;
-                        player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
-                    }
-                    Some((player, events))
-                } else {
-                    None
-                };
-                active
+                            playback_session = active
+                                .sdk()
+                                .own_station_result_client()?
+                                .context("desktop session")?;
+                            require_playback_current(&playback_session, &stream, selected).await?;
+                            eprintln!(
+                                "Inkson login verified fresh Coauth grant and Ready revision"
+                            );
+                            write_frame(input, &(&stream, selected))?;
+                            let selected_commit = receive(&mut events, "INKSON_PLAY_SELECTED=")?;
+                            ensure!(selected_commit == commit.commit_id.as_str());
+                            eprintln!("Inkson history row selected exact Ready commit");
+                            let approved = active
+                                .get(private_path.as_ref().unwrap())
+                                .send()
+                                .await?
+                                .error_for_status()?
+                                .bytes()
+                                .await?;
+                            ensure!(approved == fetched);
+                            require_playback_current(&playback_session, &stream, selected).await?;
+                            eprintln!("Inkson playback click authorized exact Blob");
+                        }
+                        if !workspace_login {
+                            input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
+                            input.write_all(&played)?;
+                        }
+                        ensure!(
+                            receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
+                                == player.id()
+                        );
+                        eprintln!("Inkson native main window visible for player parent");
+                        let position = receive(&mut events, "WINDOW_PLAYING ")?.parse::<u32>()?;
+                        ensure!(position > 0);
+                        eprintln!(
+                            "Inkson window visible and waveOut position advanced to {position}"
+                        );
+                        if !workspace_login {
+                            receive(&mut events, "INKSON_REFRESH_CURRENT")?;
+                            require_playback_current(&playback_session, &stream, selected).await?;
+                            player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
+                        }
+                        Some((player, events))
+                    } else {
+                        None
+                    };
+                    active
                     .authorize(
                         deployment
                             .http
@@ -1482,117 +1640,122 @@ async fn run_owned() -> Result<()> {
                     .send()
                     .await?
                     .error_for_status()?;
-                let revoked_at = std::time::Instant::now();
-                let rejected = active.get(private_path.as_ref().unwrap()).send().await?;
-                ensure!(
-                    matches!(rejected.status().as_u16(), 401 | 403),
-                    "revoked blob status {}",
-                    rejected.status()
-                );
-                let mut window = window;
-                if let Some((_, events)) = window.as_mut()
-                    && !workspace_login
-                {
-                    receive(events, "INKSON_REFRESH_CURRENT")?;
-                }
-                ensure!(
-                    require_playback_current(&playback_session, &stream, selected)
-                        .await
-                        .is_err(),
-                    "revoked terminal retained playback"
-                );
-                if let Some((mut player, mut events)) = window {
-                    let stop = std::time::Instant::now();
-                    if !workspace_login {
-                        player.stdin.as_mut().context("refresh")?.write_all(&[0])?;
-                        drop(player.stdin.take());
+                    let revoked_at = std::time::Instant::now();
+                    let rejected = active.get(private_path.as_ref().unwrap()).send().await?;
+                    ensure!(
+                        matches!(rejected.status().as_u16(), 401 | 403),
+                        "revoked blob status {}",
+                        rejected.status()
+                    );
+                    let mut window = window;
+                    if let Some((_, events)) = window.as_mut()
+                        && !workspace_login
+                    {
+                        receive(events, "INKSON_REFRESH_CURRENT")?;
                     }
-                    receive(&mut events, "WINDOW_STOPPED_RESET_CLOSED")?;
-                    let device_stopped = revoked_at.elapsed();
-                    if workspace_login {
-                        ensure!(device_stopped < std::time::Duration::from_secs(9));
+                    ensure!(
+                        require_playback_current(&playback_session, &stream, selected)
+                            .await
+                            .is_err(),
+                        "revoked terminal retained playback"
+                    );
+                    if let Some((mut player, mut events)) = window {
+                        let stop = std::time::Instant::now();
+                        if !workspace_login {
+                            player.stdin.as_mut().context("refresh")?.write_all(&[0])?;
+                            drop(player.stdin.take());
+                        }
+                        receive(&mut events, "WINDOW_STOPPED_RESET_CLOSED")?;
+                        let device_stopped = revoked_at.elapsed();
+                        if workspace_login {
+                            ensure!(device_stopped < std::time::Duration::from_secs(9));
+                            eprintln!(
+                                "Workspace revocation closed playback without controller stop signal"
+                            );
+                            player.kill()?;
+                            player.wait()?;
+                        } else {
+                            ensure!(player.wait()?.success());
+                        }
                         eprintln!(
-                            "Workspace revocation closed playback without controller stop signal"
+                            "Coauth revoke response to Inkson device close {} ms",
+                            device_stopped.as_millis()
                         );
-                        player.kill()?;
-                        player.wait()?;
-                    } else {
-                        ensure!(player.wait()?.success());
+                        ensure!(
+                            workspace_login || stop.elapsed() < std::time::Duration::from_secs(2)
+                        );
+                        eprintln!(
+                            "Inkson waveOut reset, buffer released and window closed in {} ms",
+                            stop.elapsed().as_millis()
+                        );
                     }
                     eprintln!(
-                        "Coauth revoke response to Inkson device close {} ms",
-                        device_stopped.as_millis()
+                        "Coauth revoked active session and desktop playback refresh failed closed"
                     );
-                    ensure!(workspace_login || stop.elapsed() < std::time::Duration::from_secs(2));
-                    eprintln!(
-                        "Inkson waveOut reset, buffer released and window closed in {} ms",
-                        stop.elapsed().as_millis()
-                    );
-                }
-                eprintln!(
-                    "Coauth revoked active session and desktop playback refresh failed closed"
-                );
-                std::fs::remove_file(&governor_policy)?;
-                ensure!(forward(&inbox, &event, false).await?.is_none());
-                std::fs::write(&governor_policy, &policy)?;
-                let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
-                if let Ok(wait) =
-                    std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
-                {
-                    tokio::time::sleep(wait).await;
-                }
-                ensure!(arkret_canonical::Timestamp::now() >= limit);
-                let handle = handle.context("no restart handle")?;
-                let restore = |digest: &str| -> Result<std::process::Output> {
-                    Ok(
-                        Command::new(std::env::var_os("CADRA_WORKER").context("worker")?)
-                            .env_clear()
-                            .env(
-                                "SystemRoot",
-                                std::env::var_os("SystemRoot").unwrap_or_default(),
-                            )
-                            .env("CADRA_OUTBOX", &outbox)
-                            .arg(digest)
-                            .output()?,
-                    )
-                };
-                let missing = restore(&"0".repeat(64))?;
-                ensure!(!missing.status.success() && missing.stdout.is_empty());
-                let restarted = if systemd {
-                    unit("restore")?.output()?
-                } else {
-                    restore(&handle)?
-                };
-                ensure!(restarted.status.success());
-                let replayed: Event = serde_json::from_str(
-                    std::str::from_utf8(&restarted.stdout)?
-                        .trim()
-                        .strip_prefix("CADRA_READY=")
-                        .context("no restart event")?,
-                )?;
-                ensure!(replayed == event);
-                if desktop {
-                    let restored = if systemd {
+                    std::fs::remove_file(&governor_policy)?;
+                    ensure!(forward(&inbox, &event, false).await?.is_none());
+                    std::fs::write(&governor_policy, &policy)?;
+                    let limit = stop.commit.committed_at + jiff::SignedDuration::from_secs(120);
+                    if let Ok(wait) =
+                        std::time::Duration::try_from(limit - arkret_canonical::Timestamp::now())
+                    {
+                        tokio::time::sleep(wait).await;
+                    }
+                    ensure!(arkret_canonical::Timestamp::now() >= limit);
+                    let handle = handle.context("no restart handle")?;
+                    let restore = |digest: &str| -> Result<std::process::Output> {
+                        Ok(
+                            Command::new(std::env::var_os("CADRA_WORKER").context("worker")?)
+                                .env_clear()
+                                .env(
+                                    "SystemRoot",
+                                    std::env::var_os("SystemRoot").unwrap_or_default(),
+                                )
+                                .env("CADRA_OUTBOX", &outbox)
+                                .arg(digest)
+                                .output()?,
+                        )
+                    };
+                    let missing = restore(&"0".repeat(64))?;
+                    ensure!(!missing.status.success() && missing.stdout.is_empty());
+                    let restarted = if systemd {
                         unit("restore")?.output()?
                     } else {
-                        command
-                            .env_remove("CADRA_PROTECTED_KEY")
-                            .stdin(Stdio::null())
-                            .output()?
+                        restore(&handle)?
                     };
-                    ensure!(restored.status.success() && restored.stdout == restarted.stdout);
+                    ensure!(restarted.status.success());
+                    let replayed: Event = serde_json::from_str(
+                        std::str::from_utf8(&restarted.stdout)?
+                            .trim()
+                            .strip_prefix("CADRA_READY=")
+                            .context("no restart event")?,
+                    )?;
+                    ensure!(replayed == event);
+                    if desktop {
+                        let restored = if systemd {
+                            unit("restore")?.output()?
+                        } else {
+                            command
+                                .env_remove("CADRA_PROTECTED_KEY")
+                                .stdin(Stdio::null())
+                                .output()?
+                        };
+                        ensure!(restored.status.success() && restored.stdout == restarted.stdout);
+                        eprintln!(
+                            "Supervisor recovered identical signed Ready from disk without the service key"
+                        );
+                    }
+                    eprintln!("Cadra restarted without keys and restored exact signed Ready");
+                    let recovered = forward(&inbox, &replayed, true)
+                        .await?
+                        .context("lost receipt after deadline")?;
+                    ensure!(recovered == commit);
                     eprintln!(
-                        "Supervisor recovered identical signed Ready from disk without the service key"
+                        "Exact Ready recovered after deadline, host revocation blocked recovery"
                     );
                 }
-                eprintln!("Cadra restarted without keys and restored exact signed Ready");
-                let recovered = forward(&inbox, &replayed, true)
-                    .await?
-                    .context("lost receipt after deadline")?;
-                ensure!(recovered == commit);
-                eprintln!("Exact Ready recovered after deadline, host revocation blocked recovery");
             }
-            audit(&db, &event, phase == "publish").await?;
+            audit(&db, &event, transcript || phase == "publish").await?;
             origin.abort();
             return Ok(());
         }

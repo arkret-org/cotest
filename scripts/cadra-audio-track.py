@@ -119,17 +119,33 @@ def publisher_ticket(key, secret, room):
 
 
 async def capture(worker, binding):
-    lease, secret = binding
+    lease, secret = binding[:2]
+    speech = base64.urlsafe_b64decode(binding[2] + "==") if len(binding) == 3 else None
+    if speech is not None and len(speech) != 192000:
+        raise ValueError("unexpected speech fixture length")
     key, name = lease["issuer"], lease["room"]
     server, config = await asyncio.to_thread(start_server, key, secret)
     sender = rtc.Room()
 
+    subscribed = asyncio.Event()
+
     async def send(source, other):
         samples = struct.pack("<480h", *(int(4000 * math.sin(i * math.pi / 24)) for i in range(480)))
+        pos = 0
         while True:
+            if speech:
+                # Send silence until the subscriber has actually received a
+                # frame. Do not start in the middle of an utterance.
+                samples = bytes(960)
+                if subscribed.is_set() and pos < len(speech):
+                    samples = speech[pos:pos + 960]
+                    pos += 960
             await source.capture_frame(rtc.AudioFrame(samples, 48000, 1, 480))
             await other.capture_frame(rtc.AudioFrame(bytes(960), 48000, 1, 480))
-            await asyncio.sleep(0.01)
+            # AudioSource paces long speech via its bounded queue. Sleeping
+            # after two asynchronous captures inserts gaps into the speech.
+            if not speech:
+                await asyncio.sleep(0.01)
 
     task = None
     try:
@@ -138,7 +154,7 @@ async def capture(worker, binding):
             await sender.connect(url, publisher_ticket(key, secret, name))
         except rtc.ConnectError:
             raise RuntimeError("RTC_PUBLISHER_CONNECT") from None
-        source = rtc.AudioSource(48000, 1)
+        source = rtc.AudioSource(48000, 1, queue_size_ms=150 if speech else 1000)
         publication = await sender.local_participant.publish_track(
             rtc.LocalAudioTrack.create_audio_track("tone", source),
             rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_MICROPHONE))
@@ -151,7 +167,7 @@ async def capture(worker, binding):
         task = asyncio.create_task(send(source, other))
         # Only Coland signs the subscriber JWT. SFU credentials stay with the fixture.
         cut, start, service = lease["cut"], lease["start"], lease["service"]
-        lease.update(url=url, publisher="publisher", track=publication.sid, samples=12000)
+        lease.update(url=url, publisher="publisher", track=publication.sid, samples=192000 if speech else 12000)
         worker.stdin.write(json.dumps(lease).encode() + b"\n")
         await worker.stdin.drain()
         while True:
@@ -165,6 +181,8 @@ async def capture(worker, binding):
             actual_cut, opening, recording_service, sequence, count = json.loads(line)
             if (actual_cut, opening, recording_service) != (cut, start, service):
                 raise RuntimeError("changed capture binding")
+            if count > 0:
+                subscribed.set()
             print("CHECK", sequence, count, flush=True)
             response = await asyncio.to_thread(sys.stdin.readline)
             if response.strip() == "deny":
@@ -208,7 +226,8 @@ async def run():
     child = await asyncio.create_subprocess_exec(
         sys.executable, "-I", "-B", "-c",
         "import sys,runpy;sys.path.insert(0,sys.argv[1]);runpy.run_path(sys.argv[2],run_name='__main__')",
-        packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        packages, sys.argv[3], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        limit=512_004)  # PCM= plus four seconds of base64 mono s16le
     try:
         if await child.stdout.readline() != b"ARMED\n":
             raise RuntimeError("recorder unavailable")
@@ -218,7 +237,7 @@ async def run():
     finally:
         if child.returncode is None:
             child.kill()
-            await child.wait()
+            await child.communicate()
 
 
 if __name__ == "__main__":

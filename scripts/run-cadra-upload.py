@@ -44,6 +44,7 @@ def main() -> int:
                         help="use a disposable KVM guest for the local Linux worker and power-cut recovery")
     parser.add_argument("--local-systemd", type=Path, metavar="LINUX_WORKER",
                         help="run publish as a temporary WSL dynamic user with a locally built Linux Cadra")
+    parser.add_argument("--transcript-only", action="store_true", help="Windows offline speech and independent transcript delivery")
     parser.add_argument("--publish-only", action="store_true",
                         help="only check signed publication, recovery and playback revocation")
     parser.add_argument("--interactive", action="store_true", help="wait for Inkson login and playback clicks")
@@ -167,6 +168,10 @@ def main() -> int:
     else:
         env["CADRA_RECORDER"] = str(recorder)
     phases = ("publish",) if args.publish_only else ("publish", "rekey", "lease", "after", "during", "late")
+    if args.transcript_only:
+        if os.name != "nt" or args.publish_only:
+            parser.error("transcript-only requires the Windows speech harness alone")
+        phases = ("transcript",)
     for phase in phases:
         folder = run / phase
         folder.mkdir()
@@ -195,7 +200,7 @@ def main() -> int:
         if result.returncode:
             return result.returncode
         evidence = logfile.read_bytes()
-        marker = {"rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
+        marker = {"transcript": b"Authorized transcript matched recognized speech", "rekey": b"Installed new MLS epoch", "lease": b"Revoked recorder released no samples", "publish": b"Authorized recording decrypted", "after": b"Governor refused pre-signed",
                   "during": b"In-flight revocation refused", "late": b"Late first Ready refused"}[phase]
         markers = [b"test result: ok. 1 passed", marker]
         if phase in ("rekey", "lease"):

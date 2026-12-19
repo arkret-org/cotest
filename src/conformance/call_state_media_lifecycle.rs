@@ -508,7 +508,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         "recording_id": "transcript-019a7360-0000-7000-8000-000000000002",
         "capture_producer":{"kind":"media_service","service_id":"ak:did_core:web:recorder.example"},
         "capture_kind": "transcript",
-        "mode": "audio",
+        "recording_media_kind": "audio",
         "visible_notice": true,
         "capture_metadata": {
             "key_ref": reference.encryption.key_ref,
@@ -523,7 +523,7 @@ pub fn run_transcribe_lifecycle_vector() -> Result<()> {
         .validate()
         .map_err(|error| anyhow::anyhow!("valid transcript start rejected: {error}"))?;
     let mut missing_mode = start_value.clone();
-    missing_mode.as_object_mut().unwrap().remove("mode");
+    missing_mode.as_object_mut().unwrap().remove("recording_media_kind");
     if serde_json::from_value::<CallRecordingStartPayload>(missing_mode).is_ok() {
         bail!("recording start without mode must be schema_violation");
     }

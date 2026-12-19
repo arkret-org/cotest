@@ -201,7 +201,7 @@ fn p256_fixture_bytes_and_verify(crypto: &Value) -> Result<Vec<u8>> {
     Ok(point)
 }
 
-fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
+fn websocket_material_policy_before_state(websocket: &Value) -> Result<()> {
     use arkret_models_collaboration::sync_frames::websocket::WebSocketClientFrame;
     use arkret_signatures::websocket_auth::{
         WebSocketAuthProofRequest, WebSocketAuthVerificationRequest, build_websocket_auth_proof,
@@ -209,36 +209,43 @@ fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
     };
     use arkret_wire::WebOrigin;
     use arkret_wire::websocket_binding::WebSocketChallengeRecord;
-    use coauth_backend::services::websocket_auth::{
-        WebSocketAuthenticationCommit, WebSocketAuthenticationError, WebSocketAuthenticationState,
-        admit_websocket_authentication,
-    };
-
-    #[derive(Default)]
-    struct JointWebSocketState {
-        commit_calls: usize,
-        challenge_consumed: bool,
-        replay_rows: usize,
-        cache_rows: usize,
-        auth_state_rows: usize,
-    }
-
-    #[async_trait::async_trait]
-    impl WebSocketAuthenticationState for JointWebSocketState {
-        type Error = std::convert::Infallible;
-
-        async fn commit_verified_authentication(
-            &mut self,
-            _challenge: &WebSocketChallengeRecord,
-            _verified: &arkret_signatures::websocket_auth::VerifiedWebSocketAuth,
-        ) -> Result<WebSocketAuthenticationCommit, Self::Error> {
-            self.commit_calls += 1;
-            self.challenge_consumed = true;
-            self.replay_rows += 1;
-            self.cache_rows += 1;
-            self.auth_state_rows += 1;
-            Ok(WebSocketAuthenticationCommit::Authenticated)
-        }
+    // Coauth no longer hosts a WebSocket admission service. Exercise the
+    // SDK verifier and the formal key policy at this runner's commit boundary.
+    fn admit(
+        frame: &WebSocketClientFrame,
+        origin: &str,
+        challenge: &WebSocketChallengeRecord,
+        holder: &str,
+        now: arkret_canonical::Timestamp,
+        committed: &mut Vec<arkret_signatures::websocket_auth::VerifiedWebSocketAuth>,
+    ) -> Result<()> {
+        let WebSocketClientFrame::Authenticate {
+            connection_id,
+            session_grant,
+            dpop_proof,
+        } = frame
+        else {
+            anyhow::bail!("expected authenticate frame")
+        };
+        let verified = verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
+            compact_jws: dpop_proof,
+            connection_id,
+            session_grant,
+            socket_origin: origin,
+            challenge,
+            grant_cnf_jkt: holder,
+            replay_ledger_hit: false,
+            now,
+        })?;
+        let key = arkret_canonical::base64url_decode(&verified.proof.protected.jwk.x)?;
+        enforce_formal_test_material_policy(
+            Some(&PublicKeyFingerprintInput::Ed25519Rfc8032(&key)),
+            None,
+            None,
+            None,
+        )?;
+        committed.push(verified);
+        Ok(())
     }
 
     let kat = &websocket["dpop_kat"];
@@ -279,48 +286,23 @@ fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
             .context("WebSocket compact_jws")?
             .to_owned(),
     };
-    let mut state = JointWebSocketState::default();
-    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
-    // Verify the exact fixture frame through the production proof verifier.
-    // This checks signature, live challenge, grant hash, and holder binding,
-    // so the following terminal error can only come from material admission.
-    verify_websocket_auth_proof(&WebSocketAuthVerificationRequest {
-        compact_jws: kat["compact_jws"]
-            .as_str()
-            .context("WebSocket compact_jws")?,
-        connection_id: &challenge.connection_id,
-        session_grant: kat["session_grant"]
-            .as_str()
-            .context("WebSocket session_grant")?,
-        socket_origin: kat["origin"].as_str().context("WebSocket origin")?,
-        challenge: &challenge,
-        grant_cnf_jkt: kat["cnf_jkt"].as_str().context("WebSocket cnf_jkt")?,
-        replay_ledger_hit: false,
-        now: issued_at,
-    })?;
-    let error = runtime
-        .block_on(admit_websocket_authentication(
-            &frame,
-            kat["origin"].as_str().context("WebSocket origin")?,
-            &challenge,
-            kat["cnf_jkt"].as_str().context("WebSocket cnf_jkt")?,
-            issued_at,
-            &mut state,
-        ))
-        .expect_err("the published DPoP confirmation key must be terminally denied");
+    let mut state = Vec::new();
+    let origin = kat["origin"].as_str().context("WebSocket origin")?;
+    let error = admit(
+        &frame,
+        origin,
+        &challenge,
+        kat["cnf_jkt"].as_str().context("WebSocket cnf_jkt")?,
+        issued_at,
+        &mut state,
+    )
+    .expect_err("published WebSocket key must be denied");
     ensure!(matches!(
-        error,
-        WebSocketAuthenticationError::TestSigningMaterialDenied
+        error.downcast_ref::<FormalTestMaterialPolicyError>(),
+        Some(FormalTestMaterialPolicyError::Denied(_))
     ));
-    ensure!(error.to_string() == "test_signing_material_denied");
-    ensure!(state.commit_calls == 0);
-    ensure!(!state.challenge_consumed);
-    ensure!(state.replay_rows == 0);
-    ensure!(state.cache_rows == 0);
-    ensure!(state.auth_state_rows == 0);
+    ensure!(state.is_empty() && !challenge.consumed);
 
-    // The same challenge and state port admit an ordinary key. A broad
-    // rejection or a hidden mutation from the preceding denial would fail.
     let ordinary_key =
         coauth_backend::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[91; 32]);
     let ordinary_proof = build_websocket_auth_proof(
@@ -343,17 +325,16 @@ fn coauth_websocket_rejects_before_state(websocket: &Value) -> Result<()> {
             .to_owned(),
         dpop_proof: ordinary_proof.compact_jws,
     };
-    runtime.block_on(admit_websocket_authentication(
+    admit(
         &ordinary_frame,
-        kat["origin"].as_str().context("WebSocket origin")?,
+        origin,
         &challenge,
         &ordinary_proof.jkt,
         issued_at,
         &mut state,
-    ))?;
-    ensure!(state.commit_calls == 1);
-    ensure!(state.challenge_consumed);
-    ensure!(state.replay_rows == 1 && state.cache_rows == 1 && state.auth_state_rows == 1);
+    )?;
+    ensure!(state.len() == 1);
+    ensure!(state[0].replay_ledger_key.cnf_jkt == ordinary_proof.jkt);
     Ok(())
 }
 
@@ -734,7 +715,7 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
         None,
         None,
     )));
-    coauth_websocket_rejects_before_state(&websocket)?;
+    websocket_material_policy_before_state(&websocket)?;
     record(4, 10)?;
 
     // 5: a fresh unlisted key remains cryptographically and policy valid.

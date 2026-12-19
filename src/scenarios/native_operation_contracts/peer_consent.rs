@@ -400,7 +400,7 @@ fn verify_domains(observations: &NativeOperationObservations, evidence: &Value) 
             ensure!(
                 &exchange.request_body["realm_id"] == realm
                     && exchange.request_body["effective_stream_head"]
-                        == case["bundle"]["realm_stream_head"]
+                        == case["bundle"]["current_assertion"]["realm_stream_head"]
                     && cell["content"] == case["settled"]["h"]["quarantine"][0]["payload"]
                     && cell["revision"]
                         .as_str()
