@@ -13,12 +13,15 @@ use serde_json::json;
 use crate::harness::TestActorClient;
 
 pub(crate) async fn list(client: &TestActorClient, realm: &RealmId) -> Result<ReadCursorPage> {
-    let query = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("realm_id", realm.as_str())
-        .finish();
     Ok(client
         .sdk()
-        .get(&format!("/_arkret/self/read-cursors?{query}"))
+        .read_cursor_list(
+            Some(realm),
+            &arkret_wire::cursor::PageQuery {
+                cursor: None,
+                limit: Some(200),
+            },
+        )
         .await?)
 }
 
@@ -48,13 +51,15 @@ pub(crate) async fn advance(
         )?)
         .await?;
     let arkret_wire::ActorPrivateEventSubmitResponseBody::ReadCursorAdvance {
-        marker: outcome, ..
+        accepted_event_id,
+        marker: outcome,
     } = result
     else {
         anyhow::bail!("read cursor submit returned a different Event kind");
     };
     ensure!(
-        outcome.realm_id == *realm
+        accepted_event_id == event.event_id
+            && outcome.realm_id == *realm
             && event
                 .account_device_producer()?
                 .is_some_and(|signer| signer.device_id == principal.device_id)
@@ -66,14 +71,8 @@ pub(crate) async fn advance(
             && outcome.read_scope == *scope,
         "cursor outcome changed its actor-private key"
     );
-    // A stale advance may legitimately return the earlier winner; the update
-    // time must always belong to that winning signed Event, not wall time.
-    if outcome.position == *position && outcome.device_id == principal.device_id {
-        ensure!(
-            outcome.updated_at == event.created_at,
-            "cursor projection invented a second timestamp"
-        );
-    }
+    // Equal position and device do not prove this Event won the Event ID tie.
+    // The timestamp belongs to the winner, not necessarily to this submission.
     Ok(*outcome)
 }
 
