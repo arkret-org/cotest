@@ -1042,11 +1042,6 @@ impl ArkretServer {
         &self.service_id
     }
 
-    /// The native object store retained across restarts of this owned Station.
-    pub(crate) fn owned_object_store_root(&self) -> Option<PathBuf> {
-        self.blob_root.as_ref().map(|root| root.join("objects"))
-    }
-
     /// The managed database behind this native SUT, for acceptance footprints.
     pub fn owned_database_url(&self) -> Option<&str> {
         self._database

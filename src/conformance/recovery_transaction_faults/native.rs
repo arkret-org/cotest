@@ -829,7 +829,29 @@ async fn run_owned_native_case(case: &str) -> Result<()> {
                 ))?;
             let first = tokio::spawn(async move { first.send().await });
             let second = tokio::spawn(async move { second.send().await });
-            let waiters = wait_for_waiters(&station_database, barrier.backend_pid, 2).await?;
+            let waiters = match wait_for_waiters(&station_database, barrier.backend_pid, 2).await {
+                Ok(waiters) => waiters,
+                Err(error) => {
+                    let pending = (first.is_finished(), second.is_finished());
+                    barrier.release()?;
+                    let (first, second) = (first.await??, second.await??);
+                    let statuses = (first.status(), second.status());
+                    let problem = async |response: reqwest::Response| -> Option<String> {
+                        if response.status().is_success() {
+                            return None;
+                        }
+                        response
+                            .json::<arkret_wire::Problem>()
+                            .await
+                            .ok()
+                            .map(|problem| problem.code().to_owned())
+                    };
+                    let codes = (problem(first).await, problem(second).await);
+                    anyhow::bail!(
+                        "{error:#}; finished before release={pending:?}; outcomes={statuses:?}; refusals={codes:?}"
+                    );
+                }
+            };
             ensure!(
                 station_footprint(&station_database).await? == before,
                 "uncommitted racing unit became publicly visible"
