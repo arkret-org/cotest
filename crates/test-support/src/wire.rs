@@ -2502,7 +2502,7 @@ fn sign_event_proof(input: &EventProofInput, digest_mode: EventDigestMode) -> Re
         .transpose()
         .context("parse Event executed_by")?
         .unwrap_or_else(|| actor.clone());
-    if signer_actor.signing_principal_id() != &actor_core {
+    if signer_actor.signing_principal_id() != Some(&actor_core) {
         bail!("Event signer does not match actor_did");
     }
     let method_did = arkret_identity::verification_method_did(input.verification_method.as_str())

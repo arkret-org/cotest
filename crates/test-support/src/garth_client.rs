@@ -2,7 +2,7 @@
 //!
 //! This is the half that makes a `GarthClient` honest. `provisioning` founds a
 //! principal using Garth's *builders*; that is not the client runtime. What
-//! runs here is `ArkretClient` over `NativeExecutor` and the durable
+//! runs here is built from Garth's `AccountRunner`, `AuthorityClient`, and the durable
 //! `FileStore` — Garth's own subscription engine, transport loop and cursor
 //! store — so a test that selects `--client-kind=garth` is exercising Garth
 //! rather than the harness agreeing with itself.
@@ -23,7 +23,7 @@ use arkret_signatures::{Ed25519DetachedJwsSigner, SignEventOptions, sign_event};
 use arkret_wire::{AccountId, ActorId, Event, EventId, RealmId, ScopeRef, StrandId, event_spec};
 use ed25519_dalek::SigningKey;
 use garth::{
-    AccountRunner, ArkretClient, ClientEvent, ClientProjector, CursorScope, CursorStore,
+    AccountRunner, AuthorityClient, ClientEvent, ClientProjector, CursorScope, CursorStore,
     EventCacheStore, FileStore, NativeExecutor, OutboundEngine, OutboundEngineOutcome,
     QueuedSubmission, RunOptions, SyncLoopControl, SystemClock, TransportProvider,
 };
@@ -44,7 +44,8 @@ fn heap_future<'a, T: 'a, F: std::future::Future<Output = T> + 'a>(
 /// caller ask for a restart: the same path reopened is a new process's view of
 /// the same durable state.
 pub struct GarthClientHandle {
-    runtime: ArkretClient<SdkClient, FileStore>,
+    authority: AuthorityClient<SdkClient>,
+    store: FileStore,
     outbound: OutboundEngine<FileStore, SystemClock>,
     signer: Ed25519DetachedJwsSigner,
     trust_domain: String,
@@ -118,7 +119,8 @@ impl GarthClientHandle {
         let store = FileStore::open(&store_path).map_err(anyhow::Error::msg)?;
         let signer = Ed25519DetachedJwsSigner::new(event_signing_key, event_verification_method);
         Ok(Self {
-            runtime: ArkretClient::new(sdk, store.clone()),
+            authority: AuthorityClient::new(sdk),
+            store: store.clone(),
             outbound: OutboundEngine::new(store, SystemClock),
             signer,
             trust_domain: trust_domain.to_owned(),
@@ -141,10 +143,10 @@ impl GarthClientHandle {
     /// long-poll; a caller that waited for the second round would be measuring
     /// the Station's wait window rather than Garth.
     pub async fn sync_account_once(&self, realm_id: Option<RealmId>) -> Result<SyncOutcome> {
-        let store = self.runtime.store().clone();
+        let store = self.store.clone();
         let control = SyncLoopControl::new();
         let provider = BoundedProvider {
-            sdk: self.runtime.authority().transport().clone(),
+            sdk: self.authority.transport().clone(),
             control: control.clone(),
             rounds: Arc::new(AtomicUsize::new(0)),
             realm_id,
@@ -194,7 +196,7 @@ impl GarthClientHandle {
 
     /// Read the cursor from this runtime. The bridge recreates the entire handle first.
     pub async fn cursor(&self) -> Result<Option<String>> {
-        Ok(self.runtime.store().load(self.scope()).await?)
+        Ok(self.store.load(self.scope()).await?)
     }
 
     fn draft<K: EventSpec>(
@@ -229,26 +231,22 @@ impl GarthClientHandle {
         self.outbound.enqueue(submission).await?;
         match self
             .outbound
-            .submit_next(
-                self.runtime.authority(),
-                &Default::default(),
-                |request| async move {
-                    let context = arkret_identity::ProducerVerificationContext {
-                        actor: self.actor_id.clone(),
-                        verification_method: arkret_wire::DidUrl::new(
-                            arkret_signatures::EventSigner::verification_method(&self.signer)
-                                .to_owned(),
-                        )
-                        .map_err(str::to_owned)?,
-                        public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-                            bytes: self.signer.verifying_key().as_bytes().to_vec(),
-                        },
-                        digest_suite: arkret_canonical::DigestSuite::Sha256,
-                    };
-                    arkret_identity::VerifiedSubmission::verify(request, |_| Ok(context.clone()))
-                        .map_err(|error| error.to_string())
-                },
-            )
+            .submit_next(&self.authority, &Default::default(), |request| async move {
+                let context = arkret_identity::ProducerVerificationContext {
+                    actor: self.actor_id.clone(),
+                    verification_method: arkret_wire::DidUrl::new(
+                        arkret_signatures::EventSigner::verification_method(&self.signer)
+                            .to_owned(),
+                    )
+                    .map_err(str::to_owned)?,
+                    public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
+                        bytes: self.signer.verifying_key().as_bytes().to_vec(),
+                    },
+                    digest_suite: arkret_canonical::DigestSuite::Sha256,
+                };
+                arkret_identity::VerifiedSubmission::verify(request, |_| Ok(context.clone()))
+                    .map_err(|error| error.to_string())
+            })
             .await?
         {
             OutboundEngineOutcome::Committed { item, .. } if item.event_id() == &expected => {
@@ -558,7 +556,7 @@ impl GarthClientHandle {
             realm_id: realm_id.clone(),
             nonce: nonce.clone(),
         };
-        let authority = self.runtime.authority();
+        let authority = &self.authority;
         let http = authority.transport();
         let bundle = authority.resolve_authority(&request).await?;
         let freshness = arkret_identity::RealmAuthorityFreshness::new(
@@ -645,10 +643,7 @@ impl GarthClientHandle {
         }
         source.check_session()?;
         for full in &messages {
-            self.runtime
-                .store()
-                .remember(full.event.event_id.clone())
-                .await?;
+            self.store.remember(full.event.event_id.clone()).await?;
         }
         Ok(messages)
     }
@@ -666,7 +661,7 @@ impl GarthClientHandle {
         );
         Ok(
             json!({"event":item.submission.primary_event(),"commit":item.commit(),
-            "seen":self.runtime.store().seen(event_id).await?}),
+            "seen":self.store.seen(event_id).await?}),
         )
     }
 }

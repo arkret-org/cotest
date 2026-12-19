@@ -363,7 +363,7 @@ pub fn mls_add_member(input: Value) -> Result<Value> {
         .clone()
         .context("the claimed KeyPackage belongs to a human device")?;
     ensure!(
-        input.claim.actor_id.signing_principal_id() == &input.claim.principal_id,
+        input.claim.actor_id.signing_principal_id() == Some(&input.claim.principal_id),
         "the claim record principal differs from its ActorId"
     );
     let record = MlsKeyPackageRecord {
@@ -546,7 +546,7 @@ pub fn mls_join_welcome(input: Value) -> Result<Value> {
     let identity = ArkretMlsIdentity::restore_from_private_state(
         input.actor_id.clone(),
         MlsEndpointIdentity::human_device(
-            input.actor_id.signing_principal_id().clone(),
+            input.actor_id.require_signing_principal_id()?.clone(),
             input.device_id,
         ),
         &decode_b64(&input.identity_state)?,
@@ -684,7 +684,7 @@ fn install_leaf_bindings(group: &mut ArkretMlsGroup, members: &[LeafMemberInput]
         bindings.push(MlsVerifiedLeafBinding {
             leaf_index: leaf.leaf_index,
             endpoint: MlsEndpointIdentity::human_device(
-                actor.signing_principal_id().clone(),
+                actor.require_signing_principal_id()?.clone(),
                 member.device_id.clone(),
             ),
             actor_id: actor,

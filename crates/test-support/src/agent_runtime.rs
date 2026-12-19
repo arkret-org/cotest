@@ -16,7 +16,7 @@ use arkret_wire::{
 };
 use ed25519_dalek::{Signer as _, SigningKey};
 use garth::{
-    ArkretClient, FileStore, OutboundEngine, OutboundEngineOutcome, SessionEngine, SystemClock,
+    AuthorityClient, FileStore, OutboundEngine, OutboundEngineOutcome, SessionEngine, SystemClock,
 };
 use serde_json::{Value, json};
 
@@ -110,7 +110,7 @@ pub fn runtime_pair_error_summary(error: &anyhow::Error) -> String {
 }
 
 pub struct AgentRuntimeHandle {
-    runtime: ArkretClient<SdkClient, FileStore>,
+    authority: AuthorityClient<SdkClient>,
     outbound: OutboundEngine<FileStore, SystemClock>,
     signer: Ed25519DetachedJwsSigner,
     account: AccountId,
@@ -611,7 +611,7 @@ impl AgentRuntimeHandle {
         }
         let store = FileStore::open(store_root.join("agent.json")).map_err(anyhow::Error::msg)?;
         Ok(Self {
-            runtime: ArkretClient::new(transport, store.clone()),
+            authority: AuthorityClient::new(transport),
             outbound: OutboundEngine::new(store, SystemClock),
             signer: Ed25519DetachedJwsSigner::new(
                 runtime_key.clone(),
@@ -714,7 +714,7 @@ impl AgentRuntimeHandle {
                 },
             ))),
         )?;
-        self.runtime = ArkretClient::new(transport, self.runtime.store().clone());
+        self.authority = AuthorityClient::new(transport);
         Ok(())
     }
 
@@ -765,7 +765,7 @@ impl AgentRuntimeHandle {
         match self
             .outbound
             .submit_next(
-                self.runtime.authority(),
+                &self.authority,
                 &Default::default(),
                 |request| async move {
                     let context = arkret_identity::ProducerVerificationContext {
