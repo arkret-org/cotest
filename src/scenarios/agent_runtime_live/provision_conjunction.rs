@@ -77,7 +77,7 @@ pub async fn run_agent_provision_production() -> Result<SuiteExecutionResult> {
 
     run_agent_provision_prerequisites_boundary().await?;
     run_agent_provision_key_scope_boundary().await?;
-    run_agent_provision_grant_ceiling_boundary().await?;
+    run_agent_key_grant_ceiling_boundary().await?;
     run_agent_requested_scope_privacy_production().await?;
 
     let station_db =

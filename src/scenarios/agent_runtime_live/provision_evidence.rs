@@ -76,7 +76,9 @@ impl ProvisionEvidence {
         scope
     }
 
-    pub(super) async fn reject_key_scope_expansion(
+    // Retain the original endpoint certificate while changing the proposed
+    // scope. These refusals prove transcript binding, not a birth scope ceiling.
+    pub(super) async fn reject_certified_scope_substitution(
         &mut self,
         controller: &TestActorClient,
         original: &Event,
@@ -143,7 +145,7 @@ impl ProvisionEvidence {
                 "[agent-provision-scope] direct_key_authorize_rejected={label}:{} full_footprint_unchanged=1",
                 problem.code()
             );
-            self.scope_assertions += if label == "wider_action" { 3 } else { 2 };
+            self.scope_assertions += 2;
         }
         Ok(())
     }
@@ -159,7 +161,7 @@ impl ProvisionEvidence {
                     && payload.agent_key_scope.actions.len() < ceiling.actions.len()
                     && payload.agent_key_scope.resources.len() < ceiling.resources.len()
                     && payload.agent_key_scope.constraints == ceiling.constraints,
-                "accepted runtime key did not preserve its narrower immutable scope"
+                "accepted runtime key did not preserve its signed scope"
             );
             self.scope_assertions += 1;
         }
@@ -1049,11 +1051,12 @@ async fn run_agent_provision_cases(
     .await?;
     if scope_matrix {
         ensure!(
-            evidence.scope_assertions == 8,
+            evidence.scope_assertions == 7,
             "key scope matrix was not fully observed"
         );
         println!(
-            "[agent-provision-scope] development_mode={development} observations=8 narrower_key_accepted=1 wider_action_rejected=1 outside_content_resource_rejected=1 mandatory_constraint_preserved=1 direct_submit_rejected=1 complete_footprints_unchanged=1"
+            "[agent-provision-scope] development_mode={development} observations={} narrower_key_accepted=1 certified_scope_substitutions_rejected=3 complete_footprints_unchanged=3",
+            evidence.scope_assertions
         );
     }
     Ok(SuiteExecutionResult {

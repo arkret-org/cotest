@@ -102,69 +102,6 @@ fn validate_agent_vectors_fixture_metadata() -> Result<()> {
 
 // ─── VECT-AG-1 — provision ─────────────────────────────────────────────────
 
-type ScopeSelector<'a> = (&'a str, Option<&'a str>, Option<&'a str>);
-
-fn content_selector(kind: &str) -> bool {
-    matches!(
-        kind,
-        "realm"
-            | "space"
-            | "strand"
-            | "message"
-            | "object"
-            | "relation"
-            | "event"
-            | "actor"
-            | "schema"
-            | "policy"
-            | "invite"
-            | "notification"
-            | "read_cursor"
-            | "blob"
-    )
-}
-
-fn selector_covers(parent: ScopeSelector<'_>, child: ScopeSelector<'_>) -> bool {
-    let (parent_kind, parent_realm, parent_ref) = parent;
-    let (child_kind, child_realm, child_ref) = child;
-    let kind_covers =
-        parent_kind == child_kind || (parent_kind == "realm" && content_selector(child_kind));
-    kind_covers
-        && parent_realm.is_none_or(|value| child_realm == Some(value))
-        && parent_ref.is_none_or(|value| child_ref == Some(value))
-}
-
-fn admit_scope_within_agent_ceiling(
-    requested_actions: &[&str],
-    requested_resources: &[ScopeSelector<'_>],
-    requested_constraints: &[&str],
-    child_actions: &[&str],
-    child_resources: &[ScopeSelector<'_>],
-    child_constraints: &[&str],
-    reason: &'static str,
-) -> std::result::Result<(), &'static str> {
-    let actions_fit = child_actions
-        .iter()
-        .all(|action| requested_actions.contains(action));
-    let has_content_ceiling = requested_resources
-        .iter()
-        .any(|(kind, ..)| content_selector(kind));
-    let resources_fit = child_resources.iter().all(|child| {
-        (content_selector(child.0) && !has_content_ceiling)
-            || requested_resources
-                .iter()
-                .any(|parent| selector_covers(*parent, *child))
-    });
-    let constraints_fit = requested_constraints
-        .iter()
-        .all(|constraint| child_constraints.contains(constraint));
-    if actions_fit && resources_fit && constraints_fit {
-        Ok(())
-    } else {
-        Err(reason)
-    }
-}
-
 pub fn run_agent_provision_vector() -> Result<()> {
     let fixture = super::load_fixture_value(AGENT_VECTORS_FIXTURE_FILE)?;
     let vector = fixture["cases"]
@@ -227,7 +164,7 @@ pub fn run_agent_provision_vector() -> Result<()> {
     let digest =
         agent_requested_scope_digest(&agent_id, &controller_principal_id, &requested_scope)?;
     if commitment.get("expected_digest").and_then(Value::as_str) != Some(digest.as_str()) {
-        bail!("Agent requested_scope DID commitment digest drifted");
+        bail!("Agent requested_scope birth commitment digest drifted");
     }
     if arkret_wire::ServiceOperationId::SELF_AGENT_COMMAND_PROVISION_V1
         != "ak.self.agent.command.provision.v1"
@@ -248,90 +185,52 @@ pub fn run_agent_provision_vector() -> Result<()> {
             "arkret_wire::ReasonCode::ACCOUNTABILITY_GRANT_MISSING spelling drifted: accountability_grant_missing"
         );
     }
-    let realm = "ak:realm:AXvhSdy6b-PYcJNuFcYsp-gKHjg-PECuUtuV08YJYwhK";
-    let other_realm = "ak:realm:AScWxkEKMlia4qgqbO9IP9PLeuxVXhsLVwCznKY40mPz";
-    let ceiling_actions = ["ak.event.read", "ak.message.create", "ak.reaction.add"];
-    let ceiling_resources = [
-        (
-            "operation",
-            None,
-            Some("ak.self.committed_event.stream.subscribe.v1"),
-        ),
-        ("realm", Some(realm), None),
-    ];
-    let mandatory_constraints = ["controller_approval_required"];
-
-    admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.event.read"],
-        &[("strand", Some(realm), Some("ak:strand:019a7360"))],
-        &["controller_approval_required", "rate_limit"],
-        "agent_scope_exceeds_requested_scope",
-    )
-    .map_err(|reason| anyhow!("narrower Agent key scope was rejected: {reason}"))?;
-    if admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.event.read"],
-        &[("strand", Some(realm), Some("ak:strand:019a7360"))],
-        &[],
-        "agent_scope_exceeds_requested_scope",
-    ) != Err("agent_scope_exceeds_requested_scope")
-    {
-        bail!("Agent key scope dropped a mandatory provision constraint");
-    }
-
-    admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.event.read"],
-        &[("object", Some(realm), Some("ak:object:019a7360"))],
-        &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
-    )
-    .map_err(|reason| anyhow!("narrower Realm grant was rejected: {reason}"))?;
-    admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.event.read"],
-        &[(
-            "strand",
-            Some(realm),
-            Some("ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv"),
-        )],
-        &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
-    )
-    .map_err(|reason| anyhow!("Realm ceiling did not cover a Strand grant: {reason}"))?;
-    if admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.strand.update"],
-        &[("object", Some(realm), Some("ak:object:019a7360"))],
-        &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
-    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE)
-    {
-        bail!("Realm grant restored an action omitted from requested_scope");
-    }
-    if admit_scope_within_agent_ceiling(
-        &ceiling_actions,
-        &ceiling_resources,
-        &mandatory_constraints,
-        &["ak.event.read"],
-        &[("object", Some(other_realm), Some("ak:object:019a7361"))],
-        &["controller_approval_required"],
-        arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE,
-    ) != Err(arkret_wire::ReasonCode::AGENT_GRANT_EXCEEDS_KEY_SCOPE)
-    {
-        bail!("Realm grant escaped the provisioned content resource ceiling");
-    }
+    // The grant ceiling is a signed key scope independent of the birth commitment.
+    use arkret_models_collaboration::agent_scope::{
+        agent_grant_scope_within_key, agent_session_scope_within_key,
+    };
+    use arkret_models_kernel::governance::grant_constraint::{
+        GrantConstraint, GrantConstraintEffect, GrantConstraintKind, GrantConstraintSubkind,
+    };
+    let realm = arkret_wire::RealmId::new("ak:realm:AXvhSdy6b-PYcJNuFcYsp-gKHjg-PECuUtuV08YJYwhK")?;
+    let other_realm =
+        arkret_wire::RealmId::new("ak:realm:AScWxkEKMlia4qgqbO9IP9PLeuxVXhsLVwCznKY40mPz")?;
+    let strand =
+        arkret_wire::StrandId::new("ak:strand:AZ6GqZWWvnQ2KFwbBD-MenomzWNz-31MUAuKzBXIP0zv")?;
+    let mut mandatory = GrantConstraint::new(
+        GrantConstraintKind::ClaimBased,
+        GrantConstraintEffect::Allow,
+    );
+    mandatory.constraint_subkind = Some(GrantConstraintSubkind::Approval);
+    mandatory.approval_required = Some(true);
+    let key = AgentKeyScope {
+        actions: vec!["ak.event.read".into(), "ak.message.create".into()],
+        resources: vec![serde_json::from_value(
+            serde_json::json!({"kind":"realm","realm_id":realm}),
+        )?],
+        constraints: vec![mandatory.clone()].into(),
+    };
+    let mut session = key.clone();
+    session.actions.truncate(1);
+    session.resources = vec![serde_json::from_value(
+        serde_json::json!({"kind":"strand","realm_id":realm,"resource_ref":strand}),
+    )?];
+    anyhow::ensure!(agent_session_scope_within_key(&key, &session));
+    session.constraints = Default::default();
+    anyhow::ensure!(!agent_session_scope_within_key(&key, &session));
+    let grant = |resource, action: &str, constraints: &[GrantConstraint]| {
+        agent_grant_scope_within_key(&key, &[action.to_owned()], &[resource], constraints)
+    };
+    let resource = arkret_wire::WireResourceSelector::strand(realm, strand.clone());
+    let required = std::slice::from_ref(&mandatory);
+    anyhow::ensure!(grant(resource.clone(), "ak.event.read", required)?);
+    anyhow::ensure!(!grant(resource.clone(), "ak.event.read", &[])?);
+    anyhow::ensure!(!grant(resource, "ak.strand.update", required)?);
+    anyhow::ensure!(!grant(
+        arkret_wire::WireResourceSelector::strand(other_realm, strand),
+        "ak.event.read",
+        required
+    )?);
     Ok(())
 }
 
@@ -395,9 +294,21 @@ pub fn run_agent_requested_scope_privacy_vector() -> Result<()> {
     let disclosure: arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure =
         serde_json::from_value(case["disclosure"].clone())?;
     disclosure.validate()?;
-    for proof in &disclosure.proofs {
-        disclosure.canonical_proof_binding_bytes(proof)?;
-    }
+    let provision = agent_case(VECTOR_ID_AGENT_PROVISION)?;
+    let commitment = &provision["requested_scope_commitment"];
+    let digest = agent_requested_scope_digest(
+        &disclosure.agent_id,
+        &disclosure.controller_principal_id,
+        &disclosure.requested_scope,
+    )?;
+    anyhow::ensure!(
+        commitment["agent_id"] == disclosure.agent_id.as_str()
+            && commitment["controller_principal_id"] == disclosure.controller_principal_id.as_str()
+            && commitment["expected_digest"] == digest.as_str(),
+        "private disclosure does not reproduce the provision vector commitment"
+    );
+    let [proof] = &disclosure.proofs;
+    disclosure.canonical_proof_binding_bytes(proof)?;
     Ok(())
 }
 

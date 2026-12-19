@@ -2143,7 +2143,7 @@ async fn exercise_sidecar(
             &commit,
             &wait_for_committed(client, &message.event_id).await?,
         )?;
-        // The immutable provision selects the mandatory service operations.
+        // The current key selects the mandatory service operations.
         // Issue a read-only content ceiling on the project while retaining those operations.
         let read_actions = actions
             .iter()

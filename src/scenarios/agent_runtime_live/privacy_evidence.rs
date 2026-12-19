@@ -71,8 +71,7 @@ fn excludes_private_scope(value: &Value, scope: &Value, marker: &str) -> bool {
     }
 }
 
-async fn public_history(
-    _station: &ArkretServer,
+fn private_birth_identity(
     agent: &AgentRuntimeSession,
     scope: &AgentKeyScope,
     marker: &str,
@@ -104,7 +103,7 @@ async fn public_history(
         "Agent birth DID disclosed private scope or constraint marker"
     );
     println!(
-        "[agent-privacy] actual_public_history_entries=0 did_key_birth_anchor=1 private_scope_and_marker_absent=1"
+        "[agent-privacy] public_webvh_log_url_rejected=1 did_key_birth_anchor=1 private_scope_and_marker_absent=1"
     );
     Ok(())
 }
@@ -195,7 +194,7 @@ pub async fn run_agent_requested_scope_privacy_production()
             == StatusCode::OK,
         "the constraint-preserving fixture grant was not consumed by the actual Station"
     );
-    public_history(station, &agent, &scope, &marker).await?;
+    private_birth_identity(&agent, &scope, &marker)?;
     no_raw_disclosure_persistence(&database.connect_url).await?;
     let material =
         pairing_expiry_evidence::replacement_material(station, &controller, &account, &agent)
@@ -241,37 +240,115 @@ pub async fn run_agent_requested_scope_privacy_production()
             .contains("empty mandatory label intersection"),
         "wrong empty intersection refusal: {rejected}"
     );
-    let registry = arkret_schema_conformance::schema_registry_from_spec_artifacts(
-        crate::conformance::spec_artifacts_root(),
-    )?;
-    registry.validate_value(
-        "ak.schema.agent_requested_scope_disclosure.v1",
-        &serde_json::to_value(&material.disclosure)?,
-    )?;
-    material.disclosure.validate()?;
+    // The controller's provision was accepted with this exact scope. Its PCR
+    // birth signature and provision digest were checked in provision_bound_agent.
+    // This isolated verifier check never sends a private response with a key grant.
+    let controller_id = &account.principal_id;
+    let agent_id = &agent.agent_account.principal_id;
+    let commitment =
+        arkret_signatures::agent::agent_requested_scope_digest(agent_id, controller_id, &scope)?;
+    let principal = controller.principal.as_ref().context("controller")?;
+    let method = DidUrl::new(format!("{}#{}", principal.did, principal.device_id))
+        .map_err(anyhow::Error::msg)?;
     let controller_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-        bytes: controller
-            .principal
-            .as_ref()
-            .context("controller")?
+        bytes: principal
             .device_signing_key
             .verifying_key()
             .to_bytes()
             .to_vec(),
     };
-    let verify = |value: &AgentRequestedScopeDisclosure| -> Result<()> {
-        let proof = &value.proofs[0];
-        arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                &proof.jws,
-                &value.canonical_proof_binding_bytes(proof)?,
-                &controller_key,
-            )
-            .map_err(|e| anyhow::anyhow!("{e}"))
+    let mut nonce = [0u8; 32];
+    getrandom::fill(&mut nonce)
+        .map_err(|error| anyhow::anyhow!("private challenge entropy: {error}"))?;
+    let challenge = NonEmptyString::new(arkret_canonical::base64url_encode(nonce))
+        .map_err(anyhow::Error::msg)?;
+    let request_id = RequestId::new(format!("ak:request:{}", unique_uuid7()))?;
+    let audience =
+        NonEmptyString::new(station.service_id().to_string()).map_err(anyhow::Error::msg)?;
+    let issued_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let mut disclosure = AgentRequestedScopeDisclosure {
+        schema: SchemaId::AgentRequestedScopeDisclosureV1,
+        request_id: request_id.clone(),
+        agent_id: agent_id.clone(),
+        controller_principal_id: controller_id.clone(),
+        requested_scope: scope.clone(),
+        verifier_id: station.service_id().clone(),
+        audience: audience.clone(),
+        challenge: challenge.clone(),
+        issued_at,
+        expires_at: issued_at + jiff::SignedDuration::from_secs(240),
+        proofs: [
+            arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
+                verification_method: method.clone(),
+                created_at: issued_at,
+                jws: String::new(),
+            },
+        ],
     };
-    verify(&material.disclosure)?;
-
-    let mut stale_disclosure = material.disclosure.clone();
+    sign_disclosure(&controller, &mut disclosure)?;
+    let registry = arkret_schema_conformance::schema_registry_from_spec_artifacts(
+        crate::conformance::spec_artifacts_root(),
+    )?;
+    registry.validate_value(
+        "ak.schema.agent_requested_scope_disclosure.v1",
+        &serde_json::to_value(&disclosure)?,
+    )?;
+    let verify = |value: &AgentRequestedScopeDisclosure| -> Result<()> {
+        value.validate_at(arkret_canonical::Timestamp::now())?;
+        ensure!(value.proofs[0].verification_method == method);
+        arkret_signatures::agent::verify_requested_scope_disclosure_proof(value, &controller_key)?;
+        ensure!(
+            value.request_id == request_id
+                && value.challenge == challenge
+                && value.verifier_id == *station.service_id()
+                && value.audience == audience
+                && &value.agent_id == agent_id
+                && &value.controller_principal_id == controller_id
+        );
+        ensure!(
+            arkret_signatures::agent::agent_requested_scope_digest(
+                agent_id,
+                controller_id,
+                &value.requested_scope
+            )? == commitment
+        );
+        Ok(())
+    };
+    verify(&disclosure)?;
+    ensure!(disclosure.validate_at(disclosure.expires_at).is_err());
+    for field in [
+        "audience",
+        "verifier",
+        "challenge",
+        "request",
+        "scope",
+        "lifetime",
+    ] {
+        let mut changed = disclosure.clone();
+        match field {
+            "audience" => {
+                changed.audience =
+                    NonEmptyString::new("https://other.example").map_err(anyhow::Error::msg)?
+            }
+            "verifier" => changed.verifier_id = DidCoreId::new("ak:did_core:web:other.example")?,
+            "challenge" => {
+                changed.challenge =
+                    NonEmptyString::new("other-private-challenge").map_err(anyhow::Error::msg)?
+            }
+            "request" => {
+                changed.request_id = RequestId::new(format!("ak:request:{}", unique_uuid7()))?
+            }
+            "scope" => changed.requested_scope.constraints = Default::default(),
+            _ => changed.expires_at = issued_at + jiff::SignedDuration::from_secs(301),
+        }
+        sign_disclosure(&controller, &mut changed)?;
+        ensure!(
+            verify(&changed).is_err(),
+            "accepted re-signed {field} substitution"
+        );
+    }
+    let mut stale_disclosure = disclosure.clone();
     stale_disclosure.expires_at = stale_disclosure.issued_at;
     sign_disclosure(&controller, &mut stale_disclosure)?;
     ensure!(
@@ -279,15 +356,14 @@ pub async fn run_agent_requested_scope_privacy_production()
         "zero-duration disclosure passed validation"
     );
 
-    let mut replaced = material.disclosure.clone();
+    let mut replaced = disclosure.clone();
     replaced.challenge = NonEmptyString::new("another-challenge").map_err(anyhow::Error::msg)?;
     ensure!(
         verify(&replaced).is_err(),
         "proof survived a challenge substitution"
     );
-    let mut mirrored = serde_json::to_value(&material.disclosure)?;
-    mirrored["proofs"][0]["payload_digest"] =
-        serde_json::to_value(material.disclosure.payload_digest()?)?;
+    let mut mirrored = serde_json::to_value(&disclosure)?;
+    mirrored["proofs"][0]["payload_digest"] = serde_json::to_value(disclosure.payload_digest()?)?;
     ensure!(
         serde_json::from_value::<AgentRequestedScopeDisclosure>(mirrored.clone()).is_err()
             && registry
@@ -375,7 +451,7 @@ pub async fn run_agent_requested_scope_privacy_production()
     )
     .await?;
     agent.key_authorization = commit.event_ref;
-    public_history(station, &agent, &scope, &marker).await?;
+    private_birth_identity(&agent, &scope, &marker)?;
     no_raw_disclosure_persistence(&database.connect_url).await?;
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",

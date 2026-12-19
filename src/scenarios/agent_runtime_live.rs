@@ -3,10 +3,9 @@
 //!
 //! The controller generates an Ed25519 did:key, signs the birth assertion,
 //! freezes PCR genesis, then commits the provision and genesis together.
-//! Legacy pairing scenarios request their own handle after completion. The
-//! runtime submits its key candidate with proof of possession, the controller
-//! approves it with the exact `ak.agent.key.authorize` and a requested-scope
-//! disclosure, and the Station activates the runtime once that Event's Agent
+//! The runtime proves possession and the controller explicitly authorizes
+//! the runtime key. Scope disclosure is a separate private exchange. The
+//! Station activates the runtime once the signed authorization's Agent
 //! PCR Commit is accepted. The Account Authority then binds an Agent runtime
 //! SessionGrant to the accepted key authorization, and the runtime reads its
 //! recipient queue with it.
@@ -32,8 +31,8 @@ use arkret_models_kernel::governance::agent_membership_cascade::AgentControllerM
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
 use arkret_wire::{
     AccountId, ActorId, AuthorityCommitStatus, AuthoritySubmitResponseBody, Did, DidCoreId, DidUrl,
-    Event, EventId, IdempotencyKey, NonEmptyString, OpaqueLocalId, RealmId, RequestId, SchemaId,
-    ScopeRef, ServiceOperationId,
+    Event, EventId, IdempotencyKey, NonEmptyString, RealmId, RequestId, SchemaId, ScopeRef,
+    ServiceOperationId,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -146,7 +145,7 @@ pub use controller_gate_forward::{
 pub use cross_station_agent_join::{
     run_cross_station_agent_join, run_cross_station_expired_session,
 };
-pub use grant_ceiling_evidence::run_agent_provision_grant_ceiling_boundary;
+pub use grant_ceiling_evidence::run_agent_key_grant_ceiling_boundary;
 pub use human_approval_evidence::run_agent_human_approval_production;
 pub use lifecycle_conjunction::run_agent_controller_lifecycle_production;
 pub use lifecycle_evidence::run_agent_controller_lifecycle_boundary;
@@ -647,7 +646,7 @@ impl AgentRuntimeSession {
         )?;
         if let Some(evidence) = evidence.as_deref_mut() {
             evidence
-                .reject_key_scope_expansion(
+                .reject_certified_scope_substitution(
                     controller,
                     &authorize,
                     &claim,
@@ -1005,7 +1004,26 @@ pub(super) async fn provision_bound_agent(
             .await?;
         e.late_projection_fault(controller, &commit_body).await?;
     }
+    commit_body.validate()?;
     let complete = provision(controller, &commit_body, &key, StatusCode::OK).await?;
+    complete.validate_for_request(&commit_body)?;
+    let creation: arkret_models_kernel::events_payloads::realm::RealmCreatePayload =
+        serde_json::from_value(serde_json::to_value(&genesis.payload)?)?;
+    let digest = arkret_signatures::agent::agent_requested_scope_digest(
+        &commit_body.agent_id,
+        &controller_account.principal_id,
+        scope,
+    )?;
+    arkret_signatures::agent::verify_agent_birth_anchor(
+        creation
+            .birth_anchor_assertion
+            .as_ref()
+            .context("missing Agent birth assertion")?,
+        &commit_body.agent_id,
+        controller_account,
+        &creation.object.genesis_salt,
+        &digest,
+    )?;
     let head = arkret_canonical::sha256_digest(agent_did.as_str().as_bytes());
     ensure!(
         complete.agent_id == commit_body.agent_id
@@ -1117,54 +1135,6 @@ pub(crate) async fn ensure_controller_recovery_policy(
     .await
 }
 
-/// The controller's authenticated private disclosure of the Agent's
-/// requested scope to this Station's pairing operation, signed by the
-/// controller's active device.
-fn requested_scope_disclosure(
-    controller_account: &AccountId,
-    (signing_method, signing_seed): (DidUrl, [u8; 32]),
-    agent_id: &DidCoreId,
-    station: &DidCoreId,
-    pairing_request_id: &OpaqueLocalId,
-    scope: &AgentKeyScope,
-) -> Result<AgentRequestedScopeDisclosure> {
-    let issued_at =
-        arkret::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let uuid = pairing_request_id
-        .as_str()
-        .strip_prefix("agent_pairing_request:")
-        .context("pairing request id carries its uuid")?;
-    let mut disclosure = AgentRequestedScopeDisclosure {
-        schema: SchemaId::AgentRequestedScopeDisclosureV1,
-        request_id: RequestId::new(format!("ak:request:{uuid}"))?,
-        agent_id: agent_id.clone(),
-        controller_principal_id: controller_account.principal_id.clone(),
-        requested_scope: scope.clone(),
-        verifier_id: station.clone(),
-        audience: NonEmptyString::new("ak.gate.account.command.pair_agent_key.v1")
-            .map_err(anyhow::Error::msg)?,
-        challenge: NonEmptyString::new(pairing_request_id.as_str()).map_err(anyhow::Error::msg)?,
-        issued_at,
-        expires_at: issued_at + jiff::SignedDuration::from_secs(240),
-        proofs: [
-            arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
-                verification_method: signing_method,
-                created_at: issued_at,
-                jws: String::new(),
-            },
-        ],
-    };
-    disclosure.proofs[0].jws = arkret_signatures::sign_ed25519_detached_jws(
-        &SigningKey::from_bytes(&signing_seed),
-        &disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?,
-    )?;
-    disclosure.validate()?;
-    Ok(disclosure)
-}
-
-/// An Agent is provisioned, founded, paired and reads its recipient queue
-/// with its runtime SessionGrant; the controller's own queue read stays a
-/// human-device read.
 /// The live admission half of `ak.vector.agent.longevity_no_expiry.v1`.
 /// A provisioned Agent and a Service receive the same indefinite grants at
 /// every risk tier, without fetching either subject's display profile.

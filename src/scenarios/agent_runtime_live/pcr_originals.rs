@@ -4,7 +4,7 @@ use arkret_wire::{CommittedEventFullView, CommittedEventView, EventKind};
 use super::*;
 use crate::harness::CanonicalJsonBody as _;
 
-fn verify_control(
+pub(super) fn verify_control(
     full: &CommittedEventFullView,
     agent: &AgentRuntimeSession,
     controller_key: &ed25519_dalek::VerifyingKey,

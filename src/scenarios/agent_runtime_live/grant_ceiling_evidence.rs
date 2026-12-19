@@ -1,4 +1,4 @@
-//! Real structured Agent subject grant admission under the provision ceiling.
+//! Real structured Agent subject grant admission under the current key ceiling.
 
 use super::*;
 use crate::scenarios::_helpers::acceptance_footprint::acceptance_rows_with_agent_stores;
@@ -12,8 +12,8 @@ async fn execute_owned_sql(url: &str, sql: &'static str) -> Result<()> {
     .await?
 }
 
-pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
-    let name = "agent-provision-grant-ceiling-production";
+pub async fn run_agent_key_grant_ceiling_boundary() -> Result<()> {
+    let name = "agent-key-grant-ceiling-production";
     let database = database(name)?.context("real PostgreSQL required")?;
     let coauth = MockCoauthIntrospectionServer::spawn_with_internal_secret(
         HARNESS_INTERNAL_AUTHORITY_SECRET,
@@ -41,7 +41,7 @@ pub async fn run_agent_provision_grant_ceiling_boundary() -> Result<()> {
         .await?;
     let outside = controller
         .create_realm_with(json!({
-            "title": "Outside Agent provision ceiling", "public": false, "join_rule": "public",
+            "title": "Outside Agent key ceiling", "public": false, "join_rule": "public",
             "plaintext_visible_services": [station.service_id()]
         }))
         .await?;

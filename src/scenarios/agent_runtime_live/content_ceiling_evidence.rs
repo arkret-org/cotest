@@ -1,4 +1,4 @@
-//! Actual provision/key ceilings and accepted runtime holder replacement.
+//! Accepted runtime key ceilings, replacement and explicit reissuance.
 
 use super::*;
 use crate::harness::CanonicalJsonBody;
@@ -166,7 +166,7 @@ pub async fn run_agent_content_ceiling_production()
     );
     let current = station.client_with_agent_runtime_grant(
         agent.agent_did.as_str(),
-        "current-service-holder",
+        accepted.key_id.as_str(),
         credential,
         replacement.key.clone(),
     )?;
@@ -224,11 +224,12 @@ pub async fn run_agent_content_ceiling_production()
     .await?;
     scene.read_exact(controller).await?;
     println!(
-        "[agent-content-ceiling] accepted_content_key_positive=1 original_content_full=1 normal_pairing_supersedes_exact_dot=1 current_service_holder_works=1 key_missing_content_issue_denied=1 old_holder_fresh_issue_denied=1 no_op_issuer_ledger=1"
+        "[agent-content-ceiling] accepted_content_key_positive=1 original_content_full=1 signed_key_supersedes_exact_dot=1 current_service_holder_works=1 key_missing_content_issue_denied=1 old_holder_fresh_issue_denied=1 no_op_issuer_ledger=1"
     );
 
-    // A key cannot exceed immutable provision. The missing provision therefore also
-    // bounds this second key; do not synthesize an impossible wider authorization.
+    // The second Agent is born without content actions. The initial key and
+    // session remain service-only until the controller authorizes a new key.
+
     let second = AgentRuntimeSession::establish_observed(
         station,
         AgentSessionIssuer::Coauth {
@@ -237,7 +238,7 @@ pub async fn run_agent_content_ceiling_production()
         },
         controller,
         &deployment.account,
-        "immutable-service-ceiling",
+        "service-only-birth",
         service_scope.clone(),
         None,
     )
@@ -245,7 +246,7 @@ pub async fn run_agent_content_ceiling_production()
     let mut join = MembershipPayload::join(
         scene.realm.clone(),
         ActorId::account(second.agent_account.clone()),
-        "immutable provision source control",
+        "service-only Agent joins before a new authorization",
     );
     join.agent_controller_binding = Some(AgentControllerMembershipBinding {
         controller_account_id: deployment.account.clone(),
@@ -264,28 +265,63 @@ pub async fn run_agent_content_ceiling_production()
             ..
         }
     ));
-    let view: arkret_models_collaboration::agent_operations::AgentView = serde_json::from_value(
+    let second_id = &second.agent_account.principal_id;
+    let initial = controller.sdk().agent_get(second_id.as_str()).await?;
+    ensure!(
+        initial
+            .key_state
+            .context("service-only birth")?
+            .requested_scope
+            == service_scope
+    );
+    let interaction: AuthoritySubmitResponseBody = serde_json::from_value(
+        controller.submit_event(scene.realm.as_str(), "ak.agent.interaction.set", serde_json::to_value(
+            arkret_models_collaboration::agent_interaction::AgentInteractionSetPayload {
+                agent_account_id: second.agent_account.clone(),
+                interaction_mode: arkret_models_collaboration::agent_interaction::AgentInteractionMode::Public,
+                expected_commit_id: None,
+            })?).await?,
+    )?;
+    ensure!(matches!(
+        interaction,
+        AuthoritySubmitResponseBody::Accepted {
+            status: AuthorityCommitStatus::Committed,
+            ..
+        }
+    ));
+    // Use a fresh post-join original. The first Agent's message may be below
+    // this member's history floor.
+    let message = controller
+        .author_event(
+            scene.realm.as_str(),
+            "ak.message.create",
+            json!({
+                "strand_id":scene.a,"track_name":"discussion",
+                "content":{"kind":"ak.content.text","body":"Post-join authorization control"}
+            }),
+        )
+        .await?;
+    let message_result: AuthoritySubmitResponseBody = serde_json::from_value(
         expect_json(
-            controller.get(&format!(
-                "/_arkret/self/agents/{}",
-                second.agent_account.principal_id
-            )),
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&arkret_wire::EventAdmissionSubmission::new(message.clone()))?,
             StatusCode::OK,
         )
         .await?,
     )?;
     ensure!(
-        serde_json::to_value(&view.key_state.context("service provision")?.requested_scope)?
-            == serde_json::to_value(&service_scope)?
+        matches!(message_result, AuthoritySubmitResponseBody::Accepted{status:AuthorityCommitStatus::Committed,commit} if commit.event_ref == message.event_id)
     );
-    let fixture_source = controller
-        .sdk()
-        .committed_event_get(&scene.message.event_id)
-        .await?;
-    ensure!(matches!(
-        fixture_source,
-        arkret_wire::CommittedEventView::Full(_)
-    ));
+    let read_path = format!("/_arkret/self/committed-events/{}", message.event_id);
+    ensure!(
+        controller
+            .sdk()
+            .committed_event_get(&message.event_id)
+            .await?
+            .reducer_input()
+            == Some(&message)
+    );
     let request = coauth_session_evidence::build_runtime_session_request(
         station,
         deployment.coauth.base_url(),
@@ -312,8 +348,147 @@ pub async fn run_agent_content_ceiling_production()
         StatusCode::OK,
     )
     .await?;
+    let denied = second.runtime.get(&read_path).send().await?;
+    ensure!(denied.status() == StatusCode::FORBIDDEN);
+    let problem: arkret_wire::Problem = denied.json().await?;
+    ensure!(problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED);
+
+    let mut wider = service_scope.clone();
+    wider.actions.push("ak.event.read".to_owned());
+    let expanded = pairing_expiry_evidence::replacement_material_with_scope(
+        station,
+        controller,
+        &deployment.account,
+        &second,
+        60_000,
+        Some(wider.clone()),
+    )
+    .await?;
+    let submitted_id = &expanded.submission.event.event_id;
+    let started = Instant::now();
+    let outcome: AuthoritySubmitResponseBody = serde_json::from_value(
+        expect_json(
+            controller
+                .post("/_arkret/self/events")
+                .canonical_json(&expanded.submission)?,
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    ensure!(
+        matches!(outcome,AuthoritySubmitResponseBody::Accepted{status:AuthorityCommitStatus::Committed,commit} if &commit.event_ref == submitted_id)
+    );
+    let state = controller
+        .sdk()
+        .agent_get(second_id.as_str())
+        .await?
+        .key_state
+        .context("expanded current key")?;
+    ensure!(
+        state.requested_scope == service_scope
+            && state.active_authorizations.len() == 1
+            && &state.active_authorizations[0].authorized_event_ref == submitted_id
+            && state.active_authorizations[0].verification_method == expanded.verification_method
+    );
+    let arkret_wire::CommittedEventView::Full(full) =
+        controller.sdk().committed_event_get(submitted_id).await?
+    else {
+        bail!("expanded authorization was withheld");
+    };
+    pcr_originals::verify_control(
+        &full,
+        &second,
+        &controller
+            .principal
+            .as_ref()
+            .context("controller")?
+            .device_signing_key
+            .verifying_key(),
+    )?;
+    ensure!(full.event == expanded.submission.event);
+    let actual = AgentKeyAuthorizePayload::try_from(&full.event)?;
+    ensure!(
+        actual.agent_key_scope == wider
+            && actual.supersedes.len() == 1
+            && actual.supersedes[0].authorized_event_ref == second.key_authorization
+    );
+    coauth_session_evidence::assert_native_authorization_not_mirrored(
+        &deployment.coauth.pg.connect_url,
+        submitted_id,
+    )
+    .await?;
+    let read_actions = wider.actions.iter().map(String::as_str).collect::<Vec<_>>();
+    let (credential, issued_request) = coauth_session_evidence::issue_runtime_session_with_scope(
+        station,
+        deployment.coauth.base_url(),
+        &deployment.coauth.pg.connect_url,
+        second_id,
+        submitted_id,
+        &expanded.verification_method,
+        &expanded.key,
+        &read_actions,
+        scene.selectors(),
+    )
+    .await?;
+    let serialized = serde_json::to_string(&issued_request)?;
+    ensure!(
+        !serialized.contains("requested_scope_disclosure")
+            && !serialized.contains("requested_scope_digest"),
+        "runtime issuance carried private disclosure material"
+    );
+    let claims = content_session_evidence::observed_issued_metadata(
+        &deployment.coauth.pg.connect_url,
+        &credential,
+    )
+    .await?;
+    ensure!(
+        claims.scopes.iter().any(|a| a == "ak.event.read")
+            && !claims.scopes.iter().any(|a| a == "ak.message.create")
+    );
+    let reader = station.client_with_agent_runtime_grant(
+        second.agent_did.as_str(),
+        actual.key_id.as_str(),
+        credential,
+        expanded.key.clone(),
+    )?;
+    let read: arkret_wire::CommittedEventView =
+        serde_json::from_value(expect_json(reader.get(&read_path), StatusCode::OK).await?)?;
+    ensure!(read.reducer_input() == Some(&message));
+    coauth_session_evidence::wait_runtime_rejected(
+        &second.runtime,
+        "superseded service-only holder",
+        started,
+    )
+    .await?;
+    let denied = second.runtime.get(&read_path).send().await?;
+    ensure!(matches!(
+        denied.status(),
+        StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED
+    ));
+    let _: arkret_wire::Problem = denied.json().await?;
+    let old_request = coauth_session_evidence::build_runtime_session_request(
+        station,
+        deployment.coauth.base_url(),
+        second_id,
+        &second.key_authorization,
+        &second.verification_method,
+        &second.runtime_key,
+        &read_actions,
+        scene.selectors(),
+    )?;
+    coauth_session_evidence::expect_issue_refusal(
+        station,
+        &deployment.coauth.pg.connect_url,
+        &issue_url,
+        &old_request,
+        &second.runtime_key,
+        None,
+        arkret_wire::ErrorCode::SIGNATURE_INVALID,
+        Some(arkret_wire::ReasonCode::PROOF_INVALID),
+    )
+    .await?;
     println!(
-        "[agent-content-ceiling] immutable_service_provision=1 valid_service_session=1 content_issue_denied=1 key_cannot_exceed_provision=1"
+        "[agent-content-ceiling] service_only_birth_unchanged=1 initial_content_denied=1 new_signed_authorization_verified=1 fresh_read_session_consumed=1 old_session_refused=1 old_key_reissue_refused=1"
     );
     Ok(crate::conformance::SuiteExecutionResult {
         entrypoint: "ak.suite.agent.vectors.v1",

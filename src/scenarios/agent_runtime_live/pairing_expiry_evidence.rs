@@ -27,7 +27,6 @@ pub(super) struct ReplacementMaterial {
     pub(super) claim: arkret_wire::AgentRuntimeKeyClaim,
     pub(super) verification_method: DidUrl,
     pub(super) key: SigningKey,
-    pub(super) disclosure: AgentRequestedScopeDisclosure,
 }
 
 pub(super) async fn replacement_material(
@@ -70,6 +69,16 @@ pub(super) async fn replacement_material_with_scope(
     let AgentGetResponseBody::Controller(ctrl_view) = view else {
         bail!("expected controller Agent projection");
     };
+    ctrl_view.key_state.validate_signer_evidence_delivery()?;
+    ensure!(
+        &account.station_id == station.service_id()
+            && agent.agent_account.station_id == account.station_id
+            && &agent.controller_account == account
+            && &ctrl_view.key_state.controller_account_id == account
+            && ctrl_view.key_state.agent_id == agent.agent_account.principal_id
+            && ctrl_view.key_state.principal_control_realm_id == agent.agent_pcr,
+        "replacement differs from the Agent's verified account and PCR"
+    );
     let method = DidUrl::new(format!(
         "{}#runtime-replace-{}",
         agent.agent_did.as_str(),
@@ -161,17 +170,6 @@ pub(super) async fn replacement_material_with_scope(
         &controller_method,
         principal.device_signing_key.to_bytes(),
     )?;
-    let synthetic_request_id =
-        OpaqueLocalId::new(format!("agent_pairing_request:{}", unique_uuid7()))
-            .map_err(anyhow::Error::msg)?;
-    let disclosure = requested_scope_disclosure(
-        account,
-        (controller_method, principal.device_signing_key.to_bytes()),
-        &agent.agent_account.principal_id,
-        station.service_id(),
-        &synthetic_request_id,
-        &ctrl_view.key_state.requested_scope,
-    )?;
     Ok(ReplacementMaterial {
         endpoint_bundle,
         submission: arkret_wire::EventAdmissionSubmission::with_agent_runtime_key_claim(
@@ -181,7 +179,6 @@ pub(super) async fn replacement_material_with_scope(
         claim,
         verification_method: method,
         key,
-        disclosure,
     })
 }
 
