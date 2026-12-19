@@ -19,7 +19,7 @@ use arkret_wire::{AccountDataKey, InviteReceiveAction};
 use reqwest::StatusCode;
 use serde_json::Value;
 
-use crate::harness::{ArkretServer, CanonicalJsonBody, TestActorClient, expect_json};
+use crate::harness::{ArkretServer, TestActorClient, expect_json};
 use crate::scenarios::_helpers::bridge::MockCoauthIntrospectionServer;
 use crate::scenarios::_helpers::coauth_bootstrap::{EphemeralPg, spawn_ephemeral_postgres_for};
 use crate::scenarios::bridge_contracts::session_grant::mock_session_grant;
@@ -67,28 +67,36 @@ impl InviteStation {
     /// Provision `label`'s principal with `device` as its founding device and
     /// return a client presenting that device's standard session grant.
     pub async fn grant_bearing_client(&self, label: &str, device: &str) -> Result<TestActorClient> {
-        let actor = actor_did_for_service_did(self.server.service_did(), label)?;
-        let provisioned = self.server.demo_client(&actor, device).await?;
-        let principal = provisioned
-            .principal
-            .as_ref()
-            .context("the provisioned client carries its principal")?
-            .clone();
-        let grant = mock_session_grant(
-            principal.core_id.as_str(),
-            principal.device_id.as_str(),
-            self.server.service_id().as_str(),
-        );
-        self.coauth.bind_founding_device_grant(
-            &grant,
-            principal.core_id.as_str(),
-            principal.device_id.as_str(),
-            principal.founding_authorize_event_id.as_str(),
-            &principal.device_signing_key.verifying_key(),
-        )?;
-        self.server
-            .client_with_founding_device_grant(&principal, grant)
+        grant_bearing_client(&self.server, &self.coauth, label, device).await
     }
+}
+
+async fn grant_bearing_client(
+    server: &ArkretServer,
+    coauth: &MockCoauthIntrospectionServer,
+    label: &str,
+    device: &str,
+) -> Result<TestActorClient> {
+    let actor = actor_did_for_service_did(server.service_did(), label)?;
+    let provisioned = server.demo_client(&actor, device).await?;
+    let principal = provisioned
+        .principal
+        .as_ref()
+        .context("the provisioned client carries its principal")?
+        .clone();
+    let grant = mock_session_grant(
+        principal.core_id.as_str(),
+        principal.device_id.as_str(),
+        server.service_id().as_str(),
+    );
+    coauth.bind_founding_device_grant(
+        &grant,
+        principal.core_id.as_str(),
+        principal.device_id.as_str(),
+        principal.founding_authorize_event_id.as_str(),
+        &principal.device_signing_key.verifying_key(),
+    )?;
+    server.client_with_founding_device_grant(&principal, grant)
 }
 
 fn delivery_entries_for(content: &Value, invite_id: &str) -> Result<usize> {
@@ -108,6 +116,13 @@ pub struct RotationInviteStations {
     pub coauth: MockCoauthIntrospectionServer,
     source_db: EphemeralPg,
     _holder_db: EphemeralPg,
+}
+
+struct DispatchRow {
+    id: String,
+    state: String,
+    last_http_status: Option<i32>,
+    payload: String,
 }
 
 impl RotationInviteStations {
@@ -147,7 +162,10 @@ impl RotationInviteStations {
         })
     }
 
-    async fn original_dispatch_rows(&self, event_id: &arkret_wire::EventId) -> Result<Vec<String>> {
+    async fn original_dispatch_rows(
+        &self,
+        event_id: &arkret_wire::EventId,
+    ) -> Result<Vec<DispatchRow>> {
         let db = self.source_db.connect_url.clone();
         let peer = self.group.server(1).service_id().to_string();
         let event = event_id.to_string();
@@ -155,15 +173,32 @@ impl RotationInviteStations {
             let mut client = postgres::Client::connect(&db, postgres::NoTls)?;
             let mut tx = client.build_transaction().read_only(true).start()?;
             let rows = tx.query(
-                "SELECT payload_json FROM federation_outbox
+                "SELECT id, state, last_http_status, payload_json FROM federation_outbox
                  WHERE endpoint = '/_arkret/peer/invites' AND peer_id = $1
                    AND payload_json::jsonb #>> '{invite_event,event_id}' = $2",
                 &[&peer, &event],
             )?;
-            Ok(rows.iter().map(|row| row.get(0)).collect())
+            rows.iter()
+                .map(|row| {
+                    Ok(DispatchRow {
+                        id: row.try_get(0)?,
+                        state: row.try_get(1)?,
+                        last_http_status: row.try_get(2)?,
+                        payload: row.try_get(3)?,
+                    })
+                })
+                .collect()
         })
         .await?
     }
+    async fn dispatch_row(&self, event_id: &arkret_wire::EventId) -> Result<DispatchRow> {
+        let rows = self.original_dispatch_rows(event_id).await?;
+        let [row] = rows.try_into().map_err(|rows: Vec<DispatchRow>| {
+            anyhow::anyhow!("expected one Invite outbox row, got {}", rows.len())
+        })?;
+        Ok(row)
+    }
+
     /// Read the exact real remote dispatch row after the production Station
     /// has enqueued it. This only permits the fixed sender fixture database,
     /// fixed receiver Station, registered route, and exact original Event.
@@ -174,13 +209,9 @@ impl RotationInviteStations {
         event_id: &arkret_wire::EventId,
     ) -> Result<arkret_models_kernel::governance::invite_addressing::InviteDeliveryRequestBody>
     {
-        let rows = self.original_dispatch_rows(event_id).await?;
-        ensure!(
-            rows.len() == 1,
-            "expected one actual sender outbox row for original Invite"
-        );
+        let row = self.dispatch_row(event_id).await?;
         let original: arkret_models_kernel::governance::invite_addressing::InviteDeliveryRequestBody =
-            serde_json::from_str(&rows[0])?;
+            serde_json::from_str(&row.payload)?;
         original.validate_for_submission()?;
         ensure!(
             original.invite_event.event_id == *event_id
@@ -425,6 +456,7 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
     let dispatched = expect_json(
         inviter
             .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", invite_id.as_str())
             .json(&prepared.request),
         StatusCode::OK,
     )
@@ -447,6 +479,7 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
     let replayed = expect_json(
         inviter
             .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", invite_id.as_str())
             .json(&prepared.request),
         StatusCode::OK,
     )
@@ -467,17 +500,140 @@ pub async fn invite_create_and_dispatch_run() -> Result<()> {
     // (4) an exact replay of the create returns its stored Commit.
     let create_event = serde_json::from_value::<arkret_wire::Event>(committed["event"].clone())
         .context("committed invite create is not a typed Event")?;
-    let replay = expect_json(
-        inviter
-            .post("/_arkret/self/events")
-            .canonical_json(&crate::publication::initial_submission(create_event, "")?)?,
-        StatusCode::OK,
-    )
-    .await
-    .context("replay the invite create")?;
+    let replay = inviter
+        .submit_authored_event(&create_event)
+        .await
+        .context("replay the invite create")?;
     ensure!(
         replay["status"] == "duplicate" && replay["commit"] == committed["commit"],
         "an exact create replay must return the stored Commit: {replay}"
+    );
+    Ok(())
+}
+
+/// Recover a queued explicit Invite after a transient receiver-side HTTP fault.
+/// The relay serves only the failure; normal routing, retry and final admission
+/// remain the native Stations' responsibility.
+pub async fn queued_invite_recovers_after_transient_receiver_outage() -> Result<()> {
+    use crate::scenarios::invite_service_fanout_live::find_account_data_row;
+
+    const PEER_PATH: &str = "/_arkret/peer/invites";
+    let mut stations = RotationInviteStations::spawn().await?;
+    let relay = stations
+        .group
+        .server_mut(1)
+        .install_service_route_relay()
+        .await?;
+    let control = relay.control();
+    let receiver = stations.group.server(1);
+    let inviter = grant_bearing_client(
+        stations.group.server(0),
+        &stations.coauth,
+        "invite-recovery-sender",
+        "ak:device:01904100-0000-7000-8000-0000000000a3",
+    )
+    .await?;
+    let holder = receiver
+        .register_client(
+            &actor_did_for_service_did(receiver.service_did(), "invite-recovery-holder")?,
+            "invite-recovery-holder",
+            "ak:device:01904100-0000-7000-8000-0000000000b3",
+        )
+        .await?;
+    set_explicit_address_behavior(&holder, InviteReceiveAction::Notify).await?;
+    let prepared = prepare_explicit_invite(&inviter, &holder, "Queued Invite Recovery").await?;
+    let id = prepared.invite_id.as_str();
+
+    control.reply(
+        PEER_PATH,
+        503,
+        arkret_canonical::canonical_json_bytes(&serde_json::json!({
+            "type": "https://arkret.org/problems/temporarily_unavailable",
+            "title": "Temporarily unavailable",
+            "status": 503,
+            "detail": "native test network fault"
+        }))?,
+    );
+    let response = expect_json(
+        inviter
+            .post("/_arkret/self/invites/dispatch")
+            .header("idempotency-key", id)
+            .json(&prepared.request),
+        StatusCode::OK,
+    )
+    .await?;
+    ensure!(
+        response["status"] == "accepted",
+        "Station did not queue the Invite"
+    );
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(50);
+    let pending = loop {
+        let snapshot = stations.dispatch_row(&prepared.event_id).await?;
+        if snapshot.state == "pending" && snapshot.last_http_status == Some(503) {
+            break snapshot;
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "no durable 503 retry: {} {:?}",
+            snapshot.state,
+            snapshot.last_http_status
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    ensure!(
+        control.requests(PEER_PATH) >= 1 && relay.forwarded_requests(receiver, PEER_PATH)? == 0,
+        "fault must block only the actual peer delivery before receiver admission"
+    );
+    if let Some(row) =
+        find_account_data_row(&holder, AccountDataKey::ACCOUNT_INVITE_DELIVERY).await?
+    {
+        ensure!(
+            delivery_entries_for(&row.content, id)? == 0,
+            "Invite landed during the fault"
+        );
+    }
+    let frozen = stations
+        .observe_original_dispatch(&prepared.event_id)
+        .await?;
+    let committed: arkret_wire::CommittedEventFullView =
+        serde_json::from_value(inviter.get_committed_event(&prepared.event_id).await?)?;
+    ensure!(
+        frozen.invite_event == committed.event && frozen.invite_commit == committed.commit,
+        "queued payload must be the original committed Invite"
+    );
+
+    control.clear();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(75);
+    loop {
+        let current = stations.dispatch_row(&prepared.event_id).await?;
+        ensure!(
+            current.id == pending.id && current.payload == pending.payload,
+            "retry changed the frozen outbox row"
+        );
+        if current.state == "delivered" {
+            ensure!(
+                current.last_http_status == Some(200),
+                "real receiver did not acknowledge delivery"
+            );
+            break;
+        }
+        ensure!(
+            tokio::time::Instant::now() < deadline,
+            "queued Invite never reached delivered: {} {:?}",
+            current.state,
+            current.last_http_status
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    let row = account_data_row(&holder, AccountDataKey::ACCOUNT_INVITE_DELIVERY).await?;
+    ensure!(
+        delivery_entries_for(&row.content, id)? == 1,
+        "receiver did not persist exactly one Invite"
+    );
+    ensure!(
+        relay.forwarded_requests(receiver, PEER_PATH)? == 1,
+        "restored route must deliver the same Invite once without a new sender request"
     );
     Ok(())
 }

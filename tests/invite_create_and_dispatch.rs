@@ -19,3 +19,11 @@ async fn accepted_invite_dispatch_uses_retired_devices_original_fact() -> Result
     cotest::scenarios::invite_create_and_dispatch::invite_original_dispatch_after_device_rotation()
         .await
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn queued_invite_recovers_after_transient_receiver_outage() -> Result<()> {
+    let _guard = init_transcript_writer("invite_queued_recovery", None)?;
+    cotest::scenarios::invite_create_and_dispatch::queued_invite_recovers_after_transient_receiver_outage()
+        .await
+}

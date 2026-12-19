@@ -208,6 +208,15 @@ pub(crate) async fn account_data_row(
     holder: &TestActorClient,
     key: &str,
 ) -> Result<AccountDataEntry> {
+    find_account_data_row(holder, key)
+        .await?
+        .ok_or_else(|| anyhow!("account-data list omitted {key}"))
+}
+
+pub(crate) async fn find_account_data_row(
+    holder: &TestActorClient,
+    key: &str,
+) -> Result<Option<AccountDataEntry>> {
     // Service-written invite cells are registered plaintext account data. The
     // holder-readable list is their canonical read surface; the single-key
     // resource route deliberately accepts only encrypted private-key patterns.
@@ -215,11 +224,10 @@ pub(crate) async fn account_data_row(
         expect_json(holder.get("/_arkret/self/account-data"), StatusCode::OK).await?;
     let listed: AccountDataPage = serde_json::from_value(listed_value)
         .context("account-data list is not an AccountDataPage")?;
-    listed
+    Ok(listed
         .account_data_entries
         .into_iter()
-        .find(|entry| entry.account_data_key == key)
-        .ok_or_else(|| anyhow!("account-data list omitted {key}"))
+        .find(|entry| entry.account_data_key == key))
 }
 
 async fn account_data_row_on_both_devices(
