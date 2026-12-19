@@ -34,7 +34,6 @@
     "cotest/e2e/tests/events/realm-genesis-commit-stream.spec.ts"
   ],
   "scope": "Supported UI smoke plus explicitly mapped native API migrations. Collection credits preserve the old selection floor and never claim that native tests actually ran.",
-  "file_transfer_owner": "arkret-work/tasks/impl-done/2026-09-30-0805-blob-upload-encryption-classification.md",
   "retirements": {
     "47264e61": "batch-realm-bootstrap replaced by realm-genesis-commit-stream",
     "8b533088": "unsupported file-transfer UI test and scenario removed; no protocol coverage claimed"

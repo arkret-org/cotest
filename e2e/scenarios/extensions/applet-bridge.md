@@ -4,7 +4,7 @@
 
 验证 Service-only 安装、独立 Realm Bot／Ghost 创建、Service parent 与受管主体 terminal child、入站 transaction 的生产者边界、精确 Service 撤销，以及 Inkson 不展示被拒绝的伪造消息。普通 Account／个人 Agent 不变；受管主体没有 AccountId 或独立 PCR。
 
-这组浏览器联合场景不能单独证明设备入群、MLS／附件解密、独立恢复或分批更换 Service。它们由 Coland 的真实 `realm_actor_control`、`applet_admission` 及 Bridges runtime 场景验证，结果汇总到 arkret-work 唯一 0847 owner。
+这组浏览器联合场景不能单独证明设备入群、MLS／附件解密、独立恢复或分批更换 Service。它们由 Coland 的真实 `realm_actor_control`、`applet_admission` 及 Bridges runtime 场景验证。
 
 ## 正式依据
 

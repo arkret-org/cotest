@@ -56,8 +56,7 @@ alice 触发 GDPR 数据导出 → 拿到完整个人数据 JSON;触发 erasure 
 > Authority，见 spec-done `2026-08-18-2325-self-erasure-intent-has-no-channel-to-the-account-authority.md`
 > 与 `2026-08-18-2326-session-grant-introspection-carries-no-authentication-freshness.md`）；
 > coland 旧受理面已移除。erase 用例端到端驱动现阻塞于 coauth 实现 gate 面入口
-> `ak.gate.account.command.request_erasure.v1`（`arkret-work` 任务
-> `2026-08-19-2212-coauth-self-erasure-gate-endpoint.md`）。
+> `ak.gate.account.command.request_erasure.v1`。
 > 对应 e2e 用例（`gdpr-audit-retention.spec.ts` 的 erase 用例）已显式 skip。
 
 ### Phase D — bob 视角验证 erasure
