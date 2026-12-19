@@ -2,8 +2,8 @@
 //!
 //! The runner uses production SDK matchers and Coauth's production binding
 //! constructor. The formal dispatcher additionally executes Coauth HTTP/PG
-//! transactions and Coland trust, durable ledger, binding and route consumers.
-//! The isolated SDK-only runner continues to report its service evidence gap.
+//! transactions and Coland trust, durable ledger, binding, route and Station
+//! WebSocket consumers. The isolated runner reports its service evidence gaps.
 
 use std::path::PathBuf;
 
@@ -692,9 +692,9 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
     )));
     record(3, 4)?;
 
-    // 4: the published RFC 8032 DPoP KAT verifies cryptographically, then the
-    // Coauth production consumer rejects it before its single atomic state
-    // port can consume the challenge or write replay/cache/auth state.
+    // 4: the published RFC 8032 DPoP KAT verifies cryptographically. The
+    // isolated runner exercises the SDK policy before local state changes,
+    // and the full dispatcher requires the Station production proof test.
     let dpop = &websocket["dpop_kat"];
     let dpop_key = b64u(dpop["public_jwk"]["x"].as_str().context("DPoP x")?)?;
     ensure!(verify_detached_ed25519_signature(
@@ -872,7 +872,10 @@ pub fn run_test_material_rejection_suite_with_coverage() -> Result<TestMaterialR
     Ok(TestMaterialRejectionCoverage {
         execution,
         service_e2e_status: "partial",
-        service_e2e_gaps: vec!["Cross-service Coland trust-admission and ledger/cache observation"],
+        service_e2e_gaps: vec![
+            "Cross-service Coland trust-admission and ledger/cache observation",
+            "Station WebSocket production proof boundary",
+        ],
     })
 }
 
@@ -935,6 +938,10 @@ pub fn run_test_material_rejection_suite_with_pg_coverage() -> Result<TestMateri
     let coland_manifest =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../coland/Cargo.toml");
     for (package, test) in [
+        (
+            "coland-http",
+            "routing::events::sync::websocket::tests::published_confirmation_material_is_refused_after_proof_verification",
+        ),
         (
             "coland-http",
             "state::authority_forward::recovery_tests::test_material_evidence_tests::reserved_material_and_identifiers_leave_no_pg_cache_binding_or_auth_state",
@@ -1015,7 +1022,7 @@ mod tests {
                 .all(|case| case.assertions > 0)
         );
         assert_eq!(coverage.service_e2e_status, "partial");
-        assert_eq!(coverage.service_e2e_gaps.len(), 1);
+        assert_eq!(coverage.service_e2e_gaps.len(), 2);
         Ok(())
     }
 }
