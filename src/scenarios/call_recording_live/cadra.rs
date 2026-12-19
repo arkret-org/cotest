@@ -1608,20 +1608,29 @@ async fn run_owned() -> Result<()> {
                             input.write_all(&u32::try_from(played.len())?.to_le_bytes())?;
                             input.write_all(&played)?;
                         }
-                        ensure!(
-                            receive(&mut events, "INKSON_MAIN_VISIBLE ")?.parse::<u32>()?
-                                == player.id()
-                        );
-                        eprintln!("Inkson native main window visible for player parent");
-                        let position = receive(&mut events, "WINDOW_PLAYING ")?.parse::<u32>()?;
-                        ensure!(position > 0);
-                        eprintln!(
-                            "Inkson window visible and waveOut position advanced to {position}"
-                        );
-                        if !workspace_login {
-                            receive(&mut events, "INKSON_REFRESH_CURRENT")?;
-                            require_playback_current(&playback_session, &stream, selected).await?;
-                            player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
+                        // The device and the refresh timer run independently. A slow
+                        // window startup must not discard an earlier refresh challenge.
+                        let mut visible = false;
+                        let mut playing = false;
+                        let mut refreshed = workspace_login;
+                        while !(visible && playing && refreshed) {
+                            let mut line = String::new();
+                            ensure!(events.read_line(&mut line)? != 0, "Inkson exited before playback confirmation");
+                            let line = line.trim();
+                            if let Some(pid) = line.strip_prefix("INKSON_MAIN_VISIBLE ") {
+                                ensure!(pid.parse::<u32>()? == player.id());
+                                visible = true;
+                                eprintln!("Inkson native main window visible for player parent");
+                            } else if let Some(position) = line.strip_prefix("WINDOW_PLAYING ") {
+                                let position = position.parse::<u32>()?;
+                                ensure!(position > 0);
+                                playing = true;
+                                eprintln!("Inkson window visible and waveOut position advanced to {position}");
+                            } else if !workspace_login && line == "INKSON_REFRESH_CURRENT" {
+                                require_playback_current(&playback_session, &stream, selected).await?;
+                                player.stdin.as_mut().context("refresh")?.write_all(&[1])?;
+                                refreshed = true;
+                            }
                         }
                         Some((player, events))
                     } else {

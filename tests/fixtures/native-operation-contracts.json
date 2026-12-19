@@ -470,6 +470,30 @@
     {
       "operation_id": "ak.self.recovery_session.proof.command.submit.v1",
       "native_case": "account_policy_recovery"
+    },
+    {
+      "operation_id": "ak.edge.capture_blob.command.upload.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.gate.account.security_rotation_approval.command.issue.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.peer.mls.removal_target.read.resolve.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.endpoint_reconfirmation.command.exchange.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.endpoint_reconfirmation.command.register.v1",
+      "native_case": null
+    },
+    {
+      "operation_id": "ak.self.mls.removal_target.read.resolve.v1",
+      "native_case": null
     }
   ]
 }
