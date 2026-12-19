@@ -63,8 +63,8 @@ test.describe("workflow: support escalation", () => {
       });
       // invite.accept transitions the invite lifecycle from the accepted
       // predecessor value written by invite.create. Seeing the pending invite
-      // projection is not finality; wait until the create Move is sealed so
-      // the accept cannot race into the same fixed-prestate notary batch.
+      // projection is not finality; wait until the create Move is committed so
+      // the accept cannot race into the same fixed-prestate authority batch.
       await samPage.acceptInvite(realmId);
       // A default discussion Strand is optional and is never an implicit Realm
       // bootstrap side effect. This workflow needs one, so create it and set

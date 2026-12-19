@@ -1848,7 +1848,7 @@ export async function verifyRegisteredEventSignerDeviceApi(
     await request.get(viewerUrl, {
       headers: authHeaders(token, "GET", viewerUrl),
     }),
-    `read post-Seal account viewer for ${args.deviceId}`,
+    `read committed account viewer for ${args.deviceId}`,
   );
   if (viewer.principal_id !== args.actorId) {
     throw new Error("account viewer principal does not match signer actor");
@@ -2457,7 +2457,7 @@ export async function createDiscussionStrandApi(
     // UI-authored Realm bootstrap is outside this API helper's in-memory
     // registry. The fixture supplies the genesis actor it just observed so
     // applyRegisteredCbsPlane can stamp the explicit authority-root claim;
-    // Coland still validates that claim against the accepted Seal state.
+    // Coland still validates that claim against the accepted Realm authority state.
     realmAuthorityControllers.set(
       realmAuthorityControllerKey(opts.server, realmId),
       accountActorId(actorId, opts.server),

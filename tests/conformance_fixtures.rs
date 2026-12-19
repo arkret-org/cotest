@@ -341,7 +341,7 @@ conformance_test!(
 );
 
 conformance_test!(
-    /// Notary payload-signing path driven through the live SDK
+    /// Authority payload-signing path driven through the live SDK
     /// `arkret_signatures::Ed25519PayloadSigner`: a configured seed produces a
     /// byte-deterministic detached JWS, an ephemeral seed does not, distinct
     /// seeds produce distinct signatures over identical bytes, the signature
@@ -494,7 +494,7 @@ conformance_test!(
 
 conformance_test!(
     /// Visibility policy vectors promoted to spec artifacts. Asserts
-    /// encryption-floor ratchets, Circle directory projection privacy, and
+    /// encryption policy and projection privacy, and
     /// joined-history pre-join denial remain aligned with the spec.
     visibility_policy_fixture_suite_matches_reference_semantics,
     "visibility_policy_fixture",

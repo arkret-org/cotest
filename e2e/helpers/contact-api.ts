@@ -516,7 +516,7 @@ async function deliverInvite(
   refreshEventEnvelopeProof(event);
   // The Station answers submission with the StreamCommit that covers the Event.
   // That commit is what the recipient Station verifies the delivery against,
-  // so it travels with the request instead of a Seal basis.
+  // so it travels with the request as committed evidence.
   const submitOutcome = await submitSignedEventApi(request, args.inviterToken, event, {
     server: args.originServer,
     context: args.context,

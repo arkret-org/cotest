@@ -112,7 +112,7 @@ const TARGETS = [
     pointer: "#/$defs/self_invite_dispatch_request_body",
     typeName: "SelfInviteDispatchRequestBody",
   },
-  // One independent stream's current head. A Realm, each Circle and each
+  // One independent stream's current head. A Realm and each
   // Sidecar own separate linear streams, so a head names its own stream and
   // there is no Realm-global position.
   {

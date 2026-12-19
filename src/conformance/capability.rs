@@ -68,7 +68,7 @@ impl FacetGrant {
 // ── C.8 — Boundary-condition fixtures ──────────────────────────────────────
 //
 // 30 in-source fixtures pinning the capability-grant evaluation logic at
-// the edges of the valid input space: empty Circle, 4 KiB handle, mixed
+// the edges of the valid input space: empty target, 4 KiB handle, mixed
 // scripts (emoji + CJK), control characters. These run in-process — no
 // external fixture file required — so they always exercise on every
 // `cargo test --workspace` run.
@@ -77,8 +77,8 @@ impl FacetGrant {
 #[derive(Debug)]
 struct BoundaryFixture {
     name: &'static str,
-    /// Length of the synthetic Circle / handle / token string used as the
-    /// grant target. `0` exercises the empty-Circle edge.
+    /// Length of the synthetic handle / token string used as the
+    /// grant target. `0` exercises the empty-target edge.
     target_len: usize,
     /// Synthetic alphabet — `Ascii` / `Emoji` / `Cjk` / `Mixed` / `Control`.
     alphabet: Alphabet,
@@ -143,8 +143,8 @@ fn evaluate_boundary(target: &str) -> Decision {
     }
     if target.chars().any(|c| {
         // ASCII control characters (excluding common whitespace tab/LF/CR)
-        // are rejected per §4.2 — they have no legitimate use in a Circle
-        // / handle identifier and create homograph-attack surface.
+        // are rejected per §4.2 — they have no legitimate use in a handle
+        // identifier and create homograph-attack surface.
         let cc = c as u32;
         cc < 0x20 && cc != 0x09 && cc != 0x0A && cc != 0x0D
     }) {
@@ -154,7 +154,7 @@ fn evaluate_boundary(target: &str) -> Decision {
 }
 
 /// Build the 30-row boundary matrix. Mix of:
-///   - empty Circle (1 row)
+///   - empty target (1 row)
 ///   - 4 KiB handle in 4 alphabets (4 rows)
 ///   - just-over-4 KiB handles in 4 alphabets (4 rows)
 ///   - 1-glyph edge in 4 alphabets (4 rows)

@@ -511,7 +511,7 @@ pub async fn remaining_witness_and_rejoin() -> Result<()> {
     Ok(())
 }
 
-/// Revoke complete-byte policy and Circle membership through signed Events.
+/// Revoke complete-byte policy and Realm membership through signed Events.
 /// No SQL fixture may manufacture a revoked authority verdict.
 pub async fn scope_and_policy_withdrawal() -> Result<()> {
     use arkret_models_kernel::governance::plaintext_visibility::PlaintextVisibleServicesPayload;
