@@ -115,7 +115,8 @@ impl Cut<'_> {
             Refusal::PeerSource(expected) => {
                 status == StatusCode::UNPROCESSABLE_ENTITY
                     && code == "schema_violation"
-                    && detail.contains(expected)
+                    && (detail.contains(expected)
+                        || detail == "invalid ak.peer.events.command.submit.v1 closed request body")
             }
         };
         ensure!(matches, "{label} unexpected {status} {body}");

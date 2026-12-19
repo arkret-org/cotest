@@ -51,6 +51,7 @@ pub(super) async fn install(
         for table in ["agent_producer_signer_keys", "forwarded_producer_device_evidence"] {
             copy_table(&mut src, &mut dst, table, &format!("SELECT * FROM {table} WHERE commit_id IN ({ORIGINALS})"), false)?;
         }
+        copy_endpoint_originals(&mut src, &mut dst)?;
         // Transfer only the verification material of the original Account Device signers.
         let evidence = format!("SELECT a.commit_id,e.evidence_ref,e.authorization_commit_id,e.evidence_json
             FROM account_device_committed_evidence a JOIN account_device_signer_evidence e USING(evidence_ref)
@@ -71,6 +72,59 @@ pub(super) async fn install(
         dst.commit()?;
         Ok(())
     }).await?
+}
+
+/// The new governor needs the exact public user certificates used by the
+/// frozen Realm's original producers. Account-private authority history stays
+/// at the Account's own Station.
+fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>) -> Result<()> {
+    use arkret_models_kernel::authority_commit::{
+        CompensationExecutorSignerFact, HistoricalProducerSignerFact as Fact,
+    };
+    let originals = format!("SELECT k.producer_source_fact,c.commit_json,e.envelope,c.committed_at::text
+        FROM agent_producer_signer_keys k JOIN stream_commits c ON c.commit_id=k.commit_id
+        JOIN canonical_events e ON e.pk=c.event_pk WHERE k.commit_id IN ({ORIGINALS}) AND k.producer_source_fact IS NOT NULL").replace("@realm",REALM);
+    for row in src.query(&originals, &[])? {
+        let fact: Fact = serde_json::from_value(row.get(0))?;
+        let Some(id) = fact.user_bundle_id() else {
+            continue;
+        };
+        let full = arkret_wire::CommittedEventFullView {
+            commit: serde_json::from_value(row.get(1))?,
+            event: serde_json::from_value(row.get(2))?,
+        };
+        fact.validate_commit_binding(&full, full.event.event_id.event_digest().digest_suite()?)?;
+        let authorization = match &fact {
+            Fact::AccountDevice(f) => &f.key.authorization_ref.event_id,
+            Fact::AgentRuntime(f) => &f.authorization_event_ref,
+            Fact::MembershipCompensation(f) => match &f.executor_signer_fact {
+                CompensationExecutorSignerFact::AccountDevice(device) => {
+                    &device.key.authorization_ref.event_id
+                }
+                CompensationExecutorSignerFact::Station(_) => continue,
+            },
+            _ => anyhow::bail!("unexpected user certificate source"),
+        };
+        let original: serde_json::Value = src.query_one("SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1", &[&id.as_str()])?.get(0);
+        let entry: arkret_wire::EndpointAuthBundleEntry = serde_json::from_value(original.clone())?;
+        entry.validate_content_address()?;
+        ensure!(
+            &entry.endpoint_auth_bundle_id == id,
+            "frozen public endpoint certificate differs from the committed ID"
+        );
+        let account = arkret_canonical::canonical_json_string(&entry.bundle.account_id)?;
+        let at: String = row.get(3);
+        let accepted = dst.execute("INSERT INTO endpoint_remote_bundles(bundle_id,account_key,authorization_ref,original,observed_at)
+            VALUES($1,$2,$3,$4,$5::text::timestamptz)
+            ON CONFLICT(bundle_id) DO UPDATE SET original=EXCLUDED.original
+            WHERE endpoint_remote_bundles.original=EXCLUDED.original AND endpoint_remote_bundles.authorization_ref=EXCLUDED.authorization_ref",
+            &[&id.as_str(),&account,&authorization.as_str(),&original,&at])?;
+        ensure!(
+            accepted == 1,
+            "the incoming certificate archive conflicts with its frozen original"
+        );
+    }
+    Ok(())
 }
 
 fn copy_public_material(src: &mut Transaction<'_>, dst: &mut Transaction<'_>) -> Result<()> {

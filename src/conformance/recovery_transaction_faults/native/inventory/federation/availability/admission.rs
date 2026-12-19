@@ -43,12 +43,32 @@ fn signer(member: &Member) -> MlsJoinSigner {
 
 async fn stage(owner: &Member, body: &serde_json::Value) -> Result<serde_json::Value> {
     let request = serde_json::from_value(body.clone())?;
-    let response = owner
-        .client
-        .sdk()
-        .self_mls_issue_join_receipt(&request)
-        .await?;
-    Ok(serde_json::to_value(response)?)
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match owner
+            .client
+            .sdk()
+            .self_mls_issue_join_receipt(&request)
+            .await
+        {
+            Ok(response) => return Ok(serde_json::to_value(response)?),
+            Err(arkret_http_client::Error::Api {
+                status: 503,
+                ref error,
+                ..
+            }) if matches!(
+                error.error_code(),
+                Some(
+                    arkret_wire::ErrorCode::RevisionUnavailable
+                        | arkret_wire::ErrorCode::TemporarilyUnavailable
+                )
+            ) && std::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 pub(super) async fn join(
@@ -248,13 +268,28 @@ async fn reserve_for(
             &unqualified.signing_bytes()?,
         )?;
         let negative = make_issue(&unqualified)?;
-        let rejected = crate::harness::send_recorded(
-            committer
-                .client
-                .post("/_arkret/self/mls/join-receipts/issue")
-                .json(&negative),
-        )
-        .await?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let rejected = loop {
+            let response = crate::harness::send_recorded(
+                committer
+                    .client
+                    .post("/_arkret/self/mls/join-receipts/issue")
+                    .json(&negative),
+            )
+            .await?;
+            if response.status.as_u16() != 503 || std::time::Instant::now() >= deadline {
+                break response;
+            }
+            let problem: arkret_wire::Problem = serde_json::from_value(response.json()?)?;
+            ensure!(matches!(
+                problem.error_code(),
+                Some(
+                    arkret_wire::ErrorCode::RevisionUnavailable
+                        | arkret_wire::ErrorCode::TemporarilyUnavailable
+                )
+            ));
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        };
         ensure!(
             rejected.status.as_u16() == 409
                 && rejected.json()?["type"] == "https://arkret.org/problems/failed_precondition",

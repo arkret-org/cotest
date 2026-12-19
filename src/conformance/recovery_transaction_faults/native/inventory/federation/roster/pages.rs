@@ -406,11 +406,27 @@ pub(in super::super) async fn run(
             ensure!(
                 matches!(outcome, arkret_wire::AuthoritySubmitResponseBody::Accepted {commit,..} if commit==accepted.commit)
             );
+            let replica = human::wait_for_committed(&replacement.client, &id).await?;
+            human::ensure_same_commit(&accepted.commit, &replica)?;
             owner_group.install_accepted_commit(&accepted, &current)?;
             replacement_group.install_accepted_commit(&accepted, &current)?;
             owner_group.install_verified_leaf_bindings(remaining.clone())?;
             replacement_group.install_verified_leaf_bindings(remaining)?;
             head = accepted;
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            if let Ok(value) = availability::current(replacement, &realm).await
+                && value.current_mls_commit_event_ref == head.event.event_id
+                && value.epoch == replacement_group.epoch()
+            {
+                break;
+            }
+            ensure!(
+                std::time::Instant::now() < deadline,
+                "replacement Station did not retain the departed roster's accepted cut"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
         let past_cut = request(replacement, &head)?;
         crate::scenarios::mls_roster_modes::measure_full_roster(replacement, &past_cut).await?;
