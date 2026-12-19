@@ -155,7 +155,7 @@ fn copy_public_material(
         dst.execute(&format!("INSERT INTO blobs
             (id,sha256,media_type,uploaded_by,realm_id,size_bytes,storage_backend,storage_key,created_at)
             VALUES ($1,$2,'application/octet-stream',$3,{REALM},$4,'local',$5,$6::text::timestamptz)
-            ON CONFLICT(id) DO NOTHING"), &[&id,&digest,&actor.signing_principal_id().as_str(),&size,&key,&at])?;
+            ON CONFLICT(id) DO NOTHING"), &[&id,&digest,&actor.signing_principal_id().unwrap().as_str(),&size,&key,&at])?;
         let readable: bool = dst.query_one("SELECT EXISTS(SELECT FROM blobs WHERE id=$1
             AND NOT redacted AND sha256=$2 AND size_bytes=$3 AND storage_backend='local' AND storage_key=$4)",
             &[&id,&digest,&size,&key])?.get(0);

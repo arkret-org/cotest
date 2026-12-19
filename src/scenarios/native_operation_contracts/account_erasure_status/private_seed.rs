@@ -91,8 +91,8 @@ pub(super) async fn seed(source: &Deployment) -> Result<Value> {
     let payload = AccountDataSetPayload {
         key: arkret_wire::NonEmptyString::new(key).map_err(anyhow::Error::msg)?,
         expected_server_revision: 0,
-        body: AccountDataBody::Value(serde_json::to_value(encrypted)?),
-        encrypted_payload: None,
+        body: AccountDataBody::Absent,
+        encrypted_payload: Some(encrypted),
         tombstone: false,
     };
     payload.validate()?;

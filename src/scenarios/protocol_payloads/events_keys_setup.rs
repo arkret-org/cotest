@@ -91,7 +91,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .author_event(
             &pcr_realm_id,
             "ak.account_data.set",
-            json!({"key": key, "expected_server_revision": 0, "body": first_value}),
+            json!({"key": key, "expected_server_revision": 0, "encrypted_payload": first_value}),
         )
         .await?;
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set);
@@ -132,7 +132,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .author_event(
             &pcr_realm_id,
             "ak.account_data.set",
-            json!({"key": key, "expected_server_revision": 0, "body": sealed(json!({"enabled": false}), 8)?}),
+            json!({"key": key, "expected_server_revision": 0, "encrypted_payload": sealed(json!({"enabled": false}), 8)?}),
         )
         .await?;
     crate::harness::expect_api_error(

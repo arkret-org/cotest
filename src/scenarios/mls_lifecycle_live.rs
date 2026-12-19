@@ -1256,7 +1256,7 @@ pub(crate) async fn assert_closed_upload_boundary(
     candidate["endpoint_signature"]["signature_algorithm"] = json!("Ed25519");
     negatives.push(("redundant_signature_algorithm".to_owned(), candidate));
     let mut candidate = original.clone();
-    candidate["principal_id"] = json!(upload.actor_id.signing_principal_id());
+    candidate["principal_id"] = json!(upload.actor_id.signing_principal_id().unwrap());
     negatives.push(("redundant_upload_principal".to_owned(), candidate));
     let mut candidate = original.clone();
     let mut raw = arkret_canonical::base64url_decode(upload.keypackages[0].keypackage.as_str())?;
@@ -1282,7 +1282,7 @@ pub(crate) async fn assert_closed_upload_boundary(
     negatives.push(("duplicate_endpoint_authorization".into(), duplicate));
     let mut wrong_station = upload.clone();
     wrong_station.actor_id = ActorId::account(AccountId::new(
-        upload.actor_id.signing_principal_id().clone(),
+        upload.actor_id.signing_principal_id().unwrap().clone(),
         arkret_wire::DidCoreId::new("ak:did_core:web:another-station.example")?,
     ));
     negatives.push((

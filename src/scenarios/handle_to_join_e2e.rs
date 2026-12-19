@@ -68,7 +68,7 @@ pub async fn handle_to_join_e2e_run() -> Result<()> {
             .fixed_route_service_id()
             .is_some_and(|station| station.as_str() == STATION_A)
     );
-    ensure!(actor.signing_principal_id().as_str() == PRINCIPAL_ID);
+    ensure!(actor.signing_principal_id().unwrap().as_str() == PRINCIPAL_ID);
     Ok(())
 }
 

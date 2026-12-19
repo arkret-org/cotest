@@ -67,3 +67,8 @@ async fn security_rotation_erase_resumes_after_an_unrelated_pcr_commit() -> Resu
 async fn security_rotation_erase_resume_stops_after_a_pointer_change() -> Result<()> {
     cotest::scenarios::security_rotation_live::security_rotation_erase_resume_stops_after_a_pointer_change().await
 }
+
+#[tokio::test]
+async fn account_core_recovery_two_devices_concurrent() -> Result<()> {
+    cotest::scenarios::security_rotation_live::account_core_recovery_two_devices_concurrent().await
+}
