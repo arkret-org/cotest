@@ -57,6 +57,7 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let hpke =
         arkret_crypto::identity_root::derive_identity_recovery_key_material(&key.to_bytes(), 0)?;
     let public = arkret_http_client::Client::builder(deployment.station.base_url().clone())
+        .allow_insecure_localhost()
         .http_client(deployment.http.clone())
         .build()?;
     let mut nonce = [0u8; 32];
