@@ -133,7 +133,37 @@ test("Blob storage classification survives multipart, tus and a real Station res
   const base = colandBaseUrl();
   const uploadUrl = `${base}/_arkret/self/blobs/upload`;
   const presignUrl = `${base}/_arkret/self/blobs/presign`;
-  const tusUrl = `${base}/_arkret/self/blob/resumable`;
+  const description = await request.get(base + "/_arkret/describe?service_kind=station", { maxRedirects: 0 });
+  expect(description.status()).toBe(200);
+  const station = await description.json();
+  expect(station.service_id).toBe(owner.accountId.station_id);
+  expect(station.service_id).toBe(owner.grantAudience);
+  expect(station.supported_features).toContain("ak.feature.blob.resumable_upload.tus.v1");
+  expect(station.supported_operation_bundles).toContain("ak.operation_bundle.station.tus_upload.v1");
+  const bindings = station.transport_bindings.filter((item: {kind: string}) => item.kind === "tus");
+  expect(bindings).toHaveLength(1);
+  const [binding] = bindings;
+  expect(binding.extension_profile_required).toBeNull();
+  expect(binding.tus_version).toContain("1.0.0");
+  expect(binding.tus_extensions).toContain("creation");
+  const endpoint = new URL(binding.base_url);
+  expect(endpoint.protocol).toBe("https:");
+  expect(endpoint.origin).toBe(new URL(base).origin);
+  expect([endpoint.username, endpoint.password, endpoint.search, endpoint.hash]).toEqual(["", "", "", ""]);
+  const tusUrl = endpoint.href;
+  const options = await request.fetch(tusUrl, { method: "OPTIONS", maxRedirects: 0 });
+  expect(options.status()).toBe(204);
+  const advertised = options.headers();
+  expect(advertised["tus-resumable"]).toBe("1.0.0");
+  for (const [header, values] of [
+    ["tus-version", binding.tus_version],
+    ["tus-extension", binding.tus_extensions],
+  ] as const) {
+    expect(advertised[header].split(",").map(value => value.trim()).sort()).toEqual([...values].sort());
+  }
+  const maxSize = station.limits.resumable_upload_max_bytes ?? station.limits.blob_max_bytes;
+  expect(maxSize).toBeGreaterThanOrEqual(51);
+  expect(advertised["tus-max-size"]).toBe(String(maxSize));
   const whole = JSON.stringify({ encryption_profile: "ak.blob.whole_file_aead.v1" });
   const stream = JSON.stringify({ encryption_profile: "ak.blob.stream_aead.v1" });
   const headers = (method: string, url: string) => selfPathHeadersForDpopSession(owner, method, url);
@@ -213,19 +243,22 @@ test("Blob storage classification survives multipart, tus and a real Station res
     ...headers(method, url), "tus-resumable": "1.0.0",
   });
   for (const classification of [undefined, "{}", JSON.stringify({ encryption_profile: "unknown" })]) {
-    const rejected = await request.post(tusUrl, { headers: {
+    const rejected = await request.post(tusUrl, { maxRedirects: 0, headers: {
       ...tusHeaders("POST", tusUrl), "upload-length": "51",
       ...(classification === undefined ? {} : { "upload-metadata": metadata(classification) }),
     } });
     expect(rejected.status()).toBe(422);
   }
-  const created = await request.post(tusUrl, { headers: {
+  const created = await request.post(tusUrl, { maxRedirects: 0, headers: {
     ...tusHeaders("POST", tusUrl), "upload-length": String(tusBytes.length), "upload-metadata": metadata(stream),
   } });
   expect(created.status()).toBe(201);
   const location = new URL(created.headers().location, base).toString();
-  expect(new URL(location).origin).toBe(new URL(base).origin);
-  const patched = await request.patch(location, { headers: {
+  const resource = new URL(location);
+  expect(resource.origin).toBe(endpoint.origin);
+  expect(resource.pathname.startsWith(endpoint.pathname + "/")).toBe(true);
+  expect([resource.username, resource.password, resource.search, resource.hash]).toEqual(["", "", "", ""]);
+  const patched = await request.patch(location, { maxRedirects: 0, headers: {
     ...tusHeaders("PATCH", location), "upload-offset": "0", "content-type": "application/offset+octet-stream",
   }, data: tusBytes });
   expect(patched.status()).toBe(204);
@@ -239,17 +272,17 @@ test("Blob storage classification survives multipart, tus and a real Station res
   expect(outcome).toEqual({
     blob_ref: refFor(tusBytes), media_type: "application/octet-stream", size_bytes: tusBytes.length,
   });
-  const stale = await request.patch(location, { headers: {
+  const stale = await request.patch(location, { maxRedirects: 0, headers: {
     ...tusHeaders("PATCH", location), "upload-offset": "0", "content-type": "application/offset+octet-stream",
   }, data: tusBytes });
   expect(stale.status()).toBe(409);
   expect(stale.headers()["arkret-blob-result"]).toBeUndefined();
-  const override = await request.patch(location, { headers: {
+  const override = await request.patch(location, { maxRedirects: 0, headers: {
     ...tusHeaders("PATCH", location), "upload-offset": String(tusBytes.length),
     "content-type": "application/offset+octet-stream", "upload-metadata": metadata("null"),
   } });
   expect(override.status()).toBe(422);
-  const unchangedOffset = await request.head(location, { headers: tusHeaders("HEAD", location) });
+  const unchangedOffset = await request.head(location, { maxRedirects: 0, headers: tusHeaders("HEAD", location) });
   expect(unchangedOffset.status()).toBe(200);
   expect(unchangedOffset.headers()["upload-offset"]).toBe(String(tusBytes.length));
   expect(unchangedOffset.headers()["arkret-blob-result"]).toBe(receipt);
@@ -267,9 +300,17 @@ test("Blob storage classification survives multipart, tus and a real Station res
   { timeout: 60_000, windowsHide: true });
   expect(JSON.parse(readFileSync(control.state_path, "utf8")).restarted).toBe(true);
   await expect.poll(async () => {
-    try { return (await request.get(`${base}/health`, { timeout: 5_000 })).ok(); } catch { return false; }
+    try {
+      const current = await request.get(base + "/_arkret/describe?service_kind=station", { timeout: 5_000, maxRedirects: 0 });
+      if (!current.ok()) return false;
+      const refreshed = await current.json();
+      return refreshed.service_id === owner.accountId.station_id
+        && refreshed.supported_operation_bundles.includes("ak.operation_bundle.station.tus_upload.v1")
+        && refreshed.transport_bindings.some((item: { kind: string; base_url: string }) =>
+          item.kind === "tus" && item.base_url === binding.base_url);
+    } catch { return false; }
   }, { timeout: 60_000 }).toBe(true);
-  const recoveredAfterRestart = await request.head(location, { headers: tusHeaders("HEAD", location) });
+  const recoveredAfterRestart = await request.head(location, { maxRedirects: 0, headers: tusHeaders("HEAD", location) });
   expect(recoveredAfterRestart.status()).toBe(200);
   expect(recoveredAfterRestart.headers()["upload-offset"]).toBe(String(tusBytes.length));
   expect(recoveredAfterRestart.headers()["arkret-blob-result"]).toBe(receipt);

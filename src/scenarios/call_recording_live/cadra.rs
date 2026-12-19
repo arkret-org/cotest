@@ -387,7 +387,7 @@ async fn run_owned() -> Result<()> {
         cmd
     };
     let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-    if phase == "publish" && !desktop {
+    if product && !desktop {
         getrandom::fill(&mut *seed)?;
         command.env("CADRA_KEY_PIPE", "1");
     }
@@ -400,7 +400,7 @@ async fn run_owned() -> Result<()> {
         .stdout(Stdio::piped())
         .spawn()?;
     let mut output = BufReader::new(child.stdout.take().context("Cadra stdout")?);
-    if phase == "publish" && !desktop {
+    if product && !desktop {
         child
             .stdin
             .as_mut()
@@ -1074,8 +1074,9 @@ async fn run_owned() -> Result<()> {
         }).await??;
         eprintln!("Station reserved bytes before revocation");
     } else {
-        let intent = if phase == "publish" {
-            Some(receive(&mut output, "CADRA_INTENT=")?)
+        let intent = if product {
+            let digest = receive(&mut output, "CADRA_INTENT=")?;
+            (phase == "publish").then_some(digest)
         } else {
             None
         };
