@@ -26,14 +26,23 @@ async fn post<T: Serialize, U: DeserializeOwned>(
         holder,
     )?
     .proof_jwt;
-    let response = deployment
+    let mut request = deployment
         .http
         .post(url)
         .header("Authorization", format!("DPoP {token}"))
         .header("DPoP", proof)
-        .json(body)
-        .send()
-        .await?;
+        .json(body);
+    if matches!(
+        operation,
+        arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1
+            | arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1
+    ) {
+        request = request.header(
+            "Idempotency-Key",
+            arkret_canonical::canonical_sha256(&(operation, body))?,
+        );
+    }
+    let response = request.send().await?;
     let status = response.status();
     let bytes = response.bytes().await?;
     ensure!(

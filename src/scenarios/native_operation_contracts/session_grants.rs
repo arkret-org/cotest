@@ -29,16 +29,23 @@ pub(super) async fn post<T: Serialize>(
         holder,
     )?
     .proof_jwt;
-    cotest_test_support::operation_observation::send_json_exchange(
+    let mut request = deployment
+        .http
+        .post(url)
+        .header("Authorization", format!("DPoP {token}"))
+        .header("DPoP", proof)
+        .json(body);
+    if matches!(
         operation,
-        deployment
-            .http
-            .post(url)
-            .header("Authorization", format!("DPoP {token}"))
-            .header("DPoP", proof)
-            .json(body),
-    )
-    .await
+        arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1
+            | arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1
+    ) {
+        request = request.header(
+            "Idempotency-Key",
+            arkret_canonical::canonical_sha256(&(operation, body))?,
+        );
+    }
+    cotest_test_support::operation_observation::send_json_exchange(operation, request).await
 }
 
 async fn verify_issued(
