@@ -575,6 +575,18 @@ struct LiveRotation {
 }
 
 async fn live_rotation(server_name: &str, extra_env: &[(&str, &str)]) -> Result<LiveRotation> {
+    Ok(
+        live_rotation_with_initial_policy(server_name, extra_env, None)
+            .await?
+            .0,
+    )
+}
+
+async fn live_rotation_with_initial_policy(
+    server_name: &str,
+    extra_env: &[(&str, &str)],
+    recovery: Option<&arkret_crypto::identity_root::IdentityRecoveryKeyMaterial>,
+) -> Result<(LiveRotation, Option<arkret_models_crypto::RecoveryPolicy>)> {
     let database = spawn_ephemeral_postgres_for("COTEST_COLAND_DATABASE_URL")?.context(
         "the rotation scenario needs PostgreSQL; set COTEST_COLAND_DATABASE_URL or make Docker available",
     )?;
@@ -590,6 +602,47 @@ async fn live_rotation(server_name: &str, extra_env: &[(&str, &str)]) -> Result<
         .collect::<Vec<_>>();
     let server =
         spawn_with_harness_account_authority_at(server_name, &database.connect_url, &env).await?;
+    let initial_policy = if let Some(material) = recovery {
+        use crate::scenarios::identity_test_support::{
+            ActorBootstrapRegistration, bootstrap_registered_actor_with_policy,
+            founding_device_signing_key,
+        };
+        let actor = actor_did_for_service_did(server.service_did(), "rotation-alice")?;
+        let did = arkret_wire::Did::new(actor.clone())?;
+        let account = AccountId::new(
+            arkret_wire::project_did_to_core_id(&did)?,
+            server.service_id().clone(),
+        );
+        let mut policy = arkret_crypto::identity_root::initial_recovery_policy_draft(
+            &did,
+            &account,
+            "ak:trust_domain:cotest.example".parse()?,
+            material,
+            &format!("{actor}#{DEVICE_A}"),
+            "ak:policy:01904100-0000-7000-8000-000000000045".parse()?,
+            "2026-05-02T00:00:00.000Z".parse()?,
+        )?;
+        let seed = founding_device_signing_key(&actor, DEVICE_A);
+        policy.signature_proof.signature =
+            Base64UrlString::new(arkret_canonical::base64url_encode(
+                seed.sign(
+                    &arkret_models_crypto::recovery_policy_signature_transcript_bytes(&policy)?,
+                )
+                .to_bytes(),
+            ))
+            .map_err(anyhow::Error::msg)?;
+        bootstrap_registered_actor_with_policy(
+            &server,
+            &actor,
+            DEVICE_A,
+            ActorBootstrapRegistration::DevLogin,
+            Some(&policy),
+        )
+        .await?;
+        Some(policy)
+    } else {
+        None
+    };
     let RotationFixture {
         client_a,
         client_b,
@@ -602,20 +655,23 @@ async fn live_rotation(server_name: &str, extra_env: &[(&str, &str)]) -> Result<
         commit,
         selected,
     } = rotation_fixture(&server, &coauth, "rotation-alice").await?;
-    Ok(LiveRotation {
-        server,
-        _coauth: coauth,
-        database,
-        client_a,
-        client_b,
-        client_c,
-        events_a,
-        signer,
-        seed_a,
-        old,
-        commit,
-        selected,
-    })
+    Ok((
+        LiveRotation {
+            server,
+            _coauth: coauth,
+            database,
+            client_a,
+            client_b,
+            client_c,
+            events_a,
+            signer,
+            seed_a,
+            old,
+            commit,
+            selected,
+        },
+        initial_policy,
+    ))
 }
 
 /// The two accepted devices B and C next to A's founding device, on
@@ -670,6 +726,12 @@ pub(crate) async fn rotation_fixture(
         let authorize =
             admit_accepted_device(server, &actor, &principal, &account, device, seed).await?;
         let key = SigningKey::from_bytes(&seed);
+        crate::harness::register_event_signing_identity(
+            &actor,
+            seed,
+            format!("{actor}#{device}"),
+            server.service_id().clone(),
+        );
         let grant = mock_session_grant(
             principal.core_id.as_str(),
             device,
@@ -2356,7 +2418,7 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
     };
     let session: RecoverySession = serde_json::from_value(
         expect_json(
-            client.post("/_arkret/self/recovery-sessions").json(&create),
+            canonical_post(client, "/_arkret/self/recovery-sessions", &create)?,
             StatusCode::CREATED,
         )
         .await?,
@@ -2406,12 +2468,14 @@ pub(crate) async fn create_verified_recovery_unlock_session_bound(
     let outcome: arkret_models_crypto::RecoverySessionProofSubmitResponseBody =
         serde_json::from_value(
             expect_json(
-                client
-                    .post(&format!(
+                canonical_post(
+                    client,
+                    &format!(
                         "/_arkret/self/recovery-sessions/{}/proofs",
                         session.recovery_session_id
-                    ))
-                    .json(&submit),
+                    ),
+                    &submit,
+                )?,
                 StatusCode::OK,
             )
             .await?,
@@ -2467,6 +2531,26 @@ async fn recovery_unlock_delete(
     recovery_method: &DidUrl,
     recovery_seed: [u8; 32],
 ) -> Result<(reqwest::Response, String)> {
+    let body = prepare_recovery_unlock_delete(
+        client,
+        backup_id,
+        request_id,
+        recovery_session_id,
+        recovery_method,
+        recovery_seed,
+    )
+    .await?;
+    send_prepared_recovery_unlock_delete(client, backup_id, &body).await
+}
+
+async fn prepare_recovery_unlock_delete(
+    client: &TestActorClient,
+    backup_id: &str,
+    request_id: &str,
+    recovery_session_id: arkret_wire::RecoverySessionId,
+    recovery_method: &DidUrl,
+    recovery_seed: [u8; 32],
+) -> Result<arkret_models_crypto::KeysBackupsDeleteRequestBody> {
     use arkret_models_crypto::{
         HighRiskAuthorityProof, KeysBackupsDeleteChallenge, KeysBackupsDeleteRequestBody,
         KeysBackupsIssueDeleteChallengeRequestBody,
@@ -2503,12 +2587,12 @@ async fn recovery_unlock_delete(
         replay == serde_json::to_value(&challenge)?,
         "a valid challenge was replaced on retry"
     );
-    let canonical = arkret_canonical::canonical_json_bytes(
-        &challenge.delete_intent_transcript(Some(reason.as_str())),
-    )?;
+    let transcript = challenge
+        .delete_intent_transcript_for_recovery_unlock(Some(reason.as_str()), &recovery_session_id);
+    let canonical = arkret_canonical::canonical_json_bytes(&transcript)?;
     let proof = PayloadProof {
         verification_method: recovery_method.clone(),
-        payload_digest: Some(challenge.delete_intent_digest(Some(reason.as_str()))?),
+        payload_digest: Some(Hash::new(arkret_canonical::canonical_sha256(&transcript)?)?),
         created_at: challenge.issued_at,
         domain: None,
         audience: None,
@@ -2519,8 +2603,7 @@ async fn recovery_unlock_delete(
             &canonical,
         )?),
     };
-    let challenge_id = challenge.challenge_id.to_string();
-    let body = KeysBackupsDeleteRequestBody {
+    Ok(KeysBackupsDeleteRequestBody {
         request_id,
         challenge_id: challenge.challenge_id,
         proof: HighRiskAuthorityProof::RecoveryUnlock(
@@ -2531,7 +2614,17 @@ async fn recovery_unlock_delete(
             },
         ),
         reason: Some(reason),
-    };
+    })
+}
+
+async fn send_prepared_recovery_unlock_delete(
+    client: &TestActorClient,
+    backup_id: &str,
+    body: &arkret_models_crypto::KeysBackupsDeleteRequestBody,
+) -> Result<(reqwest::Response, String)> {
+    use arkret_models_crypto::KeysBackupsIssueDeleteChallengeRequestBody;
+
+    let challenge_id = body.challenge_id.to_string();
     let response = client
         .post(&format!("/_arkret/self/keys/backups/{backup_id}/erase"))
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -2896,3 +2989,6 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     .await?;
     Ok(())
 }
+
+mod core_key_recovery;
+pub use core_key_recovery::account_core_recovery_two_devices_concurrent;

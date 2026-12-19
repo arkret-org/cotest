@@ -392,7 +392,7 @@ pub async fn run_account_blocklist_production_cases() -> Result<super::SuiteExec
         other_server.service_id().clone(),
     ));
     ensure!(
-        owner.signing_principal_id() == other_owner.signing_principal_id() && owner != other_owner,
+        owner.signing_principal_id().unwrap() == other_owner.signing_principal_id().unwrap() && owner != other_owner,
         "fixture must use one principal at two exact Station accounts"
     );
     let independent =
@@ -2177,8 +2177,8 @@ async fn write_value_request(
     let payload = AccountDataSetPayload {
         key: arkret_wire::NonEmptyString::new(BLOCKLIST_KEY).map_err(anyhow::Error::msg)?,
         expected_server_revision: expected,
-        body: AccountDataBody::Value(serde_json::to_value(body)?),
-        encrypted_payload: None,
+        body: AccountDataBody::Absent,
+        encrypted_payload: Some(body),
         tombstone: false,
     };
     payload.validate()?;

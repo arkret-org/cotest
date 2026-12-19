@@ -5,11 +5,14 @@ The test room has no external participants and no production credentials.
 """
 import asyncio
 import base64
+import errno
 import hmac
 import json
 import math
 import os
+from pathlib import Path
 import runpy
+import secrets
 import socket
 import struct
 import subprocess
@@ -27,16 +30,50 @@ if len(sys.argv) > 2:
 from livekit import rtc
 
 
+def owns_listener(pid, port):
+    # A successful TCP handshake may belong to a different concurrent test.
+    # Never hand the publisher token to a listener outside our SFU child.
+    root = Path("/proc") / str(pid)
+    wanted = f"0100007F:{port:04X}"
+    with (root / "net/tcp").open() as table:
+        sockets = {f"socket:[{row[9]}]" for line in table
+                   if len(row := line.split()) >= 10 and row[1] == wanted and row[3] == "0A"}
+    if sockets:
+        for fd in (root / "fd").iterdir():
+            try:
+                if os.readlink(fd) in sockets:
+                    return True
+            except FileNotFoundError:
+                continue
+    return False
+
+
+def reserve_test_port(sock):
+    # The child cannot inherit these listeners. Stay out of the ephemeral
+    # range so outgoing connections cannot take a port during the handoff.
+    first = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    low = max(10000, int(Path("/proc/sys/net/ipv4/ip_unprivileged_port_start").read_text()))
+    if first > low:
+        for _ in range(32):
+            try:
+                sock.bind(("127.0.0.1", low + secrets.randbelow(first - low)))
+                return
+            except OSError as error:
+                if error.errno != errno.EADDRINUSE:
+                    raise
+    sock.bind(("127.0.0.1", 0))
+
+
 def start_server(key, secret):
     # Only retry a confirmed bind collision before any RTC identity connects.
     for attempt in range(3):
         with socket.socket() as api, socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
             for sock in (api, tcp, udp):
-                sock.bind(("127.0.0.1", 0))
+                reserve_test_port(sock)
             config = {"port": api.getsockname()[1], "bind_addresses": ["127.0.0.1"], "keys": {key: secret},
                       "rtc": {"tcp_port": tcp.getsockname()[1], "udp_port": udp.getsockname()[1],
                               "node_ip": "127.0.0.1", "use_external_ip": False},
-                      "logging": {"level": "error"}}
+                      "logging": {"level": "warn"}}
         with os.fdopen(os.memfd_create("livekit"), "wb") as cfg, os.fdopen(os.memfd_create("sfudiag"), "w+b") as diag:
             cfg.write(json.dumps(config).encode())
             cfg.flush()
@@ -52,10 +89,12 @@ def start_server(key, secret):
                             break
                         raise RuntimeError(f"SFU startup exit {server.returncode}")
                     try:
-                        with socket.create_connection(("127.0.0.1", config["port"]), timeout=0.2):
+                        if owns_listener(server.pid, config["port"]) and server.poll() is None:
+                            server.diagnostics = os.dup(diag.fileno())
                             return server, config
-                    except OSError:
-                        time.sleep(0.05)
+                    except (ProcessLookupError, FileNotFoundError):
+                        pass
+                    time.sleep(0.05)
                 else:
                     raise TimeoutError("SFU readiness")
             except BaseException:
@@ -95,7 +134,10 @@ async def capture(worker, binding):
     task = None
     try:
         url = "ws://127.0.0.1:" + str(config["port"])
-        await sender.connect(url, publisher_ticket(key, secret, name))
+        try:
+            await sender.connect(url, publisher_ticket(key, secret, name))
+        except rtc.ConnectError:
+            raise RuntimeError("RTC_PUBLISHER_CONNECT") from None
         source = rtc.AudioSource(48000, 1)
         publication = await sender.local_participant.publish_track(
             rtc.LocalAudioTrack.create_audio_track("tone", source),
@@ -139,7 +181,14 @@ async def capture(worker, binding):
                 if await worker.stdout.read() or await worker.wait() == 0:
                     raise RuntimeError("revoked release")
                 return "EVICTED_DENIED"
+    except (RuntimeError, TimeoutError, asyncio.CancelledError):
+        # Only emit a fixed classification. SFU logs can include room data.
+        diagnostics = os.pread(server.diagnostics, 65536, 0)
+        if b"could not find any available nodes" in diagnostics:
+            print("RTC_SFU_NO_AVAILABLE_NODE", file=sys.stderr, flush=True)
+        raise
     finally:
+        os.close(server.diagnostics)
         if task:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

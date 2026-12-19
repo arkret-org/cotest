@@ -1554,7 +1554,6 @@ export type AppletAuthorityMaterialResponseBody = {
             "window_start"?: string;
             "window_end"?: string;
             "timezone"?: string;
-            [key: string]: unknown;
           };
           "max_duration_ms"?: number;
           "max_session_duration_ms"?: number;
@@ -1563,7 +1562,6 @@ export type AppletAuthorityMaterialResponseBody = {
           "redact_after_window_allowed"?: boolean;
           "condition"?: {
             "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
-            [key: string]: unknown;
           };
           "allowed_write_fields"?: string[];
           "denied_write_fields"?: string[];
@@ -5369,7 +5367,6 @@ export type CapabilityGrantObject = {
       "window_start"?: string;
       "window_end"?: string;
       "timezone"?: string;
-      [key: string]: unknown;
     };
     "max_duration_ms"?: number;
     "max_session_duration_ms"?: number;
@@ -5378,7 +5375,6 @@ export type CapabilityGrantObject = {
     "redact_after_window_allowed"?: boolean;
     "condition"?: {
       "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
-      [key: string]: unknown;
     };
     "allowed_write_fields"?: string[];
     "denied_write_fields"?: string[];
@@ -5676,7 +5672,6 @@ export type CapabilityGrantPayload = {
         "window_start"?: string;
         "window_end"?: string;
         "timezone"?: string;
-        [key: string]: unknown;
       };
       "max_duration_ms"?: number;
       "max_session_duration_ms"?: number;
@@ -5685,7 +5680,6 @@ export type CapabilityGrantPayload = {
       "redact_after_window_allowed"?: boolean;
       "condition"?: {
         "kind": "object_is_owned_by_actor" | "actor_is_assignee" | "actor_is_controller" | "object_is_unencrypted" | "object_is_encrypted" | "always" | "never";
-        [key: string]: unknown;
       };
       "allowed_write_fields"?: string[];
       "denied_write_fields"?: string[];

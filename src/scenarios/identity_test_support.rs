@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use arkret_canonical::multibase::ed25519_pubkey_to_did_key_multibase;
 use arkret_canonical::{canonical_json_bytes, canonical_sha256};
 use arkret_event_draft::bootstrap::{
@@ -324,6 +324,16 @@ pub async fn bootstrap_registered_actor(
     device_id: &str,
     registration: ActorBootstrapRegistration<'_>,
 ) -> Result<(ProvisionedTestPrincipal, String)> {
+    bootstrap_registered_actor_with_policy(server, actor, device_id, registration, None).await
+}
+
+pub(crate) async fn bootstrap_registered_actor_with_policy(
+    server: &ArkretServer,
+    actor: &str,
+    device_id: &str,
+    registration: ActorBootstrapRegistration<'_>,
+    initial_recovery_policy: Option<&arkret_models_crypto::RecoveryPolicy>,
+) -> Result<(ProvisionedTestPrincipal, String)> {
     let device_id = canonical_device_id(device_id);
     let device_key = founding_device_signing_key(actor, &device_id);
     let device_method = crate::fixture_did_url(format!("{actor}#{device_id}"));
@@ -339,6 +349,10 @@ pub async fn bootstrap_registered_actor(
             )
         });
     if let Some((founding, additional)) = cached {
+        ensure!(
+            initial_recovery_policy.is_none(),
+            "initial recovery policy requires a fresh principal"
+        );
         if device_id == founding.device_id.as_str() {
             register_event_signing_identity(
                 actor,
@@ -411,9 +425,15 @@ pub async fn bootstrap_registered_actor(
         ));
     }
     let prepared = install_test_principal_control_document(server, actor).await?;
-    let bootstrap =
-        bootstrap_test_device_authorization(server, actor, &device_id, &device_key, &prepared)
-            .await?;
+    let bootstrap = bootstrap_test_device_authorization(
+        server,
+        actor,
+        &device_id,
+        &device_key,
+        &prepared,
+        initial_recovery_policy,
+    )
+    .await?;
     register_event_signing_identity(
         actor,
         device_key.to_bytes(),
@@ -688,6 +708,7 @@ async fn bootstrap_test_device_authorization(
     device_id: &str,
     device_signing_key: &SigningKey,
     prepared: &PreparedPrincipalInception,
+    initial_recovery_policy: Option<&arkret_models_crypto::RecoveryPolicy>,
 ) -> Result<TestDeviceAuthorizationBootstrap> {
     let (_, remainder) = actor
         .strip_prefix("did:webvh:")
@@ -718,7 +739,7 @@ async fn bootstrap_test_device_authorization(
         0,
     )?
     .backup_hpke_public_key;
-    let cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+    let mut cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
         arkret::AccountId::new(principal_actor_id.clone(), server.service_id().clone()),
         device_id.clone(),
         arkret_wire::DidUrl::new(format!("did:key:{root_id}#{root_id}"))
@@ -728,6 +749,26 @@ async fn bootstrap_test_device_authorization(
         created_at,
         hpke,
     )?;
+    if let Some(policy) = initial_recovery_policy {
+        ensure!(policy.account_id == cert.account_id && policy.policy_revision == 1);
+        cert.initial_recovery_policy = arkret_wire::EndpointRecoveryPolicyCore {
+            policy_revision: policy.policy_revision,
+            policy_digest: arkret_wire::Hash::new(arkret_canonical::canonical_sha256(policy)?)?,
+            custody_mode: arkret_wire::EndpointCustodyMode::SelfCustodial,
+            methods: policy.methods.clone(),
+            cooldown_ms: policy.cooldown_ms.unwrap_or_default(),
+            not_before: policy.not_before.unwrap_or(policy.issued_at),
+            expires_at: policy.expires_at,
+        };
+        use arkret_signatures::endpoint_auth::{
+            generation_certificate_input, sign_endpoint_input, sign_generation_anchor_pop,
+        };
+        sign_generation_anchor_pop(&mut cert, &device_signing_key.to_bytes())?;
+        cert.authority_proof.signatures = vec![sign_endpoint_input(
+            &generation_certificate_input(&cert)?,
+            &root_material,
+        )?];
+    }
     let hpke_key = arkret_wire::NonEmptyString::new(
         arkret_crypto::identity_root::x25519_public_multikey(&hpke),
     )

@@ -265,14 +265,14 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
     let payload: arkret::ContactRequestedPayload =
         serde_json::from_value(serde_json::to_value(&missing.payload)?)?;
     assert_eq!(
-        missing.actor_id.signing_principal_id().as_str(),
+        missing.actor_id.signing_principal_id().unwrap().as_str(),
         alice_core_id
     );
     assert_eq!(
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id()
+            .signing_principal_id().unwrap()
             .as_str(),
         missing_target_core_id
     );
@@ -283,14 +283,14 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
     let payload: arkret::ContactRequestedPayload =
         serde_json::from_value(serde_json::to_value(&request.payload)?)?;
     assert_eq!(
-        request.actor_id.signing_principal_id().as_str(),
+        request.actor_id.signing_principal_id().unwrap().as_str(),
         bob_core_id
     );
     assert_eq!(
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id()
+            .signing_principal_id().unwrap()
             .as_str(),
         alice_core_id
     );
@@ -307,7 +307,7 @@ pub async fn contact_edges_are_rejected() -> Result<()> {
             .contacts
             .into_iter()
             .find(|row| {
-                row.peer.contact_actor_id().signing_principal_id().as_str() == peer.as_str()
+                row.peer.contact_actor_id().signing_principal_id().unwrap().as_str() == peer.as_str()
             })
             .ok_or_else(|| anyhow::anyhow!("the accepted Contact row is missing"))?;
         assert_eq!(row.state, arkret::ContactState::Accepted);
@@ -369,7 +369,7 @@ async fn contact_row(
         .await?
         .contacts
         .into_iter()
-        .find(|row| row.peer.contact_actor_id().signing_principal_id().as_str() == peer.as_str())
+        .find(|row| row.peer.contact_actor_id().signing_principal_id().unwrap().as_str() == peer.as_str())
         .ok_or_else(|| anyhow::anyhow!("the Contact row for {peer} is missing"))
 }
 

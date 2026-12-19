@@ -74,7 +74,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
             json!({
                 "key": "ak.push_rules",
                 "expected_server_revision": 0,
-                "body": push_rules_carrier.clone()
+                "encrypted_payload": push_rules_carrier.clone()
             }),
         )
         .await?;
@@ -93,7 +93,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
     let listed_rules =
         account_data_entry(&listed_sync, "ak.push_rules").expect("ak.push_rules account_data row");
     assert_eq!(
-        listed_rules["payload"]["body"], push_rules_carrier,
+        listed_rules["payload"]["encrypted_payload"], push_rules_carrier,
         "push_rules must round-trip as an encrypted account-data envelope unchanged: {listed_rules}"
     );
 

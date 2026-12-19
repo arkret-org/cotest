@@ -47,7 +47,11 @@ def main() -> int:
     parser.add_argument("--publish-only", action="store_true",
                         help="only check signed publication, recovery and playback revocation")
     parser.add_argument("--interactive", action="store_true", help="wait for Inkson login and playback clicks")
+    parser.add_argument("--checkpoint-host", action="store_true",
+                        help="retain a private WSL guest checkpoint for a later Windows reboot")
     args = parser.parse_args()
+    if args.checkpoint_host and not args.guest_reboot:
+        parser.error("--checkpoint-host requires --guest-reboot")
     root = args.workspace.resolve(strict=True)
     cotest = root / "cotest"
     if Path(__file__).resolve().parent.parent != cotest:
@@ -168,6 +172,9 @@ def main() -> int:
                 while chunk := result.stdout.read1(65536):
                     log.write(chunk)
                     log.flush()
+            if phase == "publish" and args.checkpoint_host and not result.returncode:
+                subprocess.run([sys.executable, "-I", "-B", root / "cadra/deploy/windows_boot.py",
+                                "checkpoint", env["COTEST_CADRA_JOB"], env["COTEST_MEDIA_DISTRO"]], check=True)
         finally:
             if phase == "publish" and args.local_systemd:
                 subprocess.run(["wsl.exe", "-d", env["COTEST_MEDIA_DISTRO"], "-u", "root",
@@ -190,7 +197,8 @@ def main() -> int:
             if args.local_systemd:
                 markers.append(b"Cadra isolated service UID")
             if args.interactive:
-                markers.extend([b"Inkson login verified fresh", b"Inkson playback click authorized"])
+                markers.extend([b"Inkson system browser returned exact", b"Inkson login verified fresh",
+                                b"Inkson history row selected exact", b"Inkson playback click authorized"])
             markers.append(b"Inkson native main window visible")
             markers.extend([b"Supervisor killed before signing", b"Supervisor recovered identical",
                             b"Inkson window visible", b"Inkson waveOut reset"])

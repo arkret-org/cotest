@@ -46,14 +46,14 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
     let payload: arkret::ContactRequestedPayload =
         serde_json::from_value(serde_json::to_value(&request.payload)?)?;
     assert_eq!(
-        request.actor_id.signing_principal_id().as_str(),
+        request.actor_id.signing_principal_id().unwrap().as_str(),
         alice_core_id
     );
     assert_eq!(
         payload
             .peer
             .contact_actor_id()
-            .signing_principal_id()
+            .signing_principal_id().unwrap()
             .as_str(),
         bob_core_id.as_str()
     );
@@ -72,7 +72,7 @@ pub async fn account_contact_space_message_sync_workflow() -> Result<()> {
             selector: arkret_wire::CurrentSelector::MemberState { actor_id },
             value,
             ..
-        } if actor_id.signing_principal_id().as_str() == alice_core_id && value["membership"] == "join"
+        } if actor_id.signing_principal_id().unwrap().as_str() == alice_core_id && value["membership"] == "join"
     )));
 
     let member_join = alice.add_member(&realm_id, &bob).await?;

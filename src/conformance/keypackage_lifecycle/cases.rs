@@ -152,7 +152,7 @@ impl Endpoint {
         arkret_wire::DidUrl::new(format!(
             "did:web:{}#{}",
             self.actor
-                .signing_principal_id()
+                .signing_principal_id().unwrap()
                 .as_str()
                 .trim_start_matches("ak:did_core:web:"),
             self.device.as_str()

@@ -51,6 +51,17 @@ pub async fn authorize_with_current_account(
     coauth_base: &str,
     client_id: &str,
 ) -> Result<OidcAuthorization> {
+    authorize_with_callback(http, coauth_base, client_id, |_, _| Ok(())).await
+}
+
+/// Require the native browser to deliver this exact Coauth redirect before
+/// releasing the authorization code to the local Device custodian.
+pub async fn authorize_with_callback(
+    http: &reqwest::Client,
+    coauth_base: &str,
+    client_id: &str,
+    callback_received: impl FnOnce(&str, &str) -> Result<()>,
+) -> Result<OidcAuthorization> {
     let base = coauth_base.trim_end_matches('/');
     let discovery =
         super::http::get_plain_json(http, &format!("{base}/.well-known/openid-configuration"))
@@ -167,6 +178,7 @@ pub async fn authorize_with_current_account(
         bail!("Coauth OAuth callback state did not match the request");
     }
 
+    callback_received(redirect, &state)?;
     Ok(OidcAuthorization {
         issuer,
         client_id: client_id.to_owned(),
