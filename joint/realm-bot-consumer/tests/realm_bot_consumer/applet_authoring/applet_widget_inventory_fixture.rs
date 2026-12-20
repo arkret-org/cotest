@@ -456,12 +456,8 @@ impl Fixture {
                 .revoke_plan
                 .capability_revocations
                 .iter()
-                .map(|intent| arkret_wire::EventAdmissionSubmission {
-                    recovery_policy_approval: None,
-                    mls_group_state_material: None,
-                    mls_join_admission_receipt: None,
-                    membership_compensation_delegation: None,
-                    event: self.admin_event(
+                .map(|intent| arkret_wire::EventAdmissionSubmission::new(
+                    self.admin_event(
                         EventKind::CapabilityRevoke,
                         ScopeRef::Realm {
                             realm_id: self.realm.clone(),
@@ -475,17 +471,15 @@ impl Fixture {
                         )
                         .unwrap(),
                     ),
-                    approval_signatures: None,
-                    agent_runtime_key_claim: None,
-                })
+                ))
                 .collect();
-            let members=preview.revoke_plan.membership_removals.iter().map(|intent| arkret_wire::EventAdmissionSubmission {
-                recovery_policy_approval: None,
-                mls_group_state_material: None,
-                mls_join_admission_receipt: None,
-                membership_compensation_delegation: None,
-            event:self.admin_event(EventKind::MemberState,ScopeRef::Realm {realm_id:self.realm.clone()},json!({"member_actor_id":intent.member_id,"membership":intent.membership,"reason":intent.reason_code})), approval_signatures:None, agent_runtime_key_claim:None,
-        }).collect();
+            let members = preview.revoke_plan.membership_removals.iter().map(|intent| {
+                arkret_wire::EventAdmissionSubmission::new(self.admin_event(
+                    EventKind::MemberState,
+                    ScopeRef::Realm { realm_id: self.realm.clone() },
+                    json!({"member_actor_id":intent.member_id,"membership":intent.membership,"reason":intent.reason_code}),
+                ))
+            }).collect();
             let body = serde_json::to_value(AppletRevokeRequestBody {
                 service_id: install.package.service_id.clone(),
                 revoke_plan_digest,

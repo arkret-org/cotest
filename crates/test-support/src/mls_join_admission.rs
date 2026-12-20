@@ -230,7 +230,7 @@ pub fn delegation(input: Value) -> Result<Value> {
         "submission": &submission,
         "author_public_key_base64url": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(public),
     });
-    store.put(
+    store.store(
         &format!("mls-join-compensation:{admission_id}"),
         &serde_json::to_vec(&delivery)?,
     )?;
