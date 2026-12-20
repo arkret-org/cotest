@@ -82,7 +82,7 @@ pub async fn to_device_offline_ordering_run() -> Result<()> {
     }
     assert_message_ciphertext(&events1[0], "ciphertext-msg-1")?;
     // The next poll starts at the queue beginning to prove msg 1 remains
-    // unacknowledged. Passing after would also be read-only; it is not an ack.
+    // unacknowledged. Passing cursor would also be read-only; it is not an ack.
 
     // ── Step 4-6: "disconnect": no polling, alice sends msg 2 then msg 3.
     send_to_device(
@@ -115,7 +115,7 @@ pub async fn to_device_offline_ordering_run() -> Result<()> {
     .await?;
 
     // ── Step 7: bob reconnects, polls WITHOUT acking the step-3 cursor.
-    // Coland's GET /_arkret/self/device-messages without `?after=` defaults to
+    // Coland's GET /_arkret/self/device-messages without `?cursor=` defaults to
     // ack_position=0, returning all queued events. msg 1 may still be in
     // the queue until explicit ack; msg 2 and 3 follow it.
     let reconnect = poll_to_device(&server, &bob_token, None).await?;
@@ -277,7 +277,7 @@ async fn poll_to_device(
         .get(server.url("/_arkret/self/device-messages"))
         .bearer_auth(recipient_token);
     if let Some(cursor) = after {
-        req = req.query(&[("after", cursor)]);
+        req = req.query(&[("cursor", cursor)]);
     }
     expect_json(req, StatusCode::OK).await
 }
@@ -331,7 +331,7 @@ pub async fn device_message_pagination_is_read_only_and_ack_is_cumulative() -> R
         let page = expect_json(
             owner
                 .get("/_arkret/self/device-messages")
-                .query(&[("limit", "1"), ("after", cursor.as_str())]),
+                .query(&[("limit", "1"), ("cursor", cursor.as_str())]),
             StatusCode::OK,
         )
         .await?;

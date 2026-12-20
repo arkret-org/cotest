@@ -291,7 +291,7 @@ pub(super) async fn successor_republication() -> Result<()> {
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut payload = json!({"policy_id":policy.policy_id,"value":policy});
         if let Some(cert) = cert {
-            payload["recovery_policy_cert"] = serde_json::to_value(cert)?;
+            payload["recovery_policy_certificate"] = serde_json::to_value(cert)?;
         }
         let mut event =
             arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::PolicySet>::new(

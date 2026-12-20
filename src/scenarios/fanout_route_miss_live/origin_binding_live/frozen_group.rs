@@ -109,7 +109,7 @@ fn copy_endpoint_originals(src: &mut Transaction<'_>, dst: &mut Transaction<'_>)
         let entry: arkret_wire::EndpointAuthBundleEntry = serde_json::from_value(original.clone())?;
         entry.validate_content_address()?;
         ensure!(
-            &entry.endpoint_auth_bundle_id == id,
+            &entry.endpoint_bundle_id == id,
             "frozen public endpoint certificate differs from the committed ID"
         );
         let account = arkret_canonical::canonical_json_string(&entry.bundle.account_id)?;

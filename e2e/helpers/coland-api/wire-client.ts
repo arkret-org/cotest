@@ -54,8 +54,6 @@ type CotestWireCommand =
   | "principal-registration-fixture"
   | "identity-creation-register-request"
   | "device-pairing-target-proof"
-  | "device-pairing-propose"
-  | "device-pairing-confirm"
   | "device-pairing-approval"
   | "human-session-grant-request";
 

@@ -20,7 +20,7 @@ pub(in super::super) async fn extend(material: &Material) -> Result<()> {
         let event = private_event(
             &material.owner,
             &create.require_realm_id().expect("Realm event"),
-            EventKind::ProfileUpdate,
+            EventKind::ActorProfileUpdate,
             serde_json::to_value(&update)?,
         );
         let response = expect_json(
@@ -73,7 +73,7 @@ pub(in super::super) async fn verify(
             let CommittedEventView::Full(original) = row else {
                 anyhow::bail!("private original withheld")
             };
-            if original.event.kind == EventKind::ProfileUpdate {
+            if original.event.kind == EventKind::ActorProfileUpdate {
                 verify_original(original, &material.owner)?;
                 updates += 1;
             }

@@ -32,7 +32,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
 
     expect_api_error(
         carol
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
@@ -49,7 +49,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
 
     expect_api_error(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&crate::harness::NonProtocolTestBody::new(json!({
                 "realm_id": realm_id,
                 "call_id": "not-a-call-id",
@@ -64,7 +64,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
 
     expect_api_error(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
@@ -81,7 +81,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
 
     let ice = expect_json(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new(call_id)?,
@@ -160,7 +160,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     let issue = || {
         expect_json(
             alice
-                .post("/_arkret/self/rtc/ice-configurations/resolve")
+                .post("/_arkret/self/calls/ice-configurations/resolve")
                 .json(&repeated),
             StatusCode::OK,
         )
@@ -211,7 +211,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     ));
     expect_api_error(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&foreign_station),
         StatusCode::BAD_REQUEST,
         "param_invalid",
@@ -223,7 +223,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
     };
     expect_api_error(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&foreign_device),
         StatusCode::BAD_REQUEST,
         "param_invalid",
@@ -232,7 +232,7 @@ pub async fn webrtc_session_signal_strand_and_guards_work() -> Result<()> {
 
     let turn_only = expect_json(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(realm_id.clone())?),
                 call_id: CallId::new("ak:call:AYVFZWhohYwHaEnPNmKhgMBK35WYy2igGfoeZIIOtwAy")?,

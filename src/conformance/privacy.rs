@@ -1636,9 +1636,10 @@ fn validate_remote_directory_unavailable_is_distinguishable(case: &super::NamedC
     // public key would be exactly the downgrade input this vector forbids.
     for leaked in [
         "endpoint_auth_bundles",
-        "endpoint_auth_bundle_id",
+        "endpoint_bundle_id",
         "device_projection",
         "device_projection_attestation",
+        "endpoint_liveness_attestation",
         "signer_evidence_id",
         "device_signing_key_did",
         "hpke_key",

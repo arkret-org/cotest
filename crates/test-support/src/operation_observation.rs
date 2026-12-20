@@ -239,7 +239,7 @@ mod tests {
             for invented in ["{}", "null", "{\"deleted\":true}"] {
                 assert!(
                     record_json_exchange(
-                        "ak.self.keys.backups.command.erase.v1",
+                        "ak.self.keys.backup.command.erase.v1",
                         Some(&request),
                         200,
                         invented
@@ -248,7 +248,7 @@ mod tests {
                 );
             }
             record_json_exchange(
-                "ak.self.keys.backups.command.erase.v1",
+                "ak.self.keys.backup.command.erase.v1",
                 Some(&request),
                 200,
                 "",

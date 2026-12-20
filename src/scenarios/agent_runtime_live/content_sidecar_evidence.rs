@@ -2068,8 +2068,8 @@ async fn exercise_sidecar(
     }
     if matches!(case, SidecarCase::AgentFirst) {
         requested.extend([
-            ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
-            ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
+            ServiceOperationId::SELF_KEYS_BACKUP_READ_LIST_V1,
+            ServiceOperationId::SELF_KEYS_BACKUP_RESOURCE_REPLACE_V1,
         ]);
     }
     let operations = arkret_schema::agent_runtime_scope::complete_agent_runtime_scope(requested)?;

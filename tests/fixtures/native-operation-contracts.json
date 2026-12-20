@@ -224,7 +224,7 @@
       "native_case": "account_consent"
     },
     {
-      "operation_id": "ak.self.keys.backups.command.unlock.v1",
+      "operation_id": "ak.self.keys.backup.command.unlock.v1",
       "native_case": "account_private_storage"
     },
     {
@@ -316,15 +316,7 @@
       "native_case": "account_device_pairing"
     },
     {
-      "operation_id": "ak.gate.account.device_pairing.command.confirm.v1",
-      "native_case": "account_device_pairing"
-    },
-    {
       "operation_id": "ak.gate.account.device_pairing.command.create.v1",
-      "native_case": "account_device_pairing"
-    },
-    {
-      "operation_id": "ak.gate.account.device_pairing.command.propose.v1",
       "native_case": "account_device_pairing"
     },
     {
@@ -448,7 +440,7 @@
       "native_case": "account_private_storage"
     },
     {
-      "operation_id": "ak.self.keys.backups.command.erase.v1",
+      "operation_id": "ak.self.keys.backup.command.erase.v1",
       "native_case": "account_private_storage"
     },
     {

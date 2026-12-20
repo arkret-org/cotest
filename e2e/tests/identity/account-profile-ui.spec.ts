@@ -53,7 +53,7 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
     await page.page.getByRole("dialog", { name: "Edit avatar", exact: true }).getByRole("button", { name: "Upload cropped avatar", exact: true }).click();
     const published = await publishedProfile;
     expect(published.status()).toBe(200);
-    expect(published.request().postData() ?? "").toContain("ak.profile.update");
+    expect(published.request().postData() ?? "").toContain("ak.actor_profile.update");
     await expect(page.page.locator(".settings-avatar-card .settings-avatar-preview").locator("img")).toHaveAttribute("src", /^data:image\//);
 
     const restoredProfile = await coldViewer();
@@ -72,7 +72,7 @@ test("@fully-implemented account owner uploads, cold-loads and clears the canoni
     await page.page.locator(".settings-avatar-card").getByRole("button", { name: "Remove avatar", exact: true }).click();
     const cleared = await clearedProfile;
     expect(cleared.status()).toBe(200);
-    expect(cleared.request().postData() ?? "").toContain("ak.profile.update");
+    expect(cleared.request().postData() ?? "").toContain("ak.actor_profile.update");
     expect(cleared.request().postData() ?? "").not.toContain(avatarBlobRef);
     // Let the UI finish its accepted write and local tombstone before navigation.
     await expect(page.page.locator(".settings-avatar-card").getByRole("button", { name: "Remove avatar", exact: true })).toHaveCount(0);

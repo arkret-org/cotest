@@ -28,12 +28,12 @@ fn payloads() -> Vec<(&'static str, &'static str, Value)> {
             json!({"strand_id":format!("ak:strand:{TOKEN}"),"patch":{"tracks.discussion.enabled":{"$op":"set","value":true}}}),
         ),
         (
-            "ak.profile.update",
+            "ak.actor_profile.update",
             "actor_profile_id",
             json!({"actor_profile_id":format!("ak:actor_profile:{TOKEN}"),"patch":{"display_name":{"$op":"set","value":"Named target"}}}),
         ),
         (
-            "ak.profile.realm_override",
+            "ak.actor_profile.realm_override",
             "actor_profile_id",
             json!({"actor_profile_id":format!("ak:actor_profile:{TOKEN}"),"target_realm_id":REALM,"patch":{"display_name":{"$op":"set","value":"Named target"}}}),
         ),

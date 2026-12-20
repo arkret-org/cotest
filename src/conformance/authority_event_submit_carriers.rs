@@ -382,9 +382,9 @@ fn assert_membership_compensation_carriers(approved: &Value) -> Result<usize> {
     schema_valid(PEER_REQUEST, &peer_request)?;
     assert_roundtrip::<PeerAuthoritySubmitRequestBody>(&peer_request)?;
 
-    for path in ["terminal_certificate", "single_use_binding"] {
+    for path in ["join_commit_id", "signature"] {
         let mut missing = self_request.clone();
-        missing["membership_compensation_evidence"]
+        missing["membership_compensation_evidence"]["mls_join_timeout_compensation"]
             .as_object_mut()
             .unwrap()
             .remove(path);
@@ -536,48 +536,18 @@ fn founding_evidence() -> Value {
 }
 
 fn compensation_evidence() -> Value {
-    let admission = "0199fabc-1234-7abc-8abc-1234567890ab";
-    let delegation = format!(
-        "ak:membership_compensation_delegation:sha256:{}",
-        "5".repeat(64)
-    );
     json!({
-        "delegation": {
-            "delegation_id": delegation,
-            "core": {
-                "admission_id": admission,
-                "join_event_id": EVENT_ID,
-                "join_commit_id": COMMIT_ID,
-                "subject_id": actor_id(),
-                "executor_actor_id": actor_id(),
-                "executor_service_id": "ak:did_core:web:station.example",
-                "verification_method": "did:web:station.example#authority",
-                "resource_realm_id": REALM_ID,
-                "expires_at": "2026-09-20T00:10:00.000Z",
-                "action": "ak.member.compensate.leave"
-            },
-            "proof": operation_signature()
-        },
-        "terminal_certificate": {
-            "admission_id": admission,
-            "delegation_id": delegation,
-            "status": "join_terminal_failed",
-            "certified_at": "2026-09-20T00:00:00.000Z",
-            "issuer_id": "ak:did_core:web:station.example",
-            "proof": operation_signature()
-        },
-        "single_use_binding": {
-            "admission_id": admission,
-            "delegation_id": delegation
+        "mls_join_timeout_compensation": {
+            "realm_id": REALM_ID,
+            "join_commit_id": COMMIT_ID,
+            "allocated_leaf_index": 1,
+            "keypackage_ref": format!("sha256:{}", "5".repeat(64)),
+            "claim_id": "ak:keypackage_claim:0199fabc-1234-7abc-8abc-1234567890ab",
+            "remove_proposal_or_commit_digest": format!("sha256:{}", "6".repeat(64)),
+            "expires_at": "2026-09-20T00:10:00.000Z",
+            "verification_method": "did:web:station.example#authority",
+            "signature": "A".repeat(86)
         }
-    })
-}
-
-fn operation_signature() -> Value {
-    json!({
-        "verification_method": "did:web:station.example#authority",
-        "created_at": "2026-09-20T00:00:00.000Z",
-        "jws": "eyJhbGciOiJFZDI1NTE5In0..c2ln"
     })
 }
 

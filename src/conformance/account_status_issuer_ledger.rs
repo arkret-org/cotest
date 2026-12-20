@@ -448,7 +448,7 @@ fn verify_record_carries_no_commit_or_stream_carrier(
         }
         // The chain link it does carry is its own predecessor record id.
         ensure!(
-            members.contains("status_sequence") && members.contains("binding_version"),
+            members.contains("status_sequence") && members.contains("binding_revision"),
             "{}: the record lost its own ordering fields",
             declared.name
         );
@@ -517,8 +517,8 @@ fn verify_chain_is_a_cas_successor_chain(chain: &[DeclaredRecord]) -> Result<()>
                     declared.name
                 );
                 ensure!(
-                    record.binding_version >= head.binding_version,
-                    "{}: the binding version must never roll back along the chain",
+                    record.binding_revision >= head.binding_revision,
+                    "{}: the binding revision must never roll back along the chain",
                     declared.name
                 );
                 ensure!(
@@ -674,10 +674,13 @@ fn verify_replica_classification(
                 let declared = index
                     .get(&head_id)
                     .ok_or_else(|| anyhow!("{name}: durable head {head_id} is not declared"))?;
+                let head_binding_revision = match head.get("binding_revision") {
+                    Some(_) => required_u64(head, "binding_revision")?,
+                    None => required_u64(head, "binding_version")?,
+                };
                 ensure!(
                     declared.record.status_sequence == required_u64(head, "status_sequence")?
-                        && declared.record.binding_version
-                            == required_u64(head, "binding_version")?,
+                        && declared.record.binding_revision == head_binding_revision,
                     "{name}: the declared durable head disagrees with the record it names"
                 );
                 Some((declared.record.clone(), receipt_for(&declared.record)?))

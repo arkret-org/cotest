@@ -1939,11 +1939,11 @@ fn aborted_with(transaction: &SecurityRotationTransaction, reason: &str) -> bool
     )
 }
 
-fn pointer_is(list: &KeysBackupsPage, series: &str, version: u64) -> bool {
+fn pointer_is(list: &KeysBackupsPage, series: &str, revision: u64) -> bool {
     matches!(
         &list.active_series.secret_storage,
-        BackupActiveSeriesPointer::Active { active_series_id, series_pointer_version }
-            if active_series_id.as_str() == series && *series_pointer_version == version
+        BackupActiveSeriesPointer::Active { active_series_id, series_pointer_revision, .. }
+            if active_series_id.as_str() == series && *series_pointer_revision == revision
     )
 }
 
@@ -2006,6 +2006,7 @@ fn device_authorization(
             .map_err(anyhow::Error::msg)?,
             algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
         },
+        candidate_issued_at: at,
         not_before: at,
         expires_at: at + jiff::SignedDuration::from_hours((30) * 24),
     };
@@ -2023,8 +2024,8 @@ fn device_authorization(
         sig,
     )?;
     let mut payload = DeviceAuthorizePayload {
-        account_generation_cert: None,
-        endpoint_capability_cert: Some(cert),
+        account_generation_certificate: None,
+        endpoint_capability_certificate: Some(cert),
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         device_id: DeviceId::new(device.to_owned())?,
@@ -2337,7 +2338,7 @@ pub async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()>
     )
     .await?;
     ensure!(
-        deleted.status() == StatusCode::OK,
+        deleted.status() == StatusCode::NO_CONTENT,
         "the B+C quorum could not delete: {} {}",
         deleted.status(),
         deleted.text().await.unwrap_or_default()
@@ -2662,7 +2663,7 @@ async fn send_prepared_recovery_unlock_delete(
         .body(arkret_canonical::canonical_json_bytes(&body)?)
         .send()
         .await?;
-    if response.status() == StatusCode::OK {
+    if response.status() == StatusCode::NO_CONTENT {
         let issue_retry = client
             .post(&format!(
                 "/_arkret/self/keys/backups/{backup_id}/delete-challenges"
@@ -2683,7 +2684,7 @@ async fn send_prepared_recovery_unlock_delete(
             .send()
             .await?;
         ensure!(
-            delete_retry.status() == StatusCode::OK,
+            delete_retry.status() == StatusCode::NO_CONTENT,
             "original delete result unavailable"
         );
     }
@@ -3005,7 +3006,7 @@ pub async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write()
     )
     .await?;
     ensure!(
-        deleted.status() == StatusCode::OK,
+        deleted.status() == StatusCode::NO_CONTENT,
         "verified recovery_unlock delete failed: {} {}",
         deleted.status(),
         deleted.text().await.unwrap_or_default()

@@ -538,7 +538,7 @@ pub async fn run_agent_same_key_renewal_boundary() -> Result<()> {
             .as_ref()
             .context("controller profile signer")?;
         let intent =
-            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileCreate>::new(
+            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileCreate>::new(
                 ScopeRef::Realm {
                     realm_id: agent.agent_pcr.clone(),
                 },

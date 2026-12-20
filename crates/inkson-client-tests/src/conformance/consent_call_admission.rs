@@ -146,7 +146,7 @@ impl CallAdmissionObserver {
                 _ => anyhow::bail!("recovery did not resolve the accepted participant"),
             };
             let response: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody = serde_json::from_value(
-                cotest::harness::expect_json(holder.client.post("/_arkret/self/rtc/media-tokens/issue").json(&request), reqwest::StatusCode::OK).await?
+                cotest::harness::expect_json(holder.client.post("/_arkret/self/calls/media-tokens/issue").json(&request), reqwest::StatusCode::OK).await?
             )?;
             media_verification::verify_actual_outcome(holder, &request, &response).await?;
             ensure!(
@@ -430,7 +430,7 @@ async fn exercise_token_invitation_mismatches(
         let problem = cotest::harness::expect_json(
             holder
                 .client
-                .post("/_arkret/self/rtc/media-tokens/issue")
+                .post("/_arkret/self/calls/media-tokens/issue")
                 .json(&request),
             status,
         )
@@ -473,7 +473,7 @@ async fn token_status(
     cotest::harness::expect_json(
         holder
             .client
-            .post("/_arkret/self/rtc/media-tokens/issue")
+            .post("/_arkret/self/calls/media-tokens/issue")
             .json(request),
         status,
     )
@@ -489,7 +489,7 @@ async fn token_precondition(
     let problem = cotest::harness::expect_json(
         member
             .client
-            .post("/_arkret/self/rtc/media-tokens/issue")
+            .post("/_arkret/self/calls/media-tokens/issue")
             .json(request),
         reqwest::StatusCode::CONFLICT,
     )
@@ -541,7 +541,7 @@ async fn run_at_accepted_mls(
         .client
         .sdk()
         .base_url()
-        .join("/_arkret/self/rtc/media-tokens/issue")?
+        .join("/_arkret/self/calls/media-tokens/issue")?
         .to_string();
     let media: RealmMediaServicePayload = serde_json::from_value(
         serde_json::json!({"value":{"service_id":holder.account.station_id,"foci":[{"focus_id":"consent-native","focus_kind":"arkret_native","token_endpoint":endpoint,"connect_url":holder.client.sdk().base_url().to_string()}]}}),
@@ -887,7 +887,7 @@ fn run_call_cases<'a>(
             let response: arkret_models_collaboration::objects::media::CallMediaTokenExchangeResponseBody =
             serde_json::from_value(
                 cotest::harness::expect_json(
-                    holder.client.post("/_arkret/self/rtc/media-tokens/issue").json(&request),
+                    holder.client.post("/_arkret/self/calls/media-tokens/issue").json(&request),
                     reqwest::StatusCode::OK,
                 )
                 .await?,

@@ -6,7 +6,7 @@
   "cases": [
     {
       "name": "agent_pause_payload_minimal",
-      "event_kind": "ak.self.agent.pause",
+      "event_kind": "ak.agent.pause",
       "payload_def_ref": "agent_pause_payload",
       "payload": {
         "transition": "pause",
@@ -18,7 +18,7 @@
     },
     {
       "name": "agent_resume_payload_minimal",
-      "event_kind": "ak.self.agent.resume",
+      "event_kind": "ak.agent.resume",
       "payload_def_ref": "agent_resume_payload",
       "payload": {
         "transition": "resume",
@@ -29,7 +29,7 @@
     },
     {
       "name": "agent_deactivate_payload_terminal",
-      "event_kind": "ak.self.agent.deactivate",
+      "event_kind": "ak.agent.deactivate",
       "payload_def_ref": "agent_deactivate_payload",
       "payload": {
         "transition": "deactivate",
@@ -98,7 +98,7 @@
     },
     {
       "name": "unknown_payload_field_must_fail",
-      "event_kind": "ak.self.agent.pause",
+      "event_kind": "ak.agent.pause",
       "payload_def_ref": "agent_pause_payload",
       "reason": "schema_violation",
       "payload": {

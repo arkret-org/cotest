@@ -16,7 +16,7 @@ a live coland instance.
    runner leaves `COLAND_MEDIA_ISSUER_KID` unset, so `issuer_kid` /
    `participant_binding.issuer_kid` anchors on `<service DID>#media-1`, and each
    focus `token_endpoint` origin must equal the deployment's public base URL
-   (`POST /_arkret/self/rtc/token`) or issuance fails closed
+   (`POST /_arkret/self/calls/media-tokens/issue`) or issuance fails closed
    (media-service-binding.md §2.1/§3).
 3. No `ak.call.state` commit and no `/_arkret/self/signal` signaling session
    are required: token exchange authorization is Realm membership + the
@@ -26,7 +26,7 @@ a live coland instance.
 
 ## Steps & Expectations
 
-- `POST /_arkret/self/rtc/token` for a configured `focus_id` returns a
+- `POST /_arkret/self/calls/media-tokens/issue` for a configured `focus_id` returns a
   `CallMediaTokenExchangeResponseBody`:
   - `backend_kind = livekit`, `connect_url` echoes the focus config.
   - `participant_id` is a fresh `ak:rtc_participant:<uuidv7>` handle.

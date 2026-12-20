@@ -42,10 +42,10 @@ pub async fn server_exposes_core_service_surface() -> Result<()> {
         "ak.self.authz.effective_grant.read.resolve.v1",
         "ak.self.signal.command.send.v1",
         "ak.edge.push.device_registration.command.register.v1",
-        "ak.self.keys.backups.resource.replace.v1",
-        "ak.self.keys.backups.read.list.v1",
+        "ak.self.keys.backup.resource.replace.v1",
+        "ak.self.keys.backup.read.list.v1",
         "ak.self.call.media_token.exchange.issue.v1",
-        "ak.self.rtc.ice_configuration.read.resolve.v1",
+        "ak.self.call.ice_configuration.read.resolve.v1",
     ] {
         assert!(
             description.supports_operation(

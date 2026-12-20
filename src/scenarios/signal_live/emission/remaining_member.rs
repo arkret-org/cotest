@@ -151,8 +151,7 @@ fn exact_device_query_effects(
         ensure!(serde_json::to_value(evidence.signer_evidence_ref()?)? == row["evidence_ref"]);
         ensure!(
             evidence
-                .device_projection_attestation
-                .attestation
+                .endpoint_liveness_attestation
                 .device_authorize_event_id
                 == sender.authorize_event_id
         );

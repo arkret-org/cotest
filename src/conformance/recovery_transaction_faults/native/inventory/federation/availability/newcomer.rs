@@ -446,17 +446,19 @@ async fn run_case(
         )
         .unwrap_or_default();
         tokio::time::sleep(until_expiry + std::time::Duration::from_millis(100)).await;
+        let terminal = third
+            .station
+            .join_terminal_certificate(
+                &realm,
+                &reservation.admission_id,
+                &admitted.join.commit_id,
+            )
+            .await?
+            .context("C must issue an AdmittedAdd terminal receipt after the winning Add")?;
         ensure!(
-            third
-                .station
-                .join_terminal_certificate(
-                    &realm,
-                    &reservation.admission_id,
-                    &admitted.join.commit_id,
-                )
-                .await?
-                .is_none(),
-            "C must preserve the winning Add after the original reservation expires"
+            terminal.terminal_outcome == arkret_wire::MlsJoinClaimTerminalOutcome::AdmittedAdd
+                && terminal.winning_terminal_commit_id == winner.commit.commit_id,
+            "C must preserve the winning Add in its terminal receipt after the original reservation expires: {terminal:?}"
         );
         let prior_group = ArkretMlsGroup::restore_from_state_record(&snapshot)?;
         for event in [&before_join, &before_add] {

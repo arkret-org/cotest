@@ -281,7 +281,7 @@ pub async fn run_federation_ordered_items_replay_live() -> Result<()> {
                 for entry in value.endpoint_auth_bundles {
                     if let Some(previous) = endpoint_auth_bundles
                         .iter()
-                        .find(|e| e.endpoint_auth_bundle_id == entry.endpoint_auth_bundle_id)
+                        .find(|e| e.endpoint_bundle_id == entry.endpoint_bundle_id)
                     {
                         ensure!(previous == &entry);
                     } else {

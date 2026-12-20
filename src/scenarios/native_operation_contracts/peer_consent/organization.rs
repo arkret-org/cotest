@@ -249,6 +249,7 @@ pub(super) async fn create(
                 &arkret_signatures::approval_signature::approval_signature_signing_bytes(&vote)?,
             );
     let original = EventAdmissionSubmission {
+        request_attestation: None,
         recovery_policy_approval: None,
         mls_group_state_material: None,
         mls_join_admission_receipt: None,

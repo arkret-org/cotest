@@ -351,6 +351,7 @@ async fn certify_runtime(
                 &payload.agent_key_scope,
             )?)?,
         },
+        candidate_issued_at: now,
         not_before: now,
         expires_at,
     };
@@ -372,9 +373,9 @@ async fn certify_runtime(
     .map_err(anyhow::Error::msg)?;
     let cert = proof.finish(&frozen, at, &public, signature)?;
     payload.expires_at = Some(cert.expires_at);
-    payload.endpoint_capability_cert = Some(cert.clone());
+    payload.endpoint_capability_certificate = Some(cert.clone());
     entry.bundle.capability_certificates.push(cert);
-    entry.endpoint_auth_bundle_id = entry.bundle.content_id()?;
+    entry.endpoint_bundle_id = entry.bundle.content_id()?;
     Ok(entry)
 }
 
@@ -595,7 +596,7 @@ impl AgentRuntimeSession {
             .map(|evidence| evidence.key_scope(&scope))
             .unwrap_or_else(|| scope.clone());
         let mut authorization = AgentKeyAuthorizePayload {
-            endpoint_capability_cert: None,
+            endpoint_capability_certificate: None,
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
             verification_method: verification_method.clone(),

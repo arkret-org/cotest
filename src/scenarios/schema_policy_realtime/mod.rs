@@ -3,7 +3,7 @@
 //! Each submodule is single-responsibility:
 //! - [`policy`] — `/_coland/self/policies` document shape, decisions, and ownership.
 //! - [`typing`] — `/_arkret/self/typing` + `/_arkret/self/push_rules` realtime strand.
-//! - [`webrtc`] — `/_arkret/self/rtc/*` media surface and guards.
+//! - [`webrtc`] — `/_arkret/self/calls/*` media surface and guards.
 //!
 //! No private helpers are shared between the scenarios in this family.
 

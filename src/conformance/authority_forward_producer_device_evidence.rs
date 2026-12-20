@@ -29,18 +29,18 @@ use arkret_identity::build_authenticated_webvh_service_resolution;
 use arkret_models_collaboration::authority_commit::{
     PeerAuthoritySubmitHttpBody, PeerAuthoritySubmitRequestBody,
 };
-use arkret_models_crypto::{
-    AccountDeviceEventAuthorization, DeviceAuthorizationWindow, DeviceStatus,
-    ForwardDeviceProjectionAttestationCore,
-};
+use arkret_models_crypto::{DeviceAuthorizationWindow, DeviceStatus};
 use arkret_models_identity::service_identity::{CanonicalServiceUrl, ServiceRegistrationKey};
-use arkret_models_identity::{AuthenticatedServiceResolution, ForwardAccountDeviceSignerEvidence};
+use arkret_models_identity::{
+    AccountDeviceEventAuthorization, AuthenticatedServiceResolution,
+    ForwardAccountDeviceSignerEvidence,
+};
 use arkret_models_kernel::authority_commit::{
     AuthorityForwardBranch, PeerAuthorityForwardEventRequestBody,
     PeerAuthorityForwardMlsRequestBody,
 };
 use arkret_models_kernel::governance::membership_invite::MembershipPayload;
-use arkret_signatures::device_projection::sign_forward_device_projection_attestation;
+use arkret_signatures::device_projection::sign_endpoint_liveness_attestation;
 use arkret_signatures::webvh::{
     ServiceRegistrationInceptionInput, prepare_service_registration_inception,
 };
@@ -209,11 +209,21 @@ fn assert_evidence_member_is_the_signer_evidence_root() -> Result<()> {
     let schema = schema_document
         .pointer("/$defs/forward_account_device_signer_evidence")
         .context("the closed Forward signer evidence definition is missing")?;
+    let required = schema["required"]
+        .as_array()
+        .context("forward_account_device_signer_evidence required must be an array")?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<BTreeSet<_>>();
     ensure!(
         schema["additionalProperties"] == false
-            && schema["required"]
-                == json!(["device_projection_attestation", "service_resolution_index"]),
-        "account-device signer evidence is no longer the closed two-member root"
+            && required
+                == BTreeSet::from([
+                    "endpoint_liveness_attestation",
+                    "service_resolution_index",
+                    "event_authorization",
+                ]),
+        "account-device signer evidence is no longer the closed three-member root"
     );
     let operations = load_artifact_json("schemas/authority-commit-operations.schema.json")?;
     let request = &operations["$defs"]["peer_submit_request_body"];
@@ -606,36 +616,34 @@ impl<'a> AccountStation<'a> {
         };
         device_gate(Some(&self.device), &producer, &[attempt_at])
             .map_err(|code| rejected(RejectedBy::AccountStation, code))?;
-        let expires_at = match self.device.window.expires_at {
+        let min_chain_cap = self
+            .device
+            .endpoint
+            .bundle
+            .capability_certificates
+            .iter()
+            .map(|cert| cert.expires_at)
+            .min();
+        let expires_at = match self.device.window.expires_at.or(min_chain_cap) {
             Some(end) => (attempt_at + self.attestation_ttl).min(end),
             None => attempt_at + self.attestation_ttl,
         };
-        let attestation = sign_forward_device_projection_attestation(
-            ForwardDeviceProjectionAttestationCore {
-                endpoint_auth_bundle_id: Some(self.device.endpoint.endpoint_auth_bundle_id.clone()),
-                account_id: self.device.account_id.clone(),
-                device_id: self.device.device_id.clone(),
-                device_signing_key_did: self.device.signing_key_did.clone(),
-                hpke_key: self.device.hpke_key.clone(),
-                device_authorize_event_id: self.device.authorize_event_id.clone(),
-                authorized_device_generation: self.device.generation,
-                device_status: DeviceStatus::Active,
-                authorization_window: self.device.window.clone(),
-                attested_at: attempt_at,
-                expires_at,
-                event_authorization: original_authorization(
-                    &self.device,
-                    event,
-                    &self.destination,
-                    body,
-                )?,
-            },
+        let attestation = sign_endpoint_liveness_attestation(
+            self.device.endpoint.endpoint_bundle_id.clone(),
+            self.device.authorize_event_id.clone(),
+            attempt_at,
+            expires_at,
+            min_chain_cap,
+            None,
             self.keys.method.clone(),
             &self.keys.signing_key,
         )?;
+        let event_authorization =
+            original_authorization(&self.device, event, &self.destination, body)?;
         let evidence = ForwardAccountDeviceSignerEvidence {
-            device_projection_attestation: attestation,
+            endpoint_liveness_attestation: attestation,
             service_resolution_index: 0,
+            event_authorization,
         };
         let resolutions = vec![self.keys.resolution()?];
         let reference = evidence_digest(&evidence, &resolutions)?;
@@ -858,7 +866,7 @@ impl GovernanceStation {
         let body_digest =
             arkret_models_kernel::authority_commit::authority_forward_body_digest(body)?;
         match verify_forwarded_account_device_producer(
-            (evidence, resolutions),
+            (evidence, resolutions, bundles),
             event,
             source,
             &self.station_id,
@@ -866,7 +874,7 @@ impl GovernanceStation {
             DigestSuite::Sha256,
             now,
         ) {
-            Ok(producer) => ensure!(
+            Ok((producer, _recovered)) => ensure!(
                 producer == event.account_device_producer()?.context("human producer")?,
                 "verified producer differs from the Event's actual signer"
             ),
@@ -1491,11 +1499,7 @@ fn cross_station_accepted(world: &World, variant: &Value) -> Result<Value> {
     assert_forged_user_anchor_refused(world, &body, &evidence)?;
     let resolutions = vec![world.station_a.resolution()?];
     let reference = evidence_digest(&evidence, &resolutions)?;
-    let fresh = evidence
-        .device_projection_attestation
-        .attestation
-        .attested_at
-        == world.setup.attested_at
+    let fresh = evidence.endpoint_liveness_attestation.attested_at == world.setup.attested_at
         && account.persisted.len() == 1
         && account.persisted[0].0 == reference;
     let persisted_before_send = account.steps
@@ -1611,11 +1615,7 @@ fn exact_replay_after_expiry(world: &World, variant: &Value) -> Result<Value> {
     let body = account.forward_event(event, world.setup.attested_at)?;
     let evidence = body_evidence(&body)?;
     ensure!(
-        retry_clock
-            >= evidence
-                .device_projection_attestation
-                .attestation
-                .expires_at,
+        retry_clock >= evidence.endpoint_liveness_attestation.expires_at,
         "the retry clock must lie past the evidence expiry for the vector to mean anything"
     );
 
@@ -1676,11 +1676,7 @@ fn new_attempt_for_committed_event(world: &World) -> Result<Value> {
     let first_evidence = body_evidence(&first)?;
     let second_evidence = body_evidence(&second)?;
     ensure!(
-        second_evidence
-            .device_projection_attestation
-            .attestation
-            .attested_at
-            == second_attempt_at
+        second_evidence.endpoint_liveness_attestation.attested_at == second_attempt_at
             && evidence_digest(&second_evidence, &[world.station_a.resolution()?])?
                 != evidence_digest(&first_evidence, &[world.station_a.resolution()?])?
             && account.persisted.len() == 2,
@@ -1739,10 +1735,79 @@ fn judge(world: &World, body: &Value, source: &DidCoreId, now: Timestamp) -> Res
     ))
 }
 
-fn window_not_yet_valid(world: &World) -> Result<Value> {
+fn device_with_capability_window(
+    world: &World,
+    not_before: Timestamp,
+    expires_at: Option<Timestamp>,
+) -> Result<DeviceRecord> {
     let mut device = world.device_record(LiveDeviceState::Active)?;
-    device.window.not_before = world.setup.event_created_at + SignedDuration::from_secs(1);
-    ensure!(device.window.not_before <= world.setup.attested_at);
+    let anchor_seed = [0x56_u8; 32];
+    let anchor_pub = SigningKey::from_bytes(&anchor_seed)
+        .verifying_key()
+        .to_bytes();
+    let anchor_key =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(anchor_pub))
+            .map_err(anyhow::Error::msg)?;
+    {
+        let cert = &mut device.endpoint.bundle.generation_entries[0].certificate;
+        cert.anchor_device_id = DeviceId::new(OTHER_DEVICE)?;
+        cert.anchor_signing_key = anchor_key.clone();
+        cert.anchor_device_pop_signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
+            &arkret_signatures::endpoint_auth::generation_anchor_pop_input(cert)?,
+            &anchor_seed,
+        )?;
+        cert.authority_proof.signatures =
+            vec![arkret_signatures::endpoint_auth::sign_endpoint_input(
+                &arkret_signatures::endpoint_auth::generation_certificate_input(cert)?,
+                &[0x53; 32],
+            )?];
+    }
+    let cap_expires = expires_at.unwrap_or(not_before + SignedDuration::from_hours(30 * 24));
+    let anchor = &device.endpoint.bundle.generation_entries[0].certificate;
+    let device_pub = SigningKey::from_bytes(&DEVICE_SEED)
+        .verifying_key()
+        .to_bytes();
+    let proposal = arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
+        account_id: device.account_id.clone(),
+        device_generation: device.generation,
+        delegation_depth: 1,
+        issuer_device_id: anchor.anchor_device_id.clone(),
+        endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
+            device_id: device.device_id.clone(),
+            signing_key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                device_pub,
+            ))
+            .map_err(anyhow::Error::msg)?,
+            hpke_key: anchor.anchor_hpke_key.clone(),
+            algorithms: anchor.anchor_algorithms.clone(),
+        },
+        candidate_issued_at: not_before,
+        not_before,
+        expires_at: cap_expires,
+    };
+    let pop = arkret_signatures::endpoint_auth::sign_endpoint_input(
+        &proposal.signing_input()?,
+        &DEVICE_SEED,
+    )?;
+    let proof = proposal.clone().with_candidate_pop(pop)?;
+    let issuer_sig = arkret_signatures::endpoint_auth::sign_endpoint_input(
+        &proof.issuer_signing_input(&proposal, not_before)?,
+        &anchor_seed,
+    )?;
+    let cert = proof.finish(&proposal, not_before, &anchor_key, issuer_sig)?;
+    device.endpoint.bundle.capability_certificates = vec![cert];
+    device.endpoint.endpoint_bundle_id = device.endpoint.bundle.content_id()?;
+    device.window = DeviceAuthorizationWindow {
+        not_before,
+        expires_at: Some(cap_expires),
+    };
+    Ok(device)
+}
+
+fn window_not_yet_valid(world: &World) -> Result<Value> {
+    let not_before = world.setup.event_created_at + SignedDuration::from_secs(1);
+    ensure!(not_before <= world.setup.attested_at);
+    let device = device_with_capability_window(world, not_before, None)?;
     let event = world.human_event(
         EventKind::MemberState.as_str(),
         world.setup.event_created_at,
@@ -1751,9 +1816,10 @@ fn window_not_yet_valid(world: &World) -> Result<Value> {
 }
 
 fn window_expired_before_now(world: &World) -> Result<Value> {
-    let mut device = world.device_record(LiveDeviceState::Active)?;
-    device.window.expires_at = Some(world.setup.now - SignedDuration::from_millis(1));
-    ensure!(world.setup.attested_at < world.setup.now - SignedDuration::from_millis(1));
+    let expires_at = world.setup.now - SignedDuration::from_millis(1);
+    ensure!(world.setup.attested_at < expires_at);
+    let device =
+        device_with_capability_window(world, world.setup.window.not_before, Some(expires_at))?;
     let event = world.human_event(
         EventKind::MemberState.as_str(),
         world.setup.event_created_at,
@@ -1826,21 +1892,31 @@ fn foreign_attestation_signer(world: &World) -> Result<Value> {
     let mut account = world.account_station(LiveDeviceState::Active)?;
     let body = account.forward_event(event, world.setup.attested_at)?;
     let evidence = body_evidence(&body)?;
-    let core = evidence.device_projection_attestation.attestation.clone();
+    let attestation = &evidence.endpoint_liveness_attestation;
 
     // A key A never published, under A's own method.
     let mut rogue_key = body.clone();
-    rogue_key[EVIDENCE_MEMBER]["device_projection_attestation"] =
-        serde_json::to_value(sign_forward_device_projection_attestation(
-            core.clone(),
+    rogue_key[EVIDENCE_MEMBER]["endpoint_liveness_attestation"] =
+        serde_json::to_value(sign_endpoint_liveness_attestation(
+            attestation.endpoint_bundle_id.clone(),
+            attestation.device_authorize_event_id.clone(),
+            attestation.attested_at,
+            attestation.expires_at,
+            None,
+            None,
             world.station_a.method.clone(),
             &SigningKey::from_bytes(&ROGUE_STATION_SEED),
         )?)?;
     // Another Station's genuinely registered key and method.
     let mut other_station = body;
-    other_station[EVIDENCE_MEMBER]["device_projection_attestation"] =
-        serde_json::to_value(sign_forward_device_projection_attestation(
-            core,
+    other_station[EVIDENCE_MEMBER]["endpoint_liveness_attestation"] =
+        serde_json::to_value(sign_endpoint_liveness_attestation(
+            attestation.endpoint_bundle_id.clone(),
+            attestation.device_authorize_event_id.clone(),
+            attestation.attested_at,
+            attestation.expires_at,
+            None,
+            None,
             world.station_c.method.clone(),
             &world.station_c.signing_key,
         )?)?;
@@ -1868,40 +1944,34 @@ fn foreign_attestation_signer(world: &World) -> Result<Value> {
 fn history_lacks_method(world: &World) -> Result<Value> {
     let judge_attested_at = |attested_at: Timestamp| -> Result<Value> {
         let created_at = attested_at - SignedDuration::from_secs(30);
-        let now = attested_at + SignedDuration::from_secs(60);
+        let now = attested_at + SignedDuration::from_secs(10);
         let event = world.human_event(EventKind::MemberState.as_str(), created_at)?;
         let device = world.device_record(LiveDeviceState::Active)?;
         ensure!(device.covers(created_at) && device.covers(now));
-        let attestation = sign_forward_device_projection_attestation(
-            ForwardDeviceProjectionAttestationCore {
-                endpoint_auth_bundle_id: Some(device.endpoint.endpoint_auth_bundle_id.clone()),
-                account_id: device.account_id.clone(),
-                device_id: device.device_id.clone(),
-                device_signing_key_did: device.signing_key_did.clone(),
-                hpke_key: device.hpke_key.clone(),
-                device_authorize_event_id: device.authorize_event_id.clone(),
-                authorized_device_generation: device.generation,
-                device_status: DeviceStatus::Active,
-                authorization_window: device.window.clone(),
-                attested_at,
-                expires_at: attested_at + world.setup.attestation_ttl,
-                event_authorization: original_authorization(
-                    &device,
-                    &event,
-                    &world.station_b.service_id,
-                    &event_forward_body(&event, None, &device.endpoint)?,
-                )?,
-            },
+        let attestation = sign_endpoint_liveness_attestation(
+            device.endpoint.endpoint_bundle_id.clone(),
+            device.authorize_event_id.clone(),
+            attested_at,
+            attested_at + world.setup.attestation_ttl,
+            None,
+            None,
             world.station_a.method.clone(),
             &world.station_a.signing_key,
+        )?;
+        let event_authorization = original_authorization(
+            &device,
+            &event,
+            &world.station_b.service_id,
+            &event_forward_body(&event, None, &device.endpoint)?,
         )?;
         let mut request = PeerAuthorityForwardEventRequestBody::new(
             EventAdmissionSubmission::new(event),
             None,
             None,
             Some(ForwardAccountDeviceSignerEvidence {
-                device_projection_attestation: attestation,
+                endpoint_liveness_attestation: attestation,
                 service_resolution_index: 0,
+                event_authorization,
             }),
             vec![world.station_a.resolution()?],
         )?;
@@ -2037,43 +2107,35 @@ fn verify_user_anchor(
     bundles: &[arkret_wire::EndpointAuthBundleEntry],
     at: Timestamp,
 ) -> Result<()> {
-    let core = &evidence.device_projection_attestation.attestation;
+    let attestation = &evidence.endpoint_liveness_attestation;
     let [entry] = bundles else {
         bail!("expected one original user anchor")
     };
-    ensure!(core.endpoint_auth_bundle_id.as_ref() == Some(&entry.endpoint_auth_bundle_id));
-    let cert = &entry
-        .bundle
-        .generation_entries
-        .last()
-        .context("missing account generation")?
-        .certificate;
-    ensure!(cert.device_generation == core.authorized_device_generation);
-    let key: [u8; 32] = arkret_canonical::base64url_decode(cert.anchor_signing_key.as_str())?
-        .try_into()
-        .map_err(|_| anyhow!("invalid anchor key length"))?;
-    ensure!(
-        core.device_signing_key_did.as_str()
-            == format!(
-                "did:key:{}",
-                arkret_canonical::ed25519_pubkey_to_did_key_multibase(&key)
-            )
-    );
-    let hpke: [u8; 32] = arkret_canonical::base64url_decode(cert.anchor_hpke_key.as_str())?
-        .try_into()
-        .map_err(|_| anyhow!("invalid anchor hpke key length"))?;
-    ensure!(core.hpke_key.as_str() == arkret_crypto::identity_root::x25519_public_multikey(&hpke));
-    let subject = arkret_wire::EndpointSubject::HumanDevice {
-        device_id: core.device_id.clone(),
-        signing_key: cert.anchor_signing_key.clone(),
-        hpke_key: cert.anchor_hpke_key.clone(),
-        algorithms: cert.anchor_algorithms.clone(),
+    ensure!(attestation.endpoint_bundle_id == entry.endpoint_bundle_id);
+    let recovered = attestation.recover_device_projection(entry)?;
+    ensure!(recovered.projection.device_status == DeviceStatus::Active);
+    let subject = if let Some(leaf) = entry.bundle.capability_certificates.last() {
+        leaf.endpoint_subject.clone()
+    } else {
+        let cert = &entry
+            .bundle
+            .generation_entries
+            .last()
+            .context("missing account generation")?
+            .certificate;
+        arkret_wire::EndpointSubject::HumanDevice {
+            device_id: recovered.device_id.clone(),
+            signing_key: cert.anchor_signing_key.clone(),
+            hpke_key: cert.anchor_hpke_key.clone(),
+            algorithms: cert.anchor_algorithms.clone(),
+        }
     };
     let pins = arkret_wire::EndpointAuthPins::default();
-    let verifier = arkret_identity::WebvhEndpointVerifier::new(entry, &core.account_id, at, &pins)?;
+    let verifier =
+        arkret_identity::WebvhEndpointVerifier::new(entry, &recovered.account_id, at, &pins)?;
     arkret_signatures::endpoint_auth::verify_endpoint_auth_bundle(
         entry,
-        &core.account_id,
+        &recovered.account_id,
         &subject,
         at,
         &verifier,
@@ -2094,19 +2156,24 @@ fn assert_forged_user_anchor_refused(
         .anchor_device_pop_signature =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
             .map_err(anyhow::Error::msg)?;
-    forged.endpoint_auth_bundle_id = forged.bundle.content_id()?;
+    forged.endpoint_bundle_id = forged.bundle.content_id()?;
     let mut changed = body.clone();
     changed["endpoint_auth_bundles"] = json!([&forged]);
-    let mut core = evidence.device_projection_attestation.attestation.clone();
-    core.endpoint_auth_bundle_id = Some(forged.endpoint_auth_bundle_id);
-    core.event_authorization.forward_body_digest =
-        arkret_models_kernel::authority_commit::authority_forward_body_digest(&changed)?;
-    let signature = sign_forward_device_projection_attestation(
-        core,
+    let attestation = &evidence.endpoint_liveness_attestation;
+    changed[EVIDENCE_MEMBER]["event_authorization"]["forward_body_digest"] = serde_json::to_value(
+        arkret_models_kernel::authority_commit::authority_forward_body_digest(&changed)?,
+    )?;
+    let signature = sign_endpoint_liveness_attestation(
+        forged.endpoint_bundle_id,
+        attestation.device_authorize_event_id.clone(),
+        attestation.attested_at,
+        attestation.expires_at,
+        None,
+        None,
         world.station_a.method.clone(),
         &world.station_a.signing_key,
     )?;
-    changed[EVIDENCE_MEMBER]["device_projection_attestation"] = serde_json::to_value(signature)?;
+    changed[EVIDENCE_MEMBER]["endpoint_liveness_attestation"] = serde_json::to_value(signature)?;
     let mut governor = world.remote_governance();
     let decision = expect_rejection(governor.admit_forward(
         &changed,

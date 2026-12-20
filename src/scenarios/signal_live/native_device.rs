@@ -88,12 +88,32 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
         &founder.did,
     )
     .await?;
+    let keys = deployment
+        .controller
+        .sdk()
+        .keys_query(&serde_json::from_value(json!({
+            "device_keys":[{"account_id":deployment.account,"device_ids":[founder.device_id]}]
+        }))?)
+        .await?;
+    let keys = serde_json::to_value(keys)?;
+    let rows = keys["device_generations"]
+        .as_array()
+        .context("native Device generations")?
+        .iter()
+        .filter(|row| row["account_id"] == json!(deployment.account))
+        .collect::<Vec<_>>();
+    ensure!(rows.len() == 1);
+    let generation = rows[0]["generation_state"]["current_device_generation"]
+        .as_u64()
+        .filter(|value| *value >= 1)
+        .context("accepted native generation")?;
     let create: DevicePairingCreateRequestBody = serde_json::from_value(
         cotest_test_support::wire::device_pairing_target_proof(json!({
             "account_id":deployment.account,"device_id":device_id,"client_nonce":arkret_canonical::base64url_encode(nonce),
             "gate_audience_uri":deployment.coauth.base_url().trim_end_matches('/'),
             "device_signing_seed_b64url":identity.seed_b64url,
             "hpke_public_key_b64url":arkret_canonical::base64url_encode(hpke.backup_hpke_public_key),
+            "device_generation":generation,
         }))?,
     )?;
     let target = create.target_proof.clone();
@@ -124,45 +144,16 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     ensure!(
         claimed.bootstrap.device_pairing_request_id == staged.device_pairing_request_id
             && serde_json::to_value(&claimed.target_proof)? == serde_json::to_value(&target)?
+            && claimed.candidate_pop == create.candidate_pop
     );
-    let keys = deployment
-        .controller
-        .sdk()
-        .keys_query(&serde_json::from_value(json!({
-            "device_keys":[{"account_id":deployment.account,"device_ids":[founder.device_id]}]
-        }))?)
-        .await?;
-    let keys = serde_json::to_value(keys)?;
-    let rows = keys["device_generations"]
-        .as_array()
-        .context("native Device generations")?
-        .iter()
-        .filter(|row| row["account_id"] == json!(deployment.account))
-        .collect::<Vec<_>>();
-    ensure!(rows.len() == 1);
-    let generation = rows[0]["generation_state"]["current_device_generation"]
-        .as_u64()
-        .filter(|value| *value >= 1)
-        .context("accepted native generation")?;
-    let holder_key = signing_key.clone();
-    let gate = deployment
-        .station
-        .sdk_builder_for(deployment.coauth.base_url().parse()?)?
-        .allow_insecure_localhost()
-        .auth(arkret_http_client::Auth::Dpop(
-            arkret_http_client::DpopAuth::with_dpop_token(grant.clone(), move |r| {
-                garth::session::dpop::build_http_dpop_proof(r, &holder_key)
-                    .map_err(|e| arkret_http_client::Error::Protocol(e.to_string()))
-            }),
-        ))
-        .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::exchange_pairing_candidate(deployment.station.sdk_builder_for(gate.base_url().clone())?,&gate,&public,json!({
-            "bootstrap":claimed.bootstrap,"target_proof":target,"approving_account_id":deployment.account,
+        cotest_test_support::wire::device_pairing_approval(json!({
+            "bootstrap":claimed.bootstrap,"target_proof":target,"candidate_pop":claimed.candidate_pop,
+            "approving_account_id":deployment.account,
             "approving_did":founder.did,"approving_device_id":founder.device_id,
             "approving_signing_seed_b64url":arkret_canonical::base64url_encode(founder.device_signing_key.to_bytes()),
             "principal_control_realm_id":founder.pcr_realm_id,"authorized_device_generation":generation,
-        }),&identity.seed_b64url).await?,
+        }))?,
     )?;
     let paired: AccountDevicePairResponseBody = post(
         deployment,

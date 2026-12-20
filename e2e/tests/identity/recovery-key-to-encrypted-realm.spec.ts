@@ -202,7 +202,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         ).toHaveCount(0);
         const faultKind = cut === "accepted_create_response_loss" ? "ak.realm.create"
           : cut === "accepted_discussion_response_loss" ? "ak.strand.create"
-          : "ak.realm.set_default_strand";
+          : "ak.realm.default_strand.set";
         let scopeCreateRequest: Record<string, unknown> | undefined;
         let acceptedInterrupted: Record<string, unknown> | undefined;
         let lostResponse = false;
@@ -227,7 +227,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
             }
           }
           if (!event || !eventIsInRealm(event, realmId)) return;
-          if (["ak.strand.create", "ak.realm.set_default_strand", "ak.mls.genesis"].includes(String(event.kind))) {
+          if (["ak.strand.create", "ak.realm.default_strand.set", "ak.mls.genesis"].includes(String(event.kind))) {
             initializationRequests.push({ kind: String(event.kind), raw: outgoing.postData()!, event });
           }
           if (event.kind === "ak.mls.genesis") genesisRequests.push(outgoing.postData()!);
@@ -315,7 +315,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
           (wire) => wire.includes(realmId) && wire.includes("ak.mls.genesis"),
           "original creator Genesis follows product discussion initialization");
         const discussionCreates = initializationRequests.filter(hit => hit.kind === "ak.strand.create");
-        const defaultSelections = initializationRequests.filter(hit => hit.kind === "ak.realm.set_default_strand");
+        const defaultSelections = initializationRequests.filter(hit => hit.kind === "ak.realm.default_strand.set");
         expect(discussionCreates.length).toBeGreaterThan(0);
         expect(defaultSelections.length).toBeGreaterThan(0);
         expect(new Set(discussionCreates.map(hit => hit.raw)).size, "one original default discussion").toBe(1);
@@ -324,7 +324,7 @@ test.describe("identity.recovery-key-to-encrypted-realm @fully-implemented", () 
         expect((defaultSelections[0].event.payload as Record<string, unknown>).strand_id).toBe(defaultStrandId);
         const genesisIndex = initializationRequests.findIndex(hit => hit.kind === "ak.mls.genesis");
         expect(genesisIndex, "Genesis follows the original default selection").toBeGreaterThan(
-          initializationRequests.findIndex(hit => hit.kind === "ak.realm.set_default_strand"));
+          initializationRequests.findIndex(hit => hit.kind === "ak.realm.default_strand.set"));
         await jointPage.sendTimelineMessage(realmId, message);
         await expect(jointPage.timelineEvent(message)).toBeVisible({
           timeout: 120_000,

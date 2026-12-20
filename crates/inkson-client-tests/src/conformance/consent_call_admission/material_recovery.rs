@@ -75,7 +75,7 @@ pub(super) async fn run(
         inkson::conformance::read_native_call_consent(&consumer, &request.invitation).await?;
     let before = before.source().value()?.clone();
     let mut rail = ready_signal_rail(holder).await?;
-    let peer = "/_arkret/peer/rtc/invitations/relay";
+    let peer = "/_arkret/peer/calls/invitations/relay";
     control.set_path_unavailable(peer, true);
     let opaque = sender.client.sdk().call_invitation_send(&request).await?;
     ensure!(opaque.status == CallInvitationSendStatus::Deferred);

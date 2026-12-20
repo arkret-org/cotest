@@ -233,11 +233,16 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
     for account in &response.device_keys {
         for (device, row) in &account.device_keys {
             row.validate_attestation_binding(&account.account_id, device)?;
+            let bundle = response
+                .endpoint_auth_bundles
+                .iter()
+                .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+                .context("missing peer response endpoint_auth_bundle")?;
+            let recovered = row
+                .endpoint_liveness_attestation
+                .recover_device_projection(bundle)?;
             ensure!(
-                row.device_projection_attestation
-                    .attestation
-                    .device_signing_key_did
-                    .as_str()
+                recovered.projection.device_signing_key_did.as_str()
                     == format!(
                         "did:key:{}",
                         artifact["expected_device_key"]
@@ -245,8 +250,7 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
                             .context("actual device public key")?
                     )
                     && row
-                        .device_projection_attestation
-                        .attestation
+                        .endpoint_liveness_attestation
                         .device_authorize_event_id
                         .as_str()
                         == artifact["member_authorize_event_id"]
@@ -254,16 +258,18 @@ pub(super) fn verify(observations: &NativeOperationObservations, artifact: &Valu
                             .context("actual founding Device authorize Event")?,
                 "peer response changed the actual admitted Device key or original authorization"
             );
-            let attestation = &row.device_projection_attestation;
+            let attestation = &row.endpoint_liveness_attestation;
             let key = native_station_key(
                 observations,
-                &attestation.proof.verification_method,
-                attestation.proof.created_at,
+                &attestation.verification_method,
+                attestation.attested_at,
             )?;
-            arkret_signatures::device_projection::verify_device_projection_attestation(
+            arkret_signatures::device_projection::verify_endpoint_liveness_attestation(
                 attestation,
+                &account.account_id.station_id,
+                recovered.min_chain_cert_expires_at,
                 &ed25519_dalek::VerifyingKey::from_bytes(&key.ed25519_bytes()?)?,
-                attestation.proof.created_at,
+                attestation.attested_at,
             )?;
         }
     }

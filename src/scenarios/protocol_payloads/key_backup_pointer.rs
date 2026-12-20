@@ -192,7 +192,8 @@ pub async fn key_backup_active_pointer_is_committed_and_listed_at_its_pcr_cut() 
         active.active_series.secret_storage
             == BackupActiveSeriesPointer::Active {
                 active_series_id: series.clone(),
-                series_pointer_version: 1,
+                series_pointer_revision: 1,
+                series_tail_mutation_revision: 0,
             }
     );
 

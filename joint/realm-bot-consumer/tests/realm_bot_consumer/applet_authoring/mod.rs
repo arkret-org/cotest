@@ -169,7 +169,7 @@ impl Fixture {
                     .event
                     .require_realm_id()
                     .expect("Realm fixture"),
-                binding_version: 1,
+                binding_revision: 1,
                 status_sequence: 1,
                 previous_account_status_record_id: None,
                 status: arkret_models_kernel::objects::account_status::AccountStatus::Active,
@@ -300,7 +300,7 @@ impl Fixture {
             token,
             holder_key,
         });
-        let profile = fixture.admin_event(EventKind::ProfileCreate,ScopeRef::Realm {realm_id:fixture.pcr.unit.transactions[0].event.require_realm_id().expect("Realm fixture")},
+        let profile = fixture.admin_event(EventKind::ActorProfileCreate,ScopeRef::Realm {realm_id:fixture.pcr.unit.transactions[0].event.require_realm_id().expect("Realm fixture")},
             json!({"object":{"principal_id":fixture.pcr.history.account.principal_id,"actor_kind":"user","display_name":"Applet admin"}}));
         let (status, body) = fixture
             .admin_post(
@@ -1335,8 +1335,7 @@ async fn admin_domain_request(
         };
         assert_eq!(
             original
-                .device_projection_attestation
-                .attestation
+                .endpoint_liveness_attestation
                 .device_authorize_event_id,
             selector.authorization_ref.event_id
         );
@@ -1471,7 +1470,16 @@ impl AppletAuthoringFactory {
                     .map_err(|error| PersistenceError::Conflict(error.to_string()))?;
                 let evidence = core.map(|core| {
                 Ok::<_, PersistenceError>(arkret_models_identity::AccountDeviceSignerEvidence {
-                    device_projection_attestation: arkret_signatures::device_projection::sign_device_projection_attestation(core.clone(), signing_method.clone(), signing_key.as_ref())
+                    endpoint_liveness_attestation: arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
+                        core.endpoint_bundle_id.clone(),
+                        core.device_authorize_event_id.clone(),
+                        core.attested_at,
+                        core.expires_at,
+                        core.min_chain_cert_expires_at,
+                        core.owner_transfer_acceptance_intent_digest.clone(),
+                        signing_method.clone(),
+                        signing_key.as_ref(),
+                    )
                         .map_err(|error| PersistenceError::Conflict(error.to_string()))?,
                     service_resolution: resolution.clone().ok_or_else(|| PersistenceError::Conflict("accepted admin service resolution missing".to_owned()))?,
                 })
@@ -5947,8 +5955,15 @@ mod realm_native_fixture {
             &account_station.pcr.history.founding_device_id,
         )
         .unwrap();
-        arkret_signatures::device_projection::verify_device_projection_attestation(
-            &row.device_projection_attestation,
+        let bundle = outcome
+            .endpoint_auth_bundles
+            .iter()
+            .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+            .unwrap();
+        arkret_signatures::device_projection::verify_and_recover_endpoint_liveness_projection(
+            &row.endpoint_liveness_attestation,
+            bundle,
+            &account_station.pcr.history.account,
             &account_station.state.station_signing_key().verifying_key(),
             arkret_canonical::Timestamp::now(),
         )
@@ -8256,10 +8271,10 @@ mod realm_native_fixture {
             original_scope.scopes.permits(
                 &content_scope,
                 &[
-                    arkret_wire::CapabilityActionId::SelfKeysBackupsResourceReplaceV1,
-                    arkret_wire::CapabilityActionId::SelfKeysBackupsReadListV1,
+                    arkret_wire::CapabilityActionId::SelfKeysBackupResourceReplaceV1,
+                    arkret_wire::CapabilityActionId::SelfKeysBackupReadListV1,
                     arkret_wire::CapabilityActionId::SelfKeysBackupUnlockChallengeCommandIssueV1,
-                    arkret_wire::CapabilityActionId::SelfKeysBackupsCommandUnlockV1,
+                    arkret_wire::CapabilityActionId::SelfKeysBackupCommandUnlockV1,
                 ]
             ),
             "encrypted publisher must retain its four explicitly signed subject-only actions in the exact content scope"
@@ -9683,8 +9698,8 @@ mod realm_native_fixture {
             ) {
                 actions.push("ak.object.read_content");
                 actions.extend([
-                    arkret_wire::CapabilityActionId::SelfKeysBackupsReadListV1.as_str(),
-                    arkret_wire::CapabilityActionId::SelfKeysBackupsResourceReplaceV1.as_str(),
+                    arkret_wire::CapabilityActionId::SelfKeysBackupReadListV1.as_str(),
+                    arkret_wire::CapabilityActionId::SelfKeysBackupResourceReplaceV1.as_str(),
                 ]);
             }
             boxed_step(|| {

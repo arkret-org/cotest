@@ -28,13 +28,13 @@ holder 显式刷新快照。同时证明 `petname` 不随对方改名变化，�
    normal 分支的 founder 是 responder bob，由 bob 的客户端打开 Direct Conversation 行并提交 founding unit
    （`identity/contact-and-direct-conversation.md` §5.2 / §5.5），该 Realm 才是 resolve 的授权基础。
    Contact UI 不参与本场景的前置，避免联系人界面失败时整段被 skip。
-2. bob 以 `ak.profile.create` 发布 `display_name = D1`（API）。
+2. bob 以 `ak.actor_profile.create` 发布 `display_name = D1`（API）。
 3. alice 打开 `/settings/contacts`：该行显示经 resolve 取得的 live profile display `D1`
    （`contact-profile-display-<peer>`），并出现首次确认入口 `contact-confirm-identity-<peer>`。
 4. alice 点 `contact-confirm-name-<peer>` → `confirmed_display_name = D1`；首次确认入口消失。
 5. alice 保存备注名 `P`（`contact-petname-<peer>` + `contact-petname-save-<peer>`）；
    断言备注名角标出现，`confirmed_display_name` 未被覆盖。
-6. bob 以 `ak.profile.update` 把 `display_name` 改为 `D2`（API，delta patch）。
+6. bob 以 `ak.actor_profile.update` 把 `display_name` 改为 `D2`（API，delta patch）。
 7. alice 重新打开该页：出现 `contact-display-name-changed-<peer>`，正文同时含旧确认值 `D1` 与当前 `D2`；
    备注名输入框仍为 `P`（petname 不随对方改名变化）。
 8. alice 点 `contact-confirm-name-<peer>` → 提醒消失，`confirmed_display_name = D2`，备注名仍为 `P`。

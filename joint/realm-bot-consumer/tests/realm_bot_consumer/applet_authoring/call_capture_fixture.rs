@@ -77,7 +77,7 @@ async fn deactivate_actor_checkpoint(factory: &AppletAuthoringFactory) {
                     .require_realm_id()
                     .expect("Realm fixture")
                     .clone(),
-                binding_version: 1,
+                binding_revision: 1,
                 status_sequence: previous
                     .as_ref()
                     .map_or(1, |record| record.status_sequence + 1),

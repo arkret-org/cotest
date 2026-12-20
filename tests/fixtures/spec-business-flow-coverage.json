@@ -505,25 +505,25 @@
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.resource.replace.v1",
+          "operation_id": "ak.self.keys.backup.resource.replace.v1",
           "surfaces": [
             "device_and_keys"
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.read.list.v1",
+          "operation_id": "ak.self.keys.backup.read.list.v1",
           "surfaces": [
             "device_and_keys"
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.command.unlock.v1",
+          "operation_id": "ak.self.keys.backup.command.unlock.v1",
           "surfaces": [
             "device_and_keys"
           ]
         },
         {
-          "operation_id": "ak.self.keys.backups.command.erase.v1",
+          "operation_id": "ak.self.keys.backup.command.erase.v1",
           "surfaces": [
             "device_and_keys"
           ]
@@ -602,7 +602,7 @@
           "path": "src/scenarios/protocol_payloads/key_backups.rs",
           "markers": [
             "/_arkret/self/keys/backups",
-            "ak.self.keys.backups.command.unlock.v1"
+            "ak.self.keys.backup.command.unlock.v1"
           ]
         },
         {
@@ -730,7 +730,7 @@
           ]
         },
         {
-          "operation_id": "ak.self.rtc.ice_configuration.read.resolve.v1",
+          "operation_id": "ak.self.call.ice_configuration.read.resolve.v1",
           "surfaces": [
             "realtime_media"
           ]
@@ -790,7 +790,7 @@
           "path": "src/scenarios/authz_policy_presence.rs",
           "markers": [
             "/_arkret/edge/push/device-registrations/register",
-            "/_arkret/self/rtc/ice-configurations/resolve"
+            "/_arkret/self/calls/ice-configurations/resolve"
           ]
         },
         {

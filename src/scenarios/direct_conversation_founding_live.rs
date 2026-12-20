@@ -1798,7 +1798,7 @@ async fn run(
                     commit,
                 )
                 .await?;
-            bundles.insert(entry.endpoint_auth_bundle_id.clone(), entry);
+            bundles.insert(entry.endpoint_bundle_id.clone(), entry);
             original_facts.push(fact);
         }
         let request = PeerAuthoritySubmitRequestBody::RegisteredAtomicUnit(

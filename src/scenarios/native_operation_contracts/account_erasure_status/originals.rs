@@ -15,13 +15,15 @@ pub(super) async fn issuer(
         let mut db=postgres::Client::connect(&url,postgres::NoTls)?;
         let mut tx=db.build_transaction().isolation_level(postgres::IsolationLevel::RepeatableRead).read_only(true).start()?;
         let original=tx.query_one("SELECT to_jsonb(r)-'canonical_outcome',canonical_outcome,user_id::text FROM user_erasure_requests r WHERE request_id=$1",&[&request])?;
-        let bytes:Vec<u8>=original.get(1);
+        let stored:Vec<u8>=original.get(1);
+        let application:arkret_models_identity::ErasureApplication=serde_json::from_value(serde_json::from_slice::<Value>(&stored)?["application"].clone())?;
+        let bytes=arkret_canonical::canonical_json_bytes(&application)?;
         let user:String=original.get(2);
         let records=tx.query("SELECT to_jsonb(r) FROM account_status_records r WHERE record->'account_id'=$1 ORDER BY status_sequence",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let jobs=tx.query("SELECT to_jsonb(j) FROM queue_jobs j WHERE payload->'body'->'publication'->'record'->'account_id'=$1 ORDER BY created_at,id",&[&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let authentications=tx.query("SELECT to_jsonb(a) FROM user_session_authentications a JOIN user_sessions s ON s.id=a.user_session_id WHERE s.user_id::text=$1 ORDER BY a.created_at,a.id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         let intents=tx.query("SELECT to_jsonb(r)-'canonical_outcome' FROM user_erasure_requests r WHERE user_id::text=$1 ORDER BY recorded_at,request_id",&[&user])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
-        let binding=tx.query("SELECT to_jsonb(b) FROM principal_did_bindings b WHERE user_id::text=$1 AND account_id=$2 ORDER BY binding_version",&[&user,&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
+        let binding=tx.query("SELECT to_jsonb(b) FROM principal_did_bindings b WHERE user_id::text=$1 AND account_id=$2 ORDER BY binding_revision",&[&user,&account])?.into_iter().map(|row|row.get::<_,Value>(0)).collect::<Vec<_>>();
         tx.commit()?;
         Ok(json!({"intent":original.get::<_,Value>(0),"canonical_outcome_base64":base64::engine::general_purpose::STANDARD.encode(&bytes),
             "canonical_outcome":serde_json::from_slice::<Value>(&bytes)?,"records":records,"jobs":jobs,"authentications":authentications,"intents":intents,"bindings":binding}))

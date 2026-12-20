@@ -25,7 +25,7 @@ pub(super) async fn run(
     grant_realm_actions(author, station, &realm, account, &["ak.call.join"]).await?;
     let endpoint = station
         .base_url()
-        .join("/_arkret/self/rtc/media-tokens/issue")?
+        .join("/_arkret/self/calls/media-tokens/issue")?
         .to_string();
     let media = author
         .author_event(
@@ -82,7 +82,7 @@ pub(super) async fn run(
     };
     let positive = expect_json(
         device_client
-            .post("/_arkret/self/rtc/media-tokens/issue")
+            .post("/_arkret/self/calls/media-tokens/issue")
             .json(&request),
         StatusCode::OK,
     )
@@ -95,7 +95,7 @@ pub(super) async fn run(
     std::fs::write(pause, serde_json::to_vec(&digest)?)?;
     let token = expect_json(
         device_client
-            .post("/_arkret/self/rtc/media-tokens/issue")
+            .post("/_arkret/self/calls/media-tokens/issue")
             .json(&request),
         StatusCode::CONFLICT,
     );

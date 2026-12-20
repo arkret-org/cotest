@@ -198,7 +198,7 @@ pub(super) async fn wait_delivered(
                 event["kind"] == "ak.key_backup.active_series"
                     && event["payload"]["actor_id"] == json!(candidate.actor_id)
                     && event["payload"]["effective_scope"] == json!(candidate.creation_scope)
-                    && event["payload"]["series_pointer_version"] == 1
+                    && event["payload"]["series_pointer_revision"] == "1"
                     && transactions.iter().any(|receipt| {
                         receipt["outcome"]["status"] == "accepted"
                             && receipt["outcome"]["committed_event_refs"]

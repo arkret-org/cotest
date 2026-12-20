@@ -101,7 +101,7 @@ struct Request {
     #[serde(default)]
     surface: Option<String>,
     operation: String,
-    #[serde(default)]
+    #[serde(default, with = "arkret_canonical::serde_helpers::optional_uint64_decimal")]
     expected_server_revision: Option<u64>,
     #[serde(default)]
     content: Option<String>,
@@ -210,7 +210,7 @@ fn string_array<'a>(value: &'a Value, field: &str) -> Result<Vec<&'a str>> {
 }
 
 fn register_from(value: &Value, deletion_mode: DeletionMode) -> Result<Register> {
-    let revision = required_u64(value, "revision")?;
+    let revision = arkret_canonical::serde_helpers::nonnegative_int64_decimal::deserialize(&value["revision"])?;
     let content = value
         .get("content")
         .and_then(Value::as_str)

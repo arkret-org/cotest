@@ -223,7 +223,7 @@ test.describe("contact confirmed display name", () => {
       const firstDisplay = `Bob Before ${stamp}`;
       const renamedDisplay = `Bob After ${stamp}`;
       const createEnvelope = signedEventEnvelope({
-        kind: "ak.profile.create",
+        kind: "ak.actor_profile.create",
         realmId: bobRealmId,
         actorId: bob.id,
         payload: {
@@ -272,7 +272,7 @@ test.describe("contact confirmed display name", () => {
       await expect(row).toContainText(petname, { timeout: 60_000 });
 
       const updateEnvelope = signedEventEnvelope({
-        kind: "ak.profile.update",
+        kind: "ak.actor_profile.update",
         realmId: bobRealmId,
         actorId: bob.id,
         payload: {

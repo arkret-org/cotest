@@ -44,35 +44,53 @@ impl Scene {
         // The owned origin signs each final candidate, including deliberate faults.
         let value: Value = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut db = postgres::Client::connect(&url, postgres::NoTls)?;
-            Ok(db.query_one("SELECT jsonb_build_object('archive',e.evidence_json,'endpoint',b.original) FROM forwarded_producer_device_evidence e JOIN endpoint_remote_bundles b ON b.bundle_id=e.evidence_json #>> '{evidence,device_projection_attestation,attestation,endpoint_auth_bundle_id}' WHERE e.device_id=$1 ORDER BY e.attested_at DESC LIMIT 1", &[&device])?.get(0))
+            Ok(db.query_one("SELECT jsonb_build_object('archive',e.evidence_json,'endpoint',b.original) FROM forwarded_producer_device_evidence e JOIN endpoint_remote_bundles b ON b.bundle_id=e.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_id}' WHERE e.device_id=$1 ORDER BY e.attested_at DESC LIMIT 1", &[&device])?.get(0))
         }).await??;
         let mut evidence: ForwardAccountDeviceSignerEvidence =
             serde_json::from_value(value["archive"]["evidence"].clone())?;
+        let entry: arkret_wire::EndpointAuthBundleEntry =
+            serde_json::from_value(value["endpoint"].clone())?;
         request["service_resolutions"] = value["archive"]["service_resolutions"].clone();
         request["endpoint_auth_bundles"] = serde_json::json!([value["endpoint"]]);
-        let core = &mut evidence.device_projection_attestation.attestation;
+        let recovered = evidence
+            .endpoint_liveness_attestation
+            .recover_device_projection(&entry)?;
         ensure!(
-            core.account_id == self.publisher.account && core.device_id == self.publisher.device
+            recovered.account_id == self.publisher.account
+                && recovered.device_id == self.publisher.device
         );
-        core.event_authorization.event_id = event.event_id.clone();
-        core.event_authorization.verification_method = event
+        evidence.event_authorization.event_id = event.event_id.clone();
+        evidence.event_authorization.verification_method = event
             .producer_proof
             .as_ref()
             .context("native producer proof")?
             .verification_method
             .clone();
-        core.event_authorization.destination_service_id =
+        evidence.event_authorization.destination_service_id =
             self.governor.station.service_id().clone();
-        core.event_authorization.forward_body_digest = authority_forward_body_digest(&request)?;
-        core.attested_at =
+        evidence.event_authorization.forward_body_digest = authority_forward_body_digest(&request)?;
+        let attested_at =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        core.expires_at = core.attested_at + jiff::SignedDuration::from_mins(5);
-        evidence.device_projection_attestation =
-            arkret_signatures::device_projection::sign_forward_device_projection_attestation(
-                core.clone(),
+        let expires_at = match recovered.min_chain_cert_expires_at {
+            Some(cap) => (attested_at + jiff::SignedDuration::from_secs(30)).min(cap),
+            None => attested_at + jiff::SignedDuration::from_secs(30),
+        };
+        evidence.endpoint_liveness_attestation =
+            arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
                 evidence
-                    .device_projection_attestation
-                    .proof
+                    .endpoint_liveness_attestation
+                    .endpoint_bundle_id
+                    .clone(),
+                evidence
+                    .endpoint_liveness_attestation
+                    .device_authorize_event_id
+                    .clone(),
+                attested_at,
+                expires_at,
+                recovered.min_chain_cert_expires_at,
+                None,
+                evidence
+                    .endpoint_liveness_attestation
                     .verification_method
                     .clone(),
                 &self.forwarding.station.federation_signing_key()?,

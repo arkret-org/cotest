@@ -84,7 +84,7 @@ test.describe("personal blocklist", () => {
       0,
     );
     expect(firstEntry.content).toBeTruthy();
-    expect(firstEntry.revision).toBe(1);
+    expect(firstEntry.revision).toBe("1");
 
     const secondEntry = await replaceAccountDataApi(
       request,
@@ -92,11 +92,11 @@ test.describe("personal blocklist", () => {
       alice.id,
       dataType,
       second,
-      Number(firstEntry.revision ?? 1),
+      String(firstEntry.revision),
     );
     expect(secondEntry.content).toBeTruthy();
     expect(secondEntry.content).not.toEqual(firstEntry.content);
-    expect(secondEntry.revision).toBe(2);
+    expect(secondEntry.revision).toBe("2");
 
     const get = await request.get(
       `${colandBaseUrl()}/_arkret/self/account-data/${encodeURIComponent(dataType)}`,
@@ -452,7 +452,7 @@ test.describe("personal blocklist", () => {
         push_route: `gateway:${sha256CanonicalJson({
           destination_gateway_id: gateway, platform: intent.platform, app_id: intent.app_id,
         })}`,
-        expected_server_revision: 0,
+        expected_server_revision: "0",
         encryption_key: generateKeyPairSync("x25519").publicKey.export({ format: "jwk" }).x!,
         capabilities: ["blind_wakeup"],
         registration_intent_digest: `sha256:${sha256CanonicalJson({

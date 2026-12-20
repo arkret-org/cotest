@@ -343,7 +343,7 @@ fn signed_device_claim_outcome(mut record: Value, request: &Value) -> Result<Val
     let expires_at = parse_time(required_str(request, "expires_at")?)?;
     let claimed_at = expires_at - SignedDuration::from_mins(5);
     let mut proof: arkret_wire::KeyPackageClaimAttestation = serde_json::from_value(json!({
-        "endpoint_auth_bundle_id": bundle.endpoint_auth_bundle_id,
+        "endpoint_bundle_id": bundle.endpoint_bundle_id,
         "issuer_station_id": station,
         "source_station_id": request["requester_account_id"]["station_id"],
         "claim_request_id": request["claim_request_id"],

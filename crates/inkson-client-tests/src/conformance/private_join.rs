@@ -211,13 +211,13 @@ async fn admit_member(
         .keypackages_upload(&upload)
         .await
         .context("upload the target device KeyPackage")?;
-    let endpoint = {
+    let _endpoint = {
         let device = Device::open(executor)?;
         client::export_endpoint(&executor.client.sdk(), &device.scope)
             .await
             .context("export the designated executor")?
     };
-    let endpoint = exchange(dir, "executor.json", &endpoint)?;
+    let _endpoint = exchange(dir, "executor.json", &_endpoint)?;
     let settings = {
         let device = Device::open(committer)?;
         client::prepare_settings(
@@ -299,6 +299,20 @@ async fn admit_member(
         );
         exchange(dir, "receipt.json", &receipt)?
     };
+    let parsed_receipt: arkret_wire::MlsJoinAdmissionReceipt = serde_json::from_str(&receipt)?;
+    let admission_id = &parsed_receipt.reservation.admission_id;
+    let compensation_params = serde_json::to_string(&serde_json::json!({
+        "join_commit_id": arkret_wire::StreamCommitId::from_digest(
+            arkret_canonical::sha256_bytes(admission_id.as_bytes())
+        ),
+        "allocated_leaf_index": 1,
+        "keypackage_ref": package.keypackage_ref,
+        "claim_id": format!("ak:keypackage_claim:{admission_id}"),
+        "remove_proposal_or_commit_digest": arkret_canonical::canonical_sha256(
+            &serde_json::json!(["remove", admission_id])
+        )?,
+    }))?;
+    let compensation_params = exchange(dir, "compensation-input.json", &compensation_params)?;
     let delivery = {
         let device = Device::open(target)?;
         client::delegate(
@@ -307,10 +321,10 @@ async fn admit_member(
             room,
             &original,
             &receipt,
-            &endpoint,
+            &compensation_params,
         )
         .await
-        .context("author delegates the original to the executor")?
+        .context("author pre-signs G-escrowed timeout compensation")?
     };
     let delivery = exchange(dir, "delegation.json", &delivery)?;
     let submission: arkret_wire::EventAdmissionSubmission = serde_json::from_value(
@@ -318,12 +332,11 @@ async fn admit_member(
     )?;
     ensure!(
         submission
-            .membership_compensation_delegation
+            .mls_join_timeout_compensation
             .as_ref()
-            .context("missing delegation")?
-            .core
-            .executor_id
-            == executor.actor
+            .context("missing timeout compensation")?
+            .realm_id
+            == *realm
     );
     let station_ack = station
         .import_join_delegation(&submission, &target.key.verifying_key().to_bytes())
@@ -337,10 +350,10 @@ async fn admit_member(
     {
         let device = Device::open(committer)?;
         ensure!(
-            client::accept(&committer.client.sdk(), &device.scope, room, &delivery)
+            client::accept(&committer.client.sdk(), &device.scope, "ak:realm:wrong", &delivery)
                 .await
                 .is_err(),
-            "committer accepted another executor's original"
+            "committer accepted timeout compensation for another Realm"
         );
     }
     let executor_ack = {
@@ -356,10 +369,10 @@ async fn admit_member(
             client::publish(
                 &target.client.sdk(),
                 &device.scope,
-                room,
+                "ak:realm:wrong",
                 &delivery,
                 &station_ack,
-                "{}"
+                &executor_ack,
             )
             .await
             .is_err()
@@ -373,7 +386,7 @@ async fn admit_member(
             &executor_ack,
         )
         .await
-        .context("publish membership with both acknowledgements")?;
+        .context("publish membership with G-escrowed timeout compensation")?;
         client::publish(
             &target.client.sdk(),
             &device.scope,

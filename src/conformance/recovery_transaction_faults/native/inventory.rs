@@ -138,7 +138,7 @@ async fn publish_profile(
     let event = private_event(
         owner,
         realm,
-        EventKind::ProfileCreate,
+        EventKind::ActorProfileCreate,
         json!({"object":object}),
     );
     let commit = submit_original(owner, &event).await?;

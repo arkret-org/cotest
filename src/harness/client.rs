@@ -751,7 +751,7 @@ impl TestActorClient {
         )?;
         self.submit_event(
             realm_id.as_str(),
-            arkret_wire::event_kind_str::REALM_SET_DEFAULT_STRAND,
+            arkret_wire::event_kind_str::REALM_DEFAULT_STRAND_SET,
             serde_json::to_value(RealmSetDefaultStrandPayload::new(strand_id.clone()))?,
         )
         .await?;
@@ -1086,7 +1086,7 @@ impl TestActorClient {
         let digest = intent.registration_intent_digest()?;
         let event=self.author_event(principal.pcr_realm_id.as_str(),"ak.device.push_route",serde_json::json!({
             "account_id":account,"device_id":intent.device_id,"push_route":route,
-            "push_gateway_id":gateway,"expected_server_revision":revision,
+            "push_gateway_id":gateway,"expected_server_revision":(revision).to_string(),
             "registration_intent_digest":digest,
             "encryption_key":arkret_canonical::base64url_encode(arkret::crypto::hpke::x25519_public_key(&[67;32])?),
             "capabilities":["blind_wakeup"],
@@ -1117,7 +1117,7 @@ impl TestActorClient {
                 "ak.device.push_route",
                 serde_json::json!({
                     "account_id":account,"device_id":self.device_id,"push_route":route,
-                    "expected_server_revision":revision,"revoked":true,
+                    "expected_server_revision":(revision).to_string(),"revoked":true,
                     "registration_intent_digest":digest,
                 }),
             )

@@ -792,7 +792,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         SignerKeyResolution::HistoricalResolved {
             key,
             accepted_at,
-            endpoint_auth_bundle_id,
+            endpoint_bundle_id,
             ..
         },
     ] = outcome.resolutions.as_slice()
@@ -810,7 +810,7 @@ pub fn historical_human_signer_fact(input: Value) -> Result<Value> {
         .account_device_producer()?
         .context("Human producer absent")?;
     let fact = AccountDeviceHistoricalSignerFact {
-        endpoint_auth_bundle_id: endpoint_auth_bundle_id.clone(),
+        endpoint_bundle_id: endpoint_bundle_id.clone(),
         event_id: input.event.event_id.clone(),
         actor: input.event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -1568,7 +1568,7 @@ fn build_pcr_genesis_unit(
     )?];
     let mut authorize_payload =
         arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload {
-            account_generation_cert:Some(certificate),endpoint_capability_cert:None,
+            account_generation_certificate:Some(certificate),endpoint_capability_certificate:None,
             pairing_proof_context: None,
             pairing_challenge_transcript_digest: None,
             device_id: principal_device_id.clone(),
@@ -1940,6 +1940,10 @@ pub fn key_backup_auth_signature(input: Value) -> Result<Value> {
     Ok(signed)
 }
 
+fn default_pairing_device_generation() -> u64 {
+    1
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DevicePairingTargetProofInput {
@@ -1949,6 +1953,8 @@ struct DevicePairingTargetProofInput {
     client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     device_signing_seed_b64url: String,
     hpke_public_key_b64url: String,
+    #[serde(default = "default_pairing_device_generation")]
+    device_generation: u64,
 }
 
 /// Build the complete candidate request before contacting the authenticated gate.
@@ -1962,10 +1968,11 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         .context("parse candidate device signing seed")?;
     let public_key = signing_key.verifying_key().to_bytes();
     let device_id = input.device_id;
+    let issued_at = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let context = arkret_models_kernel::device_pairing::PairingProofContext {
         gate_audience_uri: input.gate_audience_uri.clone(),
         client_nonce: input.client_nonce.clone(),
-        issued_at: canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
+        issued_at,
     };
     let hpke_public_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&input.hpke_public_key_b64url)
@@ -1989,17 +1996,35 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
         context,
     )?;
     let proof = pairing::sign_device_pairing_target_proof(unsigned, &signing_key)?;
+    let endpoint_subject = arkret_wire::EndpointSubject::HumanDevice {
+        device_id: proof.device_id.clone(),
+        signing_key: arkret_wire::Base64UrlString::new(canonical::base64url_encode(public_key))
+            .map_err(anyhow::Error::msg)?,
+        hpke_key: pairing::multibase_hpke_key_to_base64url(proof.hpke_key.as_str())?,
+        algorithms: proof
+            .algorithms
+            .iter()
+            .map(|a| a.as_str().to_owned())
+            .collect(),
+    };
+    let candidate_pop = pairing::sign_device_pairing_candidate_pop(
+        input.account_id.clone(),
+        input.device_generation,
+        endpoint_subject,
+        issued_at,
+        &signing_key,
+    )?;
     let request: arkret_models_kernel::device_pairing::DevicePairingCreateRequestBody =
         serde_json::from_value(json!({
             "device_id":proof.device_id,"hpke_key":proof.hpke_key,"algorithms":proof.algorithms,
-            "target_proof":proof,"client_nonce":input.client_nonce,
+            "target_proof":proof,"candidate_pop":candidate_pop,"client_nonce":input.client_nonce,
             "new_device_public_key":{"device_id":proof.device_id,"kty":"OKP","algorithm":"Ed25519","key":canonical::base64url_encode(public_key)}
         }))?;
     pairing::verify_device_pairing_create(
         &request,
         &input.account_id,
         &input.gate_audience_uri,
-        arkret_canonical::Timestamp::now(),
+        issued_at,
     )?;
     serde_json::to_value(request).context("serialize device pairing create request")
 }
@@ -2009,6 +2034,7 @@ pub fn device_pairing_target_proof(input: Value) -> Result<Value> {
 struct DevicePairingApprovalInput {
     bootstrap: arkret_models_kernel::device_pairing::DevicePairingBootstrap,
     target_proof: arkret_models_kernel::device_pairing::DevicePairingTargetProof,
+    candidate_pop: arkret_models_kernel::device_pairing::DevicePairingCandidatePop,
     approving_account_id: AccountId,
     approving_did: Did,
     approving_device_id: DeviceId,
@@ -2017,156 +2043,40 @@ struct DevicePairingApprovalInput {
     authorized_device_generation: u64,
 }
 
-fn pairing_proposal(
-    input: &DevicePairingApprovalInput,
-    at: arkret_canonical::Timestamp,
-) -> Result<arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal> {
-    use arkret_signatures::device_pairing as pairing;
-    pairing::verify_server_device_pairing_target_proof(
-        &input.bootstrap.new_device_public_key,
-        &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
-        &input.approving_account_id,
-        &input.target_proof,
-        arkret_canonical::Timestamp::now(),
-    )?;
-    let hpke = canonical::decode_multibase_base58btc(input.target_proof.hpke_key.as_str())?;
-    ensure!(
-        hpke.len() == 34 && hpke.starts_with(&[0xec, 0x01]),
-        "invalid X25519 key"
-    );
-    Ok(
-        arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
-            account_id: input.approving_account_id.clone(),
-            device_generation: input.authorized_device_generation,
-            issuer_device_id: input.approving_device_id.clone(),
-            delegation_depth: 1,
-            endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
-                device_id: input.target_proof.device_id.clone(),
-                signing_key: input.bootstrap.new_device_public_key.key.clone(),
-                hpke_key: arkret_wire::Base64UrlString::new(canonical::base64url_encode(
-                    &hpke[2..],
-                ))
-                .map_err(anyhow::Error::msg)?,
-                algorithms: input
-                    .target_proof
-                    .algorithms
-                    .iter()
-                    .map(|a| a.as_str().to_owned())
-                    .collect(),
-            },
-            not_before: at,
-            expires_at: at + jiff::SignedDuration::from_hours((30) * 24),
-        },
-    )
-}
-
-pub fn device_pairing_propose(input: Value) -> Result<Value> {
-    let input: DevicePairingApprovalInput = serde_json::from_value(input)?;
-    let candidate = pairing_proposal(
-        &input,
-        canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
-    )?;
-    candidate.validate_exchange(
-        arkret_canonical::Timestamp::now(),
-        input.authorized_device_generation,
-    )?;
-    Ok(
-        json!({"device_pairing_request_id":input.bootstrap.device_pairing_request_id,
-       "pairing_code":input.bootstrap.pairing_code,"candidate":candidate}),
-    )
-}
-
-pub fn device_pairing_confirm(input: Value) -> Result<Value> {
-    use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
-    use arkret_signatures::endpoint_auth::sign_endpoint_input;
-    let candidate: EndpointCapabilityProposal =
-        serde_json::from_value(input["status"]["candidate"].clone())?;
-    let key = signing_key_from_seed(input["seed"].as_str().context("missing target seed")?)?;
-    let generation = input["generation"]
-        .as_u64()
-        .context("missing known generation")?;
-    candidate.validate_exchange(arkret_canonical::Timestamp::now(), generation)?;
-    ensure!(
-        input["status"]["state"] == "candidate_pending"
-            && input["status"]["candidate"] == input["proposal"]["candidate"]
-            && input["status"]["candidate_digest"] == json!(candidate.digest()?)
-            && candidate.device_generation == generation,
-        "target received a different frozen candidate"
-    );
-    let pop = sign_endpoint_input(&candidate.signing_input()?, &key.to_bytes())?;
-    let proof = candidate.with_candidate_pop(pop)?;
-    Ok(
-        json!({"device_pairing_request_id":input["proposal"]["device_pairing_request_id"],
-      "pairing_code":input["proposal"]["pairing_code"],"candidate_digest":proof.candidate_digest,
-      "candidate_pop_signature":proof.candidate_pop_signature}),
-    )
-}
-
-pub async fn exchange_pairing_candidate(
-    public_gate: arkret_http_client::ClientBuilder,
-    gate: &arkret_http_client::Client,
-    public: &arkret_http_client::Client,
-    approval: Value,
-    seed: &str,
-) -> Result<Value> {
-    use arkret_models_kernel::device_pairing::{
-        DevicePairingProposeRequestBody, DevicePairingStatusRequestBody,
-    };
-    let proposal: DevicePairingProposeRequestBody =
-        serde_json::from_value(device_pairing_propose(approval.clone())?)?;
-    let status = DevicePairingStatusRequestBody {
-        device_pairing_request_id: proposal.device_pairing_request_id.clone(),
-        pairing_code: proposal.pairing_code.clone(),
-    };
-    gate.device_pairing_propose(
-        &proposal,
-        &arkret_wire::IdempotencyKey::new(canonical::canonical_sha256(&proposal)?)
-            .map_err(anyhow::Error::msg)?,
-    )
-    .await?;
-    let pending = public.device_pairing_status(&status).await?;
-    let confirm = device_pairing_confirm(
-        json!({"proposal":proposal,"status":pending,"seed":seed,"generation":approval["authorized_device_generation"]}),
-    )?;
-    public_gate
-        .allow_insecure_localhost()
-        .build()?
-        .device_pairing_confirm(
-            &serde_json::from_value(confirm.clone())?,
-            &arkret_wire::IdempotencyKey::new(canonical::canonical_sha256(&confirm)?)
-                .map_err(anyhow::Error::msg)?,
-        )
-        .await?;
-    let signed = public.device_pairing_status(&status).await?;
-    device_pairing_approval(json!({"approval":approval,"proposal":proposal,"signed":signed}))
-}
-
 /// The approving device's `pair_device` request.
 ///
 /// device-lifecycle.md sections 2.1.1 item 4, 2.1.4 and 5.4: the approving
-/// accepted device verifies the out-of-band target proof against the resolved
-/// bootstrap and its own `AccountId`, copies the attested material into a
-/// complete `accepted_device` authorize payload, and signs the Event with its
-/// own device key. The server receives the exact submission and never mints it.
+/// accepted device verifies the out-of-band target proof and frozen candidate
+/// PoP against the resolved bootstrap and its own `AccountId`, copies the
+/// attested material into a complete `accepted_device` authorize payload, and
+/// signs the Event with its own device key. The server receives the exact
+/// submission and never mints it.
 pub fn device_pairing_approval(input: Value) -> Result<Value> {
-    let proposal = input["proposal"].clone();
-    let signed = input["signed"].clone();
     use arkret_models_kernel::device_pairing::AccountDevicePairRequestBody;
     use arkret_models_kernel::events_payloads::device_identity::{
         DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     };
     use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
     use arkret_signatures::device_pairing as pairing;
+    use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
 
-    let input: DevicePairingApprovalInput = serde_json::from_value(input["approval"].clone())
-        .context("parse device-pairing approval input")?;
+    let raw_input = input.get("approval").cloned().unwrap_or(input);
+    let input: DevicePairingApprovalInput =
+        serde_json::from_value(raw_input).context("parse device-pairing approval input")?;
+    let now = arkret_canonical::Timestamp::now();
     pairing::verify_server_device_pairing_target_proof(
         &input.bootstrap.new_device_public_key,
         &pairing::ServerDevicePairingChallenge::from_bootstrap(&input.bootstrap),
         &input.approving_account_id,
         &input.target_proof,
-        arkret_canonical::Timestamp::now(),
+        now,
     )?;
+    pairing::verify_device_pairing_candidate_pop(&input.candidate_pop)?;
+    ensure!(
+        input.candidate_pop.account_id == input.approving_account_id
+            && input.candidate_pop.device_generation == input.authorized_device_generation,
+        "candidate PoP account or generation disagrees with approving device"
+    );
     ensure!(
         project_did_to_core_id(&input.approving_did)? == input.approving_account_id.principal_id,
         "approving DID does not project to the approving account principal"
@@ -2182,27 +2092,29 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         ),
         "accepted-device target proof must carry a base64url signature string"
     );
-    let created_at = canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let frozen: arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal =
-        serde_json::from_value(proposal["candidate"].clone())?;
-    ensure!(
-        signed["state"] == "candidate_signed"
-            && signed["candidate"] == proposal["candidate"]
-            && signed["candidate_digest"] == json!(frozen.digest()?)
-            && frozen == pairing_proposal(&input, frozen.not_before)?,
-        "issuer must countersign the exact approved candidate"
-    );
-    let proof = frozen.clone().with_candidate_pop(serde_json::from_value(
-        signed["candidate_pop_signature"].clone(),
-    )?)?;
+    let created_at = canonical::normalize_timestamp_canonical(now);
+    let not_before = input.candidate_pop.candidate_issued_at.min(created_at);
+    let frozen = EndpointCapabilityProposal {
+        account_id: input.approving_account_id.clone(),
+        device_generation: input.authorized_device_generation,
+        issuer_device_id: input.approving_device_id.clone(),
+        delegation_depth: 1,
+        endpoint_subject: input.candidate_pop.endpoint_subject.clone(),
+        candidate_issued_at: input.candidate_pop.candidate_issued_at,
+        not_before,
+        expires_at: created_at + jiff::SignedDuration::from_hours((30) * 24),
+    };
+    let proof = frozen
+        .clone()
+        .with_candidate_pop(input.candidate_pop.candidate_pop_signature.clone())?;
     let issuer = signing_key_from_seed(&input.approving_signing_seed_b64url)?;
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
-        &proof.issuer_signing_input(&frozen, arkret_canonical::Timestamp::now())?,
+        &proof.issuer_signing_input(&frozen, created_at)?,
         &issuer.to_bytes(),
     )?;
     let cert = proof.finish(
         &frozen,
-        arkret_canonical::Timestamp::now(),
+        created_at,
         &arkret_wire::Base64UrlString::new(canonical::base64url_encode(
             issuer.verifying_key().to_bytes(),
         ))
@@ -2217,8 +2129,8 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
         device_key_algorithm: non_empty("Ed25519")?,
         authorized_by: DeviceOrPrincipalRef::DeviceId(input.approving_device_id.clone()),
         scopes: None,
-        account_generation_cert: None,
-        endpoint_capability_cert: Some(cert),
+        account_generation_certificate: None,
+        endpoint_capability_certificate: Some(cert),
         not_before: frozen.not_before,
         expires_at: Some(frozen.expires_at),
         authorization_binding_kind: DeviceAuthorizationBindingKind::AcceptedDevice,
@@ -2281,6 +2193,7 @@ pub fn device_pairing_approval(input: Value) -> Result<Value> {
             .map(|value| value.as_str().to_owned()),
         device_metadata: input.bootstrap.device_metadata.clone(),
         device_pairing_request_id: input.bootstrap.device_pairing_request_id.clone(),
+        claim_request_id: None,
     };
     serde_json::to_value(request).context("serialize pair_device request")
 }
@@ -3311,32 +3224,23 @@ mod tests {
         assert_eq!(proof["device_id"], json!(device_id));
 
         let mut bootstrap = stage_outcome;
-        bootstrap["arkret_base_url"] = json!("https://station.example");
+        bootstrap["station_base_url"] = json!("https://station.example");
         bootstrap["new_device_public_key"] = stage_request["new_device_public_key"].clone();
         bootstrap["client_nonce"] = stage_request["client_nonce"].clone();
+        let candidate_pop = &stage_request["candidate_pop"];
         let approving_device = "ak:device:01904100-0000-7000-8000-000000000001";
         let approve = |approving_account: &AccountId| {
-            let approval = json!({
+            device_pairing_approval(json!({
                 "bootstrap": bootstrap,
                 "target_proof": proof,
+                "candidate_pop": candidate_pop,
                 "approving_account_id": approving_account,
                 "approving_did": did,
                 "approving_device_id": approving_device,
                 "approving_signing_seed_b64url": canonical::base64url_encode([9_u8; 32]),
                 "principal_control_realm_id": "ak:realm:AV0aa7N4-6SpEMTq2vRgjNbMjn0vCIqfM5PxnJ-qQpPP",
                 "authorized_device_generation": 1
-            });
-            let proposal = device_pairing_propose(approval.clone())?;
-            let digest = canonical::canonical_sha256(&proposal["candidate"])?;
-            let mut status = json!({"candidate":proposal["candidate"],"candidate_digest":digest,"state":"candidate_pending"});
-            let confirm = device_pairing_confirm(
-                json!({"proposal":proposal,"status":status,"seed":canonical::base64url_encode(candidate_seed),"generation":1}),
-            )?;
-            status["state"] = json!("candidate_signed");
-            status["candidate_pop_signature"] = confirm["candidate_pop_signature"].clone();
-            device_pairing_approval(
-                json!({"approval":approval,"proposal":proposal,"signed":status}),
-            )
+            }))
         };
         let request = approve(&account).unwrap();
         let event = &request["authorize_event"]["event"];

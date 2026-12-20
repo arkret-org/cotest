@@ -108,35 +108,6 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .server
         .sdk_builder_for(fixture.endpoints.coland_base_url.parse()?)?
         .build()?;
-    let mut client_nonce = [0u8; 32];
-    getrandom::fill(&mut client_nonce).context("obtain pairing stage nonce OS entropy")?;
-    let pending = handoff(fixture, holder_key.clone()).await?;
-    let create: DevicePairingCreateRequestBody = serde_json::from_value(
-        cotest_test_support::wire::device_pairing_target_proof(json!({
-            "account_id":account,"device_id":device_id,"client_nonce":arkret_canonical::base64url_encode(client_nonce),
-            "gate_audience_uri":fixture.endpoints.coauth_base_url.trim_end_matches('/'),
-            "device_signing_seed_b64url":identity_key.seed_b64url,
-            "hpke_public_key_b64url":arkret_canonical::base64url_encode(hpke.backup_hpke_public_key)
-        }))?,
-    )?;
-    let target = create.target_proof.clone();
-    let staged = handoff_client(fixture, &pending)?
-        .device_pairing_create(
-            &create,
-            &arkret_wire::IdempotencyKey::new(arkret_canonical::canonical_sha256(&create)?)
-                .map_err(anyhow::Error::msg)?,
-        )
-        .await?;
-    ensure!(
-        staged.state == DevicePairingState::ReadyForClaim,
-        "sibling proof did not become claimable"
-    );
-    let token = arkret_canonical::base64url_encode(arkret_canonical::canonical_json_bytes(
-        &json!({"r":staged.device_pairing_request_id,"c":staged.pairing_code}),
-    )?);
-    let bootstrap = public
-        .device_pairing_resolve(&serde_json::from_value(json!({"pairing_token":token}))?)
-        .await?;
     let keys = fixture
         .client
         .sdk()
@@ -157,6 +128,38 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .as_u64()
         .filter(|v| *v >= 1)
         .context("positive current PCR generation")?;
+    let mut client_nonce = [0u8; 32];
+    getrandom::fill(&mut client_nonce).context("obtain pairing stage nonce OS entropy")?;
+    let pending = handoff(fixture, holder_key.clone()).await?;
+    let create: DevicePairingCreateRequestBody = serde_json::from_value(
+        cotest_test_support::wire::device_pairing_target_proof(json!({
+            "account_id":account,"device_id":device_id,"client_nonce":arkret_canonical::base64url_encode(client_nonce),
+            "gate_audience_uri":fixture.endpoints.coauth_base_url.trim_end_matches('/'),
+            "device_signing_seed_b64url":identity_key.seed_b64url,
+            "hpke_public_key_b64url":arkret_canonical::base64url_encode(hpke.backup_hpke_public_key),
+            "device_generation":generation
+        }))?,
+    )?;
+    let target = create.target_proof.clone();
+    let candidate_pop = create.candidate_pop.clone();
+    let staged = handoff_client(fixture, &pending)?
+        .device_pairing_create(
+            &create,
+            &arkret_wire::IdempotencyKey::new(arkret_canonical::canonical_sha256(&create)?)
+                .map_err(anyhow::Error::msg)?,
+        )
+        .await?;
+    ensure!(
+        staged.state == DevicePairingState::ReadyForClaim,
+        "sibling proof did not become claimable"
+    );
+    let token = arkret_canonical::base64url_encode(arkret_canonical::canonical_json_bytes(
+        &json!({"r":staged.device_pairing_request_id,"c":staged.pairing_code}),
+    )?);
+    let resolved = public
+        .device_pairing_resolve(&serde_json::from_value(json!({"pairing_token":token}))?)
+        .await?;
+    let bootstrap = resolved.bootstrap().clone();
     let gate = fixture
         .server
         .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
@@ -164,11 +167,12 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .auth(session_auth(fixture.client.session())?)
         .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
-        cotest_test_support::wire::exchange_pairing_candidate(fixture.server.sdk_builder_for(gate.base_url().clone())?,&gate,&public,json!({
-            "bootstrap":bootstrap,"target_proof":target,"approving_account_id":account,"approving_did":original.did,
+        cotest_test_support::wire::device_pairing_approval(json!({
+            "bootstrap":bootstrap,"target_proof":target,"candidate_pop":candidate_pop,
+            "approving_account_id":account,"approving_did":original.did,
             "approving_device_id":original.device_id,"approving_signing_seed_b64url":arkret_canonical::base64url_encode(original.device_signing_key.to_bytes()),
             "principal_control_realm_id":original.pcr_realm_id,"authorized_device_generation":generation
-        }),&identity_key.seed_b64url).await?,
+        }))?,
     )?;
     let challenge =
         arkret_signatures::device_pairing::ServerDevicePairingChallenge::from_bootstrap(&bootstrap);

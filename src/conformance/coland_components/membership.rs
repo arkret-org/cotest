@@ -74,7 +74,7 @@ pub(super) fn run_key_access_revision_decides_no_authz_case(case: &Value) -> Res
                 let profile_op = raw_projected_operation(
                     OperationId::new(format!("ak:operation:{}", uuid::Uuid::now_v7()))?,
                     realm.clone(),
-                    EventKind::ProfileUpdate,
+                    EventKind::ActorProfileUpdate,
                     json!({"realm_id": realm, "title": "Reordered"}),
                 );
                 let _ = state.apply_projected(&profile_op, &hlc);

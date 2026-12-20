@@ -478,7 +478,7 @@ impl GarthClientHandle {
         Ok(QueuedSubmission::new(
             arkret_wire::AuthoritySubmitRequestBody::Event(
                 arkret_wire::EventAdmissionSubmission::new(
-                    self.signed::<event_spec::RealmSetDefaultStrand>(
+                    self.signed::<event_spec::RealmDefaultStrandSet>(
                         ScopeRef::Realm {
                             realm_id: realm_id.clone(),
                         },

@@ -209,8 +209,8 @@ async fn exercise() -> Result<Value> {
     );
     live_gateway.hold_revoke(&source).await?;
     let first = expect_response(
-        source.http.post(&path).json(&request),
-        reqwest::StatusCode::OK,
+        source.controller.authorize(source.http.post(&path).json(&request)),
+        reqwest::StatusCode::ACCEPTED,
     )
     .await?;
     let accepted: Value = serde_json::from_slice(&first.body)?;
@@ -221,9 +221,9 @@ async fn exercise() -> Result<Value> {
         .await_failed_revoke_and_release(&source)
         .await?;
     ensure!(
-        accepted_typed.request_id == request.request_id
-            && accepted_typed.principal_id == source.account.principal_id
-            && accepted_typed.withdrawal_window_ends_at.is_none(),
+        accepted_typed.application.request_id == request.request_id
+            && accepted_typed.application.account_id == source.account
+            && accepted_typed.application.withdrawal_window_ends_at.is_none(),
         "native acceptance changed the exact request/Account or invented a window"
     );
     let original = originals::issuer(&source, &request).await?;
@@ -237,7 +237,7 @@ async fn exercise() -> Result<Value> {
                     .as_str()
                     .and_then(|at| at.parse::<arkret_canonical::Timestamp>().ok())
                     .is_some_and(|at| {
-                        let age = accepted_typed.recorded_at.duration_since(at);
+                        let age = accepted_typed.application.recorded_at.duration_since(at);
                         age >= jiff::SignedDuration::ZERO
                             && age <= jiff::SignedDuration::from_secs(60)
                     })
@@ -245,7 +245,7 @@ async fn exercise() -> Result<Value> {
         "native erasure lacks real authentication within sixty seconds of recording"
     );
     ensure!(
-        original["canonical_outcome"] == accepted,
+        original["canonical_outcome"] == accepted["application"],
         "AA did not persist its exact first canonical outcome"
     );
     use base64::Engine as _;
@@ -254,11 +254,11 @@ async fn exercise() -> Result<Value> {
             original["canonical_outcome_base64"]
                 .as_str()
                 .context("original outcome bytes")?
-        )? == first.body,
+        )? == arkret_canonical::canonical_json_bytes(&accepted_typed.application)?,
         "first HTTP outcome changed actual durable bytes"
     );
     let replay = expect_response(
-        source.http.post(&path).json(&request),
+        source.controller.authorize(source.http.post(&path).json(&request)),
         reqwest::StatusCode::UNAUTHORIZED,
     )
     .await?;
@@ -426,7 +426,7 @@ async fn exercise() -> Result<Value> {
     receipt_evidence["seed"] = seed;
     receipt_evidence["completion"] = json!({"package":package,"after":completion});
     Ok(
-        json!({"request":request,"accepted":accepted,"post_issuance_replay":{"status":401,"body":refusal},
+        json!({"request":request,"accepted":accepted["application"],"post_issuance_replay":{"status":401,"body":refusal},
         "originals":originals,"originals_after_refusal":after_refusal,"canonical_outcome_before":original["canonical_outcome_base64"],
         "erasure_request_max_auth_age":max_auth_age,"deployment_policy":{"config_sha256":arkret_canonical::sha256_digest(&actual_configuration),"configured_erasure_request_max_auth_age":configuration["arkret"]["erasure_request_max_auth_age"]},"original_pcr":source.controller.principal.as_ref().unwrap().pcr_realm_id,
         "publications":publications,"replica":completion["replica"],"resolved":resolved,"resolve_request":resolve_request,

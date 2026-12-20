@@ -272,7 +272,7 @@ fn media_join_request(
                 "foci": [{
                     "focus_id": "fra-1",
                     "focus_kind": "livekit",
-                    "token_endpoint": "https://media.example/_arkret/self/rtc/token",
+                    "token_endpoint": "https://media.example/_arkret/self/calls/media-tokens/issue",
                     "connect_url": "wss://media.example/livekit"
                 }]
             }),

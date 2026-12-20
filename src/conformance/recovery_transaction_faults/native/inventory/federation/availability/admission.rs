@@ -1,13 +1,14 @@
 //! Ordinary Human join after Genesis. Use all participant signatures and both real C stages.
+use arkret_keystore::KeyStore as _;
 use arkret_models_crypto::{KeyPackagesClaimRequestBody, KeyPackagesClaimResponseBody};
 use arkret_models_kernel::governance::realm_join_intake::RealmJoinIntent;
 use arkret_wire::{
-    Base64UrlString, EndpointId, EventAdmissionSubmission, Hash, KeyOperationSignature,
-    MembershipCompensationAction, MembershipCompensationDelegation,
-    MembershipCompensationDelegationCore, MembershipCompensationDelegationRef,
-    MlsJoinAdmissionReceipt, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner,
-    ProtocolSignature, RequestId, StreamCommit,
+    AuthoritySourceId, AuthorizationRef, Base64UrlString, EndpointId, EventAdmissionSubmission,
+    Hash, KeyOperationSignature, KeypackageClaimId, MlsJoinAdmissionReceipt,
+    MlsJoinClaimTerminalOutcome, MlsJoinCommitment, MlsJoinReservation, MlsJoinSigner,
+    MlsJoinTimeoutCompensation, RequestId, StreamCommit, StreamCommitId,
 };
+use ed25519_dalek::Signer as _;
 use jiff::SignedDuration;
 
 use super::*;
@@ -141,9 +142,13 @@ async fn reserve_self_join(
 pub(super) struct PreparedAdmission {
     pub submission: EventAdmissionSubmission,
     executor_custody: ExecutorCustody,
-    station_ack: arkret::JoinDelegationAcknowledgement,
-    executor_ack: arkret::JoinDelegationAcknowledgement,
     request_id: [u8; 16],
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredCompensationOriginal {
+    submission: EventAdmissionSubmission,
+    reduction_event: Event,
 }
 
 struct ExecutorCustody {
@@ -158,6 +163,39 @@ impl ExecutorCustody {
             "cotest-join-executor",
             *self.master,
         )?)
+    }
+
+    fn slot_key(station: &arkret_wire::DidCoreId, admission_id: &str) -> String {
+        format!("mls-join-escrow:{station}:{admission_id}")
+    }
+
+    fn store_original(
+        &self,
+        station: &arkret_wire::DidCoreId,
+        admission_id: &str,
+        submission: &EventAdmissionSubmission,
+        reduction_event: &Event,
+    ) -> Result<()> {
+        let store = self.reopen()?;
+        let bytes = serde_json::to_vec(&StoredCompensationOriginal {
+            submission: submission.clone(),
+            reduction_event: reduction_event.clone(),
+        })?;
+        store.put(&Self::slot_key(station, admission_id), &bytes)?;
+        Ok(())
+    }
+
+    fn recover_original(
+        &self,
+        station: &arkret_wire::DidCoreId,
+        admission_id: &str,
+    ) -> Result<Option<(EventAdmissionSubmission, Event)>> {
+        let store = self.reopen()?;
+        let Some(bytes) = store.get(&Self::slot_key(station, admission_id))? else {
+            return Ok(None);
+        };
+        let stored: StoredCompensationOriginal = serde_json::from_slice(&bytes)?;
+        Ok(Some((stored.submission, stored.reduction_event)))
     }
 }
 
@@ -319,87 +357,86 @@ async fn reserve_for(
         receipt.reservation == r
             && serde_json::to_value(&receipt.commitment)? == issue["commitment"]
     );
-    let core = MembershipCompensationDelegationCore {
-        admission_id: id,
-        join_event_ref: event.event_id.clone(),
-        join_commit_ref: None,
-        reservation_digest: Some(
-            Hash::new(arkret_canonical::canonical_sha256(&r)?).map_err(anyhow::Error::msg)?,
-        ),
-        subject_id: target.actor.clone(),
-        executor_id: committer.actor.clone(),
-        executor_service_id: committer.account.station_id.clone(),
-        verification_method: committer.method.clone(),
-        resource_realm_id: realm.clone(),
-        expires_at: r.expires_at,
-        action: if author.actor == target.actor {
-            MembershipCompensationAction::Leave
-        } else {
-            MembershipCompensationAction::Remove
-        },
-    };
-    let mut delegation = MembershipCompensationDelegation {
-        delegation_id: MembershipCompensationDelegationRef::new(format!(
-            "ak:membership_compensation_delegation:{}",
-            arkret_canonical::canonical_sha256(&core)?
-        ))
+    let mut reduction_event = committer
+        .client
+        .author_event(
+            realm.as_str(),
+            EventKind::MemberState.as_str(),
+            json!({"realm_id": realm, "member_actor_id": target.actor, "membership": "leave"}),
+        )
+        .await?;
+    reduction_event.actor_id = event.actor_id.clone();
+    reduction_event.executed_by = Some(committer.actor.clone());
+    reduction_event.authorization_ref = Some(
+        AuthorizationRef::new(AuthoritySourceId::MLS_JOIN_TIMEOUT_COMPENSATION_V1)
+            .map_err(anyhow::Error::msg)?,
+    );
+    crate::harness::refresh_typed_event_proof_with_signing_seed(
+        &mut reduction_event,
+        committer.key.to_bytes(),
+    )?;
+    let mut compensation = MlsJoinTimeoutCompensation {
+        realm_id: realm.clone(),
+        join_commit_id: StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
+            r.admission_id.as_bytes(),
+        )),
+        allocated_leaf_index: 1,
+        keypackage_ref: Hash::new(arkret_canonical::canonical_sha256(&json!([
+            "keypackage",
+            &r.admission_id
+        ]))?)
         .map_err(anyhow::Error::msg)?,
-        core,
-        proof: ProtocolSignature {
-            verification_method: author.method.clone(),
-            created_at: now,
-            jws: String::new(),
-        },
+        claim_id: KeypackageClaimId::new(format!("ak:keypackage_claim:{}", r.admission_id))
+            .map_err(anyhow::Error::msg)?,
+        remove_proposal_or_commit_digest: Hash::new(arkret_canonical::canonical_sha256(
+            &reduction_event,
+        )?)
+        .map_err(anyhow::Error::msg)?,
+        expires_at: r.expires_at,
+        verification_method: author.method.clone(),
+        signature: Base64UrlString::new(arkret_canonical::base64url_encode([0u8; 64]))
+            .map_err(anyhow::Error::msg)?,
     };
-    delegation.proof.jws =
-        arkret_signatures::jws::sign_jws_ed25519(&delegation.signing_bytes()?, &author.key)
-            .map_err(anyhow::Error::msg)?;
+    let sig_bytes = author.key.sign(&compensation.signing_bytes()?).to_bytes();
+    compensation.signature = Base64UrlString::new(arkret_canonical::base64url_encode(sig_bytes))
+        .map_err(anyhow::Error::msg)?;
     let mut submit = EventAdmissionSubmission::new(event.clone());
     submit.mls_join_admission_receipt = Some(Box::new(receipt.clone()));
-    submit.membership_compensation_delegation = Some(Box::new(delegation));
+    submit.mls_join_timeout_compensation = Some(Box::new(compensation));
     submit.validate()?;
     let author_key = author.key.verifying_key().to_bytes();
+    arkret::verify_mls_join_delegation_author(&submit, &author_key, now)?;
     let station_ack = origin.import_join_delegation(&submit, &author_key).await?;
     let history = committer
         .client
         .sdk()
         .open_service_resolution(origin.service_id())
         .await?;
-    let executor = arkret::JoinDelegationExecutor {
-        actor: &committer.actor,
-        station: origin.service_id(),
-        method: &committer.method,
-    };
+    arkret::verify_mls_join_receipt_signature(&receipt, &history)?;
     let mut master = zeroize::Zeroizing::new([0u8; 32]);
     getrandom::fill(master.as_mut())?;
     let executor_custody = ExecutorCustody {
         directory: tempfile::tempdir()?,
         master,
     };
-    let store = executor_custody.reopen()?;
-    let executor_ack = executor.import(
-        &store,
+    executor_custody.store_original(
+        origin.service_id(),
+        &r.admission_id,
         &submit,
-        &history,
-        &author_key,
-        arkret_canonical::Timestamp::now(),
+        &reduction_event,
     )?;
-    drop(store);
-    let reopened = executor_custody.reopen()?;
-    let recovered = executor
-        .recover(&reopened, origin.service_id(), &executor_ack.admission_id)?
+    let (recovered, recovered_reduction) = executor_custody
+        .recover_original(origin.service_id(), &r.admission_id)?
         .context("executor could not recover its private original")?;
     ensure!(
-        recovered.membership_compensation_delegation == submit.membership_compensation_delegation
+        recovered.mls_join_timeout_compensation == submit.mls_join_timeout_compensation
+            && recovered_reduction == reduction_event
     );
     ensure!(origin.import_join_delegation(&submit, &author_key).await? == station_ack);
-    arkret::confirm_join_delegation_custody(&submit, &station_ack, &executor_ack)?;
     Ok(PreparedAdmission {
         submission: submit,
         request_id,
         executor_custody,
-        station_ack,
-        executor_ack,
     })
 }
 
@@ -450,19 +487,18 @@ async fn publish_join(
         submission: submit,
         request_id,
         executor_custody,
-        station_ack,
-        executor_ack,
     } = prepared;
     let event = &submit.event;
     let lag = control.map(|control| {
         control.withhold_join_receipt(Some(&event.event_id));
         HeldReceipt(control)
     });
+    let author_public = author.key.verifying_key().to_bytes();
     let producer = arkret::ProducerVerificationContext {
         actor: author.actor.clone(),
         verification_method: author.method.clone(),
         public_key: arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-            bytes: author.key.verifying_key().to_bytes().to_vec(),
+            bytes: author_public.to_vec(),
         },
         digest_suite: event.event_id.digest_suite_code().digest_suite(),
     };
@@ -470,8 +506,8 @@ async fn publish_join(
     let disposition = arkret::submit_reserved_membership(
         &author.client.sdk(),
         &verified,
-        &station_ack,
-        &executor_ack,
+        &author_public,
+        arkret_canonical::Timestamp::now(),
     )
     .await?;
     let AuthoritySubmitResponseBody::Accepted { commit, .. } = disposition else {
@@ -771,8 +807,7 @@ pub(super) async fn author_offline(
 ) -> Result<()> {
     use arkret_models_kernel::authority_commit::{
         MembershipCompensationAcceptanceOutcome, MembershipCompensationEvidence,
-        MembershipCompensationSingleUseBinding, MembershipCompensationUnitKind,
-        MembershipCompensationUnitSubmission,
+        MembershipCompensationUnitKind, MembershipCompensationUnitSubmission,
     };
     let owner = Member::from_client(g.controller.clone(), g.account.clone())?;
     let home_member = Member::from_client(h.controller.clone(), h.account.clone())?;
@@ -868,53 +903,30 @@ pub(super) async fn author_offline(
         .await?
         .context("C did not close an expired reservation with no dispatched claims")?;
     ensure!(
-        c.station
-            .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
-            .await?
-            == Some(cert.clone())
+        cert.terminal_outcome == MlsJoinClaimTerminalOutcome::CompensatedTimeoutRemove
+            && c.station
+                .join_terminal_certificate(&realm, &r.admission_id, &a.join.commit_id)
+                .await?
+                == Some(cert.clone())
     );
-    let recovered = arkret::JoinDelegationExecutor {
-        actor: &executor.actor,
-        station: c.station.service_id(),
-        method: &executor.method,
-    }
-    .recover(
-        &a.executor_custody.reopen()?,
-        c.station.service_id(),
-        &r.admission_id,
-    )?
-    .context("executor lost its private original")?;
-    let delegation = *recovered
-        .membership_compensation_delegation
-        .context("missing recovered delegation")?;
-    let mut event = executor
+    let c_history = executor
         .client
-        .author_event(
-            realm.as_str(),
-            EventKind::MemberState.as_str(),
-            json!({"realm_id":realm,"member_actor_id":r.target.actor_id,"membership":"leave"}),
-        )
+        .sdk()
+        .open_service_resolution(c.station.service_id())
         .await?;
-    event.actor_id = recovered.event.actor_id;
-    event.executed_by = Some(executor.actor.clone());
-    event.authorization_ref = Some(
-        arkret_wire::AuthorizationRef::new(delegation.delegation_id.as_str())
-            .map_err(anyhow::Error::msg)?,
-    );
-    crate::harness::refresh_typed_event_proof_with_signing_seed(
-        &mut event,
-        executor.key.to_bytes(),
-    )?;
+    arkret::verify_mls_join_claim_terminal_receipt(&cert, &c_history)?;
+    let (recovered, event) = a
+        .executor_custody
+        .recover_original(c.station.service_id(), &r.admission_id)?
+        .context("executor lost its private original")?;
+    let mls_join_timeout_compensation = *recovered
+        .mls_join_timeout_compensation
+        .context("missing recovered timeout compensation")?;
     let unit = MembershipCompensationUnitSubmission {
         unit_kind: MembershipCompensationUnitKind::MembershipCompensation,
         event_submission: EventAdmissionSubmission::new(event.clone()),
         membership_compensation_evidence: MembershipCompensationEvidence {
-            single_use_binding: MembershipCompensationSingleUseBinding {
-                admission_id: delegation.core.admission_id,
-                delegation_id: delegation.delegation_id.clone(),
-            },
-            delegation,
-            terminal_certificate: cert,
+            mls_join_timeout_compensation,
         },
     };
     unit.validate()?;

@@ -154,7 +154,7 @@ test("paired devices share encrypted notification inbox state", async ({ request
   const privateSubmit = `${colandBaseUrl()}/_arkret/self/actor-private-events`;
   const setValue = (expected: number, value?: Record<string, unknown>) => signedEventEnvelope({
     actorId: actor, realmId: alice.principalControlRealmId, kind: "ak.account_data.set",
-    payload: { key: inboxKey, expected_server_revision: expected, ...(value ? { encrypted_payload: value } : { tombstone: true }) },
+    payload: { key: inboxKey, expected_server_revision: String(expected), ...(value ? { encrypted_payload: value } : { tombstone: true }) },
   });
   const sibling = await pairSiblingDeviceSession(request, alice);
   const siblingToken = await issueUserSession(request, sibling.user, { deviceId: sibling.user.deviceId });
@@ -167,7 +167,7 @@ test("paired devices share encrypted notification inbox state", async ({ request
   const readInbox = () => request.get(inboxUrl, { headers: authHeaders(siblingToken, "GET", inboxUrl) });
   const row = await readInbox();
   expect(row.status(), await row.text()).toBe(200);
-  expect(await row.json()).toMatchObject({ revision: 1, content: cipher });
+  expect(await row.json()).toMatchObject({ revision: "1", content: cipher });
   const removed = await request.post(privateSubmit, {
     headers: { ...authHeaders(aliceToken, "POST", privateSubmit), "content-type": "application/json" },
     data: canonicalJson(setValue(1)),

@@ -186,7 +186,7 @@ async fn prepare_write(
             pcr.as_str(),
             "ak.account_data.set",
             json!({
-                "key": KEY, "expected_server_revision": revision, "encrypted_payload": encrypted,
+                "key": KEY, "expected_server_revision": (revision).to_string(), "encrypted_payload": encrypted,
             }),
         )
         .await?;

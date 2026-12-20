@@ -23,7 +23,7 @@ async fn origin_original(station: &ArkretServer, event: &arkret_wire::EventId) -
         let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
         let row = db.query_one("SELECT to_jsonb(f) FROM authority_forward_attempts f JOIN canonical_events e ON e.pk=f.event_pk WHERE e.envelope->>'event_id'=$1", &[&event])?;
         let mut original: Value = row.get(0);
-        let rows = db.query("SELECT to_jsonb(s)||jsonb_build_object('endpoint',b.original) FROM account_device_signer_evidence s JOIN endpoint_authority_bundles b ON b.bundle_id=s.evidence_json #>> '{evidence,device_projection_attestation,attestation,endpoint_auth_bundle_id}' WHERE s.evidence_json #>> '{evidence,device_projection_attestation,attestation,event_authorization,event_id}'=$1 ORDER BY s.attested_at DESC,s.evidence_ref", &[&event])?;
+        let rows = db.query("SELECT to_jsonb(s)||jsonb_build_object('endpoint',b.original) FROM account_device_signer_evidence s JOIN endpoint_authority_bundles b ON b.bundle_id=s.evidence_json #>> '{evidence,endpoint_liveness_attestation,endpoint_bundle_id}' WHERE s.evidence_json #>> '{evidence,event_authorization,event_id}'=$1 ORDER BY s.attested_at DESC,s.evidence_ref", &[&event])?;
         original["device_evidence_originals"] = json!(rows.into_iter().map(|row| row.get::<_, Value>(0)).collect::<Vec<_>>());
         Ok(original)
     }).await?
@@ -102,13 +102,8 @@ pub(super) async fn exercise(
         let entry: arkret_wire::EndpointAuthBundleEntry =
             serde_json::from_value(row["endpoint"].clone())?;
         ensure!(
-            evidence
-                .device_projection_attestation
-                .attestation
-                .endpoint_auth_bundle_id
-                .as_ref()
-                == Some(&entry.endpoint_auth_bundle_id)
-                && entry.bundle.content_id()? == entry.endpoint_auth_bundle_id
+            evidence.endpoint_liveness_attestation.endpoint_bundle_id == entry.endpoint_bundle_id
+                && entry.bundle.content_id()? == entry.endpoint_bundle_id
         );
         // Only the transport wrapper is reconstructed. The original native
         // signature must bind its exact canonical body and destination, and
@@ -121,9 +116,10 @@ pub(super) async fn exercise(
             resolutions.clone(),
         )?;
         forward.endpoint_auth_bundles.push(entry);
+        let bundles = forward.endpoint_auth_bundles.clone();
         let request = PeerAuthoritySubmitRequestBody::AuthorityForwardEvent(forward);
         let digest = authority_forward_body_digest(&request)?;
-        let Ok(fact) = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((&evidence, &resolutions), &accepted.event, origin.service_id(), target.service_id(), &digest, accepted.event.event_id.digest_suite_code().digest_suite(), at) else { continue };
+        let Ok(fact) = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((&evidence, &resolutions, &bundles), &accepted.event, origin.service_id(), target.service_id(), &digest, accepted.event.event_id.digest_suite_code().digest_suite(), at) else { continue };
         if fact
             .into_fact()
             .validate_commit_binding(
@@ -210,20 +206,27 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
     let digest = authority_forward_body_digest(&request)?;
     let key = native_station_key(
         observations,
-        &source
-            .device_projection_attestation
-            .proof
-            .verification_method,
-        source.device_projection_attestation.proof.created_at,
+        &source.endpoint_liveness_attestation.verification_method,
+        source.endpoint_liveness_attestation.attested_at,
     )?;
+    let entry = forward
+        .endpoint_auth_bundles
+        .iter()
+        .find(|row| row.endpoint_bundle_id == source.endpoint_liveness_attestation.endpoint_bundle_id)
+        .context("missing forward endpoint auth bundle")?;
+    let recovered = source
+        .endpoint_liveness_attestation
+        .recover_device_projection(entry)?;
     for field in ["received_at", "replay_received_at"] {
         let at = serde_json::from_value(evidence[field].clone())?;
-        arkret_signatures::device_projection::verify_forward_device_projection_attestation(
-            &source.device_projection_attestation,
+        arkret_signatures::device_projection::verify_endpoint_liveness_attestation(
+            &source.endpoint_liveness_attestation,
+            &origin,
+            recovered.min_chain_cert_expires_at,
             &ed25519_dalek::VerifyingKey::from_bytes(&key.ed25519_bytes()?)?,
             at,
         )?;
-        let fact = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((source, &forward.service_resolutions), &full.event, &origin, &target, &digest, suite, at)?.into_fact();
+        let fact = arkret_identity::account_device_signer_evidence::verify_forwarded_account_device_signer_fact((source, &forward.service_resolutions, &forward.endpoint_auth_bundles), &full.event, &origin, &target, &digest, suite, at)?.into_fact();
         fact.validate_commit_binding(&full, suite)?;
         arkret_identity::account_device_signer_evidence::verify_historical_account_device_event_signature(&full.event, &fact, suite)?;
     }

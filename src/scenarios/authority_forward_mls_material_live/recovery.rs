@@ -238,19 +238,36 @@ pub(super) async fn execute(name: &str) -> Result<()> {
         .remove("mls_group_state_material");
     let mut evidence: ForwardAccountDeviceSignerEvidence =
         serde_json::from_value(body["producer_device_evidence"].clone())?;
-    let core = &mut evidence.device_projection_attestation.attestation;
-    core.event_authorization.forward_body_digest = authority_forward_body_digest(&body)?;
-    core.attested_at =
+    let entry: arkret_wire::EndpointAuthBundleEntry =
+        serde_json::from_value(body["endpoint_auth_bundles"][0].clone())?;
+    let recovered = evidence
+        .endpoint_liveness_attestation
+        .recover_device_projection(&entry)?;
+    evidence.event_authorization.forward_body_digest = authority_forward_body_digest(&body)?;
+    let attested_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     // A shorter, valid lifetime distinguishes this exact body from automatic
-    // origin retries, which keep the normal issuance lifetime.
-    core.expires_at = core.attested_at + jiff::SignedDuration::from_secs(60);
-    evidence.device_projection_attestation =
-        arkret_signatures::device_projection::sign_forward_device_projection_attestation(
-            core.clone(),
+    // origin retries, which keep the normal 30s issuance lifetime.
+    let expires_at = match recovered.min_chain_cert_expires_at {
+        Some(cap) => (attested_at + jiff::SignedDuration::from_secs(20)).min(cap),
+        None => attested_at + jiff::SignedDuration::from_secs(20),
+    };
+    evidence.endpoint_liveness_attestation =
+        arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
             evidence
-                .device_projection_attestation
-                .proof
+                .endpoint_liveness_attestation
+                .endpoint_bundle_id
+                .clone(),
+            evidence
+                .endpoint_liveness_attestation
+                .device_authorize_event_id
+                .clone(),
+            attested_at,
+            expires_at,
+            recovered.min_chain_cert_expires_at,
+            None,
+            evidence
+                .endpoint_liveness_attestation
                 .verification_method
                 .clone(),
             &fixture.server.federation_signing_key()?,

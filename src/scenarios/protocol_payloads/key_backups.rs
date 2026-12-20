@@ -314,11 +314,11 @@ async fn describe_backup_operations(server: &ArkretServer) -> Result<()> {
     let description: arkret_models_discovery::ServiceDescribe =
         serde_json::from_value(description)?;
     for operation_id in [
-        "ak.self.keys.backups.resource.replace.v1",
-        "ak.self.keys.backups.read.list.v1",
-        "ak.self.keys.backups.command.unlock.v1",
+        "ak.self.keys.backup.resource.replace.v1",
+        "ak.self.keys.backup.read.list.v1",
+        "ak.self.keys.backup.command.unlock.v1",
         "ak.self.keys.backup.unlock_challenge.command.issue.v1",
-        "ak.self.keys.backups.command.erase.v1",
+        "ak.self.keys.backup.command.erase.v1",
     ] {
         assert!(
             description.supports_operation(

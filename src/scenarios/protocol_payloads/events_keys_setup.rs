@@ -91,7 +91,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .author_event(
             &pcr_realm_id,
             "ak.account_data.set",
-            json!({"key": key, "expected_server_revision": 0, "encrypted_payload": first_value}),
+            json!({"key": key, "expected_server_revision": "0", "encrypted_payload": first_value}),
         )
         .await?;
     let body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(set);
@@ -132,7 +132,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .author_event(
             &pcr_realm_id,
             "ak.account_data.set",
-            json!({"key": key, "expected_server_revision": 0, "encrypted_payload": sealed(json!({"enabled": false}), 8)?}),
+            json!({"key": key, "expected_server_revision": "0", "encrypted_payload": sealed(json!({"enabled": false}), 8)?}),
         )
         .await?;
     crate::harness::expect_api_error(
@@ -152,7 +152,7 @@ async fn account_data_round_trip(server: &ArkretServer, actor: &TestActorClient)
         .author_event(
             &pcr_realm_id,
             "ak.account_data.set",
-            json!({"key": key, "expected_server_revision": 1, "tombstone": true}),
+            json!({"key": key, "expected_server_revision": "1", "tombstone": true}),
         )
         .await?;
     let delete_body = arkret_wire::ActorPrivateEventSubmitRequestBody::new(tombstone);
@@ -219,7 +219,7 @@ async fn actor_private_push_route_round_trip(
                 "device_id": actor.device_id,
                 "push_route": "apns_main",
                 "revoked": true,
-                "expected_server_revision": expected,
+                "expected_server_revision": (expected).to_string(),
             })
         } else {
             json!({
@@ -230,7 +230,7 @@ async fn actor_private_push_route_round_trip(
                 "push_gateway_id": "ak:did_core:web:gateway.example",
                 "encryption_key": "base64url-public-key",
                 "capabilities": ["chat"],
-                "expected_server_revision": expected,
+                "expected_server_revision": (expected).to_string(),
             })
         }
     };
@@ -516,6 +516,7 @@ async fn inspect_device_directory(
         "proof",
         "attestation",
         "device_projection_attestation",
+        "endpoint_liveness_attestation",
     ] {
         assert!(
             projection.get(forbidden).is_none(),
@@ -524,6 +525,7 @@ async fn inspect_device_directory(
     }
     for forbidden in [
         "device_projection_attestation",
+        "endpoint_liveness_attestation",
         "attestation",
         "proof",
         "principal_id",
@@ -549,7 +551,11 @@ async fn inspect_device_directory(
     // MUST NOT accept one as a verified self projection — so re-decoding the
     // very response we just accepted, with the peer-face member grafted back
     // onto the row, must fail rather than ignore the extra member.
-    for shell in ["device_projection_attestation", "proof"] {
+    for shell in [
+        "device_projection_attestation",
+        "endpoint_liveness_attestation",
+        "proof",
+    ] {
         let mut forged = query_keys_value.clone();
         forged["device_keys"][0]["device_keys"][KEYS_DEVICE_ID]
             .as_object_mut()

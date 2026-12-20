@@ -69,7 +69,7 @@ pub(super) async fn run() -> Result<()> {
         let create_replay:SecurityRotationTransaction=serde_json::from_value(expect_json(fixture.client.post("/_arkret/self/security-transactions").canonical_json(&request)?,reqwest::StatusCode::OK).await?)?;
         ensure!(completed==final_get && completed==create_replay,"native Rotation response-loss replay changed its original terminal resource");
         let after=fixture.client.sdk().list_key_backups(&arkret_models_crypto::KeyBackupsListQuery {series_id:None,backup_kind:None,cursor:None,limit:None }).await?;
-        ensure!(matches!(&after.active_series.secret_storage,arkret_models_crypto::BackupActiveSeriesPointer::Active{active_series_id,series_pointer_version} if active_series_id==&binding.new_series_id && *series_pointer_version==2),"native worker failed to switch the authoritative backup pointer");
+        ensure!(matches!(&after.active_series.secret_storage,arkret_models_crypto::BackupActiveSeriesPointer::Active{active_series_id,series_pointer_revision,series_tail_mutation_revision} if active_series_id==&binding.new_series_id && *series_pointer_revision==2 && *series_tail_mutation_revision==1),"native worker failed to switch the authoritative backup pointer");
         ensure!(before.backups.iter().any(|row|row.backup_id==old_backup.backup_id)
             && !after.backups.iter().any(|row|row.backup_id==old_backup.backup_id)
             && after.backups.iter().any(|row|row.backup_id==binding.new_backups[0].backup_id && row.ciphertext_digest==binding.new_backups[0].ciphertext_digest),"native worker did not replace and erase the exact backup objects");

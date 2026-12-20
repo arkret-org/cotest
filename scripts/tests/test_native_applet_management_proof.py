@@ -112,7 +112,7 @@ def fixture():
         series_id = 'series-' + created['event']['event_id']
         final['events'].append(series_id)
         final['committed'].append({'event': {'kind': 'ak.key_backup.active_series', 'event_id': series_id, 'actor_id': actor,
-                                           'payload': {'actor_id': created['event']['payload']['actor_id'], 'effective_scope': scope, 'series_pointer_version': 1}},
+                                           'payload': {'actor_id': created['event']['payload']['actor_id'], 'effective_scope': scope, 'series_pointer_revision': '1'}},
                                    'commit': {'commit_id': 'commit-' + series_id, 'event_id': series_id}})
     final['actors'] = [{'event_id': x['event']['event_id'], 'commit_id': x['commit']['commit_id']} for x in (bot,)]
     final['completions'] = [{'creation_ref': {'event_id': x['event']['event_id']}, 'delivered_at': 'actual-time'} for x in (bot,)]

@@ -528,8 +528,8 @@ pub(super) async fn fixture_select_native_series(
             }
             _ => None,
         })
-        .max_by_key(|record| record.series_pointer_version);
-    let version = previous.map_or(1, |record| record.series_pointer_version + 1);
+        .max_by_key(|record| record.series_pointer_revision);
+    let version = previous.map_or(1, |record| record.series_pointer_revision + 1);
     let mut previous_ids = std::collections::BTreeSet::new();
     if let Some(previous) = previous {
         previous_ids.extend(previous.previous_series_ids.iter().cloned());

@@ -152,7 +152,7 @@ for (const mode of ["avatar", "lost-responses", "retryable-profile", "account-sw
         const request = route.request();
         if (request.method() !== "POST") return route.continue();
         const events = decodeIngressEvents(request.postData());
-        const profile = events.find(event => event.kind === "ak.profile.create");
+        const profile = events.find(event => event.kind === "ak.actor_profile.create");
         if (!profile) return route.continue();
         profileAttempts++;
         profileBytes.add(canonicalJson(profile));

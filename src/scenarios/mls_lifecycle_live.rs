@@ -1265,7 +1265,7 @@ pub(crate) async fn assert_closed_upload_boundary(
         candidate,
     ));
     let mut mismatched = original.clone();
-    mismatched["endpoint_auth_bundles"][0]["endpoint_auth_bundle_id"] =
+    mismatched["endpoint_auth_bundles"][0]["endpoint_bundle_id"] =
         json!(format!("ak:endpoint_bundle:sha256:{}", "0".repeat(64)));
     negatives.push(("mismatched_endpoint_authorization".into(), mismatched));
     let mut duplicate = original.clone();

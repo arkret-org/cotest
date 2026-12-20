@@ -68,7 +68,7 @@ pub(super) async fn run(
         let token = cotest::harness::expect_json(
             holder
                 .client
-                .post("/_arkret/self/rtc/media-tokens/issue")
+                .post("/_arkret/self/calls/media-tokens/issue")
                 .json(&request),
             if deny {
                 reqwest::StatusCode::FORBIDDEN

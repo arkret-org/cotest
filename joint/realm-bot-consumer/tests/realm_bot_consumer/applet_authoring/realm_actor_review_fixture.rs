@@ -1130,7 +1130,7 @@ fn realm_review_profile_update(
         context,
         candidate,
         None,
-        EventKind::ProfileUpdate,
+        EventKind::ActorProfileUpdate,
         ScopeRef::RealmControl {
             realm_id: context.factory.fixture.realm.clone(),
         },
@@ -1221,7 +1221,7 @@ async fn realm_review_profile_case(pool: PgPool) {
             &context,
             &candidate,
             None,
-            EventKind::ProfileCreate,
+            EventKind::ActorProfileCreate,
             ScopeRef::RealmControl {
                 realm_id: fixture.realm.clone(),
             },
@@ -1259,7 +1259,7 @@ async fn realm_review_profile_case(pool: PgPool) {
         &context,
         &candidate,
         None,
-        EventKind::ProfileCreate,
+        EventKind::ActorProfileCreate,
         ScopeRef::RealmControl {
             realm_id: fixture.realm.clone(),
         },

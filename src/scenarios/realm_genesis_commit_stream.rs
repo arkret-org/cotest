@@ -163,7 +163,7 @@ pub async fn realm_genesis_with_client(client: &TestActorClient) -> Result<()> {
         kinds
             == [
                 Some("ak.strand.create"),
-                Some("ak.realm.set_default_strand"),
+                Some("ak.realm.default_strand.set"),
                 Some("ak.message.create")
             ],
         "ordinary writes did not continue the Realm stream"

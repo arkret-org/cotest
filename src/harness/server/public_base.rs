@@ -9,7 +9,7 @@ impl ArkretServer {
         &self,
         original: &arkret_wire::EventAdmissionSubmission,
         author_key: &[u8; 32],
-    ) -> Result<arkret::JoinDelegationAcknowledgement> {
+    ) -> Result<Value> {
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(
             file.as_file(),
@@ -46,9 +46,7 @@ impl ArkretServer {
         realm: &arkret_wire::RealmId,
         admission: &str,
         join: &arkret_wire::StreamCommitId,
-    ) -> Result<
-        Option<arkret_models_kernel::authority_commit::MembershipCompensationTerminalCertificate>,
-    > {
+    ) -> Result<Option<arkret_wire::MlsJoinClaimTerminalReceipt>> {
         let file = tempfile::NamedTempFile::new()?;
         serde_json::to_writer(
             file.as_file(),

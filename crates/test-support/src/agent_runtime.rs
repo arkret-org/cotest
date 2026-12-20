@@ -299,6 +299,7 @@ impl AgentRuntimeHandle {
                     arkret_canonical::canonical_sha256(&state.requested_scope)?,
                 )?,
             },
+            candidate_issued_at: now,
             not_before: now,
             expires_at: now + jiff::SignedDuration::from_hours((30) * 24),
         };
@@ -321,7 +322,7 @@ impl AgentRuntimeHandle {
         .map_err(anyhow::Error::msg)?;
         let cert = proof.finish(&frozen, now, &issuer_key, issuer_signature)?;
         let authorization_payload = AgentKeyAuthorizePayload {
-            endpoint_capability_cert: Some(cert),
+            endpoint_capability_certificate: Some(cert),
             agent_id: agent_id.clone(),
             key_id: NonEmptyString::new("runtime-key").map_err(anyhow::Error::msg)?,
             verification_method: verification_method.clone(),

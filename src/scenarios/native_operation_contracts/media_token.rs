@@ -32,7 +32,7 @@ pub(super) async fn exercise(
     .await?;
     let grant = mls::accepted_full_view(&alice.client, &grant.event_ref).await?;
     let focus_id = "native-media-contract";
-    let descriptor=alice.client.author_event(realm.as_str(),arkret_wire::EventKind::RealmMediaService.as_str(),json!({"value":{"service_id":station.service_id(),"foci":[{"focus_id":focus_id,"focus_kind":"arkret_native","token_endpoint":station.base_url().join("/_arkret/self/rtc/media-tokens/issue")?,"connect_url":station.base_url()}]}})).await?;
+    let descriptor=alice.client.author_event(realm.as_str(),arkret_wire::EventKind::RealmMediaService.as_str(),json!({"value":{"service_id":station.service_id(),"foci":[{"focus_id":focus_id,"focus_kind":"arkret_native","token_endpoint":station.base_url().join("/_arkret/self/calls/media-tokens/issue")?,"connect_url":station.base_url()}]}})).await?;
     crate::scenarios::human_device_producer_live::submit_and_expect_commit(
         &alice.client,
         &alice.account,
@@ -189,7 +189,7 @@ pub(super) async fn exercise(
         expect_json(
             alice
                 .client
-                .post("/_arkret/self/rtc/media-tokens/issue")
+                .post("/_arkret/self/calls/media-tokens/issue")
                 .canonical_json(&request)?,
             reqwest::StatusCode::OK,
         )
@@ -216,7 +216,7 @@ async fn expect_media_refusal(
 ) -> Result<Value> {
     let response = member
         .client
-        .post("/_arkret/self/rtc/media-tokens/issue")
+        .post("/_arkret/self/calls/media-tokens/issue")
         .canonical_json(&request)?
         .send()
         .await?;

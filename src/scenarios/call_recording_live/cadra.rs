@@ -29,6 +29,19 @@ mod governor;
 use desktop::*;
 use governor::*;
 
+fn decode_x25519_multikey_multibase(multibase: &str) -> Result<[u8; 32]> {
+    let bytes = arkret_canonical::decode_multibase_base58btc(multibase)
+        .map_err(|err| anyhow::anyhow!("invalid X25519 multibase: {err}"))?;
+    ensure!(
+        bytes.len() == 34 && bytes[..2] == [0xec, 0x01],
+        "expected X25519 Multikey multicodec (0xec 0x01)"
+    );
+    let mut key = [0_u8; 32];
+    key.copy_from_slice(&bytes[2..]);
+    arkret_crypto::hpke::validate_x25519_recipient_key(&key)?;
+    Ok(key)
+}
+
 pub async fn run() -> Result<()> {
     crate::harness::heap_future(run_owned).await
 }
@@ -284,32 +297,6 @@ async fn run_owned() -> Result<()> {
             .context("key pipe")?
             .write_all(&*seed)?;
     }
-    if systemd {
-        let uid = receive(&mut output, "CADRA_SERVICE_UID=")?.parse::<u32>()?;
-        ensure!(uid != 0);
-        eprintln!("Cadra isolated service UID {uid}");
-    }
-    let public = loop {
-        let mut line = String::new();
-        ensure!(
-            output.read_line(&mut line)? != 0,
-            "Cadra did not produce an assertion key"
-        );
-        if let Some((_, value)) = line.split_once("CADRA_PUBLIC=") {
-            break value.trim().to_owned();
-        }
-    };
-    let method = format!("{did}#capture");
-    let doc = Document(
-        json!({"id":did,"verificationMethod":[{"id":method,"type":"Multikey","controller":did,"publicKeyMultibase":public}],"assertionMethod":[method]}),
-    );
-    let origin = tokio::spawn(async move {
-        Server::new(acceptor)
-            .serve(Router::with_path(".well-known/did.json").get(doc))
-            .await;
-    });
-    let mut pipe = child.stdin.take().context("Cadra stdin")?;
-    writeln!(pipe, "go")?;
     fn receive(output: &mut impl BufRead, prefix: &str) -> Result<String> {
         loop {
             let mut line = String::new();
@@ -322,6 +309,42 @@ async fn run_owned() -> Result<()> {
             }
         }
     }
+    if systemd {
+        let uid = receive(&mut output, "CADRA_SERVICE_UID=")?.parse::<u32>()?;
+        ensure!(uid != 0);
+        eprintln!("Cadra isolated service UID {uid}");
+    }
+    let key_agreement_public = receive(&mut output, "CADRA_KEY_AGREEMENT=")?;
+    let recipient_hpke_public = decode_x25519_multikey_multibase(&key_agreement_public)?;
+    let public = receive(&mut output, "CADRA_PUBLIC=")?;
+    let method = format!("{did}#capture");
+    let key_agreement_method = format!("{did}#key-agreement");
+    let doc = Document(json!({
+        "id": did,
+        "verificationMethod": [
+            {
+                "id": method,
+                "type": "Multikey",
+                "controller": did,
+                "publicKeyMultibase": public,
+            },
+            {
+                "id": key_agreement_method,
+                "type": "Multikey",
+                "controller": did,
+                "publicKeyMultibase": key_agreement_public,
+            },
+        ],
+        "assertionMethod": [method],
+        "keyAgreement": [key_agreement_method],
+    }));
+    let origin = tokio::spawn(async move {
+        Server::new(acceptor)
+            .serve(Router::with_path(".well-known/did.json").get(doc))
+            .await;
+    });
+    let mut pipe = child.stdin.take().context("Cadra stdin")?;
+    writeln!(pipe, "go")?;
     receive(&mut output, "CADRA_WAITING")?;
     let db = station
         .owned_database_url()
@@ -369,9 +392,10 @@ async fn run_owned() -> Result<()> {
     let current: RealmPolicyBundlePayload = serde_json::from_value(
         footprint["realm_policy_bundle_current_states"][0]["value"].clone(),
     )?;
-    let mut bundle = current.restate(current.policy_revision + 1);
+    let policy_revision = current.policy_revision + 1;
+    let mut bundle = current.restate(policy_revision);
     bundle.media_service_decryption_allowed = Some(true);
-    owner_event(
+    let policy_original = owner_event(
         &member,
         &realm,
         EventKind::RealmPolicyBundle,
@@ -534,6 +558,7 @@ async fn run_owned() -> Result<()> {
     };
 
     let start = submit(&member, &start_event).await?;
+    verify_owned_originals(&member, &[&policy_original]).await?;
     let verified = verify_owned_originals(&member, &[&genesis, &start]).await?;
     let bound = arkret::call_recording::BoundRecordingSource::bind(
         &group,
@@ -597,7 +622,9 @@ async fn run_owned() -> Result<()> {
             origin: context.origin.clone(),
             transcript_start_event_id: start.event.event_id.clone(),
         };
-    let deadline = start.commit.committed_at + jiff::SignedDuration::from_secs(30);
+    let deadline = arkret_canonical::normalize_timestamp_canonical(
+        start.commit.committed_at + jiff::SignedDuration::from_secs(30),
+    );
     let stream = arkret_wire::StreamRef::Realm {
         realm_id: realm.clone(),
     };
@@ -934,31 +961,111 @@ async fn run_owned() -> Result<()> {
     };
     ensure!(audio.status.success() && (transcript || audio.stdout.starts_with(b"OggS")));
     {
-        let secret = if transcript {
+        use ed25519_dalek::Signer as _;
+
+        #[derive(serde::Serialize)]
+        struct HandoffSigningTranscript<'a> {
+            context: &'static str,
+            binding: &'a arkret_crypto::call_recording::handoff::CaptureDekBinding,
+            sealed_dek: &'a str,
+            sender_actor_id: &'a arkret_wire::ActorId,
+            sender_verification_method: &'a arkret_wire::DidUrl,
+            #[serde(
+                serialize_with = "arkret_canonical::serde_helpers::serialize_canonical_timestamp"
+            )]
+            expires_at: arkret_canonical::Timestamp,
+        }
+
+        let secret = zeroize::Zeroizing::new(if transcript {
             arkret_mls::derive_rtc_transcript_key(&group, &text_context)?
         } else {
             arkret_mls::derive_rtc_recording_key(&group, &context)?
-        };
+        });
         ensure!(secret.len() == 32 && arkret_canonical::Timestamp::now() < deadline);
+        let dek = zeroize::Zeroizing::new(<[u8; 32]>::try_from(secret.as_slice())?);
+        let recipient_key_id =
+            arkret_wire::DidUrl::new(key_agreement_method.clone()).map_err(anyhow::Error::msg)?;
+        let dek_binding = arkret_crypto::call_recording::handoff::CaptureDekBinding {
+            service_id: source.clone(),
+            recipient_key_id,
+            capture_kind: start_payload.capture_kind,
+            scope_ref: start.event.scope_ref.clone(),
+            call_id: call.clone(),
+            focus_id: "recording-focus".to_owned(),
+            recording_id: start_payload.recording_id.clone(),
+            start_event_id: start.event.event_id.clone(),
+            start_commit_id: start.commit.commit_id.clone(),
+            policy_revision,
+            mls_epoch: value.epoch,
+        };
+        let sealed_dek = dek_binding.seal(&recipient_hpke_public, &*dek)?;
+        let transcript_bytes = arkret_canonical::canonical_json_bytes(&HandoffSigningTranscript {
+            context: "ak.rtc_capture_dek_handoff.v1",
+            binding: &dek_binding,
+            sealed_dek: &sealed_dek,
+            sender_actor_id: &member.actor,
+            sender_verification_method: &member.method,
+            expires_at: deadline,
+        })?;
+        let handoff_sig = Base64UrlString::new(arkret_canonical::base64url_encode(
+            member.key.sign(&transcript_bytes).to_bytes(),
+        ))
+        .map_err(anyhow::Error::msg)?;
+        let sender_public_key_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+            member.key.verifying_key().as_bytes(),
+        );
+        let deadline_wire = arkret_canonical::format_timestamp_canonical(deadline);
         writeln!(
             pipe,
             "{}",
             if transcript {
                 json!([
                     start,
+                    policy_original,
+                    genesis,
+                    sender_public_key_multibase,
                     text_context,
-                    deadline,
+                    deadline_wire,
                     audio.stdout.len(),
                     4000,
                     selection
                 ])
             } else if product {
-                json!([start, context, deadline, audio.stdout.len(), 250, selection])
+                json!([
+                    start,
+                    policy_original,
+                    genesis,
+                    sender_public_key_multibase,
+                    context,
+                    deadline_wire,
+                    audio.stdout.len(),
+                    250,
+                    selection
+                ])
             } else {
-                json!([start, context, deadline, audio.stdout.len(), selection])
+                json!([
+                    start,
+                    policy_original,
+                    genesis,
+                    sender_public_key_multibase,
+                    context,
+                    deadline_wire,
+                    audio.stdout.len(),
+                    selection
+                ])
             }
         )?;
-        pipe.write_all(&secret)?;
+        writeln!(
+            pipe,
+            "{}",
+            json!({
+                "sender_actor_id": member.actor,
+                "sender_verification_method": member.method,
+                "sealed_dek": sealed_dek,
+                "expires_at": deadline_wire,
+                "signature": handoff_sig,
+            })
+        )?;
         pipe.write_all(&audio.stdout)?;
     }
     receive(&mut output, "CADRA_SEALED")?;
@@ -1023,6 +1130,7 @@ async fn run_owned() -> Result<()> {
             if !desktop {
                 pipe.write_all(&*seed)?;
             }
+            ensure!(receive(&mut output, "CADRA_KEY_AGREEMENT=")? == key_agreement_public);
             ensure!(receive(&mut output, "CADRA_PUBLIC=")? == public);
             writeln!(pipe, "go")?;
             receive(&mut output, "CADRA_WAITING")?;

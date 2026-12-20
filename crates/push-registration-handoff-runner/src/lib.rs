@@ -36,8 +36,6 @@ const GATEWAY_DID: &str = "did:web:gateway.example";
 const METHOD: &str = "did:web:gateway.example#receipt";
 const TARGET_A: &str = "ak:pseudonym:push:kosc9iQ4gVct1OB-b6X364WIFIsJFVbVzn7BMBs1sm8";
 const TARGET_B: &str = "ak:pseudonym:push:lg8aqJ2eJjms1GQpkzloxGn8F802f8RfmfmfsC85eRo";
-const DEVICE_A: &str = "ak:device:01904100-0000-7000-8000-000000000001";
-const DEVICE_B: &str = "ak:device:01904100-0000-7000-8000-000000000002";
 const RECEIPT_SEED: [u8; 32] = [7; 32];
 const SOURCE_SEED: [u8; 32] = [19; 32];
 
@@ -282,12 +280,12 @@ async fn identities(h: &Harness) -> Result<usize> {
     );
     apply(h, &source, &req).await?;
     ensure!(
-        resolve(h, &source, &variant(&req, TARGET_B, DEVICE_A)?)
+        resolve(h, &source, &variant(req.registration_id().as_str(), TARGET_B)?)
             .await?
             .is_none()
     );
     ensure!(
-        resolve(h, &source, &variant(&req, TARGET_A, DEVICE_B)?)
+        resolve(h, &source, &variant("registration_other_0000000000", TARGET_A)?)
             .await?
             .is_none()
     );
@@ -353,12 +351,12 @@ async fn resolve(
     h: &Harness,
     source: &DidCoreId,
     request: &PushRegistrationHandoffRequestBody,
-) -> Result<Option<arkret_push::PushRegistrationRecord>> {
+) -> Result<Option<floria::registrations::GatewayRegistration>> {
     h.store
         .resolve(
             source,
             request.push_target_id(),
-            request.device_id(),
+            request.registration_id(),
             "https://gateway.example/",
         )
         .await
@@ -482,7 +480,7 @@ fn active(
     key: &str,
     supersedes: Option<&str>,
 ) -> Result<PushRegistrationHandoffRequestBody> {
-    let mut v = json!({"registration_id":id,"push_target_id":TARGET_A,"device_id":DEVICE_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opted_in":false});
+    let mut v = json!({"registration_id":id,"push_target_id":TARGET_A,"state":"active","push_key":key,"platform":"apns","app_id":"org.arkret.cotest","visible_notification_opted_in":false});
     if let Some(old) = supersedes {
         v["supersedes_registration_id"] = json!(old);
     }
@@ -490,16 +488,15 @@ fn active(
 }
 fn revoked(req: &PushRegistrationHandoffRequestBody) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
-        json!({"registration_id":req.registration_id(),"push_target_id":req.push_target_id(),"device_id":req.device_id(),"state":"revoked"}),
+        json!({"registration_id":req.registration_id(),"push_target_id":req.push_target_id(),"state":"revoked"}),
     )?)
 }
 fn variant(
-    req: &PushRegistrationHandoffRequestBody,
+    installation: &str,
     target: &str,
-    device: &str,
 ) -> Result<PushRegistrationHandoffRequestBody> {
     Ok(serde_json::from_value(
-        json!({"registration_id":req.registration_id(),"push_target_id":target,"device_id":device,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
+        json!({"registration_id":installation,"push_target_id":target,"state":"active","push_key":"unused","visible_notification_opted_in":false}),
     )?)
 }
 fn core(value: &str) -> Result<DidCoreId> {
@@ -547,7 +544,7 @@ async fn active_count(
     source: &DidCoreId,
     req: &PushRegistrationHandoffRequestBody,
 ) -> Result<i64> {
-    query_count(h, "source_station_id=$1 AND push_target_id=$2 AND device_id=$3 AND state='active' AND successor_registration_id IS NULL".into(), vec![source.as_str().into(), req.push_target_id().as_str().into(), req.device_id().as_str().into()]).await
+    query_count(h, "source_station_id=$1 AND push_target_id=$2 AND registration_id=$3 AND state='active' AND successor_registration_id IS NULL".into(), vec![source.as_str().into(), req.push_target_id().as_str().into(), req.registration_id().as_str().into()]).await
 }
 
 fn fixture() -> Result<Vec<Case>> {

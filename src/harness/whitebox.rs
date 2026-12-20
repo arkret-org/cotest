@@ -153,3 +153,22 @@ pub(crate) async fn stored_witness(
         Ok(serde_json::from_value(value)?)
     }).await?
 }
+pub(crate) async fn stored_endpoint_bundle(
+    database: &str,
+    id: &arkret_wire::EndpointAuthBundleId,
+) -> Result<arkret_wire::EndpointAuthBundleEntry> {
+    let database = database.to_owned();
+    let id = id.as_str().to_owned();
+    tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut db = postgres::Client::connect(&database, postgres::NoTls)?;
+        let value: Value = db
+            .query_one(
+                "SELECT original FROM endpoint_authority_bundles WHERE bundle_id=$1 \
+                 UNION SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",
+                &[&id],
+            )?
+            .get(0);
+        Ok(serde_json::from_value(value)?)
+    })
+    .await?
+}

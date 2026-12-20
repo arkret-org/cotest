@@ -49,18 +49,11 @@ fn device_mutations(
     cases.push(("device_resolution_index_mismatch", mismatch));
     let mut tampered = original.clone();
     let signature =
-        &mut tampered[FORWARD][PROOFS][2]["device_projection_attestation"]["proof"]["jws"];
-    let (prefix, raw) = signature
-        .as_str()
-        .context("third proof")?
-        .rsplit_once('.')
-        .context("third signature")?;
+        &mut tampered[FORWARD][PROOFS][2]["endpoint_liveness_attestation"]["signature"];
+    let raw = signature.as_str().context("third signature")?;
     let mut bytes = arkret_canonical::base64url_decode(raw)?;
     bytes[0] ^= 1;
-    *signature = json!(format!(
-        "{prefix}.{}",
-        arkret_canonical::base64url_encode(bytes)
-    ));
+    *signature = json!(arkret_canonical::base64url_encode(bytes));
     cases.push(("device_third_proof_tampered", tampered));
     let mut repeated = original.clone();
     repeated[FORWARD][PROOFS][2] = original[FORWARD][PROOFS][0].clone();
@@ -185,8 +178,7 @@ pub(crate) async fn verify_forward(
             .remove(PROOFS);
         let digest = canonical_sha256(&stripped)?;
         for (proof, item) in proofs.iter().zip(&unit.events) {
-            let auth =
-                &proof["device_projection_attestation"]["attestation"]["event_authorization"];
+            let auth = &proof["event_authorization"];
             ensure!(
                 proof["service_resolution_index"] == 0
                     && auth["event_id"] == json!(item.event.event_id)

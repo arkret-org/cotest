@@ -837,9 +837,9 @@ fn agent_payloads_fixture_loads_and_has_canonical_shape() {
         .filter_map(|c| c.get("event_kind").and_then(Value::as_str))
         .collect();
     for required in [
-        "ak.self.agent.pause",
-        "ak.self.agent.resume",
-        "ak.self.agent.deactivate",
+        "ak.agent.pause",
+        "ak.agent.resume",
+        "ak.agent.deactivate",
         "ak.agent.action_request",
         "ak.agent.action_approve",
         "ak.agent.action_reject",

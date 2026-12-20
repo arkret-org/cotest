@@ -1646,13 +1646,13 @@ export async function queryRealmEventsApi(
 function accountDataSetSubmission(args: {
   actorId: string;
   key: string;
-  expectedRevision: number;
+  expectedRevision: number | string | bigint;
   value?: unknown;
   privateValue?: boolean;
 }) {
   const payload: Record<string, unknown> = {
     key: args.key,
-    expected_server_revision: args.expectedRevision,
+    expected_server_revision: String(args.expectedRevision),
   };
   if (args.value === undefined) {
     payload.tombstone = true;
@@ -1674,7 +1674,7 @@ export async function replaceAccountDataApi(
   actorId: string,
   key: string,
   body: Record<string, unknown>,
-  expectedRevision: number,
+  expectedRevision: number | string | bigint,
   opts: { server?: ColandKey; context?: string } = {},
 ) {
   const content = privateAccountDataKeys.has(key)
@@ -1690,7 +1690,7 @@ export async function replaceAccountDataApi(
   expect(response.status(), `${opts.context ?? `replace account_data ${key}`} returned ${response.status()}: ${text}`).toBe(200);
   const accepted = parseJsonOrRaw(text) as Record<string, unknown>;
   expect(accepted).toMatchObject({
-    event_kind: "ak.account_data.set", accepted_event_id: submission.event_id, revision: expectedRevision + 1,
+    event_kind: "ak.account_data.set", accepted_event_id: submission.event_id, revision: (BigInt(expectedRevision) + 1n).toString(),
   });
   return { account_data_key: key, revision: accepted.revision, content, updated_at: accepted.updated_at };
 }
@@ -2579,7 +2579,7 @@ export async function resolveDefaultStrandId(
   const setDefault = signedEventEnvelope({
     actorId,
     realmId,
-    kind: "ak.realm.set_default_strand",
+    kind: "ak.realm.default_strand.set",
     server: opts.server,
     payload: { strand_id: strandId },
   });
@@ -3057,7 +3057,7 @@ export async function scanPeerRealmStreamApi(
 // Local association only: Full remains the official closed {event, commit}.
 // Peer-only facts belong to the registered page sibling, never to self Full.
 type OriginalEndpointEntry = {
-  endpoint_auth_bundle_id: string;
+  endpoint_bundle_id: string;
   bundle: Record<string, unknown>;
 };
 
@@ -3072,7 +3072,7 @@ function peerEndpointDictionary(page: StreamScanResponseBody) {
   }
   let previous = "";
   for (const entry of entries) {
-    const id = entry?.endpoint_auth_bundle_id;
+    const id = entry?.endpoint_bundle_id;
     if (typeof id !== "string" || id <= previous || Object.keys(entry).length !== 2 ||
         !entry.bundle || typeof entry.bundle !== "object" || Array.isArray(entry.bundle) ||
         id !== `ak:endpoint_bundle:sha256:${sha256CanonicalJson(entry.bundle)}`) {
@@ -3137,12 +3137,12 @@ export function fullCommittedRows(page: StreamScanResponseBody): CommittedEventF
         throw new Error("peer Full row lacks its exact ordered original signer fact");
       }
       fact = structuredClone(entry);
-      const id = fact.endpoint_auth_bundle_id;
+      const id = fact.endpoint_bundle_id;
       if (id !== undefined) {
         const original = typeof id === "string" ? dictionary.get(id) : undefined;
         if (!original) throw new Error("peer signer fact lacks its exact endpoint bundle");
         endpointBySignerFact.set(fact, original);
-        referenced.add(original.endpoint_auth_bundle_id);
+        referenced.add(original.endpoint_bundle_id);
       }
       if (row.commit.producer_signer_fact_digest !== `sha256:${sha256CanonicalJson(fact)}`) {
         throw new Error("peer original signer fact differs from its original Commit digest");
@@ -3281,12 +3281,12 @@ function peerCommittedReplicationBody(
   }
   const selected = new Map<string, OriginalEndpointEntry>();
   for (const { producer_signer_fact: fact } of replications) {
-    if (fact?.endpoint_auth_bundle_id === undefined) continue;
+    if (fact?.endpoint_bundle_id === undefined) continue;
     const original = endpointBySignerFact.get(fact);
-    if (!original || original.endpoint_auth_bundle_id !== fact.endpoint_auth_bundle_id) {
+    if (!original || original.endpoint_bundle_id !== fact.endpoint_bundle_id) {
       throw new Error("replication requires the original endpoint bundle from the authorized scan");
     }
-    selected.set(original.endpoint_auth_bundle_id, original);
+    selected.set(original.endpoint_bundle_id, original);
   }
   return {
     submission_kind: "committed_replication", replications,

@@ -2160,6 +2160,11 @@ export async function pairSiblingDeviceSession(
       },
     });
     expectBoundHandoff(pendingHandoff.binding, founding);
+    const authorizedDeviceGeneration = await currentDeviceGeneration(
+      request,
+      foundingSession,
+      station,
+    );
     const createBody = cotestWire<Record<string, unknown>>(
       "device-pairing-target-proof",
       {
@@ -2169,9 +2174,11 @@ export async function pairSiblingDeviceSession(
         client_nonce: randomBytes(32).toString("base64url"),
         device_signing_seed_b64url: deviceSeed,
         hpke_public_key_b64url: hpkePublicKey,
+        device_generation: authorizedDeviceGeneration,
       },
     );
     const targetProof = createBody.target_proof as Record<string, unknown>;
+    const candidatePop = createBody.candidate_pop as Record<string, unknown>;
     const finalizeUrl = `${coauth}/_arkret/gate/account/device-pairings`;
     const stage = await expectJsonOk<{ state: string; device_pairing_request_id: string; pairing_code: string }>(
       await candidate.post(finalizeUrl, {
@@ -2212,35 +2219,22 @@ export async function pairSiblingDeviceSession(
     const approval = {
       bootstrap,
       target_proof: targetProof,
+      candidate_pop: candidatePop,
       approving_account_id: accountId,
       approving_did: founding.did,
       approving_device_id: founding.deviceId,
       approving_signing_seed_b64url: foundingSession.eventSigningSeedB64url,
       principal_control_realm_id: foundingSession.principalControlRealmId,
-      authorized_device_generation: await currentDeviceGeneration(
-        request,
-        foundingSession,
-        station,
-      ),
+      authorized_device_generation: authorizedDeviceGeneration,
     };
-    const proposal = cotestWire<Record<string,unknown>>("device-pairing-propose",approval);
-    const proposeUrl = `${coauth}/_arkret/gate/account/device-pairings/propose`;
-    const pending = await expectJsonOk<Record<string,unknown>>(await request.post(proposeUrl,{
-      headers:{...authHeaders(foundingSession.grantJwt,"POST",proposeUrl),"content-type":"application/json","Idempotency-Key":randomUUID()},
-      data:canonicalJson(proposal),
-    }),"freeze sibling candidate");
-    const readCandidate = async () => expectJsonOk<Record<string,unknown>>(await request.post(`${station}/_arkret/open/device-pairings/status`,{
-      headers:{"content-type":"application/json"},data:canonicalJson(pairingCredential),
-    }),"read frozen sibling candidate");
-    const frozen=await readCandidate();
-    expect(frozen).toEqual(pending);
-    const confirm=cotestWire<Record<string,unknown>>("device-pairing-confirm",{proposal,status:frozen,seed:deviceSeed,generation:approval.authorized_device_generation});
-    const returned=await expectJsonOk<Record<string,unknown>>(await candidate.post(`${coauth}/_arkret/gate/account/device-pairings/confirm`,{
-      headers:{"content-type":"application/json","Idempotency-Key":randomUUID()},data:canonicalJson(confirm),
-    }),"return sibling candidate signature");
-    const signed=await readCandidate();
-    expect(signed).toEqual(returned);
-    const pairRequest=cotestWire<{authorize_event:{event:{event_id:string;payload:{pairing_challenge_transcript_digest:string}}}}>("device-pairing-approval",{approval,proposal,signed});
+    const pairRequest = cotestWire<{
+      authorize_event: {
+        event: {
+          event_id: string;
+          payload: { pairing_challenge_transcript_digest: string };
+        };
+      };
+    }>("device-pairing-approval", approval);
     const authorizeEventId = pairRequest.authorize_event.event.event_id;
     const pairUrl = `${coauth}/_arkret/gate/account/device-pairings/approve`;
     const paired = await expectJsonOk<{

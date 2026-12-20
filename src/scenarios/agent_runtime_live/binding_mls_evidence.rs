@@ -166,7 +166,7 @@ pub async fn run_savfox_mls_recipient() -> Result<()> {
     };
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut authorization = AgentKeyAuthorizePayload {
-        endpoint_capability_cert: None,
+        endpoint_capability_certificate: None,
         agent_id: bound.agent_account.principal_id.clone(),
         key_id: NonEmptyString::new(RUNTIME_FRAGMENT).map_err(anyhow::Error::msg)?,
         verification_method: verification_method.clone(),

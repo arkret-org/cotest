@@ -46,7 +46,7 @@
           }
         },
         "supported_operation_bundles": [
-          "ak.operation_bundle.station.http_core_active.v1"
+          "ak.operation_bundle.station.core_base.v1"
         ],
         "supported_event_kinds": [
           "ak.space.create",
@@ -100,7 +100,7 @@
           }
         },
         "supported_operation_bundles": [
-          "ak.operation_bundle.station.http_core_active.v1",
+          "ak.operation_bundle.station.core_base.v1",
           "ak.operation_bundle.station.agent_runtime.v1",
           "ak.operation_bundle.station.applet_install.v1"
         ],

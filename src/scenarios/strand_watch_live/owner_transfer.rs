@@ -263,21 +263,30 @@ async fn witness(
     );
     // This independently fetched, method-native history verifies C's original
     // core/signature; do not turn C's opaque row address into A's wrapper ref.
+    let bundle = answer
+        .endpoint_auth_bundles
+        .iter()
+        .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+        .context("C's endpoint authority bundle")?;
     let evidence = AccountDeviceSignerEvidence {
-        device_projection_attestation: row.device_projection_attestation.clone(),
+        endpoint_liveness_attestation: row.endpoint_liveness_attestation.clone(),
         service_resolution: c.sdk()?.open_service_resolution(c.service_id()).await?,
     };
     arkret_identity::account_device_signer_evidence::verify_owner_transfer_successor_evidence(
         &evidence,
+        bundle,
         &component.intent,
         &component.acceptance,
         now(),
     )?;
-    let core = &evidence.device_projection_attestation.attestation;
+    let attestation = &evidence.endpoint_liveness_attestation;
+    let recovered = attestation.recover_device_projection(bundle)?;
+    let projection = &recovered.projection;
     ensure!(
-        core.expires_at > core.attested_at
-            && core.expires_at <= core.attested_at + jiff::SignedDuration::from_secs(30)
-            && core.owner_transfer_acceptance_intent_digest == Some(component.intent.digest()?),
+        attestation.expires_at > attestation.attested_at
+            && attestation.expires_at <= attestation.attested_at + jiff::SignedDuration::from_secs(30)
+            && attestation.owner_transfer_acceptance_intent_digest
+                == Some(component.intent.digest()?),
         "C observation is not the finite exact intent"
     );
     let principal = successor
@@ -285,9 +294,9 @@ async fn witness(
         .as_ref()
         .context("actual accepted Device")?;
     ensure!(
-        core.account_id == account(successor)?
-            && core.device_id == principal.device_id
-            && core.device_authorize_event_id == principal.founding_authorize_event_id,
+        recovered.account_id == account(successor)?
+            && recovered.device_id == principal.device_id
+            && attestation.device_authorize_event_id == principal.founding_authorize_event_id,
         "C substituted the successor's native source"
     );
     let original = successor
@@ -299,19 +308,19 @@ async fn witness(
     };
     ensure!(
         original.event.kind == EventKind::DeviceAuthorize
-            && original.event.event_id == core.device_authorize_event_id
+            && original.event.event_id == attestation.device_authorize_event_id
             && original.event.actor_id == ActorId::account(account(successor)?)
             && original.event.require_realm_id()? == principal.pcr_realm_id,
         "public native authorization lookup substituted its original"
     );
     let payload: DeviceAuthorizePayload = serde_json::from_value(json!(original.event.payload))?;
     ensure!(
-        payload.device_id == core.device_id
-            && payload.device_public_key_did.as_str() == core.device_signing_key_did.as_str()
-            && payload.hpke_key == core.hpke_key
-            && payload.authorized_device_generation == core.authorized_device_generation
-            && payload.not_before == core.authorization_window.not_before
-            && payload.expires_at == core.authorization_window.expires_at,
+        payload.device_id == recovered.device_id
+            && payload.device_public_key_did.as_str() == projection.device_signing_key_did.as_str()
+            && payload.hpke_key == projection.hpke_key
+            && payload.authorized_device_generation == projection.authorized_device_generation
+            && payload.not_before == projection.authorization_window.not_before
+            && payload.expires_at == projection.authorization_window.expires_at,
         "C projection changed the exact raw accepted Device material/window"
     );
     let mut algorithms = payload.algorithms;
@@ -510,16 +519,21 @@ pub(super) async fn run(
     );
     let retained =
         whitebox::stored_witness(governor_database, accepted.event_id.to_string()).await?;
+    let retained_bundle = whitebox::stored_endpoint_bundle(
+        governor_database,
+        &retained.endpoint_liveness_attestation.endpoint_bundle_id,
+    )
+    .await?;
     arkret_identity::account_device_signer_evidence::verify_owner_transfer_successor_evidence(
         &retained,
+        &retained_bundle,
         &component.intent,
         &component.acceptance,
         commit.committed_at,
     )?;
     let c_method = arkret_identity::verification_method_did(
         retained
-            .device_projection_attestation
-            .proof
+            .endpoint_liveness_attestation
             .verification_method
             .as_str(),
     )?;
@@ -572,10 +586,7 @@ pub(super) async fn run(
     if governor_index == 2 {
         // Historical accepted replay must not acquire a second current W1.
         // Cross the actual signed deadline, then stop C's real process.
-        let expiry = retained
-            .device_projection_attestation
-            .attestation
-            .expires_at;
+        let expiry = retained.endpoint_liveness_attestation.expires_at;
         while now() <= expiry {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

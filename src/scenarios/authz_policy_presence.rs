@@ -290,7 +290,7 @@ pub async fn push_and_ice_contracts_work() -> Result<()> {
 
     let ice = expect_json(
         alice
-            .post("/_arkret/self/rtc/ice-configurations/resolve")
+            .post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&MediaIceConfigurationRequestBody {
                 scope_ref: arkret_wire::ScopeRef::realm(RealmId::new(media_realm_id)?),
                 call_id: arkret_wire::CallId::new(

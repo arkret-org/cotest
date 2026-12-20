@@ -209,12 +209,11 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     ensure!(
         active.state() == PushRegistrationHandoffState::Active
             && active.registration_id() == &registered.registration_id
-            && active.push_target_id() == &registered.push_target_id
-            && active.device_id() == &request.device_id,
+            && active.push_target_id() == &registered.push_target_id,
         "active Gateway tuple differs from actual Station registration"
     );
     let notify: PushNotifyRequestBody = serde_json::from_value(
-        json!({"notification":{"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"device_id":request.device_id}]}}),
+        json!({"push_target_id":registered.push_target_id,"wakeup_kind":"message","devices":[{"registration_id":registered.registration_id}]}),
     )?;
     let delivered: PushNotifyResponseBody = push::client(&source.station, &gateway)?
         .push_notify(
@@ -228,7 +227,7 @@ pub(super) async fn register(source: &mut Deployment) -> Result<NativeErasurePus
     ensure!(
         delivered.outcomes
             == vec![arkret_push::PushGatewaySubmissionOutcome::accepted(
-                request.device_id.clone()
+                registered.registration_id.clone()
             )],
         "real active route did not accept the Device"
     );
@@ -330,8 +329,7 @@ impl NativeErasurePushFixture {
                     serde_json::from_value(failure["request"].clone())?;
                 ensure!(
                     request.registration_id() == self.active.registration_id()
-                        && request.push_target_id() == self.active.push_target_id()
-                        && request.device_id() == self.active.device_id(),
+                        && request.push_target_id() == self.active.push_target_id(),
                     "erasure worker substituted its revoke tuple"
                 );
                 let problem: arkret_wire::Problem =
@@ -402,8 +400,7 @@ impl NativeErasurePushFixture {
         ensure!(
             request.state() == PushRegistrationHandoffState::Revoked
                 && request.registration_id() == self.active.registration_id()
-                && request.push_target_id() == self.active.push_target_id()
-                && request.device_id() == self.active.device_id(),
+                && request.push_target_id() == self.active.push_target_id(),
             "completed erasure has no exact original revoke request"
         );
         let receipt: PushRegistrationHandoffResponseBody =
@@ -465,7 +462,7 @@ impl NativeErasurePushFixture {
         ensure!(
             stopped.outcomes
                 == vec![arkret_push::PushGatewaySubmissionOutcome::rejected(
-                    self.active.device_id().clone(),
+                    self.active.registration_id().clone(),
                     arkret_push::PushNotifyReasonCode::PushTargetUnknown,
                     None
                 )]

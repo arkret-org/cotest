@@ -222,7 +222,7 @@ async fn send(context: &ConsentCallContext, request: &CallInvitationSendRequestB
             context
                 .caller
                 .client
-                .post("/_arkret/self/rtc/invitations")
+                .post("/_arkret/self/calls/invitations")
                 .json(request),
             StatusCode::OK,
         )
@@ -282,7 +282,7 @@ async fn exchange(
         expect_json(
             holder
                 .client
-                .post("/_arkret/self/rtc/media-tokens/issue")
+                .post("/_arkret/self/calls/media-tokens/issue")
                 .json(request),
             StatusCode::OK,
         )
@@ -294,7 +294,7 @@ async fn install_media(context: &ConsentCallContext, kind: &str, connect: &str) 
     let value: arkret_models_kernel::events_payloads::realm::RealmMediaServiceValue =
         serde_json::from_value(serde_json::json!({
             "service_id":context.stations.server(1).service_id(),"foci":[{"focus_id":"consent-focus","focus_kind":kind,
-            "token_endpoint":context.stations.server(1).url("/_arkret/self/rtc/media-tokens/issue"),"connect_url":connect}],
+            "token_endpoint":context.stations.server(1).url("/_arkret/self/calls/media-tokens/issue"),"connect_url":connect}],
             "default_call_mode":"sfu","allowed_call_modes":["sfu"]
         }))?;
     value.validate()?;
@@ -473,7 +473,7 @@ async fn reject_token(
     let before = private_release_state(context).await?;
     let response = holder
         .client
-        .post("/_arkret/self/rtc/media-tokens/issue")
+        .post("/_arkret/self/calls/media-tokens/issue")
         .json(request)
         .send()
         .await?;

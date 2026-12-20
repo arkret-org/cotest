@@ -199,7 +199,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         },
     };
     let intent =
-        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileCreate>::new(
+        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileCreate>::new(
             ScopeRef::Realm {
                 realm_id: agent.agent_pcr.clone(),
             },
@@ -325,7 +325,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         ),
     };
     let updated = sign(
-        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileUpdate>::new(
+        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileUpdate>::new(
             ScopeRef::Realm {
                 realm_id: agent.agent_pcr.clone(),
             },
@@ -512,7 +512,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         let delta: arkret_models_kernel::events_payloads::actor_profile::ActorProfileUpdatePayload =
             serde_json::from_value(serde_json::to_value(&updated.payload)?)?;
         let bad = sign(
-            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileUpdate>::new(
+            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileUpdate>::new(
                 ScopeRef::Realm { realm_id: realm },
                 ActorId::account(agent.agent_account.clone()),
                 delta,
@@ -543,7 +543,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         },
     };
     let bad_human = sign(
-        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileCreate>::new(
+        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileCreate>::new(
             ScopeRef::Realm { realm_id: ordinary },
             ActorId::account(account.clone()),
             human,
@@ -629,7 +629,7 @@ pub async fn run_agent_pcr_profile_admission() -> Result<crate::conformance::Sui
         }
         let profile_rows: i64 = db.query_one("SELECT count(*) FROM actor_profile_current_states WHERE realm_id=$1", &[&agent_realm.as_str()])?.get(0);
         ensure!(profile_rows == 1, "Agent profile landed outside its PCR");
-        for kind in [arkret_wire::EventKind::AgentKeyAuthorize, arkret_wire::EventKind::ProfileCreate, arkret_wire::EventKind::ProfileUpdate, arkret_wire::EventKind::SelfAgentPause, arkret_wire::EventKind::SelfAgentResume] {
+        for kind in [arkret_wire::EventKind::AgentKeyAuthorize, arkret_wire::EventKind::ActorProfileCreate, arkret_wire::EventKind::ActorProfileUpdate, arkret_wire::EventKind::AgentPause, arkret_wire::EventKind::AgentResume] {
             let owned: Vec<_> = events.iter().filter(|event| event.kind == kind).collect();
             ensure!(!owned.is_empty() && owned.iter().all(|event| event.actor_id == agent_actor && event.executed_by.as_ref() == Some(&controller_actor) && event.authorization_ref.as_deref() == Some(delegation.as_str())), "Agent control {kind:?} lost its exact actor/executor/delegation/PCR tuple");
         }

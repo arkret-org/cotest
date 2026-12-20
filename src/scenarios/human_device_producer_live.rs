@@ -1870,7 +1870,7 @@ pub async fn original_human_signer_source(
     outcome.validate_for_request(&request)?;
     let [
         SignerKeyResolution::HistoricalResolved {
-            endpoint_auth_bundle_id,
+            endpoint_bundle_id,
             selector,
             key,
             accepted_at,
@@ -1892,7 +1892,7 @@ pub async fn original_human_signer_source(
         &arkret_wire::EndpointAuthPins::default(),
     )?;
     let fact = AccountDeviceHistoricalSignerFact {
-        endpoint_auth_bundle_id: endpoint_auth_bundle_id.clone(),
+        endpoint_bundle_id: endpoint_bundle_id.clone(),
         event_id: event.event_id.clone(),
         actor: event.actual_signer().clone(),
         device_id: producer.device_id,
@@ -1922,7 +1922,7 @@ pub async fn original_human_signer_source(
     let [bundle] = outcome.endpoint_auth_bundles.as_slice() else {
         bail!("historical signer must deliver one user anchor")
     };
-    ensure!(bundle.endpoint_auth_bundle_id == fact.endpoint_auth_bundle_id);
+    ensure!(bundle.endpoint_bundle_id == fact.endpoint_bundle_id);
     Ok((fact, bundle.clone()))
 }
 

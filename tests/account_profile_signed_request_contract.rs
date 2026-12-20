@@ -76,8 +76,8 @@ fn account_profile_registry_and_schema_require_one_signed_create_or_update_event
 fn sdk_keeps_profile_event_closed_and_returns_the_covering_commit() {
     let model = read("arkret-rust-sdk/crates/models-collaboration/src/account_operations.rs");
     let validator = source_between(&model, "pub fn validate_account_profile_submission(", "\n}");
-    assert!(validator.contains("EventKind::ProfileCreate"));
-    assert!(validator.contains("EventKind::ProfileUpdate"));
+    assert!(validator.contains("EventKind::ActorProfileCreate"));
+    assert!(validator.contains("EventKind::ActorProfileUpdate"));
     assert!(validator.contains("validate_for_account_self_service"));
 
     // The create author region is the closed actor_profile_definition, not the
@@ -154,7 +154,7 @@ fn actor_profile_resolve_carries_the_event_without_a_seal_and_one_failure_value(
     assert_eq!(row["additionalProperties"], false);
     assert_eq!(
         schema["$defs"]["profile_event"]["allOf"][1]["properties"]["kind"]["enum"],
-        json!(["ak.profile.create", "ak.profile.update"])
+        json!(["ak.actor_profile.create", "ak.actor_profile.update"])
     );
     assert_eq!(
         schema["$defs"]["resolve_failure"]["properties"]["reason_code"]["enum"],

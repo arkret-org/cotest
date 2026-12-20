@@ -457,8 +457,8 @@ fn validate_pcr_genesis_helpers() -> Result<()> {
         .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
         .collect::<Result<Vec<_>>>()?;
     let mut authorize_payload = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert),
+        endpoint_capability_certificate: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         pairing_proof_context: None,
@@ -732,8 +732,8 @@ fn validate_recovery_candidate_key_from_frozen_unit() -> Result<()> {
         |bytes| Ok(replacement_key.sign(bytes).to_bytes().to_vec()),
     )?;
     let mut replacement_authorize = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert),
+        endpoint_capability_certificate: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         device_id: device_id.clone(),

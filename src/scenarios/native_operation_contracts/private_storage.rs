@@ -15,9 +15,9 @@ use crate::harness::{CanonicalJsonBody as _, expect_json, expect_response};
 
 const SCOPE: [&str; 5] = [
     "ak.self.keys.backup.unlock_challenge.command.issue.v1",
-    "ak.self.keys.backups.command.unlock.v1",
+    "ak.self.keys.backup.command.unlock.v1",
     "ak.self.keys.backup.delete_challenge.command.issue.v1",
-    "ak.self.keys.backups.command.erase.v1",
+    "ak.self.keys.backup.command.erase.v1",
     "ak.self.actor_private_events.command.submit.v1",
 ];
 
@@ -48,7 +48,7 @@ async fn delete_footprint(
         let raw_id=backup.strip_prefix("ak:backup:").context("backup id prefix")?;
         let backup=db.query("SELECT payload FROM key_backups WHERE id::text=$1",&[&raw_id])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         let challenge:Value=db.query_one("SELECT to_jsonb(c) FROM key_backup_delete_challenges c WHERE challenge_id=$1",&[&challenge])?.get(0);
-        let receipts=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.self.keys.backups.command.delete' AND idempotency_key=$1",&[&replay_key])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
+        let receipts=db.query("SELECT to_jsonb(r) FROM idempotency_keys r WHERE operation_id='ak.self.keys.backup.command.erase' AND idempotency_key=$1",&[&replay_key])?.into_iter().map(|r|r.get::<_,Value>(0)).collect::<Vec<_>>();
         Ok(json!({"backups":backup,"challenge":challenge,"receipts":receipts}))
     }).await?
 }
@@ -145,7 +145,7 @@ pub(super) async fn run() -> Result<()> {
         let fault_database=database.clone();
         tokio::task::spawn_blocking(move || -> Result<()> {
             let mut db=postgres::Client::connect(&fault_database,postgres::NoTls)?;
-            db.batch_execute("CREATE FUNCTION cotest_reject_delete_receipt() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF NEW.operation_id='ak.self.keys.backups.command.delete' THEN RAISE EXCEPTION 'native delete receipt failure injection'; END IF; RETURN NEW; END $function$; CREATE TRIGGER cotest_reject_delete_receipt BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION cotest_reject_delete_receipt();")?;
+            db.batch_execute("CREATE FUNCTION cotest_reject_delete_receipt() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF NEW.operation_id='ak.self.keys.backup.command.erase' THEN RAISE EXCEPTION 'native delete receipt failure injection'; END IF; RETURN NEW; END $function$; CREATE TRIGGER cotest_reject_delete_receipt BEFORE INSERT ON idempotency_keys FOR EACH ROW EXECUTE FUNCTION cotest_reject_delete_receipt();")?;
             Ok(())
         }).await??;
         let refused=client.post(&format!("{deletion_base}/delete")).canonical_json(&delete_request)?.send().await?;

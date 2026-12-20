@@ -144,8 +144,8 @@ pub(crate) async fn prepare_native(
     )?;
     ensure!(cert.device_generation == next && cert.account_id == session.account_id);
     let mut authorize = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert.clone()),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert.clone()),
+        endpoint_capability_certificate: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         device_id: custody.device_id.clone(),
@@ -182,7 +182,7 @@ pub(crate) async fn prepare_native(
         .as_str(),
     )?);
     let reanchor = DeviceReanchorPayload {
-        account_generation_cert: Some(cert),
+        account_generation_certificate: Some(cert),
         recovery_authority_kind: RecoveryAuthorityKind::PcrPolicy,
         recovery_policy_id: session.policy_id.clone(),
         recovery_policy_revision: session.policy_revision,
@@ -558,7 +558,7 @@ async fn publish_word_policy(
     let custody = founding.principal.as_ref().context("founding custody")?;
     let mut payload = serde_json::json!({"policy_id":policy.policy_id,"value":policy});
     if let Some(cert) = cert {
-        payload["recovery_policy_cert"] = serde_json::to_value(cert)?;
+        payload["recovery_policy_certificate"] = serde_json::to_value(cert)?;
     }
     let event = founding
         .author_event(

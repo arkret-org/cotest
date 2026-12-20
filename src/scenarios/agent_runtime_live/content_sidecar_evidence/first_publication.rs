@@ -243,8 +243,8 @@ pub(super) async fn join_and_publish(
     .await?;
     for required in [
         "ak.message.create",
-        ServiceOperationId::SELF_KEYS_BACKUPS_READ_LIST_V1,
-        ServiceOperationId::SELF_KEYS_BACKUPS_RESOURCE_REPLACE_V1,
+        ServiceOperationId::SELF_KEYS_BACKUP_READ_LIST_V1,
+        ServiceOperationId::SELF_KEYS_BACKUP_RESOURCE_REPLACE_V1,
     ] {
         ensure!(
             claims.scopes.iter().any(|scope| scope == required),

@@ -99,7 +99,7 @@ def check(e, *, require, digest, decode):
     series = [row for row in final['committed'] if row['event'].get('kind') == 'ak.key_backup.active_series']
     require(len(series) == 1 and all(
             sum(row['event']['actor_id'] == service_actor and row['event']['payload']['actor_id'] == e[name]['event']['payload']['actor_id'] and
-                row['event']['payload']['effective_scope'] == effective_scope and row['event']['payload']['series_pointer_version'] == 1
+                row['event']['payload']['effective_scope'] == effective_scope and row['event']['payload']['series_pointer_revision'] == '1'
                 for row in series) == 1 for name in ('bot_committed',)),
             'manager did not establish exactly one initial backup series for each accepted actor')
     require(len(final['actors']) == len(final['completions']) == len(final['quota_consumptions']) == 1 and

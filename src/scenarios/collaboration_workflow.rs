@@ -207,7 +207,7 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
             mode: arkret_models_collaboration::objects::media::MediaIceMode::Turn,
         };
     expect_json(
-        bob.post("/_arkret/self/rtc/ice-configurations/resolve")
+        bob.post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&ice_request),
         StatusCode::OK,
     )
@@ -255,7 +255,7 @@ pub async fn standard_session_grant_revoke_invalidates_current_session() -> Resu
     )
     .await?;
     expect_status(
-        bob.post("/_arkret/self/rtc/ice-configurations/resolve")
+        bob.post("/_arkret/self/calls/ice-configurations/resolve")
             .json(&ice_request),
         StatusCode::UNAUTHORIZED,
     )

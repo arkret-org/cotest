@@ -56,7 +56,7 @@ pub async fn create_human_actor_profile(
     let mut event = client
         .author_event(
             principal.pcr_realm_id.as_str(),
-            arkret_wire::EventKind::ProfileCreate.as_str(),
+            arkret_wire::EventKind::ActorProfileCreate.as_str(),
             json!({
                 "object": {
                     "principal_id": principal.core_id,
@@ -553,6 +553,7 @@ async fn authorize_additional_principal_device(
             .map_err(anyhow::Error::msg)?,
             algorithms: vec!["ak.hpke_x25519_aead_chacha20poly1305.v1".into()],
         },
+        candidate_issued_at: candidate_time,
         not_before: candidate_time,
         expires_at: candidate_time + jiff::SignedDuration::from_hours((30) * 24),
     };
@@ -570,8 +571,8 @@ async fn authorize_additional_principal_device(
     .map_err(anyhow::Error::msg)?;
     let cert = proof.finish(&frozen, candidate_time, &key, signature)?;
     let mut payload = DeviceAuthorizePayload {
-        account_generation_cert: None,
-        endpoint_capability_cert: Some(cert),
+        account_generation_certificate: None,
+        endpoint_capability_certificate: Some(cert),
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         pairing_proof_context: Some(arkret_models_kernel::device_pairing::PairingProofContext {
@@ -779,8 +780,8 @@ async fn bootstrap_test_device_authorization(
         .map(|a| arkret_wire::NonEmptyString::new(a).map_err(anyhow::Error::msg))
         .collect::<Result<Vec<_>>>()?;
     let mut payload = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert),
+        endpoint_capability_certificate: None,
         expected_control_commit_id: None,
         expected_device_commit_id: None,
         pairing_proof_context: None,

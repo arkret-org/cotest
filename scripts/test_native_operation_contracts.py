@@ -639,10 +639,10 @@ def push_gateway_component_fixture():
     # value, fake signature or receipt here can earn native operation credit.
     source, other, destination, device = "component-A", "component-B", "component-G", "component-device"
     method, did = "did:key:component-gateway#receipt", "did:key:component-gateway"
-    request = {"registration_id":"registration_component_0000000000","push_target_id":"component-target","device_id":device,
+    request = {"registration_id":"registration_component_0000000000","push_target_id":"component-target",
                "state":"active","push_key":"component-provider-token","app_id":"org.arkret.native-push","visible_notification_opted_in":False}
     def response(body):
-        receipt = {key:body[key] for key in ("registration_id","push_target_id","device_id","state")}
+        receipt = {key:body[key] for key in ("registration_id","push_target_id","state")}
         receipt.update(request_digest="sha256:"+gate.canonical_digest(body),source_station_id=source,destination_gateway_id=destination,
                        stored_at="2026-11-16T00:00:00.000Z",proof={"verification_method":method,"audience":source,
                        "created_at":"2026-11-16T00:00:00.000Z","jws":"component-only-not-native-signature"})
@@ -659,15 +659,15 @@ def push_gateway_component_fixture():
                "pcr_device_authorization_current_states":[{"component":"actual-selector-placeholder"}]}
     installed = copy.deepcopy(initial)
     installed["gateway_registrations"] = [{"source_station_id":source,"registration_id":request["registration_id"],
-        "push_target_id":request["push_target_id"],"device_id":device,"state":"active",
+        "push_target_id":request["push_target_id"],"state":"active",
         "request_digest":accepted["receipt"]["request_digest"],"receipt_json":json.dumps(accepted["receipt"]),"route_ciphertext":"component-opaque-ciphertext"}]
     installed["push_registration_handoff_intents"] = [{"source_station_id":source,"registration_id":request["registration_id"],
         "request_digest":accepted["receipt"]["request_digest"],"receipt":copy.deepcopy(accepted["receipt"]),"status":"receipt_verified",
         "destination_gateway_id":destination,"canonical_request":"\\x"+json.dumps(request,sort_keys=True,separators=(",", ":")).encode().hex()}]
     installed["push_devices"] = [{"public_handoff":True,"device_id":device,"payload":{
         "registration_id":request["registration_id"],"push_target_id":request["push_target_id"]}}]
-    notify = {"notification":{"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"device_id":device}]}}
-    notified = {"push_target_id":request["push_target_id"],"outcomes":[{"device_id":device,"gateway_status":"accepted"}]}
+    notify = {"push_target_id":request["push_target_id"],"wakeup_kind":"message","devices":[{"registration_id":request["registration_id"]}]}
+    notified = {"push_target_id":request["push_target_id"],"outcomes":[{"registration_id":request["registration_id"],"gateway_status":"accepted"}]}
     provider_body = {"app_id":"org.arkret.native-push","push_target_id":request["push_target_id"],"wakeup_kind":"message"}
     encoded = lambda value:base64.b64encode(json.dumps(value,sort_keys=True,separators=(",", ":")).encode()).decode()
     provider = {"deployment":"explicit_operator_connect_proxy","declared_provider_url":"https://1.1.1.1/deliver/{push_key}",
@@ -675,7 +675,7 @@ def push_gateway_component_fixture():
                 "provider_received":[{"method":"POST","uri":"https://1.1.1.1/deliver/"+request["push_key"],
                                       "raw_body_base64":encoded(provider_body),"body":provider_body}]}
     gateway["provider"] = copy.deepcopy(provider)
-    revoked = {field:request[field] for field in ("registration_id","push_target_id","device_id")} | {"state":"revoked"}
+    revoked = {field:request[field] for field in ("registration_id","push_target_id")} | {"state":"revoked"}
     revoked_response = response(revoked)
     terminal = copy.deepcopy(installed)
     terminal["gateway_registrations"][0].update(state="revoked",route_ciphertext=None,revocation_receipt_json=json.dumps(revoked_response["receipt"]))
@@ -683,11 +683,11 @@ def push_gateway_component_fixture():
     changed["push_key"] = "different-provider-token"
     problem = {"type":"https://arkret.org/problems/duplicate_conflict","status":409}
     denied = {"type":"https://arkret.org/problems/unauthenticated","status":401}
-    rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"device_id":device,"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
+    rejected = {"push_target_id":request["push_target_id"],"outcomes":[{"registration_id":request["registration_id"],"gateway_status":"rejected","reason_code":"push_target_unknown"}]}
     value = {"source_station":source,"other_station":other,"device":device,"gateway":gateway,
              "accepted_request":request,"accepted":accepted,"registered":{key:request[key] for key in ("registration_id","push_target_id")},
              "historical_receipt":copy.deepcopy(accepted),
-             "registration":{key:request[key] for key in ("device_id","push_key","app_id")}|{"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
+             "registration":{key:request[key] for key in ("push_key","app_id")}|{"device_id":device,"request_id":"ak:request:01964137-0000-7000-8000-000000000001"},"initial":initial,"installed":installed,
              "after_replay":copy.deepcopy(installed),"after_changed":copy.deepcopy(installed),"after_notify":copy.deepcopy(installed),
              "replay":copy.deepcopy(accepted),"notify":notify,"notified":notified,"duplicate":copy.deepcopy(notified),"notify_key":"component-notify-key",
              "provider_after_notify":copy.deepcopy(provider),"provider_after_duplicate":copy.deepcopy(provider),

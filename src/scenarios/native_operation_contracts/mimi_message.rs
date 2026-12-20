@@ -420,9 +420,9 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
         let mut conn = postgres::Client::connect(&db,postgres::NoTls)?;
         let origin:Value=conn.query_one("SELECT evidence_json FROM forwarded_producer_device_evidence WHERE device_id=$1 ORDER BY attested_at DESC LIMIT 1",&[&device])?.get(0);
         let archive:coland_storage::ForwardEvidenceArchive=serde_json::from_value(origin)?;
-        let id=archive.evidence.device_projection_attestation.attestation.endpoint_auth_bundle_id.as_ref().context("missing retained remote endpoint bundle ID")?;
+        let id=&archive.evidence.endpoint_liveness_attestation.endpoint_bundle_id;
         let entry:Value=conn.query_one("SELECT original FROM endpoint_remote_bundles WHERE bundle_id=$1",&[&id.as_str()])?.get(0);
-        ensure!(entry["endpoint_auth_bundle_id"]==json!(id),"remote endpoint bundle changed");
+        ensure!(entry["endpoint_bundle_id"]==json!(id),"remote endpoint bundle changed");
         Ok((archive.evidence,archive.service_resolutions,entry))
     }).await??;
     let mut body = json!({"event_submission":{"event":event}});
@@ -432,11 +432,11 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
             .extend(slots);
     }
     let path = format!("/_arkret/peer/mimi/strands/{strand}/messages");
+    let bundle_entry: arkret_wire::EndpointAuthBundleEntry = serde_json::from_value(bundle.clone())?;
     body["service_resolutions"] = serde_json::to_value(&resolutions)?;
     body["endpoint_auth_bundles"] = json!([bundle]);
     let method = template
-        .device_projection_attestation
-        .proof
+        .endpoint_liveness_attestation
         .verification_method
         .clone();
     let signing_key = home.federation_signing_key()?;
@@ -492,23 +492,39 @@ pub(in crate::scenarios) async fn exercise_cross_station_device(
     };
     let sign = |digest| -> Result<Value> {
         let mut evidence = template.clone();
-        let mut core = evidence.device_projection_attestation.attestation;
-        ensure!(core.account_id == remote.account && core.device_id == remote.device);
-        core.event_authorization.event_id = event.event_id.clone();
-        core.event_authorization.destination_service_id = governor.service_id().clone();
-        core.event_authorization.verification_method = event
+        let recovered = evidence
+            .endpoint_liveness_attestation
+            .recover_device_projection(&bundle_entry)?;
+        ensure!(recovered.account_id == remote.account && recovered.device_id == remote.device);
+        evidence.event_authorization.event_id = event.event_id.clone();
+        evidence.event_authorization.destination_service_id = governor.service_id().clone();
+        evidence.event_authorization.verification_method = event
             .producer_proof
             .as_ref()
             .context("remote Device producer proof")?
             .verification_method
             .clone();
-        core.event_authorization.forward_body_digest = digest;
-        core.attested_at =
+        evidence.event_authorization.forward_body_digest = digest;
+        let attested_at =
             arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        core.expires_at = core.attested_at + jiff::SignedDuration::from_mins(5);
-        evidence.device_projection_attestation =
-            arkret_signatures::device_projection::sign_forward_device_projection_attestation(
-                core,
+        let expires_at = match recovered.min_chain_cert_expires_at {
+            Some(cap) => (attested_at + jiff::SignedDuration::from_secs(30)).min(cap),
+            None => attested_at + jiff::SignedDuration::from_secs(30),
+        };
+        evidence.endpoint_liveness_attestation =
+            arkret_signatures::device_projection::sign_endpoint_liveness_attestation(
+                evidence
+                    .endpoint_liveness_attestation
+                    .endpoint_bundle_id
+                    .clone(),
+                evidence
+                    .endpoint_liveness_attestation
+                    .device_authorize_event_id
+                    .clone(),
+                attested_at,
+                expires_at,
+                recovered.min_chain_cert_expires_at,
+                None,
                 method.clone(),
                 &signing_key,
             )?;

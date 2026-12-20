@@ -792,7 +792,7 @@ async fn realm_profile_control_and_writer_atomicity(
     }}))
     .unwrap();
     let intent =
-        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileCreate>::new(
+        arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileCreate>::new(
             ScopeRef::RealmControl {
                 realm_id: fixture.realm.clone(),
             },
@@ -915,7 +915,7 @@ async fn realm_profile_update_source_failure_and_cas(
         }))
         .unwrap();
         let intent =
-            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ProfileUpdate>::new(
+            arkret_event_draft::TypedEventDraft::<arkret_wire::event_spec::ActorProfileUpdate>::new(
                 ScopeRef::RealmControl {
                     realm_id: fixture.realm.clone(),
                 },

@@ -73,7 +73,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
             "ak.account_data.set",
             json!({
                 "key": "ak.push_rules",
-                "expected_server_revision": 0,
+                "expected_server_revision": "0",
                 "encrypted_payload": push_rules_carrier.clone()
             }),
         )
@@ -103,7 +103,7 @@ pub async fn typing_and_push_rules_strand_work() -> Result<()> {
             "ak.account_data.set",
             json!({
                 "key": "ak.push_rules",
-                "expected_server_revision": 1,
+                "expected_server_revision": "1",
                 "tombstone": true
             }),
         )

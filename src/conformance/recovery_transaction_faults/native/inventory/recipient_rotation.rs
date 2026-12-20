@@ -87,7 +87,7 @@ async fn policy_event(
         member,
         realm,
         EventKind::PolicySet,
-        json!({"policy_id":policy.policy_id,"value":policy,"recovery_policy_cert":cert}),
+        json!({"policy_id":policy.policy_id,"value":policy,"recovery_policy_certificate":cert}),
     );
     Ok((policy, event))
 }
@@ -131,7 +131,7 @@ async fn verify_new_originals(
     let event = private_event(
         member,
         &material.profile.require_realm_id().expect("Realm event"),
-        EventKind::ProfileUpdate,
+        EventKind::ActorProfileUpdate,
         serde_json::to_value(update)?,
     );
     let commit = submit_original(member, &event)
@@ -182,18 +182,19 @@ pub(super) async fn select_series(
     basis: BackupActiveSeriesState,
 ) -> Result<()> {
     ensure!(basis.account_id == member.account);
-    let (version, previous) = match basis.secret_storage {
+    let (revision, previous) = match basis.secret_storage {
         BackupActiveSeriesPointer::Absent {} => (1, vec![]),
         BackupActiveSeriesPointer::Active {
             active_series_id,
-            series_pointer_version,
-        } => (series_pointer_version + 1, vec![active_series_id]),
+            series_pointer_revision,
+            ..
+        } => (series_pointer_revision + 1, vec![active_series_id]),
     };
     let pointer = UnsignedKeyBackupActiveSeries::new(
         member.actor.clone(),
         BackupKind::SecretStorage,
         series.clone(),
-        version,
+        revision,
         previous,
         basis.authority_commit_id,
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
