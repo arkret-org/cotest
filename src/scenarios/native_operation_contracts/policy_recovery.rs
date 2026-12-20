@@ -32,7 +32,7 @@ pub(super) async fn run() -> Result<()> {
         let url = format!("{coauth_origin}/_arkret/gate/account/recovery-completion-grants/issue");
         let issue = || -> Result<_> {
             let proof = arkret_signatures::dpop::build_dpop_proof(
-                &arkret_signatures::dpop::DpopProofRequest::new("POST", &url).access_token(&completed.handoff.account_handoff_grant).canonical_request_digest(completed.request.canonical_request_digest.clone()),
+                &arkret_signatures::dpop::DpopProofRequest::new("POST", &url).access_token(&completed.handoff.account_handoff_grant).canonical_request_digest(completed.request.canonical_request_digest()?),
                 &completed.handoff.device_key.signing_key(),
             )?.proof_jwt;
             Ok(http.post(&url).header("Authorization", format!("DPoP {}", completed.handoff.account_handoff_grant)).header("DPoP", proof).json(&completed.request))

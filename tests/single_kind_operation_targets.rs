@@ -7,7 +7,7 @@ use arkret_schema_conformance::{
     event_payload_validator_catalog_from_spec_artifacts, schema_registry_from_spec_artifacts,
 };
 use arkret_signatures::Ed25519PayloadSigner;
-use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_detached_jws_proof};
+use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_event_proof};
 use arkret_test_kit::signed_event::SignedEventFixtureBuilder;
 use arkret_wire::{AccountId, ActorId, Did, DidCoreId, DidUrl, RealmId, SchemaId, ScopeRef};
 use serde_json::{Value, json};
@@ -82,7 +82,7 @@ fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations()
             .unwrap();
         let signed_bytes = canonical_json_bytes(&event.digest_payload().unwrap()).unwrap();
         let proof = event.producer_proof.as_ref().unwrap();
-        verify_ed25519_detached_jws_proof(proof, &signed_bytes, &actor, &public_key).unwrap();
+        verify_ed25519_event_proof(proof, &signed_bytes, &actor, &public_key).unwrap();
 
         for mutation in ["old_name", "both_names", "wrong_kind"] {
             let mut changed = event.clone();
@@ -127,7 +127,7 @@ fn signed_single_kind_targets_match_schema_and_reject_retained_proof_mutations()
             let changed_bytes = canonical_json_bytes(&changed.digest_payload().unwrap()).unwrap();
             assert_ne!(signed_bytes, changed_bytes, "{kind} {mutation}");
             assert!(
-                verify_ed25519_detached_jws_proof(proof, &changed_bytes, &actor, &public_key)
+                verify_ed25519_event_proof(proof, &changed_bytes, &actor, &public_key)
                     .is_err(),
                 "{kind} {mutation} retained an obsolete producer proof"
             );

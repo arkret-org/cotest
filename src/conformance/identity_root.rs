@@ -872,7 +872,7 @@ fn with_native_unit_proof(
     let key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
         bytes: signing_key.verifying_key().to_bytes().to_vec(),
     };
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         event.producer_proof.as_ref().expect("producer proof"),
         &bytes,
         &event.actor_id,
@@ -886,7 +886,7 @@ fn with_native_unit_proof(
             .to_bytes()
             .to_vec(),
     };
-    if arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    if arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         event.producer_proof.as_ref().expect("producer proof"),
         &bytes,
         &event.actor_id,

@@ -19,7 +19,7 @@ pub(super) fn verify_control(
             && full.commit.realm_id() == Some(&agent.agent_pcr)
             && full.commit.event_ref == event.event_id
     );
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         event
             .producer_proof
             .as_ref()

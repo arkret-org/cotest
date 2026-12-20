@@ -68,7 +68,7 @@ async fn signed(member: &Member, mut event: Event) -> Result<Event> {
         arkret_signatures::SignEventOptions::new().with_created_at(proof_time),
     )?;
     let event = authored.into_event();
-    arkret_signatures::proof::verify_ed25519_detached_jws_proof(
+    arkret_signatures::proof::verify_ed25519_event_proof(
         event
             .producer_proof
             .as_ref()

@@ -126,10 +126,10 @@ pub(super) fn verify(observations: &NativeOperationObservations, evidence: &Valu
             .event
             .event_digest_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?,
     )?;
-    let jws = proof.effective_detached_jws()?;
-    arkret_signatures::Ed25519DetachedJwsVerifier::new().verify_detached_jws(
-        &jws,
-        &proof.canonical_binding_bytes(&event_digest, &request.event.actor_id)?,
+    arkret_signatures::verify_ed25519_event_binding(
+        proof,
+        &event_digest,
+        &request.event.actor_id,
         &key,
     )?;
     ensure!(

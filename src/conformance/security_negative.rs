@@ -1,6 +1,6 @@
 use anyhow::{Result, anyhow, bail};
 use arkret_canonical as canonical;
-use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_detached_jws_proof};
+use arkret_signatures::proof::{PublicKeyMaterial, verify_ed25519_event_proof};
 use arkret_wire::ProducerEventProof;
 use serde_json::{Value, json};
 use url::Url;
@@ -92,9 +92,8 @@ fn validate_bad_signature(case: &Value) -> Result<SecurityDecision> {
 
 /// Real SDK event-proof verification of one Event proof.
 ///
-/// The SDK verifier checks both the canonical Event digest and the detached JWS
-/// over the canonical proof binding object. This intentionally does not
-/// reconstruct RFC 7797 signing input in cotest.
+/// The SDK recomputes the canonical Event digest and checks the raw Ed25519
+/// signature over the canonical binding object.
 fn verify_event_proof_signature(
     event: &Value,
     proof: &ProducerEventProof,
@@ -104,7 +103,7 @@ fn verify_event_proof_signature(
         serde_json::from_value(event.get("actor_id").cloned().ok_or("signature_invalid")?)
             .map_err(|_| "signature_invalid")?;
     let canonical_bytes = canonical_event_payload_bytes(event).map_err(|_| "signature_invalid")?;
-    verify_ed25519_detached_jws_proof(proof, &canonical_bytes, &actor_id, public_key)
+    verify_ed25519_event_proof(proof, &canonical_bytes, &actor_id, public_key)
         .map_err(|_| "signature_invalid")
 }
 
@@ -272,7 +271,7 @@ mod tests {
     use arkret_canonical::base64url::base64url_encode;
     use arkret_identifiers::Hash;
     use arkret_signatures::proof::sign_ed25519_detached_jws;
-    use ed25519_dalek::SigningKey;
+    use ed25519_dalek::{Signer as _, SigningKey};
 
     use super::*;
 
@@ -298,7 +297,7 @@ mod tests {
         })
     }
 
-    /// Build a valid detached JWS over the SDK canonical Event-proof binding
+    /// Build a valid Ed25519 signature over the SDK canonical Event-proof binding
     /// object.
     fn signed_proof(event: &Value, signing_key: &SigningKey) -> ProducerEventProof {
         let canonical = canonical_event_payload_bytes(event).unwrap();
@@ -318,7 +317,9 @@ mod tests {
         let binding_bytes = proof
             .canonical_binding_bytes(&event_digest, &actor_id)
             .unwrap();
-        proof.jws = Some(sign_ed25519_detached_jws(signing_key, &binding_bytes).unwrap());
+        proof.signature = Some(base64url_encode(
+            signing_key.sign(&binding_bytes).to_bytes(),
+        ));
         proof
     }
 
@@ -340,15 +341,14 @@ mod tests {
     #[test]
     fn verifier_rejects_correct_digest_but_tampered_signature() {
         // The exact regression a bare digest comparison misses: event_digest is
-        // correct, but the JWS signature bytes are garbage.
+        // correct, but the signature bytes are garbage.
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let event = sample_event();
         let mut proof = signed_proof(&event, &signing_key);
-        let jws = proof.effective_detached_jws().unwrap();
-        let header_b64 = jws.split('.').next().unwrap().to_owned();
-        let forged_sig = base64url_encode([0u8; 64]);
-        proof.signature = None;
-        proof.jws = Some(format!("{header_b64}..{forged_sig}"));
+        let mut signature =
+            arkret_canonical::base64url_decode(proof.ed25519_signature().unwrap()).unwrap();
+        signature[0] ^= 1;
+        proof.signature = Some(base64url_encode(signature));
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),
@@ -380,13 +380,22 @@ mod tests {
     }
 
     #[test]
-    fn verifier_rejects_jws_over_raw_event_bytes_even_with_correct_digest() {
+    fn verifier_rejects_signature_over_raw_event_bytes_even_with_correct_digest() {
         let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let event = sample_event();
         let canonical = canonical_event_payload_bytes(&event).unwrap();
         let mut proof = signed_proof(&event, &signing_key);
+        proof.signature = Some(base64url_encode(signing_key.sign(&canonical).to_bytes()));
+        assert_eq!(
+            verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
+            Err("signature_invalid"),
+        );
+        // A valid detached JWS over the correct binding is also the wrong carrier.
+        let digest = Hash::new(sha256_prefixed(&canonical)).unwrap();
+        let actor = serde_json::from_value(event["actor_id"].clone()).unwrap();
+        let binding = proof.canonical_binding_bytes(&digest, &actor).unwrap();
         proof.signature = None;
-        proof.jws = Some(sign_ed25519_detached_jws(&signing_key, &canonical).unwrap());
+        proof.jws = Some(sign_ed25519_detached_jws(&signing_key, &binding).unwrap());
         assert_eq!(
             verify_event_proof_signature(&event, &proof, &public_key(&signing_key)),
             Err("signature_invalid"),

@@ -413,7 +413,7 @@ async fn original(
     ensure!(
         key.authorization_ref.stream_ref == dependency.stream_ref && key.governance_generation == 0
     );
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(&full.event)?,
         &full.event.actor_id,

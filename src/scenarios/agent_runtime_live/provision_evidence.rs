@@ -219,7 +219,7 @@ impl ProvisionEvidence {
             .producer_proof
             .as_ref()
             .context("service signature absent")?;
-        arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
             proof,
             &arkret_signatures::EventProofBuilder::new().envelope_bytes(&service_signed)?,
             &service_signed.actor_id,

@@ -112,7 +112,7 @@ fn verify_original(fixture: &Value, row: &Value) -> Result<()> {
     event
         .verify_event_id_matches_content_with_digest_suite(arkret_canonical::DigestSuite::Sha256)?;
     let bytes = arkret_signatures::EventProofBuilder::new().envelope_bytes(&event)?;
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         event
             .producer_proof
             .as_ref()
@@ -487,7 +487,8 @@ async fn run_case(fixture: &Value, case: &Value) -> Result<&'static str> {
         }
         "producer_signature_tampered" => {
             let mut row = fixture["original_rows"][2].clone();
-            row["event"]["producer_proof"]["jws"] = json!("e30..AA");
+            row["event"]["producer_proof"]["signature"] =
+                json!(arkret_canonical::base64url_encode([0u8; 64]));
             return Ok(verdict(verify_original(fixture, &row).is_ok()));
         }
         "revoked_current_permission" | "missing_source_material" => {

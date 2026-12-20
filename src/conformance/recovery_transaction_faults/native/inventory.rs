@@ -364,7 +364,7 @@ fn verify_original(view: &arkret_wire::CommittedEventFullView, owner: &Member) -
         .as_ref()
         .context("original producer proof")?;
     ensure!(proof.verification_method == owner.method && event.actual_signer() == &owner.actor);
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(event)?,
         &owner.actor,

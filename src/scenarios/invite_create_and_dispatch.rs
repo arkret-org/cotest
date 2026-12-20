@@ -371,7 +371,7 @@ pub async fn invite_original_dispatch_after_device_rotation() -> Result<()> {
     let original_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
         bytes: original_key_bytes,
     };
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         original_method,
         &bytes,
         &original.event.actor_id,

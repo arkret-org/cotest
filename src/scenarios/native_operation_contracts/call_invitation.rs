@@ -450,7 +450,7 @@ fn verify_original(
         .as_ref()
         .context("actual accepted original lacks producer signature")?;
     let bytes = arkret_signatures::EventProofBuilder::new().envelope_bytes(&full.event)?;
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &bytes,
         producer,

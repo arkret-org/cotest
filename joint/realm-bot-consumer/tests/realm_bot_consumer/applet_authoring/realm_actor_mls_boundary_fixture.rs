@@ -1649,7 +1649,7 @@ async fn boundary_refresh_accepted_human_pcr(human: &mut Fixture) {
             proof.verification_method,
             history.device_verification_method
         );
-        arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+        arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
             proof,
             &arkret_signatures::EventProofBuilder::new()
                 .envelope_bytes(&accepted.event)

@@ -19,7 +19,7 @@ use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_signatures::contact_trust::{verify_contact_comparison, verify_contact_introduction};
 use arkret_signatures::{
     Ed25519PayloadSigner, PublicKeyMaterial, SignEventOptions, sign_event,
-    verify_ed25519_detached_jws_proof_with_digest_suite,
+    verify_ed25519_event_proof_with_digest_suite,
 };
 use arkret_wire::{
     AccountId, ActorId, Audience, AuthoredEvent, CommitStreamHead, Did, DidCoreId, DidUrl, EventId,
@@ -1242,7 +1242,7 @@ fn sign_and_verify_device_revision(
         .as_ref()
         .ok_or_else(|| anyhow!("signed revision missing producer_proof"))?;
     let digest_bytes = canonical_json_bytes(&signed.digest_payload()?)?;
-    Ok(verify_ed25519_detached_jws_proof_with_digest_suite(
+    Ok(verify_ed25519_event_proof_with_digest_suite(
         proof,
         &digest_bytes,
         &signed.actor_id,

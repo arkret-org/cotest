@@ -644,7 +644,7 @@ fn verify_event_commit_submission_is_the_only_event_dto() -> Result<()> {
 
 /// Attach the single structural producer proof `validate_structural` requires.
 fn signed_event(mut event: Event) -> Result<Event> {
-    let digest = Hash::new(format!("sha256:{}", "22".repeat(32)))?;
+    let digest = event.event_id.event_digest();
     event.producer_proof = Some(arkret_wire::ProducerEventProof {
         verification_method: DidUrl::new(format!("{PRODUCER_DID}#key-1"))
             .map_err(anyhow::Error::msg)?,
@@ -652,10 +652,10 @@ fn signed_event(mut event: Event) -> Result<Event> {
         domain: None,
         audience: None,
         proof_purpose: None,
-        signature: None,
-        jws: Some(arkret_wire::test_support::structural_only_detached_jws(
+        signature: Some(arkret_wire::test_support::structural_only_event_signature(
             &digest,
         )),
+        jws: None,
     });
     event
         .validate_for_submit_structural()

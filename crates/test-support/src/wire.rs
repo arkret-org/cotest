@@ -1455,7 +1455,7 @@ pub fn registered_policy(
     let cert: arkret_wire::AccountGenerationCert = serde_json::from_value(
         event
             .payload
-            .get("account_generation_cert")
+            .get("account_generation_certificate")
             .context("registration generation certificate absent")?
             .clone(),
     )?;
@@ -2534,10 +2534,9 @@ fn sign_event_proof(input: &EventProofInput, digest_mode: EventDigestMode) -> Re
     let binding_bytes = proof
         .canonical_binding_bytes(&event_digest, &actor)
         .context("encode event proof binding")?;
-    proof.jws = Some(
-        arkret_signatures::proof::sign_ed25519_detached_jws(&signing_key, &binding_bytes)
-            .map_err(|err| anyhow::anyhow!("sign event proof: {err}"))?,
-    );
+    proof.signature = Some(canonical::base64url_encode(
+        signing_key.sign(&binding_bytes).to_bytes(),
+    ));
 
     serde_json::to_value(proof).context("serialize event proof")
 }
@@ -3274,7 +3273,7 @@ mod tests {
         };
 
         assert_eq!(proof.verification_method, verification_method);
-        arkret_signatures::proof::verify_ed25519_detached_jws_proof(
+        arkret_signatures::proof::verify_ed25519_event_proof(
             &proof,
             &canonical_bytes,
             &actor,

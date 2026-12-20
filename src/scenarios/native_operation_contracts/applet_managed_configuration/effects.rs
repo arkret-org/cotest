@@ -61,7 +61,7 @@ pub(super) fn verify_creation(service: &ManagedService, event: &Event) -> Result
         &proof.verification_method,
         proof.created_at,
     )?;
-    arkret_signatures::verify_ed25519_detached_jws_proof(
+    arkret_signatures::verify_ed25519_event_proof(
         proof,
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(event)?,
         &event.actor_id,

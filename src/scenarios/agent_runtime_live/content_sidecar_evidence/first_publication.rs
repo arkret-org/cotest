@@ -522,7 +522,7 @@ async fn run(
         proof.verification_method == agent.verification_method
             && first.actual_signer() == &producer.actor_id
     );
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(&first)?,
         &producer.actor_id,

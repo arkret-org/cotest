@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result, ensure};
 use arkret_wire::{RealmId, StreamRef};
+use ed25519_dalek::Signer as _;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -159,8 +160,8 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
     let event_value = serde_json::to_value(&event)?;
     ensure!(
         event_value["producer_proof"].get("kind").is_none()
-            && (event_value["producer_proof"]["signature"].is_string()
-                ^ event_value["producer_proof"]["jws"].is_string())
+            && event_value["producer_proof"]["signature"].is_string()
+            && event_value["producer_proof"].get("jws").is_none()
             && event_value["producer_proof"]["verification_method"]
                 == format!("{}#{}", client.actor, client.device_id),
         "ordinary device producer proof mismatch"
@@ -221,15 +222,12 @@ pub async fn registry_drift_with_client(client: &TestActorClient) -> Result<()> 
         .producer_proof
         .clone()
         .context("negative producer proof")?;
-    proof.signature = None;
-    proof.jws = Some(
-        arkret_signatures::jws::sign_jws_ed25519(
-            &proof.canonical_binding_bytes(&digest, &event.actor_id)?,
-            &principal.device_signing_key,
-        )
-        .map_err(anyhow::Error::msg)?,
-    );
-    arkret_signatures::proof::verify_ed25519_detached_jws_proof_with_digest_suite(
+    let binding = proof.canonical_binding_bytes(&digest, &event.actor_id)?;
+    proof.jws = None;
+    proof.signature = Some(arkret_canonical::base64url_encode(
+        principal.device_signing_key.sign(&binding).to_bytes(),
+    ));
+    arkret_signatures::proof::verify_ed25519_event_proof_with_digest_suite(
         &proof,
         &bytes,
         &event.actor_id,

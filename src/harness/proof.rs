@@ -8,37 +8,12 @@ use serde_json::Value;
 /// which preserves insertion order and would diverge from the SDK.
 #[cfg(test)]
 pub(crate) fn canonical_event_digest(event: &Value) -> Result<String> {
-    let typed_value = event_value_with_parseable_proof_digests(event);
     let label = event_fixture_label(event);
-    let typed: arkret_wire::Event = serde_json::from_value(typed_value)
+    let typed: arkret_wire::Event = serde_json::from_value(event.clone())
         .with_context(|| format!("Event fixture {label} does not match the SDK wire shape"))?;
     typed
         .event_digest_with_digest_suite(arkret_canonical::DigestSuite::Sha256)
         .with_context(|| format!("Event fixture {label} is not canonicalizable"))
-}
-
-#[cfg(test)]
-fn event_value_with_parseable_proof_digests(event: &Value) -> Value {
-    // The producer proof's `event_digest` is excluded from the digest input,
-    // so an unsigned fixture may leave it empty; give it a parseable digest
-    // so the value decodes into the SDK Event before hashing.
-    let mut typed_value = event.clone();
-    if let Some(Value::Object(proof)) = typed_value.get_mut("producer_proof") {
-        let missing_or_empty = proof
-            .get("event_digest")
-            .and_then(Value::as_str)
-            .is_none_or(str::is_empty);
-        if missing_or_empty {
-            proof.insert(
-                "event_digest".to_owned(),
-                Value::String(
-                    "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-                        .to_owned(),
-                ),
-            );
-        }
-    }
-    typed_value
 }
 
 fn controller_did(verification_method: &arkret_wire::DidUrl) -> Result<arkret_identifiers::Did> {
@@ -173,7 +148,6 @@ mod tests {
         let event = json!({
             "event_id": "ak:event:Adrg-UgvjkV_pq83rokfhuq2TV0knfj99s04-4U7zApt",
             "kind": "ak.message.create",
-            "realm_id": "ak:realm:AR321Vop7tDLHqivAB0TKKtPZj9DccBtl1inhW0gLJNA",
             "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AR321Vop7tDLHqivAB0TKKtPZj9DccBtl1inhW0gLJNA"},
             "actor_id": {
                 "kind": "account",
@@ -189,19 +163,15 @@ mod tests {
                 "strand_id": "ak:strand:AWb5Nken0jbCnqSrJsuRfB0gnGenpREJucvnn6MsxwLz"
             },
             "producer_proof": {
-                "kind": "detached_jws",
                 "verification_method": "did:web:alice.example#device",
-                "event_digest": "",
                 "created_at": "2026-07-07T00:00:00.000Z",
-                "jws": "placeholder"
+                "signature": arkret_canonical::base64url_encode([7; 64])
             }
         });
 
         let digest = super::canonical_event_digest(&event).unwrap();
-        let mut parseable = event.clone();
-        parseable["producer_proof"]["event_digest"] =
-            json!("sha256:0000000000000000000000000000000000000000000000000000000000000000");
-        let typed: arkret_wire::Event = serde_json::from_value(parseable).unwrap();
+        let mut typed: arkret_wire::Event = serde_json::from_value(event.clone()).unwrap();
+        typed.producer_proof = None;
 
         assert_eq!(
             digest,

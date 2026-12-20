@@ -4,8 +4,8 @@ use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use super::{
-    canonical_json, load_artifact_json, load_fixture_value, looks_like_sha256_digest,
-    required_field, required_str, value_array, value_field_str,
+    canonical_json, load_artifact_json, load_fixture_value, required_field, required_str,
+    value_array, value_field_str,
 };
 
 pub fn run_event_envelope_fixture_suite() -> Result<()> {
@@ -65,7 +65,7 @@ fn validate_synthetic_event_envelope_negatives(
             }
         }),
     );
-    let duplicate_b = sample_envelope_event(
+    let mut duplicate_b = sample_envelope_event(
         "ak.message.create",
         "2026-05-02T00:00:01.000Z",
         json!({
@@ -76,6 +76,8 @@ fn validate_synthetic_event_envelope_negatives(
             }
         }),
     );
+    // Force only the identity collision. Independently authored bytes have distinct IDs.
+    duplicate_b["event_id"] = duplicate_a["event_id"].clone();
     if value_field_str(&duplicate_a, "event_id")? != value_field_str(&duplicate_b, "event_id")? {
         bail!("synthetic duplicate fixture did not use the same event_id");
     }
@@ -334,51 +336,22 @@ fn validate_event_envelope(
         ));
     }
 
-    // Per spec encoding.md §1.6/§4 and the canonical `event_proof` schema
-    // (`additionalProperties:false`, `required` includes `event_digest`):
-    // the Event content fingerprint is carried by `proof.event_digest ≡
-    // canonical_digest(event_without_producer_proof_unsigned)`. There is no
-    // proof-level `payload_digest` for Event proofs. `domain`/`audience` are
-    // optional binding context folded into the signed JWS bytes, but they do
-    // NOT change `event_digest`: it MUST always equal the canonical Event
-    // digest. (The negative vector `reject_signature_event_digest_mismatch`
-    // carries `domain` yet still expects rejection on digest mismatch — so the
-    // comparison is unconditional.) Real JWS signature verification (Ed25519
-    // signing-key check) happens at proof-verify time and is out of scope for
-    // the envelope-shape validator.
-    let computed_canonical = canonical_event_payload_digest(event)?;
-    let zero_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-    let Some(proof) = event.get("producer_proof").and_then(Value::as_object) else {
+    // The Event ID carries the digest. Only the raw Ed25519 signature and
+    // binding metadata belong in this synthetic device proof.
+    let digest = arkret_wire::Hash::new(canonical_event_payload_digest(event)?)?;
+    let expected = arkret_wire::EventId::from_event_digest(&digest)?;
+    if value_field_str(event, "event_id")? != expected.as_str() {
         return Ok(EventEnvelopeDecision::reject(
             "signature_invalid",
-            "producer_proof missing",
-        ));
-    };
-    let proof_hash = proof.get("event_digest").and_then(Value::as_str);
-    let Some(proof_hash) = proof_hash else {
-        return Ok(EventEnvelopeDecision::reject(
-            "signature_invalid",
-            "producer_proof.event_digest missing",
-        ));
-    };
-    if !looks_like_sha256_digest(proof_hash) {
-        return Ok(EventEnvelopeDecision::reject(
-            "signature_invalid",
-            "producer_proof.event_digest must be sha256:<hex>",
+            "event_id does not match canonical Event bytes",
         ));
     }
-    // Sentinel zero-hash always rejects — used by negative fixtures to
-    // simulate tamper / mismatch without exercising real JWS crypto.
-    if proof_hash == zero_digest {
+    let proof =
+        serde_json::from_value::<arkret_wire::ProducerEventProof>(event["producer_proof"].clone());
+    if !proof.is_ok_and(|proof| proof.validate().is_ok() && proof.ed25519_signature().is_ok()) {
         return Ok(EventEnvelopeDecision::reject(
             "signature_invalid",
-            "producer_proof.event_digest is the zero sentinel — tampered envelope",
-        ));
-    }
-    if proof_hash != computed_canonical.as_str() {
-        return Ok(EventEnvelopeDecision::reject(
-            "signature_invalid",
-            "producer_proof.event_digest does not match canonical Event bytes without producer_proof",
+            "invalid device producer proof",
         ));
     }
 
@@ -531,7 +504,6 @@ fn sample_envelope_event(kind: &str, created_at: &str, content: Value) -> Value 
     let mut event = json!({
         "event_id": "ak:event:AbmZo_Q7CHRfJYVqari3NAaEZm6tfSbZppTL7IsJJ7Gl",
         "kind": kind,
-        "realm_id": "ak:realm:AXvhSdy6b-PYcJNuFcYsp-gKHjg-PECuUtuV08YJYwhK",
         "scope_ref": {"kind": "realm", "realm_id": "ak:realm:AXvhSdy6b-PYcJNuFcYsp-gKHjg-PECuUtuV08YJYwhK"},
         "actor_id": {"kind":"account", "account_id":{"principal_id":"ak:did_core:web:alice.example", "station_id":"ak:did_core:web:principal.example"}},
         "created_at": created_at,
@@ -541,22 +513,25 @@ fn sample_envelope_event(kind: &str, created_at: &str, content: Value) -> Value 
             "critical": false
         }],
         "payload": content,
-        // Synthetic placeholder proof. `event_digest` is filled below with the
-        // real canonical Event digest so the envelope-shape validator's
-        // `event_digest == canonical(event_without_producer_proof_unsigned)` check
-        // passes. Real Ed25519 verify happens elsewhere.
         "producer_proof": {
-            "kind": "detached_jws",
             "verification_method": "did:web:alice.example#k1",
-            "event_digest": "",
             "created_at": created_at,
-            "domain": "arkret-event-v1",
-            "jws": "eyJhbGciOiJFZDI1NTE5In0..synthetic_placeholder_signature_bytes"
+            "domain": "arkret-event-v1"
         }
     });
-    let digest =
-        canonical_event_payload_digest(&event).expect("synthetic event is canonicalizable");
-    event["producer_proof"]["event_digest"] = Value::String(digest);
+    let digest = arkret_wire::Hash::new(
+        canonical_event_payload_digest(&event).expect("synthetic event is canonicalizable"),
+    )
+    .unwrap();
+    event["event_id"] = json!(arkret_wire::EventId::from_event_digest(&digest).unwrap());
+    let proof: arkret_wire::ProducerEventProof =
+        serde_json::from_value(event["producer_proof"].clone()).unwrap();
+    let actor = serde_json::from_value(event["actor_id"].clone()).unwrap();
+    let binding = proof.canonical_binding_bytes(&digest, &actor).unwrap();
+    use ed25519_dalek::Signer as _;
+    let signature = ed25519_dalek::SigningKey::from_bytes(&[7; 32]).sign(&binding);
+    event["producer_proof"]["signature"] =
+        json!(arkret_canonical::base64url_encode(signature.to_bytes()));
     event
 }
 

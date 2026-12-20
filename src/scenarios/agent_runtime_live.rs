@@ -2724,7 +2724,7 @@ async fn run_agent_keypackage_journey(terminal: bool) -> Result<()> {
         .producer_proof
         .as_ref()
         .context("accepted reply producer proof")?;
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &arkret_signatures::EventProofBuilder::new().envelope_bytes(&accepted.event)?,
         &accepted.event.actor_id,

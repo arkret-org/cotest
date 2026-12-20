@@ -909,7 +909,7 @@ pub(super) fn verify_producer_proof(event: &Event, key: &DidKey) -> Result<()> {
         .strip_prefix("did:key:")
         .context("device key is not did:key")?;
     let envelope = EventProofBuilder::new().envelope_bytes(event)?;
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &envelope,
         &event.actor_id,

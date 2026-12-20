@@ -349,16 +349,12 @@ pub async fn run_agent_controller_lifecycle_boundary() -> Result<()> {
     .await?;
     let mut changed: serde_json::Value = serde_json::from_slice(&pause_request.0)?;
     let proof = changed
-        .pointer_mut("/event/producer_proof/jws")
-        .context("original controller proof")?;
-    let mut bytes = proof.as_str().context("original JWS")?.as_bytes().to_vec();
-    let position = bytes
-        .iter()
-        .rposition(|byte| *byte == b'.')
-        .context("JWS signature")?
-        + 1;
-    bytes[position] = if bytes[position] == b'A' { b'B' } else { b'A' };
-    *proof = json!(String::from_utf8(bytes)?);
+        .pointer_mut("/event/producer_proof/signature")
+        .context("original controller signature")?;
+    let mut bytes =
+        arkret_canonical::base64url_decode(proof.as_str().context("controller signature")?)?;
+    *bytes.first_mut().context("empty controller signature")? ^= 1;
+    *proof = json!(arkret_canonical::base64url_encode(bytes));
     let before = acceptance_rows_with_agent_stores(&database.connect_url, true).await?;
     let response = controller
         .post("/_arkret/self/events")

@@ -414,7 +414,7 @@ fn realm_review_resign_service_original(context: &RealmReviewFixture, mut event:
         .envelope_bytes(&event)
         .unwrap();
     let key = applet_service_signing_key(&context.package.webhook_signature_policy.key_ref);
-    arkret_signatures::verify_ed25519_detached_jws_proof_with_digest_suite(
+    arkret_signatures::verify_ed25519_event_proof_with_digest_suite(
         proof,
         &bytes,
         &event.actor_id,

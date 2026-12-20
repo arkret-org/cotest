@@ -111,7 +111,6 @@ fn completion_vector() -> Result<CompletionVector> {
                 .to_bytes(),
         ))
         .map_err(anyhow::Error::msg)?;
-    request.canonical_request_digest = request.expected_canonical_request_digest()?;
     Ok(CompletionVector {
         handoff,
         request,
@@ -229,7 +228,6 @@ fn validate_exact_replay(vector: &CompletionVector) -> Result<()> {
     let mut changed = vector.request.clone();
     changed.accepted_device_possession_proof.request_id =
         "ak:request:019ba000-0000-7000-8000-000000000099".parse()?;
-    changed.canonical_request_digest = changed.expected_canonical_request_digest()?;
     ensure!(
         changed.operation_identity(issuer)? == key,
         "caller request id created another business issuance"
@@ -260,11 +258,6 @@ fn validate_exact_replay(vector: &CompletionVector) -> Result<()> {
             .is_err(),
         "exact body substituted authenticated holder"
     );
-    Ok(())
-}
-
-fn changed_request(vector: &mut CompletionVector) -> Result<()> {
-    vector.request.canonical_request_digest = vector.request.expected_canonical_request_digest()?;
     Ok(())
 }
 
@@ -329,8 +322,7 @@ fn validate_mutation_matrix(vector: &CompletionVector) -> Result<()> {
     next.request.accepted_device_possession_proof.expires_at =
         next.request.accepted_device_possession_proof.issued_at;
     cases.push(("PoP validity window", next));
-    for (name, mut mutation) in cases {
-        changed_request(&mut mutation)?;
+    for (name, mutation) in cases {
         ensure!(
             validate_completion_vector(&mutation).is_err(),
             "completion accepted mutated {name}"

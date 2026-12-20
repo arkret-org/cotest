@@ -165,8 +165,7 @@ fn execute_case(case: &Value, fixture: &Value) -> Result<usize> {
     let public: [u8; 32] = bytes(&case["producer"]["signature_key_base64url"])?
         .try_into()
         .map_err(|_| anyhow::anyhow!("producer key width"))?;
-    let jws = proof.effective_detached_jws()?;
-    let signature = jws.split_once("..").context("detached producer JWS")?.1;
+    let signature = proof.ed25519_signature()?;
     VerifyingKey::from_bytes(&public)?.verify_strict(
         &binding,
         &Signature::from_slice(&base64url_decode(signature)?)?,

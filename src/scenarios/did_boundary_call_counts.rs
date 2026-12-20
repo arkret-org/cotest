@@ -107,39 +107,20 @@ async fn seeded_actor(server: &ArkretServer, actor: &str, device: &str) -> Resul
     server.standard_client(actor, device).await
 }
 
-/// Flip one character of `producer_proof.jws`'s signature segment, leaving every
-/// other byte — including `event_digest` and `verification_method` — intact.
-///
-/// The Event therefore stays structurally valid and correctly authorized; the
-/// only thing wrong with it is the signature, which is precisely the property
-/// under test.
-fn corrupt_detached_jws(event: &mut arkret_wire::Event) -> Result<()> {
-    let jws = event
+/// Change only the raw Ed25519 signature, preserving the original Event identity.
+fn corrupt_event_signature(event: &mut arkret_wire::Event) -> Result<()> {
+    let proof = event
         .producer_proof
-        .as_ref()
-        .context("authored Event carries no producer_proof")?
-        .effective_detached_jws()?;
-    let (header, signature) = jws
-        .rsplit_once('.')
-        .context("producer_proof.jws is not a detached JWS")?;
-    let mut bytes = URL_SAFE_NO_PAD
-        .decode(signature)
-        .context("producer_proof.jws signature is not canonical base64url")?;
-    let first = bytes
-        .first_mut()
-        .context("producer_proof.jws has an empty signature segment")?;
+        .as_mut()
+        .context("authored Event carries no producer_proof")?;
+    let mut bytes = URL_SAFE_NO_PAD.decode(proof.ed25519_signature()?)?;
+    let first = bytes.first_mut().context("empty Event signature")?;
     // Mutate a real signature bit, then re-encode canonically. Ed25519's
     // 64-byte signature encodes to 86 base64url characters, so replacing its
     // final character can accidentally alter padding bits and be rejected by
     // the structural decoder before signature verification.
     *first ^= 1;
-    let corrupted = URL_SAFE_NO_PAD.encode(bytes);
-    let proof = event
-        .producer_proof
-        .as_mut()
-        .context("authored Event carries no producer_proof")?;
-    proof.signature = None;
-    proof.jws = Some(format!("{header}.{corrupted}"));
+    proof.signature = Some(URL_SAFE_NO_PAD.encode(bytes));
     Ok(())
 }
 
@@ -204,7 +185,7 @@ pub async fn two_ordinary_events_under_one_key_epoch_run() -> Result<()> {
 /// A zero `authority_network_call_count` is only meaningful if the signature
 /// still has to be right. The Event here is authored exactly the way an
 /// accepted one is — same actor, same device key epoch, same authority ref, so
-/// it clears every gate ahead of the verifier — and only then is its `jws`
+/// it clears every gate ahead of the verifier — and only then is its `signature`
 /// corrupted. That is what makes the rejection attributable to signature
 /// verification rather than to authorization: an Event that is merely
 /// unauthorized is turned away *before* the DID boundary and would prove
@@ -239,7 +220,7 @@ pub async fn a_reused_binding_still_rejects_a_bad_signature_run() -> Result<()> 
             crate::harness::message_create_text_payload(&strand_id, "corrupted signature")?,
         )
         .await?;
-    corrupt_detached_jws(&mut forged)?;
+    corrupt_event_signature(&mut forged)?;
 
     let ((status, body), delta) = metrics
         .measure_did_boundary(None, || async {
@@ -256,7 +237,7 @@ pub async fn a_reused_binding_still_rejects_a_bad_signature_run() -> Result<()> 
 
     if status.is_success() {
         bail!(
-            "an Event whose detached JWS was corrupted was accepted (HTTP {status}): {body} \
+            "an Event whose Ed25519 signature was corrupted was accepted (HTTP {status}): {body} \
              — binding reuse must not weaken verification"
         );
     }
@@ -286,7 +267,7 @@ pub async fn a_reused_binding_still_rejects_a_bad_signature_run() -> Result<()> 
 /// DID-P1-C02 row 8 — an issuer the server has never admitted fails closed, and
 /// the server does not go looking for a reason to trust it.
 ///
-/// The Event is internally self-consistent: its detached JWS verifies against
+/// The Event is internally self-consistent: its Ed25519 signature verifies against
 /// the DID URL it names, and the DID's `did:key`-style development seed makes
 /// the signature genuinely checkable. The only thing missing is any local basis
 /// for admitting that issuer.

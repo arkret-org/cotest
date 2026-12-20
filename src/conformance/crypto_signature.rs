@@ -66,10 +66,10 @@ fn verify_detached_jws(jws: &str, signing_input: &str, jwk: &Value) -> Result<Ve
     let alg = header["alg"].as_str().unwrap_or_default();
     let registered = registered_jose_algorithms()?;
     let Some((_, status, kty)) = registered.iter().find(|(name, ..)| name == alg) else {
-        return Ok(Verdict::Rejected("unsupported_signature_alg"));
+        return Ok(Verdict::Rejected("unsupported_signature_algorithm"));
     };
     if status != "active" {
-        return Ok(Verdict::Rejected("unsupported_signature_alg"));
+        return Ok(Verdict::Rejected("unsupported_signature_algorithm"));
     }
     // The declared alg must match the resolved key type; a verifier never
     // substitutes another key.
@@ -149,18 +149,35 @@ fn check_binding(vector: &Value, name: &str) -> Result<String> {
     Ok(payload_b64)
 }
 
-/// The published proof must be the closed SDK `ProducerEventProof`, whose own
-/// binding transcript equals the fixture binding byte for byte. A member the
-/// closed proof does not define (for example the retired
-/// `signer_resolution_evidence_ref`) fails here rather than being signed over.
+/// Detached-object KATs carry the digest separately and may repeat the JWS
+/// signature segment. Only their binding metadata is shared with an Event.
 fn check_sdk_producer_proof(
     proof: &Value,
     binding: &Value,
     canonical: &str,
     name: &str,
 ) -> Result<()> {
-    let typed: ProducerEventProof = serde_json::from_value(proof.clone())
-        .with_context(|| format!("{name}: proof is not the closed SDK producer proof"))?;
+    let mut metadata = proof.clone();
+    let fields = metadata
+        .as_object_mut()
+        .context("detached KAT proof must be an object")?;
+    ensure!(
+        fields.remove("event_digest").as_ref() == Some(&binding["event_digest"]),
+        "{name}: detached KAT digest changed"
+    );
+    let jws = fields.remove("jws").context("detached KAT JWS missing")?;
+    if let Some(segment) = fields.remove("signature") {
+        ensure!(
+            segment
+                .as_str()
+                .is_some_and(
+                    |value| jws.as_str().and_then(|jws| jws.rsplit('.').next()) == Some(value)
+                ),
+            "{name}: detached KAT signature segment differs"
+        );
+    }
+    let typed: ProducerEventProof = serde_json::from_value(metadata)
+        .with_context(|| format!("{name}: unknown Event binding metadata"))?;
     let actor: ActorId = serde_json::from_value(binding["actor_id"].clone())
         .with_context(|| format!("{name}: binding actor_id is not an SDK ActorId"))?;
     let event_digest: arkret_wire::Hash =
@@ -200,7 +217,7 @@ fn run_positive_vector(vector: &Value) -> Result<()> {
             status.as_deref() == Some("reserved")
                 && vector["expected"]["production_admission"]
                     .as_str()
-                    .is_some_and(|value| value.starts_with("unsupported_signature_alg")),
+                    .is_some_and(|value| value.starts_with("unsupported_signature_algorithm")),
             "{name}: ML-DSA-65 must stay reserved and unsupported in current-v1 admission"
         );
         return Ok(());

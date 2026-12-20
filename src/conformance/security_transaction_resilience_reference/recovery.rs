@@ -88,43 +88,34 @@ fn verify_receipt(receipt: &Value, source: &Value) -> Result<(), String> {
         let event = &slot["event"];
         let proof = &event["producer_proof"];
         let preimage = unsigned(event, &["event_id", "producer_proof"])?;
+        let event_digest = digest(&preimage)?;
         check(
-            proof["kind"] == "detached_jws"
-                && event["event_id"] == address("ak:event:", &preimage)?
-                && proof["event_digest"] == digest(&preimage)?
+            proof.as_object().is_some_and(|fields| {
+                fields.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "verification_method" | "created_at" | "domain" | "audience" | "signature"
+                    )
+                })
+            }) && event["event_id"] == address("ak:event:", &preimage)?
                 && proof["verification_method"] == source["candidate_method"]
+                && proof["created_at"] == event["created_at"]
                 && event["actor_id"]["account_id"] == receipt["account_id"],
             "Event address, signer or Account changed",
         )?;
-        let mut binding = json!({"context":"ak.event_proof.v1","event_digest":proof["event_digest"],"actor_id":event["actor_id"],"verification_method":proof["verification_method"],"created_at":proof["created_at"]});
+        let mut binding = json!({"context":"ak.event_proof.v1","event_digest":event_digest,"actor_id":event["actor_id"],"verification_method":proof["verification_method"],"created_at":text(proof,"created_at")?});
         for field in ["domain", "audience"] {
             if let Some(value) = proof.get(field) {
                 binding[field] = value.clone();
             }
         }
-        let parts: Vec<_> = text(proof, "jws")?.split('.').collect();
-        check(
-            parts.len() == 3 && parts[1].is_empty(),
-            "Event proof is not detached JWS",
-        )?;
-        let header: Value = serde_json::from_slice(
-            &URL_SAFE_NO_PAD
-                .decode(parts[0])
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        check(
-            header == json!({"alg":"Ed25519"}),
-            "unregistered Event proof header",
-        )?;
-        signature(
-            &key,
-            format!("{}.{}", parts[0], URL_SAFE_NO_PAD.encode(bytes(&binding)?)).as_bytes(),
-            parts[2],
-        )?;
+        signature(&key, &bytes(&binding)?, text(proof, "signature")?)?;
     }
     let payload = &slots[1]["event"]["payload"];
-    let mut possession = unsigned(payload, &["device_signature"])?;
+    let mut possession = unsigned(
+        payload,
+        &["device_signature", "account_generation_certificate"],
+    )?;
     possession["account_id"] = receipt["account_id"].clone();
     for field in ["expires_at", "scopes"] {
         if possession.get(field).is_none() {
@@ -202,14 +193,20 @@ fn verify_closure(kat: &Value, receipt: &Value) -> Result<(), String> {
         )?;
         let proof = &commit["signature"];
         check(
-            proof["context"] == "ak.stream_commit_signature.v1"
-                && proof["signature_algorithm"] == "Ed25519"
+            proof.as_object().is_some_and(|fields| fields.len() == 3)
                 && proof["verification_method"] == "did:web:station.example#service-1"
-                && proof["signed_digest"] == digest(&unsigned(commit, &["signature"])?)?,
+                && proof["created_at"] == commit["committed_at"],
             "Commit signature binding changed",
         )?;
+        let binding = json!({
+            "context": "ak.stream_commit_signature.v1",
+            "signature_algorithm": "Ed25519",
+            "verification_method": proof["verification_method"],
+            "signed_digest": digest(&unsigned(commit, &["commit_id", "signature"])?)?,
+            "created_at": proof["created_at"],
+        });
         let mut transcript = b"ak.stream_commit_signature.v1\n".to_vec();
-        transcript.extend(bytes(&unsigned(proof, &["signature"])?)?);
+        transcript.extend(bytes(&binding)?);
         signature(station.as_bytes(), &transcript, text(proof, "signature")?)?;
     }
     check(
@@ -387,11 +384,11 @@ impl Ledger {
                 && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?).as_millis() > 0
                 && (instant(&proof["expires_at"])? - instant(&proof["issued_at"])?).as_millis()
                     <= 300_000
-                && request["canonical_request_digest"]
-                    == digest(&unsigned(request, &["canonical_request_digest"])?)?
+                && request.as_object().is_some_and(|body| body.len() == 4)
+                && request.get("canonical_request_digest").is_none()
                 && proof["session_intent_digest"]
                     == digest(
-                        &json!({"receipt_digest":digest(r)?,"initial_session":request["initial_session"]}),
+                        &json!({"transaction_id":request["transaction_id"],"receipt_digest":digest(r)?,"initial_session":request["initial_session"]}),
                     )?,
             "fresh completion PoP or intent changed",
         )?;
@@ -676,11 +673,9 @@ pub(super) fn cases(kat: &Value, cases: &[Value]) -> Result<Vec<ReferenceProject
                         current["holder_jkt"].clone();
                     request["accepted_device_possession_proof"]["session_intent_digest"] = json!(
                         digest(
-                            &json!({"receipt_digest":digest(&r)?,"initial_session":request["initial_session"]})
+                            &json!({"transaction_id":request["transaction_id"],"receipt_digest":digest(&r)?,"initial_session":request["initial_session"]})
                         )?
                     );
-                    request["canonical_request_digest"] =
-                        json!(digest(&unsigned(&request, &["canonical_request_digest"])?)?);
                     check(
                         ledger.complete(&request, &current, kat).is_err()
                             && ledger.issued.is_none(),
@@ -769,8 +764,8 @@ mod tests {
         let fixture = fixture();
         let kat = &fixture["single_submit_recovery_kat"];
         let mut receipt = kat["receipt"].clone();
-        receipt["recovery_unit"]["events"][0]["event"]["producer_proof"]["jws"] =
-            json!(format!("eyJhbGciOiJFZDI1NTE5In0..{}", "A".repeat(86)));
+        receipt["recovery_unit"]["events"][0]["event"]["producer_proof"]["signature"] =
+            json!(URL_SAFE_NO_PAD.encode([0u8; 64]));
         resign_receipt(&mut receipt);
         assert!(verify_receipt(&receipt, &kat["qualified_inputs"]).is_err());
         let mut ledger = Ledger::default();
