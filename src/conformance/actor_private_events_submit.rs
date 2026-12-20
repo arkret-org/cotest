@@ -228,7 +228,7 @@ fn verify_schema_cases(fixture: &Value) -> Result<BTreeMap<String, Value>> {
         "schema_validation_cases",
     )?;
     let mut instances = BTreeMap::<String, Value>::new();
-    for case in cases {
+    for case in super::schema_validation_fixture::dependency_order(cases)? {
         let name = required_str(case, "name")?;
         let schema_ref = required_str(case, "schema_ref")?;
         let expect_valid = case
@@ -240,7 +240,7 @@ fn verify_schema_cases(fixture: &Value) -> Result<BTreeMap<String, Value>> {
             None => {
                 let base = instances
                     .get(required_str(case, "instance_from")?)
-                    .with_context(|| format!("{name}: instance_from names no earlier case"))?;
+                    .with_context(|| format!("{name}: instance_from names no resolved case"))?;
                 apply_mutations(base, required_field(case, "mutations")?)?
             }
         };

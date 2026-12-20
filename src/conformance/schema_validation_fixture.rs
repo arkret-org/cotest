@@ -67,6 +67,21 @@ const SCHEMA_VALIDATION_FIXTURE_FILES: &[(&str, &str, Option<&str>)] = &[
     ),
     (KEY_BACKUP_FIXTURE, "json_schema_validation_cases", None),
     (
+        "current-signer-contact-endpoint-fixture.json",
+        "json_schema_validation_cases",
+        None,
+    ),
+    (
+        "exact-current-state-read-fixture.json",
+        "json_schema_validation_cases",
+        None,
+    ),
+    (
+        "sidecar-view-state-schema-fixture.json",
+        "json_schema_validation_cases",
+        None,
+    ),
+    (
         REALM_ORGANIZATION_FIXTURE,
         "json_schema_and_semantic_cases",
         None,
@@ -341,6 +356,45 @@ fn run_key_transparency_semantic_cases(
     Ok(())
 }
 
+/// Resolve only explicit dependencies. Fixture order carries no execution meaning.
+pub(super) fn dependency_order(cases: &[Value]) -> Result<Vec<&Value>> {
+    let mut pending = std::collections::BTreeMap::new();
+    for case in cases {
+        let name = case["name"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("missing schema case identity")?;
+        if pending.insert(name, case).is_some() {
+            bail!("duplicate schema case {name}");
+        }
+    }
+    let mut ready = std::collections::BTreeSet::new();
+    let mut ordered = Vec::with_capacity(cases.len());
+    while !pending.is_empty() {
+        let count = pending.len();
+        pending.retain(|&name, case| {
+            if case.get("instance").is_some()
+                || case["instance_from"]
+                    .as_str()
+                    .is_some_and(|base| ready.contains(base))
+            {
+                ready.insert(name);
+                ordered.push(*case);
+                false
+            } else {
+                true
+            }
+        });
+        if pending.len() == count {
+            bail!(
+                "missing or cyclic schema dependencies: {:?}",
+                pending.keys()
+            );
+        }
+    }
+    Ok(ordered)
+}
+
 pub(crate) fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> {
     let cases = fixture
         .get_mut("schema_validation_cases")
@@ -348,6 +402,7 @@ pub(crate) fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> 
         .ok_or_else(|| anyhow!("schema-validation fixture missing schema_validation_cases[]"))?;
     let mut named_instances = HashMap::<String, Value>::new();
 
+    *cases = dependency_order(cases)?.into_iter().cloned().collect();
     for case in cases {
         let case_object = case
             .as_object_mut()
@@ -365,7 +420,7 @@ pub(crate) fn resolve_derived_case_instances(fixture: &mut Value) -> Result<()> 
                 .and_then(Value::as_str)
                 .ok_or_else(|| anyhow!("{name} missing instance or instance_from"))?;
             let mut instance = named_instances.get(source_name).cloned().ok_or_else(|| {
-                anyhow!("{name}.instance_from must name an earlier case: {source_name}")
+                anyhow!("{name}.instance_from must name a resolved case: {source_name}")
             })?;
             let mutations = case_object
                 .get("mutations")
@@ -898,5 +953,40 @@ mod tests {
     fn spec_fixture_runs() {
         run_schema_validation_fixture_suite()
             .expect("schema-validation-fixture cases should all match expectations");
+    }
+}
+
+#[cfg(test)]
+mod schema_preflight {
+    use super::*;
+
+    #[test]
+    fn named_preflight_schema_dependency_order() -> Result<()> {
+        let mut rows =
+            json!([{"name":"derived","instance_from":"base"}, {"name":"base","instance":{}}]);
+        let cases = rows.as_array_mut().unwrap();
+        assert_eq!(dependency_order(cases)?[0]["name"], "base");
+        cases.reverse();
+        assert_eq!(dependency_order(cases)?[0]["name"], "base");
+        cases[0] = json!({"name":"base","instance_from":"derived"});
+        assert!(dependency_order(cases).is_err());
+        cases.pop();
+        assert!(dependency_order(cases).is_err());
+        cases.push(cases[0].clone());
+        assert!(dependency_order(cases).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_schema_only_fixtures() -> Result<()> {
+        let mut count = 0;
+        for &(file, kind, entry) in SCHEMA_VALIDATION_FIXTURE_FILES {
+            if kind == "json_schema_validation_cases" {
+                run_schema_validation_fixture_file(file, kind, entry)?;
+                count += 1;
+            }
+        }
+        assert_eq!(count, 5);
+        Ok(())
     }
 }

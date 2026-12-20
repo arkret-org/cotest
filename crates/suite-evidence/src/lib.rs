@@ -1,9 +1,41 @@
 //! Closed decision-point evidence derived from canonical fixtures and actual executions.
 
+pub mod ledger;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
+
+/// Object steps use JSON Pointer escaping. Array steps must identify exactly one row.
+pub fn resolve_evidence<'a>(fixture: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut node = fixture;
+    for raw in path.strip_prefix('/')?.split('/') {
+        let token = raw.replace("~1", "/").replace("~0", "~");
+        node = if let Some(rows) = node.as_array() {
+            let (field, value) = token.strip_prefix('@')?.split_once('=')?;
+            if value.is_empty()
+                || !matches!(
+                    field,
+                    "case_id" | "variant_id" | "name" | "vector_id" | "action" | "case"
+                )
+            {
+                return None;
+            }
+            let mut matching = rows
+                .iter()
+                .filter(|row| row.get(field).and_then(Value::as_str) == Some(value));
+            let found = matching.next()?;
+            if matching.next().is_some() {
+                return None;
+            }
+            found
+        } else {
+            node.as_object()?.get(&token)?
+        };
+    }
+    Some(node)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct CaseRef {
@@ -137,6 +169,79 @@ pub fn audit_decision_points(
         carriers.keys().all(|id| declared_points.contains(id)),
         "fixture names a retired or unknown decision point"
     );
+    let mut security = BTreeMap::<String, BTreeSet<CaseRef>>::new();
+    for (fixture_ref, fixture) in fixtures {
+        let Some(entries) = fixture.get("security_evidence") else {
+            continue;
+        };
+        let entries = entries
+            .as_array()
+            .context("security_evidence must be an array")?;
+        ensure!(
+            !entries.is_empty(),
+            "{fixture_ref}: empty security evidence"
+        );
+        for entry in entries {
+            let clause = entry["clause_id"]
+                .as_str()
+                .context("missing security clause")?;
+            let vector = entry["vector_id"]
+                .as_str()
+                .context("missing security vector")?;
+            ensure!(
+                clause.starts_with("AK-NC-")
+                    && fixture["covers_vectors"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(|row| row == vector)),
+                "{fixture_ref}: invalid security binding {clause}/{vector}"
+            );
+            let points = entry["decision_points"]
+                .as_array()
+                .context("missing security decision points")?;
+            ensure!(!points.is_empty(), "{fixture_ref}: no security points");
+            let mut seen = BTreeSet::new();
+            for point in points {
+                let id = point["id"].as_str().context("missing security point id")?;
+                ensure!(
+                    seen.insert(id),
+                    "{fixture_ref}: repeated security decision {clause}/{id}"
+                );
+                let required = security.entry(format!("{clause}/{id}")).or_default();
+                let refs = point["evidence"]
+                    .as_array()
+                    .context("missing security evidence paths")?;
+                ensure!(!refs.is_empty(), "{fixture_ref}: empty evidence for {id}");
+                let mut paths = BTreeSet::new();
+                for item in refs {
+                    let path = item.as_str().context("invalid security evidence path")?;
+                    ensure!(
+                        paths.insert(path) && resolve_evidence(fixture, path).is_some(),
+                        "{fixture_ref}: duplicate or unresolved evidence {path} for {id}"
+                    );
+                    // Only a top-level executed case can credit its observations.
+                    // Keep section-only obligations explicit until a runner reports them.
+                    let case_id = path
+                        .strip_prefix("/cases/@")
+                        .and_then(|s| s.split('/').next())
+                        .and_then(|s| s.split_once('='))
+                        .map_or(path, |(_, value)| value);
+                    required.insert(CaseRef {
+                        fixture_ref: fixture_ref.clone(),
+                        case_id: case_id.to_owned(),
+                    });
+                }
+            }
+        }
+    }
+    for (decision_point, required) in security {
+        let missing_cases: Vec<_> = required.difference(executed).cloned().collect();
+        if !missing_cases.is_empty() {
+            gaps.push(DecisionPointGap {
+                decision_point,
+                missing_cases,
+            });
+        }
+    }
     gaps.sort_by(|a, b| a.decision_point.cmp(&b.decision_point));
     Ok(gaps)
 }
@@ -292,6 +397,19 @@ mod tests {
     }
 
     #[test]
+    fn security_selectors_reject_ambiguity_and_numeric_offsets() {
+        let mut fixture =
+            json!({"cases":[{"case_id":"x","expected":true},{"case_id":"y","expected":false}]});
+        let path = "/cases/@case_id=x/expected";
+        assert_eq!(resolve_evidence(&fixture, path), Some(&Value::Bool(true)));
+        fixture["cases"].as_array_mut().unwrap().reverse();
+        assert_eq!(resolve_evidence(&fixture, path), Some(&Value::Bool(true)));
+        assert!(resolve_evidence(&fixture, "/cases/0").is_none());
+        fixture["cases"][0]["case_id"] = json!("x");
+        assert!(resolve_evidence(&fixture, path).is_none());
+    }
+
+    #[test]
     fn canonical_contract_produces_explicit_gaps_without_executions() -> Result<()> {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../arkret/spec/v1/artifacts");
@@ -309,7 +427,23 @@ mod tests {
             }
         }
         let gaps = audit_decision_points(&profiles, &fixtures, &BTreeSet::new())?;
-        assert!(!gaps.is_empty());
+        assert!(
+            gaps.iter()
+                .any(|gap| gap.decision_point.starts_with("AK-NC-"))
+        );
+        assert!(
+            gaps.iter()
+                .any(|gap| gap.decision_point.starts_with("AK-SDK-"))
+        );
+        for fixture in fixtures.values_mut() {
+            if let Some(cases) = fixture.get_mut("cases").and_then(Value::as_array_mut) {
+                cases.reverse();
+            }
+        }
+        assert_eq!(
+            gaps,
+            audit_decision_points(&profiles, &fixtures, &BTreeSet::new())?
+        );
         assert!(gaps.iter().all(|gap| !gap.missing_cases.is_empty()));
         Ok(())
     }

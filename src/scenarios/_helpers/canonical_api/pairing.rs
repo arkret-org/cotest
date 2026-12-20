@@ -160,12 +160,6 @@ async fn prepare_pairing(fixture: &CanonicalApiFixture) -> Result<PreparedPairin
         .device_pairing_resolve(&serde_json::from_value(json!({"pairing_token":token}))?)
         .await?;
     let bootstrap = resolved.bootstrap().clone();
-    let gate = fixture
-        .server
-        .sdk_builder_for(fixture.endpoints.coauth_base_url.parse()?)?
-        .allow_insecure_localhost()
-        .auth(session_auth(fixture.client.session())?)
-        .build()?;
     let approval: AccountDevicePairRequestBody = serde_json::from_value(
         cotest_test_support::wire::device_pairing_approval(json!({
             "bootstrap":bootstrap,"target_proof":target,"candidate_pop":candidate_pop,

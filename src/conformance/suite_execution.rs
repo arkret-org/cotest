@@ -8,7 +8,8 @@
 use anyhow::{Result, bail};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CaseExecutionResult {
     pub case_id: String,
     pub assertions: usize,
@@ -79,7 +80,20 @@ impl SuiteExecutionResult {
             );
         }
         let mut ids = std::collections::BTreeSet::new();
-        for (index, (case, result)) in declared.iter().zip(&self.cases).enumerate() {
+        let mut executed = std::collections::BTreeSet::new();
+        for result in &self.cases {
+            if !executed.insert(result.case_id.as_str()) {
+                bail!("{} repeats execution {}", self.fixture, result.case_id);
+            }
+            if result.assertions == 0 {
+                bail!(
+                    "{} case {} returned no executed assertions",
+                    self.fixture,
+                    result.case_id
+                );
+            }
+        }
+        for (index, case) in declared.iter().enumerate() {
             let declared_id = case
                 .get("case_id")
                 .or_else(|| case.get("case"))
@@ -92,66 +106,65 @@ impl SuiteExecutionResult {
             if !ids.insert(declared_id) {
                 bail!("{} declares duplicate case id {declared_id}", self.fixture);
             }
-            if declared_id != result.case_id {
-                bail!(
-                    "{} cases[{index}] is {declared_id}, runner returned {}",
-                    self.entrypoint,
-                    result.case_id
-                );
-            }
-            if result.assertions == 0 {
-                bail!(
-                    "{} case {declared_id} returned no executed assertions",
-                    self.entrypoint
-                );
+            if !executed.contains(declared_id) {
+                bail!("{} has no execution for {declared_id}", self.fixture);
             }
         }
         Ok(())
     }
 }
 
-/// The fixture's cases paired with their variants, checked against the
-/// executed script: every case and variant name must match in order, so a
-/// renamed, added or dropped variant fails instead of being skipped.
+/// Resolve by identity, preserving the runner's stateful script order even
+/// when the published arrays are permuted.
 pub(crate) fn scripted_cases<'a>(
     fixture: &'a Value,
     script: &[(&str, &[&str])],
-) -> Result<Vec<(&'a str, &'a [Value])>> {
-    let cases = fixture
-        .get("cases")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow::anyhow!("fixture has no cases[]"))?;
-    if cases.len() != script.len() {
-        bail!(
-            "fixture carries {} cases, the runner executes {}",
-            cases.len(),
-            script.len()
-        );
-    }
-    let mut scripted = Vec::with_capacity(cases.len());
-    for (case, (case_name, variant_names)) in cases.iter().zip(script) {
-        let name = case
-            .get("name")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow::anyhow!("a fixture case has no name"))?;
-        if name != *case_name {
-            bail!("fixture case {name} is not the executed case {case_name}");
+) -> Result<Vec<(&'a str, Vec<&'a Value>)>> {
+    fn index<'a>(
+        rows: &'a Value,
+        field: &str,
+    ) -> Result<std::collections::BTreeMap<&'a str, &'a Value>> {
+        let mut result = std::collections::BTreeMap::new();
+        for row in rows
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("missing array for {field}"))?
+        {
+            let id = row[field]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing {field}"))?;
+            if result.insert(id, row).is_some() {
+                bail!("duplicate {field} {id}");
+            }
         }
-        let variants = case
-            .get("variants")
-            .and_then(Value::as_array)
-            .ok_or_else(|| anyhow::anyhow!("{name} has no variants[]"))?;
-        let declared = variants
-            .iter()
-            .map(|variant| variant.get("name").and_then(Value::as_str))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| anyhow::anyhow!("{name}: a variant has no name"))?;
-        if declared != *variant_names {
-            bail!("{name}: variants drifted from the executed script: {declared:?}");
-        }
-        scripted.push((name, variants.as_slice()));
+        Ok(result)
     }
-    Ok(scripted)
+    let mut cases = index(&fixture["cases"], "case_id")?;
+    let mut result = Vec::new();
+    for &(id, script_variants) in script {
+        let (name, case) = cases
+            .remove_entry(id)
+            .ok_or_else(|| anyhow::anyhow!("missing case {id}"))?;
+        let mut variants = index(&case["variants"], "variant_id")?;
+        let mut ordered = Vec::new();
+        for &variant in script_variants {
+            ordered.push(
+                variants
+                    .remove(variant)
+                    .ok_or_else(|| anyhow::anyhow!("missing {id}::{variant}"))?,
+            );
+        }
+        if !variants.is_empty() || ordered.is_empty() {
+            bail!(
+                "{id}: empty script or unexecuted variants {:?}",
+                variants.keys()
+            );
+        }
+        result.push((name, ordered));
+    }
+    if !cases.is_empty() {
+        bail!("unexecuted cases {:?}", cases.keys());
+    }
+    Ok(result)
 }
 
 /// The fixture's decision points are exactly `expected_ids`, each with a
@@ -191,8 +204,7 @@ pub(crate) fn verify_decision_point_evidence(fixture: &Value, expected_ids: &[&s
                     .ok_or_else(|| anyhow::anyhow!("{id}: {side} pointer is not a string"))?;
                 // A pointer names a variant, whose `expected.decision` is its
                 // evidence, or one decision inside a variant's expectation.
-                let decision = fixture
-                    .pointer(pointer)
+                let decision = cotest_suite_evidence::resolve_evidence(fixture, pointer)
                     .and_then(|node| node.get("expected").or(Some(node)))
                     .and_then(|expected| expected.get("decision"))
                     .and_then(Value::as_str)
@@ -217,6 +229,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn named_preflight_script_order_is_independent_of_array_order() -> Result<()> {
+        let mut fixture = json!({"cases": [
+            {"case_id":"finish","variants":[{"variant_id":"done"}]},
+            {"case_id":"start","variants":[{"variant_id":"retry"},{"variant_id":"fresh"}]}
+        ]});
+        let script: &[(&str, &[&str])] = &[("start", &["fresh", "retry"]), ("finish", &["done"])];
+        let ordered = scripted_cases(&fixture, script)?;
+        assert_eq!(ordered[0].0, "start");
+        assert_eq!(ordered[0].1[0]["variant_id"], "fresh");
+        fixture["cases"][1]["variants"][1]["variant_id"] = json!("retry");
+        assert!(scripted_cases(&fixture, script).is_err());
+        Ok(())
+    }
 
     #[test]
     fn duplicate_case_ids_cannot_claim_complete_execution() {

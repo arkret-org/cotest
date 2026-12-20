@@ -1393,7 +1393,9 @@ async fn expired_claim_recovery_matrix(
     let revoked_result: arkret_models_crypto::KeyPackagesRevokeResponseBody =
         serde_json::from_slice(&bytes)?;
     ensure!(
-        status == StatusCode::OK && revoked_result.revoked == unsigned_refs(&revoked),
+        status == StatusCode::OK
+            && revoked_result.failures.is_empty()
+            && revoked_result.revoked_keypackage_ids == unsigned_refs(&revoked),
         "real target revoke failed: {status} {}",
         String::from_utf8_lossy(&bytes)
     );

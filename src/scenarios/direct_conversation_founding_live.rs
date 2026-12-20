@@ -1843,7 +1843,7 @@ async fn run(
                 serde_json::from_slice(&answer)?;
             problem.validate()?;
             ensure!(
-                problem.details.missing_dependencies
+                problem.missing_dependencies
                     == vec![
                         DirectConversationFoundingMissingDependency::ContactRoundEvidence {
                             source_event_ref: heads[0].clone(),

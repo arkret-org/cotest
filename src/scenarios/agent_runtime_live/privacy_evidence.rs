@@ -14,10 +14,11 @@ fn sign_disclosure(
         .as_ref()
         .context("accepted controller")?;
     disclosure.proofs[0].created_at = disclosure.issued_at;
-    disclosure.proofs[0].jws = arkret_signatures::sign_ed25519_detached_jws(
-        &principal.device_signing_key,
-        &disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?,
-    )?;
+    use ed25519_dalek::Signer;
+    let transcript = disclosure.canonical_proof_binding_bytes(&disclosure.proofs[0])?;
+    disclosure.proofs[0].signature = arkret_canonical::base64url_encode(
+        principal.device_signing_key.sign(&transcript).to_bytes(),
+    );
     Ok(())
 }
 
@@ -282,7 +283,7 @@ pub async fn run_agent_requested_scope_privacy_production()
             arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosureProof {
                 verification_method: method.clone(),
                 created_at: issued_at,
-                jws: String::new(),
+                signature: String::new(),
             },
         ],
     };

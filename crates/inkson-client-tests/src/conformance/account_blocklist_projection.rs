@@ -2369,11 +2369,36 @@ fn verify_security_evidence_mapping(fixture: &Value) -> Result<()> {
     ensure!(required_str(evidence, "vector_id")? == VECTOR_ID_ACCOUNT_BLOCKLIST_PROJECTION);
     ensure!(required_str(evidence, "clause_id")? == "AK-NC-072");
     let expected: BTreeMap<&str, &[&str]> = BTreeMap::from([
-        ("whole_value_cas", &["/cases/0", "/cases/1", "/cases/2"][..]),
-        ("target_closure", &["/cases/3"][..]),
-        ("receive_before_filter", &["/cases/4", "/cases/6"][..]),
-        ("unblock_projection_rebuild", &["/cases/5"][..]),
-        ("non_enumerable_outcome", &["/cases/6", "/cases/7"][..]),
+        (
+            "whole_value_cas",
+            &[
+                "/cases/@name=whole_value_cas_rejects_a_stale_expected_revision",
+                "/cases/@name=whole_value_cas_rejects_a_stale_concurrent_write",
+                "/cases/@name=unregistered_blocklist_event_kind_is_not_an_authoring_surface",
+            ][..],
+        ),
+        (
+            "target_closure",
+            &["/cases/@name=target_closure_rejects_realm_and_organization_targets"][..],
+        ),
+        (
+            "receive_before_filter",
+            &[
+                "/cases/@name=shared_history_is_received_then_filtered_by_the_holder",
+                "/cases/@name=holder_side_request_filtering_stays_indistinguishable",
+            ][..],
+        ),
+        (
+            "unblock_projection_rebuild",
+            &["/cases/@name=unblock_rebuilds_the_projection_from_retained_material"][..],
+        ),
+        (
+            "non_enumerable_outcome",
+            &[
+                "/cases/@name=holder_side_request_filtering_stays_indistinguishable",
+                "/cases/@name=an_unsynced_device_treats_freshness_as_unknown",
+            ][..],
+        ),
     ]);
     let mut observed = BTreeSet::new();
     for point in value_array(
@@ -2399,7 +2424,11 @@ fn verify_security_evidence_mapping(fixture: &Value) -> Result<()> {
         );
         for pointer in expected_pointers.iter().copied() {
             ensure!(
-                fixture.pointer(pointer).is_some(),
+                pointer.strip_prefix("/cases/@name=").is_some_and(|name| {
+                    fixture["cases"].as_array().is_some_and(|rows| {
+                        rows.iter().filter(|row| row["name"] == name).count() == 1
+                    })
+                }),
                 "unresolved evidence pointer {pointer}"
             );
         }

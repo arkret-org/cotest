@@ -110,8 +110,8 @@ pub fn run_keypackage_recipient_claim_read_suite() -> Result<SuiteExecutionResul
     for (name, variants) in scripted_cases(&fixture, &EXECUTED_CASES)? {
         let mut station = Station::new(&world)?;
         let mut recipient = None;
-        for variant in variants {
-            let variant_name = required_str(variant, "name")?;
+        for &variant in &variants {
+            let variant_name = required_str(variant, "variant_id")?;
             let actual = match variant.get("operation").and_then(Value::as_str) {
                 Some("receive_welcome") => {
                     let recipient = match recipient.as_mut() {
@@ -1065,10 +1065,7 @@ fn accepted_commit(event: &Event, seed: u8) -> Result<StreamCommit> {
         "authority_ref": event.event_id,
         "committed_at": committed_at,
         "signature": {
-            "context": "ak.stream_commit_signature.v1",
-            "signature_algorithm": "Ed25519",
             "verification_method": "did:web:governance.example#authority",
-            "signed_digest": format!("sha256:{}", "4".repeat(64)),
             "created_at": committed_at,
             "signature": "A".repeat(86),
         },

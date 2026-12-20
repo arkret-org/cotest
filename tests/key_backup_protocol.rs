@@ -49,8 +49,9 @@ async fn key_backup_device_quorum_delete_removes_an_envelope() -> Result<()> {
 }
 
 #[tokio::test]
-async fn key_backup_recovery_unlock_delete_is_session_exact_and_zero_write() -> Result<()> {
-    cotest::scenarios::security_rotation_live::key_backup_recovery_unlock_delete_is_session_exact_and_zero_write().await
+async fn key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency()
+-> Result<()> {
+    cotest::scenarios::security_rotation_live::key_backup_recovery_unlock_delete_binds_online_proof_without_session_dependency().await
 }
 
 #[tokio::test]

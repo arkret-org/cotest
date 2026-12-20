@@ -65,11 +65,6 @@ pub(crate) async fn pair(deployment: &ActualAgentDeployment) -> Result<Member> {
     let key = identity.signing_key();
     let hpke =
         arkret_crypto::identity_root::derive_identity_recovery_key_material(&key.to_bytes(), 0)?;
-    let public = deployment
-        .station
-        .sdk_builder_for(deployment.station.base_url().clone())?
-        .allow_insecure_localhost()
-        .build()?;
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).context("native Device stage nonce")?;
     let authorization = provisioning::authorize_with_current_account(

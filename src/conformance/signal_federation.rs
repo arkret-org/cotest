@@ -117,16 +117,19 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
                 .iter()
                 .any(|vector| vector.as_str() == Some(VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN))
         });
-    let asserted = fixture
+    let authorization = fixture
         .get("cases")
         .and_then(Value::as_array)
         .and_then(|cases| {
             cases.iter().find(|case| {
-                case.get("vector_id").and_then(Value::as_str)
-                    == Some(VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN)
+                case.get("name").and_then(Value::as_str) == Some("device_authorization_domain")
+                    && case.get("vector_id").and_then(Value::as_str)
+                        == Some(VECTOR_ID_SIGNAL_DEVICE_AUTHORIZATION_DOMAIN)
             })
         })
-        .and_then(|case| case.get("assertions"))
+        .context("missing device authorization case")?;
+    let asserted = authorization
+        .get("assertions")
         .and_then(Value::as_array)
         .is_some_and(|assertions| !assertions.is_empty());
     if !covered || !asserted {
@@ -135,7 +138,21 @@ pub fn run_signal_device_authorization_domain_vector() -> Result<()> {
     let signal = envelope()?;
     signal.validate_structural()?;
     let accepted_actor = signal.sender_actor_id.clone();
-    if !device_authorization_gate(&signal, &accepted_actor, true, true, true, true, true) {
+    let flag = |name: &str| {
+        authorization["input"][name]
+            .as_bool()
+            .with_context(|| format!("missing {name}"))
+    };
+    let allowed = device_authorization_gate(
+        &signal,
+        &accepted_actor,
+        flag("current_active")?,
+        flag("directory_key_present")?,
+        flag("trust_anchor_present")?,
+        flag("scope_authorized_at_seal")?,
+        flag("signal_class_action_authorized")?,
+    );
+    if !allowed || authorization["expected"]["authorized"].as_bool() != Some(allowed) {
         bail!("a current active, fully anchored and scope-authorized device was rejected");
     }
     for denied in [

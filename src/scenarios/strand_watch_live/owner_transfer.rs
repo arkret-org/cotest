@@ -257,17 +257,17 @@ async fn witness(
         .iter()
         .find(|entry| entry.account_id == *successor_account)
         .map(|entry| &entry.generation_state);
-    ensure!(
-        row.is_usable_in_generation(generation),
-        "C returned a fenced or noncurrent Device generation"
-    );
-    // This independently fetched, method-native history verifies C's original
-    // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let bundle = answer
         .endpoint_auth_bundles
         .iter()
         .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
         .context("C's endpoint authority bundle")?;
+    ensure!(
+        row.is_usable_in_generation(bundle, generation),
+        "C returned a fenced or noncurrent Device generation"
+    );
+    // This independently fetched, method-native history verifies C's original
+    // core/signature; do not turn C's opaque row address into A's wrapper ref.
     let evidence = AccountDeviceSignerEvidence {
         endpoint_liveness_attestation: row.endpoint_liveness_attestation.clone(),
         service_resolution: c.sdk()?.open_service_resolution(c.service_id()).await?,
@@ -284,7 +284,8 @@ async fn witness(
     let projection = &recovered.projection;
     ensure!(
         attestation.expires_at > attestation.attested_at
-            && attestation.expires_at <= attestation.attested_at + jiff::SignedDuration::from_secs(30)
+            && attestation.expires_at
+                <= attestation.attested_at + jiff::SignedDuration::from_secs(30)
             && attestation.owner_transfer_acceptance_intent_digest
                 == Some(component.intent.digest()?),
         "C observation is not the finite exact intent"

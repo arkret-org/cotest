@@ -749,7 +749,7 @@ pub(crate) fn verify_security_evidence(
                 );
             }
             for pointer in &point.evidence {
-                if fixture.pointer(pointer).is_none() {
+                if cotest_suite_evidence::resolve_evidence(fixture, pointer).is_none() {
                     bail!(
                         "{file_name} decision point {} evidence pointer {pointer} does not resolve",
                         point.id

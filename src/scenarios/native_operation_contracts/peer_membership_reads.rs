@@ -150,10 +150,15 @@ pub(super) async fn exercise(
         .get(&bob.device)
         .context("actual selected device absent")?;
     row.validate_attestation_binding(&bob.account, &bob.device)?;
+    let bundle = response
+        .endpoint_auth_bundles
+        .iter()
+        .find(|entry| entry.endpoint_bundle_id == row.endpoint_bundle_id)
+        .context("missing endpoint authority bundle")?;
     let generation = &response.device_generations[0];
     ensure!(
         generation.account_id == bob.account
-            && row.is_usable_in_generation(Some(&generation.generation_state)),
+            && row.is_usable_in_generation(bundle, Some(&generation.generation_state)),
         "peer read changed the actual authorization generation"
     );
     Ok(

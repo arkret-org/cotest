@@ -204,7 +204,10 @@ async fn admit_member(
         &identity.export_private_state()?,
     )
     .await?;
-    let upload = identity.signed_key_packages_upload_request(&[package], target.method.as_str())?;
+    let upload = identity.signed_key_packages_upload_request(
+        std::slice::from_ref(&package),
+        target.method.as_str(),
+    )?;
     target
         .client
         .sdk()
@@ -350,9 +353,14 @@ async fn admit_member(
     {
         let device = Device::open(committer)?;
         ensure!(
-            client::accept(&committer.client.sdk(), &device.scope, "ak:realm:wrong", &delivery)
-                .await
-                .is_err(),
+            client::accept(
+                &committer.client.sdk(),
+                &device.scope,
+                "ak:realm:wrong",
+                &delivery
+            )
+            .await
+            .is_err(),
             "committer accepted timeout compensation for another Realm"
         );
     }

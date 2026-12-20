@@ -135,8 +135,8 @@ pub fn run_mls_cross_station_welcome_replication_suite() -> Result<SuiteExecutio
     let mut results = Vec::new();
     for (name, variants) in scripted_cases(&fixture, &EXECUTED_CASES)? {
         let mut member_y: Option<MemberStation> = None;
-        for variant in variants {
-            let variant_name = required_str(variant, "name")?;
+        for &variant in &variants {
+            let variant_name = required_str(variant, "variant_id")?;
             let actual = execute(&world, &mut member_y, variant)
                 .with_context(|| format!("{name}/{variant_name}"))?;
             let expected = required_field(variant, "expected")?;
@@ -179,10 +179,10 @@ fn verify_fixture_identity(fixture: &Value) -> Result<()> {
 /// `welcomes` member only on an `ak.mls.commit` item and never empty.
 fn verify_schema_cases(fixture: &Value) -> Result<()> {
     let mut instances = BTreeMap::<String, Value>::new();
-    for case in value_array(
+    for case in super::schema_validation_fixture::dependency_order(value_array(
         required_field(fixture, "schema_validation_cases")?,
         "schema_validation_cases",
-    )? {
+    )?)? {
         let name = required_str(case, "name")?;
         let schema_ref = required_str(case, "schema_ref")?;
         let expect_valid = case["expect_valid"]
@@ -481,10 +481,7 @@ impl World {
             "authority_ref": event.event_id,
             "committed_at": committed_at,
             "signature": {
-                "context": "ak.stream_commit_signature.v1",
-                "signature_algorithm": "Ed25519",
                 "verification_method": "did:web:governance-x.example#authority",
-                "signed_digest": format!("sha256:{}", "4".repeat(64)),
                 "created_at": committed_at,
                 "signature": "A".repeat(86),
             },

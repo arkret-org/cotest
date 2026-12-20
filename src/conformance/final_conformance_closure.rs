@@ -107,22 +107,22 @@ pub fn run_final_conformance_closure_suite() -> Result<SuiteExecutionResult> {
         VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST,
     )?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_APPLET_TRANSACTION_DELIVERY_AUTHENTICATION_RECORD_DIGEST.to_owned(),
+        case_id: "applet_transaction_delivery_authentication_record_digest".to_owned(),
         assertions: 8,
     });
     run_calendar_rsvp_occurrence_key_case(case(&fixture, VECTOR_ID_CALENDAR_RSVP_OCCURRENCE_KEY)?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_CALENDAR_RSVP_OCCURRENCE_KEY.to_owned(),
+        case_id: "calendar_rsvp_occurrence_key".to_owned(),
         assertions: 1,
     });
     run_federation_timing_bucket_case(case(&fixture, VECTOR_ID_FEDERATION_TIMING_BUCKET)?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_FEDERATION_TIMING_BUCKET.to_owned(),
+        case_id: "federation_timing_bucket".to_owned(),
         assertions: 1,
     });
     run_mls_key_access_revision_cases(&fixture)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_MLS_KEY_ACCESS_REVISION.to_owned(),
+        case_id: "mls_key_access_revision_key_access_only".to_owned(),
         assertions: 1,
     });
     run_mls_proposal_producer_binding_case(case(
@@ -130,7 +130,7 @@ pub fn run_final_conformance_closure_suite() -> Result<SuiteExecutionResult> {
         VECTOR_ID_MLS_PROPOSAL_PRODUCER_BINDING,
     )?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_MLS_PROPOSAL_PRODUCER_BINDING.to_owned(),
+        case_id: "mls_proposal_producer_binding".to_owned(),
         assertions: 1,
     });
     run_moderation_review_resolution_fold_case(case(
@@ -138,7 +138,7 @@ pub fn run_final_conformance_closure_suite() -> Result<SuiteExecutionResult> {
         VECTOR_ID_MODERATION_REVIEW_RESOLUTION_FOLD,
     )?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_MODERATION_REVIEW_RESOLUTION_FOLD.to_owned(),
+        case_id: "moderation_review_resolution_fold".to_owned(),
         assertions: 1,
     });
     run_relation_reference_projection_indistinguishable_case(case(
@@ -146,7 +146,7 @@ pub fn run_final_conformance_closure_suite() -> Result<SuiteExecutionResult> {
         VECTOR_ID_RELATION_REFERENCE_PROJECTION_INDISTINGUISHABLE,
     )?)?;
     results.push(CaseExecutionResult {
-        case_id: VECTOR_ID_RELATION_REFERENCE_PROJECTION_INDISTINGUISHABLE.to_owned(),
+        case_id: "relation_reference_projection_indistinguishable".to_owned(),
         assertions: 1,
     });
 
@@ -284,7 +284,10 @@ fn case<'a>(fixture: &'a FinalConformanceClosureFixture, vector_id: &str) -> Res
     fixture
         .cases
         .iter()
-        .find(|case| case.get("vector_id").and_then(Value::as_str) == Some(vector_id))
+        .find(|case| {
+            case.get("case_id").is_some()
+                && case.get("vector_id").and_then(Value::as_str) == Some(vector_id)
+        })
         .ok_or_else(|| anyhow!("final conformance closure fixture missing case {vector_id}"))
 }
 

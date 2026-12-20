@@ -93,7 +93,7 @@ const EXPIRY_SECURITY_CASE_KIND: &str = "last_resort_expiry_security";
 /// this case. It is not cotest: judging the captured GroupSecrets layer means
 /// re-implementing the decryption, and a second implementation of an evidence
 /// block is exactly what a shared fixture exists to avoid.
-const EXPIRY_SECURITY_EVIDENCE_RUNNER: &str = "python -m tools.test_residual_simplification";
+const EXPIRY_SECURITY_EVIDENCE_RUNNER: &str = "ak.suite.crypto.keypackage_lifecycle.v1";
 const X25519_PRIVATE_KEY_LEN: usize = 32;
 
 #[derive(Debug, Deserialize)]

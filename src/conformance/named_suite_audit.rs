@@ -98,22 +98,15 @@ pub fn missing_sync_production_cases(
 /// total number of unwired suites happened to stay constant.
 // Content-key KATs run in arkret-mls; complete authorized-checkpoint
 // remains owned by 0805. Terminal live scenarios execute below.
-const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 28] = [
-    "ak.suite.applet.managed_actor_authority.v1",
-    "ak.suite.applet.management_source.v1",
-    "ak.suite.applet.revoke_saga.v1",
+const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 20] = [
     "ak.suite.authority_commit_projection.result_consumption_roles.v1",
     "ak.suite.blob.content_key.v1",
-    "ak.suite.bridge.lightweight_ghost.v1",
     "ak.suite.call.force_mute_v1_boundary.v1",
     "ak.suite.current.cas_failure_read_boundary.v1",
     "ak.suite.direct_conversation.admission_producers.v1",
-    "ak.suite.direct_conversation.chat_topic_structure.v1",
-    "ak.suite.direct_conversation.signal_admission.v1",
     "ak.suite.encoding.content_bound_event_id.v1",
     "ak.suite.identity.independent_admission.v1",
     "ak.suite.media.backend_execution.v1",
-    "ak.suite.media.blob_ttl_and_quota.v1",
     "ak.suite.message.forwarded_content_block.v1",
     "ak.suite.message.poll_reducer.v1",
     "ak.suite.mls.roster_authority.v1",
@@ -126,7 +119,6 @@ const KNOWN_UNWIRED_ENTRYPOINTS: [&str; 28] = [
     "ak.suite.realm_actor.contract.v1",
     "ak.suite.signer_key.historical_commit_coordinate.v1",
     "ak.suite.space.rank_rebalance.v1",
-    "ak.suite.state.registered_atomic_units.v1",
 ];
 
 #[derive(Clone, Copy)]
@@ -178,7 +170,163 @@ const REVIEWED_APPLET_DEVICE_SCOPE_CASES: [&str; 15] = [
     "sidecar",
 ];
 
+const AGENT_EVIDENCE: &str = "ak.suite.agent.authority_evidence.v1";
+const AGENT_SECTIONS: &[&str] = &["/birth_anchor_cases", "/cases", "/negative_cases"];
+
+fn agent_evidence_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(AGENT_EVIDENCE, "agent-authority-evidence-fixture.json")
+}
+
+const EVENT_ACCEPTANCE: &str = "ak.suite.event.atomic_acceptance.v1";
+const EVENT_SECTIONS: &[&str] = &[
+    "/event_cases",
+    "/discussion_writes/cases",
+    "/read_cursor_merge",
+];
+
+fn event_acceptance_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(EVENT_ACCEPTANCE, "event-acceptance-fixture.json")
+}
+
+const MANAGED_ACTOR_AUTHORITY: &str = "ak.suite.applet.managed_actor_authority.v1";
+
+fn managed_actor_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(MANAGED_ACTOR_AUTHORITY, "applet-managed-actor-fixture.json")
+}
+
+const REVOKE_SAGA: &str = "ak.suite.applet.revoke_saga.v1";
+
+fn revoke_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(REVOKE_SAGA, "applet-revoke-saga-fixture.json")
+}
+
+const LIGHTWEIGHT_GHOST: &str = "ak.suite.bridge.lightweight_ghost.v1";
+
+fn lightweight_ghost_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(LIGHTWEIGHT_GHOST, "bridge-lightweight-ghost-fixture.json")
+}
+
+const BLOB_QUOTA: &str = "ak.suite.media.blob_ttl_and_quota.v1";
+
+fn blob_quota_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(BLOB_QUOTA, "blob-ttl-quota-fixture.json")
+}
+
+const DIRECT_STRUCTURE: &str = "ak.suite.direct_conversation.chat_topic_structure.v1";
+
+fn direct_structure_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(
+        DIRECT_STRUCTURE,
+        "direct-conversation-structure-fixture.json",
+    )
+}
+
+const DIRECT_SIGNAL: &str = "ak.suite.direct_conversation.signal_admission.v1";
+
+fn direct_signal_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(
+        DIRECT_SIGNAL,
+        "direct-conversation-signal-admission-fixture.json",
+    )
+}
+
+const ATOMIC_UNITS: &str = "ak.suite.state.registered_atomic_units.v1";
+const APPLET_MANAGEMENT: &str = "ak.suite.applet.management_source.v1";
+
+// The reference model supplies contract observations only. Registering this as
+// Runner::Cases keeps it out of production and live decision-point credit.
+fn applet_management_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(APPLET_MANAGEMENT, "applet-management-source-fixture.json")
+}
+
+fn atomic_units_contract() -> Result<SuiteExecutionResult> {
+    run_reference_contract(ATOMIC_UNITS, "registered-atomic-units-fixture.json")
+}
+
+fn run_reference_contract(
+    entrypoint: &'static str,
+    file: &'static str,
+) -> Result<SuiteExecutionResult> {
+    let artifacts = spec_artifacts_root();
+    let spec = artifacts
+        .ancestors()
+        .nth(3)
+        .ok_or_else(|| anyhow!("missing spec checkout"))?;
+    let python = std::env::var_os("COTEST_PYTHON_BIN").unwrap_or_else(|| "python".into());
+    let manifest: Value = serde_json::from_slice(&fs::read(
+        spec.join("tools/data/release-tool-manifest.json"),
+    )?)?;
+    let checker = manifest["fixture_checkers"][file]
+        .as_str()
+        .ok_or_else(|| anyhow!("{file}: missing reference checker"))?;
+    let path = checker
+        .strip_suffix(".py")
+        .filter(|path| {
+            path.starts_with("tools/")
+                && path.split('/').all(|part| {
+                    !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
+        })
+        .ok_or_else(|| anyhow!("{file}: invalid checker module"))?;
+    let module = path.replace('/', ".");
+    let output = std::process::Command::new(python)
+        .args(["-B", "-m", &module, "--case-results"])
+        .current_dir(spec)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "{file} contract: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cases: Vec<super::CaseExecutionResult> = serde_json::from_slice(&output.stdout)?;
+    use cotest_suite_evidence::ledger::{ExecutionLedger, Layer, Obligation};
+    let mut ledger = ExecutionLedger::default();
+    let fixture = super::load_fixture_value(file)?;
+    ensure!(
+        fixture["runner"]["entrypoint"] == entrypoint,
+        "{file}: wrong entrypoint"
+    );
+    let identity = |id: &str| Obligation {
+        case: CaseRef {
+            fixture_ref: format!("fixtures/{file}"),
+            case_id: id.to_owned(),
+        },
+        layer: Layer::InTreeContract,
+        implementation: "arkret".to_owned(),
+    };
+    let sections: &[&str] = match entrypoint {
+        AGENT_EVIDENCE => AGENT_SECTIONS,
+        EVENT_ACCEPTANCE => EVENT_SECTIONS,
+        _ => &["/cases"],
+    };
+    for row in case_sections(&fixture, sections)? {
+        let id = row["case_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("{file}: missing case_id"))?;
+        ledger.declare(identity(id), true)?;
+    }
+    for result in &cases {
+        ledger.record(&identity(&result.case_id), result.assertions, true)?;
+    }
+    ledger.assert_complete()?;
+    Ok(SuiteExecutionResult {
+        entrypoint,
+        fixture: file,
+        cases,
+    })
+}
+
 const RUNNERS: &[(&str, Runner)] = &[
+    (AGENT_EVIDENCE, Runner::CasesAcross { run: agent_evidence_contract, pointers: AGENT_SECTIONS }),
+    (EVENT_ACCEPTANCE, Runner::CasesAcross { run: event_acceptance_contract, pointers: EVENT_SECTIONS }),
+    (APPLET_MANAGEMENT, Runner::Cases(applet_management_contract)),
+    (MANAGED_ACTOR_AUTHORITY, Runner::Cases(managed_actor_contract)),
+    (REVOKE_SAGA, Runner::Cases(revoke_contract)),
+    (LIGHTWEIGHT_GHOST, Runner::Cases(lightweight_ghost_contract)),
+    (BLOB_QUOTA, Runner::Cases(blob_quota_contract)),
+    (DIRECT_STRUCTURE, Runner::Cases(direct_structure_contract)),
+    (DIRECT_SIGNAL, Runner::Cases(direct_signal_contract)),
+    (ATOMIC_UNITS, Runner::Cases(atomic_units_contract)),
     (
         super::APPROVAL_SIGNATURE_ENTRYPOINT,
         Runner::ProductionCases {
@@ -717,6 +865,20 @@ fn load_named_fixture_inventory() -> Result<(BTreeMap<String, Value>, NamedFixtu
     }
     for (entrypoint, originals) in &fixtures {
         if originals.len() > 1 {
+            let mut ids = BTreeSet::new();
+            for (name, doc) in originals {
+                if let Some(cases) = doc["cases"].as_array() {
+                    for row in cases {
+                        let id = row["case_id"]
+                            .as_str()
+                            .ok_or_else(|| anyhow!("{name}: missing case_id"))?;
+                        ensure!(
+                            ids.insert(id),
+                            "{name}: duplicate case_id {id} across {entrypoint}"
+                        );
+                    }
+                }
+            }
             let names = originals
                 .iter()
                 .map(|(name, _)| name.as_str())
@@ -1107,6 +1269,114 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn named_preflight_welcome_scripts_execute_named_variants() -> Result<()> {
+        for result in [
+            run_keypackage_recipient_claim_read_suite()?,
+            run_mls_cross_station_welcome_replication_suite()?,
+        ] {
+            let mut fixture = super::super::load_fixture_value(result.fixture)?;
+            result.assert_complete_against(&fixture)?;
+            fixture["cases"].as_array_mut().context("cases")?.reverse();
+            result.assert_complete_against(&fixture)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_agent_evidence() -> Result<()> {
+        let result = agent_evidence_contract()?;
+        let fixture = super::super::load_fixture_value(result.fixture)?;
+        let mut declared = case_sections(&fixture, AGENT_SECTIONS)?;
+        declared.reverse();
+        result.assert_complete_against_cases(&declared)?;
+        ensure!(result.cases.len() == 25);
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_event_acceptance_transitions() -> Result<()> {
+        let result = event_acceptance_contract()?;
+        let fixture = super::super::load_fixture_value(result.fixture)?;
+        let mut declared = case_sections(&fixture, EVENT_SECTIONS)?;
+        declared.reverse();
+        result.assert_complete_against_cases(&declared)?;
+        ensure!(result.cases.len() == 137);
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_reference_contracts_are_order_independent() -> Result<()> {
+        for run in [
+            managed_actor_contract,
+            revoke_contract,
+            lightweight_ghost_contract,
+            blob_quota_contract,
+            direct_structure_contract,
+            direct_signal_contract,
+            atomic_units_contract,
+            applet_management_contract,
+        ] {
+            let result = run()?;
+            let mut fixture = super::super::load_fixture_value(result.fixture)?;
+            result.assert_complete_against(&fixture)?;
+            let cases = fixture["cases"].as_array_mut().context("cases")?;
+            cases.reverse();
+            result.assert_complete_against(&fixture)?;
+            let first = fixture["cases"][0].clone();
+            fixture["cases"]
+                .as_array_mut()
+                .context("cases")?
+                .push(first);
+            ensure!(result.assert_complete_against(&fixture).is_err());
+            let assertions: usize = result.cases.iter().map(|case| case.assertions).sum();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "entrypoint":result.entrypoint, "layer":"in_tree_contract",
+                    "cases":result.cases.len(), "assertions":assertions,
+                    "zero_assertions":result.cases.iter().filter(|case| case.assertions == 0).count()
+                })
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn named_preflight_all_fixture_kinds_match_registry() -> Result<()> {
+        let (all, _) = load_named_fixture_inventory()?;
+        let registry: Value = serde_json::from_slice(&fs::read(
+            spec_artifacts_root().join("registry/vector-registry.json"),
+        )?)?;
+        let kinds = registry["runner_kinds"]
+            .as_array()
+            .context("missing runner kinds")?;
+        let mut counts = BTreeMap::new();
+        for row in kinds {
+            let kind = row["kind"].as_str().context("missing kind")?;
+            ensure!(
+                counts.insert(kind, 0usize).is_none(),
+                "duplicate kind {kind}"
+            );
+        }
+        for (name, fixture) in &all {
+            let kind = fixture["runner"]["kind"]
+                .as_str()
+                .context("missing fixture kind")?;
+            let count = counts
+                .get_mut(kind)
+                .ok_or_else(|| anyhow!("{name}: unknown kind {kind}"))?;
+            *count += 1;
+        }
+        ensure!(all.len() == 152 && counts.len() == 9 && counts.values().all(|n| *n > 0));
+        ensure!(counts.get("named_suite") == Some(&106));
+        println!(
+            "{}",
+            serde_json::json!({"inventory":counts,"execution_credit":false})
+        );
+        Ok(())
+    }
 
     #[test]
     fn named_preflight_rfc9420_uses_a_reviewed_corpus_executor() -> Result<()> {

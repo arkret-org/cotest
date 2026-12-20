@@ -152,19 +152,14 @@ fn delete_request(
     let HighRiskAuthorityProof::RecoveryUnlock(authority) = &mut request.proof else {
         anyhow::bail!("native combination requires the separately verified recovery factor");
     };
-    let transcript = challenge.delete_intent_transcript_for_recovery_unlock(
-        request.reason.as_deref(),
-        &authority.recovery_session_id,
-    );
-    authority.proof.payload_digest = Some(arkret_wire::Hash::new(
-        arkret_canonical::canonical_sha256(&transcript)?,
-    )?);
-    authority.proof.created_at = challenge.issued_at;
-    authority.proof.signature = None;
-    authority.proof.jws = Some(arkret_signatures::sign_ed25519_detached_jws(
+    let transcript =
+        challenge.delete_intent_transcript_for_recovery_unlock(request.reason.as_deref());
+    authority.proof = crate::scenarios::security_rotation_live::sign_delete_authority(
+        challenge,
+        &transcript,
+        &authority.proof.verification_method,
         signer,
-        &arkret_canonical::canonical_json_bytes(&transcript)?,
-    )?);
+    )?;
     request.validate()?;
     Ok(request)
 }
@@ -527,7 +522,7 @@ pub(super) async fn run(
 
     relay.select_backend(server)?;
     let base = format!("/_arkret/self/keys/backups/{}", inactive.backup_id);
-    let delete_path = format!("{base}/delete");
+    let delete_path = format!("{base}/erase");
     expect_json(
         client
             .put(&base)

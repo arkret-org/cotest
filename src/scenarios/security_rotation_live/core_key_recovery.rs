@@ -446,7 +446,6 @@ async fn run_core_recovery_case(migration_first: bool) -> Result<()> {
         b,
         next.backup_id.as_str(),
         "ak:request:01964137-0000-7000-8000-000000000045",
-        session.recovery_session_id.clone(),
         &recovery.verification_method,
         restored_material.recovery_proof_seed,
     )
